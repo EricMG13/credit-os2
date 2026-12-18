@@ -5,6 +5,10 @@
   }
 
   .cs-sig-rail {
+    /* 4rem is the rail's my-8; the rail is bounded by the viewport, not the feed; max-height caps
+       it inside a frame with a definite height. */
+    height: calc(100dvh - var(--cs-topbar-h) - 4rem);
+    max-height: calc(100% - 4rem);
     box-shadow: var(--cs-shadow-card);
   }
 

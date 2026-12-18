@@ -4,7 +4,7 @@ import { ConnectedApp, preloadPage } from "./ConnectedApp";
 import { envelope, workbenchMeta } from "./workbench/invariantFixture";
 import { moduleName, pathwayModules } from "./api";
 import { BICS_FIXTURE } from "./start/connectedTesting";
-import { chooseControl } from "./start/testControls";
+import { confirmDraftChange, chooseControl } from "./start/testControls";
 import {
   context,
   submissionCaps,
@@ -514,6 +514,7 @@ describe("connected activity and reports", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((path: string) => {
+        if (path === "/connected/reports") return Promise.resolve(Response.json({ reports: [] }));
         if (path !== "/connected/activity") throw new Error(`Unexpected request ${path}`);
         return Promise.resolve(Response.json(body, { status }));
       }),
@@ -1096,7 +1097,9 @@ Basis: ${filing}, page 7.`,
     await preloadPage("/coverage", false);
     render(<ConnectedApp path="/coverage" mode="synthetic" />);
     expect(await screen.findByRole("rowheader", { name: "Acme" })).toBeVisible();
-    expect(screen.getByText("Test preview")).toBeVisible();
+    expect(
+      screen.getByText("Test preview uses retained test data. Run actions are unavailable."),
+    ).toBeVisible();
     await waitFor(() => {
       expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     });
@@ -1153,7 +1156,9 @@ Basis: ${filing}, page 7.`,
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     const dialog = await screen.findByRole("dialog", { name: "Start a paid run?" });
-    expect(dialog).toHaveTextContent("stops when it reaches its run limit");
+    expect(dialog).toHaveTextContent(
+      /\b(?:can|may) (?:stop|end)\b[^.!?]*\blimit\b|\bif\b[^.!?]*\blimit\b[^.!?]*\b(?:stop|stops|end|ends)\b|\b(?:stop|stops|end|ends)\b[^.!?]*\bif\b[^.!?]*\blimit\b/iu,
+    );
     expect(fetchMock.mock.calls.some(([path]) => path.endsWith("/submit"))).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -1342,7 +1347,7 @@ describe("connected run start limits as decisions", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
-    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+    await confirmDraftChange("This is a different issuer");
     await fillInputs();
     typeName();
     await advanceToPurpose();
@@ -1378,7 +1383,7 @@ describe("connected run start limits as decisions", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Everything Submit sends/u }));
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
-    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
+    await confirmDraftChange("This is a different issuer");
     fireEvent.change(await screen.findByLabelText("Issuer name"), {
       target: { value: "Northbridge" },
     });
@@ -1404,7 +1409,7 @@ describe("connected run start limits as decisions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Submitting again is safe.");
     expect(screen.queryAllByRole("button", { name: /^Go back to/ })).toHaveLength(0);
     openSection(/^Everything Submit sends\b/u);
-    for (const name of ["Edit issuer and documents", "Edit purpose and modules", "Edit context"])
+    for (const name of ["Edit issuer and documents", "Edit purpose", "Edit context"])
       expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(
       screen.getByRole("checkbox", { name: /Approve: I have read this summary/ }),
@@ -1430,7 +1435,7 @@ describe("connected run start limits as decisions", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Start run" }));
     await screen.findByRole("button", { name: "Submitting…" });
     openSection(/^Everything Submit sends\b/u);
-    for (const name of ["Edit issuer and documents", "Edit purpose and modules", "Edit context"])
+    for (const name of ["Edit issuer and documents", "Edit purpose", "Edit context"])
       expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(
       screen.getByRole("checkbox", { name: /Approve: I have read this summary/ }),

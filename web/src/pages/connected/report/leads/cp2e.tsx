@@ -278,6 +278,7 @@ function HedgedTile({ table, href }: { table: Table; href: Href }) {
     row("Unhedged debt percentage")?.cells[amount]?.trim() ?? "",
   );
   const shareText = written?.[1] ? displayNumber(written[1], "%") : null;
+  const unhedgedLabel = `${unhedged.text}${written ? ` (${written[0]})` : ""}`;
   const rows = [
     hedged,
     unhedged,
@@ -288,17 +289,11 @@ function HedgedTile({ table, href }: { table: Table; href: Href }) {
       span={12}
       label={HEDGED}
       title={HEDGED}
-      legend={
-        <>
-          <Key tone="primary">Hedged</Key>
-          <Key tone="secondary">Unhedged</Key>
-        </>
-      }
       trace={<Trace href={href(table.line)} name={HEDGED} />}
       figure={
         <div
           role="img"
-          aria-label={`Floating-rate debt: Hedged floating-rate debt ${hedged.text}; Unhedged floating-rate debt ${unhedged.text}.`}
+          aria-label={`Floating-rate debt: Hedged floating-rate debt ${hedged.text}; Unhedged floating-rate debt ${unhedgedLabel}.`}
           className="flex min-w-0 flex-col gap-2"
         >
           <div aria-hidden="true" className="flex h-4 w-full gap-0.5 overflow-hidden rounded-ds-xs">
@@ -315,13 +310,13 @@ function HedgedTile({ table, href }: { table: Table; href: Href }) {
           </div>
           <div aria-hidden="true" className="flex flex-wrap justify-between gap-x-4 gap-y-1">
             <span className="flex flex-col">
-              <span className="text-small text-text-secondary">Hedged</span>
+              <Key tone="primary">Hedged</Key>
               <span className="text-small text-text-primary tabular-nums">
                 {compactMoney(hedged.value)}
               </span>
             </span>
             <span className="flex flex-col items-end">
-              <span className="text-small text-text-secondary">Unhedged</span>
+              <Key tone="secondary">Unhedged</Key>
               <span className="text-small text-text-primary tabular-nums">
                 {compactMoney(unhedged.value)}
                 {shareText && ` · ${shareText}`}

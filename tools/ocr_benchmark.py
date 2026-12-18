@@ -993,6 +993,7 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
             web_lookup=opts.web_lookup,
             lookup_cutoff=effective_cutoff(prepared.plan.run.as_of, settings.run.cutoff),
             module_width=opts.parallel_modules,
+            approved_cap_usd=prepared.plan.provider_cap_usd,
         )
         completed_arms.append(prepared.directory)
         arm_reports.append(

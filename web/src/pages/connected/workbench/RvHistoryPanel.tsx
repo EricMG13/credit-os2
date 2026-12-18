@@ -18,7 +18,6 @@ export const RV_OPTIONS = [
   "Index Statistics",
 ];
 const caption = "Stored RV history";
-const cohort = "Cohort snapshot · elapsed-day daily RV history";
 const inferredDate = "Date inferred from read time";
 const otherMarkers = ["ring", "square", "diamond", "cross"] as const;
 
@@ -35,6 +34,13 @@ function style(i: number) {
   };
 }
 
+/** The first and last stored dates, as the observation window the chart or table covers. */
+function observationWindow(history: RvHistory[]) {
+  const dates = history.flatMap((line) => line.points.map((point) => point.date)).sort();
+  const [first, last] = [dates[0], dates.at(-1)];
+  return first === last ? (first ?? "") : `${first ?? ""} to ${last ?? ""}`;
+}
+
 function utcDay(date: string) {
   const [year = 0, month = 0, day = 0] = date.split("-").map(Number);
   return Date.UTC(year, month - 1, day) / DAY;
@@ -47,7 +53,7 @@ function RvHistoryTable({ history }: { history: RvHistory[] }) {
         <caption>
           {caption}
           <br />
-          {cohort}
+          {observationWindow(history)}
         </caption>
         <thead>
           <tr>
@@ -137,7 +143,7 @@ function RvHistoryChart({
   return (
     <figure className="cs-cov-table-wrap grid gap-2 text-caption" {...scrollRegion(true, title)}>
       <figcaption className="text-small font-medium">{title}</figcaption>
-      <p>{cohort}</p>
+      <p>{observationWindow(history)}</p>
       {inferred && <p>{inferredDate}</p>}
       <svg width={width} height={215} role="img" aria-label={title}>
         {[...new Set([lo, hi])].map((value) => (

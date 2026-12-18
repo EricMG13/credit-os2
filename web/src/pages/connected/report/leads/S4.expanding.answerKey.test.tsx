@@ -68,16 +68,31 @@ function expectDisclosure(trigger: HTMLElement, content: string, size?: string) 
 it("opens each research question while retaining its full wrapping label", () => {
   const question = "How does a prolonged refinancing delay affect the issuer's debt service?";
   const answer = "The debt service reserve absorbs the first shortfall.";
+  const uncertainty = "Lender consent to the reserve release remains outstanding.";
+  // U15-02 (5f1df3d18, cpdr.test.tsx): the answer is drawn on first read, and the question opens a
+  // disclosure only when its linked answer carries authored contrary evidence or uncertainty.
   const handoff = markdownHandoff("CP-DR", "## Findings");
   handoff.sections.push(
-    tableSection("Executive answer", table(20, ["Question", "Answer"], [[question, answer]])),
+    tableSection(
+      "TDR.1 — Locked questions",
+      table(20, ["question_id", "text"], [["q-1", question]]),
+    ),
+    tableSection(
+      "TDR.3 — Answers",
+      table(
+        30,
+        ["question_id", "answer_state", "answer", "contrary", "uncertainty"],
+        [["q-1", "answered", answer, "", uncertainty]],
+      ),
+    ),
   );
   render(modulePage(handoff, "CP-DR", "Research questions"));
   const trigger = screen.getByRole("button", { name: question });
   const label = within(trigger).getByText(question, { exact: true });
   expect(label.closest(".wrap-anywhere")).toBeTruthy();
   expect(trigger.closest("li")?.contains(trigger.closest(".flex-1"))).toBe(true);
-  expectDisclosure(trigger, answer, "min-h-8");
+  expect(within(trigger.closest("li") as HTMLElement).getByText(answer)).toBeVisible();
+  expectDisclosure(trigger, uncertainty, "min-h-8");
 });
 
 const evidence =

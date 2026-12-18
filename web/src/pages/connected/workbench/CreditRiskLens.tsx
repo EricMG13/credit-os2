@@ -13,16 +13,19 @@ type Props = {
 
 export function CreditRiskLens({ rows, snapshotRevision, onIssuer, onTrace }: Props) {
   const ok = rows.filter(isEligibleRun);
-  const miss = [
-    !ok.some((r) => r.maturities?.annual_bars.length || r.maturities?.total_liquidity != null) &&
-      "Maturity & liquidity not supplied",
-    !ok.some((r) => r.covenants?.tests?.length) && "Covenants & headroom not supplied",
-    !ok.some((r) =>
-      r.downside?.dumbbells.some((d) => d.base_value != null || d.downside_value != null),
-    ) && `Downside stress not supplied (0 of ${String(ok.length)} issuers)`,
-    !ok.some((r) => Object.values(r.recovery?.scenarios ?? {}).some((s) => s.classes.length)) &&
-      "Recovery by scenario not supplied",
-  ].filter((x): x is string => Boolean(x));
+  const miss = ok.length
+    ? [
+        !ok.some(
+          (r) => r.maturities?.annual_bars.length || r.maturities?.total_liquidity != null,
+        ) && "Maturity & liquidity not supplied",
+        !ok.some((r) => r.covenants?.tests?.length) && "Covenants & headroom not supplied",
+        !ok.some((r) =>
+          r.downside?.dumbbells.some((d) => d.base_value != null || d.downside_value != null),
+        ) && `Downside stress not supplied (0 of ${String(ok.length)} issuers)`,
+        !ok.some((r) => Object.values(r.recovery?.scenarios ?? {}).some((s) => s.classes.length)) &&
+          "Recovery by scenario not supplied",
+      ].filter((x): x is string => Boolean(x))
+    : [];
   const trace = (id: string, { target }: { target: Element }, localTrace?: LocalTrace) => {
     if (localTrace) onTrace(id, snapshotRevision, target, localTrace);
     else onTrace(id, snapshotRevision, target);

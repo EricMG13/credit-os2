@@ -8,7 +8,6 @@ import { SignalLogosContext, type LogoStore } from "../logos";
 import { SourceLogo } from "../parts/SourceLogo";
 import { LiveLogos, LOGOS_AT_ONCE } from "./logos";
 import { readLogo, TIMEOUT_MS } from "./service";
-import { SignalLive } from "./SignalLive";
 import {
   content,
   format2With,
@@ -347,36 +346,11 @@ describe("a source with a logo", () => {
     ]);
   });
 
-  it("recovers transient and loaded logos when profileRevision changes", async () => {
-    const service = serve(format2With(withLogos(["1", "4"])));
-    service.replies.set(logoImageCall("1"), imageReply());
-    service.replies.set(logoImageCall("4"), refusal(500, "temporary error"));
-    window.location.hash = "#/signal/main/feed/latest";
-    const view = render(<SignalLive profileRevision={0} />);
-    await title("Latest");
-    await waitFor(() => {
-      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
-    });
-    await settle();
-    expect(tile(RATINGS)).toHaveTextContent("NR");
-
-    service.replies.set(logoImageCall("1", 1), imageReply());
-    service.replies.set(logoImageCall("4", 1), imageReply());
-    view.rerender(<SignalLive profileRevision={1} />);
-
-    await waitFor(() => {
-      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1", 1));
-      expect(tile(RATINGS).querySelector("img")).toHaveAttribute("src", logoImagePath("4", 1));
-    });
-  });
-
-  it("recovers an <img onError> broken tile after Retry and profileRevision reset", async () => {
+  it("recovers an <img onError> broken tile after Retry", async () => {
     const service = serve(format2With(withLogos(["1"])));
     service.replies.set(logoImageCall("1"), imageReply());
     service.replies.set(logoImageCall("1", 1), imageReply());
-    service.replies.set(logoImageCall("1", 2), imageReply());
-    window.location.hash = "#/signal/main/feed/latest";
-    const view = render(<SignalLive profileRevision={0} />);
+    showLive("#/signal/main/feed/latest");
     await title("Latest");
     await waitFor(() => {
       expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1"));
@@ -389,14 +363,6 @@ describe("a source with a logo", () => {
     await retryViaFeedAlert(service);
     await waitFor(() => {
       expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1", 1));
-    });
-
-    // Break again and recover via profileRevision reset on revision 2.
-    fireEvent.error(tile(TOWERS).querySelector("img") as HTMLImageElement);
-    expect(tile(TOWERS).querySelector("img")).toBeNull();
-    view.rerender(<SignalLive profileRevision={1} />);
-    await waitFor(() => {
-      expect(tile(TOWERS).querySelector("img")).toHaveAttribute("src", logoImagePath("1", 2));
     });
   });
 

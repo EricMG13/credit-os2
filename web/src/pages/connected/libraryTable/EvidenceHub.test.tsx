@@ -265,3 +265,37 @@ it("left-aligns text columns and renders human-readable HTML extract labels whil
   const docRow = within(cellRegion).getByRole("row", { name: /ALSN_10K/ });
   expect(within(docRow).getByText("–")).toBeVisible();
 });
+
+it("U12-L03 links each displayed filename to its existing Evidence destination", async () => {
+  window.history.replaceState(null, "", "/?tab=evidence");
+  const longName =
+    "Ridge_2025_Annual_Report_with_Audited_Consolidated_Financial_Statements_and_Schedules.pdf";
+  const longPdf = { ...D_R, documentName: longName };
+  const html = {
+    ...doc("alsn", "Allison Transmission", "ALSN_10K.htm.jsonl", "SEC EDGAR"),
+    documentType: "htm.jsonl",
+    date: "2026-03-01",
+  };
+  stub(library(), () => Response.json({ totalCount: 3, documents: [D_R, longPdf, html] }));
+  render(<ReportLibrary />);
+  const region = await screen.findByRole("region", { name: "Evidence hub table" });
+
+  for (const [visible, raw, href] of [
+    ["Ridge_10Q.pdf", "Ridge_10Q.pdf", "/report/run-ridge#evidence"],
+    [longName, longName, "/report/run-ridge#evidence"],
+    ["ALSN_10K", "ALSN_10K.htm.jsonl", "/report/run-alsn#evidence"],
+  ] as const) {
+    const row = within(region).getByText(visible, { exact: true }).closest("tr");
+    if (!row) throw new Error(`Document row missing for ${raw}`);
+    const document = within(row);
+    const link = document.getByRole("link", { name: raw });
+    expect(link).toHaveAttribute("href", href);
+    expect(link).toHaveTextContent(visible);
+    expect(link).toContainElement(document.getByText(visible, { exact: true }));
+    expect(document.getAllByRole("link")).toEqual([link]);
+    link.focus();
+    expect(link).toHaveFocus();
+  }
+  expect(within(region).queryByRole("columnheader", { name: "Evidence" })).toBeNull();
+  expect(within(region).getByText("HTML (extracted)", { exact: true })).toBeVisible();
+});

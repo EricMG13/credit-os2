@@ -16,7 +16,7 @@
    [
     "Source readiness"
    ],
-   "Before anything is spent, you see which parts of the analysis your files can support and what is missing."
+   "Before you submit, you see which parts of the analysis your files can support and what is missing."
   ],
   [
    "Facts",
@@ -72,11 +72,11 @@
   ],
   [
    "Check what the files support",
-   "Code tests the files first, so a gap is known before any money is spent."
+   "Code checks the files first so you can see gaps before approving the run summary."
   ],
   [
-   "Approve scope and cost",
-   "Nothing starts until a person has read the summary and approved its limit."
+   "Approve the run summary",
+   "A person reviews the pathway and modules, approves the summary, and selects Submit to start the run."
   ],
   [
    "Analyse, one module at a time",
@@ -88,7 +88,7 @@
   ],
   [
    "Argue both sides",
-   "An AI model sets the case for against the case against, and says what would change the view."
+   "An AI model weighs the case for and against, and says what would change the view."
   ],
   [
    "Assemble, adding nothing",
@@ -106,7 +106,7 @@
   ],
   [
    "Library",
-   "Every published report, with the names that moved since the last run first."
+   "Browse published issuer reports by sector, with the latest run and its changes."
   ],
   [
    "Signal",
@@ -114,7 +114,7 @@
   ],
   [
    "Runs",
-   "See what an assessment will do and its limit before you submit, then watch each module finish."
+   "Review what an assessment will do before you submit, then watch each module finish."
   ]
  ],
  "nav": [
@@ -215,8 +215,8 @@
   "What it will not do",
   "Fill a gap.",
   "Missing information is shown as missing, never as zero.",
-  "Spend without a limit.",
-  "A person approves the limit before a run starts.",
+  "Start a run without approval.",
+  "A person approves the run summary before it starts.",
   "Decide for you.",
   "A recommendation stays proposed until an analyst confirms it.",
   "Sign in to Credit OS"

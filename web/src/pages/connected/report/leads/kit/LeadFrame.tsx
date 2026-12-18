@@ -65,6 +65,7 @@ export function GapTile({
   kicker,
   className,
   children,
+  action,
   sourcePane,
 }: {
   span: ComponentProps<typeof Tile>["span"];
@@ -75,6 +76,8 @@ export function GapTile({
   kicker: string;
   className?: string;
   children: ReactNode;
+  /** A way on that stays in the tile beside the gap note, whether or not the note moves into the source drawer. */
+  action?: ReactNode;
   sourcePane?: boolean;
 }) {
   const evidence = useContext(LeadEvidence);
@@ -93,10 +96,14 @@ export function GapTile({
       className={cx("cs-mod-card self-start", className)}
     >
       {sourcePane || published ? (
-        <MissingValue subject={kicker} reason={reason} evidenceHref={evidence ?? undefined} />
+        <>
+          <MissingValue subject={kicker} reason={reason} evidenceHref={evidence ?? undefined} />
+          {action}
+        </>
       ) : (
         <>
           <GapNote>{children}</GapNote>
+          {action}
           <GapWayOn />
         </>
       )}
@@ -120,6 +127,8 @@ export type TableViewData = {
   caption: string;
   headers: string[];
   rows: string[][];
+  /** One source control per row, drawn in the row's first cell so the table keeps its published columns. */
+  rowSources?: readonly ReactNode[];
 };
 
 /** The open state of one table disclosure and the id its button controls. */
@@ -162,7 +171,7 @@ function TableButton({ disclosure, caption }: { disclosure: Disclosure; caption:
   );
 }
 
-function Table({ caption, headers, rows }: TableViewData) {
+function Table({ caption, headers, rows, rowSources }: TableViewData) {
   return (
     <table className="w-full min-w-max border-collapse text-caption">
       <caption className="sr-only">{caption}</caption>
@@ -190,7 +199,14 @@ function Table({ caption, headers, rows }: TableViewData) {
                   NUMERIC.test(cell) ? "text-right font-mono tabular-nums" : "text-left",
                 )}
               >
-                {cell}
+                {column === 0 && rowSources?.[at] ? (
+                  <span className="flex items-center justify-between gap-2">
+                    <span>{cell}</span>
+                    {rowSources[at]}
+                  </span>
+                ) : (
+                  cell
+                )}
               </td>
             ))}
           </tr>

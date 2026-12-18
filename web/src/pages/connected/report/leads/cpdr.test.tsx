@@ -27,7 +27,7 @@ function assertOrder(drawn: readonly string[]) {
   expect(regions).toEqual(drawn); // G-6
 }
 
-it("joins the locked questions to their answers by ID in brief order", () => {
+function lockedQuestionsFixture() {
   const made = markdownHandoff("CP-DR", "## Findings");
   made.sections.push(
     tableSection(
@@ -63,7 +63,11 @@ it("joins the locked questions to their answers by ID in brief order", () => {
       ),
     ),
   );
-  render(page(made));
+  return made;
+}
+
+it("joins the locked questions to their answers by ID in brief order", () => {
+  render(page(lockedQuestionsFixture()));
   assertOrder(["Research questions and answers", "Statements and records"]); // G-6
   const questions = within(screen.getByRole("region", { name: NAMES[0] })); // G-6
   const rows = questions.getAllByRole("listitem");
@@ -220,4 +224,44 @@ it("draws no slot card when the module is blocked", () => {
   assertOrder(["Statements and records"]); // G-6
   expect(screen.getByText("Not assessable: no research brief was approved.")).toBeVisible();
   for (const name of NAMES.slice(0, -1)) expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
+});
+
+it("U15-02 exposes a locked answer and its own source on first read", () => {
+  render(page(lockedQuestionsFixture()));
+  const questions = within(screen.getByRole("region", { name: NAMES[0] }));
+  const rows = questions.getAllByRole("listitem");
+  expect(rows).toHaveLength(3);
+  const costs = within(rows[0] as HTMLElement);
+  const demand = within(rows[1] as HTMLElement);
+  const outlook = within(rows[2] as HTMLElement);
+  const details = costs.getByRole("button", { name: /How are costs measured\?/u });
+  expect(details).toHaveAttribute("aria-expanded", "false");
+  expect(costs.getByRole("link", { name: "Source for How are costs measured?" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/-22$/u),
+  );
+  expect
+    .soft(costs.queryByText("The issuer states USD 50 million.", { exact: true }))
+    .toBeVisible();
+  expect.soft(costs.queryByText("partly", { exact: true })).toBeVisible();
+  expect
+    .soft(costs.queryByRole("link", { name: "Source for Answer to How are costs measured?" }))
+    .toHaveAttribute("href", expect.stringMatching(/-33$/u));
+  expect.soft(demand.queryByText("Demand was flat.", { exact: true })).toBeVisible();
+  expect.soft(demand.queryByText("answered", { exact: true })).toBeVisible();
+  expect(outlook.getByText("What could reset the outlook?")).toBeVisible();
+  expect(outlook.queryByText(/Conflicting answer|\banswered\b|\bpartly\b/u)).toBeNull();
+  expect(outlook.queryByRole("link", { name: /Answer to/u })).toBeNull();
+
+  fireEvent.click(details);
+  expect(details).toHaveAttribute("aria-expanded", "true");
+  for (const statement of [
+    "The issuer states USD 50 million.",
+    /Peers report different costs\./u,
+    /The perimeter is unresolved\./u,
+  ]) {
+    const matches = costs.getAllByText(statement);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toBeVisible();
+  }
 });

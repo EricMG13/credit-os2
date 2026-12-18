@@ -130,6 +130,10 @@ export function PurposeCards({
                     </span>
                   </span>
                 </Text>
+                {/* Outside the described text so the card's description keeps its own words. */}
+                {p.time ? null : (
+                  <span className="text-caption text-text-tertiary">Not yet timed</span>
+                )}
               </>
             )}
           </RadioButton>

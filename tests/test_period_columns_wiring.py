@@ -1,6 +1,9 @@
 """S7-T7's own tests (G-28): the pin gates T4.4's fiscal-year pairing, and the launcher reads it."""
 
-from test_cpos_launch import all_instructions
+import json
+from dataclasses import replace
+
+from test_cpos_launch import all_instructions, good_task
 from test_period_columns_cp1b_cp2g import fy_and_quarters, t44
 
 from deploy_workflow import method_scripts as ms
@@ -67,20 +70,17 @@ def test_the_scoped_record_takes_the_pin_too():
 
 
 def test_the_retention_passes_the_pin_of_the_tasks_instructions(tmp_path):
-    from types import SimpleNamespace
-
     from deploy_workflow.owners import cpos
 
     raw = fy_and_quarters("10.0%").encode()
-    run = SimpleNamespace(phase_selection={}, pathway="earnings_update")
+    _, base_task, _ = good_task(tmp_path, "CP-1B", "earnings_update")
     for instructions, status in (
         (f"head\n\n{PERIOD_COLUMNS_PIN}. x\n\n{METHOD_MARK}m".encode(), "agreed"),
         (f"head\n\n{METHOD_MARK}m".encode(), "disagreed"),
     ):
-        task = SimpleNamespace(module_id="CP-1B", run=run, handoffs={}, instructions=instructions)
+        task = replace(base_task, instructions=instructions, handoffs={})
         path = tmp_path / f"{status}.json"
         cpos._retain_method_checks(path, task, raw)
-        import json
 
         (kept,) = [json.loads(p.read_text()) for p in tmp_path.glob(f"{status}*")]
         assert t44_record(kept) == [("% Change: Revenue", status)]

@@ -353,8 +353,8 @@ const TONE_KEY: Record<string, string> = {
 const CAPTION_CLASS = "text-caption text-text-small-strong";
 const ARROW = h("span", { "aria-hidden": "true", className: CAPTION_CLASS }, "→");
 const MODES = [
-  { key: "chart", label: "Chart" },
-  { key: "table", label: "Data Table" },
+  { key: "chart", label: "Figure" },
+  { key: "table", label: "Table" },
 ];
 
 function formatSummaryDelta(rawDelta: string | null, unit?: string | null) {
@@ -456,7 +456,7 @@ export function OverlaidTrendsView(p: Props) {
     for (const key of eligible) {
       if ((periodKind && !key.startsWith(periodKind + ":")) || forecastPoint(key)) continue;
       const band = trendCohort(rows, metric, key, anchorPeriod, percent);
-      const compatible = indexed || !raw.size || raw.has(band?.unit ?? null);
+      const compatible = table || indexed || !raw.size || raw.has(band?.unit ?? null);
       if (band?.count && compatible) cohorts.set(key, band);
     }
     return { metric, cohorts };
@@ -484,9 +484,14 @@ export function OverlaidTrendsView(p: Props) {
     if (!bucket)
       return h("span", { key: period }, `${label} · Cohort band hidden (n = ${String(count)} < 3)`);
     const fmt = (value: string) => formatTrendValue(value, unit, transform, "table");
-    const vals = `Median ${fmt(bucket.median)} · Q1 ${fmt(bucket.q1)} · Q3 ${fmt(bucket.q3)} · n = ${String(count)}`;
+    const stats = [
+      `Median ${fmt(bucket.median)}`,
+      `Q1 ${fmt(bucket.q1)}`,
+      `Q3 ${fmt(bucket.q3)}`,
+      `n = ${String(count)}`,
+    ].flatMap((text, i) => [i ? " · " : "", h("span", { key: text }, text)]);
     const props = { key: period, className: "inline-flex items-center gap-1.5" };
-    return h("span", props, table ? vals : label, traceButton(period, `Trace ${label}`, operands));
+    return h("span", props, table ? stats : label, traceButton(period, `Trace ${label}`, operands));
   };
   const plot = ({ metric, cohorts }: (typeof summary)[number]) => {
     const keys = combo ? metrics : [metric];
@@ -495,7 +500,7 @@ export function OverlaidTrendsView(p: Props) {
       return [labels[key], unit].filter(Boolean).join(" · ");
     };
     const caption = keys.map(title).join(" | ");
-    const mixed = keys.some((key) => units(key).size > 1);
+    const mixedSeries = keys.some((key) => units(key).size > 1);
     const included = (line: (typeof series)[number]) =>
       keys.includes(line.metric) && !line.excludedFromTransform;
     const includedLines = series.filter(included);
@@ -513,7 +518,12 @@ export function OverlaidTrendsView(p: Props) {
     }));
     const buckets = [...cohorts].flatMap(([p, c]) => (c.bucket ? [[p, c.bucket] as const] : []));
     const bands = new Map(buckets);
-    const bandUnit = [...cohorts.values()].find((c) => c.unit)?.unit ?? null;
+    const bandUnits = [...cohorts.values()].flatMap((c) => (c.bucket ? [c.unit] : []));
+    const [bandUnit] = bandUnits;
+    // Without revenue bars, TrendPlot puts the margin line and bands on the left axis.
+    const marginUnits =
+      combo && !lines.some((line) => line.bars) ? [...units("ebitda_margin")] : [];
+    const mixed = !indexed && (mixedSeries || new Set([...bandUnits, ...marginUnits]).size > 1);
     const noteItems = domain.map((p) => renderCohort(p, cohorts.get(p))).filter(Boolean);
     const notes =
       noteItems.length > 0
@@ -528,7 +538,6 @@ export function OverlaidTrendsView(p: Props) {
         : null;
     const lineIndices = offsets.filter((_, i) => lines.some((l) => l.exactValues[i] != null));
     const hasPoints = lineIndices.length > 0 || bands.size > 0;
-    const singlePoint = lineIndices.length === 1;
     const pt = (label: string, val: string | null | undefined, unit?: string | null) => {
       const date = h("span", { className: CAPTION_CLASS }, label);
       const value = val == null ? "–" : formatTrendValue(val, unit, transform, "inline");
@@ -537,7 +546,8 @@ export function OverlaidTrendsView(p: Props) {
     };
     const summaryRow = (line: (typeof series)[number], i: number) => {
       const observed = lineIndices.filter((j) => line.transformedValues[j] != null);
-      const ends = observed.length >= 2 ? observed : lineIndices;
+      const ends = observed.length ? observed : lineIndices;
+      const singlePoint = ends.length === 1;
       const [o0, o1] = [ends[0] ?? -1, ends.at(-1) ?? -1];
       const [v0, v1] = [o0, o1].map((j) => line.transformedValues[j]);
       const [u0, u1] = [o0, o1].map((j) => line.units[j]);
@@ -590,32 +600,31 @@ export function OverlaidTrendsView(p: Props) {
       "aria-label": summary.length > 1 ? `${caption} series summary` : "Series summary",
       className: "divide-y divide-border-hairline border-t border-border-hairline",
     };
-    const showSummary = lineIndices.length > 0 && (!mixed || indexed);
+    const showSummary = lineIndices.length > 0 && !mixed;
     const summaryList = showSummary && h("ul", strip, includedLines.map(summaryRow));
     const [leftUnit, rightUnit] = indexed ? [] : keys.map((key) => [...units(key)][0] ?? undefined);
-    const chart =
-      mixed && !indexed
-        ? h("p", null, caption + " · Mixed units. See Data Table.")
-        : !hasPoints
-          ? h(
-              "p",
-              { className: "text-small text-text-small-strong" },
-              caption + " · No observations for this selection.",
-            )
-          : h(TrendPlot, {
-              caption,
-              periods: domain,
-              lines,
-              bands,
-              showForecast,
-              transform,
-              precision: indexed && !percent ? 1 : undefined,
-              leftUnit,
-              rightUnit,
-              bandUnit,
-            });
+    const chart = mixed
+      ? h("p", null, caption + " · Mixed units. See Table.")
+      : !hasPoints
+        ? h(
+            "p",
+            { className: "text-small text-text-small-strong" },
+            caption + " · No observations for this selection.",
+          )
+        : h(TrendPlot, {
+            caption,
+            periods: domain,
+            lines,
+            bands,
+            showForecast,
+            transform,
+            precision: indexed && !percent ? 1 : undefined,
+            leftUnit,
+            rightUnit,
+            bandUnit,
+          });
     const mixedNote =
-      indexed && mixed && !includedLines.some((line) => line.note)
+      indexed && mixedSeries && !includedLines.some((line) => line.note)
         ? h("p", null, "Mixed units. Each indexed line uses its own reporting unit.")
         : null;
     const props = { key: metric, className: "grid min-w-0 gap-3" };
@@ -624,9 +633,15 @@ export function OverlaidTrendsView(p: Props) {
   };
   const columns = ["Issuer", "Metric", ...domain.map(periodLabel), "Trace"];
   const head = columns.map((key, i) => h("th", { key: i, scope: "col" }, key));
-  const row = (key: string, name: string | undefined, values: React.ReactNode[]) => {
+  const row = (
+    key: string,
+    name: string | undefined,
+    measure: string | undefined,
+    values: React.ReactNode[],
+  ) => {
     const cells = values.map((v, i) => h("td", { key: i }, v));
-    return h("tr", { key }, h("th", { scope: "row" }, name), cells);
+    const heads = [name, measure].map((text, i) => h("th", { key: i, scope: "row" }, text));
+    return h("tr", { key }, heads, cells);
   };
   const cells = series.map((line) => {
     const values = offsets.map((i) => {
@@ -640,11 +655,11 @@ export function OverlaidTrendsView(p: Props) {
     const who = names.get(line.entity);
     const what = labels[line.metric] ?? line.metric;
     const trace = line.traceId && traceButton(line.traceId, `Trace ${who ?? line.entity} ${what}`);
-    return row(id(line), who, [what, ...values, trace]);
+    return row(id(line), who, what, [...values, trace]);
   });
   const cohortRows = summary.map(({ metric, cohorts }) => {
     const values = domain.map((key) => renderCohort(key, cohorts.get(key)));
-    return cohorts.size > 0 && row(metric, "Cohort band", [labels[metric], ...values, null]);
+    return cohorts.size > 0 && row(metric, "Cohort band", labels[metric], [...values, null]);
   });
   const tableProps = { className: "cs-cov-table", "aria-label": "Financial series" };
   const header = h("thead", null, h("tr", null, head));
@@ -755,6 +770,28 @@ export function OverlaidTrendsView(p: Props) {
     restoreToggleFocusRef.current = true;
     setControls((was) => !was);
   };
+  const viewRef = useRef<HTMLDivElement>(null);
+  const focusPickerRef = useRef(false);
+  const pickerTrigger = 'button[aria-label^="Issuers:"]';
+  useEffect(() => {
+    if (!focusPickerRef.current || !controls) return;
+    focusPickerRef.current = false;
+    viewRef.current?.querySelector<HTMLButtonElement>(pickerTrigger)?.focus();
+  }, [controls]);
+  const openPicker = () => {
+    if (controls) viewRef.current?.querySelector<HTMLButtonElement>(pickerTrigger)?.focus();
+    else {
+      focusPickerRef.current = true;
+      setControls(true);
+    }
+  };
+  const choosePrompt = (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="text-small text-text-small-strong">Choose issuers to plot.</p>
+      <Button onPress={openPicker}>Open issuer picker</Button>
+    </div>
+  );
+  const figure = () => (entities.length ? summary.map(plot) : choosePrompt);
   const close = setTrace.bind(null, undefined);
   const detail = data && trace?.snapshotRevision === cohortRevision ? trace : null;
   const { snapshot: shownTrace, clear: clearTrace } = useDrawerSnapshot(detail);
@@ -788,7 +825,7 @@ export function OverlaidTrendsView(p: Props) {
     </button>
   );
   return (
-    <div className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
+    <div ref={viewRef} className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
       {controls && (
         <div className={`${grid} @4xl:col-span-3 @4xl:@max-5xl:col-span-4`}>
           <div className="flex items-center justify-between gap-2">
@@ -817,7 +854,12 @@ export function OverlaidTrendsView(p: Props) {
             {h(Segmented, mode)}
           </div>
         </header>
-        {error && <Button onPress={retry}>{serviceText(error)} Retry</Button>}
+        {error && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-small">
+            <span>{serviceText(error)}</span>
+            <Button onPress={retry}>Retry</Button>
+          </div>
+        )}
         {!data && !error && <p role="status">Loading series…</p>}
         {warnings.map((warning) => (
           <Alert key={warning} tone="warning" title={serviceText(warning)} />
@@ -829,7 +871,7 @@ export function OverlaidTrendsView(p: Props) {
           </p>
         )}
         {seriesNotes}
-        {data && h("div", { ...region, className: scrollClass }, table ? exact : summary.map(plot))}
+        {data && h("div", { ...region, className: scrollClass }, table ? exact : figure())}
         {data && rvOverlay !== "None" && <RvHistoryPanel history={rvHistory} table={table} />}
         {shownTrace && (
           <TraceDrawer

@@ -98,7 +98,7 @@ describe("issuer name link", () => {
   it("AK-X2: no folder is text with No report yet", () => {
     const cell = issuerCellText(null);
     expect(cell.querySelector("a")).toBeNull();
-    expect(cell.textContent).toBe("EAcmeNo report yet");
+    expect(cell.textContent).toBe("EAcme No report yet");
   });
 
   it("AK-X7: the folder .. draws no link", () => {

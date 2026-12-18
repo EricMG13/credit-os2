@@ -1,6 +1,6 @@
 """What is served before sign-in under the test-only switch (K3a.2, K3a.3).
 
-``make_server(..., passcode_routes=True)`` serves the front page and its files without a session.
+An account-backed interactive server serves the front page and its files without a session.
 The route inventory is the one ``tests/test_auth_deny_by_default.py`` builds from the code, reused
 here, not copied. The policy is written out below word for word from the spec (section 7). Expected
 statuses are written by hand. No network beyond the test's own localhost servers.
@@ -136,7 +136,7 @@ def front(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Server, st
     accounts = base / "accounts"
     with (
         TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root,
-        serving(Path(root), web, sign_in=True, accounts_dir=accounts, passcode_routes=True) as s,
+        serving(Path(root), web, sign_in=True, accounts_dir=accounts) as s,
     ):
         yield s, mint(accounts), web
 
@@ -351,7 +351,7 @@ def test_sixteen_assets_pass_and_seventeen_stop_the_start(
     monkeypatch.setattr(react_frontend, "Scheduler", made)
     with (
         pytest.raises(ValueError),
-        serving(root, web, sign_in=True, accounts_dir=tmp_path / "accounts", passcode_routes=True),
+        serving(root, web, sign_in=True, accounts_dir=tmp_path / "accounts"),
     ):
         pytest.fail("the server started with 17 front assets")
 
@@ -360,9 +360,7 @@ def test_without_a_front_page_the_server_starts_and_sign_in_is_404(
     tmp_path: Path, root: Path
 ) -> None:
     web = write_web(tmp_path / "web", front=False)
-    with serving(
-        root, web, sign_in=True, accounts_dir=tmp_path / "a", passcode_routes=True
-    ) as server:
+    with serving(root, web, sign_in=True, accounts_dir=tmp_path / "a") as server:
         assert get(server, "/sign-in")[0] == 404
         assert get(server, "/auth/me")[0] == 200
 
@@ -372,7 +370,7 @@ def test_the_page_and_its_files_need_no_store_read(
 ) -> None:
     web = front_folder(tmp_path / "web")
     accounts = tmp_path / "accounts"
-    with serving(root, web, sign_in=True, accounts_dir=accounts, passcode_routes=True) as s:
+    with serving(root, web, sign_in=True, accounts_dir=accounts) as s:
         token = mint(accounts)
         assert get(s, "/sign-in", token)[0] == 303  # with a session the store is read
 
@@ -386,31 +384,23 @@ def test_the_page_and_its_files_need_no_store_read(
         assert get(s, "/front-assets/plain.js")[:2] == (200, SERVED["plain.js"])
 
 
-# -- the switch -----------------------------------------------------------------------------------
-
-
-def test_without_the_switch_the_files_are_not_served(tmp_path: Path, root: Path) -> None:
+def test_without_an_account_store_the_front_page_and_assets_are_not_served(
+    tmp_path: Path, root: Path
+) -> None:
     web = front_folder(tmp_path / "web")
-    accounts = tmp_path / "accounts"
-    with serving(root, web, sign_in=True, accounts_dir=accounts) as server:
-        token = mint(accounts)
+    with serving(root, web) as server:
         for name in SERVED:
-            assert get(server, f"/front-assets/{name}")[0] == 401
-            status, body, _ = get(server, f"/front-assets/{name}", token)
-            assert status != 200 and body != SERVED[name]
-        assert get(server, "/sign-in")[1] != FRONT  # the old page, whatever it is
+            status, body, _ = get(server, f"/front-assets/{name}")
+            assert status == 404 and body != SERVED[name]
+        assert get(server, "/sign-in")[0] == 404
 
 
-def test_the_switch_needs_an_account_store(tmp_path: Path, root: Path) -> None:
+def test_explicit_sign_in_needs_an_account_store(tmp_path: Path, root: Path) -> None:
     web = write_web(tmp_path / "web")
-    with pytest.raises(ValueError), serving(root, web, passcode_routes=True):
+    with pytest.raises(ValueError), serving(root, web, sign_in=True):
         pytest.fail("the server started without an account store")
 
 
-def test_serve_and_the_launcher_cannot_reach_the_switch() -> None:
-    assert "passcode_routes" in inspect.signature(make_server).parameters
-    serve = inspect.signature(react_frontend.serve).parameters
-    assert "passcode_routes" not in serve
-    assert all(p.kind is not inspect.Parameter.VAR_KEYWORD for p in serve.values())
-    launcher = Path(inspect.getsourcefile(react_frontend) or "").with_name("__main__.py")
-    assert "passcode_routes" not in launcher.read_text(encoding="utf-8")
+def test_the_test_only_route_switch_is_removed() -> None:
+    assert "passcode_routes" not in inspect.signature(make_server).parameters
+    assert "passcode_routes" not in inspect.signature(react_frontend.serve).parameters

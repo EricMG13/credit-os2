@@ -19,14 +19,16 @@ export function TextLink({
   children,
   grey = false,
   className,
+  ariaLabel,
 }: {
   href: string;
   children: string;
   grey?: boolean;
   className?: string;
+  ariaLabel?: string;
 }) {
   return (
-    <a href={href} className={cx(textLinkClass(grey), className)}>
+    <a href={href} aria-label={ariaLabel} className={cx(textLinkClass(grey), className)}>
       <span data-text>{children}</span>
     </a>
   );

@@ -4,8 +4,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { entry, section, table } from "../overview/rows.fixture";
+import { regionNamed } from "../regionQueries";
 import { leadProps } from "./fixtures/load";
 import { measuredAs } from "./lead.fixture";
+import { modulePage } from "./lead.page";
 import { PeerBenchmarkLead } from "./peerBenchmark";
 import { chartTitles } from "./kit/UnreadFigures";
 import { PEER_HEADINGS, bandGapText, readPeerBenchmark, valueOf } from "./peerBenchmarkData";
@@ -147,8 +149,12 @@ describe("peerBenchmarkData: what the contract tables say", () => {
     const row = document.querySelector('[data-row="Net margin"]');
     // The low label is the module's "(2.0)", not "−2.0"; the band starts left of the median tick.
     expect(row?.textContent).toContain("low (2.0)%");
-    expect(row?.textContent).toContain("issuer n.m.");
-    expect(row?.textContent).not.toMatch(/not supplied/i);
+    const caption = screen.getByText("issuer n.m.", { exact: true });
+    const metric = row?.closest("li");
+    expect(metric).toContainElement(caption);
+    expect(caption).toBeVisible();
+    expect(caption.closest("svg")).toBeNull();
+    expect(metric?.textContent).not.toMatch(/not supplied/i);
     const band = row?.querySelector("[data-band]");
     expect(num(band, "x")).toBeLessThan(num(row?.querySelector("[data-median]"), "x1"));
     // The axis runs through zero: its ticks include a negative one.
@@ -178,10 +184,17 @@ describe("peerBenchmarkData: what the contract tables say", () => {
       />,
     );
     const margin = document.querySelector('[data-row="Margin"]');
-    expect(margin?.textContent).toContain("issuer n.m.");
     const cover = document.querySelector('[data-row="Cover"]');
-    expect(cover?.textContent).toContain("issuer: no filing");
-    for (const row of [margin, cover]) expect(row?.textContent).not.toMatch(/not supplied/i);
+    for (const [row, caption] of [
+      [margin, screen.getByText("issuer n.m.", { exact: true })],
+      [cover, screen.getByText("issuer: no filing", { exact: true })],
+    ] as const) {
+      const metric = row?.closest("li");
+      expect(metric).toContainElement(caption);
+      expect(caption).toBeVisible();
+      expect(caption.closest("svg")).toBeNull();
+      expect(metric?.textContent).not.toMatch(/not supplied/i);
+    }
   });
 
   it("states a shared reason once: low, median and high all 'only two peers reported it'", () => {
@@ -235,6 +248,35 @@ describe("peerBenchmarkData: what the contract tables say", () => {
 });
 
 describe("PeerBenchmarkLead", () => {
+  it("U15-06 places a missing issuer reason outside the plot and keeps a genuine zero on the scale", () => {
+    // A separate synthetic metric uses the same seven-peer range with a reported issuer zero.
+    const zeroRow = ["FFO / debt, zero issuer", "0", "8.0", "12.5", "19.0", "7", "%", ""];
+    render(modulePage(peers([...PERCENT, zeroRow], MULTIPLES), "CP-1C", "Peer benchmark"));
+    const range = regionNamed("Peer range");
+    const chart = within(range);
+    const absent = chart.getByRole("img", {
+      name: /^FFO \/ debt:.*peer low 8\.0%.*median 12\.5%.*peer high 19\.0%.*7 peers/u,
+    });
+    expect(absent.querySelector("[data-band]")).not.toBeNull();
+    expect(absent.querySelector("[data-issuer]")).toBeNull();
+    expect(
+      chart.getByRole("img", {
+        name: /^Total leverage: peer low 3\.2x, median 4\.5x, peer high 5\.8x, issuer 6\.1x\. 7 peers\.$/u,
+      }),
+    ).toBeVisible();
+    const zero = chart.getByRole("img", { name: /^FFO \/ debt, zero issuer:.*issuer 0%/u });
+    const dot = zero.querySelector("[data-issuer]");
+    const origin = [...range.querySelectorAll("[data-axis] text")].find(({ textContent }) =>
+      /^0%$/u.test(textContent),
+    );
+    expect(dot).toHaveAttribute("data-issuer", "0");
+    expect(origin).toBeDefined();
+    expect(dot).toHaveAttribute("cx", origin?.getAttribute("x"));
+    const reason = chart.getByText(/issuer FFO is not stated/u);
+    expect(reason).toBeVisible();
+    expect(reason.closest("svg")).toBeNull();
+  });
+
   it("draws the band, the median tick and the issuer in proportion on one axis per unit", () => {
     const { container } = render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
     const tile = screen.getByRole("region", { name: "Peer range, percent metrics" });
@@ -288,14 +330,16 @@ describe("PeerBenchmarkLead", () => {
     expect(within(multiples).getAllByText("7 peers")).toHaveLength(2);
   });
 
-  it("draws the band with a hatched issuer slot and the reason when the issuer is missing", () => {
+  it("draws the band with the missing issuer reason in the same row outside the SVG", () => {
     render(<PeerBenchmarkLead {...leadProps(peers(PERCENT, MULTIPLES))} />);
     const tile = screen.getByRole("region", { name: "Peer range, percent metrics" });
     const row = tile.querySelector('[data-row="FFO / debt"]');
     expect(row?.querySelector("[data-band]")).not.toBeNull();
     expect(row?.querySelector("[data-issuer]")).toBeNull();
-    expect(row?.querySelector('[data-gap="issuer: issuer FFO is not stated"]')).not.toBeNull();
-    expect(row?.textContent).toContain("issuer: issuer FFO is not stated");
+    const reason = within(tile).getByText("issuer: issuer FFO is not stated", { exact: true });
+    expect(reason).toBeVisible();
+    expect(reason.closest("li")).toBe(row?.closest("li"));
+    expect(reason.closest("svg")).toBeNull();
   });
 
   it("gives Not stated a gap-styled hatch legend swatch distinct from the peer range bar", () => {

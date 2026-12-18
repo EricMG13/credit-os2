@@ -239,3 +239,40 @@ describe("what Sources says it leaves out", () => {
     expect(page().getByRole("grid", { name: "Sources" })).toBeTruthy();
   });
 });
+
+describe("U21-09 a source's status and reason read once", () => {
+  const SENTENCE = "The feed returned an error at the last 3 checks";
+  const occurrences = (text: string) => text.split(SENTENCE).length - 1;
+
+  it("U21-09 draws a health note identical to the failing reason once in the table row", () => {
+    show(
+      "/signal/main/settings/sources",
+      withMain((scene) => {
+        const source = scene.snapshot.settings.sources.find(
+          (one) => one.id === "northgate-ratings",
+        );
+        if (source === undefined) throw new Error("main has Northgate Ratings");
+        Object.assign(source, { reason: SENTENCE, healthNote: SENTENCE });
+      }),
+    );
+    const row = rows().find((one) => one.textContent.includes("Northgate Ratings"));
+    expect(occurrences(row?.textContent ?? "")).toBe(1);
+  });
+
+  it("U21-09 keeps a reason and a different note as two statements", () => {
+    const NOTE = "Last good response 2 Nov";
+    show(
+      "/signal/main/settings/sources",
+      withMain((scene) => {
+        const source = scene.snapshot.settings.sources.find(
+          (one) => one.id === "northgate-ratings",
+        );
+        if (source === undefined) throw new Error("main has Northgate Ratings");
+        Object.assign(source, { reason: SENTENCE, healthNote: NOTE });
+      }),
+    );
+    const row = rows().find((one) => one.textContent.includes("Northgate Ratings"));
+    expect(occurrences(row?.textContent ?? "")).toBe(1);
+    expect(row?.textContent).toContain(NOTE);
+  });
+});

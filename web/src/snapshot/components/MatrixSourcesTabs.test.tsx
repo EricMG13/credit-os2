@@ -102,6 +102,26 @@ describe("Sources tab", () => {
     expect(digests).toHaveTextContent("def");
   });
 
+  it.each([
+    {
+      reason: "The EBITDA bridge is not in this run.",
+      limitations: ["The EBITDA bridge is not in this run."],
+      count: 1,
+    },
+    { reason: "unclassified", limitations: [], count: 0 },
+    { reason: "needs add-back ids in the bridge", limitations: [], count: 1 },
+  ])("lists the bridge reason '$reason' $count time(s) in Edit and Reader", (testCase) => {
+    const { reason, limitations, count } = testCase;
+    draw("#sources", (payload) => {
+      payload.ebitdaBridge.gapReason = reason;
+      payload.sources.limitations = limitations;
+    });
+    const reasons = () => within(region("Run and limitations")).queryAllByText(reason);
+    expect(reasons()).toHaveLength(count);
+    click("Reader");
+    expect(reasons()).toHaveLength(count);
+  });
+
   it("filters the register by text and by kind", () => {
     draw("#sources");
     const register = region("Provenance register");

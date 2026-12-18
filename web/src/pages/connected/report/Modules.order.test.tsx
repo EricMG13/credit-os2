@@ -143,12 +143,12 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
     passage(CONTRARY, 8),
     TRANSMISSION,
   ]);
+  // U-15 (f4c9ba721, cp2.fixed.test.tsx "no empty rank or horizon shells"): a ranked or outlook slot
+  // with nothing written draws no card; the header's Sources count carries it as a gap instead.
   const names = [
     "Credit analysis",
     "Findings",
-    "Ranked strengths and weaknesses",
     "Credit-risk transmission",
-    "Outlook",
     "Statements and records",
   ];
   const regions = names.map((name, at) =>
@@ -157,13 +157,17 @@ it("keeps the Fundamental credit slots in reading order and the limitation in it
   regions.slice(1).forEach((region, index) => {
     expect(regions[index]?.compareDocumentPosition(region)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
+  expect(screen.queryByRole("region", { name: "Ranked strengths and weaknesses" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Outlook" })).toBeNull();
   const findings = within(regionNamed("Findings")); // G-6
   // C-S2-I2: a lead-less paragraph is drawn in full, no summary to open
   expect(findings.getByText("Key findings says so.")).toBeVisible();
   fireEvent.click(
     within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
       // G-6
-      name: /^Sources · 1 limitation/,
+      // U-15 (f4c9ba721): the empty ranked and outlook slots count as gaps, so the name reads 2 gaps;
+      // the limitation is still reached in the drawer below.
+      name: /^Sources · 2 gaps/,
     }),
   ); // G-8
   expect(within(screen.getByRole("dialog")).getByText(/Limitations says so/)).toBeVisible();
@@ -325,10 +329,11 @@ it("keeps the header, slots and Evidence link when a Fundamental credit handoff 
     "No records in this run",
   );
   // G-6: an unfilled slot draws no card; the header's source icon counts it and links to Evidence.
+  // U-15 (f4c9ba721): the wholly empty ranked and outlook slots are counted too, so four gaps, not two.
   expect(screen.queryByRole("region", { name: "Credit-risk transmission" })).toBeNull(); // G-6
   fireEvent.click(
     within(screen.getByRole("region", { name: "Credit analysis" })).getByRole("button", {
-      name: "Sources · 2 gaps",
+      name: "Sources · 4 gaps",
     }), // G-6
   );
   expect(

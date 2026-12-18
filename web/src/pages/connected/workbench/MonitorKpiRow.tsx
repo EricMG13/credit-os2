@@ -41,6 +41,9 @@ export function MonitorKpiRow({
   const { monitor: m, portfolioSummary: fund, totalCount: total } = data;
   if (!m) return null;
   const stated = Object.values(m.outlooks).reduce((s, c) => s + c, 0);
+  const hasPreview =
+    data.excludedCounts.preview > 0 || data.rows.some((r) => r.runState === "Test preview");
+  const scopeCount = `${String(total)} ${total === 1 ? "issuer" : "issuers"} in scope`;
   const rating = m.medianRank === null ? "–" : (ratings[m.medianRank - 1] ?? "–");
   const pulse = fund
     ? [
@@ -67,7 +70,7 @@ export function MonitorKpiRow({
             )}
           </>,
         ]
-      : ["RV book not loaded"];
+      : ["Spreads and price changes unavailable"];
   const coverage = fund
     ? countValues(["Covered", "Uncovered"], {
         Covered: fund.matchedPositions,
@@ -75,12 +78,7 @@ export function MonitorKpiRow({
       })
     : countValues(delivery, m.runStates);
   const tiles = [
-    [
-      "Scope coverage",
-      coverage,
-      fund?.weightLabel && serviceText(fund.weightLabel),
-      `Rated: ${String(m.rated)} of ${String(total)}`,
-    ],
+    ["Scope coverage", coverage, fund?.weightLabel && serviceText(fund.weightLabel)],
     [
       "Composite rating & outlook",
       <>
@@ -93,13 +91,14 @@ export function MonitorKpiRow({
           />
         )}
       </>,
-      `${String(m.rated)} / ${String(total)} rated`,
+      `Eligible rated: ${String(m.rated)} of ${scopeCount}`,
+      hasPreview && "Test preview ratings are excluded from aggregates",
       counts(Object.keys(m.outlooks).sort(), m.outlooks) || "–",
       `${String(stated)} / ${String(m.rated)} outlook or watch stated`,
     ],
     [
       "Proposed rec mix",
-      showRec ? countValues(recs, m.recommendations) : "Select a recommendation reference",
+      showRec ? countValues(recs, m.recommendations) : "No reference selected",
       showRec && `${String(m.cappedCount)} capped · Proposed`,
     ],
     [fund ? "Mandate pulse" : "Market pulse", ...pulse],

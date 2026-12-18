@@ -151,9 +151,7 @@ export function CleanErrorState(props: {
                   aria-busy={isRetrying || undefined}
                   className="cs-util-btn"
                 >
-                  {isRetrying
-                    ? (props.pendingLabel ?? "Retrying…")
-                    : (props.retryLabel ?? "Try again")}
+                  {props.retryLabel ?? "Try again"}
                 </button>
               )}
               {props.actions}

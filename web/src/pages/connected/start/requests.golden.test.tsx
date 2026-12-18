@@ -414,7 +414,7 @@ describe("the requests the Start run page sends", { timeout: 30000 }, () => {
     await reviewAndDecide();
     await submitWith("Submit run", "Start no-cost test");
     await screen.findByText(/Submitting again is safe/);
-    await submitWith("Submit run", "Start no-cost test");
+    await submitWith("Submit run", "Retry no-cost test");
     await waitFor(() => {
       expect(navigate).toHaveBeenCalledWith("/run/20261124-120000-01");
     });

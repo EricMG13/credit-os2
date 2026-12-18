@@ -1,12 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useState,
-  useSyncExternalStore,
-  type ComponentType,
-} from "react";
+import { Suspense, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
@@ -18,64 +10,26 @@ import { LandingPage } from "../../clean-sheet/LandingPage";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { AdminConsole } from "../../clean-sheet/AdminConsole";
 import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/RecoveryStates";
-import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
-import { COVERAGE_META_ADDRESS } from "./workbench/workbenchApi";
 import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
 import { readAccount } from "./account";
 import { useGlobalPaletteItems } from "./paletteBridge";
+import {
+  AccountSettings,
+  Coverage,
+  HelpPage,
+  ReportLibrary,
+  ReportReader,
+  RunActivity,
+  RunProgress,
+  SignalLive,
+  StartRun,
+  routeOf,
+  type Route,
+} from "./connectedRoutes";
 
-type PageFile<P> = { default: ComponentType<P> };
-
-/**
- * A page kept in its own file, asked for once. Asked for ahead and already answered when first
- * drawn, it is drawn in that drawing, or fails in it, with no loading state between; React keeps a
- * loading state it has shown on screen for 300 ms however soon the file arrives. Drawn before the
- * answer, it waits on that same request as any lazy page does.
- */
-function page<P extends object>(load: () => Promise<ComponentType<P>>) {
-  type Answer = (file: (file: PageFile<P>) => void, failed: (failure: unknown) => void) => void;
-  let asked: Promise<PageFile<P>> | undefined;
-  let answered: Promise<PageFile<P>> | undefined;
-  // React draws an answer already given only when `then` answers as it is called.
-  const answer = (then: Answer) => {
-    answered = { then } as unknown as Promise<PageFile<P>>;
-  };
-  const ask = () => {
-    if (asked) return asked;
-    asked = load().then((component) => ({ default: component }));
-    asked.then(
-      (file) => {
-        answer((loaded) => {
-          loaded(file);
-        });
-      },
-      (failure: unknown) => {
-        answer((_, failed) => {
-          failed(failure);
-        });
-      },
-    );
-    return asked;
-  };
-  return Object.assign(
-    lazy(() => answered ?? ask()),
-    { ask },
-  );
-}
-
-const ReportLibrary = page(() => import("./LibraryIndex").then((file) => file.ReportLibrary));
-const AccountSettings = page(() =>
-  import("./AccountSettings").then((file) => file.AccountSettings),
-);
-const HelpPage = page(() => import("./HelpPage").then((file) => file.HelpPage));
-const Coverage = page(() => import("./Coverage").then((file) => file.Coverage));
-const ReportReader = page(() => import("./ReportLibrary").then((file) => file.ReportReader));
-const RunActivity = page(() => import("./RunActivity").then((file) => file.RunActivity));
-const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
-const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
-const SignalLive = page(() => import("../signal/live/SignalLive").then((file) => file.SignalLive));
+export { preloadPage } from "./connectedRoutes";
 
 /** `bleed`: the page is drawn edge to edge, so the loading state takes the padding the shell left out. */
 function LoadingPage({ bleed = false }: { bleed?: boolean }) {
@@ -116,84 +70,6 @@ const START_ACTION = { href: "/start", label: "Start run" };
 
 function assign(path: string) {
   window.location.assign(path);
-}
-
-function reportFolder(path: string) {
-  const segment = /^\/report\/([^/]+)\/?$/.exec(path)?.[1];
-  if (!segment) return null;
-  try {
-    const folder = decodeURIComponent(segment);
-    return !/[^\p{Letter}\p{Number}_. -]/u.test(folder) && folder !== "." && folder !== ".."
-      ? folder
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
-
-type Route =
-  | { kind: "workspace" | "settings" | "help"; signal: boolean }
-  | { kind: "landing" }
-  | { kind: "admin" }
-  | { kind: "library" }
-  | { kind: "coverage" }
-  | { kind: "run-list" }
-  | { kind: "run"; id: string }
-  | { kind: "report"; id: string }
-  | { kind: "start" }
-  | { kind: "signal" }
-  | { kind: "missing" };
-
-/** `signal`: the server hosts Signal and this is not a read-only preview; without it /signal is no page. */
-function routeOf(path: string, signal: boolean, signedIn = false): Route {
-  if (signedIn && (path === "/workspace" || path === "/workspace/"))
-    return { kind: "workspace", signal };
-  if (path === "/landing" || path === "/landing/") return { kind: "landing" };
-  if (path === "/admin" || path === "/admin/") return { kind: "admin" };
-  if (path === "/settings" || path === "/settings/") return { kind: "settings", signal };
-  if (path === "/help" || path === "/help/") return { kind: "help", signal };
-  if (path === "/" || path === "/index.html") return { kind: "library" };
-  if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
-  if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
-  if (path === "/start" || path === "/start/") return { kind: "start" };
-  if (signal && (path === "/signal" || path === "/signal/")) return { kind: "signal" };
-  const run = RUN.exec(path)?.[1];
-  if (run) return { kind: "run", id: run };
-  const report = reportFolder(path);
-  return report ? { kind: "report", id: report } : { kind: "missing" };
-}
-
-function preloadWithData(chunk: { ask: () => Promise<unknown> }, address: string) {
-  const drop = trackAhead(address);
-  return chunk.ask().then(
-    () => undefined,
-    () => {
-      drop();
-    },
-  );
-}
-
-/**
- * Ask for the file that draws this route. For the library, reports, and coverage, start their
- * first data request in parallel with loading the page file, evicting it if the chunk fails.
- */
-export function preloadPage(path: string, readOnly: boolean, signal = false): Promise<unknown> {
-  watchSessionEnd(); // before the first page read below, so a 401 on it is noticed
-  const route = routeOf(path, signal && !readOnly);
-  const unloaded = () => undefined;
-  if (route.kind === "library") return preloadWithData(ReportLibrary, LIBRARY_ADDRESS);
-  if (route.kind === "report") return preloadWithData(ReportReader, snapshotAddress(route.id));
-  if (route.kind === "coverage") return preloadWithData(Coverage, COVERAGE_META_ADDRESS);
-  if (route.kind === "settings") return AccountSettings.ask().catch(unloaded);
-  if (route.kind === "help") return HelpPage.ask().catch(unloaded);
-  if (readOnly) return Promise.resolve();
-  if (route.kind === "start") return StartRun.ask().catch(unloaded);
-  if (route.kind === "run-list") return RunActivity.ask().catch(unloaded);
-  if (route.kind === "run") return RunProgress.ask().catch(unloaded);
-  if (route.kind === "signal") return SignalLive.ask().catch(unloaded);
-  return Promise.resolve();
 }
 
 /**
@@ -249,7 +125,6 @@ function CurrentPage({
   mode,
   readOnly,
   navigate,
-  signalProfileRevision,
   signIn,
   signedIn,
   signal,
@@ -262,7 +137,6 @@ function CurrentPage({
   mode: Mode;
   readOnly: boolean;
   navigate: (path: string) => void;
-  signalProfileRevision: number;
   signIn: boolean;
   signedIn: boolean;
   signal: boolean;
@@ -276,7 +150,6 @@ function CurrentPage({
         signIn={signIn && mode === "live" && !readOnly}
         readOnly={readOnly}
         signal={route.signal}
-        profileRevision={signalProfileRevision}
       />
     );
   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
@@ -298,13 +171,12 @@ function CurrentPage({
         from={prior ?? undefined}
         initialIssuer={draftIssuer ?? undefined}
         signIn={signIn}
-        profileRevision={signalProfileRevision}
       />
     );
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
-  if (route.kind === "signal") return <SignalLive profileRevision={signalProfileRevision} />;
+  if (route.kind === "signal") return <SignalLive />;
   return <PageNotFound readOnly={readOnly} />;
 }
 
@@ -315,8 +187,8 @@ function CurrentPage({
  */
 type AdminAccess = "off" | "loading" | "admin" | "other";
 
-function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
-  const [verdict, setVerdict] = useState<{ revision: string; admin: boolean } | null>(null);
+function useAdminAccess(signedIn: boolean, revision: number): AdminAccess {
+  const [verdict, setVerdict] = useState<{ revision: number; admin: boolean } | null>(null);
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
@@ -372,12 +244,8 @@ export function ConnectedApp({
   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
   const [preview, setPreview] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [signalProfileRevision, setSignalProfileRevision] = useState(0);
   const [accountRestores, setAccountRestores] = useState(0);
-  const adminAccess = useAdminAccess(
-    signedIn,
-    `${String(signalProfileRevision)}:${String(accountRestores)}`,
-  );
+  const adminAccess = useAdminAccess(signedIn, accountRestores);
   const admin = adminAccess === "admin";
   const routed = routeOf(path, hasSignal, signedIn);
   // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
@@ -419,7 +287,7 @@ export function ConnectedApp({
       label: "Platform overview",
       href: "/landing",
       group: "Destinations",
-      detail: "Workspace readiness & modules",
+      detail: readOnly ? "Published reports and Coverage" : "Published reports and run counts",
     },
     ...(signedIn
       ? [
@@ -428,7 +296,7 @@ export function ConnectedApp({
             label: "Workspace",
             href: "/workspace",
             group: "Destinations" as const,
-            detail: "Executive desk home",
+            detail: "Desk status and destinations",
           },
         ]
       : []),
@@ -448,19 +316,13 @@ export function ConnectedApp({
           <NotificationsBell readOnly={readOnly} signal={hasSignal} watch={signedIn} />
         ) : undefined
       }
-      account={
-        signedIn ? (
-          <AccountControl
-            key={accountRestores}
-            onProfileUpdated={() => {
-              setSignalProfileRevision((value) => value + 1);
-            }}
-          />
-        ) : undefined
-      }
+      account={signedIn ? <AccountControl key={accountRestores} /> : undefined}
       // Screen map, "On every screen": Start run is the bar's primary action, except on itself.
       action={
-        route.kind === "start" || route.kind === "workspace" || !canStartRun(readOnly, preview)
+        route.kind === "start" ||
+        route.kind === "workspace" ||
+        (signedIn && sessionEnded) ||
+        !canStartRun(readOnly, preview)
           ? undefined
           : START_ACTION
       }
@@ -477,7 +339,6 @@ export function ConnectedApp({
               mode={mode}
               readOnly={readOnly}
               navigate={navigate}
-              signalProfileRevision={signalProfileRevision}
               signIn={signIn}
               signedIn={signedIn}
               signal={hasSignal}

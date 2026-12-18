@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { judgeFrames, option, parseChannel, summarizeRecords } from "./front-proof.mjs";
+import {
+  judgeFrames,
+  option,
+  parseChannel,
+  parseProofMode,
+  summarizeRecords,
+} from "./front-proof.mjs";
 
 test("option returns fallback when absent and rejects missing or flag-like values", () => {
   assert.equal(option("channel", "msedge", ["node", "front-proof.mjs"]), "msedge");
@@ -32,6 +38,18 @@ test("parseChannel accepts chrome and msedge and rejects unknown channels", () =
   ]) {
     assert.throws(() => parseChannel(argv), /--channel must be chrome or msedge/u);
   }
+});
+
+test("proof mode defaults to all checks and only accepts the two explicit splits", () => {
+  const command = ["node", "front-proof.mjs"];
+  assert.equal(parseProofMode(command), "full");
+  assert.equal(parseProofMode([...command, "--mode", "full"]), "full");
+  assert.equal(parseProofMode([...command, "--mode", "functional"]), "functional");
+  assert.equal(parseProofMode([...command, "--mode=frames"]), "frames");
+  assert.throws(
+    () => parseProofMode([...command, "--mode", "none"]),
+    /Unknown front-page proof mode/u,
+  );
 });
 
 test("judgeFrames guards empty gaps and marks saturated runners as unjudged", () => {

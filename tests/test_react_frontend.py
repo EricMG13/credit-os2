@@ -291,6 +291,7 @@ def test_activity_uses_the_pinned_cap_and_curates_native_events(hosted: _Server)
     activity.write(layout, {"updated": "", "held": held, "runs": []})
     record = json.loads(request(hosted, "/connected/activity/activity")[1])
     assert record["modules"] == [["CP-0", "done"], ["CP-1", "stopped"], ["Report", "waiting"]]
+    assert record["stopped_module"] is None
     assert record["held_reason"] == ""  # interrupted: ended, not held
     saved = runs.load_readable(layout)[0]
     runs.save(
@@ -301,7 +302,8 @@ def test_activity_uses_the_pinned_cap_and_curates_native_events(hosted: _Server)
         reason.startswith("the library could not be rebuilt (") and str(layout.root) not in reason
     )
     append_event(directory, "module_started", module="CP-1")  # a later launch runs again
-    assert json.loads(request(hosted, "/connected/activity/activity")[1])["held_reason"] == ""
+    record = json.loads(request(hosted, "/connected/activity/activity")[1])
+    assert record["held_reason"] == "" and "stopped_module" not in record
     (directory / EVENTS).write_text("invalid event\n{}\n", encoding="utf-8")
     assert json.loads(request(hosted, "/connected/activity/activity")[1])["events"] is None
     assert request(hosted, "/connected/activity/unknown")[0] == 404

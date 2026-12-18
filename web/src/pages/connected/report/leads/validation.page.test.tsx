@@ -263,3 +263,38 @@ Committee use is restricted.
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   }
 });
+
+it.each([false, true])(
+  "U16-06 omits a remediation scaffold with explicit zero gap source=%s",
+  (statedZero) => {
+    const entry = proof();
+    const kept = ["Findings", "Bottom line", "Key findings", "Clearance verdict"];
+    entry.sections = entry.sections.filter(
+      ({ heading }) => kept.includes(heading) || (statedZero && heading === "Gaps"),
+    );
+    renderValidationPage(entry);
+    const clearance = within(region("Clearance"));
+    expect(clearance.getByText("Restricted", { exact: true, selector: "span" })).toBeVisible();
+    // The Table view stays mounted (hidden) beside the Figure and repeats the Scope cell, so the
+    // visible scope is selected by its element, as the Restricted badge above is.
+    expect(
+      clearance.getByText("Synthetic review only", { exact: true, selector: "p" }),
+    ).toBeVisible();
+    const severities = clearance.queryByRole("group", { name: "Gaps by severity" });
+    if (statedZero) {
+      if (!severities) throw new Error("The explicit zero source must keep the severity counts");
+      const counts = within(severities);
+      expect(counts.getAllByRole("button")).toHaveLength(4);
+      for (const severity of ["Critical", "Material", "Minor", "Scope limit"]) {
+        expect(
+          counts.getByRole("button", { name: new RegExp(`^${severity}\\s*0$`, "u") }),
+        ).toBeVisible();
+      }
+    } else {
+      expect(severities).toBeNull();
+    }
+    expect(screen.getByText("Interest cover is thin at 3.1x", { exact: true })).toBeVisible();
+    expect.soft(screen.queryByRole("region", { name: /^Remediation$/u })).toBeNull();
+    expect.soft(navLabels()).not.toContain("Remediation");
+  },
+);

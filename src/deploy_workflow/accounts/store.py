@@ -182,8 +182,14 @@ CREATE TABLE sign_in_attempts(
 );
 """
 
+_MIGRATION_4 = """
+UPDATE sessions SET expires_at = created_at;
+DROP TABLE passcodes;
+DROP TABLE registration_attempts;
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
-MIGRATIONS = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3]
+MIGRATIONS = [_MIGRATION_1, _MIGRATION_2, _MIGRATION_3, _MIGRATION_4]
 
 
 @dataclass(frozen=True)
@@ -203,7 +209,7 @@ class Account:
 
 
 def pair_identity_key(tenant_id: str, object_id: str) -> str:
-    """The identity text of an Entra identity: the pair as compact JSON. Signal hashes it, so
+    """The stored legacy identity pair as compact JSON. Signal hashes it, so
     this one call is the only place the text is made."""
     return json.dumps((tenant_id, object_id), separators=(",", ":"))
 
@@ -499,13 +505,6 @@ def effective_analyst_name(account: Account) -> str | None:
     return analyst_names.derive_analyst_name(account.given_name, account.family_name)
 
 
-def account_by_identity(db: sqlite3.Connection, tenant_id: str, object_id: str) -> Account | None:
-    row = db.execute(
-        "SELECT * FROM accounts WHERE identity_key=?", (pair_identity_key(tenant_id, object_id),)
-    ).fetchone()
-    return _account(row) if row else None
-
-
 def account_by_id(db: sqlite3.Connection, account_id: int) -> Account | None:
     row = db.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
     return _account(row) if row else None
@@ -613,53 +612,6 @@ def _display_name(db: sqlite3.Connection, cleaned: str, email: str) -> str:
     raise Conflict(f"the display name {cleaned!r} and its two bracketed forms are taken")
 
 
-def register_reader(  # noqa: PLR0913 - the interface is fixed: one keyword per account field
-    db: sqlite3.Connection,
-    *,
-    tenant_id: str,
-    object_id: str,
-    name: str,
-    email: str,
-    given_name: str | None,
-    family_name: str | None,
-    now: datetime,
-) -> Account:
-    """Get or create the reader account for an identity, in one write transaction."""
-    created = utc_text(now)
-    for label, value in (("tenant id", tenant_id), ("object id", object_id), ("email", email)):
-        if not value.strip():
-            raise StoreError(f"the account has no {label}")
-    if any(unicodedata.category(ch) in _UNPRINTABLE for ch in email):
-        raise StoreError("the account's email holds characters that cannot be printed")
-    with write_transaction(db):
-        existing = account_by_identity(db, tenant_id, object_id)
-        if existing is not None:
-            return existing
-        cleaned = _clean(name)
-        if not cleaned:
-            raise StoreError("the account has no name")
-        display = _display_name(db, cleaned, email)
-        cursor = db.execute(
-            "INSERT INTO accounts(identity_key, display_name, email, given_name,"
-            " family_name, profile_type, created_at, disabled)"
-            " VALUES (?, ?, ?, ?, ?, 'reader', ?, 0)",
-            (
-                pair_identity_key(tenant_id, object_id),
-                display,
-                email,
-                given_name,
-                family_name,
-                created,
-            ),
-        )
-        if cursor.lastrowid is None:
-            raise StoreError("the new account has no row id")
-        account = account_by_id(db, cursor.lastrowid)
-        if account is None:  # raised inside the transaction, so nothing stays committed
-            raise StoreError("the new account could not be read back")
-    return account
-
-
 def _revoke_sessions(db: sqlite3.Connection, account_id: int) -> None:
     # An empty lifetime revokes the token while retaining the sign-in timestamp.
     db.execute("UPDATE sessions SET expires_at=created_at WHERE account_id=?", (account_id,))
@@ -715,27 +667,34 @@ def enable_account_as_admin(
 
 def _require_enabled_admin(db: sqlite3.Connection, actor_id: int) -> None:
     actor = db.execute(
-        "SELECT profile_type, disabled FROM accounts WHERE id=?", (actor_id,)
+        "SELECT profile_type, disabled, identity_key, passcode_set_at FROM accounts WHERE id=?",
+        (actor_id,),
     ).fetchone()
     if actor is None or bool(actor["disabled"]):
         raise ActorDisabled("the acting account is not enabled")
     if actor["profile_type"] != "admin":
         raise NotAdmin("the acting account is not an Admin")
+    if actor["passcode_set_at"] is None and actor["identity_key"] != LOCAL_IDENTITY_KEY:
+        raise NotAdmin("the acting Admin has no passcode")
 
 
 def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_admin: bool) -> None:
     target = db.execute(
-        "SELECT profile_type, disabled FROM accounts WHERE id=?", (account_id,)
+        "SELECT profile_type, disabled, passcode_set_at FROM accounts WHERE id=?", (account_id,)
     ).fetchone()
     if target is None:
         raise Missing(f"no account {account_id}")
-    loses_enabled_admin = (
-        removes_admin and target["profile_type"] == "admin" and not bool(target["disabled"])
+    loses_sign_in_admin = (
+        removes_admin
+        and target["profile_type"] == "admin"
+        and not bool(target["disabled"])
+        and target["passcode_set_at"] is not None
     )
-    if not loses_enabled_admin:
+    if not loses_sign_in_admin:
         return
     enabled_admins = db.execute(
-        "SELECT COUNT(*) FROM accounts WHERE profile_type='admin' AND disabled=0"
+        "SELECT COUNT(*) FROM accounts"
+        " WHERE profile_type='admin' AND disabled=0 AND passcode_set_at IS NOT NULL"
     ).fetchone()[0]
     if enabled_admins == 1:
         raise LastAdmin("keep at least one enabled Admin")
@@ -819,13 +778,22 @@ def set_analyst_name_override(db: sqlite3.Connection, account_id: int, analyst_n
 
 
 def set_analyst_name_override_as_admin(
-    db: sqlite3.Connection, actor_id: int, account_id: int, analyst_name: str
-) -> None:
-    """Set an override after checking the actor's enabled Admin role under the write lock."""
+    db: sqlite3.Connection,
+    actor_id: int,
+    account_id: int,
+    analyst_name: str,
+    *,
+    states_at: datetime | None = None,
+) -> dict[str, object] | None:
+    """Set an override as an Admin, returning the Admin summary when given a time."""
+    _need_zone(states_at)
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
         value = _validate_analyst_name(analyst_name)
         _set_analyst_name_locked(db, account_id, value)
+        if states_at is None:
+            return None
+        return account_summary(db, account_id, states_at=states_at)
 
 
 def validate_local_name(display_name: str) -> str:
@@ -849,7 +817,10 @@ def ensure_local_admin(db: sqlite3.Connection, display_name: str, *, now: dateti
     given_name = parts[0] if len(parts) >= 2 else None
     family_name = parts[-1] if len(parts) >= 2 else None
     with write_transaction(db):
-        existing = account_by_identity(db, "local", "local-user")
+        row = db.execute(
+            "SELECT * FROM accounts WHERE identity_key=?", (LOCAL_IDENTITY_KEY,)
+        ).fetchone()
+        existing = _account(row) if row else None
         if existing is not None:
             if existing.disabled:
                 raise StoreError("the local account is disabled")

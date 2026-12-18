@@ -96,6 +96,22 @@ describe("the comparison portfolio control", () => {
     expect(view.remove).toHaveBeenCalledTimes(1);
   });
 
+  it("U20-02 keeps Read portfolio the foremost action once files are chosen", () => {
+    render(
+      <ComparisonPortfolio view={makeView({ name: "Fund", files: [HOLDINGS] })} busy={false} />,
+    );
+    const read = screen.getByRole("button", { name: "Read portfolio" });
+    expect(read).toBeEnabled();
+    const others = [
+      screen.getByRole("button", { name: "Choose portfolio files" }),
+      screen.getByRole("button", { name: "Remove comparison portfolio" }),
+      screen.getByRole("button", {
+        name: "Remove SYNTHETIC holdings.csv from the comparison portfolio",
+      }),
+    ];
+    for (const other of others) expect(read.className).not.toBe(other.className);
+  });
+
   it("shows what the service read in plain words, with its notes", () => {
     render(
       <ComparisonPortfolio view={makeView({ files: [HOLDINGS], result: READ })} busy={false} />,

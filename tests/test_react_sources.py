@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import errno
 import hashlib
 import json
@@ -23,7 +24,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model import handoff
 from deploy_workflow.model.handoff import _pages
-from react_frontend import _visible_publication, make_server, sources
+from react_frontend import _visible_publication, admission, make_server, sources
 from tests.test_pdf_form_text import make as form_pdf
 
 NAME = "Issuer report.txt"
@@ -615,3 +616,165 @@ def test_source_handles_unsupported_pdf_encryption_filters_and_missing_rev_clean
     )
     src_missing_rev = _run_source(form_pdf())
     assert src_missing_rev.problem is not None and "ValueError" in src_missing_rev.problem
+
+
+def test_visible_publication_redacts_costs_without_mutating_cached_evidence(
+    published: tuple[Layout, dict[str, Any]],
+) -> None:
+    layout, snapshot = published
+    original = {"cap": "16.00", "calls": [{"module": "CP-1", "settled_usd": "2.25"}]}
+    snapshot["workspace"]["runs"]["run-key"]["evidence"]["record"] = original
+    _write_publication(layout, snapshot)
+    cached = admission.published(layout)
+    assert cached is not None
+    cached_record = cached["workspace"]["runs"]["run-key"]["evidence"]["record"]
+    assert cached_record == original
+
+    payload, _ = _visible_publication(layout)
+    visible_record = json.loads(payload)["workspace"]["runs"]["run-key"]["evidence"]["record"]
+
+    assert visible_record == {"calls": [{"module": "CP-1"}]}
+    assert admission.published(layout) is cached
+    assert cached_record == original
+
+
+def test_enrich_uses_zero_deepcopy_and_preserves_input_immutability(
+    published: tuple[Layout, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    layout, original = published
+    original["preview"] = {"title": "retained preview"}
+    original["workspace"]["inputs"] = {"in-1": {"run": "run-key"}}
+    original["workspace"]["models"] = [{"runId": FOLDER}]
+    original["workspace"]["visuals"] = {"chart": [1, 2, 3]}
+    original["workspace"]["runs"]["run-key"]["actionTreatment"] = "keep"
+    original["workspace"]["runs"]["run-key"]["evidence"]["unused"] = [
+        {"name": "Unused.txt", "sha256": "d" * 64, "href": "/stale-unused"}
+    ]
+    original["workspace"]["runs"]["run-key"]["evidence"]["unrecorded"] = [
+        {"name": "Unrecorded.txt", "sha256": "e" * 64, "href": "/stale-unrecorded"}
+    ]
+    original["workspace"]["runs"]["run-no-auth"] = {
+        "folder": "missing-auth",
+        "modules": {"CP-1": {"outputs": ["missing-auth/CP-1.md"]}},
+        "evidence": {
+            "sources": [{"name": "Missing.txt", "sha256": "f" * 64, "href": "/stale-no-auth"}]
+        },
+    }
+    original["chips"] = {
+        f"{OUTPUT}:2": [{"file": NAME, "sha256": SHA, "href": "/stale", "pageHref": "/stale?p=1"}],
+        "missing-auth/CP-1.md:1": [
+            {
+                "file": "Missing.txt",
+                "sha256": "f" * 64,
+                "excerpt": "Retained",
+                "href": "/unverified",
+                "pageHref": "/unverified?page=1",
+            },
+            "non-dict-chip",
+        ],
+    }
+
+    snapshot_before = copy.deepcopy(original)
+    reference = copy.deepcopy(snapshot_before)
+    reference["workspace"]["runs"]["run-key"]["evidence"]["sources"][0]["href"] = _link()
+    reference["workspace"]["runs"]["run-key"]["evidence"]["unused"][0] = {
+        "name": "Unused.txt",
+        "sha256": "d" * 64,
+        "sourceWarning": "published source does not match workflow pin",
+    }
+    reference["workspace"]["runs"]["run-key"]["evidence"]["unrecorded"][0] = {
+        "name": "Unrecorded.txt",
+        "sha256": "e" * 64,
+        "sourceWarning": "published source does not match workflow pin",
+    }
+    reference["workspace"]["runs"]["run-no-auth"]["evidence"]["sources"][0] = {
+        "name": "Missing.txt",
+        "sha256": "f" * 64,
+        "sourceWarning": "missing-auth/workflow.json is missing",
+    }
+    reference["chips"][f"{OUTPUT}:2"] = [
+        {
+            "kind": "issuer_page",
+            "source": NAME,
+            "file": NAME,
+            "sha256": SHA,
+            "hash_matches_inventory": True,
+            "page": 2,
+            "page_end": None,
+            "quote": None,
+            "quote_found": None,
+            "excerpt": RAW[12000:].decode(),
+            "module": None,
+            "codes": [],
+            "line": 2,
+            "label": None,
+            "reason": None,
+            "avatar": "IR",
+            "match": None,
+            "match_at": None,
+            "href": _link(),
+            "pageHref": _link() + "?page=2",
+        }
+    ]
+    reference["chips"]["missing-auth/CP-1.md:1"][0].pop("href")
+    reference["chips"]["missing-auth/CP-1.md:1"][0].pop("pageHref")
+
+    def fail_deepcopy(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("sources.enrich must not call copy.deepcopy")
+
+    monkeypatch.setattr(copy, "deepcopy", fail_deepcopy)
+    enriched = sources.enrich(original, layout.runs)
+
+    assert original == snapshot_before
+    assert enriched == reference
+    assert enriched["catalogue"] is original["catalogue"]
+    assert enriched["activity"] is original["activity"]
+    assert enriched["preview"] is original["preview"]
+    assert enriched["workspace"]["handoffs"] is original["workspace"]["handoffs"]
+    assert enriched["workspace"]["outputs"] is original["workspace"]["outputs"]
+    assert enriched["workspace"]["inputs"] is original["workspace"]["inputs"]
+    assert enriched["workspace"]["models"] is original["workspace"]["models"]
+    assert enriched["workspace"]["visuals"] is original["workspace"]["visuals"]
+
+    # _visible_scope mutations to enriched top-level, workspace, runs, evidence, and chips
+    # must never leak back into original.
+    enriched.pop("reportFolder", None)
+    enriched["reportFolder"] = FOLDER
+    enriched["catalogue"] = {}
+    enriched["workspace"]["inputs"] = {}
+    enriched["workspace"]["runs"]["run-key"].update(
+        {"publicationVerified": False, "lead": None, "assessmentScope": "unverified"}
+    )
+    enriched["workspace"]["runs"]["run-key"].pop("actionTreatment", None)
+    enriched["workspace"]["runs"]["run-key"]["evidence"]["sources"][0]["href"] = "/mutated"
+    enriched["workspace"]["runs"]["run-key"]["evidence"]["unused"].append({"name": "extra"})
+    enriched["chips"]["missing-auth/CP-1.md:1"][0]["file"] = "mutated.txt"
+    enriched["chips"]["missing-auth/CP-1.md:1"].append("extra")
+    assert original == snapshot_before
+
+    no_chips = {
+        "catalogue": {"real": []},
+        "workspace": {
+            "runs": {
+                "run-no-auth": {
+                    "folder": "missing-auth",
+                    "evidence": {"sources": [{"name": "Missing.txt", "sha256": "f" * 64}]},
+                }
+            }
+        },
+    }
+    no_chips_before = {
+        "catalogue": {"real": []},
+        "workspace": {
+            "runs": {
+                "run-no-auth": {
+                    "folder": "missing-auth",
+                    "evidence": {"sources": [{"name": "Missing.txt", "sha256": "f" * 64}]},
+                }
+            }
+        },
+    }
+    enriched_no_chips = sources.enrich(no_chips, layout.runs)
+    assert "chips" not in enriched_no_chips
+    assert no_chips == no_chips_before
