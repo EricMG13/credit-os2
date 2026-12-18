@@ -116,19 +116,23 @@ def _wal_sql(live: Path, *statements: str) -> None:
                 db.execute(statement)
 
 
+def _listing(folder: Path) -> list[str]:
+    """The folder's file names, `iq.db-*` sidecars left out (`-shm` may legitimately appear)."""
+    return sorted(n for n in os.listdir(folder) if not n.startswith("iq.db-"))
+
+
 @contextmanager
 def _traced(install, monkeypatch):
     """Every statement of every file connection opened by `sqlite3.connect`, copy step included.
 
-    A `:memory:` connection (the installer's scratch checks) holds no file, so it is not traced.
+    Traces every connection opened while it is active.
     """
     seen: list[str] = []
     real = sqlite3.connect
 
     def connect(*args, **kwargs):
         db = real(*args, **kwargs)
-        if args and args[0] != ":memory:":
-            db.set_trace_callback(seen.append)
+        db.set_trace_callback(seen.append)
         return db
 
     monkeypatch.setattr(sqlite3, "connect", connect)
@@ -245,15 +249,19 @@ def test_b4_a_second_open_writes_nothing(live, monkeypatch):
         return _file(live), _file(wal), _file(backup)
 
     before = state()
+    names_before = _listing(folder)
     with _traced(install, monkeypatch) as seen:
         install.ensure(folder, family)
     _assert_writes_nothing(seen)
     assert state() == before
+    assert _listing(folder) == names_before
     backup.unlink()
     before_iq = (_file(live), _file(wal))
+    names_before = _listing(folder)
     with _traced(install, monkeypatch) as seen:
         install.ensure(folder, family)
     _assert_writes_nothing(seen)
+    assert _listing(folder) == names_before
     assert (_file(live), _file(wal)) == before_iq
     assert not backup.exists()
 
@@ -526,13 +534,13 @@ def test_b5_chat_first_or_alerts_first(tmp_path, monkeypatch):
 
     def second_pair_writes_nothing(folder: Path, *tracked: Path):
         wal = folder / "iq.db-wal"
-        before = [_file(p) for p in tracked]
+        before = ([_file(p) for p in tracked], _listing(folder))
         wal_before = wal.read_bytes() if wal.exists() else b""
         with _traced(install, monkeypatch) as seen:
             chat_store.ChatStore(folder)
             install.ensure(folder, family)
         _assert_writes_nothing(seen)
-        assert [_file(p) for p in tracked] == before
+        assert ([_file(p) for p in tracked], _listing(folder)) == before
         assert (wal.read_bytes() if wal.exists() else b"") == wal_before
 
     # (a) the slice 0 file, chat, then slice 5
