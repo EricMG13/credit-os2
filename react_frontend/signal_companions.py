@@ -32,8 +32,9 @@ _BAD_ESC = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _CP_PAREN = re.compile(r"(?<=\w)\s*\((CP-[A-Z0-9]+)\)")
 _CP_CODE = re.compile(r"(?<![\w-])CP-[A-Z0-9]+(?![\w-])")
 _MD_EMPH = re.compile(r"[*`]+|(?<!\w)_+|_+(?!\w)")
+_SOURCE_OPEN = re.compile(r"(?i)\s*\(\s*Sources?\s*:")
 _REF_RE = re.compile(
-    r"(?i)\s*\(\s*Sources?\s*:[^)]*\)|(?:^|\n|;\s*)\s*Basis\s*:[^\n]*|\b(?:sha256\s*:\s*)?"
+    r"(?i)(?:^|\n|;\s*)\s*Basis\s*:[^\n]*|\b(?:sha256\s*:\s*)?"
     r"(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b|\b[\w-]+(?:\.[\w-]+)*\."
     r"(?:jsonl?|x?html?|xml|pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|zip)\b"
 )
@@ -76,9 +77,30 @@ def _handoffs(ws: Row, rec: Row, run_key: str) -> Mapping[str, Any]:
     return live_builder._handoffs(ws, rec, run_key)[0] if ok else {}
 
 
+def _strip_sources(text: str) -> str:
+    """`text` without its "(Source: ...)" spans; a span ends at its balanced ")" (nested
+    parentheses included), or at its first ")" when the parentheses never balance."""
+    out, pos = [], 0
+    while (found := _SOURCE_OPEN.search(text, pos)) is not None:
+        depth, end = 1, found.end()
+        while end < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            end += 1
+        if depth:  # unbalanced: end at the first ")" after the opener, if any
+            close = text.find(")", found.end())
+            if close < 0:
+                break
+            end = close + 1
+        out.append(text[pos : found.start()])
+        pos = end
+    return "".join(out) + text[pos:]
+
+
 def _clean(text: str, pw: str | None = None) -> str:
     names, known = (n := module_names(pw) | _EXTRA), n.keys() | _UNNAMED
-    s = _CP_PAREN.sub(lambda m: "" if m[1] in known else m[0], _REF_RE.sub("", text))
+    s = _CP_PAREN.sub(
+        lambda m: "" if m[1] in known else m[0], _REF_RE.sub("", _strip_sources(text))
+    )
     t = _CP_CODE.sub(lambda m: names.get(m[0], "Unnamed module") if m[0] in known else m[0], s)
     return re.sub(r" {2,}", " ", t).strip()
 

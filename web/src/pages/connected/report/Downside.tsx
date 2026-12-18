@@ -634,7 +634,7 @@ function SmallMultiples({
 type View = NonNullable<ReturnType<typeof downsideView>>;
 type Case = View["cases"][number];
 
-const measureName = (measure: string) =>
+export const measureName = (measure: string) =>
   measure.replace(
     /\(([A-Z]{3}) millions?\)$/,
     (_, code: string) => `(${unitLabel(`${code} millions`)})`,
@@ -654,6 +654,19 @@ function formatMeasure(measure: string, cell: string, context: "table" | "inline
         : "x");
   const written = (cell.split(/;| \(/u)[0] ?? cell).trim().replace(/\s*[x%]$/iu, "");
   return displayNumber(readDecimal(written) ? written : String(value), unit, context);
+}
+
+const NULL_WORD = /^(?:not meaningful\b|n\.m\.?$)/iu;
+
+/** A dash; when the module wrote a null word with its reason, those words stay beside it. */
+function MissingNote({ written }: { written: string }) {
+  const note = NULL_WORD.test(written.trim()) ? readerCell(written) : "";
+  return (
+    <>
+      <MissingMark />
+      {note && <span className="ml-2 text-caption text-text-secondary">{note}</span>}
+    </>
+  );
 }
 
 /** Measures share their own axis. Missing cases leave a dash and never produce a bar. */
@@ -740,7 +753,7 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
           const cell = row?.cells[at] ?? "";
           const mark = proFormaMark(measure, cell);
           const value = formatMeasure(measure, cell, "table");
-          if (value === "–") return <MissingMark />;
+          if (value === "–") return <MissingNote written={cell} />;
           return (
             <>
               <span

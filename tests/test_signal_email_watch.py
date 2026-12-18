@@ -40,6 +40,9 @@ def _env(dom: str, subj: str, body: str, mid: str = "<w1@v>") -> bytes:
     ).encode("utf-8")
 
 
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0  # no geteuid on Windows
+
+
 def _fd_count() -> int:
     return len(os.listdir("/dev/fd")) if Path("/dev/fd").exists() else 0
 
@@ -87,19 +90,25 @@ def test_drop_dir_guards_symlinks_and_fd_cleanup(tmp_path: Path) -> None:
             watch(db, sym_lock, NOW)
         assert lexc.value.errno == errno.ELOOP and _fd_count() == b_fd
 
-        (ea_drop := tmp_path / "ea_drop").mkdir(mode=0o700)
-        (ea_cl := ea_drop / ".claiming").mkdir(mode=0o000)
-        try:
-            with pytest.raises(PermissionError):
-                watch(db, ea_drop, NOW)
-        finally:
-            ea_cl.chmod(0o700)
-
         with mock.patch.object(store, "sources", side_effect=sqlite3.OperationalError("boom")):
             b_fd2 = _fd_count()
             with pytest.raises(sqlite3.OperationalError, match="boom"):
                 watch(db, drop, NOW)
             assert _fd_count() == b_fd2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permission checks")
+@pytest.mark.skipif(AS_ROOT, reason="root enters any folder")
+def test_drop_dir_unreadable_claiming_folder_raises_permission_error(tmp_path: Path) -> None:
+    with closing(store.open_db(tmp_path / "r")) as db:
+        store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        (ea_drop := tmp_path / "ea_drop").mkdir(mode=0o700)
+        (ea_cl := ea_drop / ".claiming").mkdir(mode=0o000)
+        try:
+            with pytest.raises(PermissionError):
+                email_watch.watch_drop_dir_once(db, ea_drop, NOW)
+        finally:
+            ea_cl.chmod(0o700)
 
 
 def test_drop_dir_recovery_ingest_and_cli(tmp_path: Path) -> None:
@@ -607,6 +616,7 @@ def test_busy_database_returns_claims_for_import_and_refusal(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX drop-dir test")
+@pytest.mark.skipif(AS_ROOT, reason="root reads any file")
 def test_posix_read_error_returns_claim_until_permissions_are_restored(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

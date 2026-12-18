@@ -6,6 +6,7 @@ Answer keys are literal. Every check reads what git tracks, never a disk walk.
 from __future__ import annotations
 
 import ast
+import fnmatch
 import re
 import shutil
 import subprocess  # nosec B404
@@ -304,12 +305,24 @@ def test_only_allowed_modules_write_workbooks():
     assert len(WORKBOOK_WRITERS_ALLOWED) <= 1
     for allowed in WORKBOOK_WRITERS_ALLOWED:
         assert workbook_writers((REPO / allowed).read_text()), f"{allowed} is not detected"
+    assert unlisted_workbook_writers(REPO) == {}
+
+
+def unlisted_workbook_writers(root: Path) -> dict[str, list[int]]:
+    """Workbook writers in every git-tracked production `*.py` under `root`, minus the
+    allowlist. `tests/` is skipped (it holds the guard's own probe strings), and
+    `tools/synthetic_*.py` is exempt per ruling R2
+    (docs/rulings/2026-11-25-session-orchestration.md). R2's own scope is `src/` and
+    `apps/` only; scanning every other production module follows ICS-1
+    (docs/rulings/2026-12-14-interactive-html-credit-snapshot.md: zero generated
+    workbooks). The owner decided on 2026-12-18 to keep the wider scope (every tracked
+    production module, per ICS-1), with R2's `tools/synthetic_*.py` exemption kept."""
     found = {
-        p: workbook_writers((REPO / p).read_text())
-        for p in tracked("src", "apps")
-        if p.endswith(".py")
+        p: workbook_writers((root / p).read_text())
+        for p in tracked("*.py", cwd=root)
+        if not p.startswith("tests/") and not fnmatch.fnmatchcase(p, "tools/synthetic_*.py")
     }
-    assert {p: n for p, n in found.items() if n and p not in WORKBOOK_WRITERS_ALLOWED} == {}
+    return {p: n for p, n in found.items() if n and p not in WORKBOOK_WRITERS_ALLOWED}
 
 
 _IMPORTLIB_WRITERS = {

@@ -32,7 +32,8 @@ BLOCKED_PORTAL_HOST = "blocked_portal_host"
 _STOPWORDS: frozenset[str] = frozenset(_SW.split("|"))
 _BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl[\s_-]?\d{7}(?![a-z0-9])")
 _NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
-_EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[A-Za-z0-9-]{2,}")
+_EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.(?:[^\W_]|-){2,}")
+_DOT_VARIANTS = str.maketrans({"\u3002": ".", "\uff61": ".", "\u2024": "."})
 _PRIV_RE = re.compile(
     r"(?<![A-Za-z0-9])"
     r"(?:(?i:MNPI|Debtdomain|Private[\s_-]+investor|desk[\s_-]+is[\s_-]+private)|LOR)"
@@ -66,15 +67,16 @@ def _pnorm_views(text: str) -> tuple[str, ...]:
     )
 
 
+def _nfkc(text: str) -> str:
+    """NFKC with the ideographic and halfwidth full stops read as the ASCII dot."""
+    return unicodedata.normalize("NFKC", text).translate(_DOT_VARIANTS)
+
+
 def _views(text: str) -> tuple[str, ...]:
-    base = unicodedata.normalize("NFKC", text)
+    base = _nfkc(text)
     cur, raws, seen = [base], [base], {base}
     for _ in range(3):
-        nxt = [
-            unicodedata.normalize("NFKC", fn(s))
-            for s in cur
-            for fn in (unquote, unquote_plus, unescape)
-        ]
+        nxt = [_nfkc(fn(s)) for s in cur for fn in (unquote, unquote_plus, unescape)]
         if not (cur := [x for x in dict.fromkeys(nxt) if x not in seen]):
             break
         seen.update(cur)

@@ -162,8 +162,8 @@ stops on any open hold or unanswered request.
 
 Add `--live --ruling docs/rulings/<file>.md` only for a separately authorized
 paid CLI run. The ruling must name the configuration. In the connected app,
-Submit on the approved summary authorizes the run at the displayed pathway
-cap.
+Submit on the approved summary authorizes the run at the pathway cap the service binds
+and records (no cap is displayed).
 
 Finish or stop pre-cutover direct-provider jobs before upgrading. Review
 any pending legacy approval again before starting a run on Copilot.

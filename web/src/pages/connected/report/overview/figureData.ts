@@ -80,7 +80,7 @@ export function columnAt(table: SourceTable, value: unknown) {
     : null;
 }
 
-const NOT_STATED = /^Not (?:supplied|calculated):\s*(\S.*)$/;
+const NOT_STATED = /^Not (?:supplied|calculated|calculable|applicable):\s*(\S.*)$/i;
 
 /** One cell read with the cells that share its measure and unit. A gap keeps its reason. */
 export function readFigureCell(text: string, scope: readonly string[], unit: string): Cell {

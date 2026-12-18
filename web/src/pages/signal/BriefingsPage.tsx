@@ -418,7 +418,10 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
                           Triggered by {latestRun.triggered_by}
                         </span>
                       </div>
-                      <RunDetailBody run={latestRun} />
+                      <RunDetailBody
+                        run={latestRun}
+                        aiOn={scene.snapshot.settings.ai.state === "on"}
+                      />
                     </div>
                   ) : (
                     <p className="text-small text-text-secondary">

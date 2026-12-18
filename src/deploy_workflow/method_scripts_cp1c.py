@@ -731,17 +731,49 @@ _HALF_DATE = re.compile(r"\b(H[12]|9M)[\s\-']*(?:FY[\s\-']*)?(\d{2,4})\b", re.IG
 _FY_DATE = re.compile(r"\bFY[\s\-']*(\d{2,4})\b", re.IGNORECASE)
 
 
+_RANGE_JOIN = re.compile(r"\s*(?:to|through|until|[-\u2013\u2014])\s*", re.IGNORECASE)
+
+
+def _calendar_dates(text: str) -> list[tuple[int, int, tuple[int, int, int]]]:
+    """Every calendar date the text writes as (start, end, date), each span read once by the most
+    specific form first (`30 Sep 2024` is a day, not also the month `Sep 2024`)."""
+    found: list[tuple[int, int, tuple[int, int, int]]] = []
+    taken: list[tuple[int, int]] = []
+    forms: list[tuple[re.Pattern[str], Callable[[re.Match[str]], tuple[int, int, int]]]] = [
+        (_ISO_DATE, lambda m: (int(m[1]), int(m[2]), int(m[3]))),
+        (_DMY_DATE, lambda m: (int(m[3]), _MONTHS[m[2].casefold()], int(m[1]))),
+        (_MDY_DATE, lambda m: (int(m[3]), _MONTHS[m[1].casefold()], int(m[2]))),
+        (
+            _MY_DATE,
+            lambda m: (
+                int(m[2]),
+                _MONTHS[m[1].casefold()],
+                _eom_day(int(m[2]), _MONTHS[m[1].casefold()]),
+            ),
+        ),
+    ]
+    for pattern, read in forms:
+        for m in pattern.finditer(text):
+            if any(m.start() < end and start < m.end() for start, end in taken):
+                continue
+            taken.append((m.start(), m.end()))
+            found.append((m.start(), m.end(), read(m)))
+    return sorted(found)
+
+
 def _parse_calendar_ymd(text: str) -> tuple[int, int, int] | None:
-    if m := _ISO_DATE.search(text):
-        return (int(m[1]), int(m[2]), int(m[3]))
-    if m := _DMY_DATE.search(text):
-        return (int(m[3]), _MONTHS[m[2].casefold()], int(m[1]))
-    if m := _MDY_DATE.search(text):
-        return (int(m[3]), _MONTHS[m[1].casefold()], int(m[2]))
-    if m := _MY_DATE.search(text):
-        mo, yr = _MONTHS[m[1].casefold()], int(m[2])
-        return (yr, mo, _eom_day(yr, mo))
-    return None
+    """The calendar date a cell writes; a range (`2023-10-01 to 2024-09-30`) is read at its end,
+    the later date; dates not joined as a range (`30 Sep 2024 (filed 15 Nov 2024)`) keep the
+    first."""
+    dates = _calendar_dates(text)
+    if not dates:
+        return None
+    _, end, current = dates[0]
+    for start, nxt_end, ymd in dates[1:]:
+        if not _RANGE_JOIN.fullmatch(text[end:start]):
+            break
+        current, end = max(current, ymd), nxt_end
+    return current
 
 
 def _parse_fiscal_ymd(text: str) -> tuple[int, int, int] | None:

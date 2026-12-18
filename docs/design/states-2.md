@@ -1,10 +1,12 @@
 # States 2: confidence outcomes, run end reasons and module states
 
+> **Superseded for money, 2026-12-16 (F-5).** Any spend, cost, cap or spending-cap figure or bar drawn below is retired: no price, monetary cap or spend bar appears in the UI for any role (`docs/rulings/2026-12-16-coverage-and-start-run-design-grill.md`). The body is kept as drawn.
+
 ## 1. Purpose and status
 
 A design-stage document: the factual base for drawing three back-end states no merged page shows
 today. Nothing is decided. The inventory (Topics 1 to 3, read 2026-11-14) is followed by the
-Proposal (questions in the draft record [0013](../decisions/0013-states-2.md)), the Build outline
+Proposal (questions in the draft record 0013 (no longer in the repository)), the Build outline
 and [the mocks](mocks/states-2.md); no reader has seen the mocks.
 
 Status words. **main (merged in #312)**: in code on `main`; the `confidence.py` lines were read at
@@ -122,8 +124,8 @@ Cells: the component today (file:line; ids in `component-map.md`), its slice fie
 | :--- | :--- | :--- |
 | Library home card and list; Report history; Run frame head | `StatusBadge` "Run states": `IssuerCard.tsx:24` (R10, S1), `IssuerList.tsx:179` (S1, State column), `RunFeed.tsx:27`, `:50` (R11, S1), `RunFrame.tsx:140` (N4, S1); fed by `IssuerCard.state` `slice.ts:39`, `HistoryEntry.state` `:75`, `RunHead.state` `:125` | Nothing; `progress` text only on the card (`slice.ts:45`, F4); `tabs.modulesCount` (`slice.ts:126`) |
 | Overview modules list; Module page head | - | `ModuleItems.tsx:54` (R7, S1; "Module state"); `ModuleItem.state`, `slice.ts:161`; `Overview.tsx:88`; head: Delivered: `Module.tsx:181-183` ("Module state" badge). Blocked: `Module.tsx:105-122`, "Not assessable" the `Blocked` component with `body.reason` (`:115-116`), "Not run" or other a badge and the reason sentence (`:117-122`); `Module.state`, `slice.ts:426` |
-| Evidence Record tab | Nothing: the library `RunRecord` (`slice.ts:558-591`) has `timings`, `hashes`, `spend` (progress text and bar), `calls`, `registers`, no run state or end reason | `EvidenceRecord.tsx:56` (S1, timings end column); `TimingRow.state`, `slice.ts:530` |
-| Run started and Readiness pages | Nothing: `Started.tsx` is an info `Alert` with the cap bar (S4, F4), no state; `Readiness.tsx:13` draws "Met or not met" (R6, F4) | Nothing |
+| Evidence Record tab | Nothing: the library `RunRecord` (`slice.ts:558-591`) has `timings`, `hashes`, `spend` (a record field; no figure is drawn, F-5), `calls`, `registers`, no run state or end reason | `EvidenceRecord.tsx:56` (S1, timings end column); `TimingRow.state`, `slice.ts:530` |
+| Run started and Readiness pages | Nothing: `Started.tsx` is an info `Alert` (S4), no state; `Readiness.tsx:13` draws "Met or not met" (R6, F4) | Nothing |
 | Run activity page | `ActivityPage.tsx:163` (S1, `live` flag); `RunAlert.tsx` (S4); `RunRecord.state` `slice-activity.ts:55`, `.alert` `:58` | `ModuleSteps.tsx:44-50`, `:164` (I5 with S1; "Not assessable" and "Not run" take "Module state", every other word "Run states"); `slice-activity.ts:39`, `ModuleWord` `:27-36` |
 | Model run header | `ModelShell.tsx:74` (N4, S1); `RunHeader.state`, `model/slice/types.ts:29` | Nothing; the mocks draw a "Not assessable" part outside the header (`docs/design/mocks/model.md:20`, `:69`) |
 
@@ -184,7 +186,7 @@ produces the kit's "Interrupted" for a run (question 11).
 and restricted modules" (`:304`), its key holds "a blocked and a restricted dependant" (`:274`).
 **Shown text is a fixed sentence**: "A surface an analyst sees may carry only the failure's class
 and a fixed sentence, never provider text" (decision 0012 item 7; 3A D10, `:151`); every reason line
-below is chosen by a closed key, with a module name or the cap amount filled in: no provider text,
+below is chosen by a closed key, with a module name filled in: no provider text,
 check id or module code.
 
 ### Topic 1: confidence
@@ -283,8 +285,8 @@ back end gives three end statuses (`finished`, `stopped`, `failed`), six reasons
 
 | | R-A: one "Stopped" state carrying its reason (recommended) | R-B: "Capped" stays, "Stopped" joins it | R-C: a state for every reason |
 | :--- | :--- | :--- | :--- |
-| Run states set | Queued, Running, Finished, Failed, **Stopped**, Rejected, Interrupted | Queued, Running, Finished, Failed, Capped, **Stopped**, Rejected | Queued, Running, Finished, Failed, Capped, **Spend not known**, **Cost control**, **Stopped by the analyst**, Rejected, Interrupted |
-| Reader sees | State badge, then the reason as a label badge on home card, list, history, run head (with a reason line under the header), run activity (label among the header's labels; the alert with sentence and next action; the Spend figure) and Model header; Evidence Record gains "How the run ended" (state, sentence, reason and status as the store holds them) and a spend section that can say "not known" | "Capped" as now; "Stopped" (pause bars, warning) for the other three `stopped` reasons with R-A's label and line; "Interrupted" leaves the run set; a run with no end record reads "State not known" (dashed ring); the module word "Interrupted" needs a home outside "Run states" | One badge, the reason's own state, where R-A shows two |
+| Run states set | Queued, Running, Finished, Failed, **Stopped**, Rejected, Interrupted | Queued, Running, Finished, Failed, Capped, **Stopped**, Rejected | Queued, Running, Finished, Failed, Capped, **Stopped by the analyst**, Rejected, Interrupted |
+| Reader sees | State badge, then the reason as a label badge on home card, list, history, run head (with a reason line under the header), run activity (label among the header's labels; the alert with sentence and next action) and Model header; Evidence Record gains "How the run ended" (state, sentence, reason and status as the store holds them) and a spend section that can say "not known" | "Capped" as now; "Stopped" (pause bars, warning) for the other three `stopped` reasons with R-A's label and line; "Interrupted" leaves the run set; a run with no end record reads "State not known" (dashed ring); the module word "Interrupted" needs a home outside "Run states" | One badge, the reason's own state, where R-A shows two |
 | Cost | `sets.ts:33` "Capped" becomes "Stopped"; no new shape or component (Build outline) | `sets.ts:35` "Interrupted" becomes "Stopped"; module word (`slice-activity.ts:31`; `ModuleSteps.tsx:49`) needs its own entry; `library.json` one place and `run.json` three that read "Interrupted" | Not costed: cannot be built inside the design system's rules |
 | Gives up | "Capped", seen on merged pages and in earlier mocks; a reason readable from the shape alone; a renamed kit word with fixtures and tests | One store status (`stopped`) with two shapes; pause bars meaning a deliberate stop on a run and an interruption on a module; a run with no record loses its own word | Blocked: seven of ten shapes are used; left are the square ("settled, approved"), the dashed ring (a gap alone) and the slashed circle ("Not assessable" alone). "Ten shapes, each with one meaning" (`design-system.md:347-360`) would have to change first |
 
@@ -299,15 +301,15 @@ holds `running`.
 The reason is a label badge (the design system's qualifier form: word only, neutral, `#474A4F` on
 `#F4F4F5`, 8.09; `design-system.md:342`) plus a fixed sentence; wording is proposed (question 9).
 
-| End reason (G3, word for word), status word | Source and when it arises | State | Label | Reason line (the amount is the run's cap) |
+| End reason (G3, word for word), status word | Source and when it arises | State | Label | Reason line (no amount is drawn, F-5) |
 | :--- | :--- | :--- | :--- | :--- |
 | "completed", `completed` | Plan `:235`. The run finished | Finished | None | None |
-| "the cap" (capped), `stopped` | `:235`. `spent + next hold <= cap` before every call, equal passes (`:179-180`); cap USD 20 (`CLAUDE.md`, decision 0002) | Stopped | Spending cap | "The run stopped before a model call that could have taken it past its USD 20.00 spending cap." |
-| "unknown spend", `stopped` | `:235`; D6 `:147`. A `None` charge on a sent request, or a compaction unfinished, failed or with no charge: the total becomes unknown, never zero | Stopped | Spend not known | "The run stopped because the cost of a model call was not reported. What the run has spent is not known." |
-| "a charge above its hold", `stopped` | `:235`; G5 `:237`. A known charge exceeds its hold; "the hold arithmetic is then wrong for every later call"; the charge is recorded exactly | Stopped | Cost control | "The run stopped because a model call cost more than the amount set aside for it, so the cap could no longer be relied on." |
+| "the cap" (capped), `stopped` | `:235`. `spent + next hold <= cap` before every call, equal passes (`:179-180`); the service's pathway cap | Stopped | None (the spend labels are retired by F-5) | "The run stopped before a model call that could have taken it past its limit." |
+| "unknown spend", `stopped` | `:235`; D6 `:147`. A `None` charge on a sent request, or a compaction unfinished, failed or with no charge: the total becomes unknown, never zero | Stopped | None (retired by F-5) | "The run stopped because the cost of a model call was not reported." |
+| "a charge above its hold", `stopped` | `:235`; G5 `:237`. A known charge exceeds its hold; "the hold arithmetic is then wrong for every later call"; the charge is recorded exactly | Stopped | None (retired by F-5) | "The run stopped because a model call cost more than the amount set aside for it, so the limit could no longer be relied on." |
 | "a stop asked for by the operator", `stopped` | `:235`, `:361`. Decision 0006 ruling 5; "taken between calls, never inside one" | Stopped | By the analyst | "The analyst stopped the run." |
 | "a provider failure that is not retried", `failed` | `:235`. The provider fails and the failure is not retried | Failed | Model service | "The model service failed and the run could not go on." |
-| "an exception out of `complete`", `failed` | `:235`; D7 `:148`. `complete` raises; it "leaves its call open, so spend is unknown (D7)" | Failed | Model service, then Spend not known | "The model service returned an error during a call. That call was left open, so what the run has spent is not known." |
+| "an exception out of `complete`", `failed` | `:235`; D7 `:148`. `complete` raises; it "leaves its call open, so spend is unknown (D7)" | Failed | Model service | "The model service returned an error during a call. That call was left open." |
 | A created run ended as `rejected` | Store; decision 0006 ruling 7 | Rejected | None | The sentence the pages carry today |
 | No end record; the store holds `running` | `StoreUnusable`, below | Interrupted | None | "The run ended without recording why. Its last recorded activity was at 14:56." |
 
@@ -317,22 +319,15 @@ draws the shape on a card: Stopped `#997700` on `#FFFFFF`, 4.21; Failed `#A54C48
 says what can be read: "Nine of thirteen modules were delivered and can be read." (stopped);
 "Nothing from this run is shown." (failed; decision 0006 ruling 12).
 
-Failed with spend unknown differs from plain Failed three ways: (1) the label "Spend not known"
-follows "Model service"; (2) the Spend figure reads "n.a." in `#63676E` (5.68 on a card), no bar,
-with the note "Not known: a model call was open when the service returned an error." (form exists:
-`slice-activity.ts:49-50`, `activity/Summary.tsx:25-32`); (3) the alert says "This run cannot be
-resumed until the cost of that call is entered." (G7, `:239`), not "Review and start again". Unknown
-spend is never a 0, never the cap bar (F4 is "never used where no total is stated",
-`component-map.md:92`), never a sum of known charges (the plan's total is "a `Decimal`, or unknown
-with the lines that made it so", `:175`; question 12). The Evidence calls table shows each call's
-own cost, the open call's cell and the total reading "n.a." (`slice.ts:537`); once the owner settles
-the call (G7) the row carries "Stated by the owner" and the total is a figure.
+Failed with spend unknown is retired by F-5: no spend figure, "Spend not known" label or cap bar is
+drawn, so a failed run draws plain Failed with the label "Model service". The spend-specific alert
+sentence, the "Stated by the owner" row mark and the calls table's total are retired with it.
 
 `StoreUnusable` writes nothing, so no page can be told the end; two existing forms are used. Record
 unreadable: the activity page's `unreadable` form, "State not known" (dashed ring, `#514D80` on
 `#FFFFFF`, 7.71; edge `#827BCC`, 3.71), the alert "Run activity cannot be read", static skeletons,
 no figure (`ActivityPage.tsx:93-122`). Record readable and still `running` with no process writing:
-"Interrupted" with its sentence, spend following the store (D7 `:148`); never "Running" with its
+"Interrupted" with its sentence; never "Running" with its
 pulse. How a writer knows no process is writing is in no source (2A D5), so "Interrupted" has no
 back-end source and neither form can be chosen by rule (question 11).
 
@@ -340,7 +335,7 @@ back-end source and neither form can be chosen by rule (question 11).
 readable library, or failed: the store's three end statuses, one state and shape each; why it ended
 early is a second question, answered in words beside the state. No design-system rule breaks and no
 shape is added. Deliberately not shown: store status and reason identifiers outside Evidence;
-provider error text; a spend figure when spend is unknown; "Running" with its pulse where the run
+provider error text; any spend figure; "Running" with its pulse where the run
 cannot be seen; a screen for settling an open call (G7 names the action; no source gives it a page).
 
 ### Topic 3: modules
@@ -411,7 +406,7 @@ plan only.
 | Confidence register | Per module: outcome, score, band, status, fourteen inputs as written, refusals; four states, three statuses, eight `confidence.*` ids | The outcome; the `confidence` data section (`handoff.data.read_data_sections`); a rejected attempt's issues (2A plan `:100`, `:138`) | Outcome, ids, data section: main. Attempts: plan only (2A PR 3) |
 | Run state; run ended with no record | One of Queued, Running, Finished, Failed, Stopped, Rejected, Interrupted; for a run with no end write nothing can be sent, the store holds `running` | Store `runs.status` (2A plan `:137`; `src/credit_os/store/runs.py:39-41`); "Interrupted" has no source; `StoreUnusable` "writes nothing" (D9 `:150`; G3 `:235`) | Pending #303; Interrupted: none, and what tells a writer no process is live is in no source |
 | Run end reason | Labels and reason line over G3's set (the cap; unknown spend; a charge above its hold; a stop asked for by the operator; a provider failure that is not retried; an exception out of `complete`) | Store `end_reason` (2A plan `:97`); identifiers keyed in 3A PR 3 (G3 `:235`), not written | Column: pending #303. Vocabulary: plan only |
-| Spend; a call's cost stated by the owner | Figure with bar, or "not known" with a note; a row mark: reported by the provider, or stated by the owner | Budget total, "a `Decimal`, or unknown with the lines that made it so" (3A `:175`; D6 `:147`, D7 `:148`); G7 `:239`; store marker of 3A PR 3 (`:296`) | Plan only (3A PR 2a, PR 3) |
+| Spend; a call's cost stated by the owner (retired by F-5: nothing is drawn) | Figure with bar, or "not known" with a note; a row mark: reported by the provider, or stated by the owner | Budget total, "a `Decimal`, or unknown with the lines that made it so" (3A `:175`; D6 `:147`, D7 `:148`); G7 `:239`; store marker of 3A PR 3 (`:296`) | Plan only (3A PR 2a, PR 3) |
 | Module ran restricted | "Reduced inputs" label or `null`; reason line naming each missing producer; Inputs cell | G1 (`:233`); `edge_rule` and the catalogue's edges (3A PR 1, `:293`); producers with no accepted handoff (store attempts) | Plan only |
 | Module not run, producer missing | "Not assessable" and its sentence in the blocked body's `reason`; one of three fixed reasons: the module's own, not accepted after three attempts, a producer missing | G1 (`:233`); D4 (`:145`); D14 (2B plan `:147`) | D14: main (`src/credit_os/checks/structure.py`). G1, D4: plan only |
 

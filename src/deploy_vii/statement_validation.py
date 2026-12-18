@@ -546,7 +546,7 @@ def statement_accounts(book: FinancialBook) -> tuple[AccountObservation, ...]:
 
 def outflow_amount(amount: Decimal) -> Decimal:
     """An outflow is shown negative; a known zero stays an unsigned zero, its exponent kept."""
-    return amount if amount.is_zero() else amount.copy_abs().copy_negate()
+    return amount.copy_abs() if amount.is_zero() else amount.copy_abs().copy_negate()
 
 
 def account_outflow(book: FinancialBook, period_id: str, metric: str) -> bool:

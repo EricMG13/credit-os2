@@ -143,7 +143,47 @@ def resolve_label_parts(
     return ResolvedLabel(" ".join(part.text for part in parts), parts)
 
 
-def resolve_typed_row(
+def _typed_row_headers(
+    table: ExtractedTable,
+    row: ExtractedLine,
+    source_id: str,
+    source_sha256: str,
+    quantity: StatementQuantity,
+) -> tuple[str, str] | None:
+    """The row's complete source header as written and casefolded, or None when a citation of the
+    quantity does not match this source. A unit's dimensional evidence belongs to that unit: a
+    matching quote elsewhere in the same filing cannot supply its scale or currency."""
+    first_row = min((item.line_no for item in table.lines), default=row.line_no)
+    header = tuple(item for item in table.source_lines if item.line_no < first_row)
+    data_rows = {item.line_no for item in table.lines}
+    evidence_lines = tuple(
+        item
+        for item in table.source_lines
+        if item.line_no <= row.line_no
+        and (item.line_no not in data_rows or item.line_no == row.line_no)
+    )
+    for citation in quantity.citations:
+        if citation.source_id != source_id or citation.source_sha256 != source_sha256:
+            return None
+        if citation.locator.startswith("page:"):
+            matched = table.locator == citation.locator and any(
+                citation.quote in source_line.text for source_line in evidence_lines
+            )
+        else:
+            match = re.fullmatch(r"line:(\d+)", citation.locator)
+            matched = match is not None and any(
+                source_line.line_no == int(match[1]) and citation.quote in source_line.text
+                for source_line in evidence_lines
+            )
+        if not matched:
+            return None
+    # Read the complete source header, not a substring chosen by the model. Currency codes are
+    # matched as uppercase words, so the as-written text is kept beside the casefolded one.
+    text = " ".join(item.text for item in header)
+    return text, text.casefold()
+
+
+def resolve_typed_row(  # noqa: PLR0913 -- keyword-only run facts; the public signature is fixed
     table: ExtractedTable,
     row: ExtractedLine,
     *,
@@ -161,34 +201,10 @@ def resolve_typed_row(
         return None
     if resolved is None:
         return None
-    # A unit's dimensional evidence belongs to that unit. A matching quote elsewhere
-    # in the same filing cannot supply its scale or currency.
-    first_row = min((item.line_no for item in table.lines), default=row.line_no)
-    header = tuple(item for item in table.source_lines if item.line_no < first_row)
-    data_rows = {item.line_no for item in table.lines}
-    evidence_lines = tuple(
-        item for item in table.source_lines
-        if item.line_no <= row.line_no and (item.line_no not in data_rows or item.line_no == row.line_no)
-    )
-    contexts: list[str] = []
-    for citation in quantity.citations:
-        if citation.source_id != source_id or citation.source_sha256 != source_sha256:
-            return None
-        if citation.locator.startswith("page:"):
-            matched = table.locator == citation.locator and any(
-                citation.quote in source_line.text for source_line in evidence_lines
-            )
-        else:
-            match = re.fullmatch(r"line:(\d+)", citation.locator)
-            matched = match is not None and any(
-                source_line.line_no == int(match[1]) and citation.quote in source_line.text
-                for source_line in evidence_lines
-            )
-        if not matched:
-            return None
-        # Read the complete source header, not a substring chosen by the model.
-        contexts.append(" ".join(item.text for item in header).casefold())
-    context = " ".join(dict.fromkeys(contexts))
+    headers = _typed_row_headers(table, row, source_id, source_sha256, quantity)
+    if headers is None:
+        return None
+    raw_context, context = headers
     selected_family = _local_quantity_family(resolved.label)
     bounded_family = _local_quantity_family(" ".join(p.text for p in row.label_candidates))
     if (
@@ -198,7 +214,7 @@ def resolve_typed_row(
     ):
         return None
     own_line = next((item.text for item in table.source_lines if item.line_no == row.line_no), "")
-    if not _currency_matches(book_currency, context + " " + own_line):
+    if not _currency_matches(book_currency, raw_context + " " + own_line):
         return None
     if selected_family == "currency_per_share":
         supported = (
@@ -268,6 +284,15 @@ def _shares_excepted(context: str) -> bool | None:
 # A bare "$" names no currency. Only a USD book reads it as its own: on any other book, a dollar
 # sign that does not say which dollar could be a US dollar amount (S11-A06).
 _BARE_DOLLAR = re.compile(r"(?<![A-Za-z$])\$")
+# Currency names and ISO codes match in any case on word boundaries ("in usd millions"). Symbol
+# prefixes ("US$", "C$") stay case-sensitive. Codes that are also ordinary words stay uppercase
+# only: CAD ("cad"), AUD ("Aud"), NOK and SEK ("nok", "sek"). A capitalised "Yen" is a currency
+# unless another capitalised word follows it (a surname, "Yen Nguyen"), or the follower is a scale
+# word.
+_YEN = (
+    r"\b(?i:JPY)\b|\byen\b|\bYEN\b"
+    r"|\bYen\b(?!\s+(?!(?:Millions?|Billions?|Thousands?|Trillions?|Mn|Mln|MM|Bn|Tn|M)\b)[A-Z])"
+)
 
 
 def _currency_matches(book_currency: str, text: str) -> bool:
@@ -277,17 +302,32 @@ def _currency_matches(book_currency: str, text: str) -> bool:
     declared = {
         code
         for code, pattern in (
-            ("EUR", r"€|\beuros?\b|\bEUR\b"),
-            ("GBP", r"£|\bpounds?\b|\bGBP\b"),
+            ("EUR", r"€|\b(?i:euros?|EUR)\b"),
+            ("GBP", r"£|\b(?i:pounds?|GBP)\b"),
             (
                 "USD",
-                r"\bUSD\b|\bU\.?S\.?\s+dollars?\b|\bUnited\s+States\s+dollars?\b|\bU\.?S\.?\s?\$",
+                r"\b(?i:USD|U\.?S\.?\s+dollars?|United\s+States\s+dollars?)\b|\bU\.?S\.?\s?\$",
             ),
-            ("CAD", r"\bCAD\b|\bCanadian\s+dollars?\b|\bC(?:A)?\$"),
-            ("AUD", r"\bAUD\b|\bAustralian\s+dollars?\b|\bA\$"),
+            ("CAD", r"\bCAD\b|\b(?i:Canadian\s+dollars?)\b|\bC(?:A)?\$"),
+            ("AUD", r"\bAUD\b|\b(?i:Australian\s+dollars?)\b|\bA\$"),
+            # Currencies outside the five above still state a currency (ANALYTICAL-Q-013): a
+            # header in one of them is never a book's own unless the book is that currency.
+            ("CHF", r"\b(?i:CHF|Swiss\s+francs?)\b"),
+            ("JPY", _YEN),
+            ("HKD", r"\b(?i:HKD)\b|\bHK\$"),
+            ("SEK", r"\bSEK\b"),
+            ("NOK", r"\bNOK\b"),
+            ("DKK", r"\b(?i:DKK)\b"),
+            ("NZD", r"\b(?i:NZD)\b|\bNZ\$"),
+            ("SGD", r"\b(?i:SGD)\b|(?<![\w.])S\$"),
+            ("BRL", r"\b(?i:BRL)\b|\bR\$"),
+            ("INR", r"\b(?i:INR)\b|₹"),
+            ("CNY", r"\b(?i:CNY|RMB)\b"),
         )
-        if re.search(pattern, text, re.IGNORECASE)
+        if re.search(pattern, text)
     }
+    if "¥" in text:  # the yen and the yuan share one sign: it states either book's own currency
+        declared.add(book_currency if book_currency in ("JPY", "CNY") else "JPY")
     if book_currency and not declared and _BARE_DOLLAR.search(text):
         return book_currency == "USD"
     return not declared or declared == {book_currency}
@@ -319,7 +359,9 @@ def _local_quantity_family(
     label: str | ResolvedLabel,
 ) -> Literal["monetary", "currency_per_share", "shares"] | None:
     text = label.label if isinstance(label, ResolvedLabel) else label
-    per_share = re.search(r"\bper\s+(?:(?:common|ordinary)\s+)?share\b", text, re.IGNORECASE) is not None
+    per_share = (
+        re.search(r"\bper\s+(?:(?:common|ordinary)\s+)?share\b", text, re.IGNORECASE) is not None
+    )
     shares = _share_count_label(text)
     unresolved_count = _unresolved_leading_count_intent(text)
     if unresolved_count or (per_share and shares):

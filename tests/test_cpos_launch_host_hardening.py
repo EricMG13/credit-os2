@@ -44,14 +44,6 @@ def finished(tmp_path, capsys, *extra):
     return argv, tmp_path / "out"
 
 
-def rewrite_record(out: Path, edit) -> None:
-    [(name, record)] = completion_records(out)
-    edit(record)
-    (out / name).unlink()
-    raw = json.dumps(record, indent=2).encode()
-    (out / f"completed-{sha(raw)}.json").write_bytes(raw)
-
-
 # ---------------------------------------------------------------- F1
 
 

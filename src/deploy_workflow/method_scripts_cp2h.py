@@ -90,6 +90,30 @@ _NEGATED = re.compile(r"\b(?:no|not|without)\s+(?:\w+\s+)?$", re.IGNORECASE)
 _LOW_RISK = re.compile(r"^breach risk:?\s+(?:is\s+)?(?:low|remote|minimal|negligible|none)\b")
 _RANGE = re.compile(r"(?<=[\d%x×])\s*[-–—]\s*(?=\d)")
 _YEAR = re.compile(r"(?<![\d,.])(?:FY|CY|LTM|H[12]|Q[1-4]\s*)?(?:19|20)\d{2}[A-Z]?(?![\d,.])")
+# A comma-free amount (`$2000m`, `2000 bps`) is a figure: a currency sign before it or a unit after.
+# A currency code before a bare year (`USD 2028 notes`) is a year beside a code, so a code marks an
+# amount only through a unit after it (`USD 2028m`).
+_AMOUNT_BEFORE = re.compile(r"[$£€¥]\s*$")
+# a unit is a whole word: `2026 months` or `2025 market` is a year beside a word
+_AMOUNT_AFTER = re.compile(
+    r"\s*(?:(?:m|k|bn|bps|x|mn|million|billion|thousand)(?![A-Za-z])|[%×])", re.IGNORECASE
+)
+
+
+def _strip_years(text: str) -> str:
+    """The text with each year blanked, but not a 4-digit amount a currency or a unit marks."""
+
+    def blank(found: re.Match[str]) -> str:
+        token = found.group(0)
+        # a bare year (no `FY` prefix or `E` suffix) that a currency or unit marks is an amount
+        marked = _AMOUNT_BEFORE.search(text[: found.start()]) or _AMOUNT_AFTER.match(
+            text, found.end()
+        )
+        return token if token.isdigit() and marked else " "
+
+    return _YEAR.sub(blank, text)
+
+
 CP2H_NOTE = (
     "Python checks T2R.4 after you answer, with the method's own `covenant_headroom.py` "
     "(`trigger_headroom`; you cannot run it): each quantitative trigger's signed Headroom "
@@ -115,7 +139,7 @@ class _Figure:
 
 def _figures(cell: str, tables: types.ModuleType) -> list[_Figure]:
     """Every figure a cell states, a year and a comparator aside; `_NotChecked` for none read."""
-    text = _YEAR.sub(" ", core._plain(cell)).replace("−", "-")
+    text = _strip_years(core._plain(cell)).replace("−", "-")
     text = _RANGE.sub(" to ", text)  # `5.0x-5.5x` is a range, not 5.0 and -5.5
     out = []
     for token in _NUMBER.findall(text):
@@ -166,7 +190,7 @@ def _thresholds(cell: str, unit: str, tables: types.ModuleType) -> list[_Figure]
     """A point threshold, or the two bounds of a range only where a range marker joins them
     (`5.0x-5.5x`, `5.0x to 5.5x`, `between 5.0x and 5.5x`); any other second figure (a duration,
     `for 2 consecutive quarters`) is not a bound."""
-    text = _YEAR.sub(" ", core._plain(cell)).replace("−", "-")
+    text = _strip_years(core._plain(cell)).replace("−", "-")
     for joined in _JOINED.finditer(text):
         if _COUNTED.match(text[joined.end() :]):  # `12-18 months`: a duration, not bounds
             continue

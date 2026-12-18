@@ -10,7 +10,7 @@ import { Feed } from "../run/activity/Feed";
 import { TextLink } from "../run/TextLink";
 import {
   getReport,
-  getRun,
+  getRunWithModules,
   isPendingReport,
   moduleName,
   pathwayName,
@@ -191,7 +191,7 @@ function useRunPolling(id: string) {
     }
     async function poll() {
       try {
-        const next = await getRun(id, signal);
+        const next = await getRunWithModules(id, signal);
         if (cancelled()) return;
         setRun(next);
         setNotAssessable(notAssessableOf(next));

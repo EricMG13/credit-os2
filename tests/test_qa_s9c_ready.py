@@ -905,7 +905,9 @@ def test_partial_resume_skips_audit_and_its_intact_cp5_consumer(tmp_path, monkey
     assert partial["accepted_modules"] == [
         m for m in before["accepted_modules"] if m not in (audit, "CP-5")
     ]
-    assert partial["remaining_modules"] == [audit, "CP-5", "CP-6"]
+    assert partial["remaining_modules"] == ["CP-5", "CP-6"]
+    assert audit not in partial["remaining_modules"]
+    assert audit not in partial["accepted_modules"]
     assert partial["estimated_remaining"] == "4.92"
 
 

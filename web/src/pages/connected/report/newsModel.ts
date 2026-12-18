@@ -27,11 +27,13 @@ export type TextBlock = Extract<Block, { type: "text" }>;
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const STATED_GAP =
-  /^\s*(?:Not (?:supplied|calculable|calculated|assessable|available)|Withheld)(?::|[.]?$)/i;
+  /^\s*(?:Not (?:supplied|calculable|calculated|applicable|assessable|available)|Withheld)(?::|[.]?$)/i;
 const INLINE_OPAQUE_CITATION =
-  /(?:news_pack:[A-Za-z0-9._-]+|web-[0-9a-f]{8,}|https?:\/\/[^\s)>\]]+)/i;
+  /(?:news_pack:[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?|web-[0-9a-f]{8,}|https?:\/\/[^\s)>\]]+)/i;
+const INLINE_OPAQUE_CITE = String.raw`\x60?${INLINE_OPAQUE_CITATION.source}\x60?`;
+/** A run of citations takes its lead-in word (see/per/from/in) with it. */
 const INLINE_OPAQUE_PATTERN = new RegExp(
-  String.raw`\x60?${INLINE_OPAQUE_CITATION.source}\x60?`,
+  String.raw`(?:\b(?:per|from|in|see)\b:?\s*)?${INLINE_OPAQUE_CITE}(?:\s*[,;]\s*${INLINE_OPAQUE_CITE})*`,
   "gi",
 );
 const PORTAL_HOST = new RegExp(
@@ -168,7 +170,8 @@ function stripOpaqueTokens(raw: string): string {
     .replace(/ +/g, " ")
     .replace(/ +([,.;:)\]])/g, "$1")
     .replace(/([([]) +/g, "$1")
-    .replace(/[,;] *(?=[,;])/g, "");
+    .replace(/[,;] *(?=[,;])/g, "")
+    .replace(/[,;:]+(?=\.)/g, "");
   let end = compact.length;
   while (end > 0 && " ,;:(".includes(compact.charAt(end - 1))) end -= 1;
   return compact.slice(0, end).trimStart();
