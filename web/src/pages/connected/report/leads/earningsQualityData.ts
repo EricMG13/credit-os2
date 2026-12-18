@@ -167,11 +167,11 @@ type ExplicitMoney = {
 /** One explicit currency and scale, optionally signed or explicitly marked not credited. */
 function explicitMoney(cell: string): ExplicitMoney | null {
   const match =
-    /^\s*([+\-\u2212])?\s*(USD|US\$|[A-Z]{3})\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(m|millions?)\s*(not credited)?\s*$/i.exec(
-      cell,
+    /^\s*([+\-])?\s*(USD|US\$|[A-Z]{3})\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(m|millions?)\s*(not credited)?\s*$/i.exec(
+      cell.replace(/^(\s*)\u2212/, "$1-"),
     );
   if (!match) return null;
-  const sign = (match[1] === "\u2212" ? "-" : (match[1] ?? "")) as ExplicitMoney["sign"];
+  const sign = (match[1] ?? "") as ExplicitMoney["sign"];
   const treatment = match[5] ? "Not credited" : "";
   if (sign && treatment) return null;
   const raw = (match[3] ?? "").replaceAll(",", "");

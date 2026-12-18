@@ -96,10 +96,9 @@ export function overallReadiness(entry: OutputEntry) {
   if (!match) return null;
   const state = readinessWord(status);
   const context = safeText(explanation);
-  const writtenSeparator = /^([:–—]|-(?=\s|$)|[.,;])\s*/.exec(context);
+  const writtenSeparator = /^(?:([:–—]|-(?=\s|$))|[.,;])\s*/.exec(context);
   const words = context.slice(writtenSeparator?.[0].length ?? 0);
-  const written = writtenSeparator?.[1];
-  const separator = written && !/[.,;]/.test(written) ? written : "—";
+  const separator = writtenSeparator?.[1] ?? "—";
   const boundaryText = words
     ? `${state.word}${separator === ":" ? ": " : ` ${separator} `}${words}`
     : state.word;
