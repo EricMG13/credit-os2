@@ -358,7 +358,7 @@ def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
 
 
 def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
-    """Sweep under the write lock; the caller must hold no write transaction (it would wait 30 s)."""
+    """Sweep under the write lock; the caller must hold no write transaction (waits 30 s)."""
     root = folder / FILES
     if not root.is_dir() or root.is_symlink():
         return 0
