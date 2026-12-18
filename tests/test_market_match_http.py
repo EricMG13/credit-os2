@@ -15,7 +15,7 @@ from test_react_frontend_signal import mint_account
 
 from deploy_workflow import rv_book as rvb
 from deploy_workflow.bics_sectors import TabMapping
-from react_frontend import _AppRoutes, _SignalReplies, _handler
+from react_frontend import _AppRoutes, _handler, _SignalReplies
 from react_frontend.auth_routes import AuthRoutes
 from react_frontend.market import Desk, Snapshot
 from react_frontend.market_match import MATCH_PATH
