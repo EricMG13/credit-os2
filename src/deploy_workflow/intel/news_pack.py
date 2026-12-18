@@ -59,27 +59,24 @@ _COMMON_TLDS = (
     "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
 )
 _LONG_TLDS = "|".join(t for t in _COMMON_TLDS.split("|") if len(t) > 2)
-_SHORT_TLDS = "|".join([t for t in _COMMON_TLDS.split("|") if len(t) == 2] + ["in", "me"])
-_NON_ASCII_TLD = r"(?:(?![a-zA-Z])[^\W\d_]){2,}"
+_A_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOST_END = r"\.?(?=/[^\s/]|[?#][^\s]|:\d{1,5}(?!\d))"
+_BARE_TAIL = r"[A-Za-z0-9\-._~:/?#\[\]@!$&*+,;=%]*"
 _ANY_URL_RE = re.compile(
     rf"(?i)(?:https?:[\\/]{{2}}|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{{0,31}}:[\\/]{{2}}|www\."
-    rf"|(?<![\w@.:/\\-])//(?=[a-z0-9-]+\.)"
-    rf"|(?<![\w@.:/\\-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?-i:{_COMMON_TLDS})(?=/[^\s/]))"
+    rf"|(?<![\w@.:/\\-])//(?=[a-z0-9-]+\.))"
     rf"{_URL_TAIL}"
 )
-_LABEL = r"[^\W_](?:[\w-]*[^\W_])?"
-_HOST_END = r"(?=/[^\s/]|:\d{1,5}(?!\d))"
 _BARE_HOST_RE = re.compile(
-    rf"(?<![\w@.:/\\-])(?:"
-    # IPv4 host followed by a path or a port
-    rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}{_HOST_END}"
-    # 3+ letter TLD in any case, second-level + country code (CO.UK), non-ASCII or punycode TLD
-    rf"|(?:{_LABEL}\.)+(?:(?i:{_LONG_TLDS})|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})"
-    rf"|{_NON_ASCII_TLD}|(?i:xn--[a-z0-9-]+)){_HOST_END}"
-    # 2-letter TLD: lowercase only (RIC suffixes are upper-case) unless a port follows
-    rf"|(?:{_LABEL}\.)+(?:{_SHORT_TLDS}){_HOST_END}"
-    rf"|(?:{_LABEL}\.)+(?i:[a-z]{{2}})(?=:\d{{2,5}}(?!\d))"
-    rf")(?:{_URL_TAIL})?"
+    rf"(?<![A-Za-z0-9@.:/\\_-])(?:"
+    # IPv4 host followed by a port or a path
+    rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?=:\d{{1,5}}(?!\d)|/[A-Za-z_~%])"
+    # any lowercase TLD, punycode, 3+ letter TLD in any case, CO.UK style
+    rf"|(?:{_A_LABEL}\.)+(?:[a-z]{{2,63}}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
+    rf"|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})){_HOST_END}"
+    # any-case 2-letter TLD only with a port (RIC suffixes are upper-case)
+    rf"|(?:{_A_LABEL}\.)+(?i:[a-z]{{2}})\.?(?=:\d{{2,5}}(?!\d))"
+    rf"){_BARE_TAIL}"
 )
 _PORTAL_HOSTS = "|".join(
     re.escape(h) for h in sorted(_san.APPROVED_PORTAL_HOSTS, key=len, reverse=True)
@@ -235,15 +232,26 @@ def _store_id(conn: sqlite3.Connection) -> str | None:
 
 
 def _drop_bare_hosts(text: str) -> str:
-    """Remove scheme-less hosts (any-case .COM, host:port, IPv4, IDN) on a dot-normalised view.
+    """Remove scheme-less hosts (any TLD in lowercase, any-case .COM, host:port, IPv4, punycode).
 
     Fullwidth and ideographic dots are read as ASCII through leak_guard's normaliser, one
-    character at a time so spans stay aligned with the original text.
+    character at a time so spans stay aligned with the original text. Labels and tails are
+    ASCII only, so CJK or Cyrillic prose around a dot or slash is never taken for a host. A
+    native-script IDN host with no scheme and no ``www.`` (e.g. ``пример.рф/путь``) cannot be
+    told from such prose and is not scrubbed; punycode ``xn--``, fullwidth dots, and scheme or
+    ``www.`` URLs still are.
     """
     view = "".join(c if c.isascii() or len(n := _nfkc(c)) != 1 else n for c in text)
-    for start, end in reversed([m.span() for m in _BARE_HOST_RE.finditer(view)]):
-        text = text[:start] + text[end:]
-    return text
+    parts: list[str] = []
+    last = 0
+    for m in _BARE_HOST_RE.finditer(view):
+        end = m.end()
+        while end > m.start() and not text[end - 1].isascii():
+            end -= 1
+        parts.append(text[last : m.start()])
+        last = end
+    parts.append(text[last:])
+    return "".join(parts)
 
 
 def _scrub_urls(text: str, extra_urls: Iterable[str] = ()) -> str:
