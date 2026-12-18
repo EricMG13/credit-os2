@@ -35,8 +35,8 @@ def live(tmp_path, monkeypatch):
     return tmp_path / FILE
 
 
-def _read(path, statement):
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+def _read(path, statement, *, mode="ro"):
+    with closing(sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True)) as db:
         return db.execute(statement).fetchall()
 
 
@@ -156,7 +156,7 @@ def test_a_copy_that_fails_integrity_is_refused(live):
             "UPDATE run_marks SET state = 'invalid'",
         )
 
-    assert _read(backup, "PRAGMA integrity_check") == [("CHECK constraint failed in run_marks",)]
+    assert _read(backup, "PRAGMA integrity_check", mode="rw") == [("CHECK constraint failed in run_marks",)]
     assert _digests(backup) == _digests(live)
     _assert_refused_and_unchanged(live, backup)
 
