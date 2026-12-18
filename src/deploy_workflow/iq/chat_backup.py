@@ -95,7 +95,8 @@ def _require_delete(db: sqlite3.Connection, pragma: str) -> None:
 def _require_writable(db: sqlite3.Connection) -> None:
     # SQLite reopens a file it cannot open O_RDWR as read-only, silently. A DELETE that matches
     # no row changes no page and makes no journal, yet a read-only connection refuses it with
-    # SQLITE_READONLY (BEGIN IMMEDIATE and PRAGMA reads are not refused).
+    # SQLITE_READONLY or an extended code of it (the primary code is the low byte); BEGIN IMMEDIATE
+    # and PRAGMA reads are not refused.
     row = db.execute(
         "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
     ).fetchone()
@@ -104,7 +105,7 @@ def _require_writable(db: sqlite3.Connection) -> None:
     try:
         db.execute("DELETE FROM main." + _identifier(row[0]) + " WHERE 0")
     except sqlite3.OperationalError as error:
-        if error.sqlite_errorcode != sqlite3.SQLITE_READONLY:
+        if error.sqlite_errorcode & 0xFF != sqlite3.SQLITE_READONLY:
             raise
         raise CopyFailed("The IQ backup could not be opened for writing.") from None
     db.rollback()
