@@ -99,83 +99,73 @@ def consumer_entries(pack: PreparedPack) -> tuple[str, ...]:
     )
 
 
-def _validate_stage(store: Execution, pack: PreparedPack, attempt: Attempt) -> StepValidation:
-    step = attempt.steps[-1]
+def _source_step(pack: PreparedPack, retained: str) -> StepValidation:
+    context = SourceContextReview.model_validate_json(retained)
+    issues = validate_source_context(pack, context)
+    if issues:
+        return StepValidation(issues=issues)
+    report = source_context(pack, context)
+    return StepValidation(
+        output=report.model_dump_json(),
+        issues=("CP-1 source gate blocked: no usable assessed financial source",)
+        if report.status == "blocked"
+        else (),
+    )
 
-    def text(index: int, *, output: bool = False) -> str:
-        retained = attempt.steps[index]
-        if output:
-            if retained.output_sha256 is None:
-                raise ValueError(f"Step {retained.step_id} retains no output")
-            return store.step_output(retained.output_sha256)
-        return store.payload(retained.payload_sha256)
 
-    try:
-        if step.step_id == "source_context":
-            context = SourceContextReview.model_validate_json(text(-1))
-            issues = validate_source_context(pack, context)
-            if issues:
-                return StepValidation(issues=issues)
-            report = source_context(pack, context)
-            return StepValidation(
-                output=report.model_dump_json(),
-                issues=("CP-1 source gate blocked: no usable assessed financial source",)
-                if report.status == "blocked"
-                else (),
-            )
-        context = SourceContextReview.model_validate_json(text(0))
-        financial = FinancialSubmission.model_validate_json(text(1))
-    except ValidationError as error:
-        return StepValidation(issues=shape_issues(error))
-    if step.step_id == "financials":
-        if financial.context_step_sha256 != attempt.steps[0].content_hash():
-            return StepValidation(
-                issues=("Financial extraction does not bind the retained source step",)
-            )
-        issues = (
-            *validate_financial_context(pack, context, financial.financial, financial.binding),
-            *validate_definition_review(pack, financial.financial, financial.definition),
+def _financials_step(
+    pack: PreparedPack, context: SourceContextReview, financial: FinancialSubmission, source: str
+) -> StepValidation:
+    if financial.context_step_sha256 != source:
+        return StepValidation(
+            issues=("Financial extraction does not bind the retained source step",)
         )
-        if issues:
-            return StepValidation(issues=tuple(dict.fromkeys(issues)))
-        inputs = narrative_inputs(
-            pack, context, financial.financial, financial.definition, financial.binding
-        )
-        output = FinancialStage(
-            narrative_inputs=inputs,
-            model=model_report(pack, financial.financial, financial.definition.book_id)
-            if inputs.ledger.kpis is not None
-            else None,
-            model_issues=inputs.ledger.calculation_issues,
-        )
-        return StepValidation(output=output.model_dump_json())
-    # These outputs came from trusted Python validation of the already retained
-    # responses. Recompute the final artifacts from original contracts below.
-    stage_inputs = FinancialStage.model_validate_json(text(1, output=True)).narrative_inputs
-    try:
-        narrative = NarrativeReview.model_validate_json(text(2))
-        readiness = (
-            DownstreamReview.model_validate_json(text(-1)) if step.step_id == "readiness" else None
-        )
-    except ValidationError as error:
-        return StepValidation(issues=shape_issues(error))
-    if step.step_id == "narrative":
-        issues = validate_narrative_review(stage_inputs, narrative)
-        if issues:
-            return StepValidation(issues=issues)
-        downstream = downstream_inputs(
-            pack,
-            context,
-            financial.financial,
-            financial.definition,
-            financial.binding,
-            narrative,
-            consumer_entries(pack),
-            quarter_ids=financial.quarter_ids,
-        )
-        return StepValidation(output=downstream.model_dump_json())
-    assert step.step_id == "readiness" and readiness is not None
-    prior = DownstreamInputs.model_validate_json(text(2, output=True))
+    issues = (
+        *validate_financial_context(pack, context, financial.financial, financial.binding),
+        *validate_definition_review(pack, financial.financial, financial.definition),
+    )
+    if issues:
+        return StepValidation(issues=tuple(dict.fromkeys(issues)))
+    inputs = narrative_inputs(
+        pack, context, financial.financial, financial.definition, financial.binding
+    )
+    output = FinancialStage(
+        narrative_inputs=inputs,
+        model=model_report(pack, financial.financial, financial.definition.book_id)
+        if inputs.ledger.kpis is not None
+        else None,
+        model_issues=inputs.ledger.calculation_issues,
+    )
+    return StepValidation(output=output.model_dump_json())
+
+
+_Reviews = tuple[SourceContextReview, FinancialSubmission, NarrativeReview]
+
+
+def _narrative_step(
+    pack: PreparedPack, reviews: _Reviews, stage_inputs: NarrativeInputs
+) -> StepValidation:
+    context, financial, narrative = reviews
+    issues = validate_narrative_review(stage_inputs, narrative)
+    if issues:
+        return StepValidation(issues=issues)
+    downstream = downstream_inputs(
+        pack,
+        context,
+        financial.financial,
+        financial.definition,
+        financial.binding,
+        narrative,
+        consumer_entries(pack),
+        quarter_ids=financial.quarter_ids,
+    )
+    return StepValidation(output=downstream.model_dump_json())
+
+
+def _readiness_step(
+    pack: PreparedPack, reviews: _Reviews, readiness: DownstreamReview, prior: DownstreamInputs
+) -> StepValidation:
+    context, financial, narrative = reviews
     issues = validate_downstream_review(prior, readiness)
     if issues:
         return StepValidation(issues=issues)
@@ -191,6 +181,44 @@ def _validate_stage(store: Execution, pack: PreparedPack, attempt: Attempt) -> S
         quarter_ids=financial.quarter_ids,
     )
     return StepValidation(output=result.model_dump_json())
+
+
+def _validate_stage(store: Execution, pack: PreparedPack, attempt: Attempt) -> StepValidation:
+    step = attempt.steps[-1]
+
+    def text(index: int, *, output: bool = False) -> str:
+        retained = attempt.steps[index]
+        if output:
+            if retained.output_sha256 is None:
+                raise ValueError(f"Step {retained.step_id} retains no output")
+            return store.step_output(retained.output_sha256)
+        return store.payload(retained.payload_sha256)
+
+    try:
+        if step.step_id == "source_context":
+            return _source_step(pack, text(-1))
+        context = SourceContextReview.model_validate_json(text(0))
+        financial = FinancialSubmission.model_validate_json(text(1))
+    except ValidationError as error:
+        return StepValidation(issues=shape_issues(error))
+    if step.step_id == "financials":
+        return _financials_step(pack, context, financial, attempt.steps[0].content_hash())
+    # These outputs came from trusted Python validation of the already retained
+    # responses. Recompute the final artifacts from original contracts below.
+    stage_inputs = FinancialStage.model_validate_json(text(1, output=True)).narrative_inputs
+    try:
+        narrative = NarrativeReview.model_validate_json(text(2))
+        readiness = (
+            DownstreamReview.model_validate_json(text(-1)) if step.step_id == "readiness" else None
+        )
+    except ValidationError as error:
+        return StepValidation(issues=shape_issues(error))
+    reviews = (context, financial, narrative)
+    if step.step_id == "narrative":
+        return _narrative_step(pack, reviews, stage_inputs)
+    assert step.step_id == "readiness" and readiness is not None
+    prior = DownstreamInputs.model_validate_json(text(2, output=True))
+    return _readiness_step(pack, reviews, readiness, prior)
 
 
 def validate_cp1_stage(store: Execution, pack: PreparedPack, attempt: Attempt) -> StepValidation:
