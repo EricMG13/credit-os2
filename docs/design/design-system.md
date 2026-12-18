@@ -65,7 +65,7 @@ Hover on a neutral surface (table row, navigation item, secondary button) is `su
 | `border-control` | `#71717A` | Neutral D1 | Edge colour of inputs and the secondary button; chart baseline |
 | `border-container` | `#D4D4D8` | Neutral L6 | A source's stronger container border: alert, featured icon, file icon (decorative) |
 | `connector` | `#A1A1AA` | Neutral L4 | Connector dots and lines between entries of an activity feed or timeline (decorative) |
-| `border-gap` | `#8E8E96` | Violet D2 | Dashed edge of a gap state (3.25:1 on white) |
+| `border-gap` | `#8E8E96` | Reef D8 | Dashed edge of a gap state (3.25:1 on white) |
 | `border-strong` | `#0A0A0A` | Navy | Rare emphasis |
 
 ### Status

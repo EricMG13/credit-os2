@@ -132,3 +132,10 @@ def test_design_system_contrast_rows_recompute() -> None:
     assert checked >= 40
     assert "| Primary text on canvas | `#0A0A0A` | `#FAFAFA` | 18.97 | 4.5 | AAA |" in text
     assert "| Gap text on canvas | `#52525B` | `#FAFAFA` | 7.41 | 4.5 | AAA |" in text
+
+
+def test_border_gap_row_names_no_violet_step() -> None:
+    text = _read("docs", "design", "design-system.md")
+    row = next(line for line in text.splitlines() if line.startswith("| `border-gap` | `#8E8E96`"))
+    assert "Violet D2" not in row
+    assert "| Reef D8 |" in row
