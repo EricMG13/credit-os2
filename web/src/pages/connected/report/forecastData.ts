@@ -337,6 +337,8 @@ export function writtenLiquidityFromForward(
     const unitCol = findColumn(table.headers, /^(?:Unit|Reporting unit)$/iu);
     if (headerUnit && !unitsCompatible(modelUnits, headerUnit)) continue;
     if (!headerUnit && unitCol < 0) continue;
+    // A period and case the table publishes twice with different figures is not guessed.
+    const conflicted = new Set<string>();
     for (const row of table.rows) {
       const period = (row.cells[periodCol] ?? "").trim();
       const caseName = (row.cells[caseCol] ?? "").trim();
@@ -345,9 +347,11 @@ export function writtenLiquidityFromForward(
       if (!period || !caseName || !exact || !rowUnit || !unitsCompatible(modelUnits, rowUnit))
         continue;
       const key = `${period}\0${scenarioMatchKey(caseName)}`;
-      if (!out.has(key))
-        out.set(key, { period, exact, line: row.line, entry: cp2g, unit: rowUnit });
+      const first = out.get(key);
+      if (!first) out.set(key, { period, exact, line: row.line, entry: cp2g, unit: rowUnit });
+      else if (first.exact !== exact) conflicted.add(key);
     }
+    for (const key of conflicted) out.delete(key);
     if (out.size > 0) break;
   }
   return out;

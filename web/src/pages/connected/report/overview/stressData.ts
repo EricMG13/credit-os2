@@ -422,13 +422,26 @@ export function forwardPath(model: unknown) {
   const forecast = (column: { label: string; start: string }) =>
     Boolean(column.start) && isForecastPeriod(column.label);
   const groups = [...new Set(grid.columns.filter(forecast).map((c) => c.group))];
+  // A period a case publishes more than once is not guessed: neither figure is drawn.
+  const repeated = (group: string) => {
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const column of grid.columns) {
+      if (column.group !== group || !forecast(column)) continue;
+      if (seen.has(column.label)) twice.add(column.label);
+      seen.add(column.label);
+    }
+    return twice;
+  };
+  const left = new Map(groups.map((group) => [group, repeated(group)] as const));
   const cases = groups
     .sort((a, b) => Number(b === BASE) - Number(a === BASE))
     .map((group) => ({
       group,
       points: orderPeriods(
         grid.columns.flatMap((column, at): PathPoint[] => {
-          if (column.group !== group || !forecast(column)) return [];
+          if (column.group !== group || !forecast(column) || left.get(group)?.has(column.label))
+            return [];
           const cell = row.cells[at] ?? {};
           const value = cell.status === "value" ? amount(word(cell.exact)) : null;
           return [
@@ -447,6 +460,9 @@ export function forwardPath(model: unknown) {
   const limits = stringsIn(raw.limits)
     .flatMap((line) => readerReason(line) ?? [])
     .slice(0, MOST_LIMITS);
+  for (const [group, periods] of left)
+    if (periods.size)
+      limits.push(`${group}: ${[...periods].join(", ")} published more than once, so left out.`);
   const based = cases[0]?.group === BASE;
   return { measure: row.label, cases, based, unbased: based ? null : unbased(groups), limits };
 }

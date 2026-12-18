@@ -634,7 +634,7 @@ function SmallMultiples({
 type View = NonNullable<ReturnType<typeof downsideView>>;
 type Case = View["cases"][number];
 
-const measureName = (measure: string) =>
+export const measureName = (measure: string) =>
   measure.replace(
     /\(([A-Z]{3}) millions?\)$/,
     (_, code: string) => `(${unitLabel(`${code} millions`)})`,
