@@ -78,3 +78,15 @@ def test_all_unpriced_export_names_no_sector_as_largest():
     names = {row[0].partition(": ")[2] for row in _sector_rows(_unpriced())}
     assert names == {""}
 
+
+def test_all_unpriced_export_still_checks_named_largest_issuer_is_held():
+    spec = _unpriced_spec()
+    synth._set(spec.exposure, "Max Single Issuer", 1, "Nowhere Corp (29.80%)")
+    problems = [i.problem for i in _report(spec).issues]
+    assert any("Nowhere Corp" in p for p in problems)
+
+
+def test_all_unpriced_export_accepts_named_largest_issuer_that_is_held():
+    spec = _unpriced_spec()
+    problems = [i.problem for i in _report(spec).issues]
+    assert not any("Aster" in p for p in problems)

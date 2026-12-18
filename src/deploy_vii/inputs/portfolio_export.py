@@ -2029,7 +2029,7 @@ def _named_largest(
     """The issuer or sector a summary cell names as the largest (`<name> (2.37%)`) against the
     holdings' largest."""
     issuer = claims.get("largest")
-    if issuer is not None and issuer.name and found.value:  # unpriced: no share to name
+    if issuer is not None and issuer.name:
         problem = _issuer_named(issuer.name, found)
         if problem:
             findings.add(file, issuer.where, issuer.cell, f"the summary {problem}", "share")
@@ -3015,11 +3015,11 @@ def _named_finding(
 
 def _issuer_named(name: str, found: Recomputed) -> str:
     how, keys = match_issuer(name, found)
-    largest, value = found.largest_issuer()
     if not keys:
         return f"names {name} as the largest issuer; {no_match(name, found)}"
-    if len(keys) > 1:
-        return ""  # ambiguous: reported where the largest holdings are matched
+    if len(keys) > 1 or not found.value:
+        return ""  # ambiguous, or unpriced (no share to rank): only membership is checked
+    largest, value = found.largest_issuer()
     if found.names[keys[0]] != largest:
         return (
             f"names {name} ({found.names[keys[0]]}, by {how}) as the largest issuer; in the "
