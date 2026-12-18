@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -48,6 +49,10 @@ def _sdk() -> Iterator[None]:
         raise SdkFailure(type(error).__name__) from error
 
 
+def _category(error: RuntimeDied | SdkFailure) -> str:
+    return error.type_name if isinstance(error, SdkFailure) else type(error).__name__
+
+
 @dataclass(frozen=True)
 class Identity:
     """The current send's identity (PD-1a-56)."""
@@ -82,6 +87,7 @@ class _Live:
         default_factory=lambda: asyncio.get_running_loop().create_future()
     )
     watch: set[_Live] | None = None
+    fresh: _Connected | None = None
     sent: bool = False
     closed: bool = False
     requests: int = 1
@@ -121,6 +127,7 @@ class _Live:
 class _Connected:
     session: IqSession
     watch: set[_Live]
+    client: Any
     unsubscribe: Callable[[], None] | None = None
 
 
@@ -142,10 +149,21 @@ class Runner:
     )
     _latest: dict[str, _Live] = field(init=False, default_factory=dict)
     _tasks: set[Any] = field(init=False, default_factory=set)
+    _running: set[int] = field(init=False, default_factory=set)
+    _lock: threading.Lock = field(init=False, default_factory=threading.Lock)
 
     def start(self, session_id: str, message_id: int) -> None:
         """Run the message after its send transaction committed; return at once."""
-        task = self.runtime.run(self._run(session_id, message_id))
+        with self._lock:
+            if message_id in self._running:
+                _LOG.warning("IQ start ignored (duplicate_start).")
+                return
+            self._running.add(message_id)
+        try:
+            task = self.runtime.run(self._run(session_id, message_id))
+        except RuntimeError:
+            self._running.discard(message_id)
+            raise
         self._tasks.add(task)
         task.add_done_callback(self._done)
 
@@ -158,12 +176,20 @@ class Runner:
             error_frames(_LOG, "IQ runner stopped", error)
 
     async def _run(self, session_id: str, message_id: int) -> None:
-        acquired = self._acquire(message_id)
-        if isinstance(acquired, _Live):
-            end = self._settle_text(acquired, await self._drive(acquired))
-            self._last_act(message_id, session_id, end)
-        elif acquired is not None:
-            self._last_act(message_id, session_id, acquired)
+        try:
+            acquired = self._acquire(message_id)
+            if isinstance(acquired, _Live):
+                try:
+                    end = await self._drive(acquired)
+                except asyncio.CancelledError:
+                    self._conclude(acquired, acquired.death())
+                    raise
+                self._conclude(acquired, end)
+            elif acquired is not None:
+                self._last_act(message_id, session_id, acquired)
+        finally:
+            with self._lock:
+                self._running.discard(message_id)
 
     def _acquire(self, message_id: int) -> _Live | _End | None:
         with self.store.write() as db:
@@ -191,51 +217,77 @@ class Runner:
         return None
 
     async def _drive(self, live: _Live) -> _End:
+        """Every store failure here is classified like runtime death (U-2), then ended."""
+        try:
+            return await self._attempt(live)
+        except _STORE_ERRORS as error:
+            error_frames(_LOG, "IQ message failed", error)
+            live.latch(live.death())
+        if live.fresh is not None:
+            await self._disconnect(live.fresh)
+        return live.end.result()
+
+    async def _attempt(self, live: _Live) -> _End:
         opened = await self._open(live)
         if opened is None or live.end.done():
             return await live.end
         connected, created = opened
+        live.fresh = connected if created else None
         if not self._publish(live, connected):
             if created:
                 await self._disconnect(connected)
             return _End("stopped")
+        live.fresh = None
         if live.end.done():
             return live.end.result()
         if not self._begin(live):
             return _End("stopped")
         live.sent = True
-        try:
-            with _sdk():
-                live.send_id = await connected.session.send(live.prompt)
-        except RuntimeDied:
-            live.latch(live.death())
-        except SdkFailure as failure:
-            _LOG.warning("IQ send failed (%s).", failure.type_name)
-            live.latch(_End("failed", failure.type_name))
+        if self._swap(live, connected):
+            try:
+                with _sdk():
+                    live.send_id = await connected.session.send(live.prompt)
+            except RuntimeDied:
+                live.latch(live.death())
+            except SdkFailure as failure:
+                _LOG.warning("IQ send failed (%s).", failure.type_name)
+                live.latch(_End("failed", failure.type_name))
         return await live.end
 
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | None:
-        """Create or reuse the SDK session and subscribe this generation to it."""
+        """Create the SDK session, or reuse the one made on this same client."""
         try:
             with _sdk():
                 client = await self.runtime.client_for(live.account_id, live.model)
-                self._watch(client, live)
-                connected = self._connected.get(live.session_id)
-                created = connected is None
-                if connected is None:
-                    options = session_options(live.model, (), self.system, {}, _unsubscribed)
+            self._watch(client, live)
+            connected = self._connected.get(live.session_id)
+            if connected is not None and connected.client is not client:
+                del self._connected[live.session_id]  # its client was retired
+                connected = None
+            created = connected is None
+            if connected is None:
+                options = session_options(live.model, (), self.system, {}, _unsubscribed)
+                with _sdk():
                     raw = await client.create_session(**options)
-                    connected = _Connected(raw, live.watch or set())
-                if live.end.done():
-                    return None
+                connected = _Connected(raw, live.watch or set(), client)
+        except (RuntimeDied, SdkFailure) as error:
+            _LOG.warning("IQ set-up failed (%s).", _category(error))
+            live.latch(_End("failed", NOT_SENT, dead=isinstance(error, RuntimeDied)))
+            return None
+        return None if live.end.done() else (connected, created)
+
+    def _swap(self, live: _Live, connected: _Connected) -> bool:
+        """Replace the session's one live subscription, after the first authorisation."""
+        try:
+            with _sdk():
                 if connected.unsubscribe is not None:
                     connected.unsubscribe()
                 connected.unsubscribe = connected.session.on(self._subscription(live))
         except (RuntimeDied, SdkFailure) as error:
-            _LOG.warning("IQ set-up failed (%s).", type(error).__name__)
-            live.latch(_End("failed", NOT_SENT, dead=isinstance(error, RuntimeDied)))
-            return None
-        return connected, created
+            _LOG.warning("IQ subscription failed (%s).", _category(error))
+            live.latch(live.death())
+            return False
+        return True
 
     def _watch(self, client: Any, live: _Live) -> None:
         lives = self._watched.get(client)
@@ -257,7 +309,7 @@ class Runner:
             with _sdk():
                 await connected.session.disconnect()
         except (RuntimeDied, SdkFailure) as error:
-            _LOG.warning("IQ disconnect failed (%s).", type(error).__name__)
+            _LOG.warning("IQ disconnect failed (%s).", _category(error))
 
     def _publish(self, live: _Live, connected: _Connected) -> bool:
         with self.store.write() as db:
@@ -284,12 +336,14 @@ class Runner:
         return deliver
 
     def _guarded(self, live: _Live, call: Callable[..., None], *args: Any) -> None:
-        """Fail closed: an event that cannot be recorded ends the message as runtime death."""
+        """Fail closed on any exception: the SDK drops a handler's exception, so it is logged by
+        type name, latched as runtime death (the conservative outcome, PD-1a-58) and re-raised."""
         try:
             call(*args)
-        except _STORE_ERRORS as error:
+        except Exception as error:
             error_frames(_LOG, "IQ event handling failed", error)
             live.latch(live.death())
+            raise
 
     def _handle(self, live: _Live, event: Any) -> None:
         kind: str = event.type.value
@@ -352,6 +406,9 @@ class Runner:
             chat.append_text(db, live.message_id, text, now=self.clock())
         self.waiters.bump(live.session_id)
 
+    def _conclude(self, live: _Live, end: _End) -> None:
+        self._last_act(live.message_id, live.session_id, self._settle_text(live, end))
+
     def _settle_text(self, live: _Live, end: _End) -> _End:
         """Store the text so far before the terminal state; unstored text means interrupted."""
         live.closed = True
@@ -368,13 +425,18 @@ class Runner:
 
     def _last_act(self, message_id: int, session_id: str, end: _End) -> None:
         """The only writer of a terminal state: one `Spend.finish`, after the SDK calls returned."""
-        with self.store.write() as db:
-            self.spend.finish(
-                db,
-                message_id,
-                end.state,
-                cause=end.cause,
-                forced_unknown=end.forced_unknown,
-                now=self.clock(),
-            )
+        try:
+            with self.store.write() as db:
+                self.spend.finish(
+                    db,
+                    message_id,
+                    end.state,
+                    cause=end.cause,
+                    forced_unknown=end.forced_unknown,
+                    now=self.clock(),
+                )
+        except _STORE_ERRORS as error:
+            # The transaction rolled back; start-up recovery ends the message.
+            error_frames(_LOG, "IQ last act failed", error)
+            return
         self.waiters.bump(session_id)
