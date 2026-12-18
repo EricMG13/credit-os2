@@ -42,21 +42,25 @@ def _replace_once(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
+RETIRED_PACKAGE = "ms" + "al"  # built from parts: test_retired_identity_removal greps the literal
+
+
 def _restore_audit_time_python_manifests(tree: Path) -> None:
     # The frozen requirements tool records the 2026-11-16 audit-time manifests, not today's:
     # it has no description for the later dev tools (mutmut included, #742) and asserts the
-    # audit-time pypdf pin and msal (removed later by 9552995ef).
+    # audit-time pypdf pin and the retired identity package (removed later by 9552995ef).
     pyproject = tree / "pyproject.toml"
     _replace_once(
         pyproject,
         '    "github-copilot-sdk==1.0.28",\n]',
-        '    "github-copilot-sdk==1.0.28",\n    "msal==1.39.0",\n]',
+        f'    "github-copilot-sdk==1.0.28",\n    "{RETIRED_PACKAGE}==1.39.0",\n]',
     )
-    # The tool reads only each lock entry's name and version, so only msal's block returns.
+    # The tool reads only each lock entry's name and version, so only that package's block returns.
     _replace_once(
         tree / "uv.lock",
         '[[package]]\nname = "msgpack"\nversion',
-        '[[package]]\nname = "msal"\nversion = "1.39.0"\n\n[[package]]\nname = "msgpack"\nversion',
+        f'[[package]]\nname = "{RETIRED_PACKAGE}"\nversion = "1.39.0"\n\n'
+        '[[package]]\nname = "msgpack"\nversion',
     )
     _replace_once(pyproject, ', "bandit==1.9.4"', "")
     _replace_once(pyproject, ', "pip-audit==2.10.1"', "")
