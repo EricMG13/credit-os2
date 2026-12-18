@@ -591,6 +591,24 @@ def _log_failed_cleanup(_function: object, path: str, error: BaseException) -> N
     LOGGER.warning("could not remove half-built execution directory %s: %s", path, error)
 
 
+def _open_child_dir(parent_fd: int, name: str) -> int:
+    """Open the directory just made and create its subdirectories through that descriptor."""
+    dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    try:
+        os.mkdir("snapshots", dir_fd=dir_fd)
+        os.mkdir("blobs", dir_fd=dir_fd)
+    except BaseException:
+        os.close(dir_fd)
+        raise
+    return dir_fd
+
+
+def _require_same_directory(dir_fd: int, directory: Path) -> None:
+    made, now = os.fstat(dir_fd), os.stat(directory)
+    if (made.st_dev, made.st_ino) != (now.st_dev, now.st_ino):
+        raise OSError("execution directory changed during create")
+
+
 class Execution:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -601,6 +619,7 @@ class Execution:
         plan(pack.run.requested_modules)
         by_fd = os.mkdir in os.supports_dir_fd and shutil.rmtree.avoids_symlink_attacks
         parent_fd: int | None = None
+        dir_fd: int | None = None
         if by_fd:
             directory.parent.mkdir(parents=True, exist_ok=True)
             parent_fd = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -610,14 +629,19 @@ class Execution:
             else:
                 os.mkdir(directory.name, dir_fd=parent_fd)
             try:  # this call made `directory`: a failed build removes only its own half-built tree
-                (directory / "snapshots").mkdir()
-                (directory / "blobs").mkdir()
+                if parent_fd is None:
+                    (directory / "snapshots").mkdir()
+                    (directory / "blobs").mkdir()
+                else:
+                    dir_fd = _open_child_dir(parent_fd, directory.name)
                 store = cls(directory)
                 store._write(
                     ExecutionSnapshot(
                         run=pack.run, pack_sha256=store._store(pack.model_dump_json())
                     )
                 )
+                if dir_fd is not None:
+                    _require_same_directory(dir_fd, directory)
             except BaseException:
                 # best-effort cleanup: a failed removal is logged; the original error is
                 # re-raised. Through the parent fd, a parent swapped for a symlink since the
@@ -634,8 +658,9 @@ class Execution:
                     )
                 raise
         finally:
-            if parent_fd is not None:
-                os.close(parent_fd)
+            for descriptor in (dir_fd, parent_fd):
+                if descriptor is not None:
+                    os.close(descriptor)
         return store
 
     @contextmanager

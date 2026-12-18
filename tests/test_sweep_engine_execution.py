@@ -106,3 +106,78 @@ def test_cleanup_follows_the_parent_fd_not_a_swapped_symlink(
         Execution.create(runs / "exec", _pack())
     assert keep.exists()
     assert not (tmp_path / "runs-moved" / "exec").exists()
+
+
+_FD_ONLY = pytest.mark.skipif(
+    not hasattr(os, "symlink")
+    or os.mkdir not in os.supports_dir_fd
+    or not shutil.rmtree.avoids_symlink_attacks,
+    reason="platform lacks symlinks or dir_fd mkdir/rmtree, so create stays path-based",
+)
+
+
+def _swap_parent(tmp_path: Path) -> None:
+    (tmp_path / "runs").rename(tmp_path / "runs-moved")
+    (tmp_path / "runs").symlink_to(tmp_path / "decoy", target_is_directory=True)
+
+
+@_FD_ONLY
+def test_subdirectories_are_made_through_the_new_directory_not_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "decoy" / "exec").mkdir(parents=True)
+    swapped: list[bool] = []
+    real_path_mkdir = Path.mkdir
+    real_os_mkdir = os.mkdir
+
+    def swap_once() -> None:
+        if not swapped:
+            _swap_parent(tmp_path)
+            swapped.append(True)
+
+    def path_mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self.name == "snapshots":
+            swap_once()
+        real_path_mkdir(self, *args, **kwargs)
+
+    def os_mkdir(path: Any, *args: Any, **kwargs: Any) -> None:
+        if path == "snapshots":
+            swap_once()
+        real_os_mkdir(path, *args, **kwargs)
+
+    def full_disk(_path: Path, _raw: bytes) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "mkdir", path_mkdir)
+    monkeypatch.setattr(os, "mkdir", os_mkdir)
+    monkeypatch.setattr(os, "supports_dir_fd", {*os.supports_dir_fd, os_mkdir})
+    monkeypatch.setattr(execution, "_atomic_write", full_disk)
+    with pytest.raises(OSError, match="disk full"):
+        Execution.create(tmp_path / "runs" / "exec", _pack())
+    assert swapped
+    assert not (tmp_path / "decoy" / "exec" / "snapshots").exists()
+    assert not (tmp_path / "decoy" / "exec" / "blobs").exists()
+    assert not (tmp_path / "runs-moved" / "exec").exists()
+
+
+@_FD_ONLY
+def test_a_directory_swapped_during_the_store_write_fails_the_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for child in ("snapshots", "blobs"):
+        (tmp_path / "decoy" / "exec" / child).mkdir(parents=True)
+    (tmp_path / "runs").mkdir()
+    real = execution._atomic_write
+    swapped: list[bool] = []
+
+    def swap_then_write(path: Path, raw: bytes) -> None:
+        if not swapped:
+            _swap_parent(tmp_path)
+            swapped.append(True)
+        real(path, raw)
+
+    monkeypatch.setattr(execution, "_atomic_write", swap_then_write)
+    with pytest.raises(OSError, match="execution directory changed during create"):
+        Execution.create(tmp_path / "runs" / "exec", _pack())
+    assert swapped
+    assert not (tmp_path / "runs-moved" / "exec").exists()

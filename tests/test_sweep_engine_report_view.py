@@ -131,5 +131,5 @@ def test_a_prose_figure_before_a_non_scale_word_still_clips_where_it_fits() -> N
 
 
 def test_a_prose_summary_keeps_tn_with_its_number() -> None:
-    summary = _prose_summary("y" * 128 + " 1.5 tn of debt")
-    assert summary in {"y" * 128 + "…", "y" * 128 + " 1.5 tn…"}
+    summary = _prose_summary("y" * 134 + " 1.5 tn of debt")
+    assert summary in {"y" * 134 + "…", "y" * 134 + " 1.5 tn…"}
