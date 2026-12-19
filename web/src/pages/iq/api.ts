@@ -243,6 +243,8 @@ const TERMINAL_STATES = new Set([
   "refused",
 ]);
 
+const POLL_WAIT_S = 25;
+
 function isTerminal(event: EventReply): boolean {
   if (event.kind !== "state") return false;
   const { state } = JSON.parse(event.body) as { state: string };
@@ -274,6 +276,9 @@ export function useEvents(
     const active = () => !controller.signal.aborted;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retryMs = 500;
+    // An empty batch that returns before the server's wait is a rejected long-poll: back off.
+    let idleMs = 0;
+    let startedAt = 0;
 
     function stop() {
       controller.abort();
@@ -294,8 +299,23 @@ export function useEvents(
       }
       if (active() && reload) callbacksRef.current.onReload?.();
       if (!active()) return;
-      if (batch.more) poll();
-      else timer = setTimeout(poll, 0);
+      if (batch.more) {
+        idleMs = 0;
+        poll();
+        return;
+      }
+      if (batch.events.length > 0) {
+        idleMs = 0;
+        timer = setTimeout(poll, 0);
+        return;
+      }
+      if (Date.now() - startedAt >= POLL_WAIT_S * 1000) {
+        idleMs = 0;
+        timer = setTimeout(poll, 0);
+        return;
+      }
+      idleMs = Math.min(Math.max(idleMs * 2, 1000), 30000);
+      timer = setTimeout(poll, idleMs);
     }
 
     function failed(error: unknown) {
@@ -313,7 +333,8 @@ export function useEvents(
     function poll() {
       if (!active()) return;
       // Request failures feed the retry path; a callback exception stops polling, reported once.
-      void getEvents(sessionId, cursor.highest, 25, controller.signal)
+      startedAt = Date.now();
+      void getEvents(sessionId, cursor.highest, POLL_WAIT_S, controller.signal)
         .then(deliver, failed)
         .catch((error: unknown) => {
           if (!active()) throw error;

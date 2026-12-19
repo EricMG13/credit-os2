@@ -433,7 +433,7 @@ class _HostedSession:
         return getattr(self._raw, name)
 
     def on(self, handler: Callable[[Any], None], /) -> Callable[[], None]:
-        return self._raw.on(handler)
+        return self._raw.on(self._host.touching(handler))
 
     async def send(self, text: str, /) -> str:
         with self._host.operation():
@@ -500,13 +500,32 @@ class _HostedClient:
         with self.operation():
             return await self.client.list_models()
 
+    def touching(self, handler: Callable[[Any], None]) -> Callable[[Any], None]:
+        """Wrap an event handler so each session event counts as activity.
+
+        A turn streams after send() returns with no hosted call open; its events keep the
+        client from being retired as idle in the middle of an answer.
+        """
+
+        def touch(event: Any) -> None:
+            self.last_used = monotonic()
+            handler(event)
+
+        return touch
+
+    def _touched(self, options: dict[str, Any]) -> dict[str, Any]:
+        handler = options.get("on_event")
+        return options if handler is None else {**options, "on_event": self.touching(handler)}
+
     async def create_session(self, **options: Any) -> IqSession:
         with self.operation():
-            return self._opened(await self.client.create_session(**options))
+            return self._opened(await self.client.create_session(**self._touched(options)))
 
     async def resume_session(self, session_id: str, **options: Any) -> IqSession:
         with self.operation():
-            return self._opened(await self.client.resume_session(session_id, **options))
+            return self._opened(
+                await self.client.resume_session(session_id, **self._touched(options))
+            )
 
     def _opened(self, raw: IqSession) -> _HostedSession:
         return _HostedSession(raw, self)

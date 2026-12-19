@@ -11,11 +11,13 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
 import stat
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +34,9 @@ FILES = "iq-files"
 REPLACED_FLAG = "file replaced"
 REPLACED_NOTICE = "A file this chat cited was replaced."
 
+_LOG = logging.getLogger(__name__)
 _TEMP_SUFFIX = ".part"
+_GRACE_SECONDS = 10 * 60  # the sweep leaves younger .part files and empty folders to a live attach
 _MAX_NAME = 255
 _BAD_NAME_CHAR = re.compile(
     r"[/\\:\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\u061c\u200e\u200f\ud800-\udfff]"
@@ -43,6 +47,10 @@ _SHA256 = re.compile(r"[a-f0-9]{64}")
 _NOT_STORED = "The file could not be stored."
 _NOT_SWEPT = "The stored files could not be swept."
 _DAMAGED = "The stored file is damaged."
+
+
+class DamagedFile(OSError):
+    """A stored file that a row names fails verification."""
 
 
 class Unmarked(ValueError):
@@ -151,17 +159,17 @@ def _verified_bytes(path: Path, sha256: str) -> bytes:
     no_follow = getattr(os, "O_NOFOLLOW", 0)
     nonblock = getattr(os, "O_NONBLOCK", 0)
     if not (no_follow and nonblock) and not stat.S_ISREG(os.lstat(path).st_mode):
-        raise OSError(_DAMAGED)
+        raise DamagedFile(_DAMAGED)
     descriptor = os.open(path, os.O_RDONLY | no_follow | nonblock)
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise OSError(_DAMAGED)
+            raise DamagedFile(_DAMAGED)
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
             content = stream.read(MAX_BYTES + 1)
     finally:
         os.close(descriptor)
     if len(content) > MAX_BYTES or hashlib.sha256(content).hexdigest() != sha256:
-        raise OSError(_DAMAGED)
+        raise DamagedFile(_DAMAGED)
     return content
 
 
@@ -179,7 +187,27 @@ def _write_temporary(folder: Path, data: bytes) -> Path:
     return staged
 
 
-def _publish(folder: Path, session_id: str, data: bytes, sha256: str) -> None:
+def _referenced(store: ChatStore, session_id: str, sha256: str) -> bool:
+    with store.read() as db:
+        row = db.execute(
+            "SELECT 1 FROM files WHERE session_id = ? AND sha256 = ?", (session_id, sha256)
+        ).fetchone()
+    return row is not None
+
+
+def _intact(final: Path, data: bytes, sha256: str) -> bool:
+    try:
+        return _verified_bytes(final, sha256) == data
+    except DamagedFile:
+        return False
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ELOOP):
+            return False  # gone since the check, or a symlink: nothing intact is there
+        _LOG.warning("The stored file could not be read to verify it (errno %s).", error.errno)
+        raise
+
+
+def _publish(store: ChatStore, folder: Path, session_id: str, data: bytes, sha256: str) -> None:
     """Put the bytes at their content address and sync the folder."""
     files = folder / FILES
     if not files.exists():
@@ -192,19 +220,20 @@ def _publish(folder: Path, session_id: str, data: bytes, sha256: str) -> None:
     final = place / sha256
     staged = _write_temporary(place, data)
     try:
-        if os.path.lexists(final):
-            if _verified_bytes(final, sha256) != data:
-                raise OSError(_DAMAGED)
-        else:
-            os.replace(staged, final)
+        if not os.path.lexists(final) or not _intact(final, data, sha256):
+            if os.path.lexists(final) and _referenced(store, session_id, sha256):
+                raise DamagedFile(_DAMAGED)
+            os.replace(staged, final)  # a damaged copy no row names is healed by the staged one
     finally:
         staged.unlink(missing_ok=True)
     platform_io.fsync_directory(place)
 
 
-def _store_bytes(folder: Path, session_id: str, data: bytes, sha256: str) -> None:
+def _store_bytes(store: ChatStore, folder: Path, session_id: str, data: bytes, sha256: str) -> None:
     try:
-        _publish(folder, session_id, data, sha256)
+        _publish(store, folder, session_id, data, sha256)
+    except DamagedFile:
+        raise
     except OSError as error:
         # The system's message names the path; callers get fixed text and the errno.
         raise OSError(error.errno, _NOT_STORED) from None
@@ -292,7 +321,11 @@ def attach(  # noqa: PLR0913 - signature fixed by plan Task 21
     _check_types(rev, replaces, accept_private)
     _check_input(session_id, name, data)
     sha256 = hashlib.sha256(data).hexdigest()
-    _store_bytes(folder, session_id, data, sha256)
+    with store.read() as db:  # refuse an unknown or stale chat before any bytes reach the disk
+        current = chat.session(db, session_id)
+    if current.rev != rev:
+        raise chat.RevConflict(current.rev)
+    _store_bytes(store, folder, session_id, data, sha256)
     with store.write() as db:
         _require_stored(folder, session_id, sha256)
         request = _Request(rev, (name, sha256, len(data), checked, replaces), accept_private)
@@ -314,6 +347,10 @@ def stored_bytes(folder: Path, f: StoredFile) -> bytes:
         raise OSError(error.errno, _DAMAGED) from None
 
 
+def _young(entry_mtime: float) -> bool:
+    return time.time() - entry_mtime < _GRACE_SECONDS
+
+
 def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> int:
     removed = 0
     with os.scandir(place) as entries:
@@ -324,6 +361,13 @@ def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> 
             unnamed = _SHA256.fullmatch(entry.name) and (session_id, entry.name) not in named
             if not (temporary or unnamed):
                 continue
+            if temporary:
+                try:
+                    young = _young(entry.stat(follow_symlinks=False).st_mtime)
+                except FileNotFoundError:
+                    continue  # an attach moved its own .part file after the listing
+                if young:
+                    continue  # an attach may still be about to rename it
             try:
                 os.unlink(entry.path)
             except FileNotFoundError:
@@ -350,8 +394,10 @@ def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
     with os.scandir(root) as sessions:
         for entry in list(sessions):
             if entry.is_dir(follow_symlinks=False) and _SESSION_ID.fullmatch(entry.name):
+                # read the age before the sweep touches the folder
+                young = _young(entry.stat(follow_symlinks=False).st_mtime)
                 removed += _sweep_folder(Path(entry.path), entry.name, named)
-                gone = _remove_if_empty(Path(entry.path)) or gone
+                gone = (not young and _remove_if_empty(Path(entry.path))) or gone
     if gone:
         platform_io.fsync_directory(root)
     return removed
