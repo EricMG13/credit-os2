@@ -5,12 +5,14 @@ import { RequestError } from "../pages/connected/api";
 import { readAccount } from "../pages/connected/account";
 import {
   assignTopic,
+  FIGURES_NOT_CHECKED,
   getUnmatched,
   useIqInputs,
   type Refusal,
   type UnmatchedReply,
   type WriteFailure,
 } from "../pages/connected/iq/api";
+import { badCharacterSentence, checkText } from "../pages/connected/report/overview/analystView";
 import { useResource } from "../pages/connected/useResource";
 
 type Topic = UnmatchedReply["topics"][number];
@@ -26,9 +28,13 @@ const OFF_SENTENCES: Record<string, string> = {
   not_private: `The analyst inputs folder or file is open to other users. ${OFF}`,
   cannot_open: `The analyst inputs store could not be opened. ${OFF}`,
 };
+// A network failure or a 5xx reply leaves the outcome unknown: the list is reloaded to show it.
+const MOVE_UNCONFIRMED = "The move could not be confirmed. The list has been reloaded";
+const MOVE_REFUSED = "The move could not be completed. Nothing was moved";
+
 // What the page shows after a failed move, by `error` (the spec's 409 table, AR-3).
 const MOVE_FAILURES: Record<Refusal["error"], string> = {
-  private_case: "The move could not be completed. Nothing was moved",
+  private_case: MOVE_REFUSED,
   library_unavailable: "The library cannot be read right now. Nothing was saved",
   source_matched: "This topic already belongs to a current issuer. Nothing was moved",
   iq_unavailable: "Analyst inputs are switched off on this service. Nothing was saved",
@@ -57,7 +63,7 @@ function offSentence(reason: string | undefined) {
 function pickerState(issuer: Issuer | undefined) {
   if (issuer === undefined) return "";
   const count = issuer.topic?.inputs ?? 0;
-  return count > 0 ? `has analyst views (${String(count)})` : "no analyst view yet";
+  return count > 0 ? `has analyst views · ${String(count)}` : "no analyst view yet";
 }
 
 function InputLine({ input }: { input: Topic["inputs"][number] }) {
@@ -81,7 +87,10 @@ function InputLine({ input }: { input: Topic["inputs"][number] }) {
     <li className="grid gap-0.5 text-small">
       <span className="font-medium text-text-primary">{input.author.name}</span>
       <span className="text-text-small-strong">{dated(input.committedAt)}</span>
-      <span className="wrap-anywhere">{input.text ?? "Reviewed"}</span>
+      <span className="wrap-anywhere">{input.kind === "reviewed" ? "Reviewed" : input.text}</span>
+      {input.figuresUnchecked ? (
+        <span className="text-caption text-text-small-strong">{FIGURES_NOT_CHECKED}</span>
+      ) : null}
     </li>
   );
 }
@@ -100,7 +109,8 @@ function MoveRow({
   const [pending, setPending] = useState(false);
   const stateId = `picker-state-${String(topic.id)}`;
   const target = issuers.find((issuer) => issuer.run === run);
-  const needed = target === undefined || reason.trim() === "";
+  const reasonState = checkText(reason, 500);
+  const needed = target === undefined || reasonState !== "ok";
 
   async function move() {
     if (target === undefined) return;
@@ -126,7 +136,13 @@ function MoveRow({
       onMoved(MOVE_FAILURES[reply.error], false);
     } catch (failure) {
       console.warn("Moving analyst inputs failed", failure);
-      onMoved("The move could not be completed. Nothing was moved", false);
+      // A 4xx reply is a server refusal: nothing moved. Anything else (a network failure or a
+      // 5xx) leaves the outcome unknown, so the list is reloaded.
+      // A 404 is the one refusal that also reloads: the run left the library or the source was
+      // already emptied, so the list drawn is stale.
+      const status = failure instanceof RequestError ? failure.status : undefined;
+      const refused = status !== undefined && status >= 400 && status < 500;
+      onMoved(refused ? MOVE_REFUSED : MOVE_UNCONFIRMED, !refused || status === 404);
     } finally {
       setPending(false);
     }
@@ -181,6 +197,9 @@ function MoveRow({
             setReason(event.target.value);
           }}
         />
+        {reasonState === "character" && (
+          <p className="mt-1 text-small text-error-text">{badCharacterSentence("reason")}</p>
+        )}
       </td>
       <td className="py-3 pl-3">
         <Button
@@ -349,8 +368,11 @@ function Unmatched({ enabled }: { enabled: boolean }) {
  * Admin only; with analyst inputs off it asks the list once, for the reason it is off.
  */
 export function UnmatchedInputs() {
-  const { value: account } = useResource(readAccount);
+  const { value: account, error } = useResource(readAccount);
   const enabled = useIqInputs();
+  useEffect(() => {
+    if (error) console.error("The signed-in account could not be read:", error);
+  }, [error]);
   if (account?.profile_type !== "admin" || enabled === undefined) return null;
   return <Unmatched enabled={enabled} />;
 }

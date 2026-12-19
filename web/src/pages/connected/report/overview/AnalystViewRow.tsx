@@ -3,6 +3,7 @@ import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import { readAccount } from "../../account";
 import {
+  FIGURES_NOT_CHECKED,
   getInputs,
   postInput,
   useIqInputs,
@@ -67,7 +68,7 @@ function Note({ note, withdraw }: { note: PublishedInput; withdraw: WithdrawCont
         <span className="font-medium">{note.author.name}</span>
         <span>{day(note.committedAt)}</span>
         {run === null ? null : <span>{run}</span>}
-        {note.figuresUnchecked ? <span>figures not checked</span> : null}
+        {note.figuresUnchecked ? <span>{FIGURES_NOT_CHECKED}</span> : null}
         {withdraw(note.id, note.rev, "note", note.author.name, note.mine, false)}
       </div>
     </li>
