@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-19 — IQ slice 0 ledger (iq/all)
+
+- task=iq-s0-3 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4a agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b-2 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=y
+- task=iq-int-s0-anchors agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=y
+- Note: `iq-s0-3`, `iq-s0-4a` and `iq-s0-4b` exceed 2 fix rounds; the third round was approved under D1423, D1421 and by the owner.
+- task=iq-s0-lows-web agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=n
+- task=iq-s0-lows-proof agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
+- task=iq-s0-lows-tools agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
+- Slice 0 pre-merge review (mx-architect, Claude seat): FAIL (M1 Admin list missing "figures not checked", M2 answer-key edits, M3 refused writes offered Save), then PASS on the end-batch heads (#1098, #1099, #1100). Owner D1578: keep the three element-lookup answer-key edits under D1422; the pinned-issuers key counts the context read exactly once per mount (D1579 test-only cache reset, D1580). Codex slot A, combined passes and `/code-review` have no route in the cloud session (named gap).
+
 ## 2026-12-19 — Frontend accessibility Mediums M1–M9 (#1096, base `63cb07eb2`, D1567–D1576, D1586)
 
 - **Scope:** the nine Medium findings of the 2026-12-19 frontend audit (ui-ux-pro-max rules, DESIGN.md wins): gap cells keep the dash and add a screen-reader reason (M1); sign-in fields marked invalid and tied to the alert only for field problems (M2); Market file and RV history status regions always mounted (M3, M4); compact activity feed in a log region (M5); inline delete confirmation for watchlists and saved views, focus to Cancel (M6); Snapshot bridge legend and signed labels in Edit, Reader and print (M7); tornado better/worse words where a bar is green or red (M8); Unread as text beside the dot (M9). Visible change outside the rows: empty handoff-table cells now draw `–` (MissingMark, DESIGN.md:28) where they drew `—`.
@@ -263,6 +276,20 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - task=mcg-4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=1 gates-first-pass=n/a
 - task=mcg-msal agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
 - task=mcg-proof agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+## 2026-12-17 — AK-DG9 answer key fix (#887, merged `36697ca6e`, head `08d60c02b`, fix commits `c8f0382c0`, `7edf5c74f` on base `a2f974b92`)
+- **Scope:** `react_frontend/__init__.py` `_form_template` no longer sends `run.reporting_currency` (it leaked "USD" through `/connected/context`, against the 2026-11-16 reporting-currency ruling and AK-DG9); `tests/test_react_frontend.py` mirrors it; `tests/test_no_ui_prices_answer_key.py` corrected under D1289 (valid analyst name; a reader resume expects 403 with no USD or spending-cap text). D1290: native `mx-scaffold` writers, no approved dev run existed.
+- **Reviews:** `mx-precise` task review of `c8f0382c0` PASS, no findings. Not run before merge: a review of `7edf5c74f`, slot A, `/code-review`, combined passes 1 and 2, the pre-merge review.
+- **Gates:** none completed on the head before merge (`checks` 49967097943 pending; fast tests 49951929823 failed at checkout, `not our ref`; 49947238884 cancelled in the queue). First evidence: fast tests 49972741190 on main `65e04873f` (pending).
+- task=ak-dg9-1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=n/a
+- task=ak-dg9-2 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=n/a
+- Not verified: no run of `tests/test_no_ui_prices_answer_key.py` or `tests/test_react_frontend.py` has passed on any revision yet; no browser check (the front end already dropped the field in `intake.ts`).
+
+## 2026-12-17 — IQ-only pull requests skip the web suite (#911, merged `65e04873f`, head `e2b821e6c`, base `f2946a91a`, D1332)
+- **Scope:** `tools/ci_scope.py` prints `web=false` when every changed file is documentation, `src/deploy_workflow/iq/`, `tests/test_iq_*.py`, `tests/iq_*.py` or `.importlinter` (D1335). When an IQ path changes it parses the Python files under `src`, `apps`, `react_frontend` and `proof` (outside IQ) and, if any mentions IQ, IQ changes run everything; an unparseable file that mentions `iq` counts (logged). D1336: application digests hash IQ files but no skipped job tests them. `tests/test_ci_scope.py` holds the answer key.
+- **Reviews:** task review slot A (Codex `gpt-6.2-sol` xhigh) FAIL, 2 Mediums; slot B (Opus, `mx-precise`) spec PASS, 1 Medium; fix round 1; scoped Opus re-review PASS (1 Low, fixed); `/code-review` 2 nits; combined pass 1 (Codex `gpt-6.3-astra` high, standard) 1 Medium, 1 Low; pre-merge Claude seat (`mx-architect`, Fable 5.2) PASS (Low L1 on `docs/QUALITY-GATE.md` parked in the end batch); fix round 2; scoped Astra re-review PASS. Combined pass 2: no route (Gemini credits out), named gap.
+- **Gates:** none completed before merge (`checks` 49966373047 pending; fast tests 49966368972 cancelled in the queue). First evidence: fast tests 49972741190 on main `65e04873f` (pending).
+- task=ci-scope-iq agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n/a
+- Not verified: `tests/test_ci_scope.py`, ruff, format, complexipy and mypy on the changed functions (no run on the head); a real IQ-only pull request's scope step showing `web=false`; no ledger run covered the dispatch (native subagents under D1332).
 
 ## 2026-12-17 — Merged-PR repairs, five slices (#955, head `52fc64ff2`, base `f42bc9a8c`, D1440)
 
@@ -961,24 +988,3 @@ All Lows are test-strength or documentation items, parked for the end batch.
 - Live-ledger behaviour.
 - Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
 - Two observers racing on the same restore.
-
-## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
-
-Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
-
-**Fixes:**
-- `--service-tier` is refused unless `--client codex`, before any process starts.
-- A catalogue timeout is reported as "catalogue unavailable".
-- A cleanup failure no longer replaces a decided result or an exception that is already propagating; it is recorded as `cleanup_error` instead of exit 124.
-- A model listed on two catalogue pages keeps the union of its tier sets.
-
-**Not applied:** findings 3 (`includeHidden`) and 4 (refusing a null observed tier) wait for K7.6. Finding 7 (the ledger line) was already on main.
-
-**Reviews:**
-- Sol xhigh: FAIL, 612CR-01 Medium. The guard test seeded no Claude route. Fixed in round 1.
-- `mx-precise` (Opus, high): PASS. Every new test fails when its hunk is reverted (probe `revert_hunks.py`), and 24 `finally`-path checks pass on Python 3.13.15.
-
-**Gates:** 380 dev and 159 sweep tests passed. Quality and security: 0 findings. Repo rules: 33 passed.
-
-- agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.

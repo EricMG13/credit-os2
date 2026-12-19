@@ -1514,6 +1514,7 @@ def _new_publication(
     }
     meta = {
         **build.digests,
+        "case_kind_checked_by": build.digests["publisher_code_digest"],
         **{f"{key}_json": _compact(value) for key, value in values.items()},
         "catalogue_built_at": cat["built_at"],
         "runs_digest": discovered.runs_digest,

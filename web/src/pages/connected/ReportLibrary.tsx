@@ -56,6 +56,7 @@ import { RunSwitcher } from "./report/RunSwitcher";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
+import { AnalystViewRow } from "./report/overview/AnalystViewRow";
 import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
 import { NewsStrip } from "./report/overview/NewsStrip";
@@ -441,6 +442,7 @@ const OverviewTiles = memo(function OverviewTiles({
   return (
     <Bento animate={animate}>
       <CallRow {...props} retainedPreview={preview} />
+      {!preview && <AnalystViewRow folder={run.folder} />}
       <OverviewCreditGauges {...props} />
       <JudgementRow {...props} view={judgementView} />
       {structureInScope && <StructureRow {...props} />}

@@ -41,6 +41,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
+from deploy_workflow.iq import store as iq_store
 from deploy_workflow.run_start import (
     public_sources,
     reference_portfolio,
@@ -70,6 +71,7 @@ from . import (
     signal_host,
     sources,
 )
+from . import iq as iq_routes
 from .coverage_engine import http_routes, live_builder, screens_v2_eval, watchlist_routes
 from .coverage_engine.authz import CoverageAuthorizer, Principal, ScreenAccessPolicy
 from .coverage_engine.live_builder import run_owner_lookup
@@ -846,6 +848,7 @@ class _AppRoutes(NamedTuple):
     preview: bool = False
     coverage_gate: http_base.AdmissionGate | None = None
     signal_reader: SignalProjectionReader | None = None
+    iq: iq_routes.Deps | iq_routes.Off | None = None
 
 
 def _db_issuer_scope(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> dict[str, Any]:
@@ -926,6 +929,13 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
     reply = watchlist_routes.reply(handler, url, routes.watchlists, handler.account)
     if reply is not None:
         raise reply
+
+
+def _iq_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if url.path.startswith(iq_routes.PREFIX + "/"):
+        reply = iq_routes.reply(handler, url, routes.iq, handler.account)
+        if reply is not None:
+            raise reply
 
 
 def _coverage_v2_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -1024,10 +1034,12 @@ def _is_browser_address(path: str, accept: str) -> bool:
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
-    """Run the gate for watchlist and market requests before their method checks."""
+    """Run the gate before the connected routes check the method."""
     path = urlsplit(handler.path).path
     if watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif iq_routes.is_iq_path(path):
+        handler.serve_request(lambda url: _iq_request(handler, url, routes))
     elif http_routes.is_coverage_v2_path(path):
         handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))
     elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
@@ -1050,6 +1062,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _watchlists_request(handler, url, routes)
+    _iq_request(handler, url, routes)
     _coverage_v2_request(handler, url, routes)
     _library_request(handler, url, routes)
     _market_request(handler, url, routes)
@@ -1146,6 +1159,7 @@ def _handler(
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
             _watchlists_request(self, url, routes)
+            _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)
@@ -1159,6 +1173,7 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _watchlists_request(self, url, routes)
+            _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)
@@ -1553,6 +1568,18 @@ def _bootstrap_library(layout: Layout, *, preview: bool) -> None:
         logging.getLogger(__name__).exception("Could not bootstrap the library publication")
 
 
+def _open_iq(
+    accounts: Path | None, layout: Layout, desk: market.Desk | None
+) -> iq_routes.Deps | iq_routes.Off | None:
+    if accounts is None:
+        return None
+    try:
+        return iq_routes.Deps(iq_store.Store(accounts), layout, accounts, desk)
+    except iq_store.StoreRefused as error:
+        logging.getLogger(__name__).error("IQ store refused: %s", error)
+        return iq_routes.Off(error.reason)
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -1607,6 +1634,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         market_desk, watchlist_store, cov_service, gate, signal_reader = _coverage_resources(
             resources, scheduler.layout, accounts, preview
         )
+        iq_deps = _open_iq(accounts, scheduler.layout, market_desk)
         # A proof run and the read-only preview open no feed store and run no background loop.
         hosted = (
             None
@@ -1626,7 +1654,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             _AppRoutes(
                 dist,
                 page,
-                dict(context, copilot_models=scheduler.model_choices),
+                dict(
+                    context,
+                    copilot_models=scheduler.model_choices,
+                    iq_inputs=isinstance(iq_deps, iq_routes.Deps),
+                ),
                 {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()},
                 hosted,
                 None if preview else sector_rv_refresh.is_refresh_configured(environment),
@@ -1637,6 +1669,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 preview,
                 gate,
                 signal_reader,
+                iq_deps,
             ),
             read_only=read_only,
         )

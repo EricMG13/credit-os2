@@ -52,6 +52,7 @@ from deploy_workflow.reader_summary import TABLES, reader_tables
 _LOG = logging.getLogger(__name__)
 
 REPORT_KIND = "cpos-markdown-delivery/1"
+UNRECOGNISED_CASE_KIND = "unrecognised"
 MAX_FILE_BYTES = 64 << 20  # The library's one file limit, as in its discovery contract.
 ANSWERED = frozenset({"live-provider", "host-session"})
 EXECUTION_WORDS = {
@@ -1000,11 +1001,13 @@ def admit_run(
     requested = run.get("requested_modules")
     cap = completion.get("provider_cap_usd")
     withheld = delivered["forecast_withheld"]
+    case_kind = run.get("case_kind")
     record = {
         **({} if withheld is None else {"forecastWithheld": withheld}),
         "id": folder.name,
         **identity,
-        **{key: text_or_none(run.get(key)) for key in ("case_kind", "method_version")},
+        "case_kind": case_kind if isinstance(case_kind, str | None) else UNRECOGNISED_CASE_KIND,
+        "method_version": text_or_none(run.get("method_version")),
         "requested_modules": [m for m in requested if isinstance(m, str)]
         if isinstance(requested, list)
         else [],

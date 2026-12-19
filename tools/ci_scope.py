@@ -117,6 +117,7 @@ CONFIG_RULINGS = frozenset(
         "docs/rulings/2026-11-25-deliverables-and-recommendations.md",
         "docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md",
         "docs/rulings/2026-11-26-custom-routing.md",
+        "docs/rulings/2026-12-18-iq-live-provider-pause.md",
     }
 )
 

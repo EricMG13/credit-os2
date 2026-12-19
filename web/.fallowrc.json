@@ -12,6 +12,7 @@
     "scripts/*.test.mjs",
     "scripts/dev-dashboard-proof.mjs",
     "scripts/front-proof.mjs",
+    "scripts/iq-proof-*.mjs",
     "scripts/motion-probe.mjs",
     "scripts/motion-probe.vite.config.mjs",
     "scripts/reporting-currency-pages.mjs",
