@@ -666,7 +666,8 @@ def test_an_abort_that_never_returns_is_bounded(rig, monkeypatch):  # R23-22
     assert calls == [answer.id]
 
 
-def test_a_pending_abort_is_ended_by_the_termination(rig, monkeypatch):  # R23-23, PD-1a-42
+def test_a_pending_abort_is_ended_by_the_termination(rig, monkeypatch, caplog):  # R23-23, PD-1a-42
+    caplog.set_level(logging.DEBUG)
     calls, real = base._finish_spy(monkeypatch), scripted.ScriptedSession.abort
     seen = {}
 
@@ -689,6 +690,7 @@ def test_a_pending_abort_is_ended_by_the_termination(rig, monkeypatch):  # R23-2
     assert seen["ended"] - start >= ABORT + FORCE - 0.05  # not cancelled at the first deadline
     assert (r.settled(answer), r.clients[0].force_stopped) == (("settled", Decimal("1.00")), 1)
     assert calls == ["abort ended", answer.id]  # the termination ended it before the last act
+    assert not [x for x in _runner_lines(caplog) if "late" in x]  # R23-27 (a): our own end is quiet
 
 
 def _abort_then(monkeypatch, delay):
@@ -760,3 +762,75 @@ def test_the_last_act_follows_a_slow_termination(rig, monkeypatch):  # R23-26
     assert r.wait(answer).state == "stopped"
     r.on_loop(lambda: None)
     assert calls == ["terminated", answer.id]  # the last act waited for the termination
+
+
+def test_a_client_that_dies_by_itself_during_a_pending_abort_is_logged(  # R23-27 (b)
+    rig, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    calls, real = base._finish_spy(monkeypatch), scripted.ScriptedSession.abort
+
+    async def abort(self):  # acknowledges, then the client dies before our termination starts
+        await real(self)
+        await asyncio.sleep(ABORT + FORCE / 2)
+        self._client._close()
+        raise runtime.RuntimeDied("The IQ runtime connection closed.")
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", abort)
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r.until(lambda: r.message(answer).usage_events == 1)
+    assert r.runner.stop(answer.session_id) is True
+    assert r.wait(answer).state == "stopped"
+    time.sleep(ABORT + FORCE)
+    r.on_loop(lambda: None)
+    assert [x for x in _runner_lines(caplog) if "late" in x] == [
+        "IQ abort failed late (RuntimeDied)."
+    ]
+    assert (r.message(answer).state, r.settled(answer), calls) == (
+        "stopped",
+        ("settled", Decimal("1.00")),
+        [answer.id],
+    )
+
+
+def test_a_host_shutdown_during_a_pending_abort_is_quiet(rig, monkeypatch, caplog):  # R23-27 (c)
+    caplog.set_level(logging.DEBUG)
+    real = scripted.ScriptedSession.abort
+
+    async def abort(self):  # acknowledges, then never returns
+        await real(self)
+        await asyncio.Future()
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", abort)
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r.until(lambda: r.message(answer).usage_events == 1)
+    assert r.runner.stop(answer.session_id) is True
+    time.sleep(ABORT + FORCE / 2)  # the abort is pending past its deadline
+    r.host.close()
+    lines = [x.getMessage() for x in caplog.records]  # the loop failure is logged by the runtime
+    assert not [x for x in lines if "late" in x or "event loop failure" in x]
+
+
+def test_a_pending_abort_that_dies_with_our_termination_is_quiet(rig, monkeypatch, caplog):  # R23-27 (a)
+    caplog.set_level(logging.DEBUG)
+    calls, real = base._finish_spy(monkeypatch), scripted.ScriptedSession.abort
+
+    async def abort(self):  # acknowledges, then our termination kills it: the call raises RuntimeDied
+        await real(self)
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            raise runtime.RuntimeDied("The IQ runtime connection closed.") from None
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", abort)
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r.until(lambda: r.message(answer).usage_events == 1)
+    assert r.runner.stop(answer.session_id) is True
+    assert r.wait(answer).state == "stopped"
+    r.on_loop(lambda: None)
+    assert not [x for x in _runner_lines(caplog) if "late" in x]
+    assert (r.settled(answer), r.clients[0].force_stopped, calls) == (
+        ("settled", Decimal("1.00")),
+        1,
+        [answer.id],
+    )
