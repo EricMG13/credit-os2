@@ -181,9 +181,9 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
 ];
 
 /**
- * The deliverable a Resources rail link named. The link records it on the Overview entry, but
- * its `#deliverables` navigation opens a new entry whose state does not carry it, so it is read
- * here, after the link's own handler and before the navigation, and used once by the new tab.
+ * The deliverable a Resources rail link named. The link's own click handler records it here,
+ * because its `#deliverables` navigation opens a new entry whose state does not carry it; the
+ * new tab uses it once.
  */
 let railFocus: { id: string; folder: string } | null = null;
 
@@ -197,10 +197,16 @@ function entryFocusId(): string | null {
     : null;
 }
 
-/** Arms only from a click inside the rail's own `#deliverables` link; any other rail click disarms. */
-function noteRailFocus(target: Element, folder: string) {
-  const id = target.closest('a[href="#deliverables"]') ? entryFocusId() : null;
-  railFocus = id === null ? null : { id, folder };
+function dropUnlessDeliverables() {
+  if (window.location.hash !== "#deliverables") railFocus = null;
+}
+
+/** Called by a Resources rail link's own click handler; "" (Open Deliverables) disarms. */
+function armRailFocus(id: string, folder: string) {
+  railFocus = id ? { id, folder } : null;
+  // One-shot: the next navigation keeps it only if it lands on Deliverables. The same function
+  // is never registered twice, so repeated clicks add no listeners.
+  if (railFocus) window.addEventListener("hashchange", dropUnlessDeliverables, { once: true });
 }
 
 function openPurposePrint(id: ReportExportsMeta["options"][number]["id"]) {
@@ -474,25 +480,6 @@ function Overview({
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
   const { review } = useRecommendationReview(run.folder, workbook);
-  const rail = useRef<HTMLElement>(null);
-  useEffect(() => {
-    // On the document, so it runs after the rail link's own handler has recorded its target.
-    const onClick = (event: MouseEvent) => {
-      if (event.target instanceof Element && rail.current?.contains(event.target)) {
-        noteRailFocus(event.target, run.folder);
-      }
-    };
-    // One-shot: a navigation that does not land on Deliverables drops the armed id.
-    const onHashChange = () => {
-      if (window.location.hash !== "#deliverables") railFocus = null;
-    };
-    document.addEventListener("click", onClick);
-    window.addEventListener("hashchange", onHashChange);
-    return () => {
-      document.removeEventListener("click", onClick);
-      window.removeEventListener("hashchange", onHashChange);
-    };
-  }, [run.folder]);
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
       <h2 id="overview-title" className="sr-only">
@@ -503,7 +490,6 @@ function Overview({
           <OverviewTiles snapshot={snapshot} run={run} view={view} animate={animate} />
         </div>
         <aside
-          ref={rail}
           aria-label="Resources and Signal"
           className="grid min-w-0 gap-4 xl:sticky xl:top-[calc(var(--cs-topbar-h)+1rem)]"
         >
@@ -511,6 +497,9 @@ function Overview({
             workbookAvailable={workbook}
             options={exports.options}
             recommendationReview={review}
+            onDeliverable={(id) => {
+              armRailFocus(id, run.folder);
+            }}
           />
           <ScopedSignalStrip {...signal} />
         </aside>
@@ -591,6 +580,12 @@ const ReportPage = memo(function ReportPage({
   useEffect(() => {
     folderRef.current = run.folder;
   }, [run.folder]);
+  useEffect(
+    () => () => {
+      railFocus = null;
+    },
+    [],
+  );
   useEffect(() => {
     if (tab !== "deliverables") return;
     const armed = railFocus?.folder === folderRef.current ? railFocus.id : null;
