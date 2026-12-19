@@ -7,7 +7,7 @@ import asyncio
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,6 +20,7 @@ from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import IqSession, Runtime, RuntimeDied, session_options
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import Spend, usage_of_event
+from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S
 
 UNPROVEN = "a tool call from an earlier answer"
 NOT_SENT = "not sent"
@@ -47,7 +48,7 @@ def _sdk() -> Iterator[None]:
         raise SdkFailure(type(error).__name__) from error
 
 
-def _category(error: RuntimeDied | SdkFailure) -> str:
+def _category(error: Exception) -> str:
     return error.type_name if isinstance(error, SdkFailure) else type(error).__name__
 
 
@@ -81,11 +82,16 @@ class _Live:
     model: str
     cap: int
     prompt: str = field(repr=False)
+    limit: int  # `cap x allowance` usage events (PD-1a-10)
     end: asyncio.Future[_End] = field(
         default_factory=lambda: asyncio.get_running_loop().create_future()
     )
     watch: set[_Live] | None = None
     fresh: _Connected | None = None
+    session: IqSession | None = None
+    early: _End | None = None  # the end asked for by Stop or the cap (PD-1a-41)
+    termination: asyncio.Future[None] | None = None
+    finished: asyncio.Event = field(default_factory=asyncio.Event)
     sent: bool = False
     lost: bool = False
     closed: bool = False
@@ -103,11 +109,20 @@ class _Live:
         """Record the first terminal input; later ones are no-ops."""
         if not self.end.done():
             self.closed = True
-            self.end.set_result(end)
+            self.end.set_result(self._keep_early(end))
+
+    def _keep_early(self, end: _End) -> _End:
+        """Once Stop or the cap asked for an end, every end keeps its state: an acknowledgement
+        settles by the rule, a death or a forced termination forces unknown (PD-1a-41, -58)."""
+        if (early := self.early) is None:
+            return end
+        return _End(early.state, early.cause, forced_unknown=end.dead, dead=end.dead)
 
     def outcome(self) -> _End:
         """The latched end; death when a recording failed or nothing was latched (R22-17)."""
-        return self.end.result() if self.end.done() and not self.lost else self.death()
+        if self.end.done() and not self.lost:
+            return self.end.result()
+        return self._keep_early(self.death())
 
     def death(self) -> _End:
         """Runtime death: interrupted once authorised, else never sent (U-2)."""
@@ -149,6 +164,7 @@ class Runner:
     _latest: dict[str, _Live] = field(init=False, default_factory=dict)
     _tasks: set[Any] = field(init=False, default_factory=set)
     _running: set[int] = field(init=False, default_factory=set)
+    _terminated: dict[int, asyncio.Event] = field(init=False, default_factory=dict)
     _lock: threading.Lock = field(init=False, default_factory=threading.Lock)
 
     def start(self, session_id: str, message_id: int) -> None:
@@ -192,7 +208,8 @@ class Runner:
                 row = db.execute(
                     """SELECT m.session_id, s.owner_id, s.model, h.cap,
                               (SELECT p.body FROM messages AS p
-                               WHERE p.session_id = m.session_id AND p.seq = m.seq - 1) AS prompt
+                               WHERE p.session_id = m.session_id AND p.seq = m.seq - 1) AS prompt,
+                              h.cap * h.allowance
                        FROM messages AS m JOIN holds AS h ON h.id = m.hold_id
                        JOIN sessions AS s ON s.id = m.session_id WHERE m.id = ?""",
                     (message_id,),
@@ -223,13 +240,26 @@ class Runner:
                 finally:
                     await self._drop_session(live)
         finally:
-            self._last_act(live.message_id, live.session_id, live.outcome())
+            try:
+                await self._enforced(live)
+            finally:
+                self._last_act(live.message_id, live.session_id, live.outcome())
+                live.finished.set()
+                live.session = live.fresh = live.watch = None  # a retired client is collectable
+
+    @staticmethod
+    async def _enforced(live: _Live) -> None:
+        """Let the abort or termination in progress finish before the last act (PD-1a-42)."""
+        live.latch(live.death())  # nothing latched: the end is death (R22-17)
+        if live.termination is not None:
+            await asyncio.wait({live.termination})
 
     async def _attempt(self, live: _Live) -> None:
         opened = await self._open(live)
         if opened is None:
             return
         connected, created = opened
+        live.session = connected.session
         live.fresh = connected if created else None
         if not (self._publish(live, connected) and self._begin(live)):
             live.latch(_End("stopped"))
@@ -237,8 +267,9 @@ class Runner:
         live.sent = True
         if self._swap(live, connected):
             try:
-                with _sdk():
-                    live.send_id = await connected.session.send(live.prompt)
+                live.send_id = await self._beside_terminated(
+                    live, connected.session.send(live.prompt)
+                )
             except RuntimeDied:
                 live.latch(live.death())
             except SdkFailure as failure:
@@ -251,6 +282,8 @@ class Runner:
         try:
             with _sdk():
                 client = await self.runtime.client_for(live.account_id, live.model)
+            if live.end.done():
+                return None  # latched while it waited: no session (adversary L3)
             self._watch(client, live)
             connected = self._connected.get(live.session_id)
             if connected is not None and connected.client is not client:
@@ -260,8 +293,7 @@ class Runner:
             if connected is None:
                 # events arrive on the per-send subscription, not the creation callback
                 options = session_options(live.model, (), self.system, {}, lambda _event: None)
-                with _sdk():
-                    raw = await client.create_session(**options)
+                raw = await self._beside_terminated(live, client.create_session(**options))
                 connected = _Connected(raw, live.watch or set(), client)
         except (RuntimeDied, SdkFailure) as error:
             _LOG.warning("IQ set-up failed (%s).", _category(error))
@@ -299,10 +331,9 @@ class Runner:
             if connected.watch is lives:
                 del self._connected[session_id]
 
-    async def _disconnect(self, connected: _Connected) -> None:
+    async def _disconnect(self, live: _Live, connected: _Connected) -> None:
         try:
-            with _sdk():
-                await connected.session.disconnect()
+            await self._beside_terminated(live, connected.session.disconnect())
         except (RuntimeDied, SdkFailure) as error:
             _LOG.warning("IQ disconnect failed (%s).", _category(error))
 
@@ -350,6 +381,11 @@ class Runner:
                     generation=live.generation,
                     now=self.clock(),
                 )
+                events = db.execute(
+                    "SELECT usage_events FROM messages WHERE id = ?", (live.message_id,)
+                ).fetchone()[0]
+            if events >= live.limit and not live.closed:
+                self._early(live, _End("capped"))
         elif not live.closed and event.agent_id is None:
             self._own(live, kind, data)
 
@@ -369,7 +405,7 @@ class Runner:
             live.announced.append((data.get("toolCallId"), data.get("turnId")))
         elif kind == "assistant.message_delta":
             self._delta(live, data.get("deltaContent", ""))
-        elif kind == "session.idle" and live.sent:
+        elif live.sent and (kind == "session.idle" or (kind == "abort" and live.early)):
             live.latch(_End("complete"))
         elif kind == "session.error":
             error_type = data.get("errorType")
@@ -409,7 +445,7 @@ class Runner:
         ) or live.fresh
         task = asyncio.current_task()
         if dropped is not None and not (task and task.cancelling()):
-            await self._disconnect(dropped)
+            await self._disconnect(live, dropped)
 
     def _last_act(self, message_id: int, session_id: str, end: _End) -> None:
         """The only writer of a terminal state: one `Spend.finish`, after the SDK calls returned."""
@@ -428,3 +464,88 @@ class Runner:
             error_frames(_LOG, "IQ last act failed", error)
             return
         self.waiters.bump(session_id)
+
+    def stop(self, session_id: str) -> bool:
+        """The analyst's Stop, from a request thread: write the request, then wake the runner.
+        False when no answer is running."""
+        with self.store.write() as db:
+            message = self.spend.stop(db, session_id, now=self.clock())
+        if message is None:
+            return False
+        try:
+            task = self.runtime.run(self._stop(session_id, message.id))
+        except RuntimeError:
+            _LOG.warning("IQ stop not woken (runtime_closed).")  # start-up recovery ends it
+            return True
+        self._tasks.add(task)
+        task.add_done_callback(self._done)
+        return True
+
+    async def _stop(self, session_id: str, message_id: int) -> None:
+        live = self._latest.get(session_id)
+        if live is not None and live.message_id == message_id:
+            self._early(live, _End("stopped"))
+
+    def _early(self, live: _Live, end: _End) -> None:
+        """Ask for an early end once; the first reason wins (PD-1a-41)."""
+        if live.early is not None or live.end.done():
+            return
+        live.early = end
+        task = asyncio.get_running_loop().create_task(self._enforce(live))
+        self._tasks.add(task)
+        task.add_done_callback(self._done)
+
+    async def _enforce(self, live: _Live) -> None:
+        """Abort, then wait `_ABORT_S` for the acknowledgement and `_FORCE_S` more for the last
+        act. Each deadline is decided on the latch in the step that wakes, and a forced end is
+        latched in that same step, so nothing later settles it (PD-1a-41, -42; R23-3)."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _ABORT_S
+        if live.sent and live.session is not None and not live.end.done():
+            call = self._beside_terminated(live, live.session.abort())
+            abort = live.termination = asyncio.ensure_future(call)  # the last act waits (PD-1a-42)
+            try:
+                await asyncio.wait_for(abort, _ABORT_S)
+            except (RuntimeDied, SdkFailure, TimeoutError) as error:
+                _LOG.warning("IQ abort failed (%s).", _category(error))
+        await asyncio.wait({live.end}, timeout=max(0.0, deadline - loop.time()))
+        if live.end.done():
+            finished = asyncio.ensure_future(live.finished.wait())
+            await asyncio.wait({finished}, timeout=max(0.0, deadline + _FORCE_S - loop.time()))
+            finished.cancel()
+        if live.finished.is_set():
+            return
+        for each in {live, *(live.watch or ())}:  # the runners on its client (V-2, R23-18)
+            each.latch(each.death())
+        live.termination = asyncio.ensure_future(self._terminate(live.account_id))
+        await asyncio.wait({live.termination})
+
+    async def _terminate(self, account: int) -> None:
+        """Mark the account terminated, which wakes every runner with SDK calls on its client,
+        then terminate the runtime. Each runner ends its own message (V-2)."""
+        gone = self._terminated.setdefault(account, asyncio.Event())
+        gone.set()
+        try:
+            await self.runtime.terminate(account)
+            _LOG.warning("IQ runtime terminated (unacknowledged end).")
+        finally:
+            if self._terminated.get(account) is gone:
+                del self._terminated[account]
+
+    async def _beside_terminated[T](self, live: _Live, call: Coroutine[Any, Any, T]) -> T:
+        """Await an SDK call beside the account's terminated event (V-2); a woken runner waits
+        for its cancelled call to end first."""
+        gone = self._terminated.setdefault(live.account_id, asyncio.Event())
+        task = asyncio.ensure_future(call)
+        waiting = asyncio.ensure_future(gone.wait())
+        try:
+            await asyncio.wait({task, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            if not task.done():
+                task.cancel()
+                await asyncio.wait({task}, timeout=_FORCE_S)
+                raise RuntimeDied("The IQ runtime client was terminated.")
+            with _sdk():
+                return task.result()
+        finally:
+            task.cancel()
+            waiting.cancel()
