@@ -83,5 +83,7 @@ it("shows the written grower and the unsupported legacy capacity and usage", () 
   expect(tile.getByText("Grower: greater of USD 250 million and 10% general EBITDA")).toBeVisible();
   expect(tile.getByText("$250m")).toBeVisible();
   expect(tile.getByText("10.0%")).toBeVisible();
-  expect(tile.getAllByLabelText("Value not available")).toHaveLength(3);
+  const unavailable = tile.getAllByText("Value not available");
+  expect(unavailable).toHaveLength(3);
+  for (const reason of unavailable) expect(reason).toHaveClass("sr-only");
 });

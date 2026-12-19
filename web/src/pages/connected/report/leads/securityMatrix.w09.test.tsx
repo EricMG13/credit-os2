@@ -56,7 +56,7 @@ describe("CP-3 W-09: compact quote-empty rows and collapse shared missing-quote 
     for (const dl of marketQuoteLists) {
       const terms = Array.from(dl.querySelectorAll("dt")).map((dt) => dt.textContent.trim());
       expect(terms).toEqual(["Market quote"]);
-      expect(dl.querySelector("dd")?.textContent.trim()).toBe("–");
+      expect(dl.querySelector("dd")?.textContent.trim()).toBe("–Not supplied");
     }
 
     // Empty Agency ratings blocks compact cleanly too.
@@ -65,7 +65,7 @@ describe("CP-3 W-09: compact quote-empty rows and collapse shared missing-quote 
     for (const dl of ratingLists) {
       const terms = Array.from(dl.querySelectorAll("dt")).map((dt) => dt.textContent.trim());
       expect(terms).toEqual(["Agency ratings"]);
-      expect(dl.querySelector("dd")?.textContent.trim()).toBe("–");
+      expect(dl.querySelector("dd")?.textContent.trim()).toBe("–Not supplied");
     }
 
     // Keep BucketChip, ViewChips and the Why disclosure's chevron cue inside InstrumentMatrix.

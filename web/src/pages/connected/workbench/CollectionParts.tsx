@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { FOCUS } from "./ScreenerControls";
@@ -36,3 +36,75 @@ export const CheckField = (label: string, props: ComponentProps<"input">) => (
     {label}
   </label>
 );
+
+type DeleteControlProps = {
+  name: string;
+  /** The normal-state Delete look; each caller passes the look its row had before the confirm step. */
+  color: ComponentProps<typeof Button>["color"];
+  className: string;
+  busy: boolean;
+  confirming: boolean;
+  onAsk: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+};
+/** Delete asks inline first: Cancel takes focus, and Cancel or a failed delete hands it back to Delete. Escape is left to the popover. */
+export function DeleteControl(p: DeleteControlProps) {
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  const { confirming, busy } = p;
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+  }, [confirming]);
+  useEffect(() => {
+    if (confirming || busy || !returnFocus.current) return;
+    returnFocus.current = false;
+    // ponytail: only reclaim focus the user has not moved elsewhere while the task ran
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    deleteRef.current?.focus();
+  }, [confirming, busy]);
+  if (!confirming)
+    return (
+      <Button
+        ref={deleteRef}
+        size="sm"
+        color={p.color}
+        className={p.className}
+        isDisabled={p.busy}
+        onPress={p.onAsk}
+      >
+        Delete
+      </Button>
+    );
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <span className="text-small">Delete &quot;{p.name}&quot;?</span>
+      <Button
+        size="sm"
+        color="primary-destructive"
+        className="min-h-8 min-w-8 px-2"
+        isDisabled={p.busy}
+        onPress={() => {
+          returnFocus.current = true;
+          p.onConfirm();
+        }}
+      >
+        Confirm delete
+      </Button>
+      <Button
+        ref={cancelRef}
+        size="sm"
+        color="secondary"
+        className="min-h-8 min-w-8 px-2"
+        onPress={() => {
+          returnFocus.current = true;
+          p.onCancel();
+        }}
+      >
+        Cancel
+      </Button>
+    </span>
+  );
+}

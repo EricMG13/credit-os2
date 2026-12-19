@@ -282,9 +282,9 @@ it("draws the matrix whatever its heading's dash and the peer levels the module 
   );
   expect(cells.slice(0, 9).map((cell) => cell.textContent)).toEqual([
     "1L senior secured",
-    "–",
-    "–",
-    "–",
+    "–Not stated",
+    "–Not stated",
+    "–Not stated",
     "Oct-31",
     "$1,630m",
     "5.6%",
@@ -340,7 +340,9 @@ it("leaves unavailable comparable ratings in the source row", () => {
   const peers = within(regionNamed("Comparables"));
   expect(peers.queryByText(/#N\/A N\/A/)).toBeNull();
   const row = within(peers.getByRole("row", { name: /Karman B/ }));
-  expect(row.getAllByLabelText("Not stated")).toHaveLength(3);
+  expect(
+    row.getAllByText("Not stated").filter((node) => node.classList.contains("sr-only")),
+  ).toHaveLength(3);
   fireEvent.click(row.getByRole("button", { name: /Show sources for Karman B/ }));
   expect(screen.getByRole("dialog")).toHaveTextContent("#N/A N/A");
 });

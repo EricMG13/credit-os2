@@ -249,7 +249,9 @@ it("projects the legacy grower without using its floor as available capacity", (
   expect(within(row).getByText("$500m")).toBeVisible();
   expect(within(row).getByText("50.0%")).toBeVisible();
   expect(within(row).getByText("Greater of USD 500 million and 50% of EBITDA")).toBeVisible();
-  expect(within(row).getAllByLabelText("Value not available")).toHaveLength(3);
+  const unavailable = within(row).getAllByText("Value not available");
+  expect(unavailable).toHaveLength(3);
+  for (const reason of unavailable) expect(reason).toHaveClass("sr-only");
   expect(within(row).queryByText("E-4")).toBeNull();
 });
 
@@ -271,7 +273,9 @@ it("draws typed basket facts and keeps stated zero distinct from an unknown usag
   expect(table.getByText("10.0%")).toBeVisible();
   expect(table.getByText("Secured leverage at or below 4.75x")).toBeVisible();
   expect(table.getByText("$0m")).toBeVisible();
-  expect(table.getByLabelText("Value not available")).toHaveTextContent("–");
+  const unavailable = table.getByText("Value not available");
+  expect(unavailable).toHaveClass("sr-only");
+  expect(unavailable.parentElement).toHaveTextContent("–Value not available");
   expect(table.queryByText("allocation ledger")).toBeNull();
 });
 

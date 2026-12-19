@@ -1,4 +1,5 @@
 import { useContext } from "react";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { RunContext } from "@/pages/library/parts/RunContext";
 import { useSourcedTrace } from "@/pages/library/parts/TraceCitations";
 import { TraceControl } from "@/pages/library/parts/TraceControl";
@@ -225,7 +226,7 @@ export function covenantBaskets(lead: LeadProps): ModuleSlotContent | null {
           )}
           pathway={lead.run.pathway}
           drawCell={(column, cell, line) => {
-            if (cell === "–") return <span aria-label="Value not available">–</span>;
+            if (cell === "–") return <MissingMark />;
             const formula = column === 0 ? formulas.get(line) : undefined;
             return formula ? (
               <span className="grid gap-1">
