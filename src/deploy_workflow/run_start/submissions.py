@@ -712,8 +712,17 @@ def _write(body: BinaryIO, target: Path, length: int) -> None:
             left -= len(chunk)
 
 
-def _place(folder: Path, parts: list[str], temp_path: Path, *, replace: bool = True) -> None:
-    """Move a finished upload into ``files``; the folder creation and the rename are one step."""
+def _place(
+    folder: Path,
+    parts: list[str],
+    temp_path: Path,
+    *,
+    replace: bool = True,
+    carried: _Carried | None = None,
+) -> None:
+    """Move a finished upload into ``files``; the folder creation and the rename are one step.
+    For a carry the placed file's identity is read in the same locked step, so it is the very
+    file just created (``carried.placed``); a failed read removes that file and raises."""
     with _LOCK:
         root = _usable_root(folder)
         _refuse_links(root, parts)
@@ -726,6 +735,12 @@ def _place(folder: Path, parts: list[str], temp_path: Path, *, replace: bool = T
             if not replace and os.path.lexists(target):
                 raise _Taken(f"{stored!r} is already stored")
             os.replace(temp_path, target)
+            if carried is not None:
+                try:
+                    carried.placed = _identity(target)
+                except OSError:
+                    target.unlink(missing_ok=True)  # still ours: the lock is held
+                    raise
         except (NotADirectoryError, FileExistsError) as error:
             raise Refused(f"{stored!r} clashes with a file or folder already stored") from error
 
@@ -759,7 +774,13 @@ def add_file(layout: Layout, sid: str, name: str, body: BinaryIO, length: int) -
     temp_path = folder / tmp
     try:
         _write(body, temp_path, length)
-        _place(folder, parts, temp_path, replace=not isinstance(body, _Carried))
+        _place(
+            folder,
+            parts,
+            temp_path,
+            replace=not isinstance(body, _Carried),
+            carried=body if isinstance(body, _Carried) else None,
+        )
     finally:
         # The reservation is released first: a failed unlink must not hold it for the life of the
         # process (it blocks ``seal`` and the sweep).
@@ -814,9 +835,12 @@ class _Taken(Refused):
 
 class _Carried(io.BufferedReader):
     """A source file opened by ``open_regular``; ``add_file`` never replaces a file for one.
+    ``placed`` is the identity of the file it stored, set by ``_place`` under the lock.
 
     Kept as a handle type, not a ``replace`` keyword: the tests' and probes' wrappers around
     ``add_file`` take its five positional arguments only."""
+
+    placed: tuple[int, int, int, int] | None = None
 
 
 def open_regular(path: Path, size: int | None = None) -> _Carried:
@@ -995,9 +1019,9 @@ def carry(
             with open_regular(source / name, wanted[name]) as handle:
                 try:
                     stored = add_file(layout, sid, name, handle, wanted[name])
-                    made.append(
-                        (stored, _identity(files_folder(layout, sid).joinpath(*stored.split("/"))))
-                    )
+                    if handle.placed is None:  # set by _place; never absent after a copy
+                        raise Refused(f"{stored!r} was stored without its identity")
+                    made.append((stored, handle.placed))
                 except _Taken:
                     kept.append("/".join(_parts(name)))
     except BaseException:

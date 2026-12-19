@@ -136,8 +136,8 @@ function readDetails(value: Record<string, unknown>): AdminDetails | null {
     return { email, state, expiry: null };
   }
   if (typeof expires !== "string") throw new UnreadableAccounts();
-  const label = formatAccountTime(expires);
-  if (label === null) throw new UnreadableAccounts();
+  // An expiry the strict format rejects shows as the service sent it; one row must not hide the directory.
+  const label = formatAccountTime(expires) ?? expires;
   return { email, state, expiry: { source: expires, label } };
 }
 
@@ -235,6 +235,8 @@ function InviteCode({
   return (
     <ModalOverlay
       isOpen
+      isDismissable={false}
+      isKeyboardDismissDisabled
       onOpenChange={(open) => {
         if (!open) onDone();
       }}

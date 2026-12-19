@@ -107,9 +107,8 @@ export function AdminConsole({
     getContext(controller.signal, signIn)
       .then((result) => {
         if (controller.signal.aborted) return;
-        const models = result.copilotModels;
+        const models = result.copilotModels ?? {};
         if (
-          !models ||
           typeof models !== "object" ||
           Array.isArray(models) ||
           !Object.values(models).every(

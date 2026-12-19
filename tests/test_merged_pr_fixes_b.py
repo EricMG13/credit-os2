@@ -1,0 +1,304 @@
+"""Regression tests for merged-PR review findings 3 (#945) and 5 (#792)."""
+
+from __future__ import annotations
+
+import errno
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+import react_frontend
+from deploy_workflow.accounts import store
+from deploy_workflow.run_start import service
+
+_ZONE_NOW = datetime(2026, 12, 18, tzinfo=UTC)
+
+
+def test_env_var_sign_in_is_announced_at_startup(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = tmp_path / "web"
+    web.mkdir()
+    root = tmp_path / "shared"
+    root.mkdir()
+    monkeypatch.setattr(react_frontend, "read_front_page", lambda _dist: b"<html></html>")
+    monkeypatch.setattr(react_frontend, "front_assets", lambda _dist: {"a": web})
+
+    def stop(_scheduler: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(service, "_loop", stop)
+    folder = tmp_path / "private-store"
+    with pytest.raises(KeyboardInterrupt):
+        react_frontend.serve(root, web=web, environ={"CREDIT_OS_ACCOUNTS_DIR": str(folder)})
+    assert "sign-in is on because CREDIT_OS_ACCOUNTS_DIR is set" in capsys.readouterr().err
+
+
+def _make_v3_store(folder: Path) -> Path:
+    folder.mkdir(mode=0o700)
+    path = folder / "accounts.db"
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.autocommit = True
+    for version in range(1, 4):
+        db.executescript(store.MIGRATIONS[version - 1])
+        db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(version),))
+        db.execute(
+            "INSERT OR REPLACE INTO meta VALUES ('schema_hash', ?)", (store.scripts_hash(version),)
+        )
+    db.close()
+    path.chmod(0o600)
+    return path
+
+
+def _add_passcode(path: Path, profile: str = "admin") -> None:
+    db = sqlite3.connect(path)
+    db.execute("INSERT INTO passcodes VALUES (?, x'01', x'02', '2026-12-18T00:00:00Z')", (profile,))
+    db.commit()
+    db.close()
+
+
+def _passcode_rows(path: Path) -> list[tuple[str]]:
+    db = sqlite3.connect(path)
+    try:
+        return db.execute("SELECT profile_type FROM passcodes").fetchall()
+    finally:
+        db.close()
+
+
+def _version(path: Path) -> str:
+    db = sqlite3.connect(path)
+    try:
+        return str(db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0])
+    finally:
+        db.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_migration_4_keeps_a_private_copy_of_the_v3_store(tmp_path: Path) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    # A subprocess with a timeout: a copy taken from the migrating connection never finishes.
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; from pathlib import Path; from deploy_workflow.accounts import store;"
+                " store.open_db(Path(sys.argv[1])).close()"
+            ),
+            str(folder),
+        ],
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0
+    backup = folder / "accounts.db.before-v4"
+    assert backup.stat().st_mode & 0o777 == 0o600
+    assert _version(backup) == "3"
+    assert _passcode_rows(backup) == [("admin",)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_migration_4_is_refused_when_the_copy_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store.os, "link", fail)
+    with pytest.raises(store.StoreError, match="could not be copied"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+    assert list(folder.glob(".accounts.db.before-v4-*")) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_the_copy_includes_passcodes_still_in_the_wal(tmp_path: Path) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    writer = sqlite3.connect(path)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("INSERT INTO passcodes VALUES ('admin', x'01', x'02', '2026-12-18T00:00:00Z')")
+    writer.commit()  # the row lives in the -wal file; this connection stays open
+    try:
+        store.open_db(folder).close()
+    finally:
+        writer.close()
+    assert _passcode_rows(folder / "accounts.db.before-v4") == [("admin",)]
+
+
+def test_the_windows_flush_opens_the_copy_for_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    flags_by_fd: dict[int, int] = {}
+    real_open, real_fsync = os.open, os.fsync
+
+    def recording_open(target: object, flags: int, *args: int) -> int:
+        fd = real_open(target, flags, *args)  # type: ignore[arg-type]
+        flags_by_fd[fd] = flags
+        return fd
+
+    def windows_fsync(fd: int) -> None:
+        if fd in flags_by_fd and not flags_by_fd[fd] & os.O_RDWR:
+            raise OSError(errno.EBADF, "Bad file descriptor")
+        real_fsync(fd)
+
+    monkeypatch.setattr(store, "_IS_WINDOWS", True)
+    monkeypatch.setattr(store, "_inside_local_appdata", lambda _where, _base: True)
+    monkeypatch.setattr(store.platform_io, "fsync_directory", lambda _folder: None)
+    monkeypatch.setattr(store.os, "open", recording_open)
+    monkeypatch.setattr(store.os, "fsync", windows_fsync)
+    store.open_db(folder).close()
+    assert _version(path) == "4"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_a_flush_error_on_a_leftover_copy_is_a_store_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    live = sqlite3.connect(path)
+    with sqlite3.connect(folder / "accounts.db.before-v4") as dest:
+        live.backup(dest)
+    dest.close()
+    live.close()
+    (folder / "accounts.db.before-v4").chmod(0o600)
+
+    def fail(_fd: int) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(store.os, "fsync", fail)
+    with pytest.raises(store.StoreError, match="could not be copied"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_a_stale_copy_is_refused_not_kept(tmp_path: Path) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path, "admin")
+    store.open_db(folder).close()
+    backup = folder / "accounts.db.before-v4"
+    for suffix in ("-wal", "-shm"):
+        Path(str(path) + suffix).unlink(missing_ok=True)
+    shutil.copy2(backup, path)  # README rollback by copying; the copy stays
+    _add_passcode(path, "analyst")  # set after the rollback
+    with pytest.raises(store.StoreError, match="move that old copy aside"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+    assert _passcode_rows(path) == [("admin",), ("analyst",)]
+
+
+@pytest.mark.parametrize("kind", ["directory", "empty"])
+def test_a_directory_or_empty_file_at_the_copy_path_is_refused(tmp_path: Path, kind: str) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    target = folder / "accounts.db.before-v4"
+    if kind == "directory":
+        target.mkdir()
+    else:
+        target.write_bytes(b"")
+    with pytest.raises(store.StoreError, match="move that old copy aside"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_a_later_opener_never_overwrites_the_v3_copy(tmp_path: Path) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    store.open_db(folder).close()
+    store.open_db(folder).close()  # a second opener sees version 4: no new copy is taken
+    assert _version(folder / "accounts.db.before-v4") == "3"
+
+
+def test_a_matching_leftover_copy_is_accepted(tmp_path: Path) -> None:
+    """A crash after the copy but before the commit leaves a copy equal to the store."""
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    live = sqlite3.connect(path)
+    with sqlite3.connect(folder / "accounts.db.before-v4") as dest:
+        live.backup(dest)
+    dest.close()
+    live.close()
+    (folder / "accounts.db.before-v4").chmod(0o600)
+    store.open_db(folder).close()
+    assert _version(path) == "4"
+
+
+def test_unbuilt_front_page_error_names_the_env_var(tmp_path: Path) -> None:
+    root = tmp_path / "shared"
+    root.mkdir()
+    web = tmp_path / "web"
+    web.mkdir()
+    with pytest.raises(ValueError, match="sign-in is on because CREDIT_OS_ACCOUNTS_DIR is set"):
+        react_frontend.serve(
+            root, web=web, environ={"CREDIT_OS_ACCOUNTS_DIR": str(tmp_path / "private-store")}
+        )
+
+
+def _local_admin_store(tmp_path: Path) -> tuple[sqlite3.Connection, store.Account]:
+    db = store.open_db(tmp_path / "accounts")
+    local = store.ensure_local_admin(db, "Local Admin", now=datetime(2026, 12, 18, tzinfo=UTC))
+    return db, local
+
+
+def _row(db: sqlite3.Connection, account_id: int) -> tuple[str, int]:
+    row = db.execute(
+        "SELECT profile_type, disabled FROM accounts WHERE id=?", (account_id,)
+    ).fetchone()
+    return (row["profile_type"], row["disabled"])
+
+
+def test_the_local_admin_cannot_disable_or_demote_itself_as_the_last_admin(
+    tmp_path: Path,
+) -> None:
+    db, local = _local_admin_store(tmp_path)
+    try:
+        with pytest.raises(store.LastAdmin):
+            store.disable_account_as_admin(db, local.id, local.id, states_at=_ZONE_NOW)
+        with pytest.raises(store.LastAdmin):
+            store.set_profile_type_as_admin(db, local.id, local.id, "reader", states_at=_ZONE_NOW)
+        assert _row(db, local.id) == ("admin", 0)
+    finally:
+        db.close()
+
+
+def test_the_local_admin_may_be_disabled_when_a_passcode_admin_remains(tmp_path: Path) -> None:
+    db, local = _local_admin_store(tmp_path)
+    try:
+        with store.write_transaction(db):
+            db.execute(
+                "INSERT INTO accounts(identity_key, display_name, email, email_key, profile_type,"
+                " created_at, passcode_hash, passcode_salt, passcode_set_at)"
+                " VALUES ('test:second', 'Second Admin', 'second@example.org',"
+                " 'second@example.org', 'admin', '2026-12-18T00:00:00Z', x'01', x'02',"
+                " '2026-12-18T00:00:00Z')"
+            )
+        store.disable_account_as_admin(db, local.id, local.id, states_at=_ZONE_NOW)
+        assert _row(db, local.id) == ("admin", 1)
+    finally:
+        db.close()

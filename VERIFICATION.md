@@ -955,3 +955,25 @@ Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
 
 - agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
 - Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.
+
+## 2026-12-19 — #1093 (main) and #1094 (iq/all): fixes for 30 of 32 /code-review findings on merged PRs
+
+The owner asked for minimal edits. Finding 2 (self-hosted VM) is left to the owner; finding 21 needed no change. Decisions applied: D1558, D1559, D1561, D1562, D1563, D1566. Writers: Claude `mx-feature`/`mx-scaffold` on Sonnet 5.5; Codex and Gemini were out of usage. No test ran on this Mac (owner rule). The first CI lint gate failed on both PRs and was fixed by hand, so `gates-first-pass` is `n/a` (tests deferred to CI).
+
+**Pre-merge, Claude seat (`mx-architect`, Fable 5.2):** #1093 FAIL on one Medium (a finding-18 test built a set of unhashable stubs), fixed in a round; #1094 PASS. The Astra and Neon seats are gaps: Codex is out of usage until 2026-12-23 and Gemini credits are exhausted. Lows: D1572; parked in `.superpowers/sdd/merged-pr-code-review-2026-12-18/lows-parked.md`.
+
+- `task=mpr-A-ci agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n/a` (#1093, findings 1, 30)
+- `task=mpr-B-accounts agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n/a` (#1093, findings 3, 5; root-cause round on 5)
+- `task=mpr-B-f4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n/a` (#1093, finding 4, D1561, D1563)
+- `task=mpr-C-cpos agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n/a` (#1093, findings 6, 7)
+- `task=mpr-C-f8-F-f27 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n/a` (#1093, findings 8, 27, D1562, D1559)
+- `task=mpr-D-submissions agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n/a` (#1093, findings 17, 18; second round is the pre-merge Medium)
+- `task=mpr-E-intel agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n/a` (#1093, findings 19, 20, 22, 23; root-cause round on 23)
+- `task=mpr-F-preview agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n/a` (#1093, findings 24–26)
+- `task=mpr-G-accounts-ui agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n/a` (#1093, findings 31, 32)
+- `task=mpr-H-holds agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n/a` (#1094, findings 9, 11)
+- `task=mpr-H-f10 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n/a` (#1094, finding 10, D1558, D1566; root-cause round)
+- `task=mpr-I-files agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n/a` (#1094, findings 12–14)
+- `task=mpr-J-backups agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n/a` (#1094, findings 15, 16)
+- `task=mpr-K-polling agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n/a` (#1094, findings 28, 29)
+- Not verified: every test (CI only); combined passes 1 and 2 (no usage); `/security-review`, `confidence-review`, `rewrite-tournament` and the sweep discover step were not run.

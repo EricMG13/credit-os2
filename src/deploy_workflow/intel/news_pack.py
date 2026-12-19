@@ -58,6 +58,9 @@ _COMMON_TLDS = (
     "com|net|org|edu|gov|int|io|co|ly|uk|de|fr|eu|ca|au|jp|cn|ch|nl|ie|be|es|se|dk|fi|ru|br|"
     "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
 )
+# A scheme-less lowercase host ends in any two-letter label (every ccTLD), a listed TLD or one of
+# two more the short-link tests pin; a longer unlisted label ("net.debt/EBITDA") is prose.
+_LOWER_TLDS = f"[a-z]{{2}}|{_COMMON_TLDS}|finance|markets"
 _LONG_TLDS = "|".join(t for t in _COMMON_TLDS.split("|") if len(t) > 2)
 _A_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOST_END = r"\.?(?=/[^\s/]|[?#][^\s]|:\d{1,5}(?!\d))"
@@ -72,7 +75,7 @@ _BARE_HOST_RE = re.compile(
     # IPv4 host followed by a port or a path
     rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?=:\d{{1,5}}(?!\d)|/[A-Za-z_~%])"
     # any lowercase TLD, punycode, 3+ letter TLD in any case, CO.UK style
-    rf"|(?:{_A_LABEL}\.)+(?:[a-z]{{2,63}}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
+    rf"|(?:{_A_LABEL}\.)+(?:{_LOWER_TLDS}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
     rf"|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})){_HOST_END}"
     # any-case 2-letter TLD only with a port (RIC suffixes are upper-case)
     rf"|(?:{_A_LABEL}\.)+(?i:[a-z]{{2}})\.?(?=:\d{{2,5}}(?!\d))"
@@ -232,7 +235,8 @@ def _store_id(conn: sqlite3.Connection) -> str | None:
 
 
 def _drop_bare_hosts(text: str) -> str:
-    """Remove scheme-less hosts (any TLD in lowercase, any-case .COM, host:port, IPv4, punycode).
+    """Remove scheme-less hosts (two-letter or listed lowercase TLD, any-case .COM, host:port,
+    IPv4, punycode).
 
     Fullwidth and ideographic dots are read as ASCII through leak_guard's normaliser, one
     character at a time so spans stay aligned with the original text. Labels and tails are

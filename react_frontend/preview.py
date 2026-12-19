@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from deploy_workflow import update_library
-from deploy_workflow.credit_os.store import ATTEMPT_STEM
+from deploy_workflow.credit_os.store import ATTEMPT_STEM, OUTPUT_SEPARATORS
 from proof import DUMMY_KEY
 from react_frontend import RUN_ID, make_server
 
@@ -50,14 +50,16 @@ def _plain_descendants(root: Path, target: Path) -> bool:
 
 
 def _is_root_attempt(source: str, module: str) -> bool:
-    """`{module}-attempt-<n>.md`, the run-root name `store.output_label` numbers."""
-    stem = source.removeprefix(f"{module}-").removesuffix(".md")
-    return (
-        source.startswith(f"{module}-")
-        and source.endswith(".md")
-        and (match := ATTEMPT_STEM.fullmatch(stem)) is not None
-        and match[1] is None
-    )
+    """A run-root name `store.output_label` numbers: module, one separator, label, attempt."""
+    if not (source.startswith(module) and source.endswith(".md")):
+        return False
+    # A label is one file name, never a path or a parent step.
+    if PurePosixPath(source).name != source or "\\" in source:
+        return False
+    rest = source.removeprefix(module).removesuffix(".md")
+    if rest[:1] not in OUTPUT_SEPARATORS:
+        return False
+    return ATTEMPT_STEM.fullmatch(rest[1:]) is not None
 
 
 def _safe_source(source: Any, module: str) -> str:
