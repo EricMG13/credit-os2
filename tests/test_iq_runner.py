@@ -490,23 +490,35 @@ def test_a_store_error_in_set_up_ends_the_message_and_disconnects(rig, monkeypat
 
 
 @pytest.mark.parametrize(
-    ("idle", "state", "forced"), [(False, "interrupted", 1), (True, "complete", 0)]
+    ("idle", "state", "forced", "sent"),
+    [
+        (False, "interrupted", 1, False),
+        (True, "complete", 0, False),
+        (False, "interrupted", 1, True),
+    ],
 )
-def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, state, forced):
-    """R22-6; R22-19: a cancel keeps an end latched before it, and the task ends cancelled."""
+def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, state, forced, sent):
+    """R22-6, R22-19, R22-25: a cancel keeps an end latched before it, also while the runner waits
+    for the end after `send` returned; it awaits no disconnect and the task ends cancelled."""
 
-    async def pending(self, text):
+    async def pending(self, *args):
         await self._client._wait("never")
 
-    monkeypatch.setattr(scripted.ScriptedSession, "send", pending)
-    r, answer = play(rig, *_step())
-    r.until(lambda: r.message(answer).state == "sending")
+    monkeypatch.setattr(scripted.ScriptedSession, "disconnect", pending)
+    if not sent:
+        monkeypatch.setattr(scripted.ScriptedSession, "send", pending)
+    steps = (
+        (scripted.TurnStart("t1"), scripted.Delta("x"), scripted.Barrier("b")) if sent else _step()
+    )
+    r, answer = play(rig, *steps)
+    r.until(lambda: r.message(answer).state == ("streaming" if sent else "sending"))
     delta = ("assistant.message_delta", {"deltaContent": "x", "messageId": "m"})
-    task = _cancel_run(r, delta, *[("session.idle", {})] * idle)
+    task = _cancel_run(r, *(() if sent else (delta, *[("session.idle", {})] * idle)))
     done = r.wait(answer)
     assert (done.state, done.body, r.hold(answer)[1:]) == (state, "x", ("unknown", None, forced))
     r.until(task.done)
     assert task.cancelled()
+    assert not any(lives for lives in r.runner._watched.values())  # finished lives are dropped
 
 
 @pytest.mark.parametrize(
@@ -587,6 +599,7 @@ def _sdk_drops_handler_errors(monkeypatch):
     [
         ("usage", False, None),
         ("usage", True, None),
+        ("text", False, None),
         ("text", True, "IQ runner stopped: RuntimeError"),
     ],
 )
