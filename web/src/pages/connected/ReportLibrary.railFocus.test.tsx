@@ -148,3 +148,29 @@ it("drops an armed rail id when navigation does not reach Deliverables", async (
   });
   expect(document.activeElement).toBe(document.body);
 });
+
+it("focuses the tile when a navigating document listener runs before the page's own", async () => {
+  stubSnapshot();
+  window.history.replaceState(null, "", "/report/acme#overview");
+  // Registered before render, so it precedes every listener the page adds: the navigation runs
+  // before any page-level document click listener, as when the page's effects have not run yet.
+  const follow = (event: MouseEvent) => {
+    if (!(event.target as Element).closest("a[href='#deliverables']")) return;
+    event.preventDefault();
+    window.history.pushState(null, "", "/report/acme#deliverables");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
+  document.addEventListener("click", follow);
+  try {
+    render(<ReportReader id="acme" mode="live" />);
+    const rail = await screen.findByRole("navigation", { name: "Resources & downloads" });
+    within(rail)
+      .getByRole("link", { name: /Credit Snapshot/ })
+      .click();
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("data-deliverable-id")).toBe("credit-snapshot");
+    });
+  } finally {
+    document.removeEventListener("click", follow);
+  }
+});
