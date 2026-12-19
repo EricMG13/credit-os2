@@ -26,6 +26,7 @@ SESSION_ID = "s1"
 def _short_bounds(monkeypatch):
     monkeypatch.setattr(runner, "_ABORT_S", ABORT, raising=False)
     monkeypatch.setattr(runtime, "_FORCE_S", FORCE)
+    monkeypatch.setattr(runner, "_FORCE_S", FORCE, raising=False)
 
 
 def _steps(*steps):

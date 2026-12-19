@@ -20,7 +20,7 @@ from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import IqSession, Runtime, RuntimeDied, session_options
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import Spend, usage_of_event
-from deploy_workflow.model.copilot_adapter import _ABORT_S
+from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S
 
 UNPROVEN = "a tool call from an earlier answer"
 NOT_SENT = "not sent"
@@ -508,7 +508,7 @@ class Runner:
             await asyncio.wait_for(
                 asyncio.shield(live.end), max(0.0, start + _ABORT_S - loop.time())
             )
-            bound = start + _ABORT_S + runtime._FORCE_S - loop.time()
+            bound = start + _ABORT_S + _FORCE_S - loop.time()
             await asyncio.wait_for(live.finished.wait(), max(0.0, bound))
         except TimeoutError:
             live.termination = asyncio.ensure_future(self._terminate(live))
@@ -541,7 +541,7 @@ class Runner:
             await asyncio.wait({task, waiting}, return_when=asyncio.FIRST_COMPLETED)
             if not task.done():
                 task.cancel()
-                await asyncio.wait({task}, timeout=runtime._FORCE_S)
+                await asyncio.wait({task}, timeout=_FORCE_S)
                 raise RuntimeDied("The IQ runtime client was terminated.")
             with _sdk():
                 return task.result()
