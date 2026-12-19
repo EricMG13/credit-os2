@@ -1,9 +1,11 @@
 """Task 23 acceptance examples: ending a message early (scripted runtime, price 1.00)."""
 
 import asyncio
+import gc
 import logging
 import threading
 import time
+import weakref
 from decimal import Decimal
 
 import pytest
@@ -11,12 +13,12 @@ import test_iq_runner as base
 
 import proof.iq_scripted_runtime as scripted
 from deploy_workflow.iq import chat, runner, runtime
-from deploy_workflow.iq.spend import ABOVE_HOLD, Spend
+from deploy_workflow.iq.spend import Spend
 
 rig = base.rig
 ONE, NOW, TERMINAL, SEND = base.ONE, base.NOW, base.TERMINAL, base.SEND
 ABORT = FORCE = 0.4
-BOUND = ABORT + FORCE + 1
+BOUND = ABORT + FORCE + 0.25
 SESSION_ID = "s1"
 
 
@@ -90,14 +92,18 @@ def test_a_terminated_shared_client_is_finished_by_each_runner(rig, monkeypatch,
         monkeypatch.setattr(scripted.ScriptedClient, "on_close", lambda self, handler: None)
     calls, seen = base._finish_spy(monkeypatch), _tasks(monkeypatch)
     quiet = base.script()
-    scripts = {"a": quiet, "b": quiet, "c": base.script(*_steps(scripted.Barrier("c")))}
+    scripts = {
+        "a": quiet,
+        "b": quiet,
+        "c": base.script(*_steps(scripted.Delta("x"), scripted.Barrier("c"))),
+    }
     r = rig(scripts, create_barrier={"s1": "a", "s2": "b"})
     a = r.go("a")
     r.until(lambda: r.clients and r.clients[0].created == 1)
     b = r.go("b")
     r.until(lambda: r.clients[0].created == 2)
     c = r.go("c")
-    r.until(lambda: r.message(c).state in ("sending", "streaming"))
+    r.until(lambda: r.message(c).state == "streaming")
     assert r.runner.stop(a.session_id) is True
     _inside_bound(r, _running_ended(r, a, b, c))
     got = [(r.message(x).state, r.message(x).cause, r.hold(x)[1:]) for x in (a, b, c)]
@@ -117,7 +123,26 @@ def test_a_terminated_shared_client_is_finished_by_each_runner(rig, monkeypatch,
 
 def test_1a_14_runtime_made_requests(rig, monkeypatch):
     calls = base._finish_spy(monkeypatch)
-    r, one = _play(rig, *_charges(16), scripted.Barrier("b"), scripted.Idle())
+    turns = [
+        (
+            scripted.TurnStart(f"t{n}"),
+            scripted.Charge(f"r{2 * n - 1}", ONE),
+            scripted.Charge(f"r{2 * n}", ONE),
+        )
+        for n in range(1, 9)
+    ]
+    steps = [step for turn in turns[:7] for step in turn] + list(turns[7][:2])
+    r, one = _play(
+        rig,
+        *steps,
+        scripted.Barrier("b"),
+        scripted.Charge("r16", ONE),
+        scripted.Barrier("c"),
+        scripted.Idle(),
+    )
+    r.until(lambda: r.message(one).usage_events == 15)
+    assert r.on_loop(lambda: r.clients[0].sessions[0].aborted) == 0  # R-2: not before the 16th
+    r.clients[0].release("b")
     done = r.wait(one)
     assert (done.state, done.host_requests, done.usage_events) == ("capped", 1, 16)
     assert (r.clients[0].sessions[0].aborted, r.clients[0].force_stopped) == (1, 0)
@@ -135,7 +160,7 @@ def test_1a_14_a_seventeenth_charge_arrives_before_the_acknowledgement(rig):
     assert (done.state, done.host_requests, done.usage_events) == ("capped", 1, 17)
     assert r.settled(answer) == ("settled", Decimal("17.00"))
     with r.store.read() as db:
-        assert [s.cause for s in r.spend.open_stops(db)] == [ABOVE_HOLD]
+        assert [s.cause for s in r.spend.open_stops(db)] == ["charge above its hold"]
 
 
 def test_sixteen_unkeyed_events_abort(rig):
@@ -265,6 +290,8 @@ def test_a_force_stop_that_hangs_leaves_the_runtime_unusable(rig, caplog):
     assert (done.state, done.cause, r.hold(again)[1]) == ("failed", "not sent", "released")
     assert r.total() == Decimal("16.00")
     assert sum("IQ runtime is unusable" in x.getMessage() for x in caplog.records) == 1
+    lines = [x.getMessage() for x in caplog.records if x.name == "deploy_workflow.iq.runner"]
+    assert lines.count("IQ set-up failed (RuntimeUnavailable).") == 1  # R23-12
 
 
 def test_a_send_during_cleanup_after_stop_is_refused_then_succeeds(rig, monkeypatch):
@@ -388,3 +415,204 @@ def test_stop_with_no_answer_running_is_false(rig):
         session = chat.new_session(db, 1, base.MODEL, context_bytes=0, now=NOW)
     assert r.runner.stop(session.id) is False
     assert r.runner.stop("no-such-session") is False
+
+
+def _stop_when_streaming(r, answer):
+    r.until(lambda: r.message(answer).usage_events == 1)
+    assert r.runner.stop(answer.session_id) is True
+
+
+def test_a_forced_termination_wins_over_a_late_acknowledgement(rig, monkeypatch):
+    """R23-3a: the acknowledgement arrives during `force_stop`, after `_ABORT_S`."""
+    calls = base._finish_spy(monkeypatch)
+    steps = (scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r, answer = _play(rig, *steps, ack="never", force_stop_hangs=True)
+    r.until(lambda: r.message(answer).usage_events == 1)
+    session = r.clients[0].sessions[0]
+    r.on_loop(lambda: asyncio.get_running_loop().call_later(ABORT + 0.1, session._ack))
+    assert r.runner.stop(answer.session_id) is True
+    done = r.wait(answer)
+    r.on_loop(lambda: None)
+    assert (done.state, r.clients[0].force_stopped) == ("stopped", 1)
+    assert r.hold(answer)[1:] == ("unknown", None, 1)
+    assert calls == [answer.id]
+
+
+def test_a_sibling_going_idle_during_force_stop_is_interrupted(rig, monkeypatch):
+    """R23-3b."""
+    seen = _tasks(monkeypatch)
+    never = base.script(*_steps(scripted.Barrier("q")), ack="never", force_stop_hangs=True)
+    r = rig({"one": never, "two": base.script(*_steps(scripted.Barrier("q"), scripted.Idle()))})
+    one, two = r.go("one"), r.go("two")
+    for x in (one, two):
+        r.until(lambda x=x: r.message(x).state in ("sending", "streaming"))
+    session = next(x for x in r.clients[0].sessions if x.sent == ["two"])
+    r.on_loop(
+        lambda: asyncio.get_running_loop().call_later(ABORT + 0.1, session._emit, "session.idle")
+    )
+    assert r.runner.stop(one.session_id) is True
+    _inside_bound(r, _running_ended(r, one, two))
+    r.on_loop(lambda: None)
+    assert (r.message(two).state, r.hold(two)[1:]) == ("interrupted", ("unknown", None, 1))
+    assert seen["last"][two.id] is seen["run"][two.id]
+
+
+def test_stop_during_client_start_ends_by_termination(rig, monkeypatch, caplog):
+    """R23-5a: a Stop before the client is known."""
+    caplog.set_level(logging.DEBUG)
+    calls = base._finish_spy(monkeypatch)
+
+    async def hang(self):
+        self.started += 1
+        await asyncio.Future()
+
+    monkeypatch.setattr(scripted.ScriptedClient, "start", hang)
+    r = rig({"Example question": base.script(*_steps())})
+    answer = r.go()
+    r.until(lambda: r.clients and r.clients[0].started == 1)
+    assert r.runner.stop(answer.session_id) is True
+    _inside_bound(r, _running_ended(r, answer))
+    assert (r.message(answer).state, r.hold(answer)[1], calls) == (
+        "stopped",
+        "released",
+        [answer.id],
+    )
+    assert not any("TypeError" in x.getMessage() or x.exc_info for x in caplog.records)
+
+
+def test_stop_while_the_client_is_retiring_ends_within_the_bound(rig, monkeypatch):
+    """R23-5b (adversary P14): a send waits on an idle retirement, then Stop."""
+
+    async def slow_stop(self):
+        self.stopped += 1
+        await asyncio.sleep(3.0)
+        self._close()
+
+    monkeypatch.setattr(scripted.ScriptedClient, "stop", slow_stop)
+    done_script = base.script(*_steps(scripted.Idle()))
+    r = rig({"first": done_script, "second": done_script}, idle_s=0.05)
+    assert r.wait(r.go("first")).state == "complete"
+    r.until(lambda: r.clients[0].stopped == 1)
+    second = r.go("second")
+    r.until(lambda: second.session_id in r.runner._latest)
+    assert r.runner.stop(second.session_id) is True
+    _inside_bound(r, _running_ended(r, second))
+    assert (r.message(second).state, r.hold(second)[1]) == ("stopped", "released")
+
+
+def test_stop_then_a_set_up_error_keeps_stopped(rig, monkeypatch):
+    """R23-6a."""
+
+    async def refuse(self, **options):
+        self.created += 1
+        await self._wait("a")
+        raise ValueError("refused")
+
+    monkeypatch.setattr(scripted.ScriptedClient, "create_session", refuse)
+    r = rig({"Example question": base.script(*_steps())})
+    answer = r.go()
+    r.until(lambda: r.clients and r.clients[0].created == 1)
+    assert r.runner.stop(answer.session_id) is True
+    r.clients[0].release("a")
+    done = r.wait(answer)
+    assert (done.state, done.cause, r.hold(answer)[1]) == ("stopped", None, "released")
+
+
+def test_stop_then_transport_death_keeps_stopped_and_unknown(rig):
+    """R23-6b."""
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"), ack="never")
+    _stop_when_streaming(r, answer)
+    r.on_loop(r.clients[0]._close)
+    done = r.wait(answer)
+    assert (done.state, r.hold(answer)[1:]) == ("stopped", ("unknown", None, 1))
+
+
+def test_a_disconnect_that_hangs_after_stop_is_terminated(rig, monkeypatch):
+    """R23-7 (invariants P7): the bound covers SDK calls made after the latch."""
+    calls = base._finish_spy(monkeypatch)
+
+    async def hang(self):
+        await asyncio.Future()
+
+    monkeypatch.setattr(scripted.ScriptedSession, "disconnect", hang)
+    r = rig({"Example question": base.script(*_steps())}, create_barrier={SESSION_ID: "a"})
+    answer = r.go()
+    r.until(lambda: r.clients and r.clients[0].created == 1)
+    assert r.runner.stop(answer.session_id) is True
+    r.clients[0].release("a")
+    _inside_bound(r, _running_ended(r, answer))
+    assert (r.message(answer).state, r.hold(answer)[1], calls) == (
+        "stopped",
+        "released",
+        [answer.id],
+    )
+    assert r.clients[0].force_stopped == 1
+
+
+def test_an_abort_event_alone_acknowledges(rig, monkeypatch):
+    """R23-8: PD-1a-41 counts an `abort` event as the acknowledgement."""
+
+    def ack(self):
+        if not self._client._closed:
+            self._emit("abort", reason="user_initiated")
+
+    monkeypatch.setattr(scripted.ScriptedSession, "_ack", ack)
+    r = rig(
+        {
+            "stopped": base.script(*_steps(scripted.Charge("r1", ONE), scripted.Barrier("q"))),
+            "sibling": base.script(*_steps(scripted.Barrier("q"), scripted.Idle())),
+        }
+    )
+    one, sibling = r.go("stopped"), r.go("sibling")
+    _stop_when_streaming(r, one)
+    done = r.wait(one)
+    assert (done.state, r.settled(one), r.clients[0].force_stopped) == (
+        "stopped",
+        ("settled", Decimal("1.00")),
+        0,
+    )
+    assert r.message(sibling).state == "sending"
+    r.clients[0].release("q")
+    assert r.wait(sibling).state == "complete"
+
+
+def test_a_sibling_blocked_in_send_is_woken_by_termination(rig, monkeypatch):
+    """R23-11: `send` is awaited beside the terminated event."""
+    real = scripted.ScriptedSession.send
+
+    async def send(self, text):
+        if text == "sibling":
+            await asyncio.Future()
+        return await real(self, text)
+
+    monkeypatch.setattr(scripted.ScriptedSession, "send", send)
+    seen = _tasks(monkeypatch)
+    never = base.script(*_steps(scripted.Barrier("q")), ack="never")
+    r = rig({"one": never, "sibling": base.script(*_steps())})
+    one, sibling = r.go("one"), r.go("sibling")
+    for x in (one, sibling):
+        r.until(lambda x=x: r.message(x).state in ("sending", "streaming"))
+    assert r.runner.stop(one.session_id) is True
+    _inside_bound(r, _running_ended(r, one, sibling))
+    r.on_loop(lambda: None)
+    assert (r.message(sibling).state, r.hold(sibling)[1:]) == ("interrupted", ("unknown", None, 1))
+    assert seen["last"][sibling.id] is seen["run"][sibling.id]
+
+
+def test_a_retired_client_is_collectable(rig):
+    """R23-15 (adversary P10): forced terminations leave no client pinned by the runner."""
+    names = [f"q{n}" for n in range(3)]
+    never = base.script(*_steps(scripted.Barrier("b")), ack="never")
+    r = rig({name: never for name in names})
+    refs = []
+    for name in names:
+        answer = r.go(name)
+        r.until(lambda a=answer: r.message(a).state in ("sending", "streaming"))
+        refs.append(weakref.ref(r.clients[-1]))
+        assert r.runner.stop(answer.session_id) is True
+        _inside_bound(r, _running_ended(r, answer))
+    r.on_loop(lambda: None)
+    r.clients.clear()
+    r.on_loop(gc.collect)
+    gc.collect()
+    assert [ref() for ref in refs] == [None, None, None]
