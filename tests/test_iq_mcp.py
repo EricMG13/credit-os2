@@ -271,6 +271,18 @@ def test_replies_the_client_does_not_implement_are_refused():
     for media in ("application/json", "text/event-stream"):
         _assert_refused(Net([Reply(200, media, b"\xff")]), "tools/call", "bad_reply")
 
+    inside_string = (
+        '{"jsonrpc":"2.0","id":"req-1","result":{"content":[{"type":"text","text":"a'.encode()
+        + b"\xff"
+        + b'"}]}}'
+    )
+    _assert_refused(Net([Reply(200, "application/json", inside_string)]), "tools/call", "bad_reply")
+    split_string = (
+        'data: {"jsonrpc":"2.0","id":"req-1","result":{"content":[{"type":"text","text":"a\n'
+        'data: b"}]}}\n\n'
+    ).encode()
+    _assert_refused(Net([Reply(200, "text/event-stream", split_string)]), "tools/call", "bad_reply")
+
     prefix = '{"jsonrpc":"2.0","id":"req-1","result":{"resultType":"complete","content":'
     for depth in (2_000, 100_000):
         body = (prefix + "[" * depth + "]" * depth + "}}").encode("utf-8")
@@ -291,6 +303,9 @@ def test_arguments_reply_and_url_are_in_no_log_or_error(caplog):
         assert refused.value.__context__ is None
         errors = [record for record in caplog.records if record.levelno >= logging.ERROR]
         assert len(errors) == logged
+        assert set(vars(refused.value)) == {"code"}
+        for forbidden in (secret, "mcp.example.test", SERVER.url):
+            assert forbidden not in caplog.text
         caplog.clear()
         caplog.set_level(logging.DEBUG)
 
@@ -316,9 +331,10 @@ def test_arguments_reply_and_url_are_in_no_log_or_error(caplog):
         ),
         (Net([Reply(200, "application/json", b"not json " + secret.encode())]), "tools/call"),
     ]
-    for net, method in refusals:
+    for (net, method), code in zip(refusals, ("bad_reply", "rpc_error", "bad_reply"), strict=True):
         with pytest.raises(mcp_client.McpRefused) as refused:
             send(net, method)
+        assert refused.value.code == code
         assert secret not in str(refused.value)
         assert refused.value.args in {(code,) for code in CODES}
         assert refused.value.__cause__ is None
@@ -338,11 +354,15 @@ def test_arguments_reply_and_url_are_in_no_log_or_error(caplog):
     with pytest.raises(mcp_client.McpRefused) as refused:
         mcp_client.call_tool(SERVER, net.wire(["req-1"]), "get_weather", {"q": secret})
     assert refused.value.code == "fetch_refused"
+    assert set(vars(refused.value)) == {"code"}
+    assert refused.value.__cause__ is None
+    assert refused.value.__context__ is None
 
     bad_calls: list[tuple[Any, Any]] = [
         (5, ARGUMENTS),
         ("\ud800", ARGUMENTS),
         ("get_weather", {"n": float("nan")}),
+        ("get_weather", {"n": 10**5000}),
     ]
     for tool, arguments in bad_calls:
         net = Net()
