@@ -578,6 +578,12 @@ const ReportPage = memo(function ReportPage({
   useEffect(() => {
     folderRef.current = run.folder;
   }, [run.folder]);
+  useEffect(
+    () => () => {
+      railFocus = null;
+    },
+    [],
+  );
   useEffect(() => {
     if (tab !== "deliverables") return;
     const armed = railFocus?.folder === folderRef.current ? railFocus.id : null;

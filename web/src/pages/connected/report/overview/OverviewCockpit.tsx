@@ -86,11 +86,12 @@ export function ResourcesRail({
     { id: "", name: "Open Deliverables", tag: "→" },
   ];
   const onPick = (id: string) => (event: MouseEvent<HTMLAnchorElement>) => {
-    focusDeliverable(id);
     // A modified or non-primary click opens the link elsewhere and this tab does not navigate.
     const plain =
       event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-    onDeliverable?.(plain ? id : "");
+    const pick = plain ? id : "";
+    focusDeliverable(pick);
+    onDeliverable?.(pick);
   };
   return (
     <nav

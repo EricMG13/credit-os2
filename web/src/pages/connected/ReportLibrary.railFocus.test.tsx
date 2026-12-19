@@ -196,3 +196,47 @@ it("does not arm the rail id on a modified click that opens the link elsewhere",
   });
   expect(document.activeElement).toBe(document.body);
 });
+
+it("drops an armed rail id when the report unmounts before reaching Deliverables", async () => {
+  stubSnapshot();
+  window.history.replaceState(null, "", "/report/acme#overview");
+  render(<ReportReader id="acme" mode="live" />);
+  const rail = await screen.findByRole("navigation", { name: "Resources & downloads" });
+  const stop = (event: MouseEvent) => {
+    event.preventDefault();
+  };
+  document.addEventListener("click", stop);
+  try {
+    within(rail)
+      .getByRole("link", { name: /Credit Snapshot/ })
+      .click();
+  } finally {
+    document.removeEventListener("click", stop);
+  }
+  cleanup();
+  window.history.replaceState(null, "", "/report/acme#deliverables");
+  render(<ReportReader id="acme" mode="live" />);
+  await waitFor(() => {
+    expect(document.querySelector("[data-deliverable-id]")).not.toBeNull();
+  });
+  expect(document.activeElement).toBe(document.body);
+});
+
+it("leaves the Overview entry without a focus id after a modified click", async () => {
+  stubSnapshot();
+  window.history.replaceState(null, "", "/report/acme#overview");
+  render(<ReportReader id="acme" mode="live" />);
+  const rail = await screen.findByRole("navigation", { name: "Resources & downloads" });
+  const stop = (event: MouseEvent) => {
+    event.preventDefault();
+  };
+  document.addEventListener("click", stop);
+  try {
+    fireEvent.click(within(rail).getByRole("link", { name: /Credit Snapshot/ }), { ctrlKey: true });
+  } finally {
+    document.removeEventListener("click", stop);
+  }
+  expect(
+    (window.history.state as Record<string, unknown> | null)?.reportDeliverableFocusId,
+  ).toBeUndefined();
+});
