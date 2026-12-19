@@ -244,7 +244,7 @@ class Runner:
             except SdkFailure as failure:
                 _LOG.warning("IQ send failed (%s).", failure.type_name)
                 live.latch(_End("failed", failure.type_name))
-        await live.end
+        await asyncio.shield(live.end)  # a cancel must not cancel the shared end (R22-25)
 
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | None:
         """Create the SDK session, or reuse the one made on this same client."""
