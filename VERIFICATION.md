@@ -4,6 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-19 — IQ slice 0 ledger (iq/all)
+
+- task=iq-s0-3 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4a agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b-2 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=y
+- task=iq-int-s0-anchors agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=y
+- Note: `iq-s0-3`, `iq-s0-4a` and `iq-s0-4b` exceed 2 fix rounds; the third round was approved under D1423, D1421 and by the owner.
+- task=iq-s0-lows-web agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=n
+- task=iq-s0-lows-proof agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
+- task=iq-s0-lows-tools agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
+- Slice 0 pre-merge review (mx-architect, Claude seat): FAIL (M1 Admin list missing "figures not checked", M2 answer-key edits, M3 refused writes offered Save), then PASS on the end-batch heads (#1098, #1099, #1100). Owner D1578: keep the three element-lookup answer-key edits under D1422; the pinned-issuers key counts the context read exactly once per mount (D1579 test-only cache reset, D1580). Codex slot A, combined passes and `/code-review` have no route in the cloud session (named gap).
+
 ## 2026-12-18 — Main CI fixes: #1007, #994, #1019, #1090, #1092 (owner merges)
 
 - **Scope:** fast-tests runner variable (#1007, `a4a045c13`); `check_origin` fails closed when an account store has no sign-in routes, plus the market-match test helper (#994, `63cb07eb2`); seven failing `main` checks plus the retired-name helper (#1019, `893c5ffaf`). Checks judged on GitHub-hosted runners only; the GCP runners lack `sudo` for browser dependencies (D1536).
@@ -964,24 +977,3 @@ All Lows are test-strength or documentation items, parked for the end batch.
 - Live-ledger behaviour.
 - Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
 - Two observers racing on the same restore.
-
-## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
-
-Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
-
-**Fixes:**
-- `--service-tier` is refused unless `--client codex`, before any process starts.
-- A catalogue timeout is reported as "catalogue unavailable".
-- A cleanup failure no longer replaces a decided result or an exception that is already propagating; it is recorded as `cleanup_error` instead of exit 124.
-- A model listed on two catalogue pages keeps the union of its tier sets.
-
-**Not applied:** findings 3 (`includeHidden`) and 4 (refusing a null observed tier) wait for K7.6. Finding 7 (the ledger line) was already on main.
-
-**Reviews:**
-- Sol xhigh: FAIL, 612CR-01 Medium. The guard test seeded no Claude route. Fixed in round 1.
-- `mx-precise` (Opus, high): PASS. Every new test fails when its hunk is reverted (probe `revert_hunks.py`), and 24 `finally`-path checks pass on Python 3.13.15.
-
-**Gates:** 380 dev and 159 sweep tests passed. Quality and security: 0 findings. Repo rules: 33 passed.
-
-- agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.
