@@ -69,7 +69,7 @@ _DATE_LABELS = (
 )
 _DATE_LBL_RE = _rc(
     rf"(?i)\b({_DATE_LABELS})\b\s*[:\-]\s*([^\n;)]+?)"
-    rf"(?=\s*,\s*{_DATE_LABELS}\b|[;)]|$)"
+    rf"(?=\b{_DATE_LABELS}\b\s*[:\-]|[;)]|$)"
 )
 _ISSUER_WORD = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
 _BBG_DEAL = (
@@ -82,14 +82,19 @@ _BBG_SECTIONS = {
     "LOANS IN MARKET": ((_LL, _PI), _rc(rf"{_BBG_DEAL}(?i:TLB){_BBG_DATE_FIELD}")),
     "BONDS IN MARKET": ((_HY, _PI), _rc(rf"{_BBG_DEAL}(?i:(?:senior\s+)?notes){_BBG_DATE_FIELD}")),
 }
+# A possessive closes the issuer name only when a rating term follows ("Foo's CFR",
+# "Foo' new loan"), not when the name continues ("McDonald's Corporation").
+_RATING_SYMBOL = r"(?:Aaa|Aa[1-3]|A[1-3]|Baa[1-3]|Ba[1-3]|B[1-3]|Caa[1-3]?|Ca|C)(?!\w)"
+_POSSESSIVE_END = rf"['\u2019]s?\s+(?-i:(?=[a-z]|[A-Z]{{2,6}}\b|{_RATING_SYMBOL}))"
 _MOODYS_RE = _rc(
     r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"
     r"(?:assigns\s+\S+\s+to\s+|places\s+on\s+review\s+|(?P<verb>[A-Za-z-]+)\s+)"
-    r"(?P<issuer>[^;]+?)(?:'s|\u2019s|\s+(?:rating|CFR|senior|outlook)\b|;|$)"
+    rf"(?P<issuer>[^;]+?)(?:{_POSSESSIVE_END}|\s+(?:rating|CFR|senior|outlook|on|to)\b|;|$)"
 )
 _FITCH_RE = _rc(
     r"(?i)^(?:Fitch(?:\s+Ratings)?\s+)?(?:Affirms|Upgrades|Downgrades|Assigns|Revises|"
-    r"Withdraws|Places)\s+([A-Z][A-Za-z0-9&.,'() -]{1,80}?)(?=\s+(?:at|to|on|'s|\u2019s)\b|$)"
+    r"Withdraws|Places)\s+([A-Z][A-Za-z0-9&.,'() -]{1,80}?)"
+    rf"(?={_POSSESSIVE_END}|\s+(?:at|to|on)\b|,\s+outlook\b|$)"
 )
 _LFI_RE = _rc(
     rf"(?i)^(?:\[(?P<bcat>{_LFI_ALT})\]\s*[:|\-\u2013\u2014]?\s*(?P<brest>.*)|"
@@ -215,8 +220,14 @@ def _cdates(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(dict.fromkeys(ok))
 
 
+_TIER1_CATEGORIES = frozenset({"rating_action", "default_lme"})
+
+
 def _ecat(text: str) -> str:
-    return next((c for c, pat in _ECATS if pat.search(text)), "commentary")
+    """Keyword guess; Tier-1 categories come only from structured sources, never from keywords."""
+    return next(
+        (c for c, pat in _ECATS if c not in _TIER1_CATEGORIES and pat.search(text)), "commentary"
+    )
 
 
 def _mkts(text: str, default: tuple[str, ...]) -> tuple[str, ...]:
@@ -438,7 +449,7 @@ def _subject_metadata(
     elif domain == "fitchratings.com":
         match = _FITCH_RE.match(_nws(subject))
         hints = (_nws(match[1]),) if match else ()
-        category = "rating_action" if hints or category == "rating_action" else "commentary"
+        category = "rating_action" if hints else "commentary"
     elif domain == "morganstanley.com":
         hints = tuple(dict.fromkeys(_BL_RE.findall(subject)))
         lower_subject = subject.lower()

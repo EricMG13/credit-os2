@@ -60,13 +60,13 @@ describe("Record, Model calls without module codes", () => {
       within(table("Model calls"))
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
-    ).toEqual(["Module", "Calls", "Retries", "Tokens in", "Tokens out", "Cost, USD"]);
+    ).toEqual(["Module", "Calls", "Retries", "Tokens in", "Tokens out"]);
     expect(textOf("Model calls")).toEqual([
-      ["Business profile", "3", "0", "182,400", "9,150", "0.92"],
-      ["Capital structure", "5", "1", "264,900", "14,720", "1.38"],
-      ["Recovery", "2", "1", "58,300", "1,040", "0.27"],
-      ["Peer comparison", "4", "0", "n.a.", "n.a.", "0.81"],
-      ["Total", "41", "6", "n.a.", "n.a.", "11.40"],
+      ["Business profile", "3", "0", "182,400", "9,150"],
+      ["Capital structure", "5", "1", "264,900", "14,720"],
+      ["Recovery", "2", "1", "58,300", "1,040"],
+      ["Peer comparison", "4", "0", "n.a.", "n.a."],
+      ["Total", "41", "6", "n.a.", "n.a."],
     ]);
     expect(container.textContent).not.toMatch(/\bCP-\d/);
   });
@@ -130,9 +130,7 @@ describe("Record, with a module chosen in the filter", () => {
     expect(textOf("Module timings")).toEqual([
       ["Capital structure", "5.6", "16.0", "10.4", "Delivered with gaps"],
     ]);
-    expect(textOf("Model calls")).toEqual([
-      ["Capital structure", "5", "1", "264,900", "14,720", "1.38"],
-    ]);
+    expect(textOf("Model calls")).toEqual([["Capital structure", "5", "1", "264,900", "14,720"]]);
     expect(screen.getByRole("heading", { level: 3, name: "Model calls" })).toBeVisible();
     expect(screen.queryByText(/modules shown\. The Total row/)).toBeNull();
     pick("All");
@@ -167,10 +165,10 @@ describe("Record, with a module chosen in the filter", () => {
     expect(textOf("Model calls")).toHaveLength(5);
   });
 
-  it("leaves the run's hashes, spend and registers as they are", () => {
+  it("leaves the run's hashes and registers as they are", () => {
     renderRecord("2026-09-30");
     pick("Capital structure");
-    expect(screen.getByRole("progressbar", { name: "USD 11.40 of USD 25.00" })).toBeVisible();
+    expect(screen.queryByRole("progressbar")).toBeNull();
     expect(textOf("Registers as written")).toHaveLength(5);
   });
 });

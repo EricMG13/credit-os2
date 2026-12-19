@@ -44,6 +44,21 @@ _OPEN_PAREN = re.compile(rf"[$€£]?\((?:{_NUMBER})")
 # A value cell the extractor cannot read: a split parenthesis `(250 )`, a Unicode minus `−45` or
 # an ASCII hyphen-minus before a number `-45`.
 _UNREADABLE = re.compile(r"\(\S+ \)|−|(?<!\w)-\d")
+# Further value forms the extractor reads as no value (it lists the line in `omitted`, which is
+# never rendered): a currency sign inside the parenthesis `(£1,234)`, a space after the opening
+# parenthesis `( 50)`, a trailing minus `1,234-` and European separators `1.234,5` / `12,5`.
+_UNREADABLE_FORMS = re.compile(
+    r"\(\s*[$€£]\s*\d"
+    r"|\(\s+\d"
+    r"|\d-(?!\S)"
+    r"|(?<![\d.,])\d{1,3}(?:\.\d{3})+,\d+(?![\d,.])"
+    r"|(?<![\d.,])\d+,\d{1,2}(?![\d,.])"
+)
+# A token that can sit in a line's trailing run of value cells.
+_VALUEISH = re.compile(r"[$€£(−-]*\d[\d,.]*[-)]*|[$€£()—–-]|\([$€£]")
+_OPEN_SIGN = re.compile(r"\([$€£]")
+# A note-reference cell (`5`, `5,6`, `12,13`) in the notes position, before the value columns.
+_NOTE_REF = re.compile(r"\d{1,2}(?:,\d{1,2})*")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _DAY = r"\d\d?"
 _WORD = re.compile(r"[A-Za-z]+")
@@ -123,11 +138,57 @@ def _split(tokens: list[str]) -> tuple[int, list[str]]:
     return index, values
 
 
-def _unreadable_cells(line: str) -> list[str]:
+def _cells(tokens: list[str]) -> list[str]:
+    """`tokens` grouped into cells: a bare currency sign, `(` or `(£` joins the token to its right
+    and a bare `)` the cell to its left."""
+    cells: list[str] = []
+    pending: list[str] = []
+    for part in tokens:
+        if part in _CURRENCY or part == "(" or _OPEN_SIGN.fullmatch(part):
+            pending.append(part)
+            continue
+        if part == ")" and cells and not pending:
+            cells[-1] = f"{cells[-1]} )"
+            continue
+        cells.append(" ".join([*pending, part]))
+        pending = []
+    if pending:
+        cells.append(" ".join(pending))
+    return cells
+
+
+def _value_columns(header: str) -> int | None:
+    """The number of period columns a header line ends in (its trailing run of bare years), or
+    None when it ends in fewer than two: the table's value columns, so that cells before them
+    (a `Notes` column) are not value cells."""
+    count = 0
+    for token in reversed(header.split()):
+        if not _YEAR.fullmatch(token):
+            break
+        count += 1
+    return count if count >= 2 else None
+
+
+def _unreadable_cells(line: str, columns: int | None = None) -> list[str]:
     """The trailing value cells of a line that the extractor cannot read (`_UNREADABLE`), in line
-    order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value."""
-    _, values = _split(line.split(" "))
-    return [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
+    order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value.
+
+    `columns` cells (not tokens) are the table's value columns, from its header. A cell before
+    them that is wholly a note reference (`_NOTE_REF`) is not checked; every other cell is checked
+    against all `_UNREADABLE_FORMS` (ANALYTICAL-Q-006-r2, r3)."""
+    tokens = line.split(" ")
+    _, values = _split(tokens)
+    found = [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
+    start = len(tokens)
+    while start > 0 and _VALUEISH.fullmatch(tokens[start - 1]):
+        start -= 1
+    cells = _cells(tokens[start:])
+    notes = len(cells) - columns if columns is not None else 0
+    run = " ".join(
+        cell for i, cell in enumerate(cells) if not (i < notes and _NOTE_REF.fullmatch(cell))
+    )
+    found += [m.group() for m in _UNREADABLE_FORMS.finditer(run) if m.group() not in found]
+    return found
 
 
 def respace(line: str) -> str:
@@ -166,23 +227,28 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
     refused call."""
     first, last = _range_of(item)
     texts = []
+    columns: int | None = None
     for number in range(first, last + 1):
         span = spans.get(number)
         if span is None:
             raise ToolError(f"line:{number} is not a located span of {source_id}")
         if "\n" in span.text:
             raise ToolError(f"line:{number} of {source_id} holds a newline and cannot be ranged")
-        if unreadable := _unreadable_cells(span.text):
+        if _is_header(span.text):
+            columns = _value_columns(span.text) or columns
+        if unreadable := _unreadable_cells(span.text, columns):
             # Fail closed: the extractor would drop the line (or read it without these cells)
             # and a negative row such as an operating loss would vanish without a flag.
             cells = ", ".join(repr(cell) for cell in unreadable)
             raise ToolError(
                 f"line:{number} of {source_id} holds value cells Python cannot read ({cells}: "
-                "a split parenthesis or a Unicode minus); the range is refused rather than "
-                "extracted without the line"
+                "a split parenthesis, a Unicode minus, a currency sign inside parentheses, a space "
+                "after the opening parenthesis, a trailing minus or European separators); the "
+                "range is refused rather than extracted without the line"
             )
         texts.append(respace(span.text))
     table = extract_statement_lines("\n".join(texts), item, source_id=source_id)
+    omitted = tuple(replace(line, line_no=first + line.line_no - 1) for line in table.omitted)
     rows = []
     for line in table.lines:
         own = texts[line.line_no - 1].split(_CELL_GAP)[0].strip()
@@ -210,7 +276,7 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
     source_lines = tuple(
         replace(line, line_no=first + line.line_no - 1) for line in table.source_lines
     )
-    return replace(table, lines=tuple(rows), source_lines=source_lines)
+    return replace(table, lines=tuple(rows), omitted=omitted, source_lines=source_lines)
 
 
 class LineTools(PackTools):

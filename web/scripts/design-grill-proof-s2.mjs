@@ -2,13 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-const CASES = [
-  ["light", 1440],
-  ["dim", 1440],
-  ["dark", 1440],
-  ["light", 1024],
-  ["light", 1280],
-];
+export const CASES = ["light", "dim", "dark"].flatMap((t) => [1440, 1280, 1024].map((w) => [t, w]));
 
 async function readInspectState(inspect) {
   return inspect.evaluate((node) => {

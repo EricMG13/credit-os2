@@ -32,7 +32,7 @@ from deploy_workflow.research.contracts import (
     ResearchError,
     refuse_reserved,
 )
-from deploy_workflow.research.webfetch import FetchRecord, UrlRefused, check_url
+from deploy_workflow.research.webfetch import SOURCE_BODY, FetchRecord, UrlRefused, check_url
 
 # The per-item cap is prepare's own limit (O7-R3, O7-R3a): it bounds the raw read here and the
 # converted text below, because prepare refuses any staged source over MAX_BYTES.
@@ -361,7 +361,9 @@ def _body_text(
         html = _is_html(url, media)
     except _Unsupported as error:
         raise _ItemRefused(str(error)) from error
-    if record.published_located is not None:
+    # a Last-Modified header is not a stated date (docs/rulings/2026-11-13-cpdr-web-lookup.md:235):
+    # only a date the body states can refuse
+    if record.published_located is not None and record.published_source == SOURCE_BODY:
         located = date.fromisoformat(record.published_located)
         if located > window.cutoff:
             raise _ItemRefused(

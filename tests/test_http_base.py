@@ -26,6 +26,24 @@ from deploy_workflow import http_base
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.run_start import service as run_start_service
 
+
+def _host_has_ipv6() -> bool:
+    """True when this host can bind an AF_INET6 socket to ::1 (some containers have no IPv6)."""
+    try:
+        probe = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    except OSError:
+        return False
+    try:
+        probe.bind(("::1", 0))
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
+
+
+NO_IPV6 = pytest.mark.skipif(not _host_has_ipv6(), reason="host has no IPv6")
+
 log = logging.getLogger("toy")
 LIMIT = 64  # bytes of JSON the toy accepts
 
@@ -766,6 +784,7 @@ def test_hosts_supports_ipv6_literals_and_loopback():
     assert http_base.hosts("fe80::1%lo0", 8766) == {"[fe80::1%lo0]:8766"}
 
 
+@NO_IPV6
 def test_ipv6_server_serves_requests_and_keeps_class_address_family_af_inet():
     assert http_base.Server.address_family == socket.AF_INET
     server = _Plain(("::1", 0), _PlainHandler)
@@ -838,6 +857,7 @@ def test_hosts_canonicalizes_ipv6_and_wildcard_accepts_bracketed_unspecified(mon
     assert not http_base.wildcard("[]")
 
 
+@NO_IPV6
 def test_ipv6_uncompressed_bind_accepts_canonical_host_header():
     server = _Plain(("0:0:0:0:0:0:0:1", 0), _PlainHandler)
     port = server.server_address[1]

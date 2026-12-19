@@ -180,6 +180,29 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   },
 ];
 
+/**
+ * The deliverable a Resources rail link named. The link records it on the Overview entry, but
+ * its `#deliverables` navigation opens a new entry whose state does not carry it, so it is read
+ * here, after the link's own handler and before the navigation, and used once by the new tab.
+ */
+let railFocus: { id: string; folder: string } | null = null;
+
+function entryFocusId(): string | null {
+  const state: unknown = window.history.state;
+  return typeof state === "object" &&
+    state !== null &&
+    "reportDeliverableFocusId" in state &&
+    typeof state.reportDeliverableFocusId === "string"
+    ? state.reportDeliverableFocusId
+    : null;
+}
+
+/** Arms only from a click inside the rail's own `#deliverables` link; any other rail click disarms. */
+function noteRailFocus(target: Element, folder: string) {
+  const id = target.closest('a[href="#deliverables"]') ? entryFocusId() : null;
+  railFocus = id === null ? null : { id, folder };
+}
+
 function openPurposePrint(id: ReportExportsMeta["options"][number]["id"]) {
   const currentState: unknown = window.history.state;
   const state =
@@ -451,6 +474,25 @@ function Overview({
   const workbook =
     !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
   const { review } = useRecommendationReview(run.folder, workbook);
+  const rail = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // On the document, so it runs after the rail link's own handler has recorded its target.
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && rail.current?.contains(event.target)) {
+        noteRailFocus(event.target, run.folder);
+      }
+    };
+    // One-shot: a navigation that does not land on Deliverables drops the armed id.
+    const onHashChange = () => {
+      if (window.location.hash !== "#deliverables") railFocus = null;
+    };
+    document.addEventListener("click", onClick);
+    window.addEventListener("hashchange", onHashChange);
+    return () => {
+      document.removeEventListener("click", onClick);
+      window.removeEventListener("hashchange", onHashChange);
+    };
+  }, [run.folder]);
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
       <h2 id="overview-title" className="sr-only">
@@ -461,6 +503,7 @@ function Overview({
           <OverviewTiles snapshot={snapshot} run={run} view={view} animate={animate} />
         </div>
         <aside
+          ref={rail}
           aria-label="Resources and Signal"
           className="grid min-w-0 gap-4 xl:sticky xl:top-[calc(var(--cs-topbar-h)+1rem)]"
         >
@@ -544,18 +587,18 @@ const ReportPage = memo(function ReportPage({
   onTabCommit: () => void;
 }) {
   const view = useMemo(() => buildReportView(snapshot, routeKey, run), [snapshot, routeKey, run]);
+  const folderRef = useRef(run.folder);
+  useEffect(() => {
+    folderRef.current = run.folder;
+  }, [run.folder]);
   useEffect(() => {
     if (tab !== "deliverables") return;
-    const state: unknown = window.history.state;
-    if (
-      typeof state !== "object" ||
-      state === null ||
-      !("reportDeliverableFocusId" in state) ||
-      typeof state.reportDeliverableFocusId !== "string"
-    )
-      return;
+    const armed = railFocus?.folder === folderRef.current ? railFocus.id : null;
+    railFocus = null;
+    const id = entryFocusId() ?? armed;
+    if (id === null) return;
     [...document.querySelectorAll<HTMLElement>("[data-deliverable-id]")]
-      .find((element) => element.dataset.deliverableId === state.reportDeliverableFocusId)
+      .find((element) => element.dataset.deliverableId === id)
       ?.focus();
   }, [tab]);
   const labels = useMemo(() => runLabels(view.entries, run), [view, run]);

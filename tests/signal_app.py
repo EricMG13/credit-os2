@@ -12,7 +12,8 @@ import http.client
 import json
 import os
 import threading
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -149,3 +150,22 @@ def start_serving(server: Server, *, daemon: bool) -> threading.Thread:
     )
     thread.start()
     return thread
+
+
+def local_user_dirs() -> Iterator[tuple[Path, Path, Path]]:
+    """(root, web, accounts) under a short temporary folder; `web` holds the one-page build."""
+    with short_folder() as name:
+        r, w, a = (Path(name) / d for d in ("root", "web", "accounts"))
+        r.mkdir(), w.mkdir(), (w / "index.html").write_text(PAGE, encoding="utf-8")
+        yield r, w, a
+
+
+@contextmanager
+def served(r: Path, w: Path, **kw: Any) -> Iterator[Any]:
+    """`make_server` over (root, web) started on a thread and shut down on exit."""
+    with make_server(r, web=w, environ=kw.pop("environ", {}), **kw) as s:
+        t = start_serving(s, daemon=False)
+        try:
+            yield s
+        finally:
+            s.shutdown(), t.join()

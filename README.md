@@ -24,7 +24,7 @@ Open the loopback address printed by the command. The application can read issue
 
 CP-OS publishes completed runs to `_engine/library/data.js` and checked handoff downloads. The publisher verifies the recorded SHA-256 values, stages a new publication beside the current one, and swaps it into place only after it builds successfully. It writes no HTML page or separate report and does not change run folders. The React application serves the connected publication. More detail is in [`apps/issuer-library/README.md`](apps/issuer-library/README.md).
 
-Credit analysts can provide Excel workbooks as analysis inputs. The only workbook the app generates is the Credit Snapshot, delivered as an XLSX file with a `Model` sheet. See the [owner ruling](docs/rulings/2026-11-25-deliverables-and-recommendations.md).
+Credit analysts can provide Excel workbooks as analysis inputs. The app generates no Excel workbook. The Credit Snapshot is a self-contained interactive HTML report, opened in a browser tab or saved offline with the analyst's state through Save HTML. See the [owner ruling](docs/rulings/2026-12-14-interactive-html-credit-snapshot.md).
 
 ## Sign-in and accounts
 
@@ -67,7 +67,7 @@ The hosted Signal loop records timestamped diagnostics in `_engine/logs/signal.l
 
 Signal also keeps an issuer watchlist (issuers tied to stories by name, alias and SEC filings) and writes one deterministic market backdrop post a day from FRED's public CSV. Both new sources are owner-approved on the command line, and filings are fetched only after the owner sets the contact the SEC requires (`signal filings contact`); see `docs/superpowers/specs/2026-11-25-signal-issuers-filings-market.md`.
 
-The owner administers Signal from the command line with the other commands of `python -m deploy_workflow.signal --root /path/to/workflow-folder` (`users`, `sources`, `topics`, `ingest`, `stories`, `threads`, `comments`, `groups`, `digests`, `ai`, `issuers`, `filings`, `market`, `logos`; add `--help` for each). It has no `serve` command.
+The owner administers Signal from the command line with the other commands of `python -m deploy_workflow.signal --root /path/to/workflow-folder` (`sources`, `topics`, `ingest`, `stories`, `threads`, `comments`, `groups`, `digests`, `ai`, `issuers`, `filings`, `market`, `logos`; add `--help` for each). It has no `serve` command.
 
 ## Project references
 

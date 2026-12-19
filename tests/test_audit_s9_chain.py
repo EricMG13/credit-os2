@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -416,6 +417,10 @@ def test_k15_a_replay_ancestor_keeps_the_recorded_replay_kind(tmp_path):
     assert chain(b) == "retained-response-replay"
 
 
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0  # no geteuid on Windows
+
+
+@pytest.mark.skipif(AS_ROOT, reason="root reads any file")
 def test_l1_warnings_carry_no_absolute_path(tmp_path, caplog):
     a, b = synthetic_pair(tmp_path)
     (a / "workflow.json").chmod(0)

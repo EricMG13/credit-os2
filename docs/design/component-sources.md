@@ -2,7 +2,7 @@
 
 The owner's eight approved sources, read live on 2026-11-13 against this project's limits:
 React 19.3, Tailwind 4.3, a `file://` page, and a content security policy that forbids runtime
-`<style>` injection, CDNs and fetch (decision 0001). Styles set through the DOM style object
+`<style>` injection, CDNs and fetch. Styles set through the DOM style object
 (React's `style` prop, animation libraries) are allowed.
 
 | Source | Use here | How it arrives | Fit |
@@ -30,4 +30,4 @@ React 19.3, Tailwind 4.3, a `file://` page, and a content security policy that f
 
 - Untitled UI's licence terms and which components sit behind its paid tier.
 - Uiverse and Flowbite React (not read), Preline (pages missing).
-- No component from any source has yet been built into this project and opened from disk.
+- Untitled UI components are built in `web/src/components/application/` (react-aria-components 1.22.1). No component from the other sources is adopted. Opening a page from disk is covered by `npm --prefix web run test:file:gates`.

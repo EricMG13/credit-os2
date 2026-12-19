@@ -1600,7 +1600,7 @@ def test_k316_record_boundaries_routes_and_outcomes(tmp_path: Path) -> None:
                 row["tasks"],
                 row["first_pass_rate"],
                 row["mean_fix_rounds"],
-                row["above_three"],
+                row["above_two"],
             )
             for route, row in routes.items()
         }
@@ -2085,10 +2085,23 @@ def test_k316_record_boundaries_routes_and_outcomes_report_boundaries(tmp_path: 
         route["tasks"],
         route["first_pass_rate"],
         route["mean_fix_rounds"],
-        route["above_three"],
-    ) == (3, 0.5, 3.5, 1)
+        route["above_two"],
+    ) == (3, 0.5, 3.5, 2)
     text = call(db, "report")
     assert text.returncode == 0 and text.stdout.startswith("Route | Tasks")
+
+
+def test_owner_report_counts_lines_above_two_fix_rounds_d610(tmp_path: Path) -> None:
+    # D610: "A line above 2 fix rounds goes to the owner": 3 counts, 2 does not.
+    source = tmp_path / "records.md"
+    source.write_text(
+        "- task=A agent=a route=r fix-rounds=2 gates-first-pass=n\n"
+        "- task=B agent=a route=r fix-rounds=3 gates-first-pass=n\n"
+    )
+    db = tmp_path / "ledger.sqlite"
+    t3_cli(db, "import-records", "--files", str(source))
+    (route,) = t3_cli(db, "report", "--json")["routes"]
+    assert (route["tasks"], route["above_two"]) == (2, 1)
 
 
 def test_k318_import_scope_follows_older_and_divergent_tips_non_revert_confirm(
