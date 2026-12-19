@@ -460,7 +460,9 @@ def test_a_failed_install_is_retried_on_its_own_backup(install, live, monkeypatc
     assert backup.stat().st_ino == inode
 
 
-def test_a_left_over_backup_blocks_after_another_family_installs(install, live, monkeypatch):
+def test_a_stale_left_over_backup_is_retaken_after_another_family_installs(
+    install, live, monkeypatch
+):
     family, neighbour = probe(), other()
     armed = _inject(monkeypatch, "execute", "CREATE TABLE probe_items")
     with pytest.raises(StoreError):
@@ -468,14 +470,13 @@ def test_a_left_over_backup_blocks_after_another_family_installs(install, live, 
     armed["on"] = False
     install.ensure(live.parent, neighbour)
     backup = live.with_name(PROBE_BACKUP)
-    before = _snap(live, backup)
+    stale = _digests(install, backup)
+    assert stale != _digests(install, live)
 
-    with pytest.raises(StoreError) as caught:
-        install.ensure(live.parent, family)
+    install.ensure(live.parent, family)
 
-    assert type(caught.value) is install.CopyFailed
-    assert _snap(live, backup) == before
-    assert _state(live) == (_OTHER_TABLES, _OTHER_KEYS)
+    assert _state(live) == (PROBE_TABLES | _OTHER_TABLES, {**_PROBE_KEYS, **_OTHER_KEYS})
+    assert _digests(install, backup) != stale
 
 
 def test_a_held_lock_is_a_plain_store_error(install, live, monkeypatch, caplog):

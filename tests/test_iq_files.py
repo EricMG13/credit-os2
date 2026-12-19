@@ -318,6 +318,8 @@ def test_sweep_removes_temporary_files(store, folder):
     stored = _attach(store, folder, s.id, b"Example P")
     leftover = folder / "iq-files" / s.id / ".killed.part"
     leftover.write_bytes(b"Example Q")
+    old = os.stat(leftover).st_mtime - 2 * files._GRACE_SECONDS
+    os.utime(leftover, (old, old))
     assert files.sweep_unreferenced(store, folder) == 1
     assert not leftover.exists()
     assert files.stored_bytes(folder, stored) == b"Example P"
@@ -418,9 +420,9 @@ def test_a_wrong_type_stores_nothing(store, folder, changes):
 
 
 def test_the_sweep_removes_an_empty_session_folder(store, folder):
-    with pytest.raises(chat.Missing):
-        _attach(store, folder, "unknown-session", rev=1)
-    assert len(_on_disk(folder)) == 1
-    assert files.sweep_unreferenced(store, folder) == 1
-    assert _on_disk(folder) == []
+    place = folder / "iq-files" / "unknown-session"
+    place.mkdir(parents=True)
+    old = os.stat(place).st_mtime - 2 * files._GRACE_SECONDS
+    os.utime(place, (old, old))
+    assert files.sweep_unreferenced(store, folder) == 0
     assert not (folder / "iq-files" / "unknown-session").exists()

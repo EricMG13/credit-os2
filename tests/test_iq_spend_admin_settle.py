@@ -416,7 +416,7 @@ def test_a_reopened_hold_counts_the_hold_above_a_lower_admin_figure(store, spend
         assert spend.cumulative(db, hold_id) == Decimal("1.60")
 
 
-def test_the_latest_admin_settlement_governs(store, spend):
+def test_the_largest_admin_settlement_governs(store, spend):
     with store.write() as db:
         answer, hold_id = _unknown_1a_16(db, spend)
         _settle(spend, db, hold_id, "110", now=JAN10)
@@ -424,16 +424,17 @@ def test_the_latest_admin_settlement_governs(store, spend):
         _reopen(db, spend, answer, JAN15, "reopen-1")
         assert spend.month_total(db, 1, JAN) == Decimal("17.60")
         _settle(spend, db, hold_id, "20", now=JAN20)
-        assert spend.month_total(db, 1, JAN) == Decimal("3.20")
+        # D1558: the 20% settlement (3.20) is below the earlier 17.60, which stays the figure.
+        assert spend.month_total(db, 1, JAN) == Decimal("17.60")
         assert _admin_rows(db) == [
             (hold_id, "110", Decimal("17.60")),
             (hold_id, "20", Decimal("3.20")),
         ]
-        assert spend.cumulative(db, hold_id) == Decimal("3.20")
+        assert spend.cumulative(db, hold_id) == Decimal("17.60")
         _reopen(db, spend, answer, JAN25, "reopen-2")
-        assert spend.month_total(db, 1, JAN) == Decimal("16.00")
+        assert spend.month_total(db, 1, JAN) == Decimal("17.60")
 
-        # The later row carries the earlier `at` after a clock step; row order governs.
+        # The later row carries the earlier `at` after a clock step; the largest figure governs.
         session = chat.new_session(db, 2, MODEL, context_bytes=0, now=START).id
         stepped, _ = _ended(db, session, "unknown", account=2)
         db.execute(

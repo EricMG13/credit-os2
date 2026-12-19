@@ -499,6 +499,8 @@ def set_state(
     now: datetime,
 ) -> Message:
     """Move a message to an allowed state and record the corresponding event."""
+    if state == "sending":
+        raise ValueError("A message enters sending only through begin_send.")
     at = utc_text(now)
     with _savepoint(db):
         current = db.execute(
