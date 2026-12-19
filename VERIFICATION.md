@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-19 — Frontend accessibility Mediums M1–M9 (#1096, base `63cb07eb2`, D1567–D1576, D1586)
+
+- **Scope:** the nine Medium findings of the 2026-12-19 frontend audit (ui-ux-pro-max rules, DESIGN.md wins): gap cells keep the dash and add a screen-reader reason (M1); sign-in fields marked invalid and tied to the alert only for field problems (M2); Market file and RV history status regions always mounted (M3, M4); compact activity feed in a log region (M5); inline delete confirmation for watchlists and saved views, focus to Cancel (M6); Snapshot bridge legend and signed labels in Edit, Reader and print (M7); tornado better/worse words where a bar is green or red (M8); Unread as text beside the dot (M9). Visible change outside the rows: empty handoff-table cells now draw `–` (MissingMark, DESIGN.md:28) where they drew `—`.
+- **Answer keys:** 14 `*.a11yMediums.answerKey.test.tsx` files committed first (bcb69028f, 786cb90ec) and red on CI for missing behaviour; all pass at the merge head. The M8 panel-wide count was a key defect (textContent joins elements), fixed in the key by root cause K-rootcause-01.
+- **Reviews:** per-task Opus `mx-precise` (same-vendor under D637; Codex and Gemini out of usage, D1570); slot A and combined passes are named gaps. Rulings R-A1–R-A4 (existing-test query changes; sr-only reasons). Pre-merge review, Neon slot B, combined passes, confidence-review, tournament, sweep, browser proof and Impeccable critique not run: owner "merge when green" (D1586).
+- **Open Medium (owner D1587, merged as is):** after a failed Confirm delete, focus does not return to Delete in Chrome: the focus guard in `CollectionParts.tsx:64-65` cannot tell React Aria FocusScope's containment move from the user's own (B re-review, d3e4b69ce/5caf9aca3). Cancel-while-busy is affected the same way. jsdom cannot show it.
+- **Fidelity:** CI web tests, static checks and the four connected browser proofs at the merge head; no rendered check of the bridge labels, tornado words, confirm row or empty-card spacing.
+- task=a11y-K-answer-keys agent=mx-scaffold route=claude/sonnet/low/default fix-rounds=2 gates-first-pass=n (round 2 root cause K-rootcause-01, key defect)
+- task=a11y-A-markup agent=mx-scaffold route=claude/sonnet/low/default fix-rounds=2 gates-first-pass=n
+- task=a11y-B-delete-confirm agent=mx-feature route=claude/sonnet/medium/default fix-rounds=2 gates-first-pass=n (round 2 root cause B-rootcause-01, focus effect)
+- task=a11y-C-snapshot-charts agent=mx-feature route=claude/sonnet/medium/default fix-rounds=0 gates-first-pass=n (only the M8 key defect failed)
+
 ## 2026-12-18 — Sweep 3 combined (#1086, base `285fe93d3`, D1453, D1542, D1543, D1549, D1551)
 
 - **Scope:** nine Sonnet cloud area sweeps (engine, analytical, backend, signal, reports, webapp, harness-ops, tests, docs) combined by merge commits into one PR by owner instruction; over the 800-line ceiling. Backend's own fixes landed earlier as #1061 and #1076. Remaining work (analytical Q-006 root-cause fix, webapp pre-merge Lows) is stacked on `claude/sweep-3-stack` (D1551); ANALYTICAL-Q-006-r2 (`faaf60f7`) is reverted here and fails closed until then.
