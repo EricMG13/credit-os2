@@ -659,7 +659,10 @@ def test_an_abort_that_never_returns_is_bounded(rig, monkeypatch):  # R23-22
     assert time.monotonic() - start < ABORT + FORCE / 2  # the abort call has its own bound
     r.on_loop(lambda: None)
     assert (r.wait(answer).state, r.hold(answer)[1:], r.clients[0].force_stopped) == (
-        "stopped", ("unknown", None, 1), 1)
+        "stopped",
+        ("unknown", None, 1),
+        1,
+    )
     assert calls == [answer.id]
 
 
