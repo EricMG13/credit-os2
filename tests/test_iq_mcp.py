@@ -192,8 +192,13 @@ def test_requests_go_to_the_approved_host_only():
 
     other = Net()
     elsewhere = mcp_servers.Server(
-        1, "Example server", "https://other.example.test/mcp", "mcp.example.test", "public",
-        "approved", 1,
+        1,
+        "Example server",
+        "https://other.example.test/mcp",
+        "mcp.example.test",
+        "public",
+        "approved",
+        1,
     )
     with pytest.raises(mcp_client.McpRefused) as refused:
         mcp_client.list_tools(elsewhere, other.wire(["req-1"]))
@@ -292,9 +297,21 @@ def test_arguments_reply_and_url_are_in_no_log_or_error(caplog):
     refusals = [
         (Net([Reply(200, "application/json", json.dumps({"x": secret}).encode())]), "tools/call"),
         (
-            Net([Reply(200, "application/json", json.dumps(
-                {"jsonrpc": "2.0", "id": "req-1", "error": {"code": 1, "message": secret}}
-            ).encode())]),
+            Net(
+                [
+                    Reply(
+                        200,
+                        "application/json",
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": "req-1",
+                                "error": {"code": 1, "message": secret},
+                            }
+                        ).encode(),
+                    )
+                ]
+            ),
             "tools/call",
         ),
         (Net([Reply(200, "application/json", b"not json " + secret.encode())]), "tools/call"),
