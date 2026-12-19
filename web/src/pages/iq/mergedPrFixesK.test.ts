@@ -34,9 +34,17 @@ it("backs off 1 s, 2 s, 4 s when empty batches come back before the server wait"
 
 type Ev = { seq: number; messageId: number; kind: string; body: string };
 const state = (seq: number, messageId: number, name: string): Ev => ({
-  seq, messageId, kind: "state", body: JSON.stringify({ state: name, rev: seq }),
+  seq,
+  messageId,
+  kind: "state",
+  body: JSON.stringify({ state: name, rev: seq }),
 });
-const delta = (seq: number, messageId: number): Ev => ({ seq, messageId, kind: "delta", body: "x" });
+const delta = (seq: number, messageId: number): Ev => ({
+  seq,
+  messageId,
+  kind: "delta",
+  body: "x",
+});
 const batch = (events: Ev[], lastSeq: number) => Response.json({ events, lastSeq, more: false });
 const afterFullWait = (r: () => Response) => () =>
   new Promise<Response>((resolve) => {
@@ -47,7 +55,8 @@ const afterFullWait = (r: () => Response) => () =>
 
 it("keeps polling after message 1 ends and a full-length wait comes back empty", async () => {
   vi.useFakeTimers();
-  const fetchMock = vi.fn<typeof fetch>()
+  const fetchMock = vi
+    .fn<typeof fetch>()
     .mockResolvedValueOnce(batch([state(2, 1, "complete")], 2))
     .mockImplementationOnce(afterFullWait(() => batch([], 2))) // analyst reads for 25 s
     .mockResolvedValueOnce(batch([delta(3, 2)], 3)) // analyst sends message 2
@@ -61,7 +70,8 @@ it("keeps polling after message 1 ends and a full-length wait comes back empty",
 
 it("keeps polling message 2 through a 25 s tool silence after message 1 ended", async () => {
   vi.useFakeTimers();
-  const fetchMock = vi.fn<typeof fetch>()
+  const fetchMock = vi
+    .fn<typeof fetch>()
     .mockResolvedValueOnce(batch([state(2, 1, "complete")], 2))
     .mockResolvedValueOnce(batch([delta(3, 2)], 3))
     .mockImplementationOnce(afterFullWait(() => batch([], 3))) // tool runs, no events
