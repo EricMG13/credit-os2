@@ -39,32 +39,35 @@ export const CheckField = (label: string, props: ComponentProps<"input">) => (
 
 type DeleteControlProps = {
   name: string;
+  /** The normal-state Delete look; each caller passes the look its row had before the confirm step. */
+  color: ComponentProps<typeof Button>["color"];
+  className: string;
   busy: boolean;
   confirming: boolean;
   onAsk: () => void;
   onCancel: () => void;
   onConfirm: () => void;
 };
-/** Delete asks inline first: Cancel takes focus, and Cancel hands it back to Delete. Escape is left to the popover. */
+/** Delete asks inline first: Cancel takes focus, and Cancel or a failed delete hands it back to Delete. Escape is left to the popover. */
 export function DeleteControl(p: DeleteControlProps) {
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const cancelled = useRef(false);
-  const { confirming } = p;
+  const returnFocus = useRef(false);
+  const { confirming, busy } = p;
   useEffect(() => {
     if (confirming) cancelRef.current?.focus();
-    if (!confirming && cancelled.current) {
-      cancelled.current = false;
+    if (!confirming && !busy && returnFocus.current) {
+      returnFocus.current = false;
       deleteRef.current?.focus();
     }
-  }, [confirming]);
+  }, [confirming, busy]);
   if (!confirming)
     return (
       <Button
         ref={deleteRef}
         size="sm"
-        color="link-destructive"
-        className="min-h-8 min-w-8 px-2"
+        color={p.color}
+        className={p.className}
         isDisabled={p.busy}
         onPress={p.onAsk}
       >
@@ -79,7 +82,10 @@ export function DeleteControl(p: DeleteControlProps) {
         color="primary-destructive"
         className="min-h-8 min-w-8 px-2"
         isDisabled={p.busy}
-        onPress={p.onConfirm}
+        onPress={() => {
+          returnFocus.current = true;
+          p.onConfirm();
+        }}
       >
         Confirm delete
       </Button>
@@ -89,7 +95,7 @@ export function DeleteControl(p: DeleteControlProps) {
         color="secondary"
         className="min-h-8 min-w-8 px-2"
         onPress={() => {
-          cancelled.current = true;
+          returnFocus.current = true;
           p.onCancel();
         }}
       >

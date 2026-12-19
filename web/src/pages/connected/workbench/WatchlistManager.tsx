@@ -117,7 +117,11 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
   };
 
   return (
-    <DialogTrigger>
+    <DialogTrigger
+      onOpenChange={(open) => {
+        if (!open) setConfirming(undefined);
+      }}
+    >
       <AriaButton className={`${TARGET} border border-border-hairline bg-surface-card`}>
         Watchlists ({items.length})
       </AriaButton>
@@ -150,6 +154,8 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
                     {owner && (
                       <DeleteControl
                         name={name}
+                        color="link-gray"
+                        className="min-h-8 min-w-8"
                         busy={busy}
                         confirming={confirming === id}
                         onAsk={setConfirming.bind(null, id)}

@@ -96,7 +96,11 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
   const title = conflict ? "This view changed elsewhere." : (issue?.message ?? "");
   const reloadAction = conflict && action("Reload latest", busy, reload);
   return (
-    <DialogTrigger>
+    <DialogTrigger
+      onOpenChange={(open) => {
+        if (!open) setConfirming(undefined);
+      }}
+    >
       <AriaButton className={`${TARGET} border border-border-hairline bg-surface-card`}>
         Saved views ({items.length})
       </AriaButton>
@@ -134,6 +138,8 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
                         {action("Edit", busy, edit.bind(null, v))}
                         <DeleteControl
                           name={name}
+                          color="link-destructive"
+                          className="min-h-8 min-w-8 px-2"
                           busy={busy}
                           confirming={confirming === id}
                           onAsk={setConfirming.bind(null, id)}
