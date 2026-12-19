@@ -173,15 +173,28 @@ export async function startSyntheticService(resources) {
   return { endpoint };
 }
 
+/** The commit the proof ran on. A tree without git cannot say, and the proof then fails. */
+export function proofRevision(directory) {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: directory,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  } catch (error) {
+    throw new Error(
+      `The IQ proof needs a git checkout at ${directory} to record its revision: ${String(error.stderr ?? error.message).trim()}`,
+      { cause: error },
+    );
+  }
+}
+
 export async function createIqArtifacts() {
   const base = path.join(project, "proof-artifacts");
   await mkdir(base, { recursive: true });
   const directory = await mkdtemp(path.join(base, "iq-"));
-  const revision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: project, encoding: "utf8" });
-  await writeFile(
-    path.join(directory, "proof.json"),
-    JSON.stringify({ revision: revision.trim() }, null, 2) + "\n",
-  );
+  const revision = proofRevision(project);
+  await writeFile(path.join(directory, "proof.json"), JSON.stringify({ revision }, null, 2) + "\n");
   return {
     directory,
     capture: (page, step) =>

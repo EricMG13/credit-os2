@@ -8,30 +8,30 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import {
+  EMPTY,
+  FIELD,
+  JUNE,
+  NOTHING_WAITS,
+  SEPTEMBER,
+  addNote,
+  button,
+  capture,
+  captureBlock as captureBlockInView,
+  dated,
+  expectLine,
+  expectRow,
+  filing as source,
+  inChoice,
+  item,
+  mark,
+  park,
+  submitPath,
+  summaryPath,
+} from "./iq-proof-steps.mjs";
 
-const EMPTY = "No analyst has commented yet";
-const PUBLIC_TICK = "This note holds only public information";
-const NOTHING_WAITS = "No analyst input is waiting to be matched";
-const FIELD = /Analyst view/u;
-const JUNE = "30 June 2025";
-const SEPTEMBER = "30 September 2025";
 const NOTE = "Spoke to management";
 const REASON = "wrong issuer";
-const dated = /^Analyst [AB] reviewed this run on \d{1,2} [A-Z][a-z]+ \d{4}$/u;
-const submitPath = /^\/api\/submissions\/[^/]+\/submit$/u;
-const summaryPath = /\/api\/submissions\/[^/]+\/summary$/u;
-const source = new URL("../../proof/northbridge-filing.txt", import.meta.url);
-
-// Headless Chromium leaves the pointer at (0,0), which hovers the navigation rail open over the
-// page: park it clear of the rail before every click and capture.
-const park = (page) => page.mouse.move(800, 400);
-async function capture(artifacts, page, step) {
-  await park(page);
-  await artifacts.capture(page, step);
-}
-
-const button = (scope, name) => scope.getByRole("button", { name, exact: true });
-const item = (block, text) => block.getByRole("listitem").filter({ hasText: text });
 
 // ---- Overview ---------------------------------------------------------------------------------
 
@@ -46,22 +46,8 @@ async function openOverview(context, endpoint, folder) {
   return { page, block };
 }
 
-async function captureBlock({ page, block }, artifacts, step) {
-  await block.scrollIntoViewIfNeeded();
-  await capture(artifacts, page, step);
-}
-
-async function addNote(page, block, text) {
-  await button(block, "Add note").click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox", { name: "Note", exact: true }).fill(text);
-  const save = button(dialog, "Save");
-  assert.equal(await save.isDisabled(), true, "Save waits for the public-information tick");
-  await dialog.getByRole("checkbox", { name: PUBLIC_TICK, exact: true }).check();
-  assert.equal(await save.isDisabled(), false);
-  await save.click();
-  await dialog.waitFor({ state: "detached" });
-}
+const captureBlock = ({ page, block }, artifacts, step) =>
+  captureBlockInView(artifacts, page, block, step);
 
 async function withdrawNote({ page, block }, author, text) {
   await item(block, text)
@@ -90,56 +76,6 @@ async function expectWithdrawn(block) {
 }
 
 // ---- Library ----------------------------------------------------------------------------------
-
-const mark = (text, outline, icon) => ({ text, outline, icon });
-
-async function readMark(scope) {
-  const marks = scope.locator("[data-outline]");
-  const count = await marks.count();
-  if (count === 0) return null;
-  assert.equal(count, 1, "one mark per row or line");
-  const held = marks.first();
-  return mark(
-    (await held.innerText()).replace(/\s+/gu, ""),
-    await held.getAttribute("data-outline"),
-    (await held.locator("svg").count()) > 0,
-  );
-}
-
-const issuer = (page, name) => page.getByRole("rowheader").filter({ hasText: name });
-const runLine = (page, date) => page.getByRole("listitem").filter({ hasText: date });
-
-async function expectRow(page, name, expected) {
-  assert.deepEqual(await readMark(issuer(page, name)), expected, `${name}'s row`);
-}
-
-async function expectLine(page, name, date, expected) {
-  await button(page, `Show runs of ${name}`).click();
-  // Anchor on the line itself so an expected `null` cannot pass because the line is not drawn.
-  await runLine(page, date).waitFor();
-  assert.equal(await runLine(page, date).count(), 1, `${name}, ${date}: one run line`);
-  assert.deepEqual(await readMark(runLine(page, date)), expected, `${name}, ${date}`);
-  await button(page, `Hide runs of ${name}`).click();
-}
-
-async function choose(page, choice) {
-  await page.getByRole("button", { name: FIELD }).click();
-  await page.getByRole("option", { name: choice, exact: true }).click();
-}
-
-async function listed(page, name, yes, view) {
-  const row = issuer(page, name).first();
-  await row.waitFor({ state: yes ? "visible" : "detached" });
-  assert.equal(await issuer(page, name).count(), yes ? 1 : 0, `${name} under ${view}`);
-}
-
-/** The issuer is in the named choice or not; the choice is then put back to All. */
-async function inChoice(page, name, view, yes) {
-  await choose(page, view);
-  await listed(page, name, yes, view);
-  await choose(page, "All");
-  await listed(page, name, true, "All");
-}
 
 async function library(context, endpoint, artifacts, step, check, expanded = []) {
   const page = await context.newPage();

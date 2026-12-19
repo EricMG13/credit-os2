@@ -108,3 +108,40 @@ test("a named base git cannot resolve fails the proof", async () => {
       JSON.stringify(env),
     );
 });
+
+test("a 40-hex SHA works as CREDIT_OS_PROOF_BASE, as a merge-queue run names its base", async () => {
+  const { root, fork, main, source } = await repository();
+  assert.match(main, /^[0-9a-f]{40}$/u);
+  assert.deepEqual(proofBase(root, source, { CREDIT_OS_PROOF_BASE: main, GITHUB_BASE_REF: "" }), {
+    base_ref: main,
+    base_commit: fork,
+    base_reason: "merge base of the source commit with CREDIT_OS_PROOF_BASE",
+  });
+});
+
+test("a ref that does not resolve and one with no shared history fail with different messages", async () => {
+  const { root, source } = await repository();
+  git(root, "switch", "--quiet", "--orphan", "unrelated");
+  await writeFile(path.join(root, "c.txt"), "unrelated\n");
+  git(root, "add", "c.txt");
+  git(root, "commit", "--quiet", "-m", "unrelated");
+  assert.throws(
+    () => proofBase(root, source, { CREDIT_OS_PROOF_BASE: "unrelated" }),
+    (error) => {
+      assert.match(error.message, /shares no history with the source commit/u);
+      assert.doesNotMatch(error.message, /Cannot resolve the proof base/u);
+      assert.ok(error.message.includes(source.git_commit));
+      return true;
+    },
+  );
+  assert.throws(
+    () => proofBase(root, source, { CREDIT_OS_PROOF_BASE: "gone" }),
+    (error) => {
+      assert.match(error.message, /Cannot resolve the proof base "gone"/u);
+      assert.match(error.message, /does not resolve/u);
+      assert.match(error.message, /unknown revision|bad revision|Needed a single revision/iu);
+      assert.doesNotMatch(error.message, /shares no history/u);
+      return true;
+    },
+  );
+});
