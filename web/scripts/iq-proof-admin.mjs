@@ -189,7 +189,7 @@ async function s0_17(resources, browser, artifacts) {
     await capture(artifacts, page, "s0-17-listed");
     for (const [index, [, key]] of topics.entries()) {
       await pickIssuer(region, key, "id:x1");
-      await region.getByText(`has analyst views (${String(index + 1)})`, { exact: true }).waitFor();
+      await region.getByText(`has analyst views · ${String(index + 1)}`, { exact: true }).waitFor();
       await move(region, key, `Same issuer ${String(index + 1)}`);
       await rowOf(region, key).waitFor({ state: "detached" });
       if (index < topics.length - 1) {
@@ -270,7 +270,7 @@ async function s0_24(resources, browser, artifacts) {
     const { page, region } = await openAdmin(ctx.admin, endpoint);
     await rowOf(region, "name:Example P").getByText("Note n1", { exact: true }).waitFor();
     await pickIssuer(region, "name:Example P", "id:xp");
-    await region.getByText("has analyst views (1)", { exact: true }).waitFor();
+    await region.getByText("has analyst views · 1", { exact: true }).waitFor();
     await capture(artifacts, page, "s0-24-picked");
     await move(region, "name:Example P", "Issuer id confirmed");
     await region.getByText(NOTHING_WAITS, { exact: true }).waitFor();

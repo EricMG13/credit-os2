@@ -55,7 +55,11 @@ const admin = { account: { id: 1, display_name: "Z", profile_type: "admin" } };
 const analyst = { account: { id: 2, display_name: "A", profile_type: "analyst" } };
 
 type Handler = () => Response | Promise<Response>;
-function serve(routes: { me?: unknown; unmatched?: Handler[]; assign?: Handler }) {
+function serve(routes: {
+  me?: unknown;
+  unmatched?: Handler[];
+  assign?: () => Response | Promise<Response>;
+}) {
   const unmatched = [...(routes.unmatched ?? [])];
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
@@ -155,7 +159,9 @@ describe("UnmatchedInputs picker (AU-4)", () => {
     serve({ unmatched: [ok(list)] });
     render(<UnmatchedInputs />);
     await pick("name:Example P", run, "");
-    expect(await screen.findByText(`${words} (${count})`)).toBeVisible();
+    const label = await screen.findByText(`${words} · ${count}`);
+    expect(label).toBeVisible();
+    expect(label.textContent).not.toMatch(/[()]/);
   });
 
   it.each([
@@ -319,6 +325,44 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(unmatchedCalls(fetchMock)).toHaveLength(1);
     expect(console.warn).toHaveBeenCalled();
+  });
+
+  const unconfirmed = "The move could not be confirmed. The list has been reloaded";
+
+  it.each([
+    ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a 503", () => new Response(null, { status: 503 })],
+  ])(
+    "says the move could not be confirmed and reloads the list after %s",
+    async (_name, assign) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fetchMock = serve({ unmatched: [ok(list), ok(list)], assign });
+      render(<UnmatchedInputs />);
+      await pick("name:Example P", "P0");
+      fireEvent.click(moveButton("name:Example P"));
+      expect(await screen.findByText(unconfirmed)).toBeVisible();
+      await waitFor(() => {
+        expect(unmatchedCalls(fetchMock)).toHaveLength(2);
+      });
+      expect(screen.queryByText(/Nothing was moved/)).toBeNull();
+    },
+  );
+
+  it.each([
+    ["a 409 refusal", 409, { error: "private_case", message: "x" }],
+    ["a 403 refusal", 403, { error: "forbidden", message: "x" }],
+  ])("keeps its sentence and does not reload after %s", async (_name, status, body) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = serve({ unmatched: [ok(list), ok(list)], assign: refuse(status, body) });
+    render(<UnmatchedInputs />);
+    await pick("name:Example P", "P0");
+    fireEvent.click(moveButton("name:Example P"));
+    expect(
+      await screen.findByText("The move could not be completed. Nothing was moved"),
+    ).toBeVisible();
+    expect(screen.queryByText(unconfirmed)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unmatchedCalls(fetchMock)).toHaveLength(1);
   });
 
   it("keeps no pick or reason made against an older list once a reload lands (AU-1, S0-31)", async () => {

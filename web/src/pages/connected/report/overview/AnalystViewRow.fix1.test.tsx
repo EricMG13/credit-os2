@@ -68,15 +68,15 @@ describe("a refused write", () => {
   });
 });
 
-describe("the Reviewed toggle", () => {
-  const mark = (mine: boolean) => ({
-    id: "r1" as const,
-    rev: 1,
-    mine,
-    author: { id: 1, name: "Analyst A", initials: "AA" },
-    committedAt: "2026-12-17T10:00:00Z",
-  });
+const mark = (mine: boolean) => ({
+  id: "r1" as const,
+  rev: 1,
+  mine,
+  author: { id: 1, name: "Analyst A", initials: "AA" },
+  committedAt: "2026-12-17T10:00:00Z",
+});
 
+describe("the Reviewed toggle", () => {
   it("is not pressed when the signed-in analyst has not reviewed this run", async () => {
     serve("forbidden", { ...empty, reviewed: [{ ...mark(false), id: "r2" as const }] });
     render(<AnalystViewRow folder="P2" />);
@@ -106,14 +106,7 @@ describe("a dialog opens with its text box focused", () => {
   });
 
   it("focuses the Reason box", async () => {
-    const mine = {
-      id: "r1" as const,
-      rev: 1,
-      mine: true,
-      author: { id: 1, name: "Analyst A", initials: "AA" },
-      committedAt: "2026-12-17T10:00:00Z",
-    };
-    serve("forbidden", { ...empty, reviewed: [mine] });
+    serve("forbidden", { ...empty, reviewed: [mark(true)] });
     render(<AnalystViewRow folder="P2" />);
     fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
     const dialog = within(await screen.findByRole("dialog"));

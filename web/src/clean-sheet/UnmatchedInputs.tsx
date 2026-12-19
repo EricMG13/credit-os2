@@ -26,9 +26,13 @@ const OFF_SENTENCES: Record<string, string> = {
   not_private: `The analyst inputs folder or file is open to other users. ${OFF}`,
   cannot_open: `The analyst inputs store could not be opened. ${OFF}`,
 };
+// A network failure or a 5xx reply leaves the outcome unknown: the list is reloaded to show it.
+const MOVE_UNCONFIRMED = "The move could not be confirmed. The list has been reloaded";
+const MOVE_REFUSED = "The move could not be completed. Nothing was moved";
+
 // What the page shows after a failed move, by `error` (the spec's 409 table, AR-3).
 const MOVE_FAILURES: Record<Refusal["error"], string> = {
-  private_case: "The move could not be completed. Nothing was moved",
+  private_case: MOVE_REFUSED,
   library_unavailable: "The library cannot be read right now. Nothing was saved",
   source_matched: "This topic already belongs to a current issuer. Nothing was moved",
   iq_unavailable: "Analyst inputs are switched off on this service. Nothing was saved",
@@ -57,7 +61,7 @@ function offSentence(reason: string | undefined) {
 function pickerState(issuer: Issuer | undefined) {
   if (issuer === undefined) return "";
   const count = issuer.topic?.inputs ?? 0;
-  return count > 0 ? `has analyst views (${String(count)})` : "no analyst view yet";
+  return count > 0 ? `has analyst views · ${String(count)}` : "no analyst view yet";
 }
 
 function InputLine({ input }: { input: Topic["inputs"][number] }) {
@@ -126,7 +130,10 @@ function MoveRow({
       onMoved(MOVE_FAILURES[reply.error], false);
     } catch (failure) {
       console.warn("Moving analyst inputs failed", failure);
-      onMoved("The move could not be completed. Nothing was moved", false);
+      // A 4xx reply is a server refusal: nothing moved. Anything else (a network failure or a
+      // 5xx) leaves the outcome unknown, so the list is reloaded.
+      const refused = failure instanceof RequestError && failure.status < 500;
+      onMoved(refused ? MOVE_REFUSED : MOVE_UNCONFIRMED, !refused);
     } finally {
       setPending(false);
     }
