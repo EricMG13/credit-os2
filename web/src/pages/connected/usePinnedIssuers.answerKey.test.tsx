@@ -9,8 +9,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "./LibraryIndex";
+import { resetIqCapabilityForTests } from "./iq/api";
 import type { LibraryReply } from "./libraryTable/adapter";
 import type { Watchlist } from "./workbench/workbenchTypes";
 
@@ -69,13 +70,12 @@ const problem = (status: number, error: string, message: string) =>
 const conflict = () =>
   problem(409, "revision_conflict", "Watchlist changed. Reload and try again.");
 
-let contextServed = false;
-
 function serve(...responses: (Response | Promise<Response> | Error)[]) {
   const queued = [...responses];
+  let contextServed = false;
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    // The Library reads the analyst-inputs capability (IQ off here) once for the whole file: it
-    // is cached by the module, so a second read in any test is an unexpected request.
+    // The Library reads the analyst-inputs capability (IQ off here) once per test: it
+    // is cached by the module (reset before each test), so a second read in a test is unexpected.
     if (url === "/connected/context" && !contextServed) {
       contextServed = true;
       return Response.json({ iq_inputs: false });
@@ -114,6 +114,7 @@ async function mutate(
   return written;
 }
 
+beforeEach(resetIqCapabilityForTests);
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -423,5 +424,8 @@ it.each(["read-only", "preview"])("suppresses row pin controls in the %s Library
   render(<ReportLibrary readOnly={mode === "read-only"} />);
   const cell = await screen.findByRole("rowheader", { name: /Alpha Foods/ });
   expect(cell.querySelector('button[aria-label^="Pin "]')).toBeNull();
-  expect(calls()).toEqual([["GET", "/connected/library"]]);
+  expect(calls()).toEqual([
+    ["GET", "/connected/library"],
+    ["GET", "/connected/context"],
+  ]);
 });

@@ -55,11 +55,7 @@ const admin = { account: { id: 1, display_name: "Z", profile_type: "admin" } };
 const analyst = { account: { id: 2, display_name: "A", profile_type: "analyst" } };
 
 type Handler = () => Response | Promise<Response>;
-function serve(routes: {
-  me?: unknown;
-  unmatched?: Handler[];
-  assign?: () => Response | Promise<Response>;
-}) {
+function serve(routes: { me?: unknown; unmatched?: Handler[]; assign?: Handler }) {
   const unmatched = [...(routes.unmatched ?? [])];
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
@@ -380,6 +376,7 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
   it.each([
     ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
     ["a 503", () => new Response(null, { status: 503 })],
+    ["a 200 whose body cannot be read", () => new Response("not json", { status: 200 })],
   ])(
     "says the move could not be confirmed and reloads the list after %s",
     async (_name, assign) => {

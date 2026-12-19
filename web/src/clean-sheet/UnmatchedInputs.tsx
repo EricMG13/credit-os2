@@ -139,7 +139,7 @@ function MoveRow({
       // A 404 is the one refusal that also reloads: the run left the library or the source was
       // already emptied, so the list drawn is stale.
       const status = failure instanceof RequestError ? failure.status : undefined;
-      const refused = status !== undefined && status < 500;
+      const refused = status !== undefined && status >= 400 && status < 500;
       onMoved(refused ? MOVE_REFUSED : MOVE_UNCONFIRMED, !refused || status === 404);
     } finally {
       setPending(false);
