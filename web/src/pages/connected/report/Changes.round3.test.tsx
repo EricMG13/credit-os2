@@ -92,7 +92,7 @@ describe("Changes table round 3", () => {
       "See comparison evidence.",
       "See comparison evidence.",
     ]);
-    expect(within(table).queryByLabelText("Left blank")).toBeNull();
+    expect(within(table).queryByText("Left blank")).toBeNull();
     expect(table.textContent).not.toMatch(
       /filing\.pdf|report_2026|p\. 3|page 9|Source reference unavailable/,
     );

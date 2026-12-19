@@ -1,4 +1,5 @@
 import { Button } from "@/components/base/buttons/button";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { ArrowRight } from "@untitledui/icons";
 import { Expanding } from "@/components/kit/Expanding";
 import { GapPanel } from "@/components/gap/GapPanel";
@@ -526,7 +527,7 @@ function cellContent({
       link
     );
   }
-  if (!cell.trim()) return <span aria-label={emptyLabel}>—</span>;
+  if (!cell.trim()) return <MissingMark label={emptyLabel} />;
   const drawn = amountCell(amounts, column, cell, line) ?? form.drawCell?.(column, cell, line);
   if (drawn !== undefined && drawn !== null) return drawn;
   const renderPart = evidenceNewsPack

@@ -436,7 +436,7 @@ describe("NotificationsBell", () => {
     const saved = window.localStorage.getItem("credit-os:notifications-read-at");
     expect(saved).toBeTruthy();
     expect(Number.isNaN(Date.parse(saved ?? ""))).toBe(false);
-    expect(within(dialog).queryByLabelText("Unread")).toBeNull();
+    expect(within(dialog).queryByText("Unread")).toBeNull();
   });
 });
 
@@ -502,13 +502,13 @@ describe("NotificationsBell screen notifications", () => {
       "Northbridge Holdco left Leverage watch28 Nov 2026, 09:55 UTC",
     );
     // One of the two is unread on the server.
-    expect(within(section).getAllByLabelText("Unread")).toHaveLength(1);
+    expect(within(section).getAllByText("Unread")).toHaveLength(1);
     // Run activity is still there beside it.
     expect(within(dialog).getByRole("link", { name: "Northbridge Holdco" })).toBeVisible();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
     await waitFor(() => {
-      expect(within(section).queryByLabelText("Unread")).toBeNull();
+      expect(within(section).queryByText("Unread")).toBeNull();
     });
     // Only the notification the list showed unread (id 7) is posted, never {all: true}.
     expect(posted).toEqual([{ ids: [7] }]);
@@ -528,7 +528,7 @@ describe("NotificationsBell screen notifications", () => {
     const section = await within(dialog).findByRole("region", { name: "Screen notifications" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
     await waitFor(() => {
-      expect(within(section).queryByLabelText("Unread")).toBeNull();
+      expect(within(section).queryByText("Unread")).toBeNull();
     });
     expect(window.localStorage.getItem("credit-os:notifications-read-at")).toBeNull();
     expect(warn).toHaveBeenCalled();

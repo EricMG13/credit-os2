@@ -73,6 +73,8 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
   const [entry, setEntry] = useState<Entry>({ email: "", code: "", passcode: "" });
   const [reveal, setReveal] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // The field the message is about: set only for a typing problem or a 401/422 refusal.
+  const [invalid, setInvalid] = useState<Field | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
 
@@ -92,10 +94,16 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     emptyPasscode();
   };
   // Every ending that stays on the page: draw the screen as it will stay, then move the focus.
-  const settle = (words: string, focus: Field | "submit", change?: () => void) => {
+  const settle = (
+    words: string,
+    focus: Field | "submit",
+    change?: () => void,
+    mark: Field | null = null,
+  ) => {
     flushSync(() => {
       change?.();
       setMessage(words);
+      setInvalid(mark);
       setBusy(false);
     });
     inFlight.current = false;
@@ -107,6 +115,7 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     flushSync(() => {
       openForm(!invite);
       setMessage(null);
+      setInvalid(null);
     });
     // Start the newly opened form at its heading, even if the old form scrolled.
     if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: "auto" });
@@ -121,12 +130,13 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     if (inFlight.current) return;
     const problem = firstProblem(invite, entry);
     if (problem) {
-      settle(problem.words, problem.field);
+      settle(problem.words, problem.field, undefined, problem.field);
       return;
     }
     inFlight.current = true;
     setBusy(true);
     setMessage(null);
+    setInvalid(null);
     const email = entry.email.trim();
     const reply = invite
       ? await redeemInvite(email, entry.code.trim(), entry.passcode)
@@ -136,7 +146,10 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     } else if (reply.kind === "refused") {
       // Past this point the passcode has done its job, whatever comes next.
       const focus = invite && reply.status === 401 ? "code" : "passcode";
-      settle(refusalWords(invite, reply), focus, emptyPasscode);
+      const words = refusalWords(invite, reply);
+      const marked =
+        reply.status === 401 || (invite && reply.status === 422 && words !== WORDS.unreachable);
+      settle(words, focus, emptyPasscode, marked ? focus : null);
     } else {
       emptyPasscode();
       const confirmed = await confirmAccount();
@@ -150,13 +163,22 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     }
   };
 
+  const invalidProps = (field: Field) => ({
+    "aria-invalid": message && invalid === field ? (true as const) : undefined,
+  });
+  const describedBy = (field: Field, hint?: string) => {
+    const ids = [hint, message && invalid === field ? "front-alert" : undefined].filter(Boolean);
+    return ids.length > 0 ? ids.join(" ") : undefined;
+  };
+
   const passcodeInput = (
     <input
       id="front-passcode"
       key={invite ? "new" : "current"}
       type={invite && reveal ? "text" : "password"}
       autoComplete={invite ? "new-password" : "current-password"}
-      aria-describedby={invite ? "front-hint" : undefined}
+      aria-invalid={invalidProps("passcode")["aria-invalid"]}
+      aria-describedby={describedBy("passcode", invite ? "front-hint" : undefined)}
       autoCapitalize="off"
       autoCorrect="off"
       spellCheck={false}
@@ -180,6 +202,8 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
           id="front-email"
           type="email"
           autoComplete="username"
+          aria-invalid={invalidProps("email")["aria-invalid"]}
+          aria-describedby={describedBy("email")}
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
@@ -195,6 +219,8 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
             id="front-code"
             type="text"
             autoComplete="off"
+            aria-invalid={invalidProps("code")["aria-invalid"]}
+            aria-describedby={describedBy("code")}
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
@@ -232,7 +258,7 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
         )}
       </div>
       {message && (
-        <p role="alert" className="alert">
+        <p id="front-alert" role="alert" className="alert">
           {message}
         </p>
       )}
