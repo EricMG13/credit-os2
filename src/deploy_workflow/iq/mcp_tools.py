@@ -21,7 +21,7 @@ class Mcp:
 def _query(tool_name: str, arguments: object) -> Query:
     gates.require("outside_mcp")
     query = outbound.query_of(tool_name, arguments)
-    if query is None or query.server_id is None:
+    if query is None:
         raise outbound.OutboundRefused("bad_ask")
     return query
 
