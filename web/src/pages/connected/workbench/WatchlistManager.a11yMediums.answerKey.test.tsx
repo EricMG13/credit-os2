@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import type { Watchlist } from "./workbenchTypes";
 
-const reply = (data: object, status = 200) => Response.json(data, { status });
+const reply = (data: object, status = 200) => Promise.resolve(Response.json(data, { status }));
 const envelope = (data: object) =>
   reply({ schemaVersion: 2, snapshotRevision: "r1", warnings: [], data });
 const made = (id: string, name: string): Watchlist => ({
@@ -26,7 +26,7 @@ const other = made("w2", "Other");
 
 function setup() {
   const deletes: string[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/connected/coverage/meta")
       return envelope({
         totalCount: 0,
@@ -49,7 +49,7 @@ function setup() {
       }
       return reply({ watchlists: [focus, other] });
     }
-    throw new Error(`Unexpected request ${url}`);
+    return Promise.reject(new Error(`Unexpected request ${url}`));
   });
   render(<CoverageWorkbench />);
   return deletes;
@@ -71,11 +71,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("M6 Delete does not call the API; the row asks Delete \"Focus\"? with Confirm delete and Cancel, focus on Cancel", async () => {
+it('M6 Delete does not call the API; the row asks Delete "Focus"? with Confirm delete and Cancel, focus on Cancel', async () => {
   const deletes = setup();
   const { rowOf } = await openManager();
   const row = rowOf("Focus");
-  fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(row).findByRole("button", { name: "Delete" }));
   expect(deletes).toHaveLength(0);
   expect(within(row).getByText('Delete "Focus"?')).toBeVisible();
   expect(within(row).getByRole("button", { name: "Confirm delete" })).toBeVisible();
@@ -91,7 +91,7 @@ it("M6 Cancel restores the row with no call", async () => {
   const deletes = setup();
   const { rowOf } = await openManager();
   const row = rowOf("Focus");
-  fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(row).findByRole("button", { name: "Delete" }));
   fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
   expect(within(row).getByRole("button", { name: "Delete" })).toBeVisible();
   expect(within(row).queryByRole("button", { name: "Confirm delete" })).toBeNull();
@@ -102,7 +102,7 @@ it("M6 Cancel restores the row with no call", async () => {
 it("M6 Confirm delete calls the API once with that id", async () => {
   const deletes = setup();
   const { rowOf, dialog } = await openManager();
-  fireEvent.click(within(rowOf("Focus")).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(rowOf("Focus")).findByRole("button", { name: "Delete" }));
   fireEvent.click(await dialog.findByRole("button", { name: "Confirm delete" }));
   await waitFor(() => {
     expect(deletes).toEqual(["/connected/watchlists/w1"]);
@@ -116,8 +116,8 @@ it("M6 Confirm delete calls the API once with that id", async () => {
 it("M6 only one row confirms at a time", async () => {
   const deletes = setup();
   const { rowOf, dialog } = await openManager();
-  fireEvent.click(within(rowOf("Focus")).getByRole("button", { name: "Delete" }));
-  fireEvent.click(within(rowOf("Other")).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(rowOf("Focus")).findByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(rowOf("Other")).findByRole("button", { name: "Delete" }));
   expect(dialog.getAllByRole("button", { name: "Confirm delete" })).toHaveLength(1);
   expect(dialog.getByText('Delete "Other"?')).toBeVisible();
   expect(dialog.queryByText('Delete "Focus"?')).toBeNull();

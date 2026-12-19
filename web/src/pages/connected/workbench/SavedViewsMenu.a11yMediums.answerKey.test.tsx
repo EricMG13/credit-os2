@@ -6,6 +6,7 @@ import { CoverageWorkbench } from "./CoverageWorkbench";
 import type { MetaPayload, SavedViewV2 } from "./workbenchTypes";
 
 const json = Response.json.bind(Response);
+const reply = (body: unknown) => Promise.resolve(json(body));
 const empty: [] = [];
 const meta: MetaPayload = {
   runSectors: empty,
@@ -47,14 +48,14 @@ const second = view("v2", "Second view");
 
 function setup() {
   const deletes: string[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    if (url === "/connected/watchlists") return json({ watchlists: [] });
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/connected/watchlists") return reply({ watchlists: [] });
     if (url === "/auth/me")
-      return json({ account: { id: 1, display_name: "Ada", profile_type: "analyst" } });
+      return reply({ account: { id: 1, display_name: "Ada", profile_type: "analyst" } });
     if (url.endsWith("/meta"))
-      return json({ schemaVersion: 2, snapshotRevision: "r1", data: meta, warnings: [] });
+      return reply({ schemaVersion: 2, snapshotRevision: "r1", data: meta, warnings: [] });
     if (url.endsWith("/query"))
-      return json({
+      return reply({
         schemaVersion: 2,
         snapshotRevision: "r1",
         data: { rows: [], totalCount: 0, excludedCounts: {} },
@@ -62,9 +63,9 @@ function setup() {
       });
     if (init?.method === "DELETE") {
       deletes.push(url);
-      return json({ deleted: url.split("/").at(-1)?.split("?")[0] });
+      return reply({ deleted: url.split("/").at(-1)?.split("?")[0] });
     }
-    return json({ screens: [desk, second] });
+    return reply({ screens: [desk, second] });
   });
   render(<CoverageWorkbench />);
   return deletes;
@@ -86,11 +87,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("M6 Delete does not call the API; the row asks Delete \"Desk view\"? with Confirm delete and Cancel, focus on Cancel", async () => {
+it('M6 Delete does not call the API; the row asks Delete "Desk view"? with Confirm delete and Cancel, focus on Cancel', async () => {
   const deletes = setup();
   const { rowOf } = await openMenu();
   const row = rowOf("Desk view");
-  fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(row).findByRole("button", { name: "Delete" }));
   expect(deletes).toHaveLength(0);
   expect(within(row).getByText('Delete "Desk view"?')).toBeVisible();
   expect(within(row).getByRole("button", { name: "Confirm delete" })).toBeVisible();
@@ -106,7 +107,7 @@ it("M6 Cancel restores the row with no call", async () => {
   const deletes = setup();
   const { rowOf } = await openMenu();
   const row = rowOf("Desk view");
-  fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(row).findByRole("button", { name: "Delete" }));
   fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
   expect(within(row).getByRole("button", { name: "Delete" })).toBeVisible();
   expect(within(row).queryByRole("button", { name: "Confirm delete" })).toBeNull();
@@ -117,7 +118,7 @@ it("M6 Cancel restores the row with no call", async () => {
 it("M6 Confirm delete calls the API once with that id", async () => {
   const deletes = setup();
   const { rowOf, dialog } = await openMenu();
-  fireEvent.click(within(rowOf("Desk view")).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(rowOf("Desk view")).findByRole("button", { name: "Delete" }));
   fireEvent.click(await dialog.findByRole("button", { name: "Confirm delete" }));
   await waitFor(() => {
     expect(deletes).toEqual(["/connected/screens/v1?schema=2"]);
@@ -131,8 +132,8 @@ it("M6 Confirm delete calls the API once with that id", async () => {
 it("M6 only one row confirms at a time", async () => {
   const deletes = setup();
   const { rowOf, dialog } = await openMenu();
-  fireEvent.click(within(rowOf("Desk view")).getByRole("button", { name: "Delete" }));
-  fireEvent.click(within(rowOf("Second view")).getByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(rowOf("Desk view")).findByRole("button", { name: "Delete" }));
+  fireEvent.click(await within(rowOf("Second view")).findByRole("button", { name: "Delete" }));
   expect(dialog.getAllByRole("button", { name: "Confirm delete" })).toHaveLength(1);
   expect(dialog.getByText('Delete "Second view"?')).toBeVisible();
   expect(dialog.queryByText('Delete "Desk view"?')).toBeNull();

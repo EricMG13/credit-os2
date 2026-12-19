@@ -77,8 +77,10 @@ describe("M4 bindings Feedback status", () => {
       body: status({ bindings: call.method === "POST" ? [] : [KESTREL] }),
     }));
     render(<MarketFileSettings />);
-    press(await screen.findByRole("button", { name: /clear binding for kestrel/i }));
+    const clear = await screen.findByRole("button", { name: /clear binding for kestrel/i });
+    // Read before the confirm modal opens: react-aria hides everything outside it.
     const before = new Set(screen.getAllByRole("status"));
+    press(clear);
     confirmClearBinding();
     const text = await screen.findByText("Binding cleared.");
     expect(text).toHaveAttribute("role", "status");

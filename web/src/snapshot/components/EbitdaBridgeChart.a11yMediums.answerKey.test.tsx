@@ -14,8 +14,11 @@ vi.mock("recharts", async (orig) => {
   const real = await orig<typeof Recharts>();
   return {
     ...real,
-    ResponsiveContainer: ({ children }: { children: ReactElement<object> }) =>
-      cloneElement(children, { width: 640, height: 240 }),
+    ResponsiveContainer: ({ children }: { children: ReactElement }) =>
+      cloneElement(children as ReactElement<{ width?: number; height?: number }>, {
+        width: 640,
+        height: 240,
+      }),
   };
 });
 
@@ -59,12 +62,17 @@ describe.each(["edit", "reader"] as const)(
 
     it("M7 each bar shows its value as text: add-backs signed, totals unsigned", () => {
       draw(mode);
-      const panel = within(screen.getByRole("region", { name: /EBITDA bridge/ }));
-      expect(panel.getByText("+12.3")).toBeInTheDocument();
-      expect(panel.getByText("-4.5")).toBeInTheDocument();
-      expect(panel.getByText("107.8", { selector: "svg text, svg text *" })).toBeInTheDocument();
-      expect(panel.queryByText("+107.8")).toBeNull();
-      expect(panel.queryByText("+100")).toBeNull();
+      const region = screen.getByRole("region", { name: /EBITDA bridge/ });
+      // Bar labels only: SVG text outside the axes, so a y-axis tick of 100 cannot pass for the label.
+      const labels = [...region.querySelectorAll("svg text")]
+        .filter((text) => text.closest(".recharts-cartesian-axis") === null)
+        .map((text) => text.textContent.trim());
+      expect(labels).toContain("+12.3");
+      expect(labels).toContain("-4.5");
+      expect(labels).toContain("100");
+      expect(labels).toContain("107.8");
+      expect(labels).not.toContain("+107.8");
+      expect(labels).not.toContain("+100");
     });
   },
 );

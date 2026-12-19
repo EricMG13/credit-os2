@@ -58,7 +58,8 @@ it("M1 every gap dash in the instrument matrix facts is aria-hidden beside sr-on
     expect(dash).toHaveAttribute("aria-hidden", "true");
     const reason = dd.querySelector(".sr-only");
     expect(reason).not.toBeNull();
-    expect(reason?.textContent.trim()).not.toBe("");
+    // Every gap in the fixture is written "Not supplied: …", so the word read today is "Not supplied".
+    expect(reason?.textContent.trim()).toBe("Not supplied");
   }
 });
 

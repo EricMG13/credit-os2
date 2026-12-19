@@ -2,7 +2,7 @@
 // by "better" or "worse" only where that side draws a green or red bar. Neutral bars and sides with
 // no bar get no word. The fixtures are the "Cases rail" ones of ModelTab.test.tsx, hand-worked there.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SnapshotApp } from "../SnapshotApp";
 import type {
   ForecastYearBaseline,
@@ -282,33 +282,67 @@ function casesPanel(model: Model) {
 }
 
 const WORDS = { better: /\bbetter\b/g, worse: /\bworse\b/g } as const;
-const count = (text: string, word: keyof typeof WORDS) => text.match(WORDS[word])?.length ?? 0;
+type Word = keyof typeof WORDS;
+const count = (text: string, word: Word) => text.match(WORDS[word])?.length ?? 0;
 const barsOf = (panel: HTMLElement) => [...panel.querySelectorAll('[data-tornado-bar="true"]')];
-const rowOfBar = (bar: Element) => {
-  const found = bar.closest("div.space-y-1");
+const GREEN = "bg-pastel-green-ink";
+const RED = "bg-pastel-red-ink";
+const wordOf = (bar: Element | undefined): Word | null =>
+  bar?.classList.contains(GREEN) ? "better" : bar?.classList.contains(RED) ? "worse" : null;
+
+/** A bar sits in the track div, which sits in its tornado row. */
+const rowOfBar = (bar: Element): Element => {
+  const found = bar.parentElement?.parentElement;
   if (!found) throw new Error("tornado bar is outside a tornado row");
   return found;
 };
 
-afterEach(cleanup);
+/** The row's printed "left · right" values, split at the separator between the two sides. */
+function sidesOf(tornadoRow: Element): { left: string; right: string } {
+  const header = tornadoRow.firstElementChild;
+  if (!header) throw new Error("tornado row has no header");
+  const text = header.textContent;
+  const cut = text.lastIndexOf("·");
+  if (cut < 0) throw new Error(`tornado row prints no two-sided value: ${text}`);
+  return { left: text.slice(0, cut), right: text.slice(cut + 1) };
+}
+
+/** A side's text carries exactly the word its bar's colour calls for, and the other word not at all. */
+function expectSideWord(side: string, bar: Element | undefined) {
+  const expected = wordOf(bar);
+  for (const word of ["better", "worse"] as const) {
+    expect(count(side, word)).toBe(word === expected ? 1 : 0);
+  }
+}
+
+beforeEach(() => {
+  window.location.hash = "#model";
+  // jsdom does not implement pointer capture.
+  Element.prototype.setPointerCapture = vi.fn();
+  Element.prototype.releasePointerCapture = vi.fn();
+});
+
+afterEach(() => {
+  cleanup();
+  window.location.hash = "";
+});
 
 describe("M8 tornado better/worse words follow the drawn bar colour", () => {
   it("M8 a directional metric prints better after each green side and worse after each red side, and nowhere else", () => {
     const panel = casesPanel(directionalModel());
     const bars = barsOf(panel);
-    const green = bars.filter((bar) => bar.classList.contains("bg-pastel-green-ink"));
-    const red = bars.filter((bar) => bar.classList.contains("bg-pastel-red-ink"));
+    const green = bars.filter((bar) => bar.classList.contains(GREEN));
+    const red = bars.filter((bar) => bar.classList.contains(RED));
     expect(green.length).toBeGreaterThan(0);
     expect(red.length).toBeGreaterThan(0);
     for (const tornadoRow of new Set(bars.map(rowOfBar))) {
       const inRow = bars.filter((bar) => rowOfBar(bar) === tornadoRow);
-      const text = tornadoRow.textContent;
-      expect(count(text, "better")).toBe(
-        inRow.filter((bar) => bar.classList.contains("bg-pastel-green-ink")).length,
-      );
-      expect(count(text, "worse")).toBe(
-        inRow.filter((bar) => bar.classList.contains("bg-pastel-red-ink")).length,
-      );
+      // The left bar grows from the centre to the left (style right: 50%), the right bar to the right.
+      const leftBar = inRow.find((bar) => bar.getAttribute("style")?.includes("right: 50%"));
+      const rightBar = inRow.find((bar) => bar.getAttribute("style")?.includes("left: 50%"));
+      const { left, right } = sidesOf(tornadoRow);
+      expectSideWord(left, leftBar);
+      expectSideWord(right, rightBar);
     }
     expect(count(panel.textContent, "better")).toBe(green.length);
     expect(count(panel.textContent, "worse")).toBe(red.length);
@@ -326,8 +360,8 @@ describe("M8 tornado better/worse words follow the drawn bar colour", () => {
     const bars = barsOf(panel);
     expect(bars.length).toBeGreaterThan(0);
     for (const bar of bars) {
-      expect(bar).not.toHaveClass("bg-pastel-green-ink");
-      expect(bar).not.toHaveClass("bg-pastel-red-ink");
+      expect(bar).not.toHaveClass(GREEN);
+      expect(bar).not.toHaveClass(RED);
     }
     // A side with no bar prints a dash, and no word.
     expect(panel).toHaveTextContent("–");
