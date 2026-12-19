@@ -689,3 +689,74 @@ def test_a_pending_abort_is_ended_by_the_termination(rig, monkeypatch):  # R23-2
     assert seen["ended"] - start >= ABORT + FORCE - 0.05  # not cancelled at the first deadline
     assert (r.settled(answer), r.clients[0].force_stopped) == (("settled", Decimal("1.00")), 1)
     assert calls == ["abort ended", answer.id]  # the termination ended it before the last act
+
+
+def _abort_then(monkeypatch, delay):
+    """The scripted abort acknowledges, waits `delay`, then fails with an SDK error whose text is a
+    secret."""
+    real = scripted.ScriptedSession.abort
+
+    async def abort(self):
+        await real(self)
+        await asyncio.sleep(delay)
+        raise ValueError("SECRET-abort-text")
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", abort)
+
+
+def _runner_lines(caplog):
+    return [x.getMessage() for x in caplog.records if x.name == "deploy_workflow.iq.runner"]
+
+
+def test_an_abort_that_fails_late_is_logged_by_category(rig, monkeypatch, caplog):  # R23-25 (a)
+    caplog.set_level(logging.DEBUG)
+    _abort_then(monkeypatch, ABORT + FORCE / 2)  # after the abort deadline, before the termination
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r.until(lambda: r.message(answer).usage_events == 1)
+    assert r.runner.stop(answer.session_id) is True
+    assert r.wait(answer).state == "stopped"
+    time.sleep(ABORT + FORCE)
+    r.on_loop(lambda: None)
+    lines = _runner_lines(caplog)
+    assert [x for x in lines if "failed" in x] == [
+        "IQ abort failed (TimeoutError).",
+        "IQ abort failed late (ValueError).",
+    ]
+    assert "SECRET" not in caplog.text
+    assert (r.message(answer).state, r.settled(answer)) == ("stopped", ("settled", Decimal("1.00")))
+
+
+def test_an_abort_that_fails_in_time_is_logged_once(rig, monkeypatch, caplog):  # R23-25 (b)
+    caplog.set_level(logging.DEBUG)
+    _abort_then(monkeypatch, 0)
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r.until(lambda: r.message(answer).usage_events == 1)
+    assert r.runner.stop(answer.session_id) is True
+    assert r.wait(answer).state == "stopped"
+    time.sleep(ABORT + FORCE)
+    r.on_loop(lambda: None)
+    assert [x for x in _runner_lines(caplog) if "failed" in x] == ["IQ abort failed (ValueError)."]
+    assert "SECRET" not in caplog.text
+
+
+def test_the_last_act_follows_a_slow_termination(rig, monkeypatch):  # R23-26
+    calls, real_end = base._finish_spy(monkeypatch), runtime.Runtime.terminate
+    real_abort = scripted.ScriptedSession.abort
+
+    async def abort(self):  # acknowledges, then never returns: the last act waits on it
+        await real_abort(self)
+        await asyncio.Future()
+
+    async def slow(self, account_id):
+        await asyncio.sleep(0.3)
+        await real_end(self, account_id)
+        calls.append("terminated")
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", abort)
+    monkeypatch.setattr(runtime.Runtime, "terminate", slow)
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r.until(lambda: r.message(answer).usage_events == 1)
+    assert r.runner.stop(answer.session_id) is True
+    assert r.wait(answer).state == "stopped"
+    r.on_loop(lambda: None)
+    assert calls == ["terminated", answer.id]  # the last act waited for the termination
