@@ -5,8 +5,13 @@ import {
   option,
   parseChannel,
   parseProofMode,
+  softwareRenderer,
   summarizeRecords,
 } from "./front-proof.mjs";
+
+const L4 = "ANGLE (NVIDIA, Vulkan 1.3.277 (NVIDIA L4 (0x000027B8)), NVIDIA)";
+const SWIFTSHADER =
+  "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)";
 
 test("option returns fallback when absent and rejects missing or flag-like values", () => {
   assert.equal(option("channel", "msedge", ["node", "front-proof.mjs"]), "msedge");
@@ -55,7 +60,7 @@ test("proof mode defaults to all checks and only accepts the two explicit splits
 test("judgeFrames guards empty gaps and marks saturated runners as unjudged", () => {
   assert.deepEqual(judgeFrames([], { load: 0.5, cores: 4 }), { empty: true });
 
-  const judged = judgeFrames([16.5, 16.7, 16.8], { load: 0.5, cores: 4 });
+  const judged = judgeFrames([16.5, 16.7, 16.8], { load: 0.5, cores: 4, renderer: L4 });
   assert.equal(judged.empty, false);
   assert.equal(judged.judged, true);
   assert.equal(judged.pass, true);
@@ -69,6 +74,57 @@ test("judgeFrames guards empty gaps and marks saturated runners as unjudged", ()
   const zeroCores = judgeFrames([16.6], { load: 0, cores: 0 });
   assert.equal(zeroCores.empty, false);
   assert.equal(zeroCores.judged, false);
+});
+
+test("judgeFrames judges frame time only on a hardware WebGL renderer (D1555)", () => {
+  const slow = [300, 300, 316.7];
+  const software = judgeFrames(slow, { load: 2.4, cores: 4, renderer: SWIFTSHADER });
+  assert.equal(software.empty, false);
+  assert.equal(software.judged, false);
+  assert.equal(software.pass, false);
+  assert.match(software.words, /software renderer \(ANGLE \(Google, Vulkan 1\.3\.0 \(SwiftShader/u);
+
+  const llvmpipe = judgeFrames(slow, {
+    load: 2.4,
+    cores: 4,
+    renderer: "llvmpipe (LLVM 15.0.7, 256 bits)",
+  });
+  assert.equal(llvmpipe.judged, false);
+
+  const slowHardware = judgeFrames(slow, { load: 2.4, cores: 4, renderer: L4 });
+  assert.equal(slowHardware.judged, true);
+  assert.equal(slowHardware.pass, false);
+
+  const fastHardware = judgeFrames([16.5, 16.7, 16.8], { load: 0.5, cores: 4, renderer: L4 });
+  assert.equal(fastHardware.judged, true);
+  assert.equal(fastHardware.pass, true);
+
+  const apple = judgeFrames([16.7, 17.2, 35], {
+    load: 0.5,
+    cores: 4,
+    renderer: "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)",
+  });
+  assert.equal(apple.judged, true);
+  assert.equal(apple.pass, false);
+
+  const unknown = judgeFrames([16.7], { load: 0.5, cores: 4 });
+  assert.equal(unknown.judged, false);
+  assert.match(unknown.words, /renderer unknown/u);
+
+  const busy = judgeFrames([16.7], { load: 4, cores: 4, renderer: L4 });
+  assert.equal(busy.judged, false);
+});
+
+test("softwareRenderer recognises software rasterisers only", () => {
+  assert.equal(softwareRenderer(SWIFTSHADER), true);
+  assert.equal(softwareRenderer("llvmpipe (LLVM 15.0.7, 256 bits)"), true);
+  assert.equal(softwareRenderer("Microsoft Basic Render Driver"), true);
+  assert.equal(softwareRenderer("Apple Software Renderer"), true);
+  assert.equal(
+    softwareRenderer("ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"),
+    false,
+  );
+  assert.equal(softwareRenderer(L4), false);
 });
 
 test("summarizeRecords excludes unjudged entries from pass counts without failing CI", () => {
