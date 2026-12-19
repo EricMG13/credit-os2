@@ -251,8 +251,8 @@ class Runner:
     async def _enforced(live: _Live) -> None:
         """Let the abort or termination in progress finish before the last act (PD-1a-42)."""
         live.latch(live.death())  # nothing latched: the end is death (R22-17)
-        if live.termination is not None:
-            await asyncio.wait({live.termination})
+        while (task := live.termination) is not None and not task.done():
+            await asyncio.wait({task})  # a termination started meanwhile is awaited too
 
     async def _attempt(self, live: _Live) -> None:
         opened = await self._open(live)
@@ -504,8 +504,12 @@ class Runner:
         if live.sent and live.session is not None and not live.end.done():
             call = self._beside_terminated(live, live.session.abort())
             abort = live.termination = asyncio.ensure_future(call)  # the last act waits (PD-1a-42)
+            abort.add_done_callback(lambda task: task.cancelled() or task.exception())
             try:
-                await asyncio.wait_for(abort, _ABORT_S)
+                await asyncio.wait({abort}, timeout=_ABORT_S)  # a pending abort is not cancelled
+                if not abort.done():
+                    raise TimeoutError  # the forced end below terminates it (PD-1a-42)
+                abort.result()
             except (RuntimeDied, SdkFailure, TimeoutError) as error:
                 _LOG.warning("IQ abort failed (%s).", _category(error))
         await asyncio.wait({live.end}, timeout=max(0.0, deadline - loop.time()))
