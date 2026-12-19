@@ -163,11 +163,9 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
     }
   };
 
-  const invalidProps = (field: Field) => ({
-    "aria-invalid": message && invalid === field ? (true as const) : undefined,
-  });
+  const isInvalid = (field: Field) => Boolean(message) && invalid === field;
   const describedBy = (field: Field, hint?: string) => {
-    const ids = [hint, message && invalid === field ? "front-alert" : undefined].filter(Boolean);
+    const ids = [hint, isInvalid(field) ? "front-alert" : undefined].filter(Boolean);
     return ids.length > 0 ? ids.join(" ") : undefined;
   };
 
@@ -177,7 +175,7 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
       key={invite ? "new" : "current"}
       type={invite && reveal ? "text" : "password"}
       autoComplete={invite ? "new-password" : "current-password"}
-      aria-invalid={invalidProps("passcode")["aria-invalid"]}
+      aria-invalid={isInvalid("passcode") || undefined}
       aria-describedby={describedBy("passcode", invite ? "front-hint" : undefined)}
       autoCapitalize="off"
       autoCorrect="off"
@@ -202,7 +200,7 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
           id="front-email"
           type="email"
           autoComplete="username"
-          aria-invalid={invalidProps("email")["aria-invalid"]}
+          aria-invalid={isInvalid("email") || undefined}
           aria-describedby={describedBy("email")}
           autoCapitalize="off"
           autoCorrect="off"
@@ -219,7 +217,7 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
             id="front-code"
             type="text"
             autoComplete="off"
-            aria-invalid={invalidProps("code")["aria-invalid"]}
+            aria-invalid={isInvalid("code") || undefined}
             aria-describedby={describedBy("code")}
             autoCapitalize="off"
             autoCorrect="off"

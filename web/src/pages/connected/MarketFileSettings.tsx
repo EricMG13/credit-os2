@@ -902,8 +902,10 @@ function Bindings({ status, sync }: { status: Status; sync: Sync }) {
       ),
     },
   ];
+  // Always mounted (the status span must keep its node); out of the flow while it has nothing to show.
+  const wrapperClass = hasBindings || message || error ? "grid gap-2" : "sr-only";
   return (
-    <div className="grid gap-2">
+    <div className={wrapperClass}>
       {hasBindings && <h3 className={HEADING}>Bindings</h3>}
       {hasBindings && (
         <DataTable
@@ -1142,6 +1144,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
         >
           Purge stored RV history
         </Button>
+        <Feedback message={message} error={error} />
       </div>
       <p className="text-small text-text-small-strong">
         Changes to retention take effect immediately.
@@ -1163,7 +1166,6 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
           </div>
         </Modal>
       </ModalOverlay>
-      <Feedback message={message} error={error} />
       {status.compactionPending && status.compactionNote && (
         <p
           role={status.compactionFailed ? "alert" : "status"}
