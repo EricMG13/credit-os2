@@ -5,7 +5,15 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
-import { EMPTY, addNote, button, captureBlock, dated, item } from "./iq-proof-steps.mjs";
+import {
+  EMPTY,
+  addNote,
+  button,
+  captureBlock,
+  dated,
+  item,
+  runGuarded,
+} from "./iq-proof-steps.mjs";
 
 async function open(context, endpoint, folder) {
   const page = await context.newPage();
@@ -108,12 +116,10 @@ for (const role of ["reader", "a", "b"]) {
   guards.push(await installOfflineGuard(contexts[role]));
 }
 
-try {
+await runGuarded(async () => {
   const analyst = await checkEmpty(contexts.reader, contexts.a, endpoint, artifacts);
   await checkReviewed(analyst, artifacts);
   await checkOlderNote(contexts.b, analyst, endpoint, artifacts);
   const authorB = await checkFigures(contexts.b, endpoint, artifacts);
   await checkWithdrawn(authorB, artifacts);
-} finally {
-  for (const guard of guards) guard.assertOffline();
-}
+}, guards);

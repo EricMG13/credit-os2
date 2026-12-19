@@ -106,3 +106,35 @@ export async function inChoice(page, name, view, yes) {
   await choose(page, "All");
   await listed(page, name, true, "All");
 }
+
+/**
+ * Runs the journey, then checks every offline guard. The journey's own error is never replaced by
+ * a guard error: when both fail, both are thrown together.
+ */
+export async function runGuarded(journey, guards) {
+  let journeyError;
+  let journeyFailed = false;
+  try {
+    await journey();
+  } catch (error) {
+    journeyError = error;
+    journeyFailed = true;
+  }
+  const guardErrors = [];
+  for (const guard of guards) {
+    try {
+      guard.assertOffline();
+    } catch (error) {
+      guardErrors.push(error);
+    }
+  }
+  if (journeyFailed) {
+    if (guardErrors.length === 0) throw journeyError;
+    throw new AggregateError(
+      [journeyError, ...guardErrors],
+      "The journey failed and a non-loopback request was also made",
+    );
+  }
+  if (guardErrors.length === 1) throw guardErrors[0];
+  if (guardErrors.length > 1) throw new AggregateError(guardErrors, "Non-loopback requests made");
+}

@@ -7,7 +7,14 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
-import { EMPTY, NOTHING_WAITS, capture, captureBlock, park } from "./iq-proof-steps.mjs";
+import {
+  EMPTY,
+  NOTHING_WAITS,
+  capture,
+  captureBlock,
+  park,
+  runGuarded,
+} from "./iq-proof-steps.mjs";
 
 const STALE = "This changed elsewhere and has been reloaded";
 const MATCHED = "This topic already belongs to a current issuer. Nothing was moved";
@@ -118,11 +125,7 @@ async function withService(resources, browser, options, run) {
     contexts[role] = await service.context(browser, role);
     guards.push(await installOfflineGuard(contexts[role]));
   }
-  try {
-    await run(service, contexts);
-  } finally {
-    for (const guard of guards) guard.assertOffline();
-  }
+  await runGuarded(() => run(service, contexts), guards);
 }
 
 async function s0_13(resources, browser, artifacts) {
@@ -332,9 +335,20 @@ async function s0_32(resources, browser, artifacts) {
     await overviewPage.close();
 
     const library = await ctx.a.newPage();
+    const libraryContext = library.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === "/connected/context",
+    );
     await library.goto(new URL("/", endpoint).href);
     await park(library);
+    assert.equal(
+      (await (await libraryContext).json()).iq_inputs,
+      false,
+      "The service says inputs are off",
+    );
     await library.getByRole("heading", { level: 1 }).first().waitFor();
+    // The Library is drawn: a row exists, so the absences below are not true of a loading page.
+    await library.getByRole("rowheader").first().waitFor();
+    assert.equal(await library.locator("[data-outline]").count(), 0, "no analyst mark is drawn");
     assert.equal(await library.getByText("Analyst view", { exact: false }).count(), 0);
     assert.equal(await library.getByLabel(/analyst view/iu).count(), 0);
     await capture(artifacts, library, "s0-32-library");
