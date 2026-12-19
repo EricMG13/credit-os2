@@ -5,6 +5,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  LabelList,
   Rectangle,
   ResponsiveContainer,
   Tooltip,
@@ -32,12 +33,15 @@ interface Step {
   range: [number, number];
   tone: string;
   amount: number;
+  // Add-backs print a sign, totals do not.
+  signed: boolean;
 }
 
 const total = (label: string, value: number): Step => ({
   label,
   range: [Math.min(0, value), Math.max(0, value)],
   amount: value,
+  signed: false,
   tone: "var(--color-waterfall-total)",
 });
 
@@ -53,6 +57,7 @@ function bars(bridge: SnapshotPayload["ebitdaBridge"]): Step[] {
       label: step.label,
       range: [Math.min(running, running + amount), Math.max(running, running + amount)],
       amount,
+      signed: true,
       tone: amount < 0 ? "var(--color-waterfall-down)" : "var(--color-waterfall-up)",
     });
     running += amount;
@@ -60,6 +65,32 @@ function bars(bridge: SnapshotPayload["ebitdaBridge"]): Step[] {
   const adj = parseNum(bridge.adjEbitda);
   if (adj !== null) out.push(total("Adj. EBITDA", adj));
   return out;
+}
+
+const barLabel = (step: Step): string =>
+  `${step.signed && step.amount > 0 ? "+" : ""}${fmtNum(step.amount)}`;
+
+const LEGEND = [
+  { name: "Increase", tone: "var(--color-waterfall-up)" },
+  { name: "Decrease", tone: "var(--color-waterfall-down)" },
+  { name: "Total", tone: "var(--color-waterfall-total)" },
+] as const;
+
+function Legend() {
+  return (
+    <ul className="mb-1 flex gap-4 text-xs text-text-secondary">
+      {LEGEND.map((item) => (
+        <li key={item.name} className="flex items-center gap-1">
+          <span
+            aria-hidden="true"
+            className="inline-block size-2.5 rounded-ds-xs"
+            style={{ backgroundColor: item.tone }}
+          />
+          {item.name}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 const SHORT = 12;
@@ -100,28 +131,50 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
       traceId={bridge.traceId}
       figure={
         ok ? (
-          <div className={CHART_HEIGHT}>
-            <ResponsiveContainer width="100%" height="100%" minWidth={240} minHeight={220}>
-              <BarChart data={data} margin={{ top: 8, right: 12, bottom: 8, left: 4 }}>
-                <CartesianGrid stroke={GRID} vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={AXIS}
-                  tickFormatter={compact}
-                  padding={{ left: 16, right: 16 }}
-                />
-                <YAxis tick={AXIS} width={44} />
-                <Tooltip />
-                <Bar
-                  dataKey="range"
-                  isAnimationActive={false}
-                  shape={(props: BarShapeProps) => (
-                    <Rectangle {...props} fill={(props.payload as Step).tone} />
-                  )}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          <>
+            <Legend />
+            <div className={CHART_HEIGHT}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={240} minHeight={220}>
+                <BarChart data={data} margin={{ top: 20, right: 12, bottom: 8, left: 4 }}>
+                  <CartesianGrid stroke={GRID} vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={AXIS}
+                    tickFormatter={compact}
+                    padding={{ left: 16, right: 16 }}
+                  />
+                  <YAxis tick={AXIS} width={44} />
+                  <Tooltip />
+                  <Bar
+                    dataKey="range"
+                    isAnimationActive={false}
+                    shape={(props: BarShapeProps) => (
+                      <Rectangle {...props} fill={(props.payload as Step).tone} />
+                    )}
+                  >
+                    <LabelList
+                      dataKey="amount"
+                      content={(props) => {
+                        const step = data[props.index ?? -1];
+                        if (step === undefined) return null;
+                        return (
+                          <text
+                            x={Number(props.x) + Number(props.width) / 2}
+                            y={Number(props.y) - 4}
+                            textAnchor="middle"
+                            fontSize={12}
+                            fill="var(--color-text-primary)"
+                          >
+                            {barLabel(step)}
+                          </text>
+                        );
+                      }}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </>
         ) : (
           gap
         )
