@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from test_run_start_submissions import _held, _source, layout as _layout_fixture  # noqa: F401
+from test_run_start_submissions import _held, _source
+from test_run_start_submissions import layout as _layout_fixture  # noqa: F401
 
 from deploy_workflow.run_start import submissions
 from deploy_workflow.run_start.submissions import Refused, new
