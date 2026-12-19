@@ -1,0 +1,79 @@
+// Answer key M9 of the 2026-12-19 a11y Mediums (spec v2): an unread item carries sr-only text
+// "Unread" and an aria-hidden dot; no element carries aria-label="Unread"; read items have neither.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { NotificationsBell } from "./NotificationsDrawer";
+
+const note = (id: number, issuer: string, read: boolean) => ({
+  id,
+  screenId: "s1",
+  screenName: "Leverage watch",
+  kind: "left",
+  issuer,
+  issuerName: `${issuer} Holdco`,
+  message: `${issuer} Holdco left Leverage watch`,
+  at: "2026-11-28T09:55:00Z",
+  read,
+});
+
+const NOTES = [note(7, "north", false), note(8, "south", false), note(9, "east", true)];
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function openScreenSection() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
+      if (path === "/connected/activity")
+        return Promise.resolve(
+          Response.json({ updated: "", held: "", ended_total: 0, runs: [], ended: [] }),
+        );
+      if (path === "/connected/notifications")
+        return Promise.resolve(Response.json({ notifications: NOTES, unread: 2 }));
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }),
+  );
+  render(<NotificationsBell readOnly={false} signal={false} watch />);
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: /^Notifications/ })).toHaveAccessibleName(
+      "Notifications, 2 unread",
+    );
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Notifications" });
+  return within(await within(dialog).findByRole("region", { name: "Screen notifications" }));
+}
+
+const itemOf = (section: ReturnType<typeof within>, title: string) => {
+  const item = section.getByText(title).closest("li");
+  if (!item) throw new Error(`no item for ${title}`);
+  return item;
+};
+
+it("M9 an unread item has sr-only text Unread and an aria-hidden dot", async () => {
+  const section = await openScreenSection();
+  for (const title of ["north Holdco left Leverage watch", "south Holdco left Leverage watch"]) {
+    const item = itemOf(section, title);
+    expect(within(item).getByText("Unread")).toHaveClass("sr-only");
+    const dot = item.querySelector(".cs-ops-bell-dot");
+    expect(dot).not.toBeNull();
+    expect(dot).toHaveAttribute("aria-hidden", "true");
+  }
+  expect(section.getAllByText("Unread")).toHaveLength(2);
+});
+
+it("M9 no element carries aria-label=Unread", async () => {
+  await openScreenSection();
+  expect(document.querySelector('[aria-label="Unread"]')).toBeNull();
+});
+
+it("M9 a read item has neither the text nor the dot", async () => {
+  const section = await openScreenSection();
+  const item = itemOf(section, "east Holdco left Leverage watch");
+  expect(within(item).queryByText("Unread")).toBeNull();
+  expect(item.querySelector(".cs-ops-bell-dot")).toBeNull();
+});
