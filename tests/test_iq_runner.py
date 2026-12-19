@@ -496,7 +496,9 @@ def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, sta
     monkeypatch.setattr(scripted.ScriptedSession, "disconnect", pending)
     if not sent:
         monkeypatch.setattr(scripted.ScriptedSession, "send", pending)
-    r, answer = play(rig, *_step(*[scripted.Delta("x"), scripted.Barrier("b")][: 2 * sent]))
+    # `sent`: send returned and the answer streams, held at a barrier (R22-25)
+    streaming = (scripted.TurnStart("t1"), scripted.Delta("x"), scripted.Barrier("b"))
+    r, answer = play(rig, *(streaming if sent else _step()))
     r.until(lambda: r.message(answer).state == ("streaming" if sent else "sending"))
     delta = ("assistant.message_delta", {"deltaContent": "x", "messageId": "m"})
     task = _cancel_run(r, *(() if sent else (delta, *[("session.idle", {})] * idle)))
