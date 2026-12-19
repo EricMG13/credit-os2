@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from test_iq_chat_store import CHAT_TABLES, NOW, _digests, _fail_install, _note, _tables
+from test_iq_chat_store import CHAT_TABLES, _digests, _fail_install, _note, _tables
 
 from deploy_workflow.accounts.store import StoreError
 from deploy_workflow.iq.chat_backup import BACKUP
@@ -46,9 +46,7 @@ def _failed_then_other_installed(install, live, monkeypatch):
     install.ensure(live.parent, other())
 
 
-def test_a_failed_removal_of_a_stale_backup_is_a_path_free_store_error(
-    tmp_path, monkeypatch
-):
+def test_a_failed_removal_of_a_stale_backup_is_a_path_free_store_error(tmp_path, monkeypatch):
     from iq_install_fixtures import PROBE_BACKUP, make_slice_0
     from test_iq_install import probe
 

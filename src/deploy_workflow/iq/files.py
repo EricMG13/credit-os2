@@ -229,9 +229,7 @@ def _publish(store: ChatStore, folder: Path, session_id: str, data: bytes, sha25
     platform_io.fsync_directory(place)
 
 
-def _store_bytes(
-    store: ChatStore, folder: Path, session_id: str, data: bytes, sha256: str
-) -> None:
+def _store_bytes(store: ChatStore, folder: Path, session_id: str, data: bytes, sha256: str) -> None:
     try:
         _publish(store, folder, session_id, data, sha256)
     except DamagedFile:
@@ -396,7 +394,8 @@ def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
     with os.scandir(root) as sessions:
         for entry in list(sessions):
             if entry.is_dir(follow_symlinks=False) and _SESSION_ID.fullmatch(entry.name):
-                young = _young(entry.stat(follow_symlinks=False).st_mtime)  # before the sweep touches it
+                # read the age before the sweep touches the folder
+                young = _young(entry.stat(follow_symlinks=False).st_mtime)
                 removed += _sweep_folder(Path(entry.path), entry.name, named)
                 gone = (not young and _remove_if_empty(Path(entry.path))) or gone
     if gone:
