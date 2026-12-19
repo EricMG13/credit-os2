@@ -239,14 +239,37 @@ class Module:
                 found |= {_literal(c) or "" for c in ast.walk(part)} & set(METHODS)
         return found
 
+    @staticmethod
+    def strips_path(function: ast.FunctionDef) -> bool:
+        """Does it call `removeprefix` on a request path: `x.path`, a parameter named `path`, or
+        a name bound from `x.path`?"""
+        paths = {a.arg for a in function.args.args if a.arg == "path"}
+        for n in ast.walk(function):
+            if (
+                isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Attribute)
+                and n.value.attr == "path"
+            ):
+                paths |= {ast.unparse(t) for t in n.targets}
+        return any(
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "removeprefix"
+            and (
+                isinstance(n.func.value, ast.Attribute)
+                and n.func.value.attr == "path"
+                or ast.unparse(n.func.value) in paths
+            )
+            for n in ast.walk(function)
+        )
+
     def dispatched(self, node: ast.AST, function: ast.FunctionDef) -> set[str]:
         """A path compared in an `if` of a function that strips a prefix off the request path
         (`path = url.path.removeprefix(P)`) and dispatches on the rest: the methods compared
         by the functions of this file that the `if` calls, else those the function itself
-        compares."""
-        if not any(
-            isinstance(n, ast.Attribute) and n.attr == "removeprefix" for n in ast.walk(function)
-        ):
+        compares (so a path checked before a method test shared by the whole function gets that
+        method test, even from a branch other than its own)."""
+        if not self.strips_path(function):
             return set()
         branch = next((p for c, p in self.up(node) if isinstance(p, ast.If) and c is p.test), None)
         if isinstance(parent := self.parents.get(node), ast.Compare) and parent.left is node:

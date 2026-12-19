@@ -309,7 +309,7 @@ def test_a_prefix_stripping_dispatcher_gets_the_methods_its_branches_serve(
     repo.put("react_frontend/d.py", DISPATCH)
     repo.config("anchor-sources", [{"kind": "http", "file": "react_frontend/d.py"}])
     out = tmp_path / "anchors.json"
-    repo.run("anchors", "--out", str(out))
+    assert repo.run("anchors", "--out", str(out)) == 1  # SERVER is now unlisted
     found = [row["anchor"] for row in json.loads(out.read_text())]
     assert [a for a in found if a.startswith("http:") and a != "http:ANY /api/d"] == [
         "http:ANY /",  # `"/" in path` searches the text; it stays unresolved
@@ -319,6 +319,30 @@ def test_a_prefix_stripping_dispatcher_gets_the_methods_its_branches_serve(
         "http:POST /items",
         "http:POST /items/([^/]+)/drop",
     ]
+
+
+OTHER = """def _both(handler):
+    if handler.command == "GET":
+        return 1
+
+
+def _serve(handler, name):
+    label = name.removeprefix("x-")
+    if label == "/thing":
+        return _both(handler)
+    if handler.command != "POST":
+        raise ValueError
+"""
+
+
+def test_removeprefix_on_something_other_than_the_path_dispatches_nothing(
+    repo: Fixture, tmp_path: Path
+) -> None:
+    repo.put("react_frontend/o.py", OTHER)
+    repo.config("anchor-sources", [{"kind": "http", "file": "react_frontend/o.py"}])
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1  # SERVER is now unlisted
+    assert [row["anchor"] for row in json.loads(out.read_text())] == ["http:ANY /thing"]
 
 
 def test_real_repository_anchors(tmp_path: Path) -> None:
