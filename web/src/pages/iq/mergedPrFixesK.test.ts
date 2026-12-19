@@ -81,5 +81,5 @@ it("keeps polling message 2 through a 25 s tool silence after message 1 ended", 
   const onReload = vi.fn();
   renderHook(() => useEvents("s1", 1, { onReload }));
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(onReload).toHaveBeenCalledTimes(2); // current diff: 1, message 2's end is never drawn
+  expect(onReload).toHaveBeenCalledTimes(2); // without the fix, message 2's end is never drawn
 });

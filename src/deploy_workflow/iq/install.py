@@ -458,7 +458,13 @@ def _retake_stale_backup(live: Path, backup_name: str) -> None:
                 "IQ stale backup removal failed (%s, %s)", type(error).__name__, error.errno
             )
             raise CopyFailed("The IQ backup could not be made or verified.") from None
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as error:
+        # Filesystem errors can contain paths. Record only diagnostic codes.
+        _LOG.warning(
+            "IQ stale backup check skipped (%s, %s)",
+            type(error).__name__,
+            getattr(error, "errno", None) or getattr(error, "sqlite_errorname", None),
+        )
         return
 
 
