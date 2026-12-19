@@ -49,14 +49,14 @@ def test_enabled(monkeypatch):
 
 
 class Ids:
-    """new_id that records its calls and gives req-1 every time."""
+    """new_id that records its calls and gives req-1, req-2 and so on."""
 
     def __init__(self) -> None:
         self.calls = 0
 
     def __call__(self) -> str:
         self.calls += 1
-        return "req-1"
+        return f"req-{self.calls}"
 
 
 def _mcp(net, ids, connect=None):
@@ -79,8 +79,8 @@ def _list(mcp, db, server_id, key, session=1):
     return mcp_tools.handle_list(mcp, db, Turn(sid(session), 9, key), arguments, now=NOW)
 
 
-def _call(mcp, db, server_id, key, session=1, arguments=ARGUMENTS):
-    asked = {"server_id": server_id, "tool": "get_weather", "arguments": arguments}
+def _call(mcp, db, server_id, key, session=1):
+    asked = {"server_id": server_id, "tool": "get_weather", "arguments": ARGUMENTS}
     return mcp_tools.handle_call(mcp, db, Turn(sid(session), 9, key), asked, now=NOW)
 
 
@@ -166,7 +166,8 @@ def test_1b_3_the_row_is_committed_before_the_first_request(db, db_path):
 
     sent = len(net.sent)
     with pytest.raises(OutboundRefused) as leak:
-        _call(mcp, db, server.id, "leak", arguments={"location": "Example Q"})
+        asked = {"server_id": server.id, "tool": "get_weather", "arguments": {"q": "Example Q"}}
+        mcp_tools.handle_call(mcp, db, Turn(sid(1), 9, "leak"), asked, now=NOW)
     assert leak.value.code.startswith("leak:")
     assert _rows(db_path)[-1] == ("leak", "public", leak.value.code)
     assert len(net.sent) == sent
