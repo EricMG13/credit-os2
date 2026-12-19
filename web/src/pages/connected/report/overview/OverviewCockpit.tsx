@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { CreditSnapshotReview, type Review } from "../../export/recommendationReview";
 import type { QueryPayload } from "../../workbench/workbenchTypes";
 
@@ -85,9 +85,12 @@ export function ResourcesRail({
     ...options.map((o) => ({ ...o, tag: "Print" })),
     { id: "", name: "Open Deliverables", tag: "→" },
   ];
-  const onPick = (id: string) => () => {
+  const onPick = (id: string) => (event: MouseEvent<HTMLAnchorElement>) => {
     focusDeliverable(id);
-    onDeliverable?.(id);
+    // A modified or non-primary click opens the link elsewhere and this tab does not navigate.
+    const plain =
+      event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+    onDeliverable?.(plain ? id : "");
   };
   return (
     <nav

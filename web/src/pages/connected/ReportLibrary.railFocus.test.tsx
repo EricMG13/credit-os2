@@ -1,6 +1,6 @@
 // WEBAPP-X-REPORTS-Q-025: a Resources rail link records the deliverable to focus on the Overview
 // entry, then the browser opens a new Deliverables entry whose state does not carry it.
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReportReader } from "./ReportLibrary";
 import type { Snapshot } from "./publishedReport";
@@ -173,4 +173,26 @@ it("focuses the tile when a navigating document listener runs before the page's 
   } finally {
     document.removeEventListener("click", follow);
   }
+});
+
+it("does not arm the rail id on a modified click that opens the link elsewhere", async () => {
+  stubSnapshot();
+  window.history.replaceState(null, "", "/report/acme#overview");
+  render(<ReportReader id="acme" mode="live" />);
+  const rail = await screen.findByRole("navigation", { name: "Resources & downloads" });
+  const link = within(rail).getByRole("link", { name: /Credit Snapshot/ });
+  const stop = (event: MouseEvent) => {
+    event.preventDefault();
+  };
+  document.addEventListener("click", stop);
+  try {
+    fireEvent.click(link, { ctrlKey: true });
+  } finally {
+    document.removeEventListener("click", stop);
+  }
+  goTo("#deliverables");
+  await waitFor(() => {
+    expect(document.querySelector("[data-deliverable-id]")).not.toBeNull();
+  });
+  expect(document.activeElement).toBe(document.body);
 });
