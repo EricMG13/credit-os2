@@ -1,8 +1,4 @@
-"""Streamable HTTP client for an approved outside MCP server (specification 2026-07-28).
-
-One call is one POST through ``webfetch.post_json``. Nothing is retried, no redirect is
-followed, and no reply text, argument or URL reaches a log or an error.
-"""
+"""One POST per call to an approved outside MCP server (spec 2026-07-28); nothing retried or logged."""
 
 import base64
 import json
