@@ -70,19 +70,24 @@ const conflict = () =>
   problem(409, "revision_conflict", "Watchlist changed. Reload and try again.");
 
 function serve(...responses: (Response | Promise<Response> | Error)[]) {
+  const queued = [...responses];
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    const next = responses.shift();
+    // The Library also reads the analyst-inputs capability (IQ off here), outside the queue.
+    if (url === "/connected/context") return Response.json({ iq_inputs: false });
+    const next = queued.shift();
     if (next === undefined) throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
     if (next instanceof Error) throw next;
     return next;
   });
   vi.stubGlobal("fetch", fetcher);
   return () =>
-    fetcher.mock.calls.map(([url, init]) => [
-      init?.method ?? "GET",
-      url,
-      ...(typeof init?.body === "string" ? [JSON.parse(init.body) as unknown] : []),
-    ]);
+    fetcher.mock.calls
+      .filter(([url]) => url !== "/connected/context")
+      .map(([url, init]) => [
+        init?.method ?? "GET",
+        url,
+        ...(typeof init?.body === "string" ? [JSON.parse(init.body) as unknown] : []),
+      ]);
 }
 
 function openPins(watchlists: PinOptions["watchlists"] = [], flags: Partial<PinOptions> = {}) {
@@ -339,9 +344,17 @@ const library = (extras: Partial<LibraryReply> = {}) => {
           {
             folder: id,
             issuerKey: key,
-            pathway: "full_credit_assessment",
+            pathway: "credit_snapshot",
             publicationVerified: true,
+            assessmentScope: "standard",
             publishedAt: "2026-12-01T09:00:00Z",
+            lead: {
+              module: "CP-2",
+              output: `${id}/CP-2.md`,
+              sha256: "a".repeat(64),
+              line: 1,
+              text: "Leverage is stable and liquidity is adequate.",
+            },
           },
         ]),
       ),

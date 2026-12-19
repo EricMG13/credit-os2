@@ -91,7 +91,7 @@ function tableStatement(table: Table, row: Table["rows"][number], cleanSheet = f
 }
 
 const isListItem = (block: Block): block is Extract<Block, { type: "text" }> =>
-  block.type === "text" && /^[-*] /.test(block.text);
+  block.type === "text" && /^(?:[-*]|\d+\.) /.test(block.text);
 
 /**
  * The Basis line written once at the end of a list belongs to the list: an item with no Basis of

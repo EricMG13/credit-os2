@@ -8,56 +8,32 @@ and no reply body or header carries a token. No network beyond the test's own lo
 """
 
 import logging
-import os
 import sqlite3
-import threading
 import traceback
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 import pytest
 from account_fixtures import make_account
+from web_serving import serving, short_root, write_web_folder
 
 from deploy_workflow.accounts import sessions, store
-from react_frontend import Server, make_server
+from react_frontend import Server
 
 PIECE = 8
 
 
 @pytest.fixture
 def web(tmp_path: Path) -> Path:
-    folder = tmp_path / "web"
-    (folder / "assets").mkdir(parents=True)
-    (folder / "index.html").write_text(
-        '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
-        '<script src="./assets/app.js"></script></head><body></body></html>',
-        encoding="utf-8",
-    )
-    (folder / "assets" / "app.js").write_text("void 0", encoding="utf-8")
-    return folder
+    return write_web_folder(tmp_path / "web")
 
 
 @pytest.fixture
 def root() -> Iterator[Path]:
-    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as name:  # a short path
-        yield Path(name)
-
-
-@contextmanager
-def serving(root: Path, web: Path, **options: object) -> Iterator[Server]:
-    with make_server(root, web=web, environ={}, **options) as server:  # type: ignore[arg-type]
-        thread = threading.Thread(target=server.serve_forever)
-        thread.start()
-        try:
-            yield server
-        finally:
-            server.shutdown()
-            thread.join()
+    yield from short_root()
 
 
 def send(

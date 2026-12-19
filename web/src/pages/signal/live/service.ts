@@ -356,6 +356,7 @@ export async function sendWrite(request: SignalWrite, stop: AbortSignal): Promis
       refusal: sentence(failure),
       reply: null,
       ...(failure instanceof RequestError ? { status: failure.status } : {}),
+      ...(failure instanceof TimedOut ? { timedOut: true as const } : {}),
     };
   }
 }

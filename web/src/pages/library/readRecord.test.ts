@@ -88,7 +88,7 @@ describe("readSlice, Evidence Record", () => {
         "Copy configuration name",
       ],
     ]);
-    expect(record?.spend.progress).toEqual({
+    expect(record?.spend?.progress).toEqual({
       text: "USD 11.40 of USD 25.00",
       value: 11.4,
       max: 25,

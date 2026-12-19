@@ -10,7 +10,7 @@ import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
 import { displayColumns, readParagraph, type OutputEntry, type Snapshot } from "../publishedReport";
 
 const STATED_GAP =
-  /^\s*(?:Not (?:supplied|calculable|calculated|assessable|available)|Withheld)(?::|[.]?$)/i;
+  /^\s*(?:Not (?:supplied|calculable|calculated|applicable|assessable|available)|Withheld)(?::|[.]?$)/i;
 const QUALIFIED_BASIS =
   /\b(?:adjusted|mismatched basis|different bas(?:is|es)|not comparable|pro forma|run[- ]rate|not read|not stated|exclud(?:es|ing))\b/i;
 const BASIS = /^basis(?: (?:and|\/) limitation)?$/i;

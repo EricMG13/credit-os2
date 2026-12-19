@@ -9,9 +9,9 @@ workbook says the same. Its NAV-level figures (NAV US$ 630,928,502 at 2026-05-29
 C-04, C-05, C-10 and SECTOR) are the design mock's, so the Portfolio Fit module can be tested
 against the design's `fit` object.
 
-`scripts/build_templates.py` generates the workbook, so the same rows always produce the same
-bytes. `tests/product/test_inputs_portfolio.py` fails if the committed file and the script's
-output differ. Edit the script, never the binary.
+The committed `portfolio.template.xlsx` is the source: there is no generator script. It is guarded by
+`tests/test_audit_s6_portfolio_template.py`, `tests/test_portfolio_workbook.py` and the tracked-workbook check in
+`tests/test_repo_rules.py`. Change the workbook only through a reviewed edit of the committed file.
 
 ### Sheets
 
@@ -440,10 +440,10 @@ uv run deploy-vii validate-input portfolio-exports <mandate>.csv <constraints>.c
 
 `tools/synthetic_portfolio_exports.py` builds a SYNTHETIC clean export and one per class.
 
-## Run context form (`context-form.html`, `context.json`, schema `context/1`)
+## Run context form (`context.json`, schema `context/1`)
 
-The form writes `context.json`; `src/deploy_vii/context.py` reads it, and the form's `build()` is the
-normative rule set. The file is now also the run start page: `python -m deploy_workflow.run_start`
+The run start page writes `context.json`; `src/deploy_vii/context.py` reads it, and its schema and
+value checks are the normative rule set (the earlier standalone `context-form.html` and its `build()` no longer exist). The file is now also the run start page: `python -m deploy_workflow.run_start`
 serves it, Submit after an approved summary takes the place of the Download step, and the service
 writes `context.json` into the run's own source folder, so analysts no longer handle the file or
 drop folders (the inbox is gone; root `README.md`, section 3). Where the notes below say "download",
@@ -485,9 +485,9 @@ all-modules run).
   `run_expectations.RULES` with dependency propagation. Download needs one acknowledgement while
   any limit remains.
 
-**Copied tables.** The form copies these from the code and the library:
+**Copied tables.** The earlier form copied these from the code and the library; the run start page now carries them:
 - the run order per pathway and peer source;
 - the dependency edges;
 - module names, rating scales, limits and design tokens.
 
-`tests/test_context_form.py` fails when one drifts from its source.
+`tests/test_context_form.py` no longer exists; no test of that name guards these tables.

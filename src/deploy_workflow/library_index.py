@@ -94,14 +94,15 @@ def read_inside(folder: Path, relative: str) -> bytes:
     name on the way, and at most ``MAX_FILE_BYTES``."""
     # Split the text itself: PurePosixPath would drop "." and empty segments before they are seen.
     parts = relative.split("/")
-    if "\\" in relative or any(not part or part.startswith(".") for part in parts):
+    hidden = any(not part or part.startswith(".") for part in parts)
+    if "\\" in relative or "\x00" in relative or hidden:
         raise Refused(f"{relative!r} is not a path inside the run")
     path = folder
     for part in parts:
         path = path / part
         try:
             mode = os.lstat(path).st_mode
-        except OSError as error:
+        except (OSError, UnicodeEncodeError) as error:  # a lone surrogate has no file name
             raise Refused(f"{relative} is missing") from error
         if stat.S_ISLNK(mode):
             raise Refused(f"{relative} is a link")
@@ -484,6 +485,12 @@ def reader_summary(text: str) -> dict[str, Any] | None:
         "limitation": limitation,
         "findings": findings,
     }
+
+
+def without_reader_lead(text: str) -> str:
+    """The paragraph less its first-line `Lead: ` field, when text follows it."""
+    lead, _, body = text.partition("\n")
+    return body.lstrip() if lead.startswith("Lead: ") and body.strip() else text
 
 
 def decimal_text(value: object) -> Decimal | None:

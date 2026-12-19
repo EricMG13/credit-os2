@@ -233,6 +233,14 @@ def _not_found_issues(answer: Answer) -> list[ReviewIssue]:
         issues.append(ReviewIssue(qid, "a not_found question states its limitation"))
     if not answer.searched:
         issues.append(ReviewIssue(qid, "a not_found question names the items searched"))
+    if any(isinstance(entry, CitedContrary) for entry in answer.contrary):
+        issues.append(
+            ReviewIssue(
+                qid,
+                "a not_found answer carries contrary evidence; give an answer with its "
+                "claims, or drop the contrary entries",
+            )
+        )
     return issues
 
 

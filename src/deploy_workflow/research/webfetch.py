@@ -8,6 +8,7 @@ lookup cannot change where the request goes. A refused fetch is recorded on the 
 ``FetchRecord`` (its ``reason``); nothing is filled in and no body of a refused fetch is returned.
 """
 
+import codecs
 import hashlib
 import http.client
 import io
@@ -19,9 +20,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from typing import Any, Protocol, cast
 from urllib.parse import SplitResult, urljoin, urlsplit
 
+from deploy_workflow.html_text import _ACCEPTED as _ACCEPTED_CODECS
+from deploy_workflow.html_text import _IMPLIED_END, _OpenElements
 from deploy_workflow.research.contracts import ResearchError
 
 MAX_REDIRECTS = 3
@@ -37,7 +41,19 @@ SOURCE_BODY = "body:published-line"
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _CONTENT_LENGTH = re.compile(r"[0-9]{1,18}")
-_PUBLISHED_LINE = re.compile(r"^Published:[ \t]*(\d{4}-\d{2}-\d{2})", re.MULTILINE)
+_PUBLISHED_LINE = re.compile(r"^[ \t\xa0]*Published:[ \t\xa0]*(\d{4}-\d{2}-\d{2})", re.MULTILINE)
+_HTML_TAG = re.compile(
+    r"<\s*(?:!doctype\s+html|html|body|head|p|div|span|table|h[1-6])\b", re.IGNORECASE
+)
+_INERT_TAGS = frozenset({"script", "style", "template", "noscript"})
+_VOID_TAGS = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"}
+)
+_INLINE_TAGS = frozenset(
+    {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "em", "font", "i", "mark", "q", "s", "small"}
+    | {"span", "strong", "sub", "sup", "time", "u"}
+)
+_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.IGNORECASE)
 # RFC 3986's URL characters; anything else (spaces, controls, `|`, `<`, non-ASCII) is not a URL here.
 _URL_CHARS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*")
 _NOT_VALID = "the url is not valid"
@@ -369,6 +385,110 @@ def _pinned_json_post_connection(target: ConnectionTarget) -> _PinnedJSONPostCon
     return _PinnedJSONPostConnection(target, tls_context())
 
 
+_BOMS = (
+    (codecs.BOM_UTF32_LE, "utf-32"),  # before UTF-16 LE: its BOM starts the same two bytes
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+_CHARSET = re.compile(r"charset\s*=\s*[\"']?([^\s;\"']+)", re.IGNORECASE)
+
+
+_WIDE_CODECS = frozenset({"utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be"})
+
+
+def _accepted_codec(name: str) -> bool:
+    """Whether a declared charset is one ``html_text.decode_html`` accepts, or a UTF-16/32 form.
+    Any other codec (``punycode`` decodes in quadratic time) is skipped like an unknown name."""
+    try:
+        return codecs.lookup(name).name in _ACCEPTED_CODECS.keys() | _WIDE_CODECS
+    except LookupError:
+        return False
+
+
+def _page_text(headers: Mapping[str, str], body: bytes) -> str:
+    """The body as text: by its byte-order mark, else the Content-Type charset, else UTF-8 (the
+    order ``weblookup._decode`` reads a page in; it cannot be imported here without a cycle). An
+    unknown or non-text codec name is skipped for the next declaration."""
+    names = [name for bom, name in _BOMS if body.startswith(bom)][:1]
+    content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+    if (header := _CHARSET.search(content_type)) and _accepted_codec(header.group(1)):
+        declared = header.group(1)
+        # A declared UTF-16/32 page with no BOM and no NUL byte is ASCII-range text, not wide.
+        wide = codecs.lookup(declared).name in _WIDE_CODECS
+        if not wide or names or b"\x00" in body:
+            names.append(declared)
+    for name in names:
+        try:
+            return body.decode(name, errors="replace")
+        except (LookupError, UnicodeError):
+            continue  # an unusable declaration: the next one, then UTF-8
+    return body.decode("utf-8", errors="replace")
+
+
+class _VisibleText(HTMLParser):
+    """The text a reader sees: no script, style, template, comment or hidden element; a block
+    tag ends the line, an inline tag does not."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._open = _OpenElements()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _VOID_TAGS:
+            if tag == "br":
+                self.parts.append("\n")
+            return
+        if tag in _IMPLIED_END:
+            self._open.close_implied(tag)
+        named = {key.lower(): value or "" for key, value in attrs}
+        hides = (
+            tag in _INERT_TAGS
+            or "hidden" in named
+            or named.get("aria-hidden", "").lower() == "true"
+            or bool(_HIDDEN_STYLE.search(named.get("style", "")))
+        )
+        self._open.push(tag, hides)
+        if tag not in _INLINE_TAGS:
+            self.parts.append("\n")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _VOID_TAGS:
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        self._open.end(tag)
+        if tag not in _INLINE_TAGS:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._open.hidden_depth:
+            self.parts.append(data)
+
+
+def _visible_text(text: str, content_type: str) -> str:
+    """An HTML page's visible text; any other body as it is."""
+    if "html" not in content_type.lower() and not _HTML_TAG.search(text[:4096]):
+        return text
+    parser = _VisibleText()
+    parser.feed(text)
+    parser.close()
+    return "".join(parser.parts)
+
+
+def _first_published(text: str) -> date | None:
+    """The date of the first ``Published:`` line, None when absent or not a calendar date."""
+    match = _PUBLISHED_LINE.search(text)
+    if match:
+        try:
+            return date.fromisoformat(match.group(1))
+        except ValueError:
+            return None  # not a calendar date (2025-02-30)
+    return None
+
+
 def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | None, str | None]:
     """A publication date: the body's ``Published: YYYY-MM-DD`` line, else ``Last-Modified``.
 
@@ -376,13 +496,20 @@ def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | No
     the server last changed it (a stale value hides a later publication, a dynamic page serves
     today), so it is used only when the body states no valid date. Only reported: the manifest
     row's own date decides admission (D6). An unparsable value is "not located".
+
+    The raw text and the page's visible text are both searched and the later date wins: a located
+    date can only refuse (ruling 2026-11-13, CP-DR web lookup), so markup that hides a line from
+    the visible text never lets a later date go unseen.
     """
-    match = _PUBLISHED_LINE.search(body.decode("utf-8", errors="replace"))
-    if match:
-        try:
-            return date.fromisoformat(match.group(1)), SOURCE_BODY
-        except ValueError:
-            pass  # not a calendar date (2025-02-30): fall back to the header
+    text = _page_text(headers, body)
+    content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
+    found = [
+        d
+        for d in (_first_published(text), _first_published(_visible_text(text, content_type)))
+        if d is not None
+    ]
+    if found:
+        return max(found), SOURCE_BODY
     for name, value in headers.items():
         if name.lower() == "last-modified":
             try:

@@ -16,6 +16,7 @@ export const LIBRARY_FIELDS: readonly { field: SelectField; label: string }[] = 
   { field: "period", label: "Period" },
   { field: "portfolio", label: "Portfolio" },
   { field: "watchlist", label: "Watchlist" },
+  { field: "analystView", label: "Analyst view" },
 ];
 
 /** "All", every choice, and a saved choice the library no longer holds, named as unavailable. */

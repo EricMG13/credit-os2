@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -160,10 +161,17 @@ def _damage_implied_artifact(run: Path, damage: str) -> Path:
     return path
 
 
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0  # no geteuid on Windows
+
+
 @pytest.mark.parametrize(
     ("damage", "reason"),
     [
-        ("unreadable response", "Permission denied"),
+        pytest.param(
+            "unreadable response",
+            "Permission denied",
+            marks=pytest.mark.skipif(AS_ROOT, reason="root reads any file"),
+        ),
         ("invalid JSON", "Expecting value"),
         ("bad events line", "line 2"),
         ("bad event shape", "line 2"),

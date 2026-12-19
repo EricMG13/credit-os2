@@ -218,7 +218,9 @@ describe("Run progress batch findings", () => {
 // G-19: an opened row lists its runs; the card's credit view, its finding and its source control are gone.
 describe("C1-008 the opened row", () => {
   it("lists the run with its Changes and Deliverables links and reads no report", async () => {
-    const fetch = vi.fn(() => Promise.resolve(Response.json(library)));
+    const fetch = vi.fn((path: string) =>
+      Promise.resolve(Response.json(path === "/connected/context" ? {} : library)),
+    );
     vi.stubGlobal("fetch", fetch);
     render(<ReportLibrary />);
     fireEvent.click(await screen.findByRole("button", { name: "Show runs of Northbridge" }));
@@ -231,7 +233,8 @@ describe("C1-008 the opened row", () => {
       "/report/north-2026#deliverables",
     );
     expect(screen.queryByText(/verified finding/)).toBeNull();
-    expect(fetch).toHaveBeenCalledTimes(1);
+    // The page also reads the analyst-inputs capability once (`/connected/context`).
+    expect(fetch.mock.calls.filter(([url]) => url !== "/connected/context")).toHaveLength(1);
   });
 });
 

@@ -18,7 +18,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from deploy_workflow.signal import digests
-from deploy_workflow.signal.identity import clean_name
+from deploy_workflow.signal.identity import IdentityError, clean_name
 from deploy_workflow.signal.store import StoreError, remove_source
 from deploy_workflow.signal.texts import plural
 
@@ -89,7 +89,10 @@ def _remove(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         digests.delete(db, owner, args.id)
         print(f"digest {args.id} removed (it was {owner}'s)")
         return
-    owner = clean_name(args.owner)
+    try:
+        owner = clean_name(args.owner)
+    except IdentityError as error:
+        raise StoreError(f"--owner: {error}") from error
     held = digests.list_digests(db, owner)
     if not held:
         raise StoreError(f"{owner} has no digests")

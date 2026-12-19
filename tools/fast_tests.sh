@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The fast tests a PR must pass before merge, run in a cloud worker, never on the owner's Mac (no longer in CI).
+# The fast tests, run on demand (no fast-test run is required before merge, docs/rulings/2026-12-15-no-fast-test-gate.md) in a cloud worker, never on the owner's Mac (no longer in CI).
 # Needs `npm --prefix web ci` (the Signal reader check). Prints the commit it passed on.
 # With PYTEST_SHARD_INDEX and PYTEST_SHARD_TOTAL set, runs only that shard (fast-tests.yml's matrix).
 set -euo pipefail

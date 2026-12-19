@@ -127,6 +127,7 @@ type RenderContext = {
   completeness?: Readonly<Record<string, CompletenessRecord>>;
   signalState?: "ok" | "empty" | "unavailable";
   pin?: LibraryCellRender["pin"];
+  mark?: LibraryCellRender["mark"];
   toggleRow: (id: string) => void;
 };
 
@@ -180,6 +181,12 @@ function cellRender(
     ),
     reportFolder: (row) => groupFor(context, row).linked?.id ?? null,
     pin: context.pin,
+    ...(context.mark
+      ? {
+          mark: context.mark,
+          drawnFolder: (row: LibraryTableRow) => groupFor(context, row).newest.id,
+        }
+      : {}),
     gap: (row, field, reason, withValue = false) => (
       <NoteMark
         state="gap"
@@ -221,13 +228,14 @@ function runLabel(run: { pathway: string; period: string; date: string }) {
   return [run.pathway, run.period, asOfDate(run.date)].filter(Boolean).join(" · ");
 }
 
-function runsOf(row: LibraryTableRow, group: IssuerGroup) {
+function runsOf(row: LibraryTableRow, group: IssuerGroup, mark?: LibraryCellRender["mark"]) {
   return runsNewestFirst(row).map((run) => {
     const base = reportPath(run.id);
     const published = group.openable.has(run.id);
     return {
       id: run.id,
       label: runLabel(run),
+      ...(mark ? { mark: mark(run.id, "line") } : {}),
       ...(published
         ? { changesHref: `${base}#changes`, deliverablesHref: `${base}#deliverables` }
         : {}),
@@ -262,7 +270,7 @@ function fullRowOf(
     return (
       <div data-full-row="runs" data-row-id={display.id} className="py-2">
         <RunsPart
-          runs={runsOf(display.row, group)}
+          runs={runsOf(display.row, group, context.mark)}
           {...(display.row.coverageKey
             ? { coverageHref: `/coverage?issuer=${encodeURIComponent(display.row.coverageKey)}` }
             : {})}
@@ -375,12 +383,14 @@ export function LibraryTable({
   completeness,
   signalState,
   pin,
+  mark,
 }: {
   rows: readonly LibraryTableRow[];
   groupOf: ReadonlyMap<string, IssuerGroup>;
   completeness?: Readonly<Record<string, CompletenessRecord>>;
   signalState?: "ok" | "empty" | "unavailable";
   pin?: LibraryCellRender["pin"];
+  mark?: LibraryCellRender["mark"];
 }): ReactElement {
   const [view, setView] = useState<LibraryView>("metrics");
   const [sort, setSort] = useState<LibrarySort | null>(null);
@@ -511,11 +521,12 @@ export function LibraryTable({
       completeness,
       signalState,
       pin,
+      mark,
       toggleRow: (id) => {
         setExpanded((held) => toggled(held, id));
       },
     }),
-    [groupOf, hasSignal, completeness, signalState, pin],
+    [groupOf, hasSignal, completeness, signalState, pin, mark],
   );
   const toggleGroup = (l1: string) => {
     setCollapsed((held) => toggled(held, l1));

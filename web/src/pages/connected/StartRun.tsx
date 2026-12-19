@@ -1419,8 +1419,12 @@ function IntakeForm({
           uncertainRef.current = false;
           const taken = await idProblem(failure);
           if (taken) throw taken;
+          const refusal = asSentence(lostDraftText(failure, heldFetched));
+          // A refusal that already says to review again is shown as written, not told twice.
           setError(
-            `${asSentence(lostDraftText(failure, heldFetched))} Review the run again before submitting.`,
+            /review (the )?(run|summary|resume summary) again\.?$/i.test(refusal)
+              ? refusal
+              : `${refusal} Review the run again before submitting.`,
           );
         } else if (refusedUnread(failure, uncertainRef.current)) {
           // The draft, the review and the approval stand: Submit again once access is restored.

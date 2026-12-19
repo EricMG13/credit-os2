@@ -5,7 +5,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/pr
 import { arch, release } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { after, test } from "node:test";
+import { after, test as nodeTest } from "node:test";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { checkSignalS16a } from "./motion-proof-s16a.mjs";
@@ -13,6 +13,8 @@ import { checkMotionS16b } from "./motion-proof-s16b.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkMotionS12a } from "./motion-proof-s12a.mjs";
+import { checkIqSlice0 } from "./iq-proof-s0.mjs";
+import { startIqService } from "./iq-proof-harness.mjs";
 import { checkMotionS15 } from "./motion-proof-s15.mjs";
 import { checkMotionS14 } from "./motion-proof-s14.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
@@ -54,10 +56,27 @@ import { proofBrowsers } from "./proof-browsers.mjs";
 import {
   assertManifestMatches,
   builtBundleHashes,
+  proofBase,
   requireCleanGitSource,
   sourceProvenance,
   verifyServedBundle,
 } from "./source-provenance.mjs";
+
+// CREDIT_OS_PROOF_SHARD="i/n" runs every n-th test (round-robin by registration order). Each test
+// starts its own service and browser, so the tests share no state; unset runs all of them.
+const [shardIndex, shardCount] = (process.env.CREDIT_OS_PROOF_SHARD ?? "1/1")
+  .split("/")
+  .map(Number);
+assert.ok(
+  Number.isInteger(shardIndex) &&
+    Number.isInteger(shardCount) &&
+    shardIndex >= 1 &&
+    shardIndex <= shardCount,
+  "CREDIT_OS_PROOF_SHARD must look like 2/4",
+);
+let registeredTests = 0;
+const test = (...args) =>
+  registeredTests++ % shardCount === shardIndex - 1 ? nodeTest(...args) : undefined;
 
 // PRODUCT.md supports desktops at 1024px and wider. Keep narrow checks available for diagnostics.
 const desktopOnly = !process.argv.includes("--include-mobile");
@@ -96,6 +115,8 @@ const provenance = {
 const requireCleanSource =
   process.env.CREDIT_OS_REQUIRE_CLEAN_SOURCE === "1" || process.env.CI === "true";
 requireCleanGitSource(builtSource, runAsScript && requireCleanSource);
+// The proof's base is named only by its caller (proofBase); computed once, before any browser.
+const base = runAsScript ? proofBase(project, builtSource) : null;
 
 let retainedBuildManifest = null;
 
@@ -1167,9 +1188,9 @@ async function checkScenarioTable(scenarios, page) {
   const table = scenarios.getByRole("table", { name: "Scenario comparison", exact: true });
   assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), [
     "Measure",
-    "Control (Unstressed)",
-    "Cost Shock",
-    "Cost and Rate Shock",
+    "Control (Unstressed)\nControl",
+    "Cost Shock\nSensitivity",
+    "Cost and Rate Shock\nDownside",
     "Source",
   ]);
   const cells = (measure) =>
@@ -3205,6 +3226,32 @@ for (const [channel, brand, envName] of browserCases) {
         path.join(artifacts, `${channel}-s12a.json`),
         JSON.stringify(
           { ...provenance, browser: brand, version: browser.version(), run, s12a },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} IQ slice 0 journey proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const service = await startIqService(resources);
+      const capture = (page, step) =>
+        page.screenshot({
+          path: path.join(artifacts, `${channel}-iq-s0-${step}.png`),
+          animations: "disabled",
+        });
+      const iqS0 = await checkIqSlice0(browser, service, { artifacts: { capture } });
+      await writeFile(
+        path.join(artifacts, `${channel}-iq-s0.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), ...base, iqS0 },
           null,
           2,
         ) + "\n",

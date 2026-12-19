@@ -87,7 +87,6 @@ describe("Evidence, Record", () => {
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
       "Module timings",
       "Hashes and instructions",
-      "Spend against the cap",
       "Model calls 41",
       "Registers as written 5",
     ]);
@@ -149,16 +148,10 @@ describe("Evidence, Record", () => {
     expect(screen.getByRole("button", { name: "Copy configuration name" })).toBeVisible();
   });
 
-  it("draws the spend as the bar with the delivered text, and the delivered sentence", () => {
+  it("draws no spend bar and no spend or cap sentence (coverage/F-5)", () => {
     renderRecord(FULL);
-    const bar = screen.getByRole("progressbar", { name: "USD 11.40 of USD 25.00" });
-    expect(bar).toHaveAttribute("aria-valuenow", "11.4");
-    expect(bar).toHaveAttribute("aria-valuemax", "25");
-    expect(
-      screen.getByText(
-        "The run finished inside its cap. Spend by module is in the model calls register below.",
-      ),
-    ).toBeVisible();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(/inside its cap/)).toBeNull();
   });
 
   it("draws the model calls right-aligned with the mock's rows, n.a. for a missing count, and the delivered total", () => {
@@ -171,14 +164,13 @@ describe("Evidence, Record", () => {
       "Retries",
       "Tokens in",
       "Tokens out",
-      "Cost, USD",
     ]);
     expect(textOf("Model calls")).toEqual([
-      ["Business profile", "3", "0", "182,400", "9,150", "0.92"],
-      ["Capital structure", "5", "1", "264,900", "14,720", "1.38"],
-      ["Recovery", "2", "1", "58,300", "1,040", "0.27"],
-      ["Peer comparison", "4", "0", "n.a.", "n.a.", "0.81"],
-      ["Total", "41", "6", "n.a.", "n.a.", "11.40"],
+      ["Business profile", "3", "0", "182,400", "9,150"],
+      ["Capital structure", "5", "1", "264,900", "14,720"],
+      ["Recovery", "2", "1", "58,300", "1,040"],
+      ["Peer comparison", "4", "0", "n.a.", "n.a."],
+      ["Total", "41", "6", "n.a.", "n.a."],
     ]);
     // the mock's figures are right-aligned; its module is left
     const first = within(table("Model calls")).getAllByRole("row")[1] as HTMLElement;

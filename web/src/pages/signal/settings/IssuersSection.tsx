@@ -17,6 +17,7 @@ import {
 import { FIGURE } from "../parts/classes";
 import { useOpener } from "../parts/focus";
 import { FormDialog, type FormField, type FormValues } from "../parts/FormDialog";
+import { commaList } from "../parts/commaList";
 import { Tags } from "../parts/Tags";
 import type { SignalSettingsIssuer } from "../slice";
 import { writes, type IssuerForm } from "../writes";
@@ -57,14 +58,11 @@ function fieldsFor(issuer: SignalSettingsIssuer | null): FormField[] {
 }
 
 /** What the form posts: the name, aliases and SEC number; the Library key is left out and the service keeps it. */
-function formOf({ text }: FormValues): IssuerForm {
+function formOf({ text }: FormValues, seed: SignalSettingsIssuer | null): IssuerForm {
   const typed = (key: string) => (text[key] ?? "").trim();
-  const aliases = typed("aliases")
-    .split(",")
-    .map((alias) => alias.trim());
   return {
     name: typed("name"),
-    aliases: aliases.filter((alias) => alias !== ""),
+    aliases: commaList(typed("aliases"), seed?.aliases),
     cik: typed("cik") === "" ? null : typed("cik"),
   };
 }
@@ -115,7 +113,7 @@ function IssuerDialog({
       title={issuer === null ? "New issuer" : `Edit ${issuer.name}`}
       fields={fieldsFor(issuer)}
       action={issuer === null ? "Add issuer" : "Save issuer"}
-      onSend={(values) => sent(writes.issuer(issuer?.id ?? null, formOf(values)))}
+      onSend={(values) => sent(writes.issuer(issuer?.id ?? null, formOf(values, issuer)))}
       onClose={onClose}
       onGone={onGone}
     />

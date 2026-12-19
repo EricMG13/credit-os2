@@ -510,6 +510,31 @@ def _step_kind(step: ChartMark) -> str:
     return "down" if step.value is not None and step.value < 0 else "up"
 
 
+def _waterfall_spans(steps: list[ChartMark]) -> tuple[list[tuple[Decimal, Decimal]], list[bool]]:
+    """Each step's (start, end) and whether its running level is known.
+
+    A gap mark leaves the running level unknown (None) until the next total; a step after it is
+    drawn from zero and states no running total, never one that treats the gap as 0.
+    """
+    running: Decimal | None = Decimal(0)
+    spans: list[tuple[Decimal, Decimal]] = []
+    anchored: list[bool] = []
+    for step in steps:
+        if step.value is None:
+            spans.append((Decimal(0), Decimal(0)))
+            running = None
+        elif step.role == "total":
+            spans.append((Decimal(0), step.value))
+            running = step.value
+        elif running is None:
+            spans.append((Decimal(0), step.value))
+        else:
+            spans.append((running, running + step.value))
+            running += step.value
+        anchored.append(running is not None)
+    return spans, anchored
+
+
 def _waterfall(spec: ChartSpec, root: ET.Element, chart_id: str) -> None:
     width, height = 640, 200
     left, right, top = 44.0, 8.0, 18.0
@@ -517,17 +542,7 @@ def _waterfall(spec: ChartSpec, root: ET.Element, chart_id: str) -> None:
     bottom = 58.0 if (width - 52) / len(steps) < 56 else 40.0
     # Every wrapped line of a bar's label is drawn, so the margin grows with the longest one.
     bottom = max(bottom, 24.0 + 10.0 * max((len(_wrap(m.label)) for m in steps), default=0))
-    running = Decimal(0)
-    spans: list[tuple[Decimal, Decimal]] = []
-    for step in steps:
-        if step.value is None:
-            spans.append((running, running))
-        elif step.role == "total":
-            spans.append((Decimal(0), step.value))
-            running = step.value
-        else:
-            spans.append((running, running + step.value))
-            running += step.value
+    spans, anchored = _waterfall_spans(steps)
     flat = [float(v) for pair in spans for v in pair]
     low = min(0.0, *flat)
     high = _nice(max(flat) * 1.1)
@@ -561,7 +576,7 @@ def _waterfall(spec: ChartSpec, root: ET.Element, chart_id: str) -> None:
         label = _label(
             step,
             "running total " + format_value(end, spec.unit_class, "known", decimals=step.decimals)
-            if step.value is not None and step.role != "total"
+            if step.value is not None and step.role != "total" and anchored[i]
             else "",
         )
         lines = _wrap(step.label)
@@ -612,7 +627,7 @@ def _waterfall(spec: ChartSpec, root: ET.Element, chart_id: str) -> None:
             text_anchor="middle",
             class_="lb small",
         )
-        if i < len(steps) - 1:
+        if i < len(steps) - 1 and anchored[i] and anchored[i + 1]:
             level = y_of(float(end))
             _el(
                 root,

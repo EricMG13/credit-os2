@@ -2000,9 +2000,12 @@ def _sector_table(export: Export, found: Recomputed, findings: Findings) -> None
         columns = section_columns(section.header)
         for _, row in section.rows:
             stated[folded(label_of(row, columns))] = _cell_text(row, columns.pct)
+    if not found.value:  # no priced position: no sector share, so none is ranked or named
+        findings.table.append(("largest sector", "", "not computable", ""))
+        return
     for rank, name in enumerate(_sectors_ranked(found)[:3], 1):
-        exact = share(found.sectors[name], found.value)
         text = stated.get(folded(name), "")
+        exact = share(found.sectors[name], found.value)
         given = quantity(text) if text else None
         places = given.places + 2 if given is not None else 2
         gap = (
@@ -2032,7 +2035,13 @@ def _named_largest(
             findings.add(file, issuer.where, issuer.cell, f"the summary {problem}", "share")
     sector = claims.get("largest_sector")
     ranked = _sectors_ranked(found)
-    if sector is not None and sector.name and ranked and folded(ranked[0]) != folded(sector.name):
+    if (
+        sector is not None
+        and sector.name
+        and found.value  # unpriced: no sector has a share to be the largest
+        and ranked
+        and folded(ranked[0]) != folded(sector.name)
+    ):
         top = ranked[0]
         problem = (
             f"the summary names {sector.name} as the largest sector; in the holdings it is "
@@ -3006,11 +3015,11 @@ def _named_finding(
 
 def _issuer_named(name: str, found: Recomputed) -> str:
     how, keys = match_issuer(name, found)
-    largest, value = found.largest_issuer()
     if not keys:
         return f"names {name} as the largest issuer; {no_match(name, found)}"
-    if len(keys) > 1:
-        return ""  # ambiguous: reported where the largest holdings are matched
+    if len(keys) > 1 or not found.value:
+        return ""  # ambiguous, or unpriced (no share to rank): only membership is checked
+    largest, value = found.largest_issuer()
     if found.names[keys[0]] != largest:
         return (
             f"names {name} ({found.names[keys[0]]}, by {how}) as the largest issuer; in the "
