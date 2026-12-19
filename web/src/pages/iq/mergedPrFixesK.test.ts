@@ -1,0 +1,71 @@
+import { cleanup, renderHook } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { useEvents } from "./api";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const empty = () => Response.json({ events: [], lastSeq: 1, more: false });
+const flush = async (ms: number) => {
+  await vi.advanceTimersByTimeAsync(ms);
+};
+
+it("backs off 1 s, 2 s, 4 s when empty batches come back before the server wait", async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation(() => Promise.resolve(empty()));
+  vi.stubGlobal("fetch", fetchMock);
+  renderHook(() => useEvents("s1", 1));
+  await flush(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await flush(999);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await flush(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await flush(1999);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await flush(1);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  await flush(4000);
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+});
+
+type Ev = { seq: number; messageId: number; kind: string; body: string };
+const state = (seq: number, messageId: number, name: string): Ev => ({
+  seq, messageId, kind: "state", body: JSON.stringify({ state: name, rev: seq }),
+});
+const delta = (seq: number, messageId: number): Ev => ({ seq, messageId, kind: "delta", body: "x" });
+const batch = (events: Ev[], lastSeq: number) => Response.json({ events, lastSeq, more: false });
+const afterFullWait = (r: () => Response) => () =>
+  new Promise<Response>((resolve) => setTimeout(() => resolve(r()), 25_000));
+
+it("keeps polling after message 1 ends and a full-length wait comes back empty", async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(batch([state(2, 1, "complete")], 2))
+    .mockImplementationOnce(afterFullWait(() => batch([], 2))) // analyst reads for 25 s
+    .mockResolvedValueOnce(batch([delta(3, 2)], 3)) // analyst sends message 2
+    .mockImplementation(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", fetchMock);
+  const onEvent = vi.fn();
+  renderHook(() => useEvents("s1", 1, { onEvent }));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(onEvent.mock.calls.map(([e]) => (e as Ev).seq)).toContain(3);
+});
+
+it("keeps polling message 2 through a 25 s tool silence after message 1 ended", async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(batch([state(2, 1, "complete")], 2))
+    .mockResolvedValueOnce(batch([delta(3, 2)], 3))
+    .mockImplementationOnce(afterFullWait(() => batch([], 3))) // tool runs, no events
+    .mockResolvedValueOnce(batch([state(4, 2, "complete")], 4))
+    .mockImplementation(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", fetchMock);
+  const onReload = vi.fn();
+  renderHook(() => useEvents("s1", 1, { onReload }));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(onReload).toHaveBeenCalledTimes(2); // current diff: 1, message 2's end is never drawn
+});
