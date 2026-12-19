@@ -811,11 +811,11 @@ def test_a_host_shutdown_during_a_pending_abort_is_quiet(rig, monkeypatch, caplo
     assert not [x for x in lines if "late" in x or "event loop failure" in x]
 
 
-def test_a_pending_abort_that_dies_with_our_termination_is_quiet(rig, monkeypatch, caplog):  # R23-27 (a)
+def test_an_abort_killed_by_our_termination_is_quiet(rig, monkeypatch, caplog):  # R23-27 (a)
     caplog.set_level(logging.DEBUG)
     calls, real = base._finish_spy(monkeypatch), scripted.ScriptedSession.abort
 
-    async def abort(self):  # acknowledges, then our termination kills it: the call raises RuntimeDied
+    async def abort(self):  # acknowledges, then our termination kills it: RuntimeDied
         await real(self)
         try:
             await asyncio.Future()
