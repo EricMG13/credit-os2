@@ -16,7 +16,7 @@ import pytest
 from copilot.generated.session_events import SessionEvent
 
 import proof.iq_scripted_runtime as scripted
-from deploy_workflow.iq import chat, runtime
+from deploy_workflow.iq import chat, runner, runtime
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import Runtime, RuntimeDied
 from deploy_workflow.iq.spend import Sent, Spend
@@ -36,8 +36,6 @@ TERMINAL = ("complete", "stopped", "capped", "failed", "interrupted")
 
 class Rig:
     def __init__(self, tmp_path, scripts, idle_s=600.0, **options):
-        from deploy_workflow.iq import runner
-
         self.clients = []
         inner = scripted.factory(lambda t: scripts.get(t, scripted.Script([])), **options)
 
@@ -114,14 +112,13 @@ class Rig:
         with self.store.read() as db:
             return self.spend.month_total(db, 1, MONTH)
 
-    def states(self, answer):
+    def events(self, answer):
         with self.store.read() as db:
-            events = chat.events_after(db, answer.session_id, 0).events
-        return [
-            json.loads(e.body)["state"]
-            for e in events
-            if e.kind == "state" and e.message_id == answer.id
-        ]
+            return chat.events_after(db, answer.session_id, 0).events
+
+    def states(self, answer):
+        found = [e for e in self.events(answer) if e.kind == "state" and e.message_id == answer.id]
+        return [json.loads(e.body)["state"] for e in found]
 
     def dump(self, query="SELECT body, cause FROM messages UNION ALL SELECT body, '' FROM events"):
         with self.store.read() as db:
@@ -170,8 +167,7 @@ def test_1a_1_a_plain_answer_streams(rig):
     done = r.wait(answer)
     assert (done.state, done.body, done.host_requests) == ("complete", "Leverage is 2.1x.", 1)
     assert r.settled(answer) == ("settled", Decimal("1.75"))
-    with r.store.read() as db:
-        events = chat.events_after(db, answer.session_id, 0).events
+    events = r.events(answer)
     kinds = [(e.kind, json.loads(e.body)["state"] if e.kind == "state" else e.body) for e in events]
     names = [kind for kind, _ in kinds]
     assert kinds.index(("state", "streaming")) < names.index("delta")
@@ -192,9 +188,7 @@ def test_usage_is_recorded_with_its_generation(rig):
     assert (done.state, done.usage_events, done.host_requests) == ("complete", 2, 1)
     hold_id = r.hold(answer)[0]
     with r.store.read() as db:
-        rows = db.execute(
-            "SELECT request_id, usd, hold_id FROM charges ORDER BY request_id"
-        ).fetchall()
+        rows = db.execute("SELECT request_id, usd, hold_id FROM charges ORDER BY 1").fetchall()
     assert [(a, Decimal(b), c) for a, b, c in rows] == [
         ("r1", Decimal("1.00"), hold_id),
         ("r2", Decimal("0.50"), hold_id),
@@ -203,8 +197,6 @@ def test_usage_is_recorded_with_its_generation(rig):
 
 
 def test_the_sends_identity_is_recorded(rig):
-    from deploy_workflow.iq import runner
-
     calls = (
         scripted.Announce("c1", "find_issuer"),
         scripted.Announce("c0", "find_issuer", turn="t0"),
@@ -229,9 +221,13 @@ def test_a_reported_error_fails_the_message(rig, monkeypatch, caplog):
     _no_secret(r, caplog)
 
 
+def _dying(ending):
+    return scripted.TurnStart("t1"), scripted.Charge("r1", ONE, "stop"), ending
+
+
 def _runtime_death(rig, caplog, ending):
     caplog.set_level(logging.DEBUG)
-    r, answer = play(rig, scripted.TurnStart("t1"), scripted.Charge("r1", ONE, "stop"), ending)
+    r, answer = play(rig, *_dying(ending))
     done = r.wait(answer)
     assert (done.state, done.cause) == ("interrupted", None)
     assert r.hold(answer)[1:] == ("unknown", None, 1)
@@ -251,9 +247,7 @@ def test_a_client_exit_interrupts_and_forces_unknown(rig, caplog):
 
 
 def test_a_pending_send_that_dies_is_runtime_death(rig):
-    r, answer = play(
-        rig, scripted.TurnStart("t1"), scripted.Charge("r1", ONE, "stop"), scripted.Dies()
-    )
+    r, answer = play(rig, *_dying(scripted.Dies()))
     assert r.wait(answer).state == "interrupted"
     r.until(lambda: r.clients[0]._closed)
     r.on_loop(lambda: None)
@@ -490,16 +484,11 @@ def test_a_store_error_in_set_up_ends_the_message_and_disconnects(rig, monkeypat
 
 
 @pytest.mark.parametrize(
-    ("idle", "state", "forced", "sent"),
-    [
-        (False, "interrupted", 1, False),
-        (True, "complete", 0, False),
-        (False, "interrupted", 1, True),
-    ],
+    ("idle", "state", "sent"),
+    [(False, "interrupted", False), (True, "complete", False), (False, "interrupted", True)],
 )
-def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, state, forced, sent):
-    """R22-6, R22-19, R22-25: a cancel keeps an end latched before it, also while the runner waits
-    for the end after `send` returned; it awaits no disconnect and the task ends cancelled."""
+def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, state, sent):
+    """R22-19, R22-25: a cancel keeps a latched end, also while waiting for it after `send`."""
 
     async def pending(self, *args):
         await self._client._wait("never")
@@ -507,14 +496,12 @@ def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, sta
     monkeypatch.setattr(scripted.ScriptedSession, "disconnect", pending)
     if not sent:
         monkeypatch.setattr(scripted.ScriptedSession, "send", pending)
-    steps = (
-        (scripted.TurnStart("t1"), scripted.Delta("x"), scripted.Barrier("b")) if sent else _step()
-    )
-    r, answer = play(rig, *steps)
+    r, answer = play(rig, *_step(*[scripted.Delta("x"), scripted.Barrier("b")][: 2 * sent]))
     r.until(lambda: r.message(answer).state == ("streaming" if sent else "sending"))
     delta = ("assistant.message_delta", {"deltaContent": "x", "messageId": "m"})
     task = _cancel_run(r, *(() if sent else (delta, *[("session.idle", {})] * idle)))
     done = r.wait(answer)
+    forced = int(state == "interrupted")
     assert (done.state, done.body, r.hold(answer)[1:]) == (state, "x", ("unknown", None, forced))
     r.until(task.done)
     assert task.cancelled()
@@ -530,8 +517,6 @@ def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, sta
 )
 def test_a_set_up_failure_logs_its_own_type(rig, monkeypatch, caplog, case):
     """R22-7: an SDK failure, and a runner bug outside `_sdk()` (R22-16), log their own type."""
-    from deploy_workflow.iq import runner
-
     caplog.set_level(logging.DEBUG)
     target, error, line = case
 
@@ -648,9 +633,7 @@ def test_a_store_error_in_the_last_act_is_logged_once(rig, monkeypatch, caplog):
 
 
 def _delta_events(r, answer):
-    with r.store.read() as db:
-        events = chat.events_after(db, answer.session_id, 0).events
-    return [e.body for e in events if e.kind == "delta"]
+    return [e.body for e in r.events(answer) if e.kind == "delta"]
 
 
 def test_deltas_join_to_512_characters(rig):
