@@ -8,6 +8,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const adminRow = {
+  id: 1,
+  display_name: "Ada Admin",
+  profile_type: "admin",
+  disabled: false,
+  signed_in_at: null,
+  email: "ada@example.org",
+  state: "active",
+  invite_expires_at: null,
+};
+
 function invitedRow(expires: string) {
   return {
     id: 2,
@@ -37,19 +48,7 @@ function stub(accounts: unknown[], onPost?: () => Response) {
 it.each(["2026-12-20 10:00:00", "2026-12-20T10:00Z"])(
   "keeps the directory readable when an invite expiry %s is not strict ISO",
   async (expires) => {
-    stub([
-      {
-        id: 1,
-        display_name: "Ada Admin",
-        profile_type: "admin",
-        disabled: false,
-        signed_in_at: null,
-        email: "ada@example.org",
-        state: "active",
-        invite_expires_at: null,
-      },
-      invitedRow(expires),
-    ]);
+    stub([adminRow, invitedRow(expires)]);
     render(<AccountsSection profileType="admin" />);
     expect(await screen.findByText("Ben Example")).toBeVisible();
     expect(screen.getByText(`Invited · until ${expires}`)).toBeVisible();
@@ -60,7 +59,7 @@ it.each(["2026-12-20 10:00:00", "2026-12-20T10:00Z"])(
 it("does not close the one-time invite code dialog on Escape", async () => {
   const expires = "2026-12-21T12:00:00+00:00";
   const issued = invitedRow(expires);
-  stub([], () =>
+  stub([adminRow], () =>
     Response.json(
       { account: issued, invite: { code: "CODE-ONCE-1234", expires_at: expires } },
       { status: 201 },
