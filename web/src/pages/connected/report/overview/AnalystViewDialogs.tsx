@@ -4,15 +4,17 @@ import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/mod
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { TextArea } from "../../../signal/parts/TextArea";
-import { settle, type Outcome } from "./analystView";
+import { badCharacterSentence, checkText, settle, type Outcome } from "./analystView";
 
 const NOTE_LIMIT = 2000;
+const REASON_LIMIT = 500;
 
 /** One modal write: the dialog stays open, with what was typed, while the service refuses. */
 function WriteDialog({
   title,
   action,
   valid,
+  problem = null,
   send,
   onDone,
   onClose,
@@ -21,6 +23,7 @@ function WriteDialog({
   title: string;
   action: string;
   valid: boolean;
+  problem?: string | null;
   send: () => Promise<object>;
   onDone: (outcome: Outcome) => void;
   onClose: () => void;
@@ -60,6 +63,7 @@ function WriteDialog({
               {title}
             </h2>
             {children}
+            {problem === null ? null : <Alert tone="error" title={problem} />}
             {refusal === null ? null : <Alert tone="error" title={refusal} />}
             <div className="flex flex-wrap justify-end gap-3">
               <Button color="secondary" onPress={onClose}>
@@ -93,13 +97,15 @@ export function NoteDialog({
     box.current?.focus();
   }, []);
   const [confirmed, setConfirmed] = useState(false);
-  const valid = text.length >= 1 && text.length <= NOTE_LIMIT && confirmed;
+  const state = checkText(text, NOTE_LIMIT);
+  const valid = state === "ok" && confirmed;
   return (
     <WriteDialog
       title="Add note"
       action="Save"
       valid={valid}
-      send={() => send(text)}
+      problem={state === "character" ? badCharacterSentence("note") : null}
+      send={() => send(text.trim())}
       onDone={onDone}
       onClose={onClose}
     >
@@ -146,11 +152,13 @@ export function WithdrawDialog({
     box.current?.focus();
   }, []);
   const trimmed = reason.trim();
+  const state = checkText(reason, REASON_LIMIT);
   return (
     <WriteDialog
       title={title}
       action="Withdraw"
-      valid={reasonOptional || trimmed !== ""}
+      valid={state === "ok" || (reasonOptional && state === "empty")}
+      problem={state === "character" ? badCharacterSentence("reason") : null}
       send={() => send(trimmed)}
       onDone={onDone}
       onClose={onClose}
@@ -159,6 +167,7 @@ export function WithdrawDialog({
         label="Reason"
         ref={box}
         hint={reasonOptional ? "Optional." : "A reason is needed."}
+        maxLength={REASON_LIMIT}
         value={reason}
         onChange={setReason}
       />

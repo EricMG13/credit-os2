@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { getContext, postJson, request, RequestError } from "../api";
 
 const prefix = "/connected/iq";
+
+/** The label drawn on a note whose figures the service has not checked. */
+export const FIGURES_NOT_CHECKED = "figures not checked";
 type InputId = number | `r${number}`;
 type Author = { name: string; initials: string };
 type InputState = "published" | "replaced" | "withdrawn";
@@ -217,6 +220,12 @@ export const assignTopic = (id: number, body: AssignBody) =>
 
 let capability: boolean | undefined;
 let capabilityRead: Promise<boolean | undefined> | undefined;
+
+/** Test-only: forgets the cached analyst-inputs capability so the next mount reads it again. */
+export function resetIqCapabilityForTests() {
+  capability = undefined;
+  capabilityRead = undefined;
+}
 
 function readCapability() {
   capabilityRead ??= getContext(new AbortController().signal)

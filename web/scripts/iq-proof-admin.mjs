@@ -7,21 +7,20 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import {
+  EMPTY,
+  NOTHING_WAITS,
+  capture,
+  captureBlock,
+  park,
+  runGuarded,
+} from "./iq-proof-steps.mjs";
 
-const NOTHING_WAITS = "No analyst input is waiting to be matched";
 const STALE = "This changed elsewhere and has been reloaded";
 const MATCHED = "This topic already belongs to a current issuer. Nothing was moved";
-const NO_COMMENT = "No analyst has commented yet";
 const NOT_THIS_BUILD =
   "The analyst inputs store was not made by this build. Analyst inputs are off";
 
-// Headless Chromium leaves the pointer at (0,0), which hovers the navigation rail open over the
-// table: park it clear of the rail before every click and capture.
-const park = (page) => page.mouse.move(800, 400);
-async function capture(artifacts, page, step) {
-  await park(page);
-  await artifacts.capture(page, step);
-}
 const alertWith = (scope, text) => scope.getByRole("alert").filter({ hasText: text });
 
 async function post(context, endpoint, path, body) {
@@ -73,11 +72,11 @@ async function expectNotes(context, endpoint, folder, shown, hidden, artifacts, 
     }
     // With nothing shown to wait for, wait for the loaded empty block: while it still reads
     // "Loading analyst views", every absence check below would pass.
-    if (shown.length === 0) await block.getByText(NO_COMMENT, { exact: true }).waitFor();
+    if (shown.length === 0) await block.getByText(EMPTY, { exact: true }).waitFor();
     for (const text of hidden) {
       assert.equal(await block.getByText(text, { exact: true }).count(), 0, `${folder}: ${text}`);
     }
-    if (artifacts) await capture(artifacts, page, step);
+    if (artifacts) await captureBlock(artifacts, page, block, step);
   } finally {
     await page.close();
   }
@@ -126,11 +125,7 @@ async function withService(resources, browser, options, run) {
     contexts[role] = await service.context(browser, role);
     guards.push(await installOfflineGuard(contexts[role]));
   }
-  try {
-    await run(service, contexts);
-  } finally {
-    for (const guard of guards) guard.assertOffline();
-  }
+  await runGuarded(() => run(service, contexts), guards);
 }
 
 async function s0_13(resources, browser, artifacts) {
@@ -189,7 +184,7 @@ async function s0_17(resources, browser, artifacts) {
     await capture(artifacts, page, "s0-17-listed");
     for (const [index, [, key]] of topics.entries()) {
       await pickIssuer(region, key, "id:x1");
-      await region.getByText(`has analyst views (${String(index + 1)})`, { exact: true }).waitFor();
+      await region.getByText(`has analyst views · ${String(index + 1)}`, { exact: true }).waitFor();
       await move(region, key, `Same issuer ${String(index + 1)}`);
       await rowOf(region, key).waitFor({ state: "detached" });
       if (index < topics.length - 1) {
@@ -270,7 +265,7 @@ async function s0_24(resources, browser, artifacts) {
     const { page, region } = await openAdmin(ctx.admin, endpoint);
     await rowOf(region, "name:Example P").getByText("Note n1", { exact: true }).waitFor();
     await pickIssuer(region, "name:Example P", "id:xp");
-    await region.getByText("has analyst views (1)", { exact: true }).waitFor();
+    await region.getByText("has analyst views · 1", { exact: true }).waitFor();
     await capture(artifacts, page, "s0-24-picked");
     await move(region, "name:Example P", "Issuer id confirmed");
     await region.getByText(NOTHING_WAITS, { exact: true }).waitFor();
@@ -340,9 +335,20 @@ async function s0_32(resources, browser, artifacts) {
     await overviewPage.close();
 
     const library = await ctx.a.newPage();
+    const libraryContext = library.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === "/connected/context",
+    );
     await library.goto(new URL("/", endpoint).href);
     await park(library);
+    assert.equal(
+      (await (await libraryContext).json()).iq_inputs,
+      false,
+      "The service says inputs are off",
+    );
     await library.getByRole("heading", { level: 1 }).first().waitFor();
+    // The Library is drawn: a row exists, so the absences below are not true of a loading page.
+    await library.getByRole("rowheader").first().waitFor();
+    assert.equal(await library.locator("[data-outline]").count(), 0, "no analyst mark is drawn");
     assert.equal(await library.getByText("Analyst view", { exact: false }).count(), 0);
     assert.equal(await library.getByLabel(/analyst view/iu).count(), 0);
     await capture(artifacts, library, "s0-32-library");

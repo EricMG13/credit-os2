@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resetIqCapabilityForTests } from "./iq/api";
 import { ReportLibrary } from "./LibraryIndex";
 import { HeadlineFigures } from "./HeadlineFigures";
 import type { Trace } from "@/pages/library/slice";
@@ -89,6 +90,7 @@ function fixture(): Snapshot {
   };
 }
 
+beforeEach(resetIqCapabilityForTests);
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", "/");
@@ -142,9 +144,10 @@ it("DG2-F1: Library numeric cells omit traces", async () => {
   expect(screen.getByText("2.25x")).toBeVisible();
   expect(screen.getByText("1.75x")).toBeVisible();
   expect(screen.queryByRole("button", { name: /Show sources for/ })).toBeNull();
-  // The page also reads the analyst-inputs capability once (`/connected/context`).
-  const urls = fetch.mock.calls.map(([url]) => url).filter((url) => url !== "/connected/context");
-  expect(urls).toEqual(["/connected/library"]);
+  // The page also reads the analyst-inputs capability exactly once (`/connected/context`).
+  const urls = fetch.mock.calls.map(([url]) => url);
+  expect(urls.filter((url) => url === "/connected/context")).toHaveLength(1);
+  expect(urls.filter((url) => url !== "/connected/context")).toEqual(["/connected/library"]);
 });
 
 it("J4-001 ignores a completed source lookup after its displayed figure changes", async () => {

@@ -3,11 +3,9 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService, startSyntheticService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import { filing as source, submitPath, summaryPath } from "./iq-proof-steps.mjs";
 
-const submitPath = /^\/api\/submissions\/[^/]+\/submit$/u;
 const matchesSubmit = (url) => submitPath.test(url.pathname);
-const summaryPath = /\/api\/submissions\/[^/]+\/summary$/u;
-const source = new URL("../../proof/northbridge-filing.txt", import.meta.url);
 
 async function checkOverview(context, endpoint, artifacts) {
   const page = await context.newPage();
