@@ -126,6 +126,7 @@ it("uses the v2 wire contract for private sharing, revision recovery and deletio
   await q.findByText(view.name);
   expect(saves.slice(1).map((body) => body.revision)).toEqual([3, 4]);
   click("Delete", q);
+  click("Confirm delete", q);
   await q.findByText("No saved views yet.");
 });
 it("U13-C03 explains membership notifications with owner-only Edit and Delete", async () => {

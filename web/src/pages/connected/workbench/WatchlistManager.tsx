@@ -4,7 +4,7 @@ import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { readAccount } from "../account";
 import { useResource } from "../useResource";
-import { action, CheckField, rowAction, viewBadge } from "./CollectionParts";
+import { action, CheckField, DeleteControl, rowAction, viewBadge } from "./CollectionParts";
 import { FOCUS } from "./ScreenerControls";
 import { CoverageHttpError, watchlistBody, watchlistsApi } from "./workbenchApi";
 import type { Watchlist } from "./workbenchTypes";
@@ -36,6 +36,7 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
   );
   const { value: account, error: accountError } = useResource(loadAccount);
   const [target, setTarget] = useState<Watchlist>();
+  const [confirming, setConfirming] = useState<string>();
   const [draft, setDraft] = useState(EMPTY);
   const { busy, issue, setIssue, run } = useCollectionTask("Watchlist request failed.");
   const keys = draft.text
@@ -91,12 +92,14 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
       );
       done?.();
     });
-  const remove = (id: string) =>
+  const remove = (id: string) => {
+    setConfirming(undefined);
     void run(async () => {
       await watchlistsApi.remove(id);
       setUpdated(items.filter((item) => item.id !== id));
       if (target?.id === id) edit();
     });
+  };
   const reload = () =>
     void run(async () => {
       const latest = await watchlistsApi.list();
@@ -144,7 +147,16 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
                       : shared && viewBadge("Shared", "gray")}
                     {viewBadge(`${String(item.items.length)} ${kind}`, "gray")}
                     {owner && rowAction("Edit", busy, edit.bind(null, item))}
-                    {owner && rowAction("Delete", busy, remove.bind(null, id))}
+                    {owner && (
+                      <DeleteControl
+                        name={name}
+                        busy={busy}
+                        confirming={confirming === id}
+                        onAsk={setConfirming.bind(null, id)}
+                        onCancel={setConfirming.bind(null, undefined)}
+                        onConfirm={remove.bind(null, id)}
+                      />
+                    )}
                     {!owner &&
                       canDesk &&
                       shared &&

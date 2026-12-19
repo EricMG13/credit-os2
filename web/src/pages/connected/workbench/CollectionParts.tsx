@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { FOCUS } from "./ScreenerControls";
@@ -36,3 +36,65 @@ export const CheckField = (label: string, props: ComponentProps<"input">) => (
     {label}
   </label>
 );
+
+type DeleteControlProps = {
+  name: string;
+  busy: boolean;
+  confirming: boolean;
+  onAsk: () => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+};
+/** Delete asks inline first: Cancel takes focus, and Cancel hands it back to Delete. Escape is left to the popover. */
+export function DeleteControl(p: DeleteControlProps) {
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
+  const { confirming } = p;
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+    if (!confirming && cancelled.current) {
+      cancelled.current = false;
+      deleteRef.current?.focus();
+    }
+  }, [confirming]);
+  if (!confirming)
+    return (
+      <Button
+        ref={deleteRef}
+        size="sm"
+        color="link-destructive"
+        className="min-h-8 min-w-8 px-2"
+        isDisabled={p.busy}
+        onPress={p.onAsk}
+      >
+        Delete
+      </Button>
+    );
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <span className="text-small">Delete &quot;{p.name}&quot;?</span>
+      <Button
+        size="sm"
+        color="primary-destructive"
+        className="min-h-8 min-w-8 px-2"
+        isDisabled={p.busy}
+        onPress={p.onConfirm}
+      >
+        Confirm delete
+      </Button>
+      <Button
+        ref={cancelRef}
+        size="sm"
+        color="secondary"
+        className="min-h-8 min-w-8 px-2"
+        onPress={() => {
+          cancelled.current = true;
+          p.onCancel();
+        }}
+      >
+        Cancel
+      </Button>
+    </span>
+  );
+}
