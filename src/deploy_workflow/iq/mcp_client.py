@@ -1,4 +1,4 @@
-"""One POST per call to an approved outside MCP server (spec 2026-07-28); nothing retried or logged."""
+"""One POST per call to an approved outside MCP server (spec 2026-07-28); no retry."""
 
 import base64
 import json
