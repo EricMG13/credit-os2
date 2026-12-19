@@ -71,9 +71,15 @@ type RailProps = {
   workbookAvailable: boolean;
   options: readonly { id: string; name: string }[];
   recommendationReview?: Review;
+  onDeliverable?: (id: string) => void;
 };
 
-export function ResourcesRail({ workbookAvailable, options, recommendationReview }: RailProps) {
+export function ResourcesRail({
+  workbookAvailable,
+  options,
+  recommendationReview,
+  onDeliverable,
+}: RailProps) {
   const items = [
     ...(workbookAvailable ? [{ id: "credit-snapshot", name: "Credit Snapshot", tag: "HTML" }] : []),
     ...options.map((o) => ({ ...o, tag: "Print" })),
@@ -81,6 +87,7 @@ export function ResourcesRail({ workbookAvailable, options, recommendationReview
   ];
   const onPick = (id: string) => () => {
     focusDeliverable(id);
+    onDeliverable?.(id);
   };
   return (
     <nav
