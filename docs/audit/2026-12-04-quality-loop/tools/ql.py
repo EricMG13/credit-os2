@@ -248,9 +248,7 @@ class Module:
             isinstance(n, ast.Attribute) and n.attr == "removeprefix" for n in ast.walk(function)
         ):
             return set()
-        branch = next(
-            (p for c, p in self.up(node) if isinstance(p, ast.If) and c is p.test), None
-        )
+        branch = next((p for c, p in self.up(node) if isinstance(p, ast.If) and c is p.test), None)
         if isinstance(parent := self.parents.get(node), ast.Compare) and parent.left is node:
             return set()  # `"/" in segment` searches the text; it is not the path compared
         called = {
