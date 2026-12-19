@@ -7,21 +7,13 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import { EMPTY, NOTHING_WAITS, capture, captureBlock, park } from "./iq-proof-steps.mjs";
 
-const NOTHING_WAITS = "No analyst input is waiting to be matched";
 const STALE = "This changed elsewhere and has been reloaded";
 const MATCHED = "This topic already belongs to a current issuer. Nothing was moved";
-const NO_COMMENT = "No analyst has commented yet";
 const NOT_THIS_BUILD =
   "The analyst inputs store was not made by this build. Analyst inputs are off";
 
-// Headless Chromium leaves the pointer at (0,0), which hovers the navigation rail open over the
-// table: park it clear of the rail before every click and capture.
-const park = (page) => page.mouse.move(800, 400);
-async function capture(artifacts, page, step) {
-  await park(page);
-  await artifacts.capture(page, step);
-}
 const alertWith = (scope, text) => scope.getByRole("alert").filter({ hasText: text });
 
 async function post(context, endpoint, path, body) {
@@ -73,11 +65,11 @@ async function expectNotes(context, endpoint, folder, shown, hidden, artifacts, 
     }
     // With nothing shown to wait for, wait for the loaded empty block: while it still reads
     // "Loading analyst views", every absence check below would pass.
-    if (shown.length === 0) await block.getByText(NO_COMMENT, { exact: true }).waitFor();
+    if (shown.length === 0) await block.getByText(EMPTY, { exact: true }).waitFor();
     for (const text of hidden) {
       assert.equal(await block.getByText(text, { exact: true }).count(), 0, `${folder}: ${text}`);
     }
-    if (artifacts) await capture(artifacts, page, step);
+    if (artifacts) await captureBlock(artifacts, page, block, step);
   } finally {
     await page.close();
   }
