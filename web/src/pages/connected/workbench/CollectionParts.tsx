@@ -56,10 +56,14 @@ export function DeleteControl(p: DeleteControlProps) {
   const { confirming, busy } = p;
   useEffect(() => {
     if (confirming) cancelRef.current?.focus();
-    if (!confirming && !busy && returnFocus.current) {
-      returnFocus.current = false;
-      deleteRef.current?.focus();
-    }
+  }, [confirming]);
+  useEffect(() => {
+    if (confirming || busy || !returnFocus.current) return;
+    returnFocus.current = false;
+    // ponytail: only reclaim focus the user has not moved elsewhere while the task ran
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    deleteRef.current?.focus();
   }, [confirming, busy]);
   if (!confirming)
     return (
