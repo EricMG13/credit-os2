@@ -52,6 +52,16 @@ def _category(error: Exception) -> str:
     return error.type_name if isinstance(error, SdkFailure) else type(error).__name__
 
 
+def _abort_late(task: asyncio.Future[None]) -> None:
+    """Log an abort that failed after its deadline passed, by category only (R23-25). A
+    cancellation or a `RuntimeDied` is our own termination ending the call: expected, quiet."""
+    if task.cancelled():
+        return
+    error = task.exception()
+    if isinstance(error, Exception) and not isinstance(error, RuntimeDied):
+        _LOG.warning("IQ abort failed late (%s).", _category(error))
+
+
 @dataclass(frozen=True)
 class Identity:
     """The current send's identity (PD-1a-56)."""
@@ -504,10 +514,10 @@ class Runner:
         if live.sent and live.session is not None and not live.end.done():
             call = self._beside_terminated(live, live.session.abort())
             abort = live.termination = asyncio.ensure_future(call)  # the last act waits (PD-1a-42)
-            abort.add_done_callback(lambda task: task.cancelled() or task.exception())
             try:
                 await asyncio.wait({abort}, timeout=_ABORT_S)  # a pending abort is not cancelled
                 if not abort.done():
+                    abort.add_done_callback(_abort_late)
                     raise TimeoutError  # the forced end below terminates it (PD-1a-42)
                 abort.result()
             except (RuntimeDied, SdkFailure, TimeoutError) as error:
