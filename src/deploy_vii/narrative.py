@@ -1,5 +1,7 @@
 """CP-1 synthesis over prior registers; model prose cannot supply numeric fields."""
 
+from collections import OrderedDict
+from threading import Lock
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, Field
@@ -174,7 +176,32 @@ class NarrativeReport(Contract):
     limitations: tuple[Text, ...]
 
 
+# Bounded memo of built catalogues, keyed by the ledger's exact canonical JSON (the string
+# `content_hash` hashes), so equal ledgers share one build and any difference misses. Values are
+# tuples of frozen `EvidenceRecord`s, so sharing them is safe; the lock guards the dict only.
+_CATALOGUE_CACHE_SIZE = 4
+_catalogue_cache: OrderedDict[str, tuple[EvidenceRecord, ...]] = OrderedDict()
+_catalogue_lock = Lock()
+
+
 def _catalogue(ledger: CanonicalGapReport) -> tuple[EvidenceRecord, ...]:
+    """The evidence catalogue of `ledger`, built once per distinct ledger value."""
+    key = ledger.model_dump_json()
+    with _catalogue_lock:
+        cached = _catalogue_cache.get(key)
+        if cached is not None:
+            _catalogue_cache.move_to_end(key)
+            return cached
+    built = _build_catalogue(ledger)
+    with _catalogue_lock:
+        _catalogue_cache[key] = built
+        _catalogue_cache.move_to_end(key)
+        while len(_catalogue_cache) > _CATALOGUE_CACHE_SIZE:
+            _catalogue_cache.popitem(last=False)
+    return built
+
+
+def _build_catalogue(ledger: CanonicalGapReport) -> tuple[EvidenceRecord, ...]:  # noqa: C901, PLR0912 - pre-existing (C901 22, 20 branches in `_catalogue` at base; body unchanged)
     result: list[EvidenceRecord] = []
 
     def add(kind: str, reference: str, artifact_hash: str, row: Contract) -> None:

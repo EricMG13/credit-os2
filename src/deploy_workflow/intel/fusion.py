@@ -78,8 +78,13 @@ def title_jaccard(a: str, b: str) -> Decimal:
     return Decimal(len(ta & tb)) / Decimal(len(ta | tb)) if (ta and tb) else Decimal(0)
 
 
+def _family(name: str) -> str:
+    """Publisher family key: NFKC, casefold, whitespace collapsed and stripped."""
+    return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+
+
 def _same_src(a: tuple[str, str, str, str | None], b: tuple[str, str, str, str | None]) -> bool:
-    if a[1] == b[1] or (b[3] is not None and b[3] == a[0]):
+    if a[0] == b[0] or a[1] == b[1] or (b[3] is not None and b[3] == a[0]):
         return True
     return (a[3] is not None and a[3] in (b[0], b[3])) or title_jaccard(
         a[2], b[2]
@@ -89,10 +94,11 @@ def _same_src(a: tuple[str, str, str, str | None], b: tuple[str, str, str, str |
 def count_independent_corroborators(item: FusionItem) -> int:
     """Count distinct non-syndicated, non-folded publisher corroboration groups."""
     nodes: list[tuple[str, str, str, str | None]] = [
-        (item.item_key, item.publisher_family.lower(), item.title, None)
+        (item.item_key, _family(item.publisher_family), item.title, None)
     ]
     nodes.extend(
-        (c.item_key, c.publisher_family.lower(), c.title, c.folded_into) for c in item.corroborators
+        (c.item_key, _family(c.publisher_family), c.title, c.folded_into)
+        for c in item.corroborators
     )
     parent = list(range(len(nodes)))
 

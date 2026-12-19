@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { decimalText, halfUp, readDecimal, tenTo } from "@/utils/decimalText";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import type { WrittenGap } from "@/pages/library/parts/TraceParts";
 import { serviceText } from "../api";
@@ -466,10 +467,13 @@ const visible = (value: unknown) => {
   return text === null ? "n.a." : containsReference(text) ? "See Evidence." : readerText(text);
 };
 
-function percent(value: unknown) {
+export function percent(value: unknown) {
   const text = scalar(value) ?? "";
-  const number = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
-  return Number.isFinite(number) ? `${(number * 100).toFixed(2)}%` : "n.a.";
+  const written = /^\d+(?:\.\d+)?$/.test(text) ? readDecimal(text) : null;
+  // Half-up on the written decimal text, never through a binary float.
+  return written
+    ? `${decimalText(halfUp(written.n * 10_000n, tenTo(written.places)), 2)}%`
+    : "n.a.";
 }
 
 function recordedAmountUnits(document: Record<string, unknown>) {

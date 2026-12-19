@@ -24,7 +24,7 @@ __all__ = ["hosted", "root", "web"]  # fixtures hosted in test_react_frontend
 def test_snapshot_filename_uses_issuer_id_and_as_of() -> None:
     assert (
         snapshot_filename("northbridge", "2026-03-31")
-        == "credit-snapshot-northbridge-2026-03-31.html"
+        == "northbridge-credit-snapshot-2026-03-31.html"
     )
 
 

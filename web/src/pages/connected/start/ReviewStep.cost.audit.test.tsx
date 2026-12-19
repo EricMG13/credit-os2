@@ -3,6 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Answers, Summary } from "../api";
 import type { Review } from "./intake";
+import { pricesDrawn } from "../../run/noPrice.testkit";
 import { ReviewConfirmation } from "./ReviewStep";
 
 afterEach(cleanup);
@@ -87,5 +88,13 @@ describe("E-ST-05 cost line", () => {
     );
     expect(cost).not.toMatch(/starts and stops at its run limit/iu);
     expect(cost).not.toMatch(/USD/);
+  });
+
+  it("draws no price, spend or cap anywhere on the connected Review sheet before Submit", () => {
+    const { submit } = show({});
+    expect(submit).toBeEnabled();
+    // The review's own copy says "paid run" / "Paid Submit" (ReviewStep.tsx): a label for a run that
+    // calls a provider, not a figure. Any other price word, currency figure or cap is a failure.
+    expect(pricesDrawn().filter((match) => match.toLowerCase() !== "paid")).toEqual([]);
   });
 });

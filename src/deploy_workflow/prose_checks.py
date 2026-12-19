@@ -533,6 +533,16 @@ def _tables(text: str) -> list[list[list[str]]]:
     ]
 
 
+def _is_delimiter_row(row: list[str]) -> bool:
+    return bool(row) and all(re.fullmatch(r":?-+:?", c) for c in row)
+
+
+def _data_rows(table: list[list[str]]) -> list[list[str]]:
+    """The rows after the header, without the second row only when it is the delimiter row."""
+    rest = table[1:]
+    return rest[1:] if rest and _is_delimiter_row(rest[0]) else rest
+
+
 def _has_letter_and_digit(value: str) -> bool:
     return any(c.isalpha() for c in value) and any(c.isdigit() for c in value)
 
@@ -545,10 +555,8 @@ def _is_id_header(header: str) -> bool:
 def _register_ids(text: str) -> set[str]:
     ids: set[str] = set()
     for rows in _tables(text):
-        if len(rows) < 3 or not all(re.fullmatch(r":?-+:?", c) for c in rows[1]):
-            continue
         id_columns = [i for i, h in enumerate(rows[0]) if _is_id_header(h)]
-        for row in rows[2:]:
+        for row in _data_rows(rows):
             ids.update(row[i] for i in id_columns if i < len(row) and _has_letter_and_digit(row[i]))
     return ids
 
@@ -994,7 +1002,7 @@ CODE = re.compile(r"\bCP-[A-Z0-9]+\b|\bT\d+[A-Z]?\.\d+\b|\b[0-9A-Fa-f]{16,}\b")
 _NUMBER_UNIT = (
     r"%|x\b|\s?pp\b|\s?bps\b|\s?bp\b|\s?per ?cent\b"
     r"|(?:\s?(?:US\$|USD|\$|EUR|€|GBP|£|(?:JPY?|CNY?|RMB)[¥￥]|[¥￥]|JPY|CNY))?"
-    r"\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|k|m)\b"
+    r"\s?(?:thousands?|millions?|billions?|trillions?|bn|mm|mn|k|m)\b"
 )
 NUMBER = re.compile(
     r"(?<!\d)(?P<open>\()?(?P<minus>(?<![\w)])[-\u2212])?"
@@ -1009,6 +1017,7 @@ SCALES = {
     "million": "m",
     "millions": "m",
     "mm": "m",
+    "mn": "m",
     "m": "m",
     "bps": "bp",
     "billion": "b",
@@ -1111,7 +1120,7 @@ _MENTION = re.compile(
     r"(?P<w>(?<![A-Za-z])[A-Za-z]+[$¥￥]|[$€£¥￥]"
     r"|(?<![A-Za-z])(?:(?i:USD|EUR|GBP|CHF|JPY|CNY)"
     r"|(?-i:RMB|" + "|".join(sorted(ISO_4217)) + r"))"
-    r"(?=(?i:mm|bn|k|m)?(?![A-Za-z])))(?:(?i:mm|bn|k|m)(?![A-Za-z]))?"
+    r"(?=(?i:mm|mn|bn|k|m)?(?![A-Za-z])))(?:(?i:mm|mn|bn|k|m)(?![A-Za-z]))?"
 )
 # What may stand right before a currency mention that is an amount's: the start, a space, an
 # opening bracket, quote or emphasis mark, a table bar, or `~ ≈ < > =`.
@@ -1535,13 +1544,13 @@ _UNIT_TOKEN_WORDS = (
 )
 _STANDALONE_X = re.compile(r"(?<![A-Za-z$€£¥￥-])x(?![A-Za-z-])", re.IGNORECASE)
 _SCALE_WORD_PAT = re.compile(
-    r"(?<![A-Za-z-])(?P<s>thousands?|millions?|billions?|trillions?|bn|mm)(?![A-Za-z-])",
+    r"(?<![A-Za-z-])(?P<s>thousands?|millions?|billions?|trillions?|bn|mm|mn)(?![A-Za-z-])",
     re.IGNORECASE,
 )
 _CURRENCY_SCALE_PAT = re.compile(
     r"(?:(?P<sym>(?i:US\$)|[A-Z]{1,3}\$|[$€£¥￥])"
     r"|(?<![A-Za-z])(?P<code>(?i:USD|EUR|GBP|CHF|JPY|CNY)|[A-Z]{3}))"
-    r"\s*(?P<s>(?i:mm|bn|k|m))(?![A-Za-z-])"
+    r"\s*(?P<s>(?i:mm|mn|bn|k|m))(?![A-Za-z-])"
 )
 
 
@@ -1604,7 +1613,7 @@ def _raw_cells(row: str) -> list[str]:
     return re.split(r"(?<!\\)\|", inner)
 
 
-_SCALE_WORDS = r"(?i:mm|bn|[mk]|(?:thousand|million|billion|trillion)s?)"
+_SCALE_WORDS = r"(?i:mm|mn|bn|[mk]|(?:thousand|million|billion|trillion)s?)"
 _SCALE_AFTER = re.compile(rf"\s*(?:{_SCALE_WORDS}|\(\s*[$¥￥]?\s*{_SCALE_WORDS}\s*\))")
 _PAIRED_SIGNS = {"$": _DOLLAR_SIGN, "¥": _YEN_SIGN}
 
@@ -2224,6 +2233,23 @@ def _issue_quotes(issue: str) -> tuple[frozenset[int] | None, bool, set[str]]:
     return _named_lines(issue), bool(spans), _tokens(text)
 
 
+# A fiscal-period label (`FY2023`, `Q3 2023`, `H1 2023`) or a bare year, as written in a prose line.
+_PERIOD_LABEL = re.compile(
+    r"\bFY\s?\d{2,4}E?\b|\b[QH][1-4]\s?(?:FY\s?)?(?:19|20)\d\d\b"
+    r"|(?<![\w.,$€£¥-])(?:19|20)\d\d(?![\w,%]|\.\d)",
+    re.IGNORECASE,
+)
+
+
+def _period_labels(line: str) -> list[str]:
+    """The period labels of a line outside its dates and codes, each as written."""
+    return [m[0] for m in _PERIOD_LABEL.finditer(DATE.sub(" ", CODE.sub(" ", line)))]
+
+
+def _period_key(label: str) -> tuple[str, str]:
+    return "period", "".join(label.casefold().split())
+
+
 def _tracked(
     line: str, kept: set[object], table: bool
 ) -> list[tuple[object, str, str, _Figure | None]]:
@@ -2245,6 +2271,11 @@ def _tracked(
             key = _figure_key(f._replace(currency=currency, unit=f.unit or scale))
         found.append((key, shown, f.number, f))
     found += [(_date_key(m[0]), m[0], _date_key(m[0]), None) for m in DATE.finditer(line)]
+    if not bare_cell:
+        found += [
+            (_period_key(label), label, _period_key(label)[1], None)
+            for label in _period_labels(line)
+        ]
     return found
 
 
@@ -2262,12 +2293,20 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     when the issue quotes a number on the line of `new` of the same shape (a value corrected in
     place); a bare fraction `new` writes as a percentage on the line of the same shape.
     A table figure stating no currency or scale may take the one its own cell states.
+    A period label (`FY2023`, `Q3 2023`, `H1 2023`, a bare year) counts as lost only when `new`
+    writes a label `previous` did not: relabelled, not left out.
 
     Limits: a small bare table cell whose unit sits in the column header is tracked only as a
     bare number, so `| 47 |` is compared with a bare 47, not with `47 USD m`; a fraction is
     hidden by a percentage of that value times 100 on a line of the same shape, related or not."""
     kept: set[object] = {_figure_key(f) for f, _ in _repair_figures(new)}
     kept.update(_date_key(m[0]) for m in DATE.finditer(new))
+    kept.update(_period_key(label) for label in _period_labels(new))
+    # a period label is lost only when the repair wrote another one (a relabel), not when it
+    # left the label out
+    relabelled = {_period_key(x) for x in _period_labels(new)} - {
+        _period_key(x) for x in _period_labels(previous)
+    }
     quotes = [_issue_quotes(issue) for issue in named]
     twins: dict[str, set[str]] = {}
     twin_figures: dict[str, list[_Figure]] = {}
@@ -2290,6 +2329,9 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
             fraction = figure is not None and _is_percent_of(
                 figure, twin_figures.get(_shape(line), [])
             )
+            is_period = isinstance(key, tuple) and key[:1] == ("period",)
+            if is_period and not relabelled:
+                continue
             if key not in kept and key not in seen and not excused and not fraction:
                 seen.add(key)
                 lost.append(
@@ -2330,7 +2372,7 @@ def key_figures_issues(text: str, cp1: str) -> tuple[str, ...]:
         issues.append("Key figures: write exactly one table under the heading.")
     held = _figures(cp1)
     for table in tables:
-        for row in table[2:]:
+        for row in _data_rows(table):
             for figure in dict.fromkeys(_figures(row[1] if len(row) > 1 else "")):
                 same = [h for h in held if h.negative == figure.negative]
                 if _fidelity_problem(figure, same) is not None:
@@ -2778,7 +2820,8 @@ def gap_severity_issues(module: str, text: str) -> tuple[str, ...]:
             issues.append(f"{where}: write each gap as a table row; use `None.` if there are none.")
         checked_tables = [table for table in tables if len(table) >= 2]
         headers = [table[0] for table in checked_tables]
-        for index, (header, _, *rows) in enumerate(checked_tables, 1):
+        for index, header in enumerate(headers, 1):
+            rows = _data_rows(checked_tables[index - 1])
             ordinal = f" {index} of {len(headers)}" if headers.count(header) > 1 else ""
             # The retry audit treats ASCII quotes and backticks as permission to drop a value.
             label = re.sub(r'"([^"]*)"', r"“\1”", " | ".join(header))

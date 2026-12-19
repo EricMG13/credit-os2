@@ -1478,12 +1478,12 @@ def _folded(text: str) -> str:
 def _outlook_match(
     b: _Book, at: tuple[str, str], pair: tuple[RegisterRow, RegisterRow], ids: tuple[str, str]
 ) -> None:
-    """T2R.8's outlook cell for two rated agencies. A context row with no outlook is `Not stated`
-    and cannot be compared: the cell is not applicable and names the first such agency. Context
-    outlooks are free text, so two outlooks are compared folded (S07-cp2-gh-A07); T2R.2 shows
-    each as published."""
+    """T2R.8's outlook cell for two rated agencies. A row with no outlook (context or page) is
+    `Not stated` and cannot be compared, so two unstated outlooks are not "Same": the cell is not
+    applicable and names the first such agency. Context outlooks are free text, so two outlooks
+    are compared folded (S07-cp2-gh-A07); T2R.2 shows each as published."""
     unstated = next(
-        (x for x in pair if x.source == "context" and _folded(x.outlook) == _folded(NOT_STATED)),
+        (x for x in pair if _folded(x.outlook) == _folded(NOT_STATED)),
         None,
     )
     if unstated is not None:

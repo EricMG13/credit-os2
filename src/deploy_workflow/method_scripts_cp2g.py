@@ -311,6 +311,20 @@ def _kpi(kpi: _Kpi, key: Key, stated: str | None, model: _Model, loaded: Loaded)
     inputs = _inputs(model, key, kpi.inputs)
     if isinstance(inputs, str):
         return where("not checked", stated=stated, reason=inputs)
+    if kpi.kpi == "net_leverage" and inputs.get("closing_cash", 0.0) < 0:
+        return _negative_cash(where, stated, none)
+    return _kpi_value(kpi, (where, stated, none), inputs, (model, key, loaded))
+
+
+def _kpi_value(
+    kpi: _Kpi,
+    said: tuple[_Where, str, bool],
+    inputs: dict[str, float],
+    basis: tuple[_Model, Key, Loaded],
+) -> Outcome:
+    """The stated KPI against the pinned script's recomputed value."""
+    where, stated, none = said
+    model, key, loaded = basis
     names = {"closing_debt": "total_debt", "closing_cash": "cash_and_equivalents"}
     names |= {"interest": "cash_interest_paid"}
     value = loaded.script.compute_kpis({names.get(k, k): v for k, v in inputs.items()})[kpi.kpi]
@@ -327,6 +341,19 @@ def _kpi(kpi: _Kpi, key: Key, stated: str | None, model: _Model, loaded: Loaded)
     slack = _kpi_slack(kpi.kpi, inputs, _halves(model, key))
     claim = _Claim(where, stated, value, RATIO_STEP, "x", kpi.formula, slack=slack)
     return _ratio(kpi, claim, loaded.tables)
+
+
+def _negative_cash(where: _Where, stated: str, none: bool) -> Outcome:
+    """Net leverage for a year whose closing cash is known and below zero is the ruled gap
+    (docs/rulings/2026-11-13-negative-cash-not-calculable.md), not the pinned script's netted
+    ratio: a gap is agreed; a figure is not checked, since the published figure is the gap."""
+    if none:
+        reason = (
+            "closing cash is negative: cash is negative before funding, so net leverage is a gap"
+        )
+        return where("agreed", stated=stated, reason=reason)
+    reason = "Not calculable: cash is negative before funding; the pinned netted ratio is not used"
+    return where("not checked", stated=stated, reason=reason)
 
 
 def _coverage_defined(outcome: Outcome, definition: str) -> Outcome:

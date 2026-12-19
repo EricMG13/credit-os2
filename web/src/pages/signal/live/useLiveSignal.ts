@@ -144,6 +144,8 @@ function actionsOn(line: Line, dispatch: Dispatch<Event>): SignalActions {
           if (answer.status === 401) {
             dispatch({ type: "write-unauthorized", text: answer.refusal });
           }
+          // An unanswered write may have landed: read once more so the page shows the service's state.
+          if (answer.timedOut === true) await load(line, stop, dispatch, request.fresh !== true);
           return answer;
         }
         request.onAccepted?.();

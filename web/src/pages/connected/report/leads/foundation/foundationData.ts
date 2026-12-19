@@ -1617,7 +1617,7 @@ function readCover(entry: OutputEntry): InterestCover | string {
   }));
   if (values.every((value) => value.cell?.kind !== "number"))
     return gapWords(values.map((value) => ({ label: value.label, text: value.cell?.text ?? "" })));
-  const units = new Set(rows.map(({ unit }) => unit));
+  const units = new Set(rows.flatMap(({ unit, cell }) => (cell.kind === "gap" ? [] : [unit])));
   const [unit] = [...units];
   if (units.size !== 1 || !unit) return NOT_IN("interest cover in one unit");
   const [prior, latest] = rows.filter(({ period }) => isReported(period.label)).slice(-2);

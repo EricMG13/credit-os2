@@ -26,6 +26,8 @@ export type SignalAnswer = {
   stale?: true;
   /** HTTP status for a refusal, used to refresh authorization state after 401/403. */
   status?: number;
+  /** The refusal is the page giving up on a write the service never answered: it may have landed. */
+  timedOut?: true;
 };
 
 /** What a page says when the service accepted a write but the read after it failed (`stale`). */

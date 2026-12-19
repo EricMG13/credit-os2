@@ -67,6 +67,7 @@ WEB_READ_BY_PYTHON_FILES = frozenset(
         # tests that compare a TypeScript list with the Python one
         "web/src/pages/connected/api.ts",
         "web/src/pages/connected/coverage/direction.ts",
+        "web/src/pages/connected/export/reportExport.css",  # test_purpose_print_hierarchy.py
         "web/src/pages/connected/publishedReport.ts",
         "web/src/pages/connected/reportView.ts",
         "web/src/pages/connected/report/Downside.tsx",
@@ -91,11 +92,17 @@ TESTS_WHEN_SKIPPED: tuple[str, ...] = (
     "tests/test_final_audit_tools.py",  # docs/audit outputs
     "tests/test_instruction_trial.py",
     "tests/test_library_tooling_review.py",  # docs files the packaging copies
+    "tests/test_merged_repairs_records_answer_key.py",  # the host-mode-parallel ruling
     "tests/test_methodology_selection.py",  # METHODOLOGY-REVIEW.md
     "tests/test_package_react_windows.py",  # root and docs files in the Windows package
     "tests/test_quality_loop_tools.py",  # the quality-loop audit folder
     "tests/test_repo_rules.py",  # every tracked file name, VERIFICATION.md, the PR manager ruling
     "tests/test_signal_market_sources.py",
+    # COPILOT.md, TODO.md, react-workflow.md, work-pc checklists
+    "tests/test_sweep_docs_no_ui_cost.py",
+    "tests/test_sweep_docs_retired_workbook.py",  # the work-pc REPORT.md checklist
+    "tests/test_sweep_docs_stale_refs.py",  # QUALITY-GATE.md and react-workflow.md
+    "tests/test_sweep_harness_ops_repo_docs.py",  # README.md and the interactive-HTML ruling
 )
 # Rulings that are configuration: they lift live models or set run caps, and product code or
 # large test files read them. A change to one runs everything, as does any Signal AI pass ruling.

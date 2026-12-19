@@ -2,7 +2,15 @@
 // Usage: node scripts/open-from-disk.mjs [distDir]
 // Exit 0: every page check passed. 1: a check failed. 77: no browser found and CI is unset.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -115,13 +123,21 @@ function checkClasses(folder) {
     .map(({ ref }) => readFileSync(path.join(folder, ...ref.split("/")), "utf8"))
     .join("\n");
   const srcDir = path.resolve(import.meta.dirname, "..", "src");
-  // The standalone snapshot's source is checked against its own stylesheet and nothing else.
+  // The standalone snapshot and the signed-out front page are each checked against their own
+  // stylesheet and nothing else; no other page loads either.
   const snapshotCss = readFileSync(path.join(folder, "snapshot-assets", "snapshot.css"), "utf8");
+  const frontDir = path.join(folder, "front-assets");
+  const frontCss = readdirSync(frontDir)
+    .filter((name) => name.endsWith(".css"))
+    .map((name) => readFileSync(path.join(frontDir, name), "utf8"))
+    .join("\n");
+  const own = [`snapshot${path.sep}`, `front${path.sep}`];
   const problems = [
     ...classProblems(srcDir, css, NOT_CLASSES).filter(
-      (problem) => !problem.startsWith(`snapshot${path.sep}`),
+      (problem) => !own.some((prefix) => problem.startsWith(prefix)),
     ),
     ...classProblems(path.join(srcDir, "snapshot"), snapshotCss, NOT_CLASSES),
+    ...classProblems(path.join(srcDir, "front"), frontCss, NOT_CLASSES),
     ...focusOutlineProblems(srcDir),
   ];
   const ok = problems.length === 0;

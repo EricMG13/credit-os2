@@ -490,7 +490,10 @@ const ONE_PLACE = new Intl.NumberFormat("en-US", {
 });
 const LONG_DECIMAL = /^-?\d+\.\d{2,}$/;
 function tidyMoney(text: string): string {
-  return LONG_DECIMAL.test(text) ? ONE_PLACE.format(Number(text)) : text;
+  if (!LONG_DECIMAL.test(text)) return text;
+  const drawn = ONE_PLACE.format(Number(text));
+  // As the engine's formatFigure: a figure that rounds to zero carries no sign.
+  return /[1-9]/.test(drawn) ? drawn : drawn.replace("-", "");
 }
 
 const PRINT_PERIODS_PER_TABLE = 6;

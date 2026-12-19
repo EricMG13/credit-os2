@@ -7,8 +7,8 @@
 
 Version 0.8, 2026-11-13, with the owner's rulings at reviews 1 and 2, the source-look
 instruction and the rules from the owner's own prompts applied (step D0 of the
-[design track plan](../superpowers/plans/2026-11-13-design-track.md);
-[decision 0003](../decisions/0003-design-track.md) governs).
+design track plan (no longer in the repository);
+decision 0003 (no longer in the repository) governs).
 
 This page owns the tokens, the status shapes, how a gap, a withheld value and a blocked module
 look, and motion. Which component presents which kind of information is owned by the
@@ -65,7 +65,7 @@ Hover on a neutral surface (table row, navigation item, secondary button) is `su
 | `border-control` | `#71717A` | Neutral D1 | Edge colour of inputs and the secondary button; chart baseline |
 | `border-container` | `#D4D4D8` | Neutral L6 | A source's stronger container border: alert, featured icon, file icon (decorative) |
 | `connector` | `#A1A1AA` | Neutral L4 | Connector dots and lines between entries of an activity feed or timeline (decorative) |
-| `border-gap` | `#8E8E96` | Violet D2 | Dashed edge of a gap state (3.71:1 on white) |
+| `border-gap` | `#8E8E96` | Reef D8 | Dashed edge of a gap state (3.25:1 on white) |
 | `border-strong` | `#0A0A0A` | Navy | Rare emphasis |
 
 ### Status
@@ -79,7 +79,7 @@ Each status is a text colour on its own tinted fill, with a fixed shape.
 | Error | Diamond | `#991B1B` Melon D4 | `#FEF2F2` Melon L9 | `#FECACA` Melon L6 | `#DC2626` Melon D3 |
 | Info | Ring | `#334155` Slate 700 | `#E9EEF4` Slate tint | `#CBD5E1` Slate 300 | `#475569` Slate 600 |
 
-The destructive button is white on Error text colour `#8E413E`.
+The destructive button is white on Error text colour `#991B1B` (hover `#7F1D1D`).
 
 ### Gap states
 
@@ -89,8 +89,8 @@ it rates how much the gap matters, and the gap itself keeps its own form.
 
 | State | Wording | Drawn as |
 | :--- | :--- | :--- |
-| Gap | "Not established for this run" | A hatched dashed panel: diagonal white and `#F6F5FF` hatch, 1px dashed `#827BCC` edge, violet text `#52525B` (Violet D5), dashed ring. The inline badge form (same text, edge and ring) appears only in a table cell or on a chart |
-| Blocked module | "Not assessable" | Neutral badge (`#474A4F` on `#F4F4F5`) with a slashed circle, always with one sentence saying why |
+| Gap | "Not established for this run" | A hatched dashed panel: diagonal white and `#FAFAFA` hatch, 1px dashed `#8E8E96` edge, violet text `#52525B` (Neutral D5), dashed ring. The inline badge form (same text, edge and ring) appears only in a table cell or on a chart |
+| Blocked module | "Not assessable" | Neutral badge (`#52525B` on `#F4F4F5`) with a slashed circle, always with one sentence saying why |
 | Missing figure | "n.a." | The text itself in `text-tertiary`, right-aligned like a number. Never 0, never a badge |
 | Missing value in a chart | "n.a." | No mark is drawn. A bar slot stays empty with "n.a." in `text-tertiary` on the baseline; a line breaks and is not joined across the gap. Never drawn at zero |
 | Withheld value | "Withheld" | A short neutral striped bar where the figure would be, with a neutral badge |
@@ -101,7 +101,7 @@ it rates how much the gap matters, and the gap itself keeps its own form.
 | State | Colour family | Shape |
 | :--- | :--- | :--- |
 | Queued | Neutral | Ring |
-| Running | Action (`#001AFF` on `#E5E8FF`) | Half-filled circle, with a pulsing halo while live |
+| Running | Action (`#1D4ED8` on `#EFF6FF`) | Half-filled circle, with a pulsing halo while live |
 | Finished | Success | Filled circle |
 | Failed | Error | Diamond |
 | Capped | Warning | Triangle |
@@ -115,72 +115,66 @@ ring to a gap alone.
 
 ## Contrast
 
-WCAG 2.1 relative-luminance ratios, computed by script on 2026-11-13. Text needs 4.5:1; large
+WCAG 2.x relative-luminance ratios, computed by script from `theme.css`. Text needs 4.5:1; large
 text, interface marks and focus indicators need 3:1.
 
 | Pair | Foreground | Background | Ratio | Needs | Result |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| Primary text on card | `#000533` | `#FFFFFF` | 19.64 | 4.5 | AAA |
-| Primary text on canvas | `#000533` | `#F6F5FF` | 18.16 | 4.5 | AAA |
-| Primary text on subtle | `#000533` | `#F4F4F5` | 17.86 | 4.5 | AAA |
-| Primary text on selected | `#000533` | `#E5E8FF` | 16.19 | 4.5 | AAA |
-| Secondary text on card | `#474A4F` | `#FFFFFF` | 8.90 | 4.5 | AAA |
-| Secondary text on subtle | `#474A4F` | `#F4F4F5` | 8.09 | 4.5 | AAA |
-| Tertiary text on card | `#63676E` | `#FFFFFF` | 5.68 | 4.5 | AA |
-| Tertiary text on canvas | `#63676E` | `#F6F5FF` | 5.26 | 4.5 | AA |
-| Tertiary text on subtle | `#63676E` | `#F4F4F5` | 5.17 | 4.5 | AA |
-| Button label on action | `#FFFFFF` | `#001AFF` | 8.10 | 4.5 | AAA |
-| Button label on hover | `#FFFFFF` | `#0015CC` | 10.61 | 4.5 | AAA |
-| Button label on pressed | `#FFFFFF` | `#001099` | 13.69 | 4.5 | AAA |
-| Destructive button label | `#FFFFFF` | `#8E413E` | 7.06 | 4.5 | AAA |
-| Link on card | `#001AFF` | `#FFFFFF` | 8.10 | 4.5 | AAA |
-| Link on canvas | `#001AFF` | `#F6F5FF` | 7.49 | 4.5 | AAA |
-| Link on subtle | `#001AFF` | `#F4F4F5` | 7.37 | 4.5 | AAA |
-| Selected text on selected | `#001AFF` | `#E5E8FF` | 6.68 | 4.5 | AA |
-| Text on inverse | `#FFFFFF` | `#000533` | 19.64 | 4.5 | AAA |
-| Success text on fill | `#0C6639` | `#E8FFF4` | 6.74 | 4.5 | AA |
-| Success text on card | `#0C6639` | `#FFFFFF` | 7.06 | 4.5 | AAA |
-| Warning text on fill | `#664F00` | `#FFF9E5` | 7.43 | 4.5 | AAA |
-| Error text on fill | `#8E413E` | `#FDF0F0` | 6.35 | 4.5 | AA |
-| Error text on card | `#8E413E` | `#FFFFFF` | 7.06 | 4.5 | AAA |
-| Info text on fill | `#1E5566` | `#EDFBFF` | 7.79 | 4.5 | AAA |
-| Gap text on card | `#514D80` | `#FFFFFF` | 7.71 | 4.5 | AAA |
-| Gap text on canvas | `#514D80` | `#F6F5FF` | 7.13 | 4.5 | AAA |
-| Control border on card | `#7F848D` | `#FFFFFF` | 3.76 | 3 | Pass |
-| Control border on subtle | `#7F848D` | `#F4F4F5` | 3.42 | 3 | Pass |
-| Focus ring on card | `#001AFF` | `#FFFFFF` | 8.10 | 3 | Pass |
-| Focus ring on inverse | `#4AD4FF` | `#000533` | 11.36 | 3 | Pass |
-| Success mark on fill | `#0F8048` | `#E8FFF4` | 4.77 | 3 | Pass |
-| Warning mark on fill | `#997700` | `#FFF9E5` | 3.99 | 3 | Pass |
-| Error mark on fill | `#A54C48` | `#FDF0F0` | 5.07 | 3 | Pass |
-| Info mark on fill | `#2C7F99` | `#EDFBFF` | 4.31 | 3 | Pass |
-| Gap edge on card | `#827BCC` | `#FFFFFF` | 3.71 | 3 | Pass |
-| Gap edge on canvas | `#827BCC` | `#F6F5FF` | 3.44 | 3 | Pass |
-| Heat grid label on step 1 | `#000533` | `#99A3FF` | 8.45 | 4.5 | AAA |
-| Heat grid label on step 2 | `#000533` | `#6676FF` | 5.24 | 4.5 | AA |
-| Heat grid label on step 3 | `#FFFFFF` | `#3348FF` | 5.98 | 4.5 | AA |
-| Heat grid label on step 4 | `#FFFFFF` | `#001AFF` | 8.10 | 4.5 | AAA |
-| Heat grid label on step 5 | `#FFFFFF` | `#0012B2` | 12.14 | 4.5 | AAA |
-| Container border on card | `#D1D4D8` | `#FFFFFF` | 1.49 | none | Decorative |
-| Container border on canvas | `#D1D4D8` | `#F6F5FF` | 1.38 | none | Decorative |
-| Connector on card | `#BBBEC4` | `#FFFFFF` | 1.86 | none | Decorative |
-| Connector on canvas | `#BBBEC4` | `#F6F5FF` | 1.72 | none | Decorative |
+| Primary text on card | `#0A0A0A` | `#FFFFFF` | 19.80 | 4.5 | AAA |
+| Primary text on canvas | `#0A0A0A` | `#FAFAFA` | 18.97 | 4.5 | AAA |
+| Primary text on subtle | `#0A0A0A` | `#F4F4F5` | 18.01 | 4.5 | AAA |
+| Primary text on selected | `#0A0A0A` | `#EFF6FF` | 18.19 | 4.5 | AAA |
+| Secondary text on card | `#52525B` | `#FFFFFF` | 7.73 | 4.5 | AAA |
+| Secondary text on subtle | `#52525B` | `#F4F4F5` | 7.03 | 4.5 | AAA |
+| Tertiary text on card | `#27272A` | `#FFFFFF` | 14.89 | 4.5 | AAA |
+| Tertiary text on canvas | `#27272A` | `#FAFAFA` | 14.27 | 4.5 | AAA |
+| Tertiary text on subtle | `#27272A` | `#F4F4F5` | 13.55 | 4.5 | AAA |
+| Disabled text on card | `#686872` | `#FFFFFF` | 5.51 | 4.5 | AA |
+| Disabled text on subtle | `#686872` | `#F4F4F5` | 5.01 | 4.5 | AA |
+| Button label on action | `#FFFFFF` | `#1D4ED8` | 6.70 | 4.5 | AA |
+| Button label on hover | `#FFFFFF` | `#1E40AF` | 8.72 | 4.5 | AAA |
+| Button label on pressed | `#FFFFFF` | `#1E3A8A` | 10.36 | 4.5 | AAA |
+| Destructive button label | `#FFFFFF` | `#991B1B` | 8.31 | 4.5 | AAA |
+| Destructive button label on hover | `#FFFFFF` | `#7F1D1D` | 10.02 | 4.5 | AAA |
+| Link on card | `#1D4ED8` | `#FFFFFF` | 6.70 | 4.5 | AA |
+| Link on canvas | `#1D4ED8` | `#FAFAFA` | 6.42 | 4.5 | AA |
+| Link on subtle | `#1D4ED8` | `#F4F4F5` | 6.10 | 4.5 | AA |
+| Selected text on selected | `#1D4ED8` | `#EFF6FF` | 6.16 | 4.5 | AA |
+| Text on inverse | `#FFFFFF` | `#0A0A0A` | 19.80 | 4.5 | AAA |
+| Success text on fill | `#1E40AF` | `#EFF6FF` | 8.01 | 4.5 | AAA |
+| Success text on card | `#1E40AF` | `#FFFFFF` | 8.72 | 4.5 | AAA |
+| Warning text on fill | `#9A3412` | `#FFF7ED` | 6.88 | 4.5 | AA |
+| Error text on fill | `#991B1B` | `#FEF2F2` | 7.60 | 4.5 | AAA |
+| Error text on card | `#991B1B` | `#FFFFFF` | 8.31 | 4.5 | AAA |
+| Info text on fill | `#334155` | `#E9EEF4` | 8.88 | 4.5 | AAA |
+| Gap text on card | `#52525B` | `#FFFFFF` | 7.73 | 4.5 | AAA |
+| Gap text on canvas | `#52525B` | `#FAFAFA` | 7.41 | 4.5 | AAA |
+| Control border on card | `#71717A` | `#FFFFFF` | 4.83 | 3 | Pass |
+| Control border on subtle | `#71717A` | `#F4F4F5` | 4.40 | 3 | Pass |
+| Focus ring on card | `#1D4ED8` | `#FFFFFF` | 6.70 | 3 | Pass |
+| Focus ring on inverse | `#93C5FD` | `#0A0A0A` | 10.98 | 3 | Pass |
+| Success mark on fill | `#1D4ED8` | `#EFF6FF` | 6.16 | 3 | Pass |
+| Warning mark on fill | `#EA580C` | `#FFF7ED` | 3.35 | 3 | Pass |
+| Error mark on fill | `#DC2626` | `#FEF2F2` | 4.41 | 3 | Pass |
+| Info mark on fill | `#475569` | `#E9EEF4` | 6.50 | 3 | Pass |
+| Gap edge on card | `#8E8E96` | `#FFFFFF` | 3.25 | 3 | Pass |
+| Gap edge on canvas | `#8E8E96` | `#FAFAFA` | 3.11 | 3 | Pass |
+| Container border on card | `#D4D4D8` | `#FFFFFF` | 1.48 | none | Decorative |
+| Container border on canvas | `#D4D4D8` | `#FAFAFA` | 1.42 | none | Decorative |
+| Connector on card | `#A1A1AA` | `#FFFFFF` | 2.56 | none | Decorative |
+| Connector on canvas | `#A1A1AA` | `#FAFAFA` | 2.46 | none | Decorative |
 
-The gap edge was Violet L2 (2.01:1 on white) in version 0.1 and is now Violet D2. A heat grid
-cell label is Navy on the two lightest steps of the magnitude scale and white on the three
-darkest; white on step 2 would be 3.75:1 and is not used.
+The ratios are the WCAG 2.x relative-luminance ratios of the Light values in `web/src/styles/theme.css`
+(recomputed 2026-12-18). The earlier heat-grid label rows tested a magnitude scale that `theme.css` no
+longer carries and are removed; the signal scales are tested in `web/src/styles/theme.test.ts`.
 
 Deliberately outside the table:
 
-- `text-disabled` `#A4A9B1` on white is 2.36:1. WCAG exempts inactive controls; it is used for
-  nothing else.
-- `border-subtle` and `border-hairline` are decorative (1.3:1), as are `border-container` and
-  `connector` in the last four rows of the table. No meaning depends on any of them: a
-  container's edge and a connector only group what the text and the status shape already say.
-- The seven bright secondaries (Green `#1EFF8F`, Yellow `#EAFF00`, Gold `#FFE900`, Cyan
-  `#4AD4FF`, Orange `#FFC600`, Violet `#A29AFF`, Reef `#FF7C56`) are all below 3:1 on white.
-  They are never text or thin lines on a light surface. Cyan is used once, as the focus ring
-  on Navy.
+- `text-disabled` `#686872` is 5.51:1 on white and 5.01:1 on subtle, so it meets 4.5:1 and is still
+  used for disabled controls only.
+- `border-subtle` and `border-hairline` are decorative, as are `border-container` and `connector` in
+  the last four rows of the table. No meaning depends on any of them: a container's edge and a
+  connector only group what the text and the status shape already say.
 
 ## Type
 
@@ -189,8 +183,7 @@ served from `'self'`.
 
 | Family | Role | Weights |
 | :--- | :--- | :--- |
-| Schibsted Grotesk | Headings | 600, 700 |
-| Geist | Body, interface, figures (tabular numerals) | 400, 500, 600 |
+| Geist | Headings, body, interface, figures (tabular numerals) | 400, 500, 600 |
 | Geist Mono | Evidence page and trace drawer only: ids, hashes, file names | 400, 500 |
 
 Fallback stack: `system-ui, sans-serif`; `ui-monospace, monospace` for mono.
@@ -365,10 +358,10 @@ The sets added at review 2 (ruling 7), and why each shape:
   no shape has two meanings: filled circle, dashed ring and ring belong to module state only,
   triangle and square to change state only, and the slashed circle is "Not assessable" in
   both.
-- **"Delivered with gaps" is the dashed ring in the gap colours** (`#514D80` text, dashed
-  `#827BCC` edge, white fill), because what it reports is gaps. It is not the half-filled
+- **"Delivered with gaps" is the dashed ring in the gap colours** (`#52525B` text, dashed
+  `#8E8E96` edge, white fill), because what it reports is gaps. It is not the half-filled
   circle, which means under way, and not a warning.
-- **"Changed" is the triangle in the action colours** (`#001AFF` on `#E5E8FF`): something to
+- **"Changed" is the triangle in the action colours** (`#1D4ED8` on `#EFF6FF`): something to
   look at, not something wrong, so it does not wear the warning colour. Its shape differs from
   Unchanged and Not assessable, so the colour is never the only cue.
 - **"Unreadable" is one state with one word** for a file that could not be read or was
@@ -466,7 +459,7 @@ How the previous palette was tested (palette validator, light mode, white surfac
 
 A heat grid uses the magnitude scale below; an empty cell stays `surface-card`.
 
-Other scales:
+Other scales (older; the Signal scales below supersede them for every visual the colour-as-signal build touches):
 
 | Job | Steps |
 | :--- | :--- |
@@ -499,7 +492,7 @@ slot reads "n.a." (see Gap states).
 
 One scale per meaning, never reused for another (`DESIGN.md` § "Colour as signal in charts, tables and visuals"; ruling `docs/rulings/2026-11-27-colour-signal-build.md`). These scales supersede the older magnitude and baseline scales above for every visual the colour-as-signal build touches. The diverging scale (difference from a base) is its own scale with its own tokens, although its hexes equal position-3 and worse-1. Contrast is WCAG 2.x of `text-primary` on the step, two decimals; the contrast of `scale-amount-edge`, the category colours, the marks and the cap bands is not a text ground and is recorded for reference.
 
-- C1: status never uses green, except cap band 1, told apart from a status by its form.
+- C1: status never uses green, except cap band 1, told apart from a status by its form. The cap-band tokens are kept in `theme.css`, but no spending-cap bar is drawn in the UI (F-5, `docs/rulings/2026-12-16-coverage-and-start-run-design-grill.md`).
 - C2: better and worse are one level each, a mark plus a tint, always with the up or down glyph and the word; the direction comes only from `signal.ts`.
 - C6: the category palette is the eight colours in order; slots 1, 2 and 7 are left out where better/worse, status marks or blue chrome are present; further categories share slot 8 with their own words.
 
@@ -541,6 +534,8 @@ One scale per meaning, never reused for another (`DESIGN.md` § "Colour as signa
 | cap band | 70 to under 85 | `cap-band-3` | `#D97706` | 6.21 |
 | cap band | 85 to under 100 | `cap-band-4` | `#DA4E16` | 4.79 |
 | cap band | 100 or more | `cap-band-5` | `#DC2626` | 4.10 |
+
+The cap-band rows are retained for the token set only; no spending-cap bar is drawn in the UI (F-5).
 
 ## Theme values
 
@@ -715,7 +710,7 @@ Four rules (ruling 6, amended 2026-12-11 and 2026-12-12: D598, D639, D643): only
 | One-off | Traced paragraph, row or figure | A quiet tint eases in while its sources drawer is open, and clears when it closes | 200ms, `cubic-bezier(.2,0,0,1)` |
 
 Loading anywhere else is the static skeleton, never a spinner: a list that is still loading
-is not live run state. Spend, elapsed time and every other figure change to the new value with no animation. Hover
+is not live run state. Elapsed time and every other figure change to the new value with no animation. Hover
 and focus change state at once, with two exceptions: the shell rail, whose width eases over 200ms
 (owner, 2026-12-12, D618), and a moving highlight, where one highlight may slide to the hovered or
 focused item within 200ms (screener and summary rows, command palette, shell rail items; owner,
@@ -727,12 +722,13 @@ Motion PR size gates count non-key build lines separately from answer keys (D836
 
 ## Rulings
 
-The owner ruled on this system at review 1; [decision 0003](../decisions/0003-design-track.md)
+The owner ruled on this system at review 1; decision 0003 (no longer in the repository)
 ("Rulings at review 1") is the record and governs. As applied here:
 
-- **Accepted as proposed:** the violet canvas `#F6F5FF`, the Ultramarine primary button,
-  Schibsted Grotesk with Geist and Geist Mono, and the muted chart colours that pass 3:1.
-- **No dark mode.**
+- **Accepted as proposed at review 1 (since superseded):** the violet canvas, the Ultramarine primary
+  button, Schibsted Grotesk with Geist and Geist Mono, and the muted chart colours that pass 3:1. The
+  current tokens are the tables above: canvas `#FAFAFA`, primary `#1D4ED8`, Geist for headings and body.
+- **Themes:** Light, Dark and Dim (`theme.css`; `DESIGN.md`). The first system had no dark mode.
 - **Charts** are built with Recharts; its decision record is written at D2a.
 - **One primitive library:** React Aria. No Radix, no Base UI. Animate UI is imported only as its React Aria variants and its library-free effects.
 - **React Bits:** nothing is taken from it; count-up is removed and no numeral animates.
@@ -808,15 +804,15 @@ After review 2 (owner, 2026-11-13, in the design system session; not yet in deci
 
 Nothing here is ruled and nothing above is changed by it. These rows would be added or changed if
 the owner rules the recommended options of [States 2](states-2.md) as proposed in the draft
-[decision 0013](../decisions/0013-states-2.md). Until then the tables above stand. Detail and
+decision 0013 (no longer in the repository). Until then the tables above stand. Detail and
 sources are in States 2.
 
 | Row | Proposed change |
 | :--- | :--- |
 | Run states | "Capped" becomes "Stopped" (the store's `stopped`, whatever the reason): triangle, warning, no new shape. "Interrupted" keeps shape and tone; it narrows to a run with no end record. The set: Queued, Running, Finished, Failed, Stopped, Rejected, Interrupted: seven states, seven shapes |
-| A reason beside a run state | Never a state. One or two label badges (word only, neutral) after the state badge, and one fixed sentence where there is room. Proposed labels: "Spending cap", "Spend not known", "Cost control", "By the analyst", "Model service" |
+| A reason beside a run state | Never a state. One or two label badges (word only, neutral) after the state badge, and one fixed sentence where there is room. Proposed labels: "By the analyst", "Model service"; the spend and cost labels ("Spending cap", "Spend not known", "Cost control") are retired by F-5 because no spend or cap is drawn |
 | Gap states | Add "Confidence not scored", wording "Not scored": the text itself in `text-tertiary` where the scale would be, with one sentence saying why. Never 0, never a badge, never a blank beside scored modules |
-| Missing figure | Spend not known uses the existing row: "n.a.", a note saying why, no progress bar |
+| Missing figure | A missing figure uses the existing row: "n.a.", a note saying why, no progress bar (the spend-not-known case is retired by F-5: no spend is drawn) |
 | Module state | No state added. A module that ran with an optional producer missing keeps "Delivered" or "Delivered with gaps" and carries the label badge "Reduced inputs" and one sentence naming what it ran without. A module not run because a module it needs was not delivered reads "Not assessable" with a sentence naming that module; "Not run" keeps its rule |
 
 **Components.** One row would be added:
@@ -828,11 +824,11 @@ sources are in States 2.
 A confidence band is not a state: it never takes a status badge or a status colour.
 
 **Contrast.** Three pairs the proposal uses are not in the table above. They were computed in the
-states 2 task with the same formula (WCAG 2.1 relative luminance), not by this system's script; the
+states 2 task with the same formula (WCAG 2.x relative luminance), not by this system's script; the
 two marks are pairs the merged run alert already draws:
 
 | Pair | Foreground | Background | Ratio | Needs | Result |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| Secondary text on canvas | `#474A4F` | `#F6F5FF` | 8.23 | 4.5 | AAA |
-| Warning mark on card | `#997700` | `#FFFFFF` | 4.21 | 3 | Pass |
-| Error mark on card | `#A54C48` | `#FFFFFF` | 5.63 | 3 | Pass |
+| Secondary text on canvas | `#52525B` | `#FAFAFA` | 7.41 | 4.5 | AAA |
+| Warning mark on card | `#EA580C` | `#FFFFFF` | 3.56 | 3 | Pass |
+| Error mark on card | `#DC2626` | `#FFFFFF` | 4.83 | 3 | Pass |

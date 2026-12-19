@@ -23,7 +23,7 @@ or needs owner decision.
 | 14 (Credit Snapshot) | Retired: the `.xlsx` Credit Snapshot workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); no Bloomberg-formula workbook to build | [Report](work-pc/checklists/REPORT.md) R21 | |
 | 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | Report R14; [Coverage](work-pc/checklists/COVERAGE.md) C11 | |
 | W1 | Remove Brave and Tavily web search; replace with Copilot's native search if the Python service can call it, or an approved alternative. Tests on the work PC; patch back for repository review | Platform P7; Signal S10; Report R12, R13 | |
-| W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps shown to bind; owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
+| W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps enforced by the service (no cap is drawn in the UI, F-5); owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
 | W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | Coverage C12 | |
 | W4 | The desk's real RV book read as saved | Coverage C1, C2 | |
 | W5 | Teams cards posted to a test channel in light and dark themes (#596 D3), no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |

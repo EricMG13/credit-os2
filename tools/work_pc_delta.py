@@ -301,7 +301,7 @@ def packs(syncs: Path) -> tuple[list[tuple[int, date, Path]], list[Path]]:
     named, other = [], []
     for entry in sorted(syncs.iterdir()) if syncs.is_dir() else []:
         parsed = parse_pack_name(entry.name)
-        if parsed is not None and entry.is_dir():
+        if parsed is not None and entry.is_dir() and not entry.is_symlink():
             named.append((*parsed, entry))
         else:
             other.append(entry)
@@ -355,6 +355,11 @@ def _write_text_atomic(path: Path, text: str) -> None:
         raise
 
 
+def commit_utc_date(committer_iso: str) -> str:
+    """The UTC calendar date of a `%cI` timestamp, the date prune and --keep-days count in."""
+    return datetime.fromisoformat(committer_iso).astimezone(UTC).date().isoformat()
+
+
 def write_pack(root: Path, base: str, head: str, number: int | None = None) -> Path:
     previous = last_pack_number(root)
     if number is None:
@@ -367,7 +372,7 @@ def write_pack(root: Path, base: str, head: str, number: int | None = None) -> P
     commit_date = git(root, "log", "-1", "--format=%cI", head).strip()
     syncs = root / PACK_DIR / "syncs"
     syncs.mkdir(parents=True, exist_ok=True)
-    out = syncs / f"{number:03d}_{commit_date[:10]}_{base[:7]}-{head[:7]}"
+    out = syncs / f"{number:03d}_{commit_utc_date(commit_date)}_{base[:7]}-{head[:7]}"
     sync = {
         "base": base,
         "head": head,
