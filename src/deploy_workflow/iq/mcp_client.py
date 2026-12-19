@@ -104,8 +104,7 @@ def _post(
             clock=wire.clock,
             headers=headers,
         )
-    # post_json can raise past its handlers (L6): fail closed, logged by type and frames only.
-    except Exception as error:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001 -- fail closed: fetch_refused, logged
         safelog.error_frames(_LOG, "mcp request", error)
     if sent is None or sent[1] is None:
         raise McpRefused("fetch_refused")
@@ -258,8 +257,18 @@ def _encodable(tool: object) -> bool:
     return True
 
 
+def _serialisable(arguments: object) -> bool:
+    if type(arguments) is not dict or not outbound.json_value(arguments):
+        return False
+    try:
+        _canonical(arguments)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
 def call_tool(server: Server, wire: Wire, tool: str, arguments: Mapping[str, object]) -> str:
-    if not _encodable(tool) or type(arguments) is not dict or not outbound.json_value(arguments):
+    if not _encodable(tool) or not _serialisable(arguments):
         raise ValueError("bad_request")
     return _request(
         server, wire, "tools/call", {"name": tool, "arguments": arguments, "_meta": _META}

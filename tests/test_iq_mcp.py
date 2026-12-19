@@ -272,15 +272,13 @@ def test_replies_the_client_does_not_implement_are_refused():
         _assert_refused(Net([Reply(200, media, b"\xff")]), "tools/call", "bad_reply")
 
     inside_string = (
-        '{"jsonrpc":"2.0","id":"req-1","result":{"content":[{"type":"text","text":"a'.encode()
-        + b"\xff"
-        + b'"}]}}'
+        b'{"jsonrpc":"2.0","id":"req-1","result":{"content":[{"type":"text","text":"a\xff"}]}}'
     )
     _assert_refused(Net([Reply(200, "application/json", inside_string)]), "tools/call", "bad_reply")
     split_string = (
-        'data: {"jsonrpc":"2.0","id":"req-1","result":{"content":[{"type":"text","text":"a\n'
-        'data: b"}]}}\n\n'
-    ).encode()
+        b'data: {"jsonrpc":"2.0","id":"req-1","result":{"content":[{"type":"text","text":"a\n'
+        b'data: b"}]}}\n\n'
+    )
     _assert_refused(Net([Reply(200, "text/event-stream", split_string)]), "tools/call", "bad_reply")
 
     prefix = '{"jsonrpc":"2.0","id":"req-1","result":{"resultType":"complete","content":'
