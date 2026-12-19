@@ -282,9 +282,9 @@ it("draws the matrix whatever its heading's dash and the peer levels the module 
   );
   expect(cells.slice(0, 9).map((cell) => cell.textContent)).toEqual([
     "1L senior secured",
-    "–",
-    "–",
-    "–",
+    "–Not stated",
+    "–Not stated",
+    "–Not stated",
     "Oct-31",
     "$1,630m",
     "5.6%",

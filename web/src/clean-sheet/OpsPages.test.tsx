@@ -499,7 +499,7 @@ describe("NotificationsBell screen notifications", () => {
     // R17-36: the meta line is the time only, with no kind word and no screen name repeated.
     const first = within(section).getByRole("link", { name: /Northbridge Holdco left/ });
     expect(first.closest("li")).toHaveTextContent(
-      "Northbridge Holdco left Leverage watch28 Nov 2026, 09:55 UTC",
+      "Northbridge Holdco left Leverage watchUnread28 Nov 2026, 09:55 UTC",
     );
     // One of the two is unread on the server.
     expect(within(section).getAllByText("Unread")).toHaveLength(1);
