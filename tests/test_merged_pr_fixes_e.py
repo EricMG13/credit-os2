@@ -1,0 +1,97 @@
+"""Merged-PR review fixes, group E (findings 19, 20, 22, 23)."""
+
+import pytest
+
+from deploy_vii.contracts import Span
+from deploy_vii.live.tools import ToolError
+from deploy_workflow.intel import email_parsers as ep
+from deploy_workflow.intel.news_pack import _scrub_urls
+from deploy_workflow.statement_lines import line_table
+
+
+def _spans(rows: list[str]) -> dict[int, Span]:
+    return {i + 1: Span(locator=f"line:{i + 1}", text=t) for i, t in enumerate(rows)}
+
+
+@pytest.mark.parametrize("host", ["bit.ly/3abc", "t.me/x", "example.us/x", "example.finance/x"])
+def test_short_and_country_hosts_are_still_dropped(host: str) -> None:
+    assert _scrub_urls(f"x {host} y") == "x y"
+
+
+def test_dotted_prose_with_slash_is_not_a_host() -> None:
+    text = "Leverage fell: net.debt/EBITDA 4.1x"
+    assert _scrub_urls(text) == text
+
+
+def test_lowercase_portal_style_host_is_still_dropped() -> None:
+    assert _scrub_urls("see portal.example.com/x later") == "see later"
+
+
+@pytest.mark.parametrize(
+    ("subject", "issuer"),
+    [
+        ("Fitch Upgrades Acme's Senior Secured Notes to 'BB'", "Acme"),
+        ("Fitch Affirms Foo's Long-Term IDR at 'B'", "Foo"),
+    ],
+)
+def test_fitch_issuer_ends_at_possessive_before_debt_term(subject: str, issuer: str) -> None:
+    match = ep._FITCH_RE.match(subject)
+    assert match is not None
+    assert match[1] == issuer
+
+
+def test_header_without_two_trailing_years_clears_the_column_count() -> None:
+    rows = [
+        "Notes 2023 2022",
+        "Revenue 5,6 1,234 1,100",
+        "2023 2022 Change",
+        "Revenue 12,5 1,234 1,100",
+    ]
+    with pytest.raises(ToolError, match=r"line:4 of s1"):
+        line_table(_spans(rows), "line:1-4", "s1")
+
+
+def test_data_row_with_two_years_does_not_reset_a_three_column_header() -> None:
+    rows = ["2023 2022 2021", "Maturity in June 2024 2025", "Revenue 12,5 1,234 1,100"]
+    with pytest.raises(ToolError, match=r"line:3 of s1"):
+        line_table(_spans(rows), "line:1-3", "s1")
+
+
+def test_two_data_rows_with_two_years_stay_cleared() -> None:
+    rows = [
+        "2023 2022 2021",
+        "Maturity in June 2024 2025",
+        "Due in May 2026 2027",
+        "Revenue 12,5 1,234 1,100",
+    ]
+    with pytest.raises(ToolError, match=r"line:4 of s1"):
+        line_table(_spans(rows), "line:1-4", "s1")
+
+
+def test_range_starting_with_a_data_row_sets_no_columns() -> None:
+    rows = ["Maturity in June 2024 2025", "Revenue 12,5 1,234 1,100"]
+    with pytest.raises(ToolError, match=r"line:2 of s1"):
+        line_table(_spans(rows), "line:1-2", "s1")
+
+
+@pytest.mark.parametrize(
+    "header", ["Year ended 31 December 2023 2022", "Year ended December 31, 2025 2024"]
+)
+def test_period_label_header_sets_two_columns_so_note_ref_is_exempt(header: str) -> None:
+    line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
+
+
+@pytest.mark.parametrize("header", ["Senior Notes 2030 2032", "£m 2023 2022"])
+def test_non_period_label_line_sets_no_columns(header: str) -> None:
+    with pytest.raises(ToolError, match=r"line:2 of s1"):
+        line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
+
+
+def test_period_label_header_then_data_row_with_years_clears_columns() -> None:
+    rows = [
+        "Year ended 31 December 2023 2022 2021",
+        "Due in May 2026 2027",
+        "Revenue 12,5 1,234 1,100",
+    ]
+    with pytest.raises(ToolError, match=r"line:3 of s1"):
+        line_table(_spans(rows), "line:1-3", "s1")

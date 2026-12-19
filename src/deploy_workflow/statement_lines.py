@@ -32,6 +32,7 @@ from deploy_vii.source_context import SourceContextReview
 from deploy_vii.statement_extract import (
     ExtractedLabelPart,
     ExtractedTable,
+    _is_period_label,
     extract_statement_lines,
 )
 
@@ -169,6 +170,18 @@ def _value_columns(header: str) -> int | None:
     return count if count >= 2 else None
 
 
+def _sets_columns(line: str) -> bool:
+    """Whether a header-like `line` may set the table's value-column count: the count comes only
+    from a line the extractor itself reads as a header line (`_header_cells` accepts it and the
+    label before its trailing years passes DVII's `_is_period_label`)."""
+    if _header_cells(line) is None:
+        return False
+    tokens = line.split()
+    while tokens and _YEAR.fullmatch(tokens[-1]):
+        tokens.pop()
+    return _is_period_label(" ".join(tokens))
+
+
 def _unreadable_cells(line: str, columns: int | None = None) -> list[str]:
     """The trailing value cells of a line that the extractor cannot read (`_UNREADABLE`), in line
     order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value.
@@ -228,6 +241,7 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
     first, last = _range_of(item)
     texts = []
     columns: int | None = None
+    cleared = False
     for number in range(first, last + 1):
         span = spans.get(number)
         if span is None:
@@ -235,7 +249,17 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
         if "\n" in span.text:
             raise ToolError(f"line:{number} of {source_id} holds a newline and cannot be ranged")
         if _is_header(span.text):
-            columns = _value_columns(span.text) or columns
+            # Only a line DVII reads as a header (its period-label rule) sets the count; a
+            # header-like line it rejects (`2023 2022 Change`), a data row such as `Maturity in
+            # June 2024 2025`, or a count that disagrees with the one held clears it for the rest
+            # of the range, so every cell is checked (fail closed).
+            found = _value_columns(span.text) if _sets_columns(span.text) else None
+            if cleared or columns not in (None, found):
+                columns, cleared = None, True
+            elif found is None:
+                columns = None
+            else:
+                columns = found
         if unreadable := _unreadable_cells(span.text, columns):
             # Fail closed: the extractor would drop the line (or read it without these cells)
             # and a negative row such as an operating loss would vanish without a flag.

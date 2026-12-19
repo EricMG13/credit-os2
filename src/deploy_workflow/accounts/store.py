@@ -12,15 +12,17 @@ import json
 import ntpath
 import os
 import sqlite3
+import stat
 import sys
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
 
+from deploy_workflow import platform_io
 from deploy_workflow.accounts import analyst_names
 
 PROFILE_TYPES = ("reader", "analyst", "admin")
@@ -255,6 +257,8 @@ def _apply_migration(db: sqlite3.Connection, version: int) -> None:
         if _schema_version(db) >= version:
             return
         db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        if version == _BACKUP_BEFORE_VERSION:
+            _backup_before_destructive(db)
         db.executescript(MIGRATIONS[version - 1])
         db.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
@@ -293,6 +297,117 @@ def _check_made_here(db: sqlite3.Connection, path: Path) -> None:
             f"the account store {path} at schema version {version} was made by another build"
             " whose migrations differ from this one's: open it with the build that made it"
         )
+
+
+_BACKUP_BEFORE_VERSION = 4
+_BACKUP_TABLES = ("accounts", "passcodes")
+_BACKUP_MISMATCH = (
+    "the account store has an earlier copy named accounts.db.before-v4 that is not a private"
+    " regular file matching it: move that old copy aside and start again"
+)
+
+
+def _dump(db: sqlite3.Connection) -> str:
+    return "\n".join(db.iterdump())
+
+
+def _fsync_path(path: Path) -> None:
+    # Windows needs write access to flush a file; elsewhere read-only is enough.
+    flags = (os.O_RDWR if _IS_WINDOWS else os.O_RDONLY) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _accept_existing_backup(backup: Path, db: sqlite3.Connection) -> None:
+    """Accept `backup` only when it is a private regular file whose content equals the live store."""
+    try:
+        info = backup.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise StoreError(_BACKUP_MISMATCH)
+        if not _IS_WINDOWS and (info.st_mode & _OTHERS_ANY or info.st_uid != os.geteuid()):
+            raise StoreError(_BACKUP_MISMATCH)
+        copy = sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
+        try:
+            same = _dump(copy) == _dump(db)
+        finally:
+            copy.close()
+    except (OSError, sqlite3.Error) as exc:
+        raise StoreError(_BACKUP_MISMATCH) from exc
+    if not same:
+        raise StoreError(_BACKUP_MISMATCH)
+
+
+_COPY_FAILED = "the account store could not be copied before its upgrade, so it was not upgraded"
+
+
+def _copy_error(exc: Exception) -> StoreError:
+    return StoreError(f"{_COPY_FAILED}: {exc.__class__.__name__}")
+
+
+def _copy_live_store(live: Path, destination: sqlite3.Connection) -> None:
+    """Copy the v3 store through a second read-only connection: SQLite's backup cannot finish
+    from the connection that holds the write lock, so the copy waits for no one."""
+    with closing(
+        sqlite3.connect(f"{live.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
+    ) as source:
+        source.row_factory = sqlite3.Row
+        before = _BACKUP_BEFORE_VERSION - 1
+        if _made_by(source) != (before, scripts_hash(before)):
+            raise StoreError("the account store changed during its upgrade: open it again")
+        source.backup(destination)
+    mode = destination.execute("PRAGMA journal_mode=DELETE").fetchone()
+    if mode is None or str(mode[0]).lower() != "delete":
+        raise StoreError(f"{_COPY_FAILED}: the copy is not a single file")
+
+
+def _backup_before_destructive(db: sqlite3.Connection) -> None:
+    """Under the write lock, copy the store to `accounts.db.before-v4` (the live file's mode)
+    before migration 4 drops passcodes, and make the copy durable. An existing copy is accepted
+    only if it matches the store; the copy is installed with a link so it never overwrites one.
+    StoreError when the copy cannot be made or an existing one does not match, so the migration
+    does not run."""
+    live_name = str(db.execute("PRAGMA database_list").fetchone()[2])
+    if not live_name:
+        return  # in-memory store: no file to lose
+    counts = (db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in _BACKUP_TABLES)
+    if not any(counts):
+        return  # a store with no accounts or passcodes (a fresh install) has nothing to lose
+    live = Path(live_name)
+    backup = live.with_name(f"{live.name}.before-v{_BACKUP_BEFORE_VERSION}")
+    if backup.exists() or backup.is_symlink():
+        _accept_existing_backup(backup, db)
+        try:
+            _fsync_path(backup)
+            platform_io.fsync_directory(backup.parent)
+        except OSError as exc:
+            raise _copy_error(exc) from exc
+        return
+    staged = backup.with_name(f".{backup.name}-{os.getpid()}-{time.monotonic_ns()}.tmp")
+    try:
+        descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(descriptor)
+    except OSError as exc:
+        staged.unlink(missing_ok=True)
+        raise _copy_error(exc) from exc
+    try:
+        with closing(sqlite3.connect(staged, timeout=_BUSY_SECONDS)) as destination:
+            _copy_live_store(live, destination)
+        if not _IS_WINDOWS:
+            staged.chmod(live.stat().st_mode & 0o777)
+        _fsync_path(staged)
+        try:
+            os.link(staged, backup)
+        except FileExistsError:
+            _accept_existing_backup(backup, db)
+        platform_io.fsync_directory(backup.parent)
+    except (OSError, sqlite3.Error) as exc:
+        raise _copy_error(exc) from exc
+    finally:
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            staged.with_name(staged.name + suffix).unlink(missing_ok=True)
 
 
 def _migrate(db: sqlite3.Connection) -> None:

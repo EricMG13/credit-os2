@@ -300,8 +300,19 @@ def test_interrupt_stops_only_started_children_and_never_relaunches(
             stopped.add(pid)
         kill(pid, sig)
 
-    def reject_group_signal(*args, **kwargs):
-        pytest.fail("driver tried to signal a process group")
+    real_killpg = os.killpg
+    group_kills = set()
+
+    def child_group_signal(pgid, sig):
+        assert pgid in {child.pid for child in codex_children.values()}, (
+            f"driver tried to signal group {pgid}, not a Codex child's own"
+        )
+        assert pgid != os.getpgrp()
+        group_kills.add(pgid)
+        try:
+            real_killpg(pgid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass  # the group is already gone (the child was reaped): nothing to kill
 
     def interrupt_batch_wait(*args, **kwargs):
         nonlocal interrupted
@@ -316,7 +327,7 @@ def test_interrupt_stops_only_started_children_and_never_relaunches(
         raise KeyboardInterrupt
 
     monkeypatch.setattr(os, "kill", stop_child)
-    monkeypatch.setattr(os, "killpg", reject_group_signal)
+    monkeypatch.setattr(os, "killpg", child_group_signal)
     monkeypatch.setattr(driver, "_wait_batch", interrupt_batch_wait)
     first_peer = SECOND if placed_sibling else "unreleased"
     try:
@@ -326,6 +337,7 @@ def test_interrupt_stops_only_started_children_and_never_relaunches(
 
     assert interrupted and isinstance(code, int) and code != 0
     assert stopped == {codex_children[module].pid for module in unfinished}
+    assert group_kills == {codex_children[module].pid for module in unfinished}
     assert all(child.returncode is not None for child in codex_children.values())
     expected = {placed}
     if placed_sibling:

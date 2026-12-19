@@ -721,7 +721,7 @@ def _resolve_retained_authority(
 
 
 def _existing_attempt_authority(
-    authority_path: Path, review_path: Path, ctx: _AttemptCtx
+    authority_path: Path, review_path: Path, ctx: _AttemptCtx, current: HandoffTask
 ) -> tuple[AdmittedSignalSet, bytes | None]:
     if authority_path.is_symlink() or review_path.is_symlink():
         raise SignalAuthorityRevoked("signal_authority_symlink")
@@ -749,7 +749,7 @@ def _existing_attempt_authority(
         auth_bytes = authority_path.read_bytes()
     elif ctx.retained is not None:
         _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
-        _put(authority_path, auth_bytes)
+        current.retain(_put, authority_path, auth_bytes)
     elif ctx.execution == "live-provider" or ctx.verifier is not None or ctx.module_id == "CP-NEWS":
         raise SignalAuthorityRevoked("signal_authority_missing")
     module_admitted = (
@@ -808,7 +808,9 @@ def _prepare_attempt_response(
             directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
         )
     if response_path.exists():
-        admitted, existing_auth = _existing_attempt_authority(authority_path, review_path, ctx)
+        admitted, existing_auth = _existing_attempt_authority(
+            authority_path, review_path, ctx, current
+        )
         return response_path.read_bytes(), admitted, existing_auth
     if response is None:
         verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
@@ -1324,6 +1326,7 @@ class _ModuleLoop:
     _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _persistence_changed: threading.Condition = field(default_factory=threading.Condition)
     _active_writers: int = 0
+    _writers_by_module: dict[str, int] = field(default_factory=dict)
     _purging: bool = False
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
@@ -1336,24 +1339,32 @@ class _ModuleLoop:
     purged_modules: set[str] = field(default_factory=set)
 
     @contextlib.contextmanager
-    def _persist(self) -> Iterator[None]:
+    def _persist(self, module_id: str) -> Iterator[None]:
         with self._persistence_changed:
             if self._purging:
                 raise ModuleHalted("cpos_halted: revocation purge started")
             self._active_writers += 1
+            self._writers_by_module[module_id] = self._writers_by_module.get(module_id, 0) + 1
         try:
             yield
         finally:
             with self._persistence_changed:
                 self._active_writers -= 1
+                if not (left := self._writers_by_module[module_id] - 1):
+                    del self._writers_by_module[module_id]
+                else:
+                    self._writers_by_module[module_id] = left
                 if not self._active_writers:
                     self._persistence_changed.notify()
 
-    def stop_persistence(self) -> None:
+    def stop_persistence(self) -> frozenset[str]:
+        """Refuse new writes and wait for the open ones; return the modules still writing."""
         with self._persistence_changed:
             self._purging = True
-            if not self._persistence_changed.wait_for(lambda: self._active_writers == 0, 1.0):
-                raise _PersistenceDrainTimeout
+            if self._persistence_changed.wait_for(lambda: self._active_writers == 0, 1.0):
+                return frozenset()
+            # _purging is set, so no module can join this set from here on
+            return frozenset(self._writers_by_module)
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
         with self._admitted_lock:
@@ -1585,7 +1596,7 @@ class _ModuleLoop:
             (),
             accepted=accepted,
             proceed=_checked_proceed,
-            persistence=self._persist,
+            persistence=partial(self._persist, module_id),
             on_admitted_signal=partial(self._record_in_flight, module_id),
             admitted_signal=admitted,
             signal_authority_verifier=self.signal_authority_verifier,
@@ -2180,11 +2191,15 @@ def _purge_unpublished_on_revocation(
     pending: tuple[Path | None, Path | None] = (None, None),
 ) -> None:
     """Purge all unpublished revoked-module content across the 6 output trees."""
-    modules.stop_persistence()
+    # A module whose writer is still stalled keeps its files (the writer holds them): the rest
+    # is purged, and the timeout is raised at the end so the incomplete note is recorded.
+    held = modules.stop_persistence()
     directory = modules.directory
     all_affected = modules.affected_modules_on_revocation() | modules.purged_modules
-    affected = all_affected - modules.purged_modules
+    affected = all_affected - modules.purged_modules - held
     if not affected and modules.purged_modules:
+        if held:
+            raise _PersistenceDrainTimeout
         return
     staging, delivery_manifest = pending
     _purge_live_tree(directory, affected)
@@ -2197,13 +2212,15 @@ def _purge_unpublished_on_revocation(
     )
     remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
     keep_shas = set(preserved_shas) | {
-        _sha(raw) for mod, raw in retained.items() if mod not in all_affected
+        _sha(raw) for mod, raw in retained.items() if mod not in all_affected or mod in held
     }
     _purge_inputs(directory, remove_shas, keep_shas)
     if _is_plain_dir(inputs := directory / "inputs"):
         (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
     _purge_staging(staging, delivery_manifest)
     modules.purged_modules.update(affected)
+    if held:
+        raise _PersistenceDrainTimeout
 
 
 def _purge_after_stop(

@@ -86,6 +86,9 @@ _BBG_SECTIONS = {
 # "Foo' new loan"), not when the name continues ("McDonald's Corporation").
 _RATING_SYMBOL = r"(?:Aaa|Aa[1-3]|A[1-3]|Baa[1-3]|Ba[1-3]|B[1-3]|Caa[1-3]?|Ca|C)(?!\w)"
 _POSSESSIVE_END = rf"['\u2019]s?\s+(?-i:(?=[a-z]|[A-Z]{{2,6}}\b|{_RATING_SYMBOL}))"
+_FITCH_POSSESSIVE_END = (
+    rf"['\u2019]s\s+(?-i:(?=Senior\b|Long-Term\b|Short-Term\b|Term\b|Notes\b|Subordinated\b))"
+)
 _MOODYS_RE = _rc(
     r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"
     r"(?:assigns\s+\S+\s+to\s+|places\s+on\s+review\s+|(?P<verb>[A-Za-z-]+)\s+)"
@@ -94,7 +97,7 @@ _MOODYS_RE = _rc(
 _FITCH_RE = _rc(
     r"(?i)^(?:Fitch(?:\s+Ratings)?\s+)?(?:Affirms|Upgrades|Downgrades|Assigns|Revises|"
     r"Withdraws|Places)\s+([A-Z][A-Za-z0-9&.,'() -]{1,80}?)"
-    rf"(?={_POSSESSIVE_END}|\s+(?:at|to|on)\b|,\s+outlook\b|$)"
+    rf"(?={_POSSESSIVE_END}|{_FITCH_POSSESSIVE_END}|\s+(?:at|to|on)\b|,\s+outlook\b|$)"
 )
 _LFI_RE = _rc(
     rf"(?i)^(?:\[(?P<bcat>{_LFI_ALT})\]\s*[:|\-\u2013\u2014]?\s*(?P<brest>.*)|"
