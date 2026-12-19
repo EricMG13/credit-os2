@@ -68,7 +68,7 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
   );
   const resource = useResource(load);
   const files = resource.value ?? preloaded;
-  const { error } = resource;
+  const { error, retry } = resource;
   return (
     <Tile
       span={12}
@@ -81,7 +81,14 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
           Loading the model and calculation files…
         </p>
       )}
-      {error && <p role="status">{error}</p>}
+      {error && (
+        <div className="grid justify-items-start gap-3">
+          <p role="status">{error}</p>
+          <Button color="secondary" size="sm" onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      )}
       {files && files.length > 0 && (
         <ul
           aria-label="Model and calculation file list"

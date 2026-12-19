@@ -485,6 +485,43 @@ def _write_real_run(layout: Layout, spec: _RealRunSpec) -> str:
     return run_id
 
 
+def synthetic_call_row(run_id: str, issuer_id: str) -> dict[str, Any]:
+    """A calls.jsonl row with every field ``CallRecord`` requires (live-provider fixture)."""
+    return {
+        "schema_version": "model-call/1",
+        "run_id": run_id,
+        "case_id": issuer_id,
+        "pathway": "credit_snapshot",
+        "module_id": "CP-1",
+        "step_id": "CP-1",
+        "attempt": 0,
+        "call_index": 0,
+        "config_id": "copilot-sol-medium",
+        "provider": "openai",
+        "requested_model": "gpt-6.1-sol",
+        "reported_model": "gpt-6.1-sol",
+        "requested_effort": "medium",
+        "invocation_digest": _sha256(f"{run_id}:CP-1:0".encode()),
+        "request_id": f"req-{run_id}",
+        "http_status": 200,
+        "started_at": "2026-11-28T08:50:00Z",
+        "first_byte_at": "2026-11-28T08:50:02Z",
+        "finished_at": "2026-11-28T08:51:00Z",
+        "input_tokens": 1000,
+        "cached_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 500,
+        "reasoning_tokens": 0,
+        "reserved_usd": "0.50",
+        "settled_usd": "0.10",
+        "cost_status": "computed",
+        "tool_calls": [],
+        "submit_sha256": None,
+        "error_class": None,
+        "error": None,
+    }
+
+
 def _finalize_real_run(
     layout: Layout,
     run_dir: Path,
@@ -537,14 +574,7 @@ def _finalize_real_run(
     }
     comp_raw = json.dumps(comp, indent=2).encode()
     _put_bytes(run_dir / f"completed-{_sha256(comp_raw)}.json", comp_raw)
-    call_row = {
-        "module_id": "CP-1",
-        "requested_model": "gpt-6.1-sol",
-        "reported_model": "gpt-6.1-sol",
-        "requested_effort": "medium",
-        "started_at": "2026-11-28T08:50:00Z",
-        "settled_usd": "0.10",
-    }
+    call_row = synthetic_call_row(run_id, spec.issuer_id)
     _put_bytes(run_dir / "live/calls.jsonl", (json.dumps(call_row) + "\n").encode())
     _put_bytes(run_dir / "live/loop.json", json.dumps({"config": "copilot-sol-medium"}).encode())
     runs.save(

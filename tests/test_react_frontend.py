@@ -18,6 +18,7 @@ from typing import Any, get_args
 
 import credit_snapshot_case as cs
 import pytest
+from web_serving import short_root
 
 from deploy_workflow import (
     credit_snapshot,
@@ -56,8 +57,7 @@ def web(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def root() -> Iterator[Path]:
-    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as name:
-        yield Path(name)
+    yield from short_root()
 
 
 @pytest.fixture
@@ -1082,7 +1082,7 @@ def test_credit_snapshot_downloads_for_an_admitted_finished_run(
     assert status == 200
     assert headers["Content-Type"] == "text/html; charset=utf-8"
     assert headers["Content-Disposition"] == (
-        f'inline; filename="credit-snapshot-{built.case.issuer_id}-{built.case.as_of}.html"'
+        f'inline; filename="{built.case.issuer_id}-credit-snapshot-{built.case.as_of}.html"'
     )
     assert headers["Content-Security-Policy"] == (
         f"{credit_snapshot_html.STANDALONE_CSP}; frame-ancestors 'none'"
@@ -1103,7 +1103,7 @@ def test_credit_snapshot_download_query_makes_an_attachment(hosted: _Server, roo
     status, body, headers = request(hosted, SNAPSHOT_PATH.format(folder) + "?download=1")
     assert status == 200
     assert headers["Content-Disposition"] == (
-        f'attachment; filename="credit-snapshot-{built.case.issuer_id}-{built.case.as_of}.html"'
+        f'attachment; filename="{built.case.issuer_id}-credit-snapshot-{built.case.as_of}.html"'
     )
     assert headers["Content-Type"] == "text/html; charset=utf-8"
     _parse_snapshot_html(body)

@@ -17,6 +17,7 @@ from typing import Any
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.intel import sanitize
 from deploy_workflow.signal import (
+    ai_ledger,
     ai_view,
     digests,
     email_ingest,
@@ -328,7 +329,10 @@ def _run_digest(req: Req) -> Reply:
             raise store.Conflict(ai_view.capped_run(now))
         if held is not None and held.state == "on":  # the loop decides when it runs
             digests.request_run(req.db, req.person.name, _number(req), now)
-            message = QUEUED_TOMORROW if held.day_full else QUEUED
+            name_full = ai_ledger.name_calls_on(req.db, req.person.name, now) >= (
+                ai_ledger.digests_per_name(req.db)
+            )  # the writer's own per-name limit (``ai_digest.Writer.blocked``)
+            message = QUEUED_TOMORROW if held.day_full or name_full else QUEUED
             queued = {"outcome": "queued", "issueId": None, "stories": None, "message": message}
             return Reply(200, queued)
         run = digests.run_now(req.db, req.person.name, _number(req), now)

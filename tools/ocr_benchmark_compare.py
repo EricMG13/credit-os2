@@ -1028,6 +1028,18 @@ def run_repo_checks_on_handoffs(
     }
 
 
+def compare_input_refusal(run_dirs: Sequence[Path], module_golden: Path | None) -> str | None:
+    """Why the comparison cannot honestly run, or None: a missing input is not a zero-cost run."""
+    for run_dir in run_dirs:
+        if not run_dir.is_dir():
+            return f"compare: run is not a directory: {run_dir}"
+        if not (run_dir / "live" / "calls.jsonl").is_file():
+            return f"compare: run has no live/calls.jsonl: {run_dir}"
+    if module_golden is not None and not module_golden.is_file():
+        return f"compare: --module-golden is not a file: {module_golden}"
+    return None
+
+
 def compare_runs(run_dirs: Sequence[Path], *, module_golden: Path | None = None) -> dict[str, Any]:
     """Compare telemetry, parallel projections, overlap math, and repo checks across runs."""
     runs_out: list[dict[str, Any]] = []

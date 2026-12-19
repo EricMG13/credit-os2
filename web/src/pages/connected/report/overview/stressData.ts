@@ -422,13 +422,26 @@ export function forwardPath(model: unknown) {
   const forecast = (column: { label: string; start: string }) =>
     Boolean(column.start) && isForecastPeriod(column.label);
   const groups = [...new Set(grid.columns.filter(forecast).map((c) => c.group))];
+  // A period a case publishes more than once is not guessed: neither figure is drawn.
+  const repeated = (group: string) => {
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const column of grid.columns) {
+      if (column.group !== group || !forecast(column)) continue;
+      if (seen.has(column.label)) twice.add(column.label);
+      seen.add(column.label);
+    }
+    return twice;
+  };
+  const left = new Map(groups.map((group) => [group, repeated(group)] as const));
   const cases = groups
     .sort((a, b) => Number(b === BASE) - Number(a === BASE))
     .map((group) => ({
       group,
       points: orderPeriods(
         grid.columns.flatMap((column, at): PathPoint[] => {
-          if (column.group !== group || !forecast(column)) return [];
+          if (column.group !== group || !forecast(column) || left.get(group)?.has(column.label))
+            return [];
           const cell = row.cells[at] ?? {};
           const value = cell.status === "value" ? amount(word(cell.exact)) : null;
           return [
@@ -444,9 +457,15 @@ export function forwardPath(model: unknown) {
   if (!cases.some(hasFigure)) return null;
   // The model's own first statements of what it is, in reader words (codes named, Basis lines and
   // markers set aside); those that cite a source, and the full list, are on the Forecast page.
-  const limits = stringsIn(raw.limits)
-    .flatMap((line) => readerReason(line) ?? [])
-    .slice(0, MOST_LIMITS);
+  const twice = [...left]
+    .filter(([, periods]) => periods.size)
+    .map(([group, periods]) => `${group} ${[...periods].join(", ")}`);
+  // The note on repeated periods leads (it says why a drawn point is missing); one line, then the
+  // module's own statements fill what room the cap leaves.
+  const limits = [
+    ...(twice.length ? [`${twice.join("; ")} published more than once, so left out.`] : []),
+    ...stringsIn(raw.limits).flatMap((line) => readerReason(line) ?? []),
+  ].slice(0, MOST_LIMITS);
   const based = cases[0]?.group === BASE;
   return { measure: row.label, cases, based, unbased: based ? null : unbased(groups), limits };
 }

@@ -26,6 +26,7 @@ from deploy_workflow.changes import HISTORY_SCHEMA
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.library_index import Refused, read_inside
 from deploy_workflow.model.handoff import _pages
+from deploy_workflow.update_library import earlier_format
 from react_frontend import admission
 
 _LOG = logging.getLogger(__name__)
@@ -169,27 +170,6 @@ def verified_one(
         return None
 
 
-def _earlier_handoff_format(sections: list[dict[str, Any]]) -> bool:
-    """Match the report frame's label for a held, structured handoff."""
-    if not sections or (
-        len(sections) == 1
-        and sections[0].get("level") == 1
-        and sections[0].get("heading") == "Unstructured handoff"
-    ):
-        return False
-    findings = False
-    for section in sections:
-        level, heading = section.get("level"), section.get("heading")
-        if findings:
-            if level == 3:
-                return heading != "Bottom line"
-            if level in (1, 2):
-                break
-        elif level == 2 and heading == "Findings":
-            findings = True
-    return True
-
-
 def _call_start(receipt: object) -> tuple[datetime, int | None] | None:
     if not isinstance(receipt, dict) or not isinstance(receipt.get("started"), str):
         return None
@@ -228,8 +208,8 @@ def _history_details(
     steps = (run.get("record") or {}).get("steps") or []
     order = dict.fromkeys([step.get("module") for step in steps] + list(modules))
     outputs, handoffs = workspace.get("outputs", {}), workspace.get("handoffs", {})
-    earlier_format = any(
-        _earlier_handoff_format(handoffs.get(output.get("sha256"), []))
+    has_earlier_format = any(
+        earlier_format(handoffs.get(output.get("sha256"), []))
         for code, module in modules.items()
         for output_id in module.get("outputs", [])
         if (output := outputs.get(output_id))
@@ -239,7 +219,7 @@ def _history_details(
     first_call = _first_model_call(run)
     return {
         "modules": [code for code in order if modules.get(code, {}).get("outputs")],
-        "earlierFormat": earlier_format,
+        "earlierFormat": has_earlier_format,
         "earlierMethods": bool(run.get("methodChanges")),
         **({"firstModelCall": first_call} if first_call is not None else {}),
     }

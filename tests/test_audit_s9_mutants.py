@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
+import pytest
 from library_fixtures import make_run
 from test_audit_s9_run_kind import synthetic_calls, write_calls
 
@@ -37,6 +39,10 @@ def test_a_synthetic_log_flips_the_recorded_live_modules(tmp_path):
     assert set(shown(folder, recorded).values()) == {"synthetic"}
 
 
+AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0  # no geteuid on Windows
+
+
+@pytest.mark.skipif(AS_ROOT, reason="root reads any file")
 def test_an_unreadable_call_log_keeps_the_record_and_is_logged(tmp_path, caplog):
     folder = make_run(tmp_path, "run-a")
     synthetic_calls(folder)

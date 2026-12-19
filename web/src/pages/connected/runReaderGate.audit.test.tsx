@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 describe("E-RN-01 empty Run activity card", () => {
-  const empty = { "/connected/activity": activity() };
+  const empty = { "/connected/activity": activity(), "/connected/reports": { reports: [] } };
   it("Reader: no Start run button, Open the library stays", async () => {
     setSignIn(true);
     stub("reader", empty);

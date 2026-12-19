@@ -4,14 +4,23 @@ Source readability is not analytical authority. This layer has no financial
 arithmetic and does not apply subsequent events to historical observations.
 """
 
+import re
 from collections.abc import Iterator
 from datetime import date
-from typing import Annotated, Literal
-import re
+from typing import Annotated, Literal, NamedTuple
 
 from pydantic import BaseModel, Field, ValidationError
 
-from deploy_vii.contracts import PREFILLED_MARKER, Citation, Contract, Hash, Identifier, Run, Text
+from deploy_vii.contracts import (
+    PREFILLED_MARKER,
+    Citation,
+    Contract,
+    Hash,
+    Identifier,
+    Run,
+    Source,
+    Text,
+)
 from deploy_vii.financial_contracts import Currency, Located, Unit
 from deploy_vii.financial_periods import _id
 from deploy_vii.financial_validation import records
@@ -207,6 +216,15 @@ def exact_period_issues(pack: PreparedPack, review: SourceContextReview) -> tupl
     return tuple(issues)
 
 
+class _Lookup(NamedTuple):
+    """What the per-source and per-event checks look up, built once by `validate_source_context`."""
+
+    as_of: date
+    entities: dict[str, EntityContext]
+    scopes: dict[str, ReportingScope]
+    events: dict[str, SubsequentEvent]
+
+
 def validate_source_context(pack: PreparedPack, review: SourceContextReview) -> tuple[str, ...]:
     try:
         pack = PreparedPack.model_validate_json(pack.model_dump_json())
@@ -214,6 +232,40 @@ def validate_source_context(pack: PreparedPack, review: SourceContextReview) -> 
     except ValidationError as error:
         return (f"Invalid source context contract: {error}",)
     # Inventory and citation failures precede assertions about individual records.
+    issues = _inventory_issues(pack, review)
+    entities = {e.entity_id: e for e in review.entities}
+    events = {e.event_id: e for e in review.events}
+    scopes = {scope.scope_id: scope for source in review.sources for scope in source.scopes}
+    lookup = _Lookup(pack.run.as_of, entities, scopes, events)
+    # Entity assertions must be located; unresolved fields need explicit limitations.
+    for entity in review.entities:
+        issues.extend(_entity_issues(entity))
+    # Built once (0d-d): each event's cited sources, and every (source, event) a scan lists.
+    event_sources = {key: {c.source_id for c in event.citations} for key, event in events.items()}
+    scanned = {(s.source_id, event_id) for s in review.sources for event_id in s.event_ids}
+    first_review: dict[str, SourceContext] = {}
+    for item in review.sources:
+        first_review.setdefault(item.source_id, item)
+    # Source-local checks retain review order, including event attachments.
+    sources = {s.source_id: s for s in pack.sources}
+    referenced_events: set[str] = set()
+    for assessment in review.sources:
+        source = sources.get(assessment.source_id)
+        if source is None:
+            continue
+        issues.extend(_source_issues(source, assessment, lookup, event_sources))
+        referenced_events.update(assessment.event_ids)
+    issues.extend(_disagreements(review))
+    # Event chronology and evidence coverage follow all source-local checks.
+    for event in review.events:
+        issues.extend(_event_issues(event, lookup, referenced_events, first_review, scanned))
+    issues.extend(_blank_limitations(review.limitations, "review"))
+    issues.extend(absence_issues(pack, _prose_scopes(review)))
+    return tuple(issues)
+
+
+def _inventory_issues(pack: PreparedPack, review: SourceContextReview) -> list[str]:
+    """Binding, identity and citation failures, which precede every per-record assertion."""
     issues: list[str] = []
     issues.extend(exact_period_issues(pack, review))
     if review.pack_sha256 != pack.content_hash():
@@ -224,159 +276,160 @@ def validate_source_context(pack: PreparedPack, review: SourceContextReview) -> 
         or {s.source_id for s in review.sources} != sources.keys()
     ):
         issues.append("Assess every prepared source exactly once")
-    entities = {e.entity_id: e for e in review.entities}
-    if len(entities) != len(review.entities):
+    if len({e.entity_id for e in review.entities}) != len(review.entities):
         issues.append("Duplicate entity identity")
-    scopes = {scope.scope_id: scope for source in review.sources for scope in source.scopes}
-    if len(scopes) != sum(len(s.scopes) for s in review.sources):
+    scope_ids = {scope.scope_id for source in review.sources for scope in source.scopes}
+    if len(scope_ids) != sum(len(s.scopes) for s in review.sources):
         issues.append("Duplicate reporting scope identity")
-    events = {e.event_id: e for e in review.events}
-    if len(events) != len(review.events):
+    if len({e.event_id for e in review.events}) != len(review.events):
         issues.append("Duplicate subsequent-event identity")
     issues.extend(citation_issues(tuple(records(review, Citation)), pack.sources))
-    # Entity assertions must be located; unresolved fields need explicit limitations.
-    for entity in review.entities:
-        if len(set(entity.roles)) != len(entity.roles):
-            issues.append(f"Duplicate entity role: {entity.entity_id}")
-        has_assertions = bool(
-            entity.name or entity.roles or entity.fiscal_year_end or entity.entity_type != "unknown"
+    return issues
+
+
+def _entity_issues(entity: EntityContext) -> Iterator[str]:
+    if len(set(entity.roles)) != len(entity.roles):
+        yield f"Duplicate entity role: {entity.entity_id}"
+    has_assertions = bool(
+        entity.name or entity.roles or entity.fiscal_year_end or entity.entity_type != "unknown"
+    )
+    if has_assertions and not entity.citations:
+        yield f"Entity assertions require located content: {entity.entity_id}"
+    is_incomplete = (
+        not entity.name
+        or not entity.roles
+        or not entity.fiscal_year_end
+        or entity.entity_type == "unknown"
+    )
+    if is_incomplete and not entity.limitations:
+        yield f"Incomplete entity context requires limitation: {entity.entity_id}"
+    yield from _blank_limitations(entity.limitations, entity.entity_id)
+
+
+def _source_issues(
+    source: Source,
+    assessment: SourceContext,
+    lookup: _Lookup,
+    event_sources: dict[str, set[str]],
+) -> Iterator[str]:
+    yield from _source_assessment_issues(source, assessment, lookup.as_of)
+    for scope in assessment.scopes:
+        yield from _scope_issues(source.source_id, assessment, scope, lookup)
+    yield from _blank_limitations(assessment.limitations, source.source_id)
+    yield from _event_scan_issues(source.source_id, assessment, lookup.events, event_sources)
+
+
+def _source_assessment_issues(
+    source: Source, assessment: SourceContext, as_of: date
+) -> Iterator[str]:
+    if source.status != "ready" and (
+        assessment.classification != "unassessed"
+        or assessment.scopes
+        or assessment.evidence_class
+        or assessment.event_scan != "unassessed"
+        or assessment.document_type
+        or assessment.published_on
+    ):
+        yield f"Unavailable source cannot supply assessed context: {source.source_id}"
+    if (assessment.document_type or assessment.published_on) and not assessment.citations:
+        yield f"Source metadata requires located content: {source.source_id}"
+    if assessment.classification != "unassessed" and (
+        not assessment.citations or not assessment.document_type
+    ):
+        yield f"Source classification requires type and located content: {source.source_id}"
+    if assessment.classification == "unassessed" and (
+        assessment.evidence_class or assessment.scopes
+    ):
+        yield (
+            f"Unassessed source cannot supply evidence tier or reporting scope: {source.source_id}"
         )
-        if has_assertions and not entity.citations:
-            issues.append(f"Entity assertions require located content: {entity.entity_id}")
-        is_incomplete = (
-            not entity.name
-            or not entity.roles
-            or not entity.fiscal_year_end
-            or entity.entity_type == "unknown"
-        )
-        if is_incomplete and not entity.limitations:
-            issues.append(f"Incomplete entity context requires limitation: {entity.entity_id}")
-        issues.extend(_blank_limitations(entity.limitations, entity.entity_id))
-    # Built once (0d-d): each event's cited sources, and every (source, event) a scan lists.
-    event_sources = {key: {c.source_id for c in event.citations} for key, event in events.items()}
-    scanned = {(s.source_id, event_id) for s in review.sources for event_id in s.event_ids}
-    first_review: dict[str, SourceContext] = {}
-    for item in review.sources:
-        first_review.setdefault(item.source_id, item)
-    # Source-local checks retain review order, including event attachments.
-    referenced_events: set[str] = set()
-    for assessment in review.sources:
-        source = sources.get(assessment.source_id)
-        if source is None:
-            continue
-        if source.status != "ready" and (
-            assessment.classification != "unassessed"
-            or assessment.scopes
-            or assessment.evidence_class
-            or assessment.event_scan != "unassessed"
-            or assessment.document_type
-            or assessment.published_on
-        ):
-            issues.append(f"Unavailable source cannot supply assessed context: {source.source_id}")
-        if (assessment.document_type or assessment.published_on) and not assessment.citations:
-            issues.append(f"Source metadata requires located content: {source.source_id}")
-        if assessment.classification != "unassessed" and (
-            not assessment.citations or not assessment.document_type
-        ):
-            issues.append(
-                f"Source classification requires type and located content: {source.source_id}"
-            )
-        if assessment.classification == "unassessed" and (
-            assessment.evidence_class or assessment.scopes
-        ):
-            issues.append(
-                "Unassessed source cannot supply evidence tier or reporting scope: "
-                f"{source.source_id}"
-            )
-        if assessment.published_on and assessment.published_on > pack.run.as_of:
-            issues.append(f"Source publication is after as-of date: {source.source_id}")
-        if any(
-            c.source_id != source.source_id
-            for c in (*assessment.citations, *assessment.event_scan_citations)
-        ):
-            issues.append(f"Source context cites another source: {source.source_id}")
-        for scope in assessment.scopes:
-            if scope.entity_id not in entities:
-                issues.append(f"Unknown scope entity: {scope.scope_id}")
-            if any(c.source_id != source.source_id for c in scope.citations):
-                issues.append(f"Reporting scope cites another source: {scope.scope_id}")
-            if scope.start_date and scope.end_date and scope.start_date > scope.end_date:
-                issues.append(f"Reversed reporting dates: {scope.scope_id}")
-            if scope.period_kind == "period_end" and scope.start_date is not None:
-                issues.append(f"Period-end scope cannot have a start date: {scope.scope_id}")
-            if (
-                scope.period_kind != "forecast"
-                and scope.end_date
-                and scope.end_date > pack.run.as_of
-            ):
-                issues.append(f"Historical reporting scope ends after as-of date: {scope.scope_id}")
-            if (
-                scope.period_kind in STATED_KINDS
-                and scope.end_date
-                and assessment.published_on
-                and scope.end_date > assessment.published_on
-            ):
-                issues.append(
-                    f"Historical reporting scope ends after publication: {scope.scope_id}"
-                )
-            issues.extend(_lacks(assessment, scope))
-            issues.extend(_blank_limitations(scope.limitations, scope.scope_id))
-        issues.extend(_blank_limitations(assessment.limitations, source.source_id))
-        if is_blank(assessment.event_scan_explanation):
-            issues.append(f"Empty event scan explanation: {source.source_id}")
-        source_event_ids = set(assessment.event_ids)
+    if assessment.published_on and assessment.published_on > as_of:
+        yield f"Source publication is after as-of date: {source.source_id}"
+    if any(
+        c.source_id != source.source_id
+        for c in (*assessment.citations, *assessment.event_scan_citations)
+    ):
+        yield f"Source context cites another source: {source.source_id}"
+
+
+def _scope_issues(
+    source_id: str, assessment: SourceContext, scope: ReportingScope, lookup: _Lookup
+) -> Iterator[str]:
+    if scope.entity_id not in lookup.entities:
+        yield f"Unknown scope entity: {scope.scope_id}"
+    if any(c.source_id != source_id for c in scope.citations):
+        yield f"Reporting scope cites another source: {scope.scope_id}"
+    if scope.start_date and scope.end_date and scope.start_date > scope.end_date:
+        yield f"Reversed reporting dates: {scope.scope_id}"
+    if scope.period_kind == "period_end" and scope.start_date is not None:
+        yield f"Period-end scope cannot have a start date: {scope.scope_id}"
+    if scope.period_kind != "forecast" and scope.end_date and scope.end_date > lookup.as_of:
+        yield f"Historical reporting scope ends after as-of date: {scope.scope_id}"
+    if (
+        scope.period_kind in STATED_KINDS
+        and scope.end_date
+        and assessment.published_on
+        and scope.end_date > assessment.published_on
+    ):
+        yield f"Historical reporting scope ends after publication: {scope.scope_id}"
+    yield from _lacks(assessment, scope)
+    yield from _blank_limitations(scope.limitations, scope.scope_id)
+
+
+def _event_scan_issues(
+    source_id: str,
+    assessment: SourceContext,
+    events: dict[str, SubsequentEvent],
+    event_sources: dict[str, set[str]],
+) -> Iterator[str]:
+    if is_blank(assessment.event_scan_explanation):
+        yield f"Empty event scan explanation: {source_id}"
+    source_event_ids = set(assessment.event_ids)
+    if len(source_event_ids) != len(assessment.event_ids) or not source_event_ids <= events.keys():
+        yield f"Duplicate or unknown source event: {source_id}"
+    if (assessment.event_scan == "events_identified") != bool(assessment.event_ids):
+        yield f"Event scan conclusion and references disagree: {source_id}"
+    if assessment.event_scan != "unassessed" and not assessment.event_scan_citations:
+        yield f"Event scan requires located evidence: {source_id}"
+    for event_id in assessment.event_ids:
+        if event_id in events and source_id not in event_sources[event_id]:
+            yield f"Event attachment lacks evidence from source: {source_id} {event_id}"
+
+
+def _event_issues(
+    event: SubsequentEvent,
+    lookup: _Lookup,
+    referenced_events: set[str],
+    first_review: dict[str, SourceContext],
+    scanned: set[tuple[str, str]],
+) -> Iterator[str]:
+    event_scope = lookup.scopes.get(event.reporting_scope_id)
+    if (
+        event_scope is None
+        or event_scope.end_date is None
+        or event_scope.period_kind not in STATED_KINDS
+    ):
+        yield f"Subsequent event requires a dated historical scope: {event.event_id}"
+    elif event.event_date <= event_scope.end_date:
+        yield f"Event is not after reporting period: {event.event_id}"
+    if event.known_on > lookup.as_of or (
+        event.status == "completed" and event.event_date > lookup.as_of
+    ):
+        yield f"Subsequent event is not known at as-of date: {event.event_id}"
+    if event.status == "completed" and event.known_on < event.event_date:
+        yield f"Completion evidence precedes event date: {event.event_id}"
+    if event.event_id not in referenced_events:
+        yield f"Subsequent event is absent from source scans: {event.event_id}"
+    for source_id in sorted({c.source_id for c in event.citations}):
+        source_review = first_review.get(source_id)
         if (
-            len(source_event_ids) != len(assessment.event_ids)
-            or not source_event_ids <= events.keys()
+            source_review
+            and source_review.published_on
+            and event.known_on > source_review.published_on
         ):
-            issues.append(f"Duplicate or unknown source event: {source.source_id}")
-        if (assessment.event_scan == "events_identified") != bool(assessment.event_ids):
-            issues.append(f"Event scan conclusion and references disagree: {source.source_id}")
-        if assessment.event_scan != "unassessed" and not assessment.event_scan_citations:
-            issues.append(f"Event scan requires located evidence: {source.source_id}")
-        for event_id in assessment.event_ids:
-            if event_id in events and source.source_id not in event_sources[event_id]:
-                issues.append(
-                    f"Event attachment lacks evidence from source: {source.source_id} {event_id}"
-                )
-        referenced_events.update(assessment.event_ids)
-    issues.extend(_disagreements(review))
-    # Event chronology and evidence coverage follow all source-local checks.
-    for event in review.events:
-        event_scope = scopes.get(event.reporting_scope_id)
-        if (
-            event_scope is None
-            or event_scope.end_date is None
-            or event_scope.period_kind not in STATED_KINDS
-        ):
-            issues.append(f"Subsequent event requires a dated historical scope: {event.event_id}")
-        elif event.event_date <= event_scope.end_date:
-            issues.append(f"Event is not after reporting period: {event.event_id}")
-        if event.known_on > pack.run.as_of or (
-            event.status == "completed" and event.event_date > pack.run.as_of
-        ):
-            issues.append(f"Subsequent event is not known at as-of date: {event.event_id}")
-        if event.status == "completed" and event.known_on < event.event_date:
-            issues.append(f"Completion evidence precedes event date: {event.event_id}")
-        if event.event_id not in referenced_events:
-            issues.append(f"Subsequent event is absent from source scans: {event.event_id}")
-        for source_id in sorted({c.source_id for c in event.citations}):
-            source_review = first_review.get(source_id)
-            if (
-                source_review
-                and source_review.published_on
-                and event.known_on > source_review.published_on
-            ):
-                issues.append(
-                    f"Event knowledge date is after cited publication: {source_id} {event.event_id}"
-                )
-            if (source_id, event.event_id) not in scanned:
-                issues.append(
-                    f"Event evidence omitted by source scan: {source_id} {event.event_id}"
-                )
-    issues.extend(_blank_limitations(review.limitations, "review"))
-    issues.extend(absence_issues(pack, _prose_scopes(review)))
-    return tuple(issues)
+            yield f"Event knowledge date is after cited publication: {source_id} {event.event_id}"
+        if (source_id, event.event_id) not in scanned:
+            yield f"Event evidence omitted by source scan: {source_id} {event.event_id}"
 
 
 def _blank_limitations(limitations: tuple[str, ...], where: str) -> Iterator[str]:
@@ -453,24 +506,26 @@ def _prose_scopes(review: SourceContextReview) -> Iterator[tuple[str, tuple[str,
     yield from ((text, ()) for text in review.limitations)
 
 
-def source_context(pack: PreparedPack, review: SourceContextReview) -> SourceContextReport:
-    issues = validate_source_context(pack, review)
-    if issues:
-        raise ValueError("; ".join(issues))
-    pack = PreparedPack.model_validate_json(pack.model_dump_json())
-    review = SourceContextReview.model_validate_json(review.model_dump_json())
-    gaps: list[ContextGap] = []
+_GapCategory = Literal[
+    "source", "classification", "scope", "entity", "event_scan", "event", "limitation"
+]
 
-    def gap(
-        category: Literal[
-            "source", "classification", "scope", "entity", "event_scan", "event", "limitation"
-        ],
+
+class _GapLog:
+    """The gaps of one `source_context` run, in the order they are found."""
+
+    def __init__(self) -> None:
+        self.gaps: list[ContextGap] = []
+
+    def add(
+        self,
+        category: _GapCategory,
         reference: str,
         description: str,
         citations: tuple[Citation, ...] = (),
         scope_ids: tuple[str, ...] = (),
     ) -> None:
-        gaps.append(
+        self.gaps.append(
             ContextGap(
                 gap_id=_id("context-gap", category, reference, description),
                 category=category,
@@ -481,137 +536,27 @@ def source_context(pack: PreparedPack, review: SourceContextReview) -> SourceCon
             )
         )
 
+
+def source_context(pack: PreparedPack, review: SourceContextReview) -> SourceContextReport:
+    issues = validate_source_context(pack, review)
+    if issues:
+        raise ValueError("; ".join(issues))
+    pack = PreparedPack.model_validate_json(pack.model_dump_json())
+    review = SourceContextReview.model_validate_json(review.model_dump_json())
+    log = _GapLog()
     assessments = {s.source_id: s for s in review.sources}
-    rows: list[SourceRegisterRow] = []
-    financial_sources = 0
-    for source in pack.sources:
-        assessment = assessments[source.source_id]
-        extraction_limits = tuple(
-            dict.fromkeys(
-                (
-                    *((source.limitation,) if source.limitation else ()),
-                    *(c.limitation for c in source.coverage if c.limitation),
-                )
-            )
-        )
-        if source.status == "ready" and assessment.classification == "financial":
-            financial_sources += 1
-        if source.status != "ready" or source.extraction_status != "complete":
-            gap(
-                "source",
-                source.source_id,
-                f"Source {source.status}; extraction {source.extraction_status}",
-            )
-        for limitation in extraction_limits:
-            gap("source", source.source_id, limitation)
-        if assessment.classification == "unassessed":
-            gap("classification", source.source_id, "Financial relevance has not been assessed")
-        if assessment.evidence_class is None:
-            gap(
-                "classification",
-                source.source_id,
-                "Evidence quality tier has not been assessed",
-                assessment.citations,
-            )
-        if assessment.published_on is None:
-            gap(
-                "classification",
-                source.source_id,
-                "Publication date is unavailable",
-                assessment.citations,
-            )
-        if not assessment.scopes:
-            gap(
-                "scope",
-                source.source_id,
-                "Source has no located entity/period scope",
-                assessment.citations,
-            )
-        for scope in assessment.scopes:
-            missing = [
-                name
-                for name in ("end_date", "currency", "unit", "entity_perimeter", "accounting_basis")
-                if getattr(scope, name) is None
-            ]
-            if (
-                scope.period_kind in {"historical_duration", "forecast"}
-                and scope.start_date is None
-            ):
-                missing.append("start_date")
-            if scope.period_kind == "unspecified":
-                missing.append("period_kind")
-            if missing:
-                gap(
-                    "scope",
-                    scope.scope_id,
-                    "Unresolved scope: " + ", ".join(missing),
-                    scope.citations,
-                    (scope.scope_id,),
-                )
-            for limitation in scope.limitations:
-                gap("scope", scope.scope_id, limitation, scope.citations, (scope.scope_id,))
-        if assessment.event_scan == "unassessed":
-            gap(
-                "event_scan",
-                source.source_id,
-                assessment.event_scan_explanation,
-                assessment.event_scan_citations,
-            )
-        for limitation in assessment.limitations:
-            gap("limitation", source.source_id, limitation, assessment.citations)
-        rows.append(
-            SourceRegisterRow(
-                source_id=source.source_id,
-                filename=source.name,
-                source_sha256=source.sha256,
-                availability=source.status,
-                extraction_status=source.extraction_status,
-                evidence_tier=_TIERS.get(assessment.evidence_class)
-                if assessment.evidence_class
-                else None,
-                assessment=assessment,
-                extraction_limitations=extraction_limits,
-            )
-        )
-    entity_rows: list[EntityRegisterRow] = []
-    for entity in review.entities:
-        mapped = [
-            (s.source_id, scope)
-            for s in review.sources
-            for scope in s.scopes
-            if scope.entity_id == entity.entity_id
-        ]
-        for field in ("currency", "unit", "entity_perimeter", "accounting_basis"):
-            values = {getattr(scope, field) for _, scope in mapped} - {None}
-            if len(values) > 1:
-                gap(
-                    "scope",
-                    entity.entity_id,
-                    f"Different source {field} values require normalization review",
-                    tuple(dict.fromkeys(c for _, scope in mapped for c in scope.citations)),
-                    tuple(scope.scope_id for _, scope in mapped),
-                )
-        if not mapped:
-            gap(
-                "entity",
-                entity.entity_id,
-                "Entity is not mapped to a reporting scope",
-                entity.citations,
-            )
-        for limitation in entity.limitations:
-            gap("entity", entity.entity_id, limitation, entity.citations)
-        entity_rows.append(
-            EntityRegisterRow(
-                entity=entity,
-                scope_ids=tuple(scope.scope_id for _, scope in mapped),
-                source_ids=tuple(dict.fromkeys(sid for sid, _ in mapped)),
-            )
-        )
+    rows = [_source_row(source, assessments[source.source_id], log) for source in pack.sources]
+    financial_sources = sum(
+        1
+        for source in pack.sources
+        if source.status == "ready" and assessments[source.source_id].classification == "financial"
+    )
+    entity_rows = [_entity_row(entity, review, log) for entity in review.entities]
     for role in ("issuer", "borrower", "guarantor_group", "restricted_group"):
         if not any(role in e.roles for e in review.entities):
-            gap("entity", role, f"No located {role} scope supplied")
+            log.add("entity", role, f"No located {role} scope supplied")
     for event in review.events:
-        gap(
+        log.add(
             "event",
             event.event_id,
             f"Subsequent event ({event.status}) excluded from historical figures: "
@@ -620,25 +565,149 @@ def source_context(pack: PreparedPack, review: SourceContextReview) -> SourceCon
             (event.reporting_scope_id,),
         )
     for limitation in review.limitations:
-        gap("limitation", "review", limitation)
+        log.add("limitation", "review", limitation)
     if not financial_sources:
-        gap("source", "file-gate", "No readable source assessed as containing financial data")
+        log.add("source", "file-gate", "No readable source assessed as containing financial data")
     return SourceContextReport(
         run=pack.run,
         pack_sha256=pack.content_hash(),
         context_review_sha256=review.content_hash(),
-        status="blocked" if not financial_sources else "restricted" if gaps else "candidate",
+        status="blocked" if not financial_sources else "restricted" if log.gaps else "candidate",
         sources=tuple(rows),
         entities=tuple(entity_rows),
         events=review.events,
-        gaps=tuple(dict.fromkeys(gaps)),
+        gaps=tuple(dict.fromkeys(log.gaps)),
         limitations=(
-            "Source context is a located analyst assessment, "
-            "not financial or analytical acceptance",
-            "Evidence tiers describe source authority; they do not certify every figure "
-            "or resolve conflicting values",
+            (
+                "Source context is a located analyst assessment, "
+                "not financial or analytical acceptance"
+            ),
+            (
+                "Evidence tiers describe source authority; they do not certify every figure "
+                "or resolve conflicting values"
+            ),
             *review.limitations,
         ),
+    )
+
+
+def _source_row(source: Source, assessment: SourceContext, log: _GapLog) -> SourceRegisterRow:
+    extraction_limits = tuple(
+        dict.fromkeys(
+            (
+                *((source.limitation,) if source.limitation else ()),
+                *(c.limitation for c in source.coverage if c.limitation),
+            )
+        )
+    )
+    if source.status != "ready" or source.extraction_status != "complete":
+        log.add(
+            "source",
+            source.source_id,
+            f"Source {source.status}; extraction {source.extraction_status}",
+        )
+    for limitation in extraction_limits:
+        log.add("source", source.source_id, limitation)
+    if assessment.classification == "unassessed":
+        log.add("classification", source.source_id, "Financial relevance has not been assessed")
+    if assessment.evidence_class is None:
+        log.add(
+            "classification",
+            source.source_id,
+            "Evidence quality tier has not been assessed",
+            assessment.citations,
+        )
+    if assessment.published_on is None:
+        log.add(
+            "classification",
+            source.source_id,
+            "Publication date is unavailable",
+            assessment.citations,
+        )
+    if not assessment.scopes:
+        log.add(
+            "scope",
+            source.source_id,
+            "Source has no located entity/period scope",
+            assessment.citations,
+        )
+    for scope in assessment.scopes:
+        _scope_gaps(scope, log)
+    if assessment.event_scan == "unassessed":
+        log.add(
+            "event_scan",
+            source.source_id,
+            assessment.event_scan_explanation,
+            assessment.event_scan_citations,
+        )
+    for limitation in assessment.limitations:
+        log.add("limitation", source.source_id, limitation, assessment.citations)
+    return SourceRegisterRow(
+        source_id=source.source_id,
+        filename=source.name,
+        source_sha256=source.sha256,
+        availability=source.status,
+        extraction_status=source.extraction_status,
+        evidence_tier=_TIERS.get(assessment.evidence_class) if assessment.evidence_class else None,
+        assessment=assessment,
+        extraction_limitations=extraction_limits,
+    )
+
+
+def _scope_gaps(scope: ReportingScope, log: _GapLog) -> None:
+    missing = [
+        name
+        for name in ("end_date", "currency", "unit", "entity_perimeter", "accounting_basis")
+        if getattr(scope, name) is None
+    ]
+    if scope.period_kind in {"historical_duration", "forecast"} and scope.start_date is None:
+        missing.append("start_date")
+    if scope.period_kind == "unspecified":
+        missing.append("period_kind")
+    if missing:
+        log.add(
+            "scope",
+            scope.scope_id,
+            "Unresolved scope: " + ", ".join(missing),
+            scope.citations,
+            (scope.scope_id,),
+        )
+    for limitation in scope.limitations:
+        log.add("scope", scope.scope_id, limitation, scope.citations, (scope.scope_id,))
+
+
+def _entity_row(
+    entity: EntityContext, review: SourceContextReview, log: _GapLog
+) -> EntityRegisterRow:
+    mapped = [
+        (s.source_id, scope)
+        for s in review.sources
+        for scope in s.scopes
+        if scope.entity_id == entity.entity_id
+    ]
+    for field in DIMENSIONS:
+        values = {getattr(scope, field) for _, scope in mapped} - {None}
+        if len(values) > 1:
+            log.add(
+                "scope",
+                entity.entity_id,
+                f"Different source {field} values require normalization review",
+                tuple(dict.fromkeys(c for _, scope in mapped for c in scope.citations)),
+                tuple(scope.scope_id for _, scope in mapped),
+            )
+    if not mapped:
+        log.add(
+            "entity",
+            entity.entity_id,
+            "Entity is not mapped to a reporting scope",
+            entity.citations,
+        )
+    for limitation in entity.limitations:
+        log.add("entity", entity.entity_id, limitation, entity.citations)
+    return EntityRegisterRow(
+        entity=entity,
+        scope_ids=tuple(scope.scope_id for _, scope in mapped),
+        source_ids=tuple(dict.fromkeys(sid for sid, _ in mapped)),
     )
 
 

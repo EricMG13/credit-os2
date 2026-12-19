@@ -24,7 +24,7 @@ import io
 import posixpath
 import zlib
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
@@ -43,6 +43,7 @@ MAX_SLIDES = 1_000
 MAX_XML_DEPTH = 32
 MAX_CHART_POINTS = 10_000
 MAX_CHART_SERIES = 100
+GENERAL_FORMAT = "General"
 MAX_CHART_CELLS = 50_000
 MAX_MULTI_LVL_DEPTH = 16
 MAX_OUTPUT_CHARS = 20_000_000
@@ -82,6 +83,8 @@ type _ChartPoints = dict[int, str] | _MultiLvlCache
 class _ChartSeries:
     name: str
     values: _ChartPoints
+    number_format: str = GENERAL_FORMAT
+    point_formats: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -625,7 +628,7 @@ def _measure_chart_chars(
         raise ValueError("extracted presentation text exceeds limit")
     for group, indices in group_tables:
         sep_len = 3 * len(group.series)
-        header_len = len("Category") + sum(len(s.name) for s in group.series) + sep_len
+        header_len = len("Category") + sum(len(_series_header(s)) for s in group.series) + sep_len
         emitted_chars += 1 + header_len
         if emitted_chars > char_limit:
             raise ValueError("extracted presentation text exceeds limit")
@@ -634,7 +637,10 @@ def _measure_chart_chars(
         for idx in indices:
             row_len = (
                 cat_cursor.label_len_at(idx)
-                + sum(cursor.label_len_at(idx) for cursor in val_cursors)
+                + sum(
+                    cursor.label_len_at(idx) + len(_point_format_note(s, idx))
+                    for s, cursor in zip(group.series, val_cursors, strict=True)
+                )
                 + sep_len
             )
             emitted_chars += 1 + row_len
@@ -642,18 +648,45 @@ def _measure_chart_chars(
                 raise ValueError("extracted presentation text exceeds limit")
 
 
+def _series_header(series: _ChartSeries) -> str:
+    if series.number_format == GENERAL_FORMAT:
+        return series.name
+    return f"{series.name} (format {series.number_format})"
+
+
+def _point_format_note(series: _ChartSeries, idx: int) -> str:
+    point_format = series.point_formats.get(idx)
+    if point_format is None or point_format == series.number_format:
+        return ""
+    return f" (format {point_format})"
+
+
 def _render_chart_lines(
     header: str,
     group_tables: list[tuple[_ChartGroup, list[int]]],
 ) -> list[str]:
+    """Render the chart header and one `Category | series...` table per group.
+
+    Cached values are kept exactly as stored. A series whose number format is
+    not `General` states it in its column header (`EBITDA margin (format 0.0%)`);
+    a point whose own format differs from its series format states it after the
+    value (`0.5 (format 0.00)`). The value-axis title, if any, is on the chart
+    header (`[Chart: Margin; value axis: GBP millions]`).
+    """
     lines = [header]
     for group, indices in group_tables:
-        header_row = ["Category", *(s.name for s in group.series)]
+        header_row = ["Category", *(_series_header(s) for s in group.series)]
         lines.append(" | ".join(header_row))
         cat_cursor = _PointCursor(group.categories)
         val_cursors = [_PointCursor(s.values) for s in group.series]
         for idx in indices:
-            row = [cat_cursor.label_at(idx), *(cursor.label_at(idx) for cursor in val_cursors)]
+            row = [
+                cat_cursor.label_at(idx),
+                *(
+                    cursor.label_at(idx) + _point_format_note(s, idx)
+                    for s, cursor in zip(group.series, val_cursors, strict=True)
+                ),
+            ]
             lines.append(" | ".join(row))
     return lines
 
@@ -689,7 +722,11 @@ def _chart_lines(chart_root: ET.Element, *, char_limit: int | None = None) -> li
     total_cells = sum(len(indices) * len(group.series) for group, indices in group_tables)
     if total_cells > MAX_CHART_CELLS:
         raise ValueError("chart exceeds cell limit")
-    header = f"[Chart: {title}]" if title else "[Chart]"
+    axis = _value_axis_title(chart_el)
+    parts = [f"Chart: {title}" if title else "Chart"]
+    if axis:
+        parts.append(f"value axis: {axis}")
+    header = f"[{'; '.join(parts)}]"
     _measure_chart_chars(header, group_tables, limit)
     return _render_chart_lines(header, group_tables)
 
@@ -754,8 +791,20 @@ def _group_chart_series(
     return groups
 
 
+def _value_axis_title(chart_el: ET.Element) -> str:
+    titles = []
+    for axis in chart_el.iter(f"{C}valAx"):
+        text = _title_text(axis.find(f"{C}title"))
+        if text:
+            titles.append(text)
+    return " / ".join(titles)
+
+
 def _chart_title(chart_el: ET.Element) -> str:
-    title_el = chart_el.find(f"{C}title")
+    return _title_text(chart_el.find(f"{C}title"))
+
+
+def _title_text(title_el: ET.Element | None) -> str:
     if title_el is None:
         return ""
     rich = title_el.find(f"{C}tx/{C}rich")
@@ -776,10 +825,36 @@ def _extract_series(ser: ET.Element, index: int) -> tuple[_ChartSeries, _ChartPo
     val_el = ser.find(f"{C}val")
     if val_el is None:
         val_el = ser.find(f"{C}yVal")
+    number_format, point_formats = _chart_formats(val_el)
     return (
-        _ChartSeries(name=name, values=_extract_chart_points(val_el)),
+        _ChartSeries(
+            name=name,
+            values=_extract_chart_points(val_el),
+            number_format=number_format,
+            point_formats=point_formats,
+        ),
         _extract_chart_points(cat_el),
     )
+
+
+def _chart_formats(container: ET.Element | None) -> tuple[str, dict[int, str]]:
+    """Return the numCache/numLit formatCode and per-point formatCode overrides."""
+    if container is None:
+        return GENERAL_FORMAT, {}
+    for path in (f"{C}numRef/{C}numCache", f"{C}numLit"):
+        cache = container.find(path)
+        if cache is None:
+            continue
+        code_el = cache.find(f"{C}formatCode")
+        code = (code_el.text or "").strip() if code_el is not None else ""
+        series_format = code or GENERAL_FORMAT
+        overrides = {}
+        for pt in cache.findall(f"{C}pt"):
+            point_code = pt.attrib.get("formatCode", "").strip()
+            if point_code:
+                overrides[_parse_pt_idx(pt.attrib.get("idx"))] = point_code
+        return series_format, overrides
+    return GENERAL_FORMAT, {}
 
 
 def _series_name(ser: ET.Element, index: int) -> str:

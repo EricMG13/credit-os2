@@ -681,3 +681,20 @@ describe("credit screening CP-L10 sections", () => {
     ]);
   });
 });
+
+// WEBAPP-X-REPORTS-Q-024 (D1494): readParagraph drops a "-" or "*" marker only; a module's "N."
+// stays as written because the caller cannot tell whether a list marker draws the number.
+describe("readParagraph list markers", () => {
+  it("keeps a leading numbered marker and strips dash and star markers", () => {
+    expect(readParagraph("1. Numbered point").body).toBe("1. Numbered point");
+    expect(readParagraph("12. Twelfth point, 1.5x leverage").body).toBe(
+      "12. Twelfth point, 1.5x leverage",
+    );
+    expect(readParagraph("- Dash point").body).toBe("Dash point");
+    expect(readParagraph("Plain point").body).toBe("Plain point");
+  });
+  it("keeps a number that is not a list marker", () => {
+    expect(readParagraph("2026 revenue rose").body).toBe("2026 revenue rose");
+    expect(readParagraph("1.5x leverage held").body).toBe("1.5x leverage held");
+  });
+});

@@ -174,7 +174,7 @@ UNNAMED_MODULE = "Unnamed module"
 # `UNNAMED_CODES`): drawn as `UNNAMED_MODULE`, never as the code.
 UNNAMED_CODES = frozenset(
     {*("CP-MEMO", "CP-OS", "CP-PARSE", "CP-1E", "CP-2B", "CP-2C", "CP-2F", "CP-3A", "CP-3B")}
-    | {*("CP-4A", "CP-4B", "CP-4D", "CP-5A", "CP-6A", "CP-L20", "CP-L23", "CP-L30", "CP-L40")}
+    | {*("CP-5A", "CP-6A", "CP-L20", "CP-L23", "CP-L30", "CP-L40")}
 )
 _FLAGS = re.IGNORECASE | re.ASCII
 _FILE_EXTENSIONS = "jsonl?|x?html?|xml|pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|zip"

@@ -371,12 +371,16 @@ def _filled(
 
 # A line source locates a statement unit at a line that holds a statement title in statement
 # position (CP1H-R18). The forms: balance sheet(s) or statement(s) of financial position; of
-# operations, income or earnings; of cash flows; the synthetic "income statement" and "cash flow
-# statement"; each with optional "condensed" and "consolidated". Comprehensive income, equity and
-# "Notes to ... financial statements" titles are not units but end one.
+# operations, income, earnings or the IFRS "profit or (loss)"; of cash flows; the synthetic
+# "income statement" and "cash flow statement"; each with optional "condensed" and "consolidated".
+# Comprehensive income, equity and "Notes to ... financial statements" titles are not units but
+# end one.
 _TITLE_FORMS = {
     "BS": r"balance\s+sheets?|statements?\s+of\s+financial\s+position",
-    "IS": r"statements?\s+of\s+(?:operations|income|earnings)|income\s+statements?",
+    "IS": (
+        r"statements?\s+of\s+(?:operations|income|earnings)|income\s+statements?"
+        r"|statements?\s+of\s+profit\s+or\s+\(?loss\)?"
+    ),
     "CI": (
         r"statements?\s+of\s+comprehensive(?:\s*\((?:loss|income)\))?"
         r"(?:\s+(?:income|loss)(?:\s*\((?:loss|income)\))?)?"
@@ -428,12 +432,9 @@ _PARENT_ONLY = re.compile(
 )
 # A contents entry whose page number is the next line.
 _PAGE_ONLY = re.compile(r"(?:[0-9]{1,3}|[ivxlc]+|[A-Z]-[0-9]{1,3})")
-# A page source also takes the IFRS income statement title, "Statement(s) of Profit or (Loss)"
-# (CP1H-R23); the line path's `_TITLE` is unchanged.
-_PAGE_FORMS = {
-    **_TITLE_FORMS,
-    "IS": _TITLE_FORMS["IS"] + r"|statements?\s+of\s+profit\s+or\s+\(?loss\)?",
-}
+# A page source takes the same forms, the IFRS income statement title "Statement(s) of Profit or
+# (Loss)" included (CP1H-R23; ANALYTICAL-Q-022 gave the line path the same title).
+_PAGE_FORMS = _TITLE_FORMS
 _PAGE_TITLE = re.compile(
     r"(?<![\w-])(?:condensed\s+)?(?:consolidated\s+)?(?:"
     + "|".join(f"(?P<{kind}>{form})" for kind, form in _PAGE_FORMS.items())

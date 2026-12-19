@@ -438,7 +438,11 @@ def _amount_cell(row: str, fig: LocatedFigure, cutoff: date) -> Fact:
         currency=fig.currency,
         scale=Decimal(scale),
         decimals=SHEET_DECIMALS,
-        period=f"Twelve months to {fig.period_end}",
+        period=(
+            f"As of {fig.period_end}"
+            if fig.operand in BALANCE_OPERANDS
+            else f"Twelve months to {fig.period_end}"
+        ),
         status="known",
         value_class="source",
         citations=(fig.citation,),

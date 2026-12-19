@@ -19,14 +19,14 @@ design track may rename, merge or replace them.
 | Model | Forecast | `#W-Forecast/<model id>` | Reads the forecast cases and their drivers |
 | Model | Model shell | Front Page, Analysis, Model, Portfolio Fit, Evidence, Limitations | Reads statements, bridges and cases |
 | Run | Run start | steps Documents, Purpose, Confirm, More context, Start | Uploads files, approves a summary, submits |
-| Run | Run started panel and readiness side panel | within run start | Confirms what will run and its cap |
+| Run | Run started panel and readiness side panel | within run start | Confirms what will run |
 | Run | Run activity | `#CP-OS/activity` | Watches module progress |
 | Signal | Feed | `/` on Signal's own service; views For you, Latest, Saved, one per topic | Scans new outside stories, filters by kind, searches, saves, opens the source |
 | Signal | Name dialog | opens on first visit and from the name chip | Types a display name (a label, not a login) |
 | Signal | Group view and thread panel | designed only (mockup) | Reads a group's shared stories; comments and replies beside the feed |
 | Signal | Share to group | designed only | Sends a story or a note to a group's thread |
 | Signal | Digest card and digest page | designed only | Reads a scheduled brief and the stories behind each point |
-| Signal | Settings | designed only; sections Groups, Thread rules, Sources, Topics, Digests, Notifications, AI and cost | Manages groups and topics, proposes sources, builds digests, sees source health and spend |
+| Signal | Settings | designed only; sections Groups, Thread rules, Sources, Topics, Digests, Notifications, AI state | Manages groups and topics, proposes sources, builds digests, sees source health |
 
 "Designed only" means the predecessor has a mockup (`docs/design/mockups/signal.html`) and a
 design (`docs/superpowers/specs/2026-11-13-signal-design.md`) but no built page. Only the
@@ -60,7 +60,7 @@ Run states to draw: queued, running, finished, failed, capped, rejected, interru
 - Signal settings (designed only): group rows with members and visibility; thread rule
   switches; source rows with kind, state and health (last check, last item, items per week
   for six weeks); topic rows with keywords and kinds; the digest form (covers, schedule,
-  brief, length, "Run once now"); a two-switch notification grid; AI spend against the cap.
+  brief, length, "Run once now"); a two-switch notification grid; AI state and notice.
 
 ## Record shapes (17)
 

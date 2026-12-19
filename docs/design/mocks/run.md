@@ -1,5 +1,7 @@
 # Run mocks
 
+> **Superseded for money, 2026-12-16 (F-5).** Any spend, cost, cap or spending-cap figure or bar drawn below is retired: no price, monetary cap or spend bar appears in the UI for any role (`docs/rulings/2026-12-16-coverage-and-start-run-design-grill.md`). The body is kept as drawn.
+
 Step D1c of the [design track plan](../../superpowers/plans/2026-11-13-design-track.md),
 drawn 2026-11-13 and revised the same day to [design system](../design-system.md) 0.7 and the
 [component map](../component-map.md) as merged at `c620c79`.

@@ -30,6 +30,7 @@ __all__ = [
     "SESSION_POSTS",
     "SIGN_IN_ASSETS",
     "check",
+    "check_and_renew",
     "renew",
     "session_cookie_name",
     "session_token",
@@ -91,17 +92,6 @@ def sets_session_cookie(reply: http_base.Reply, name: str) -> bool:
     return any(value.lstrip().startswith(f"{name}=") for value in values)
 
 
-def _account_for_token(token: str | None, folder: Path) -> store.Account | None:
-    """Look up the parsed session token. A store error propagates."""
-    if token is None:
-        return None
-    db = store.open_db(folder, create=False)
-    try:
-        return sessions.session_account(db, token, now=datetime.now(UTC))
-    finally:
-        db.close()
-
-
 # The posts that start, replace or end a session (and are open when signed out) are never renewed.
 SESSION_POSTS = frozenset({"/auth/sign-in", "/auth/invite", "/auth/sign-out"})
 DISABLE = re.compile(r"/auth/accounts/[1-9][0-9]{0,17}/disable", re.ASCII)
@@ -119,28 +109,43 @@ def _failed(error: Exception) -> None:
     log.warning("session renewal failed (%s)", getattr(error, "sqlite_errorname", "unknown"))
 
 
+def _renewable(handler: http_base.Handler, token: str | None) -> bool:
+    """Whether this request may renew a session: it has a token and is not a session POST."""
+    path = urllib.parse.urlsplit(handler.path).path
+    return token is not None and not (
+        handler.command == "POST" and (path in SESSION_POSTS or DISABLE.fullmatch(path))
+    )
+
+
+def _renew_on(db: sqlite3.Connection, token: str) -> str | None:
+    """Renew ``token`` on an open store; ``sqlite3.OperationalError`` fails open (see ``renew``)."""
+    now = datetime.now(UTC)
+    try:
+        db.execute(f"PRAGMA busy_timeout={RENEWAL_WAIT_MS}")
+        if not sessions.refresh_due(db, token, now=now):
+            return None
+        return token if sessions.refresh(db, token, now=now) else None
+    except sqlite3.OperationalError as error:
+        _failed(error)
+        return None
+
+
 def renew(handler: http_base.Handler, folder: Path, token: str | None) -> str | None:
     """Extend the request's session when it was last used an hour ago or more; return its token if
     the store was written, else None. The store is read first and opened for writing only when a
     refresh is due. ``sqlite3.OperationalError`` (a locked store) fails open: logged, the request
     goes on, and the session is still valid by its stored expiry. Any other error is not caught."""
-    path = urllib.parse.urlsplit(handler.path).path
-    if token is None or (
-        handler.command == "POST" and (path in SESSION_POSTS or DISABLE.fullmatch(path))
-    ):
+    if token is None or not _renewable(handler, token):
         return None
-    now = datetime.now(UTC)
     try:
-        db = _quick_db(folder)
-        try:
-            if not sessions.refresh_due(db, token, now=now):
-                return None
-            return token if sessions.refresh(db, token, now=now) else None
-        finally:
-            db.close()
+        db = store.open_db(folder, create=False)
     except sqlite3.OperationalError as error:
         _failed(error)
         return None
+    try:
+        return _renew_on(db, token)
+    finally:
+        db.close()
 
 
 def still_live(folder: Path, token: str) -> bool:
@@ -170,14 +175,37 @@ def check(
 
     A signed-out request to any other route gets a 303 for a page and 401 otherwise.
     """
+    account, token, _ = check_and_renew(handler, folder, is_page, is_open=is_open)
+    return account, token
+
+
+def check_and_renew(
+    handler: http_base.Handler,
+    folder: Path,
+    is_page: Callable[[str], bool],
+    *,
+    is_open: Callable[[str, str], bool],
+) -> tuple[store.Account | None, str | None, str | None]:
+    """``check`` and ``renew`` on one open of the store per request: the session lookup and the
+    renewal-due read share a connection, and nothing is kept between requests, so a session
+    revoked or expired before this request is refused by it. Returns (account, token, renewed)."""
     path = urllib.parse.urlsplit(handler.path).path
     cookie_name = session_cookie_name(handler)
     token = session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
-    account = _account_for_token(token, folder)
+    account = None
+    renewed = None
+    if token is not None:
+        db = store.open_db(folder, create=False)  # a store error propagates, as in check
+        try:
+            account = sessions.session_account(db, token, now=datetime.now(UTC))
+            if account is not None and _renewable(handler, token):
+                renewed = _renew_on(db, token)
+        finally:
+            db.close()
     if account is not None:
-        return account, token
+        return account, token, renewed
     if is_open(handler.command, path):
-        return None, None
+        return None, None, None
     policy = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     if handler.command == "GET" and (is_page(path) or path in LIBRARY_PATHS):
         raise http_base.Reply(303, b"", {"Location": "/sign-in", **policy})

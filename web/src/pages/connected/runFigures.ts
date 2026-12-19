@@ -232,3 +232,8 @@ export function moduleSteps(
     };
   });
 }
+
+/** Internal layer audit tasks (`CP-5QL1`..), working notes and not analytical modules; mirrors `registry.is_audit_id` (src/deploy_vii/registry.py). */
+export function isAuditTask(code: string): boolean {
+  return code.startsWith("CP-5Q");
+}

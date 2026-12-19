@@ -17,6 +17,7 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store, watchlists
 from deploy_workflow.inbox.layout import Layout
 from react_frontend import Server, _AppRoutes, _handler
+from react_frontend.auth_routes import AuthRoutes
 from react_frontend.coverage_engine import authz, service, snapshot_store
 from react_frontend.market import Desk
 
@@ -121,6 +122,7 @@ def open_perf_fixture(root: Path, scale: int, *, text_pad: int = 0) -> Any:
     gate = http_base.AdmissionGate(max_active=4, max_queued=16, timeout_seconds=5.0)
     htype = _handler(_AppRoutes(root, b"", {}, {}, None, None, desk, None, wl, svc, False, gate))
     htype.accounts = ad
+    htype.auth_routes = AuthRoutes(ad, None, {})
     with closing(desk), closing(gate), Server(("127.0.0.1", 0), htype) as srv:
         srv.scheduler = type("_S", (), {"layout": Layout(root)})()
         th = threading.Thread(target=srv.serve_forever, daemon=True)

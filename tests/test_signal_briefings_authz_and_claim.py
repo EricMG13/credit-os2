@@ -9,42 +9,30 @@ import threading
 from contextlib import closing
 from datetime import UTC, datetime
 from decimal import Decimal
-from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
 from account_fixtures import account as value_account
+from signal_briefing_api import _api
 
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.http_base import Reply
-from deploy_workflow.signal import ai_call, ai_ledger, briefings, service, store
-from deploy_workflow.signal.routing import Incoming
+from deploy_workflow.signal import ai_call, ai_ledger, briefings, store
 from react_frontend.signal_host import SignalHost
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 STAMP, CAP, USD, CFG = NOW.isoformat(), Decimal(25), Decimal("0.20"), "copilot-luna-xhigh"
 VURL = "vendor-email://spglobal.com"
 type _Env = tuple[Path, WatchlistStore, SignalHost]
-type _D = dict[str, Any]
 
 
 def _acct(aid: int, role: str, name: str) -> Account:
     return value_account(
         aid, name, f"{name}@x.com", role, tenant_id="t1", given_name=name, created_at=NOW
     )
-
-
-def _api(h: SignalHost, a: Account, m: str, p: str, d: _D | None = None) -> Reply:
-    fn = partial(dict, d or {})
-    req = Incoming(m, p, "", a, body=fn, optional_body=fn, scope_provider=h.scope_provider)
-    try:
-        return service.answer(h.loop.root, h.loop, req)
-    except Reply as reply:
-        return reply
 
 
 def _mk(h: SignalHost, a: Account, k: str = "desk_all", r: str = "", v: str = "private") -> str:

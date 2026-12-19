@@ -79,7 +79,7 @@ export function isIsoDate(value: string): boolean {
 function fileName(issuerSlug: string, asOf: string): string {
   const named = /[a-z0-9]/i.test(issuerSlug) && isIsoDate(asOf);
   return named
-    ? `credit-snapshot-${sanitizeSlug(issuerSlug)}-${asOf}.html`
+    ? `${sanitizeSlug(issuerSlug)}-credit-snapshot-${asOf}.html`
     : "credit-snapshot.html";
 }
 

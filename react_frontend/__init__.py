@@ -728,13 +728,19 @@ class _SignalReplies(service.Handler):
             return
         router = self.auth_routes
         if router is not None:
-            self.account, token = auth_gate.check(
+            self.account, _token, self.renewed = auth_gate.check_and_renew(
                 self,
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
             )
-            self.renewed = auth_gate.renew(self, router.accounts, token)
+        elif self.accounts is not None:
+            # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.
+            logging.getLogger(__name__).warning(
+                "account store has no sign-in routes; request refused"
+            )
+            policy = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+            raise http_base.Reply(401, {"error": "sign in first"}, policy)
 
     def end_headers(self) -> None:
         # Here, as the base's own: every reply passes, those http.server writes itself included.

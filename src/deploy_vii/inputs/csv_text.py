@@ -11,6 +11,8 @@ def decode_csv_text(raw: bytes) -> str:
     must), else strict Windows-1252, what Excel for Windows writes. Raises `CsvDecodeError` for
     bytes that are neither (Windows-1252 leaves five byte values undefined: a file holding one is
     not read as Latin-1, which would turn a damaged file into text)."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw:
+        raise CsvDecodeError("its text is neither UTF-8 nor Windows-1252")
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
