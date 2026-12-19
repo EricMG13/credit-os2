@@ -29,6 +29,10 @@ class CopyFailed(StoreError):
     """The live store could not be backed up and verified."""
 
 
+class _BackupStale(CopyFailed):
+    """A well-formed backup whose tables differ from the live store's."""
+
+
 def _digest(*sections: Iterable[tuple[object, ...]]) -> str:
     digest = hashlib.sha256()
     for rows in sections:
@@ -140,7 +144,7 @@ def _verify(path: Path, live: Path, expected: dict[str, str]) -> None:
         db.execute("BEGIN")
         _require_delete(db, "PRAGMA journal_mode")
         if table_digests(db) != expected:
-            raise CopyFailed("The IQ backup does not match the live store.")
+            raise _BackupStale("The IQ backup does not match the live store.")
 
 
 def _sync_file(path: Path) -> None:
@@ -431,6 +435,39 @@ def _accepted(live: Path, family: Family) -> bool:
         raise StoreError("The IQ store could not be inspected.") from None
 
 
+def _retake_stale_backup(live: Path, backup_name: str) -> None:
+    # Called only while the family's schema is absent, so a leftover backup of this family was
+    # made by an install that failed. Live data has moved on since; delete it so it is re-taken.
+    # Any other fault in the file (not private, sidecars, not SQLite) raises CopyFailed from
+    # _verify and propagates; the file is kept. Read errors are left for the copy to report.
+    backup = live.with_name(backup_name)
+    if not backup.exists(follow_symlinks=False):
+        return
+    try:
+        with closing(_readonly(live)) as source:
+            source.execute("BEGIN")
+            _verify(backup, live, table_digests(source))
+    except _BackupStale:
+        _LOG.warning("IQ backup left by a failed install is stale; taking a new one")
+        try:
+            backup.unlink()
+            platform_io.fsync_directory(backup.parent)
+        except OSError as error:
+            # Filesystem errors can contain paths. Record only diagnostic codes.
+            _LOG.warning(
+                "IQ stale backup removal failed (%s, %s)", type(error).__name__, error.errno
+            )
+            raise CopyFailed("The IQ backup could not be made or verified.") from None
+    except (OSError, sqlite3.Error) as error:
+        # Filesystem errors can contain paths. Record only diagnostic codes.
+        _LOG.warning(
+            "IQ stale backup check skipped (%s, %s)",
+            type(error).__name__,
+            getattr(error, "errno", None) or getattr(error, "sqlite_errorname", None),
+        )
+        return
+
+
 def _install(live: Path, family: Family, copy: Callable[[Path], Path] | None) -> None:
     try:
         with connect(live, preserve_wal=True) as db, db:
@@ -441,6 +478,7 @@ def _install(live: Path, family: Family, copy: Callable[[Path], Path] | None) ->
             # live connection is refused with SQLITE_READONLY before any backup is made.
             db.execute("DELETE FROM main.meta WHERE 0")
             # The backup reads committed rows while this transaction excludes writers.
+            _retake_stale_backup(live, family.backup)
             backup = copy(live) if copy else verified_copy(live, family.backup)
             if (
                 backup != live.with_name(family.backup)

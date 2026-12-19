@@ -290,14 +290,27 @@ export function summarizeRecords(entries) {
   };
 }
 
-export function judgeFrames(gaps, { load = os.loadavg()[0], cores = os.cpus().length } = {}) {
+export function softwareRenderer(renderer) {
+  return /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Software Renderer|Microsoft Basic Render/iu.test(
+    renderer,
+  );
+}
+
+export function judgeFrames(
+  gaps,
+  { load = os.loadavg()[0], cores = os.cpus().length, renderer } = {},
+) {
   if (!Array.isArray(gaps) || gaps.length === 0) return { empty: true };
   const sorted = [...gaps].sort((a, b) => a - b);
   const median = sorted[sorted.length >> 1];
   const slowest = sorted[Math.floor(sorted.length * 0.95)];
   if (!Number.isFinite(median) || !Number.isFinite(slowest)) return { empty: true };
-  const judged = cores > 0 && load < cores;
-  const words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
+  const known = typeof renderer === "string";
+  const software = known && softwareRenderer(renderer);
+  const judged = cores > 0 && load < cores && known && !software;
+  let words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
+  if (software) words += `, software renderer (${renderer})`;
+  else if (!known) words += ", renderer unknown";
   return {
     empty: false,
     judged,
@@ -1182,9 +1195,9 @@ const placeIn = ({ id, fraction = 0.5 }) => {
   window.scrollTo(0, top + span * fraction);
 };
 
-// Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only when
-// the machine is not busy; each also counts the draws the field made, so that a page that stopped drawing
-// cannot pass by keeping its canvas visible.
+// Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged
+// only on a hardware renderer (D1555) and when the machine is not busy; each also counts the draws
+// the field made, so that a page that stopped drawing cannot pass by keeping its canvas visible.
 async function proveFrames(browser, base, requireL4) {
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
@@ -1202,16 +1215,24 @@ async function proveFrames(browser, base, requireL4) {
   const page = await context.newPage();
   await page.goto(`${base}/front.html`);
   await ready(page);
-  if (requireL4) {
-    const renderer = await page
+  let renderer = null;
+  try {
+    renderer = await page
       .locator("canvas.dotfield")
       .first()
       .evaluate((canvas) => {
         const gl = canvas.getContext("webgl2");
-        const info = gl?.getExtension("WEBGL_debug_renderer_info");
-        return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null;
+        if (!gl) return null;
+        const info = gl.getExtension("WEBGL_debug_renderer_info");
+        if (!info) return null;
+        return gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
       });
-    console.log("Front proof WebGL renderer:", renderer);
+  } catch (error) {
+    // Fail closed: an unreadable renderer is recorded as unknown, so the frame samples stay unjudged.
+    console.warn("Front proof could not read the WebGL renderer:", error);
+  }
+  console.log("Front proof WebGL renderer:", renderer);
+  if (requireL4) {
     record(
       "1920x1080",
       "frame sampling uses ANGLE Vulkan on the NVIDIA L4",
@@ -1258,7 +1279,7 @@ async function proveFrames(browser, base, requireL4) {
           requestAnimationFrame(next);
         }),
     );
-    const frameResult = judgeFrames(gaps);
+    const frameResult = judgeFrames(gaps, { renderer });
     const liveBuffer = ({ shown, buffer }) => shown && buffer.every((length) => length > 0);
     const dimensions = (sample) => sample.buffer?.join("x") ?? "missing";
     const pointDraws = end.pointDraws - start.pointDraws;

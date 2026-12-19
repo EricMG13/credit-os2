@@ -1,0 +1,215 @@
+// Analyst view writes (Task 6, pre-merge fixes): a refused write draws a fixed client sentence by
+// error code (never the service's raw code or text), a 401 or 403 says to sign in again, and the
+// note and reason boxes mirror the service's length and character rules.
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as IqApi from "../../iq/api";
+import type { InputsReply } from "../../iq/api";
+import { AnalystViewRow } from "./AnalystViewRow";
+
+vi.mock("../../iq/api", async (original) => ({
+  ...(await original<typeof IqApi>()),
+  useIqInputs: () => true,
+}));
+
+const empty: InputsReply = {
+  run: { folder: "P2", asOf: "2025-09-30", latest: true },
+  canWrite: true,
+  canNote: true,
+  notes: [],
+  withdrawn: [],
+  reviewed: [],
+};
+
+function serve(code: string, reply: InputsReply = empty, status = 403) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/auth/me") {
+        const account = { id: 1, display_name: "Z", profile_type: "analyst" };
+        return Promise.resolve(Response.json({ account }));
+      }
+      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(reply));
+      return Promise.resolve(Response.json({ error: code }, { status }));
+    }),
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const mark = (mine: boolean) => ({
+  id: "r1" as const,
+  rev: 1,
+  mine,
+  author: { id: 1, name: "Analyst A", initials: "AA" },
+  committedAt: "2026-12-17T10:00:00Z",
+});
+
+const signIn = "Your sign-in may have ended. Sign in again, then try again.";
+
+async function openNote() {
+  fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  return {
+    dialog,
+    box: dialog.getByRole("textbox", { name: /^Note\*?$/ }),
+    save: dialog.getByRole("button", { name: "Save" }),
+  };
+}
+
+describe("a refused write", () => {
+  it("shows the sign-in sentence for a 403 on Reviewed, not the code", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serve("forbidden");
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reviewed" }));
+    expect(await screen.findByText(signIn)).toBeVisible();
+    expect(screen.queryByText(/forbidden/)).not.toBeInTheDocument();
+  });
+
+  it("shows the sign-in sentence for a 401", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serve("unauthorized", empty, 401);
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reviewed" }));
+    expect(await screen.findByText(signIn)).toBeVisible();
+  });
+
+  it.each([
+    ["invalid_note", "The note could not be saved. Check its length and characters."],
+    ["public_not_confirmed", "Confirm that this note holds only public information."],
+  ])(
+    "keeps the typed note and shows a fixed sentence for %s, not the code",
+    async (code, sentence) => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      serve(code, empty, 400);
+      render(<AnalystViewRow folder="P2" />);
+      const { dialog, box, save } = await openNote();
+      fireEvent.change(box, { target: { value: "Spoke to management" } });
+      fireEvent.click(dialog.getByLabelText("This note holds only public information"));
+      fireEvent.click(save);
+      expect(await screen.findByText(sentence)).toBeVisible();
+      expect(screen.queryByText(new RegExp(code))).not.toBeInTheDocument();
+      expect(box).toHaveValue("Spoke to management");
+    },
+  );
+
+  it.each(["constructor", "__proto__", "toString"])(
+    "draws the generic sentence for an error code named like an object property (%s)",
+    async (code) => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      serve(code, empty, 400);
+      render(<AnalystViewRow folder="P2" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Reviewed" }));
+      expect(await screen.findByText("The request failed. Try again.")).toBeVisible();
+    },
+  );
+
+  it("shows a fixed sentence for reason_required on a withdrawal", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serve("reason_required", { ...empty, reviewed: [mark(true)] }, 400);
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByRole("textbox", { name: /^Reason\*?$/ }), {
+      target: { value: "Wrong run" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Withdraw" }));
+    expect(await screen.findByText("A reason is needed to withdraw this.")).toBeVisible();
+    expect(screen.queryByText(/reason_required/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the note box mirrors the server's rule", () => {
+  it.each([
+    ["a control character", "bad\u0007note"],
+    ["a tab", "bad\tnote"],
+    ["a zero-width character", "bad\u200bnote"],
+    ["a lone surrogate", "bad\ud800note"],
+  ])("disables Save and says why for %s", async (_name, value) => {
+    serve("x");
+    render(<AnalystViewRow folder="P2" />);
+    const { dialog, box, save } = await openNote();
+    fireEvent.change(box, { target: { value } });
+    fireEvent.click(dialog.getByLabelText("This note holds only public information"));
+    expect(save).toBeDisabled();
+    expect(
+      dialog.getByText(
+        "The note holds a tab or an invisible character that cannot be saved. Remove it.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("allows line feeds and counts characters after trimming", async () => {
+    serve("x");
+    render(<AnalystViewRow folder="P2" />);
+    const { dialog, box, save } = await openNote();
+    fireEvent.click(dialog.getByLabelText("This note holds only public information"));
+    fireEvent.change(box, { target: { value: "  line one\nline two  " } });
+    expect(save).toBeEnabled();
+    fireEvent.change(box, { target: { value: "   " } });
+    expect(save).toBeDisabled();
+    fireEvent.change(box, { target: { value: `  ${"a".repeat(2000)}  ` } });
+    expect(save).toBeEnabled();
+    fireEvent.change(box, { target: { value: "a".repeat(2001) } });
+    expect(save).toBeDisabled();
+  });
+
+  it("limits the Reason box to 500 characters and refuses a bad character there", async () => {
+    serve("x", { ...empty, reviewed: [mark(true)] });
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const reason = dialog.getByRole("textbox", { name: /^Reason\*?$/ });
+    expect(reason).toHaveAttribute("maxlength", "500");
+    fireEvent.change(reason, { target: { value: "bad\u0007reason" } });
+    expect(dialog.getByRole("button", { name: "Withdraw" })).toBeDisabled();
+    expect(
+      dialog.getByText(
+        "The reason holds a tab or an invisible character that cannot be saved. Remove it.",
+      ),
+    ).toBeVisible();
+  });
+});
+
+describe("the Reviewed toggle", () => {
+  it("is not pressed when the signed-in analyst has not reviewed this run", async () => {
+    serve("forbidden", { ...empty, reviewed: [{ ...mark(false), id: "r2" as const }] });
+    render(<AnalystViewRow folder="P2" />);
+    expect(await screen.findByRole("button", { name: "Reviewed" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("is pressed when the signed-in analyst has reviewed this run", async () => {
+    serve("forbidden", { ...empty, reviewed: [mark(true)] });
+    render(<AnalystViewRow folder="P2" />);
+    expect(await screen.findByRole("button", { name: "Reviewed" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+});
+
+describe("a dialog opens with its text box focused", () => {
+  it("focuses the Note box", async () => {
+    serve("forbidden");
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add note" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("textbox", { name: /^Note\*?$/ })).toHaveFocus();
+  });
+
+  it("focuses the Reason box", async () => {
+    serve("forbidden", { ...empty, reviewed: [mark(true)] });
+    render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("textbox", { name: /^Reason\*?$/ })).toHaveFocus();
+  });
+});

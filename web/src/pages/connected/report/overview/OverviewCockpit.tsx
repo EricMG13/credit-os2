@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { CreditSnapshotReview, type Review } from "../../export/recommendationReview";
 import type { QueryPayload } from "../../workbench/workbenchTypes";
 
@@ -71,16 +71,27 @@ type RailProps = {
   workbookAvailable: boolean;
   options: readonly { id: string; name: string }[];
   recommendationReview?: Review;
+  onDeliverable?: (id: string) => void;
 };
 
-export function ResourcesRail({ workbookAvailable, options, recommendationReview }: RailProps) {
+export function ResourcesRail({
+  workbookAvailable,
+  options,
+  recommendationReview,
+  onDeliverable,
+}: RailProps) {
   const items = [
     ...(workbookAvailable ? [{ id: "credit-snapshot", name: "Credit Snapshot", tag: "HTML" }] : []),
     ...options.map((o) => ({ ...o, tag: "Print" })),
     { id: "", name: "Open Deliverables", tag: "→" },
   ];
-  const onPick = (id: string) => () => {
-    focusDeliverable(id);
+  const onPick = (id: string) => (event: MouseEvent<HTMLAnchorElement>) => {
+    // A modified or non-primary click opens the link elsewhere and this tab does not navigate.
+    const plain =
+      event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+    const pick = plain ? id : "";
+    focusDeliverable(pick);
+    onDeliverable?.(pick);
   };
   return (
     <nav

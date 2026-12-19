@@ -144,8 +144,17 @@ export function phaseScopeNote(parent: string, hasSelectedPhase: boolean) {
     : "Core analysis and this phase run, with its registers.";
 }
 
-/** Toggle a phase while keeping its parent in the submitted selection. */
-export function togglePhase(chosen: readonly string[], parent: string, phase: string) {
+/**
+ * Toggle a phase while keeping its parent in the submitted selection. A parent that only the
+ * phase tick put in the list (`phaseAdded`, see `phaseAddedAfter`) leaves it again with the last
+ * phase, so it returns to being added by the rules; a parent the analyst chose stays.
+ */
+export function togglePhase(
+  chosen: readonly string[],
+  parent: string,
+  phase: string,
+  phaseAdded: ReadonlySet<string> = new Set(),
+) {
   const parentPhases = PHASES[parent]?.map(({ id }) => id) ?? [];
   const next = chosen.filter((id) => !parentPhases.includes(id));
   const parentSelected = chosen.includes(parent);
@@ -153,9 +162,23 @@ export function togglePhase(chosen: readonly string[], parent: string, phase: st
   const selected = phases.includes(phase)
     ? phases.filter((id) => id !== phase)
     : [...phases, phase];
+  if (selected.length === 0)
+    return phaseAdded.has(parent) ? next.filter((id) => id !== parent) : next;
   if (!parentSelected) next.push(parent);
-  if (selected.length === 0) return next;
   return [...next, ...parentPhases.filter((id) => selected.includes(id))];
+}
+
+/** The parents only a phase tick put in the list, after `togglePhase` took `before` to `after`. */
+export function phaseAddedAfter(
+  before: readonly string[],
+  after: readonly string[],
+  parent: string,
+  phaseAdded: ReadonlySet<string>,
+) {
+  const result = new Set(phaseAdded);
+  if (!after.includes(parent)) result.delete(parent);
+  else if (!before.includes(parent)) result.add(parent);
+  return result;
 }
 
 export const PRESETS: readonly { id: string; name: string; modules: readonly string[] }[] =

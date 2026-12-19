@@ -354,7 +354,7 @@ def test_an_interrupted_end_without_forcing_is_still_forced_unknown(store, spend
 def test_a_hold_with_a_recorded_charge_is_never_released(store, spend):
     with store.write() as db:
         answer = _reserve(db, spend, begin=False)
-        chat.set_state(db, answer.id, "sending", now=START)
+        db.execute("UPDATE messages SET state = 'sending' WHERE id = ?", (answer.id,))
         assert _charge(db, spend, answer, "r1", 75_000_000_000) == "charge"
         hold = _finish(db, spend, answer)
         _assert_unknown(hold)
@@ -365,7 +365,7 @@ def test_a_hold_with_a_recorded_charge_is_never_released(store, spend):
 def test_forcing_a_hold_that_sent_nothing_but_has_a_charge_leaves_it_unknown(store, spend, state):
     with store.write() as db:
         answer = _reserve(db, spend, begin=False)
-        chat.set_state(db, answer.id, "sending", now=START)
+        db.execute("UPDATE messages SET state = 'sending' WHERE id = ?", (answer.id,))
         assert _charge(db, spend, answer, "r1", 75_000_000_000) == "charge"
         hold = _finish(db, spend, answer, state, forced_unknown=True)
         _assert_unknown(hold)
@@ -377,7 +377,7 @@ def test_forcing_a_hold_that_sent_nothing_but_has_a_charge_leaves_it_unknown(sto
 def test_unkeyed_usage_on_a_hold_that_sent_nothing_leaves_it_unknown(store, spend):
     with store.write() as db:
         answer = _reserve(db, spend, begin=False)
-        chat.set_state(db, answer.id, "sending", now=START)
+        db.execute("UPDATE messages SET state = 'sending' WHERE id = ?", (answer.id,))
         assert _charge(db, spend, answer, None, 25_000_000_000) == "counted"
         hold = _finish(db, spend, answer)
         _assert_unknown(hold)

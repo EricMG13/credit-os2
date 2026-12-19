@@ -106,10 +106,10 @@ Until a bin-2 or bin-3 item lands, its visual shows the designed gap state.
   approved summary starts a paid run capped by pathway: Lite USD 20, Full 30, Deep 50, the five
   purpose pathways 20 (`docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md`,
   `docs/rulings/2026-11-11-run-start-submit.md`). A synthetic test mode spends nothing.
-- Excel is an input format for analysis. Exactly one generated workbook is permitted: the Credit
-  Snapshot deliverable, with its Model sheet
-  (`docs/rulings/2026-11-25-deliverables-and-recommendations.md`). No other workbook is a
-  deliverable.
+- Excel is an input format for analysis only; no generated Excel workbook is permitted. The Credit
+  Snapshot deliverable is a self-contained interactive HTML report opened in a browser tab, or
+  saved offline with the analyst's state through Save HTML
+  (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`, ICS-1).
 - Source references, file names, hashes, ids, registers, gap ledgers and run codes are drawn only
   on Evidence and in the trace drawer. Every other page shows findings and one trace control per
   paragraph, row or figure.

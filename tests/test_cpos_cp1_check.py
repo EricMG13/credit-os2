@@ -1524,10 +1524,6 @@ def test_a_fenced_json_block_under_its_own_heading_is_no_issue():
     assert _cp1_issues(text) == ()
 
 
-def _periods_of(**ends: str) -> tuple[tuple[str, str, str], ...]:
-    return tuple((label, "2023-10-01", end) for label, end in ends.items())
-
-
 @pytest.mark.parametrize(
     ("fy24_end", "net_debt_date"),
     [

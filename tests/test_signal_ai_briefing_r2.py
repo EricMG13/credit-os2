@@ -7,7 +7,6 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +15,7 @@ import signal_ai_fakes as fakes
 from account_fixtures import account as value_account
 from account_fixtures import make_account
 from signal_app import PAGE, short_folder
+from signal_briefing_api import _api, _queue
 from test_cpdr_websearch import BRAVE_KEY
 from test_weblookup import FakeNet, FakeTime
 from test_weblookup import ok as net_ok
@@ -24,7 +24,6 @@ from deploy_workflow import reference_portfolios as rp
 from deploy_workflow.accounts import store as acct_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.http_base import Reply
 from deploy_workflow.intel import leak_guard
 from deploy_workflow.research.weblookup import Runtime
 from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, WebSearchClient
@@ -34,11 +33,9 @@ from deploy_workflow.signal import (
     ai_ledger,
     ai_run,
     briefings,
-    service,
     store,
 )
 from deploy_workflow.signal.feeds import Entry
-from deploy_workflow.signal.routing import Incoming
 from react_frontend import Server, make_server, signal_host
 from react_frontend.signal_host import SignalHost
 
@@ -81,24 +78,6 @@ def _host(
         run_owner_lookup=run_owner_lookup,
     )
     return sig, ws, pf, h
-
-
-def _api(h: SignalHost, a: Account, m: str, p: str, d: dict[str, Any] | None = None) -> Reply:
-    fn = partial(dict, d or {})
-    req = Incoming(m, p, "", a, body=fn, optional_body=fn, scope_provider=h.scope_provider)
-    try:
-        return service.answer(h.loop.root, h.loop, req)
-    except Reply as reply:
-        return reply
-
-
-def _queue(h: SignalHost, acct: Account, form: dict[str, Any]) -> tuple[int, int]:
-    cr = _api(h, acct, "POST", "/api/briefings", form)
-    assert cr.status == 200, cr.body
-    bid = int(cr.body["id"])
-    qr = _api(h, acct, "POST", f"/api/briefings/{bid}/run")
-    assert qr.status == 200, qr.body
-    return bid, int(qr.body["id"])
 
 
 def _guard(tmp_path: Path, tag: str = "g") -> ai_call.Guard:

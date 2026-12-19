@@ -69,7 +69,7 @@ def _started(db):
 @pytest.mark.parametrize(
     ("before", "after", "cause", "rev"),
     [
-        ("saved", "sending", None, 2),
+        ("saved", "sending", None, None),
         ("saved", "failed", "not sent", 3),
         ("saved", "stopped", None, 3),
         ("sending", "streaming", None, 2),
@@ -248,7 +248,10 @@ def test_the_first_authorisation_needs_begin_send(store, with_generation):
         session_id, message_id, hold_id = _turn(db)
         if with_generation:
             assert chat.acquire_generation(db, message_id) == 1
-        chat.set_state(db, message_id, "sending", now=NOW)
+        with pytest.raises(ValueError):
+            chat.set_state(db, message_id, "sending", now=NOW)
+        # state 'sending' with no counted first request: authorise refuses on host_requests >= 1
+        db.execute("UPDATE messages SET state = 'sending' WHERE id = ?", (message_id,))
         changes = db.total_changes
         assert chat.authorise(db, message_id, 8) is None
         assert db.total_changes == changes
@@ -468,7 +471,8 @@ def test_rev_rises_on_a_turn_and_its_end_not_on_a_delta(store):
         assert s.rev == 1
         session_id, message_id, _ = _turn(db, s)
         assert chat.session(db, session_id).rev == 2
-        chat.set_state(db, message_id, "sending", now=NOW)
+        generation = chat.acquire_generation(db, message_id)
+        assert chat.begin_send(db, message_id, generation, 8, now=NOW) is True
         chat.append_text(db, message_id, "First", now=NOW)
         chat.append_text(db, message_id, " second", now=NOW)
         assert chat.session(db, session_id).rev == 2

@@ -1,7 +1,15 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { moduleName } from "../api";
-import { OFFERED, PRESETS, complete, PHASES, phaseScopeNote, togglePhase } from "./customSelection";
+import {
+  OFFERED,
+  PRESETS,
+  complete,
+  PHASES,
+  phaseAddedAfter,
+  phaseScopeNote,
+  togglePhase,
+} from "./customSelection";
 import type { IntakeView } from "./intake";
 
 const NAME = "custom";
@@ -21,6 +29,12 @@ function nameSentence(names: readonly string[]) {
 export function CustomPicker({ view }: { view: IntakeView }) {
   const prefix = useId();
   const done = complete(view.modules);
+  // Parents only a phase tick put in the list: they return to "Added" when its last phase is cleared.
+  const [phaseAdded, setPhaseAdded] = useState<ReadonlySet<string>>(new Set());
+  const choose = (modules: string[]) => {
+    setPhaseAdded(new Set());
+    view.chooseModules(modules);
+  };
   return (
     <fieldset className="grid min-w-0 gap-3 lg:col-span-2">
       <legend className="mb-2 text-small font-medium text-text-primary">
@@ -34,7 +48,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
             color="secondary"
             size="sm"
             onPress={() => {
-              view.chooseModules([...preset.modules]);
+              choose([...preset.modules]);
             }}
           >
             {preset.name}
@@ -70,7 +84,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                         (id) => id !== module.id && !phaseIds.includes(id),
                       );
                       if (event.target.checked) next.push(module.id);
-                      view.chooseModules(next);
+                      choose(next);
                     }}
                   />
                   {moduleName(module.id, NAME)}
@@ -101,7 +115,9 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                         aria-label={phase.name}
                         aria-describedby={`${prefix}-${String(at)}-phase-${String(phaseAt)}`}
                         onChange={() => {
-                          view.chooseModules(togglePhase(view.modules, module.id, phase.id));
+                          const next = togglePhase(view.modules, module.id, phase.id, phaseAdded);
+                          setPhaseAdded(phaseAddedAfter(view.modules, next, module.id, phaseAdded));
+                          view.chooseModules(next);
                         }}
                       />
                       {phase.name}

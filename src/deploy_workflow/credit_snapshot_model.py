@@ -168,6 +168,7 @@ class _Bridge:
     opening: Decimal | None
     addbacks: tuple[_AddBack, ...]
     reason: str | None  # the reader's own reason for Adj. EBITDA; None when it computed one
+    opening_unit: str = ""
 
 
 # --- small helpers --------------------------------------------------------------------------------
@@ -232,6 +233,12 @@ def _unit_key(unit: str) -> str:
     """A unit by the repository's money-unit reading (`US$m` and `USD millions` agree)."""
     parts = snap._money_unit_parts(unit)
     return f"{parts[0]} {parts[1]}" if parts is not None else _fold(unit)
+
+
+def _unit_differs(first: str, second: str) -> bool:
+    """Two stated units that differ; a blank unit, or `not in handoff`, is unknown, not a clash."""
+    unknown = ("", tr.NOT_IN_HANDOFF)
+    return first not in unknown and second not in unknown and _unit_key(first) != _unit_key(second)
 
 
 def _units_clash(first: _Op, second: _Op) -> bool:
@@ -456,7 +463,8 @@ class _Source:
         total = rows.get("Adj. EBITDA", {}).get("Bridge")
         reason = total.text if total is not None and total.kind == snap.GAP else None
         opening = _decimal(first.text) if first is not None and first.kind != snap.GAP else None
-        return _Bridge(opening, tuple(addbacks), reason)
+        opening_unit = first_unit.text if (first_unit := rows[labels[0]].get("Unit")) else ""
+        return _Bridge(opening, tuple(addbacks), reason, opening_unit)
 
 
 # --- the projection -------------------------------------------------------------------------------
@@ -859,6 +867,8 @@ class _Builder:
     ) -> str | None:
         """Why Adj. EBITDA is unknown in this column (CS-R8), or None when it can be computed."""
         here = [by_period[period] for by_period in entries.values() if period in by_period]
+        if bridge_period and bridge is not None and self._opening_clash(bridge, period):
+            return tr.UNITS
         if bridge_period and bridge is not None and bridge.reason is not None:
             return bridge.reason if bridge.reason in _READER_REASONS else tr.NEEDS_SPLIT
         if any(e.status not in ("realised", "unrealised") for e in here):
@@ -869,11 +879,19 @@ class _Builder:
             return snap.BRIDGE_RECONCILIATION_GAP
         return self._reconciliation(period, here)
 
+    def _opening_clash(self, bridge: _Bridge, period: str) -> bool:
+        """CS-R7: the bridge's opening EBITDA is stated in another unit than the Model's row."""
+        unit = self.rows[(IS, "EBITDA")][period].unit
+        return _unit_differs(bridge.opening_unit, unit)
+
     def _reconciliation(self, period: str, here: list[_Entry]) -> str | None:
         """Reported EBITDA plus every add-back must equal Structuring EBITDA (CS-R8, RC29b)."""
         reported = self.rows[(IS, "EBITDA")][period].value
         structuring = self.rows[(IS, "Structuring EBITDA")][period].value
         amounts = [_amount(e) for e in here]
+        unit = self.rows[(IS, "Structuring EBITDA")][period].unit
+        if any(_unit_differs(e.unit, unit) for e in here):
+            return tr.UNITS
         if reported is None or structuring is None or any(a is None for a in amounts):
             return tr.NEEDS_SPLIT
         total = _exact(_EXACT.add, [reported, *(a for a in amounts if a is not None)])
@@ -897,6 +915,8 @@ class _Builder:
         adjustments = _combine(realised, 1) if realised else _gap(tr.NO_ADD_BACKS)
         base = self._own((IS, "Structuring EBITDA"), period)
         unit = self.rows[(IS, "Structuring EBITDA")][period].unit
+        if any(_unit_differs(base.unit, op.unit) for op in (*realised, *of("unrealised"))):
+            return _gap(tr.UNITS), _gap(tr.UNITS)
         return adjustments, _combine([base, *of("unrealised")], -1, unit)
 
     def _fixed_labels(self, section: str) -> set[str]:

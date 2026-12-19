@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import loopback_http
 import pytest
 from inbox_fixtures import settings
 
@@ -289,7 +290,7 @@ class Served:
         if path.endswith(("/summary", "/submit")):
             request.add_header("X-Shown-Cap", "30")  # Full's cap, as the page shows it
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
+            with loopback_http.urlopen(request, timeout=20) as response:
                 return Answer(response.status, response.read())
         except urllib.error.HTTPError as error:
             return Answer(error.code, error.read())

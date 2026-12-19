@@ -214,9 +214,7 @@ def _sum_money(amounts: Iterable[Decimal]) -> Decimal:
 
 def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterator[Decimal]:
     rows = db.execute(
-        """SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd,
-                  (SELECT a.usd FROM admin_settlements AS a
-                        WHERE a.hold_id = h.id ORDER BY a.rowid DESC LIMIT 1) AS admin_usd
+        """SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd
            FROM holds AS h
            LEFT JOIN charges AS c ON c.hold_id = h.id
                AND h.state IN ('held', 'unknown') AND c.late = 0 AND c.usd IS NOT NULL
@@ -232,9 +230,9 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
             continue
         amounts = (row["charge_usd"] for row in chain((first,), group))
         charged = _sum_money(Decimal(amount) for amount in amounts if amount is not None)
-        # The Admin's latest figure is a floor for a held or unknown hold (X-17(f)).
-        admin = first["admin_usd"]
-        floor = Decimal(admin) if admin is not None else Decimal(0)
+        # The Admin's largest figure for the hold is its floor (X-17(f); owner D1558).
+        admin = _admin_floor(db, first["id"])
+        floor = admin if admin is not None else Decimal(0)
         yield max(Decimal(first["usd"]), charged, floor)
 
 
@@ -244,6 +242,12 @@ def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decim
         (hold_id, late),
     )
     return _sum_money(Decimal(row[0]) for row in rows)
+
+
+def _admin_floor(db: sqlite3.Connection, hold_id: int) -> Decimal | None:
+    """The largest Admin settlement figure of a hold, compared exactly (D1558)."""
+    rows = db.execute("SELECT usd FROM admin_settlements WHERE hold_id = ?", (hold_id,))
+    return max((Decimal(row[0]) for row in rows), default=None)
 
 
 def _hold(row: sqlite3.Row) -> Hold:
@@ -545,17 +549,15 @@ class Spend:
 
     def cumulative(self, db: sqlite3.Connection, hold_id: int) -> Decimal:
         """Read the hold's charge total, including its late postings."""
-        row = db.execute(
-            """SELECT settled_usd, (SELECT a.usd FROM admin_settlements AS a
-                        WHERE a.hold_id = holds.id ORDER BY a.rowid DESC LIMIT 1) AS admin_usd
-                FROM holds WHERE id = ?""",
-            (hold_id,),
-        ).fetchone()
+        row = db.execute("SELECT settled_usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
         if row is None:
             raise chat.Missing("Hold not found.")
-        # A settled hold's own figure governs; an unknown one keeps the Admin's latest.
-        figure = row["settled_usd"] if row["settled_usd"] is not None else row["admin_usd"]
-        settled = Decimal(figure) if figure is not None else Decimal(0)
+        # A settled hold's own figure governs; an unknown one keeps the Admin's largest figure.
+        if row["settled_usd"] is not None:
+            settled = Decimal(row["settled_usd"])
+        else:
+            admin = _admin_floor(db, hold_id)
+            settled = admin if admin is not None else Decimal(0)
         early = _charge_amount(db, hold_id, late=False)
         return _add_money(max(settled, early), _charge_amount(db, hold_id, late=True))
 
@@ -684,6 +686,9 @@ class Spend:
                 raise ValueError("The percent is below the charges seen.")
             at = utc_text(now)
             amount = _exact_share(Decimal(row["usd"]), percent)
+            # The hold keeps its largest Admin figure as its floor, settled or not (D1558).
+            earlier = _admin_floor(db, hold_id)
+            floor = amount if earlier is None else max(amount, earlier)
             db.execute(
                 """INSERT INTO admin_settlements (hold_id, percent, usd, actor_id, reason, at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
@@ -694,7 +699,7 @@ class Spend:
                    SET state = 'settled', settled_usd = ?,
                        first_settled_at = coalesce(first_settled_at, ?)
                    WHERE id = ? RETURNING *""",
-                (money_text(amount), at, hold_id),
+                (money_text(floor), at, hold_id),
             ).fetchone()
             # A settlement checks its month afresh, as an ordinary one does (X-18(a)).
             self._check_charge(db, updated, at, (updated["month"], None))

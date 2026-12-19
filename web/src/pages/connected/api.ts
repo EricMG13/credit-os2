@@ -802,6 +802,15 @@ export async function getActivity(signal: AbortSignal) {
 }
 export const getRun = (id: string, signal: AbortSignal) =>
   request<ConnectedRun>(`/connected/activity/${encodeURIComponent(id)}`, { signal });
+
+/** Run progress maps `modules`, so for it a 200 reply without a `modules` list is a failed read. */
+export async function getRunWithModules(id: string, signal: AbortSignal) {
+  const run = await getRun(id, signal);
+  if (!Array.isArray((run as { modules?: unknown }).modules)) {
+    throw new RequestError("Run activity could not be read.", 502);
+  }
+  return run;
+}
 export const getReport = (id: string, signal: AbortSignal) =>
   request<ReportEntry>(`/connected/report/${encodeURIComponent(id)}`, { signal });
 

@@ -139,7 +139,14 @@ class SnapshotRing:
         *,
         created_at: str | None = None,
         copy: bool = True,
+        adopt: bool = False,
     ) -> SnapshotEntry:
+        """Return the entry for ``key``, building and storing its payload on a miss.
+
+        With ``adopt=True`` the ring stores the builder's payload object itself instead of a
+        deep copy. The caller's obligation: the builder must return a freshly built payload and
+        neither retain nor mutate it (or anything it references) after this call returns.
+        """
         revision, history = key.revision_id(), key.market_history_revision
         with self._lock:
             if (entry := self._lookup(revision, history, copy=copy)) is not None:
@@ -149,7 +156,14 @@ class SnapshotRing:
             if (entry := self._lookup(revision, history, copy=copy)) is not None:
                 return entry
             stamp = created_at or datetime.now(UTC).isoformat()
-            entry = SnapshotEntry(revision, key, self._clock(), stamp, history, deepcopy(payload))
+            entry = SnapshotEntry(
+                revision,
+                key,
+                self._clock(),
+                stamp,
+                history,
+                payload if adopt else deepcopy(payload),
+            )
             self._entries[revision] = entry
             self._latest_built_revision = revision
             if len(self._entries) > self.max_entries:

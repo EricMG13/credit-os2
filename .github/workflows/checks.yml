@@ -85,19 +85,15 @@ jobs:
         if: steps.scope.outputs.web != 'false'
 
   web-browser:
-    name: connected browser proof (${{ matrix.browser }})
+    name: connected browser proof (${{ matrix.browser }} ${{ matrix.shard }}/4)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - browser: chrome
-            brand: Chrome
-            command: google-chrome
-          - browser: msedge
-            brand: Edge
-            command: microsoft-edge
+        # PRs prove Chrome only; Edge runs in the merge queue and on manual dispatch.
+        browser: ${{ fromJSON(github.event_name == 'pull_request' && '["chrome"]' || '["chrome","msedge"]') }}
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -114,7 +110,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps \
-              proof prompts pyproject.toml uv.lock .github/workflows/checks.yml \
+              proof .github/workflows/checks.yml \
               tests/credit_snapshot_case.py tests/library_fixtures.py tests/fixtures/credit_snapshot \
               tests/fixtures/live_2026_11_15 tests/fixtures/live_2026_11_25; then
             echo "connected=true" >> "$GITHUB_OUTPUT"
@@ -141,24 +137,26 @@ jobs:
         if: steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true'
         run: |
           uv sync --frozen --group dev
-          if ! command -v ${{ matrix.command }}; then
+          if ! command -v ${{ matrix.browser == 'chrome' && 'google-chrome' || 'microsoft-edge' }}; then
             (cd web && node_modules/.bin/playwright install --with-deps ${{ matrix.browser }})
           fi
-      - name: run the connected workflow in live ${{ matrix.brand }}
+      - name: run the connected workflow in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
         if: steps.browser.outputs.connected == 'true'
         env:
           CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
+          CREDIT_OS_PROOF_SHARD: ${{ matrix.shard }}/4
+          CREDIT_OS_PROOF_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
         run: npm --prefix web run proof:connected
-      - name: run the signed-out front page in live ${{ matrix.brand }}
-        if: steps.browser.outputs.connected == 'true'
+      - name: run the signed-out front page in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
+        if: matrix.shard == 1 && steps.browser.outputs.connected == 'true'
         run: npm --prefix web run proof:front -- --channel ${{ matrix.browser }} --out ../proof-artifacts/front
-      - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.brand }}
-        if: steps.browser.outputs.connected == 'true'
+      - name: run the Credit Snapshot standalone HTML proof in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
+        if: matrix.shard == 1 && steps.browser.outputs.connected == 'true'
         env:
           CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
         run: npm --prefix web run proof:snapshot -- --out ../proof-artifacts/snapshot
-      - name: run the development dashboard in live ${{ matrix.brand }}
-        if: steps.browser.outputs.dashboard == 'true'
+      - name: run the development dashboard in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
+        if: matrix.shard == 1 && steps.browser.outputs.dashboard == 'true'
         env:
           CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
         run: |
@@ -168,7 +166,7 @@ jobs:
         if: always() && (steps.browser.outputs.connected == 'true' || steps.browser.outputs.dashboard == 'true')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: connected-browser-proof-${{ matrix.browser }}-${{ github.sha }}
+          name: connected-browser-proof-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.sha }}
           path: |
             proof-artifacts/run-*/*.json
             proof-artifacts/run-*/*.png

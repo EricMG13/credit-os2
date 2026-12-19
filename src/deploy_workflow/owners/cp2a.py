@@ -91,7 +91,7 @@ MODULE_ID = "CP-2A"
 _MILLION = STATEMENT_UNIT_FACTORS["MILLIONS"]
 STEP_ID = "downside_pathway"
 
-DECLINE_PATTERN = r"^(0|1|0\.\d{1,4}|1\.0{1,4})$"
+DECLINE_PATTERN = r"^(0|1|0\.[0-9]{1,4}|1\.0{1,4})$"
 LEVEL_PATTERN = r"^[0-9]{1,6}(\.[0-9]{1,4})?$"
 Metric = Literal["total_leverage", "net_leverage", "interest_coverage"]
 

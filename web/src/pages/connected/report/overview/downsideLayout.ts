@@ -4,6 +4,7 @@ import { isFractionMeasure } from "../downsideReferences";
 import { ticks } from "../../visuals/visualData";
 import { textWidth, thinTicks, wrapText } from "./chartText";
 import { figureText, readerCell } from "./notes";
+import { measureName } from "../Downside";
 import { panelScale, stressLabel, type DownsidePanel } from "./stressData";
 
 /**
@@ -112,7 +113,7 @@ function panelLayout(panel: DownsidePanel, room: number) {
   return {
     panel,
     room,
-    head: wrapText(panel.measure, room),
+    head: wrapText(measureName(panel.measure), room),
     values: panel.cells.map((cell) =>
       cell.value === null
         ? []

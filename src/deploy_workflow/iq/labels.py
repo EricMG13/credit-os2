@@ -46,12 +46,16 @@ def release(
     """Release a labelled tool result into the chat, or hold it and write nothing."""
     with chat._savepoint(db):
         owner = db.execute(
-            "SELECT session_id, hold_id FROM messages WHERE id = ?", (message_id,)
+            """SELECT m.session_id, m.hold_id, h.model, h.cap, h.context_tokens
+                FROM messages AS m LEFT JOIN holds AS h ON h.id = m.hold_id
+                WHERE m.id = ?""",
+            (message_id,),
         ).fetchone()
         if owner is None or owner["session_id"] != session_id:
             raise chat.Missing("The message does not belong to the chat.")
         if owner["hold_id"] != hold.id or hold.message_id != message_id:
             raise chat.Missing("The hold does not belong to the message.")
+        # the stored hold, not the caller's copy, sets the cap, model and context ceiling
         if not _files_are_current(db, session_id, result.cites):
             result = Labelled(FILE_REPLACED, "public")
         current = chat.session(db, session_id)
@@ -59,9 +63,9 @@ def release(
         if result.label != "public" and current.label == "public":
             return Held(LABEL_CAUSE)
         size = len(result.text.encode("utf-8"))
-        if not holds.fits(hold.model, current.context_bytes + size, hold.context_tokens):
+        if not holds.fits(owner["model"], current.context_bytes + size, owner["context_tokens"]):
             return Held(TOO_LONG)
-        count = chat.authorise(db, message_id, hold.cap)
+        count = chat.authorise(db, message_id, owner["cap"])
         if count is None:
             return Held(_CAP)
         _store_cites(db, message_id, result.cites)

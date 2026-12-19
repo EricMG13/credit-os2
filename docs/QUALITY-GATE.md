@@ -199,7 +199,9 @@ npm --prefix web test
   check, which builds first). While working, run only the affected test files. A cloud-worker pass never
   replaces a CI job.
 - `weekly-tests.yml`, every Sunday at 01:00 UTC and by hand: the whole suite, slow files
-  included, with the same markers and deselections and the web dependencies installed (as for the
+  included, with
+  the markers `not live and not browser` (so the slow tests run) over `tests` and `proof/test_launcher.py`, the same
+  `tests/known-failures.txt` deselections and the web dependencies installed (as for the
   fast tests, for the Signal reader check). A failure there that is not in
   `tests/known-failures.txt` is new.
 - `npm --prefix web run proof:connected` exercises the synthetic desktop workflow.

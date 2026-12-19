@@ -186,12 +186,27 @@ describe("downloadFinalizedHtml", () => {
   it("downloads the saved document under the issuer and date", () => {
     const { blobs, clicked, revoke } = capture();
     const name = downloadFinalizedHtml(PRISTINE, state, "Northbridge Energy", "2026-10-15");
-    expect(name).toBe("credit-snapshot-northbridge-energy-2026-10-15.html");
+    expect(name).toBe("northbridge-energy-credit-snapshot-2026-10-15.html");
     expect(clicked).toEqual([{ download: name, href: "blob:test" }]);
     expect(blobs[0]?.type).toBe("text/html;charset=utf-8");
     expect(blobs[0]?.size).toBe(new Blob([buildFinalizedHtml(PRISTINE, state)]).size);
     expect(revoke).toHaveBeenCalledWith("blob:test");
     expect(document.querySelector("a[download]")).toBeNull();
+  });
+
+  it("names the file <slug>-credit-snapshot-<as_of>.html per ICS-6", () => {
+    capture();
+    expect(downloadFinalizedHtml(PRISTINE, state, "acme-corp", "2026-11-30")).toBe(
+      "acme-corp-credit-snapshot-2026-11-30.html",
+    );
+  });
+
+  it.each([
+    ["acme-corp", "2026-02-30"],
+    ["---", "2026-11-30"],
+  ])("falls back to the plain name for slug %j and impossible date or slug %j", (slug, asOf) => {
+    capture();
+    expect(downloadFinalizedHtml(PRISTINE, state, slug, asOf)).toBe("credit-snapshot.html");
   });
 
   it("removes the link and releases the URL when the click fails", () => {

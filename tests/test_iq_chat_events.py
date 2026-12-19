@@ -121,11 +121,23 @@ def test_an_event_commits_with_the_change_it_reports(store):
         assert chat.session(db, s.id).rev == 2
 
 
+def _send(db, message_id):
+    hold_id = db.execute(
+        """INSERT INTO holds
+            (account_id, message_id, month, model, cap, allowance, context_tokens, usd, state)
+            VALUES (1, ?, '2026-12', ?, 8, 2, 1050000, '16', 'held') RETURNING id""",
+        (message_id, MODEL),
+    ).fetchone()[0]
+    db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, message_id))
+    generation = chat.acquire_generation(db, message_id)
+    assert chat.begin_send(db, message_id, generation, 8, now=NOW) is True
+
+
 def test_a_finished_message_holds_its_whole_body(store):
     with store.write() as db:
         s = _session(db)
         _, answer = chat.add_turn(db, s, text="Question", pins=(), raise_private=False, now=NOW)
-        chat.set_state(db, answer.id, "sending", now=NOW)
+        _send(db, answer.id)
         chat.append_text(db, answer.id, "A café", now=NOW)
         chat.append_text(db, answer.id, " opens.", now=NOW)
         chat.set_state(db, answer.id, "complete", now=NOW)

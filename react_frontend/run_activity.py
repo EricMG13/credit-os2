@@ -686,7 +686,10 @@ def listing(layout: Layout) -> http_base.Reply:
                         shown.get(
                             "modules",
                             activity.module_states(
-                                shown["pathway"], [], by_id[shown["id"]].modules
+                                shown["pathway"],
+                                [],
+                                by_id[shown["id"]].modules,
+                                pinned=by_id[shown["id"]].preset_modules,
                             ),
                         ),
                     ),
@@ -834,7 +837,10 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
     snapshot = activity.snapshot(layout, [record], now=datetime.now(UTC))
     [shown] = snapshot["runs"]
     usage = _usage(directory)
-    states = shown.get("modules", activity.module_states(record.pathway, [], record.modules))
+    states = shown.get(
+        "modules",
+        activity.module_states(record.pathway, [], record.modules, pinned=record.preset_modules),
+    )
     manifest = _manifest(directory)
     modules = _planned(manifest, states)
     active = _active_resumes(readable)
@@ -847,7 +853,9 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
         manifest=manifest,
     )
     if record.resumed_from:
-        resume_fields["retained_modules"] = list(record.retained_modules)
+        resume_fields["retained_modules"] = [
+            module for module in record.retained_modules if not is_audit_id(module)
+        ]
     return http_base.Reply(
         200,
         {

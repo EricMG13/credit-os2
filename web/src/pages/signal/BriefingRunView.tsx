@@ -126,7 +126,7 @@ function ThemeList({ themes }: { themes: BriefingTheme[] }) {
   );
 }
 
-export function RunDetailBody({ run }: { run: BriefingRun }) {
+export function RunDetailBody({ run, aiOn = true }: { run: BriefingRun; aiOn?: boolean }) {
   const result = run.result;
   if (run.withheld || run.status === "withheld_source_revoked") {
     return (
@@ -163,7 +163,8 @@ export function RunDetailBody({ run }: { run: BriefingRun }) {
         {run.status === "queued"
           ? "This briefing run is queued for execution."
           : "This briefing run is in progress."}{" "}
-        Refresh to check progress.
+        {run.status === "queued" && !aiOn ? "It waits until the AI pass is on. " : null} Refresh to
+        check progress.
       </p>
     );
   }

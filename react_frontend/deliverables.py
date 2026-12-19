@@ -336,7 +336,7 @@ def snapshot_filename(issuer_id: str, as_of: str) -> str:
     """The download's name from the run's issuer ID and as-of date; the plain name when either is
     absent or outside `[a-z0-9-]` / `YYYY-MM-DD`."""
     if _NAME_ID.fullmatch(issuer_id) and _NAME_DATE.fullmatch(as_of):
-        return f"credit-snapshot-{issuer_id}-{as_of}.html"
+        return f"{issuer_id}-credit-snapshot-{as_of}.html"
     return "credit-snapshot.html"
 
 

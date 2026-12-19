@@ -9,6 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Tags } from "../parts/Tags";
 import type { SignalSettingsTopic } from "../slice";
 import { useSignalActions } from "../actions";
+import { commaList } from "../parts/commaList";
 import { useOpener } from "../parts/focus";
 import { FormDialog, type FormField, type FormValues } from "../parts/FormDialog";
 import { KINDS, writes, type TopicRule } from "../writes";
@@ -56,11 +57,10 @@ function fieldsFor(topic: SignalSettingsTopic | null): FormField[] {
   ];
 }
 
-function ruleOf({ text, chosen }: FormValues): TopicRule {
-  const words = (text["keywords"] ?? "").split(",").map((word) => word.trim());
+function ruleOf({ text, chosen }: FormValues, seed: SignalSettingsTopic | null): TopicRule {
   return {
     name: (text["name"] ?? "").trim(),
-    keywords: words.filter((word) => word !== ""),
+    keywords: commaList(text["keywords"] ?? "", seed?.keywords),
     kinds: KINDS.filter((k) => chosen["kinds"]?.includes(k.label)).map((k) => k.key),
   };
 }
@@ -87,7 +87,7 @@ function TopicForm({
       fields={fieldsFor(topic)}
       action={topic === null ? "Add topic" : "Save topic"}
       onSend={(values) =>
-        actions.write(writes.topic(topic?.id ?? null, ruleOf(values))).then(refusal)
+        actions.write(writes.topic(topic?.id ?? null, ruleOf(values, topic))).then(refusal)
       }
       other={
         topic === null
