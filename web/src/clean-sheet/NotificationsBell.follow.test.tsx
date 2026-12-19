@@ -77,11 +77,11 @@ describe("following a screen notification (R17-41)", () => {
   it("posts only that notification's id with keepalive, marks it read, and the bell drops by one", async () => {
     const posts = serve();
     const section = await openDrawer();
-    expect(section.getAllByLabelText("Unread")).toHaveLength(2);
+    expect(section.getAllByText("Unread")).toHaveLength(2);
     fireEvent.click(section.getByRole("link", { name: "north Holdco left Leverage watch" }));
     expect(posts).toEqual([{ body: { ids: [7] }, keepalive: true }]);
     await waitFor(() => {
-      expect(section.getAllByLabelText("Unread")).toHaveLength(1);
+      expect(section.getAllByText("Unread")).toHaveLength(1);
     });
     expect(
       screen.getByRole("button", { name: /^Notifications/, hidden: true }),
@@ -104,6 +104,6 @@ describe("following a screen notification (R17-41)", () => {
       expect(warn).toHaveBeenCalled();
     });
     expect(posts).toHaveLength(1);
-    expect(section.getAllByLabelText("Unread")).toHaveLength(2);
+    expect(section.getAllByText("Unread")).toHaveLength(2);
   });
 });

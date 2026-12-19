@@ -222,6 +222,7 @@ it.each(["scope", "recommendationReference"] as const)("clears deleted saved %s"
   }
   await open(1);
   fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm delete" }));
   fireEvent.keyDown(await screen.findByText("No watchlists yet."), { key: "Escape" });
   expect(screen.queryByRole("group", { name: "Active filters" })).toBeNull();
   if (field === "recommendationReference")

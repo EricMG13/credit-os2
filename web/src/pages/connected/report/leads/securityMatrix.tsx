@@ -1,4 +1,5 @@
 import { InfoCircle } from "@untitledui/icons";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { useContext } from "react";
 import { Expanding } from "@/components/kit/Expanding";
 import { recommendationRole, relativeValueRole } from "@/components/kit/StatusChip";
@@ -240,7 +241,7 @@ function Facts({ label, data }: { label: string; data: Fact[] }) {
         <div className="flex min-w-0 items-baseline gap-1.5">
           <dt className="shrink-0 text-text-small-strong">{label}</dt>
           <dd className="min-w-0 wrap-anywhere text-text-primary tabular-nums">
-            <span aria-label={compactGapReason(data)}>–</span>
+            <MissingMark label={compactGapReason(data)} />
           </dd>
         </div>
       </dl>
@@ -255,7 +256,7 @@ function Facts({ label, data }: { label: string; data: Fact[] }) {
             {present(text) ? (
               readerCell(text)
             ) : (
-              <span aria-label={statedGap(text)?.word ?? "Not stated"}>–</span>
+              <MissingMark label={statedGap(text)?.word ?? "Not stated"} />
             )}
           </dd>
         </div>

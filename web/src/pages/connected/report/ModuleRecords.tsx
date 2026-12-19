@@ -1,4 +1,5 @@
 import { ArrowRight, ChevronDown, ChevronUp } from "@untitledui/icons";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { BarCell } from "@/components/kit/BarCell";
@@ -171,7 +172,7 @@ function useNarrow(): boolean {
 
 /** A card's value: a reference as an Evidence link, a stated gap as its chip, else as written. */
 function cardValue(cell: string, href: string, pathway?: string | null): ReactNode {
-  if (!cell.trim()) return <span aria-label="Left blank">—</span>;
+  if (!cell.trim()) return <MissingMark label="Left blank" />;
   if (containsReference(cell))
     return (
       <Button href={href} color="link-gray" size="sm">

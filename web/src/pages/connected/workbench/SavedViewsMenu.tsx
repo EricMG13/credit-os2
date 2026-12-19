@@ -2,8 +2,7 @@ import { useCallback, useState, type SubmitEvent } from "react";
 import { Button as AriaButton, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { readAccount } from "../account";
 import { Alert } from "@/components/alert/Alert";
-import { Button } from "@/components/base/buttons/button";
-import { action, CheckField, viewBadge } from "./CollectionParts";
+import { action, CheckField, DeleteControl, viewBadge } from "./CollectionParts";
 import { filterAst, withoutField } from "./FilterDrawer";
 import {
   DEFAULT_SELECTION,
@@ -44,6 +43,7 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
   const [items, setItems] = useState<SavedViewV2[] | null>(initial);
   const { value: account } = useResource(readAccount);
   const [target, setTarget] = useState<SavedViewV2>();
+  const [confirming, setConfirming] = useState<string>();
   const { busy, issue, setIssue, run } = useCollectionTask("Saved views request failed.");
   const canDesk = account?.profile_type === "admin";
   if (!items) return null;
@@ -58,12 +58,14 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
       setItems(current ? items.map((v) => (v.id === saved.id ? saved : v)) : [...items, saved]);
       done?.();
     });
-  const remove = (id: string) =>
+  const remove = (id: string) => {
+    setConfirming(undefined);
     void run(async () => {
       await deleteView(id);
       setItems(items.filter((item) => item.id !== id));
       if (target?.id === id) edit();
     });
+  };
   const reload = () =>
     void run(async () => {
       const views = await listViews();
@@ -94,7 +96,11 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
   const title = conflict ? "This view changed elsewhere." : (issue?.message ?? "");
   const reloadAction = conflict && action("Reload latest", busy, reload);
   return (
-    <DialogTrigger>
+    <DialogTrigger
+      onOpenChange={(open) => {
+        if (!open) setConfirming(undefined);
+      }}
+    >
       <AriaButton className={`${TARGET} border border-border-hairline bg-surface-card`}>
         Saved views ({items.length})
       </AriaButton>
@@ -130,15 +136,16 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
                     {own && (
                       <div className="flex items-center justify-between gap-2 border-t border-border-hairline pt-1">
                         {action("Edit", busy, edit.bind(null, v))}
-                        <Button
-                          size="sm"
+                        <DeleteControl
+                          name={name}
                           color="link-destructive"
                           className="min-h-8 min-w-8 px-2"
-                          isDisabled={busy}
-                          onPress={remove.bind(null, id)}
-                        >
-                          Delete
-                        </Button>
+                          busy={busy}
+                          confirming={confirming === id}
+                          onAsk={setConfirming.bind(null, id)}
+                          onCancel={setConfirming.bind(null, undefined)}
+                          onConfirm={remove.bind(null, id)}
+                        />
                       </div>
                     )}
                   </li>

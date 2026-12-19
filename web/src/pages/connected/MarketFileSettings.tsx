@@ -870,9 +870,9 @@ function Bindings({ status, sync }: { status: Status; sync: Sync }) {
   }, [confirm]);
   const titleId = useId();
   const detailId = useId();
-  // The last binding may just have gone: the reply to it is shown outside the empty section.
-  if (status.bindings.length === 0)
-    return message || error ? <Feedback message={message} error={error} /> : null;
+  // The last binding may just have gone: its reply is written into the same Feedback, which keeps
+  // its tree position whether or not bindings exist.
+  const hasBindings = status.bindings.length > 0;
   const columns: DataTableColumn<Binding>[] = [
     { key: "name", header: "Issuer", cell: (row) => row.name },
     { key: "figis", header: "FIGIs", cell: (row) => row.figis.join(", ") },
@@ -902,16 +902,20 @@ function Bindings({ status, sync }: { status: Status; sync: Sync }) {
       ),
     },
   ];
+  // Always mounted (the status span must keep its node); out of the flow while it has nothing to show.
+  const wrapperClass = hasBindings || message || error ? "grid gap-2" : "sr-only";
   return (
-    <div className="grid gap-2">
-      <h3 className={HEADING}>Bindings</h3>
-      <DataTable
-        label="Issuer bindings"
-        columns={columns}
-        rows={status.bindings}
-        rowId={(row) => row.issuer}
-        rowHeight={32}
-      />
+    <div className={wrapperClass}>
+      {hasBindings && <h3 className={HEADING}>Bindings</h3>}
+      {hasBindings && (
+        <DataTable
+          label="Issuer bindings"
+          columns={columns}
+          rows={status.bindings}
+          rowId={(row) => row.issuer}
+          rowHeight={32}
+        />
+      )}
       <Feedback message={message} error={error} />
       {confirm && (
         <ModalOverlay
@@ -1140,6 +1144,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
         >
           Purge stored RV history
         </Button>
+        <Feedback message={message} error={error} />
       </div>
       <p className="text-small text-text-small-strong">
         Changes to retention take effect immediately.
@@ -1161,7 +1166,6 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
           </div>
         </Modal>
       </ModalOverlay>
-      {(message || error) && <Feedback message={message} error={error} />}
       {status.compactionPending && status.compactionNote && (
         <p
           role={status.compactionFailed ? "alert" : "status"}

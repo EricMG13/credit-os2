@@ -1,4 +1,5 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
 import { BarCell } from "@/components/kit/BarCell";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
@@ -729,7 +730,7 @@ type TermRow = { id: string; cells: readonly ReactNode[] };
 const HEDGE_COLUMNS = ["Instrument", "Notional", "Covered", "Rate / Strike", "Maturity"];
 
 const missing = (reason: string | null) => (
-  <span aria-label={reason ? `Not supplied: ${reason}` : "Value not available"}>–</span>
+  <MissingMark label={reason ? `Not supplied: ${reason}` : "Value not available"} />
 );
 
 /** The hedge terms as the module writes them, in its column order; a gap is a dash with its reason. */

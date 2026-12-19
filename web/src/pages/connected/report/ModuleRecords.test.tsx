@@ -193,7 +193,10 @@ it("bars an amount column with the figures as written and a stated gap in words"
   expect(within(revolver).getByText("Not supplied: synthetic")).toBeInTheDocument();
   expect(revolver.querySelector('[style*="width"]')).toBeNull();
   expect(within(revolver).queryByText("0")).toBeNull();
-  expect(within(revolver).getByLabelText("Left blank")).toHaveTextContent("—");
+  const blank = within(revolver).getByText("Left blank");
+  expect(blank).toHaveClass("sr-only");
+  expect(blank.previousElementSibling).toHaveTextContent(/^–$/u);
+  expect(blank.previousElementSibling).toHaveAttribute("aria-hidden", "true");
   expect(within(first).getByText("275")).toBeInTheDocument();
 });
 

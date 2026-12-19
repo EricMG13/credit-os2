@@ -10,10 +10,16 @@ const table = {
 afterEach(cleanup);
 it("names an empty run-record field without describing it as handoff text", () => {
   render(<PublishedTable table={table} evidence emptyLabel="Not recorded for this call" />);
-  expect(screen.getByLabelText("Not recorded for this call")).toHaveTextContent("—");
-  expect(screen.queryByLabelText("Left blank")).toBeNull();
+  const reason = screen.getByText("Not recorded for this call");
+  expect(reason).toHaveClass("sr-only");
+  expect(reason.previousElementSibling).toHaveTextContent(/^–$/u);
+  expect(reason.previousElementSibling).toHaveAttribute("aria-hidden", "true");
+  expect(screen.queryByText("Left blank")).toBeNull();
 });
 it("preserves the existing handoff empty-field label by default", () => {
   render(<PublishedTable table={table} evidence />);
-  expect(screen.getByLabelText("Left blank")).toHaveTextContent("—");
+  const reason = screen.getByText("Left blank");
+  expect(reason).toHaveClass("sr-only");
+  expect(reason.previousElementSibling).toHaveTextContent(/^–$/u);
+  expect(reason.previousElementSibling).toHaveAttribute("aria-hidden", "true");
 });

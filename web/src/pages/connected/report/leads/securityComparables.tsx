@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { ScatterPlot, type ScatterPoint } from "@/components/chart/ScatterPlot";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { displayNumber } from "@/utils/displayNumber";
@@ -268,7 +269,7 @@ function value(fields: Fields, column: Column) {
 function TextCell({ text }: { text: string }) {
   const gap = statedGap(text);
   if (gap) return <GapCell word={gap.word} reason={readerCell(gap.reason)} />;
-  return text ? <>{readerCell(text)}</> : <span aria-label="Not stated">–</span>;
+  return text ? <>{readerCell(text)}</> : <MissingMark label="Not stated" />;
 }
 
 function quoted(fields: Fields, cutoff: number | null) {

@@ -70,7 +70,7 @@ it("pins the explicit issuer and separates peer and benchmark rows with exact si
   expect(within(table).getByText("5.9%", { exact: true })).toBeInTheDocument();
   expect(within(table).getByRole("columnheader", { name: "Fitch" })).toBeInTheDocument();
   const peer = within(table).getByRole("row", { name: /Peer loan/ });
-  expect(within(peer).getByLabelText("Not stated")).toBeInTheDocument();
+  expect(within(peer).getByText("Not stated")).toHaveClass("sr-only");
   expect(within(peer).getByRole("link", { name: "Source for Peer loan" })).toBeInTheDocument();
   expect(table.textContent).not.toContain("Test quote");
 });
@@ -128,7 +128,8 @@ it("draws the signed reference delta once at whole-bp precision and traces the w
   const issuer = within(table).getByRole("row", { name: /Reference loan/ });
   const referenceDelta = within(issuer).getAllByRole("cell")[column - 1];
   if (!referenceDelta) throw new Error("Missing issuer reference delta cell");
-  expect(within(referenceDelta).getByLabelText("Not stated")).toHaveTextContent(/^–$/u);
+  expect(within(referenceDelta).getByText("Not stated")).toHaveClass("sr-only");
+  expect(referenceDelta).toHaveTextContent(/^–Not stated$/u);
   expect(within(issuer).queryByRole("img")).toBeNull();
   const source = within(issuer).getByRole("button", { name: "Show sources for Reference loan" });
   expect(source).toHaveAttribute("data-trace-state", "gap");

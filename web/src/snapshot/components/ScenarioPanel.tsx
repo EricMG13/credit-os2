@@ -36,12 +36,19 @@ function fmtCaseValue(unit: "x" | "money", value: number | null | undefined): st
   return value < 0 && /[1-9]/.test(body) ? `(${body})` : body;
 }
 
-function barColor(meta: ScenarioMetricMeta, base: number, value: number): string {
+// A bar's colour and, only where it is green or red, the word that says the same in text.
+function barTone(
+  meta: ScenarioMetricMeta,
+  base: number,
+  value: number,
+): { color: string; word: "better" | "worse" | null } {
   if (!meta.directional || (meta.unit === "x" && (base < 0 || value < 0))) {
-    return value > base ? "bg-chart-1" : "bg-text-secondary";
+    return { color: value > base ? "bg-chart-1" : "bg-text-secondary", word: null };
   }
   const improves = meta.lowerIsBetter ? value < base : value > base;
-  return improves ? "bg-pastel-green-ink" : "bg-pastel-red-ink";
+  return improves
+    ? { color: "bg-pastel-green-ink", word: "better" }
+    : { color: "bg-pastel-red-ink", word: "worse" };
 }
 
 interface BarView {
@@ -352,6 +359,14 @@ export function ScenarioPanel({
                       rightBarVal !== null && baseVal !== null && maxDist > 0
                         ? Math.min(50, ((rightBarVal - baseVal) / maxDist) * 50)
                         : 0;
+                    const leftTone =
+                      leftPct > 0 && leftBarVal !== null && baseVal !== null
+                        ? barTone(metricMeta, baseVal, leftBarVal)
+                        : null;
+                    const rightTone =
+                      rightPct > 0 && rightBarVal !== null && baseVal !== null
+                        ? barTone(metricMeta, baseVal, rightBarVal)
+                        : null;
                     return (
                       <div key={bar.driver} className="space-y-1">
                         <div className="flex items-center justify-between gap-2 text-xs">
@@ -360,22 +375,24 @@ export function ScenarioPanel({
                             <span className="text-text-secondary">({bar.swingLabel})</span>
                           </span>
                           <span className="font-mono tabular-nums text-text-secondary">
-                            {fmtCaseValue(metricMeta.unit, leftTextVal)} ·{" "}
+                            {fmtCaseValue(metricMeta.unit, leftTextVal)}
+                            {leftTone?.word != null && ` ${leftTone.word}`} ·{" "}
                             {fmtCaseValue(metricMeta.unit, rightTextVal)}
+                            {rightTone?.word != null && ` ${rightTone.word}`}
                           </span>
                         </div>
                         <div className="relative h-4 w-full rounded-ds-xs bg-surface-subtle">
-                          {leftPct > 0 && leftBarVal !== null && baseVal !== null && (
+                          {leftTone !== null && (
                             <span
                               data-tornado-bar="true"
-                              className={`absolute top-0.5 bottom-0.5 rounded-l-ds-xs ${barColor(metricMeta, baseVal, leftBarVal)}`}
+                              className={`absolute top-0.5 bottom-0.5 rounded-l-ds-xs ${leftTone.color}`}
                               style={{ right: "50%", width: `${leftPct.toFixed(2)}%` }}
                             />
                           )}
-                          {rightPct > 0 && rightBarVal !== null && baseVal !== null && (
+                          {rightTone !== null && (
                             <span
                               data-tornado-bar="true"
-                              className={`absolute top-0.5 bottom-0.5 rounded-r-ds-xs ${barColor(metricMeta, baseVal, rightBarVal)}`}
+                              className={`absolute top-0.5 bottom-0.5 rounded-r-ds-xs ${rightTone.color}`}
                               style={{ left: "50%", width: `${rightPct.toFixed(2)}%` }}
                             />
                           )}
