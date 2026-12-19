@@ -48,7 +48,7 @@ def _sdk() -> Iterator[None]:
         raise SdkFailure(type(error).__name__) from error
 
 
-def _category(error: RuntimeDied | SdkFailure) -> str:
+def _category(error: Exception) -> str:
     return error.type_name if isinstance(error, SdkFailure) else type(error).__name__
 
 
@@ -249,7 +249,7 @@ class Runner:
 
     @staticmethod
     async def _enforced(live: _Live) -> None:
-        """Let a termination in progress finish before the last act (PD-1a-42)."""
+        """Let the abort or termination in progress finish before the last act (PD-1a-42)."""
         live.latch(live.death())  # nothing latched: the end is death (R22-17)
         if live.termination is not None:
             await asyncio.wait({live.termination})
@@ -282,6 +282,8 @@ class Runner:
         try:
             with _sdk():
                 client = await self.runtime.client_for(live.account_id, live.model)
+            if live.end.done():
+                return None  # latched while it waited: no session (adversary L3)
             self._watch(client, live)
             connected = self._connected.get(live.session_id)
             if connected is not None and connected.client is not client:
@@ -494,34 +496,33 @@ class Runner:
         task.add_done_callback(self._done)
 
     async def _enforce(self, live: _Live) -> None:
-        """Abort and wait for the acknowledgement within `_ABORT_S`; with none, or when the
-        runner's last act is still unwritten `_FORCE_S` later, terminate the runtime (PD-1a-41)."""
+        """Abort, then wait `_ABORT_S` for the acknowledgement and `_FORCE_S` more for the last
+        act. Each deadline is decided on the latch in the step that wakes, and a forced end is
+        latched in that same step, so nothing later settles it (PD-1a-41, -42; R23-3)."""
         loop = asyncio.get_running_loop()
-        start = loop.time()
+        deadline = loop.time() + _ABORT_S
         if live.sent and live.session is not None and not live.end.done():
+            call = self._beside_terminated(live, live.session.abort())
+            abort = live.termination = asyncio.ensure_future(call)  # the last act waits (PD-1a-42)
             try:
-                with _sdk():
-                    await asyncio.wait_for(live.session.abort(), _ABORT_S)
-            except (RuntimeDied, SdkFailure) as error:
+                await asyncio.wait_for(abort, _ABORT_S)
+            except (RuntimeDied, SdkFailure, TimeoutError) as error:
                 _LOG.warning("IQ abort failed (%s).", _category(error))
-        try:
-            await asyncio.wait_for(
-                asyncio.shield(live.end), max(0.0, start + _ABORT_S - loop.time())
-            )
-            bound = start + _ABORT_S + _FORCE_S - loop.time()
-            await asyncio.wait_for(live.finished.wait(), max(0.0, bound))
-        except TimeoutError:
-            live.termination = asyncio.ensure_future(self._terminate(live))
-            await asyncio.wait({live.termination})
+        await asyncio.wait({live.end}, timeout=max(0.0, deadline - loop.time()))
+        if live.end.done():
+            finished = asyncio.ensure_future(live.finished.wait())
+            await asyncio.wait({finished}, timeout=max(0.0, deadline + _FORCE_S - loop.time()))
+            finished.cancel()
+        if live.finished.is_set():
+            return
+        for each in {live, *(live.watch or ())}:  # the runners on its client (V-2, R23-18)
+            each.latch(each.death())
+        live.termination = asyncio.ensure_future(self._terminate(live.account_id))
+        await asyncio.wait({live.termination})
 
-    async def _terminate(self, live: _Live) -> None:
-        """Latch the forced end first, then mark the account terminated, which wakes every
-        runner on it, and terminate the runtime. Each runner ends its own message (V-2)."""
-        account = live.account_id
-        lives = [x for x in self._latest.values() if x.account_id == account]
-        live.latch(live.death())  # a forced termination wins over a later acknowledgement
-        for woken in lives:
-            woken.latch(woken.death())
+    async def _terminate(self, account: int) -> None:
+        """Mark the account terminated, which wakes every runner with SDK calls on its client,
+        then terminate the runtime. Each runner ends its own message (V-2)."""
         gone = self._terminated.setdefault(account, asyncio.Event())
         gone.set()
         try:
