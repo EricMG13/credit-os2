@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import { FilterDrawer, filterAst, withoutField } from "./FilterDrawer";
@@ -239,4 +239,24 @@ it("restores editable completeness OR and preserves unrelated groups", async () 
     completeness: "or",
     extra: other,
   });
+});
+it("M6 a pending save elsewhere does not pull focus back to a confirming row's Cancel", async () => {
+  setup((_url, init) => (init?.method === "POST" ? never() : json({ screens: [view] })));
+  const q = await menu();
+  click("Delete", q);
+  const cancel = q.getByRole("button", { name: "Cancel" });
+  await waitFor(() => {
+    expect(cancel).toHaveFocus();
+  });
+  const name = q.getByLabelText("Saved view name");
+  act(() => {
+    name.focus();
+  });
+  fireEvent.change(name, { target: { value: "Copy" } });
+  click("Save view", q);
+  await waitFor(() => {
+    expect(q.getByRole("button", { name: "Save view" })).toBeDisabled();
+  });
+  expect(name).toHaveFocus();
+  expect(q.getByText('Delete "Desk view"?')).toBeVisible();
 });
