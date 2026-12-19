@@ -1,5 +1,6 @@
-// Task 6 fix round 1 (F2): a refused write shows the generic request-failure sentence, never
-// the service's raw error code.
+// Analyst view writes (Task 6, pre-merge fixes): a refused write draws a fixed client sentence by
+// error code (never the service's raw code or text), a 401 or 403 says to sign in again, and the
+// note and reason boxes mirror the service's length and character rules.
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as IqApi from "../../iq/api";
@@ -97,6 +98,17 @@ describe("a refused write", () => {
     },
   );
 
+  it.each(["constructor", "__proto__", "toString"])(
+    "draws the generic sentence for an error code named like an object property (%s)",
+    async (code) => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      serve(code, empty, 400);
+      render(<AnalystViewRow folder="P2" />);
+      fireEvent.click(await screen.findByRole("button", { name: "Reviewed" }));
+      expect(await screen.findByText("The request failed. Try again.")).toBeVisible();
+    },
+  );
+
   it("shows a fixed sentence for reason_required on a withdrawal", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     serve("reason_required", { ...empty, reviewed: [mark(true)] }, 400);
@@ -126,7 +138,9 @@ describe("the note box mirrors the server's rule", () => {
     fireEvent.click(dialog.getByLabelText("This note holds only public information"));
     expect(save).toBeDisabled();
     expect(
-      dialog.getByText("The note holds a character that cannot be saved. Remove it."),
+      dialog.getByText(
+        "The note holds a tab or an invisible character that cannot be saved. Remove it.",
+      ),
     ).toBeVisible();
   });
 
@@ -155,7 +169,9 @@ describe("the note box mirrors the server's rule", () => {
     fireEvent.change(reason, { target: { value: "bad\u0007reason" } });
     expect(dialog.getByRole("button", { name: "Withdraw" })).toBeDisabled();
     expect(
-      dialog.getByText("The reason holds a character that cannot be saved. Remove it."),
+      dialog.getByText(
+        "The reason holds a tab or an invisible character that cannot be saved. Remove it.",
+      ),
     ).toBeVisible();
   });
 });

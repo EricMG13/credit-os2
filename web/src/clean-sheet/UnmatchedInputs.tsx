@@ -12,6 +12,7 @@ import {
   type UnmatchedReply,
   type WriteFailure,
 } from "../pages/connected/iq/api";
+import { badCharacterSentence, checkText } from "../pages/connected/report/overview/analystView";
 import { useResource } from "../pages/connected/useResource";
 
 type Topic = UnmatchedReply["topics"][number];
@@ -108,7 +109,8 @@ function MoveRow({
   const [pending, setPending] = useState(false);
   const stateId = `picker-state-${String(topic.id)}`;
   const target = issuers.find((issuer) => issuer.run === run);
-  const needed = target === undefined || reason.trim() === "";
+  const reasonState = checkText(reason, 500);
+  const needed = target === undefined || reasonState !== "ok";
 
   async function move() {
     if (target === undefined) return;
@@ -195,6 +197,9 @@ function MoveRow({
             setReason(event.target.value);
           }}
         />
+        {reasonState === "character" && (
+          <p className="mt-1 text-small text-error-text">{badCharacterSentence("reason")}</p>
+        )}
       </td>
       <td className="py-3 pl-3">
         <Button

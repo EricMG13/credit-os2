@@ -219,6 +219,18 @@ describe("UnmatchedInputs picker (AU-4)", () => {
 });
 
 describe("UnmatchedInputs Move", () => {
+  it("keeps Move disabled and says why when the reason holds a tab", async () => {
+    serve({ unmatched: [ok(list)] });
+    render(<UnmatchedInputs />);
+    await pick("name:Example P", "P0", "bad\treason");
+    expect(moveButton("name:Example P")).toBeDisabled();
+    expect(
+      screen.getByText(
+        "The reason holds a tab or an invisible character that cannot be saved. Remove it.",
+      ),
+    ).toBeVisible();
+  });
+
   it("is disabled without a reason and without an issuer", async () => {
     serve({ unmatched: [ok(list)] });
     render(<UnmatchedInputs />);

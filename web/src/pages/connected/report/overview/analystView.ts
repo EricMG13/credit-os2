@@ -15,6 +15,13 @@ const REFUSALS: Record<string, string> = {
   iq_unavailable: "Analyst inputs are switched off on this service. Nothing was saved",
 };
 
+const fixedSentence = (code: string) =>
+  Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : undefined;
+
+/** The one fixed sentence for a note or reason that holds a character the service refuses. */
+export const badCharacterSentence = (what: "note" | "reason") =>
+  `The ${what} holds a tab or an invisible character that cannot be saved. Remove it.`;
+
 const SIGN_IN = "Your sign-in may have ended. Sign in again, then try again.";
 
 // The service refuses Unicode categories Cc, Cf and Cs in a note or reason, other than a line
@@ -38,13 +45,13 @@ export async function settle(send: () => Promise<object>): Promise<Outcome> {
     const reply = await send();
     if (!("error" in reply)) return { kind: "saved" };
     if (reply.error === "revision_conflict") return { kind: "stale" };
-    const text = typeof reply.error === "string" ? REFUSALS[reply.error] : undefined;
+    const text = typeof reply.error === "string" ? fixedSentence(reply.error) : undefined;
     return { kind: "refused", text: text ?? "The service could not complete this request." };
   } catch (error) {
     console.error("An analyst view write failed", error);
     if (error instanceof RequestError) {
       if (error.status === 401 || error.status === 403) return { kind: "refused", text: SIGN_IN };
-      const fixed = REFUSALS[error.message];
+      const fixed = fixedSentence(error.message);
       if (fixed !== undefined) return { kind: "refused", text: fixed };
     }
     return { kind: "refused", text: isUnreachable(error) ? errorText(error) : REQUEST_FAILED };

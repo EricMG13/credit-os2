@@ -4,11 +4,10 @@ import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/mod
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { TextArea } from "../../../signal/parts/TextArea";
-import { checkText, settle, type Outcome } from "./analystView";
+import { badCharacterSentence, checkText, settle, type Outcome } from "./analystView";
 
 const NOTE_LIMIT = 2000;
 const REASON_LIMIT = 500;
-const bad = (what: string) => `The ${what} holds a character that cannot be saved. Remove it.`;
 
 /** One modal write: the dialog stays open, with what was typed, while the service refuses. */
 function WriteDialog({
@@ -105,7 +104,7 @@ export function NoteDialog({
       title="Add note"
       action="Save"
       valid={valid}
-      problem={state === "character" ? bad("note") : null}
+      problem={state === "character" ? badCharacterSentence("note") : null}
       send={() => send(text.trim())}
       onDone={onDone}
       onClose={onClose}
@@ -159,7 +158,7 @@ export function WithdrawDialog({
       title={title}
       action="Withdraw"
       valid={state === "ok" || (reasonOptional && state === "empty")}
-      problem={state === "character" ? bad("reason") : null}
+      problem={state === "character" ? badCharacterSentence("reason") : null}
       send={() => send(trimmed)}
       onDone={onDone}
       onClose={onClose}
