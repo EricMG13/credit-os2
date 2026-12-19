@@ -217,7 +217,7 @@ def test_the_acknowledgement_after_abort_returns(rig, monkeypatch):
 
 def test_no_acknowledgement_terminates_the_runtime(rig, monkeypatch):
     calls, seen = base._finish_spy(monkeypatch), _tasks(monkeypatch)
-    quiet = base.script(*_steps(scripted.Barrier("q")))
+    quiet = base.script(*_steps(scripted.Barrier("q"), scripted.Idle()))
     never = base.script(*_steps(scripted.Barrier("q")), ack="never")
     r = rig({"stopped": never, "sibling": quiet, "other": quiet})
     one, sibling = r.go("stopped"), r.go("sibling")
@@ -229,7 +229,7 @@ def test_no_acknowledgement_terminates_the_runtime(rig, monkeypatch):
     _inside_bound(r, _running_ended(r, one, sibling))
     assert (r.message(one).state, r.hold(one)[1:]) == ("stopped", ("unknown", None, 1))
     assert (r.message(sibling).state, r.hold(sibling)[1:]) == ("interrupted", ("unknown", None, 1))
-    assert (r.message(other).state, r.clients[1].force_stopped) == ("streaming", 0)
+    assert (r.message(other).state, r.clients[1].force_stopped) == ("sending", 0)
     assert all(seen["last"][x.id] is seen["run"][x.id] for x in (one, sibling))
     r.clients[1].release("q")
     assert r.wait(other).state == "complete"
@@ -285,7 +285,10 @@ def test_a_send_during_cleanup_after_stop_is_refused_then_succeeds(rig, monkeypa
 
         monkeypatch.setattr(scripted.ScriptedSession, name, traced)
     first = base.script(*_steps())
-    scripts = {"Example question": first, "B": base.script(*_steps(scripted.Charge("rb", ONE)))}
+    scripts = {
+        "Example question": first,
+        "B": base.script(*_steps(scripted.Charge("rb", ONE), scripted.Idle())),
+    }
     r = rig(scripts, create_barrier={SESSION_ID: "a"})
     a = r.go()
     r.until(lambda: r.clients and r.clients[0].created == 1)
@@ -341,7 +344,7 @@ def test_stop_before_generation_acquisition_ends_the_message(rig, monkeypatch):
         return real(self, message_id)
 
     monkeypatch.setattr(runner.Runner, "_acquire", late)
-    r = rig({"Example question": base.script(*_steps())})
+    r = rig({"Example question": base.script(*_steps(scripted.Idle()))})
     answer = r.go()
     assert held.wait(base.WAIT)
     assert r.runner.stop(answer.session_id) is True
@@ -355,7 +358,8 @@ def test_stop_before_generation_acquisition_ends_the_message(rig, monkeypatch):
 
 
 def test_a_stale_invocation_changes_nothing(rig):
-    r, answer = _play(rig, scripted.Idle())
+    r = rig({"Example question": base.script(*_steps(scripted.Idle()))})
+    answer = r.go()
     assert r.wait(answer).state == "complete"
     before = [r.dump(query) for query in base.TABLES]
     r.runner.start(answer.session_id, answer.id)
