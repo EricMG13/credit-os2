@@ -47,6 +47,6 @@ def test_interrupt_kills_the_codex_childs_own_group_never_the_drivers(monkeypatc
     monkeypatch.setattr(driver.os, "killpg", lambda pgid, sig: groups.append(pgid))
     state = driver.Driver.__new__(driver.Driver)
     state._lock = driver.Lock()
-    state._children = {child, shell}
+    state._children = [child, shell]  # SimpleNamespace is unhashable; _interrupt only iterates
     state._interrupt()
     assert groups == [child.pid]
