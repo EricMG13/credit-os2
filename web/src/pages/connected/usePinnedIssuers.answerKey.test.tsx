@@ -69,11 +69,17 @@ const problem = (status: number, error: string, message: string) =>
 const conflict = () =>
   problem(409, "revision_conflict", "Watchlist changed. Reload and try again.");
 
+let contextServed = false;
+
 function serve(...responses: (Response | Promise<Response> | Error)[]) {
   const queued = [...responses];
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    // The Library also reads the analyst-inputs capability (IQ off here), outside the queue.
-    if (url === "/connected/context") return Response.json({ iq_inputs: false });
+    // The Library reads the analyst-inputs capability (IQ off here) once for the whole file: it
+    // is cached by the module, so a second read in any test is an unexpected request.
+    if (url === "/connected/context" && !contextServed) {
+      contextServed = true;
+      return Response.json({ iq_inputs: false });
+    }
     const next = queued.shift();
     if (next === undefined) throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
     if (next instanceof Error) throw next;
@@ -81,13 +87,11 @@ function serve(...responses: (Response | Promise<Response> | Error)[]) {
   });
   vi.stubGlobal("fetch", fetcher);
   return () =>
-    fetcher.mock.calls
-      .filter(([url]) => url !== "/connected/context")
-      .map(([url, init]) => [
-        init?.method ?? "GET",
-        url,
-        ...(typeof init?.body === "string" ? [JSON.parse(init.body) as unknown] : []),
-      ]);
+    fetcher.mock.calls.map(([url, init]) => [
+      init?.method ?? "GET",
+      url,
+      ...(typeof init?.body === "string" ? [JSON.parse(init.body) as unknown] : []),
+    ]);
 }
 
 function openPins(watchlists: PinOptions["watchlists"] = [], flags: Partial<PinOptions> = {}) {
@@ -373,7 +377,10 @@ it("pins in the issuer name cell without expanding and makes the new list immedi
   );
   render(<ReportLibrary />);
   const cell = await screen.findByRole("rowheader", { name: /Alpha Foods/ });
-  expect(calls()).toEqual([["GET", "/connected/library"]]);
+  expect(calls()).toEqual([
+    ["GET", "/connected/library"],
+    ["GET", "/connected/context"],
+  ]);
   const originalWords = "▸Alpha Foods";
   expect(cell.textContent).toBe(originalWords);
   expect(screen.getByRole("rowheader", { name: /Beta Rail/ })).toBeVisible();
@@ -397,6 +404,7 @@ it("pins in the issuer name cell without expanding and makes the new list immedi
   await waitFor(() => expect(screen.getByText("No issuers match these filters.")).toBeVisible());
   expect(calls()).toEqual([
     ["GET", "/connected/library"],
+    ["GET", "/connected/context"],
     ["GET", endpoint],
     ["POST", endpoint, body(["alpha"])],
     ["PUT", route, body([], 1)],

@@ -5,6 +5,7 @@ import { RequestError } from "../pages/connected/api";
 import { readAccount } from "../pages/connected/account";
 import {
   assignTopic,
+  FIGURES_NOT_CHECKED,
   getUnmatched,
   useIqInputs,
   type Refusal,
@@ -85,7 +86,10 @@ function InputLine({ input }: { input: Topic["inputs"][number] }) {
     <li className="grid gap-0.5 text-small">
       <span className="font-medium text-text-primary">{input.author.name}</span>
       <span className="text-text-small-strong">{dated(input.committedAt)}</span>
-      <span className="wrap-anywhere">{input.text ?? "Reviewed"}</span>
+      <span className="wrap-anywhere">{input.kind === "reviewed" ? "Reviewed" : input.text}</span>
+      {input.figuresUnchecked ? (
+        <span className="text-caption text-text-small-strong">{FIGURES_NOT_CHECKED}</span>
+      ) : null}
     </li>
   );
 }
@@ -132,8 +136,11 @@ function MoveRow({
       console.warn("Moving analyst inputs failed", failure);
       // A 4xx reply is a server refusal: nothing moved. Anything else (a network failure or a
       // 5xx) leaves the outcome unknown, so the list is reloaded.
-      const refused = failure instanceof RequestError && failure.status < 500;
-      onMoved(refused ? MOVE_REFUSED : MOVE_UNCONFIRMED, !refused);
+      // A 404 is the one refusal that also reloads: the run left the library or the source was
+      // already emptied, so the list drawn is stale.
+      const status = failure instanceof RequestError ? failure.status : undefined;
+      const refused = status !== undefined && status < 500;
+      onMoved(refused ? MOVE_REFUSED : MOVE_UNCONFIRMED, !refused || status === 404);
     } finally {
       setPending(false);
     }
@@ -356,8 +363,11 @@ function Unmatched({ enabled }: { enabled: boolean }) {
  * Admin only; with analyst inputs off it asks the list once, for the reason it is off.
  */
 export function UnmatchedInputs() {
-  const { value: account } = useResource(readAccount);
+  const { value: account, error } = useResource(readAccount);
   const enabled = useIqInputs();
+  useEffect(() => {
+    if (error) console.error("The signed-in account could not be read:", error);
+  }, [error]);
   if (account?.profile_type !== "admin" || enabled === undefined) return null;
   return <Unmatched enabled={enabled} />;
 }

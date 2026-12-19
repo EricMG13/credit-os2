@@ -233,7 +233,11 @@ describe("C1-008 the opened row", () => {
       "/report/north-2026#deliverables",
     );
     expect(screen.queryByText(/verified finding/)).toBeNull();
-    // The page also reads the analyst-inputs capability once (`/connected/context`).
+    // The capability (`/connected/context`) is read once at most: the iq api module caches it
+    // for the whole file, so it is 0 when an earlier test here already read it.
+    expect(
+      fetch.mock.calls.filter(([url]) => url === "/connected/context").length,
+    ).toBeLessThanOrEqual(1);
     expect(fetch.mock.calls.filter(([url]) => url !== "/connected/context")).toHaveLength(1);
   });
 });

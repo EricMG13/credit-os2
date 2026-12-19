@@ -62,8 +62,9 @@ it("lists an opened row's runs newest first with their Changes and Deliverables,
   expect(
     within(items[1] as HTMLElement).getByRole("link", { name: "Deliverables" }),
   ).toHaveAttribute("href", "/report/run-old#deliverables");
-  // The page also reads the analyst-inputs capability once (`/connected/context`).
+  // The page also reads the analyst-inputs capability exactly once (`/connected/context`).
   const calls: unknown[][] = fetch.mock.calls;
+  expect(calls.filter(([url]) => url === "/connected/context")).toHaveLength(1);
   expect(calls.filter(([url]) => url !== "/connected/context")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Hide runs of Acme" }));
   expect(screen.queryByRole("list")).toBeNull();

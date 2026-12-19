@@ -132,6 +132,53 @@ describe("UnmatchedInputs list", () => {
     expect(item).toHaveTextContent("Reason: wrong issuer");
   });
 
+  it("labels a note whose figures were not checked (M1)", async () => {
+    const flagged = { ...published, id: 31, text: "Leverage is 6.2x", figuresUnchecked: true };
+    serve({
+      unmatched: [
+        ok({ ...list, topics: [{ id: 7, rev: 3, key: "name:Example P", inputs: [flagged] }] }),
+      ],
+    });
+    render(<UnmatchedInputs />);
+    const table = await screen.findByRole("table", { name: "Unmatched analyst inputs" });
+    const item = within(table).getByText("Leverage is 6.2x").closest("li") as HTMLElement;
+    expect(within(item).getByText("figures not checked")).toBeVisible();
+    expect(within(table).queryAllByText("figures not checked")).toHaveLength(1);
+  });
+
+  it("draws Reviewed for a reviewed input whatever text it carries, and the text for a note (L4)", async () => {
+    const reviewed = { ...published, id: 32, kind: "reviewed" as const, text: "stray words" };
+    const noted = { ...published, id: 33, text: "A real note" };
+    serve({
+      unmatched: [
+        ok({
+          ...list,
+          topics: [{ id: 7, rev: 3, key: "name:Example P", inputs: [reviewed, noted] }],
+        }),
+      ],
+    });
+    render(<UnmatchedInputs />);
+    const table = await screen.findByRole("table", { name: "Unmatched analyst inputs" });
+    expect(within(table).getByText("Reviewed")).toBeVisible();
+    expect(within(table).queryByText("stray words")).toBeNull();
+    expect(within(table).getByText("A real note")).toBeVisible();
+  });
+
+  it("logs a failed account read (L2)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    render(<UnmatchedInputs />);
+    await waitFor(() => {
+      expect(error).toHaveBeenCalledWith(
+        "The signed-in account could not be read:",
+        expect.anything(),
+      );
+    });
+  });
+
   it("says so when nothing waits to be matched", async () => {
     serve({ unmatched: [ok(emptyList)] });
     render(<UnmatchedInputs />);
@@ -309,7 +356,7 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
     },
   );
 
-  it("draws the generic failure sentence for a 404 on Move, with no reload", async () => {
+  it("draws the refusal sentence for a 404 on Move and reloads the list", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fetchMock = serve({
       unmatched: [ok(list), ok(list)],
@@ -322,8 +369,9 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
       await screen.findByText("The move could not be completed. Nothing was moved"),
     ).toBeVisible();
     expect(screen.queryByText(stale)).toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(unmatchedCalls(fetchMock)).toHaveLength(1);
+    await waitFor(() => {
+      expect(unmatchedCalls(fetchMock)).toHaveLength(2);
+    });
     expect(console.warn).toHaveBeenCalled();
   });
 
