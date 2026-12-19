@@ -67,8 +67,13 @@ function bars(bridge: SnapshotPayload["ebitdaBridge"]): Step[] {
   return out;
 }
 
-const barLabel = (step: Step): string =>
-  `${step.signed && step.amount > 0 ? "+" : ""}${fmtNum(step.amount)}`;
+const barLabel = (step: Step): string => {
+  const text = fmtNum(step.amount);
+  if (!step.signed) return text;
+  // The sign follows the rounded value shown: an amount that rounds to 0 carries none.
+  if (Number(text.replace(/,/g, "")) === 0) return fmtNum(0);
+  return step.amount > 0 ? `+${text}` : text;
+};
 
 const LEGEND = [
   { name: "Increase", tone: "var(--color-waterfall-up)" },
