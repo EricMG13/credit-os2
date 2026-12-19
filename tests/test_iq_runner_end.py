@@ -646,3 +646,43 @@ def test_a_last_act_written_in_a_stall_is_not_terminated(rig, monkeypatch):  # R
     assert (r.wait(one).state, r.hold(one)[1]) == ("stopped", "released")
     r.clients[0].release("q")
     assert (r.wait(two).state, r.clients[0].force_stopped) == ("complete", 0)
+
+
+def test_an_abort_that_never_returns_is_bounded(rig, monkeypatch):  # R23-22
+    calls = base._finish_spy(monkeypatch)
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", lambda self: asyncio.Future())
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"), ack="never")
+    r.until(lambda: r.message(answer).usage_events == 1)
+    start = time.monotonic()
+    assert r.runner.stop(answer.session_id) is True
+    r.until(_running_ended(r, answer))
+    assert time.monotonic() - start < ABORT + FORCE / 2  # the abort call has its own bound
+    r.on_loop(lambda: None)
+    assert (r.wait(answer).state, r.hold(answer)[1:], r.clients[0].force_stopped) == (
+        "stopped", ("unknown", None, 1), 1)
+    assert calls == [answer.id]
+
+
+def test_a_pending_abort_is_ended_by_the_termination(rig, monkeypatch):  # R23-23, PD-1a-42
+    calls, real = base._finish_spy(monkeypatch), scripted.ScriptedSession.abort
+    seen = {}
+
+    async def abort(self):  # acknowledges, then never returns
+        await real(self)
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            seen["ended"] = time.monotonic()
+            calls.append("abort ended")
+            raise
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", abort)
+    r, answer = _play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"))
+    r.until(lambda: r.message(answer).usage_events == 1)
+    start = time.monotonic()
+    assert r.runner.stop(answer.session_id) is True
+    assert r.wait(answer).state == "stopped"
+    r.on_loop(lambda: None)
+    assert seen["ended"] - start >= ABORT + FORCE - 0.05  # not cancelled at the first deadline
+    assert (r.settled(answer), r.clients[0].force_stopped) == (("settled", Decimal("1.00")), 1)
+    assert calls == ["abort ended", answer.id]  # the termination ended it before the last act
