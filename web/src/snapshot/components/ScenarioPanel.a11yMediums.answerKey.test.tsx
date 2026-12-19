@@ -284,6 +284,18 @@ function casesPanel(model: Model) {
 const WORDS = { better: /\bbetter\b/g, worse: /\bworse\b/g } as const;
 type Word = keyof typeof WORDS;
 const count = (text: string, word: Word) => text.match(WORDS[word])?.length ?? 0;
+/** The panel's text with a space at every element boundary, so a word ending one element keeps its word boundary. */
+function spacedText(root: Node): string {
+  return [...root.childNodes]
+    .map((node) =>
+      node.nodeType === Node.TEXT_NODE
+        ? (node.textContent ?? "")
+        : node instanceof Element
+          ? ` ${spacedText(node)} `
+          : "",
+    )
+    .join("");
+}
 const barsOf = (panel: HTMLElement) => [...panel.querySelectorAll('[data-tornado-bar="true"]')];
 const GREEN = "bg-pastel-green-ink";
 const RED = "bg-pastel-red-ink";
@@ -344,15 +356,15 @@ describe("M8 tornado better/worse words follow the drawn bar colour", () => {
       expectSideWord(left, leftBar);
       expectSideWord(right, rightBar);
     }
-    expect(count(panel.textContent, "better")).toBe(green.length);
-    expect(count(panel.textContent, "worse")).toBe(red.length);
+    expect(count(spacedText(panel), "better")).toBe(green.length);
+    expect(count(spacedText(panel), "worse")).toBe(red.length);
   });
 
   it("M8 a non-directional metric (Min cash) prints neither word", () => {
     const panel = casesPanel(directionalModel());
     fireEvent.click(within(panel).getByRole("button", { name: "Min cash" }));
     expect(barsOf(panel).length).toBeGreaterThan(0);
-    expect(panel.textContent).not.toMatch(/\bbetter\b|\bworse\b/);
+    expect(`${panel.textContent} ${spacedText(panel)}`).not.toMatch(/\bbetter\b|\bworse\b/);
   });
 
   it("M8 a directional x metric with a negative base or value draws neutral bars and prints neither word", () => {
@@ -365,6 +377,6 @@ describe("M8 tornado better/worse words follow the drawn bar colour", () => {
     }
     // A side with no bar prints a dash, and no word.
     expect(panel).toHaveTextContent("–");
-    expect(panel.textContent).not.toMatch(/\bbetter\b|\bworse\b/);
+    expect(`${panel.textContent} ${spacedText(panel)}`).not.toMatch(/\bbetter\b|\bworse\b/);
   });
 });
