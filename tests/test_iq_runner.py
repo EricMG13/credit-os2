@@ -303,6 +303,18 @@ def test_transport_loss_during_creation_fails_unsent(rig, monkeypatch, caplog):
     _unsent(rig, monkeypatch, caplog, "create_session", _lost_in_creation)
 
 
+def _finish_spy(monkeypatch):
+    """The message ids `Spend.finish` was called with."""
+    calls, real = [], Spend.finish
+
+    def finish(self, db, message_id, *args, **kwargs):
+        calls.append(message_id)
+        return real(self, db, message_id, *args, **kwargs)
+
+    monkeypatch.setattr(Spend, "finish", finish)
+    return calls
+
+
 def _cancel_run(r, *events):  # emit them, cancel the runner's task, return it
     def cancel():
         (task,) = [t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_run"]
@@ -493,6 +505,7 @@ def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, sta
     async def pending(self, *args):
         await self._client._wait("never")
 
+    calls = _finish_spy(monkeypatch)
     monkeypatch.setattr(scripted.ScriptedSession, "disconnect", pending)
     if not sent:
         monkeypatch.setattr(scripted.ScriptedSession, "send", pending)
@@ -507,6 +520,7 @@ def test_a_cancelled_runner_still_makes_its_last_act(rig, monkeypatch, idle, sta
     assert (done.state, done.body, r.hold(answer)[1:]) == (state, "x", ("unknown", None, forced))
     r.until(task.done)
     assert task.cancelled()
+    assert calls == [answer.id]  # the last act ran exactly once
     assert not any(lives for lives in r.runner._watched.values())  # finished lives are dropped
 
 
@@ -683,13 +697,7 @@ def test_waiters_wake_on_the_flush_and_on_the_last_act(rig):
 )
 def test_finish_is_called_once_per_message(rig, monkeypatch, ending, state):
     monkeypatch.setattr(runtime, "REPORTED_ERRORS", frozenset({"X"}))
-    calls, real = [], Spend.finish
-
-    def finish(self, db, message_id, *args, **kwargs):
-        calls.append(message_id)
-        return real(self, db, message_id, *args, **kwargs)
-
-    monkeypatch.setattr(Spend, "finish", finish)
+    calls = _finish_spy(monkeypatch)
     r = rig({"Example question": script(scripted.TurnStart("t1"), ending or scripted.Idle())})
     answer = r.ask()
     if ending is None:
