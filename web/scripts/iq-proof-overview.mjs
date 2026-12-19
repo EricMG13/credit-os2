@@ -5,10 +5,15 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
-
-const EMPTY = "No analyst has commented yet";
-const PUBLIC_TICK = "This note holds only public information";
-const dated = /^Analyst [AB] reviewed this run on \d{1,2} [A-Z][a-z]+ \d{4}$/u;
+import {
+  EMPTY,
+  addNote,
+  button,
+  captureBlock,
+  dated,
+  item,
+  runGuarded,
+} from "./iq-proof-steps.mjs";
 
 async function open(context, endpoint, folder) {
   const page = await context.newPage();
@@ -27,23 +32,7 @@ async function open(context, endpoint, folder) {
 /** Brings the "Analyst view" region into frame, then captures the page. */
 async function show(page, artifacts, name) {
   const block = page.getByRole("region", { name: "Analyst view", exact: true });
-  await block.scrollIntoViewIfNeeded();
-  await artifacts.capture(page, name);
-}
-
-const button = (scope, name) => scope.getByRole("button", { name, exact: true });
-const item = (block, text) => block.getByRole("listitem").filter({ hasText: text });
-
-async function addNote(page, block, text) {
-  await button(block, "Add note").click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox", { name: "Note", exact: true }).fill(text);
-  const save = button(dialog, "Save");
-  assert.equal(await save.isDisabled(), true, "Save waits for the public-information tick");
-  await dialog.getByRole("checkbox", { name: PUBLIC_TICK, exact: true }).check();
-  assert.equal(await save.isDisabled(), false);
-  await save.click();
-  await dialog.waitFor({ state: "detached" });
+  await captureBlock(artifacts, page, block, name);
 }
 
 async function checkEmpty(reader, analyst, endpoint, artifacts) {
@@ -127,12 +116,10 @@ for (const role of ["reader", "a", "b"]) {
   guards.push(await installOfflineGuard(contexts[role]));
 }
 
-try {
+await runGuarded(async () => {
   const analyst = await checkEmpty(contexts.reader, contexts.a, endpoint, artifacts);
   await checkReviewed(analyst, artifacts);
   await checkOlderNote(contexts.b, analyst, endpoint, artifacts);
   const authorB = await checkFigures(contexts.b, endpoint, artifacts);
   await checkWithdrawn(authorB, artifacts);
-} finally {
-  for (const guard of guards) guard.assertOffline();
-}
+}, guards);

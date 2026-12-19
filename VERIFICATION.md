@@ -15,7 +15,23 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - task=iq-s0-lows-web agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=n
 - task=iq-s0-lows-proof agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
 - task=iq-s0-lows-tools agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
-- Slice 0 pre-merge review (mx-architect, Claude seat): FAIL (M1 Admin list missing "figures not checked", M2 answer-key edits, M3 refused writes offered Save), then PASS on the end-batch heads (#1098, #1099, #1100). Owner D1553: keep the three element-lookup answer-key edits under D1422; the pinned-issuers key counts the context read exactly once per mount (D1554 test-only cache reset, D1555). Codex slot A, combined passes and `/code-review` have no route in the cloud session (named gap).
+- Slice 0 pre-merge review (mx-architect, Claude seat): FAIL (M1 Admin list missing "figures not checked", M2 answer-key edits, M3 refused writes offered Save), then PASS on the end-batch heads (#1098, #1099, #1100). Owner D1578: keep the three element-lookup answer-key edits under D1422; the pinned-issuers key counts the context read exactly once per mount (D1579 test-only cache reset, D1580). Codex slot A, combined passes and `/code-review` have no route in the cloud session (named gap).
+
+## 2026-12-18 — Main CI fixes: #1007, #994, #1019, #1090, #1092 (owner merges)
+
+- **Scope:** fast-tests runner variable (#1007, `a4a045c13`); `check_origin` fails closed when an account store has no sign-in routes, plus the market-match test helper (#994, `63cb07eb2`); seven failing `main` checks plus the retired-name helper (#1019, `893c5ffaf`). Checks judged on GitHub-hosted runners only; the GCP runners lack `sudo` for browser dependencies (D1536).
+- **Known gap at merge:** the front-page proof's "1920x1080 sign-in frames" check failed on hosted runners (software WebGL, about 300 ms a frame); D1555 rules it is judged only on a hardware renderer (#1090).
+- **Not verified:** the Python fast tests for #1019's fixes 7 and 8 (not in `checks`); review of the conflict resolutions in #994's two `main` merges, beyond targeted tests and the gate.
+- `task=ci-fast-tests-runner agent=mx-scaffold route=claude/sonnet/low/- fix-rounds=0 gates-first-pass=n/a` (#1007)
+- `task=auth-routes-test-helpers agent=mx-feature route=claude/claude-sonnet-5-5/medium/subscription fix-rounds=1 gates-first-pass=n` (#994; mostly superseded by `6f3959933`)
+- `task=check-origin-fail-closed agent=mx-feature route=claude/claude-sonnet-5-5/medium/subscription fix-rounds=2 gates-first-pass=n` (#994)
+- `task=mcg-1-3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=y` (#1019)
+- `task=mcg-4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=1 gates-first-pass=y` (#1019)
+- `task=mcg-proof agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=y` (#1019)
+- `task=mcg-msal agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a` (#1019)
+- `task=mcg-retired agent=mx-scaffold route=claude/claude-sonnet-5-5/low/native fix-rounds=0 gates-first-pass=n/a` (#1019)
+- `task=front-frames-d1555 agent=mx-feature route=claude/sonnet-5.5/medium/default fix-rounds=0 gates-first-pass=y` (#1090, squash `bb8376bad`; D1555: the 17/34 ms frame budget is judged only on a hardware WebGL renderer, software samples recorded unjudged with the renderer named; after it no automated job judges the budget, since hosted runners render in SwiftShader and no workflow runs `--mode frames` on the L4)
+- `task=RAILFOCUS-Q025-FLAKE agent=mx-feature route=claude/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a` (#1092, merged `25c9aeab8`; D1565: the rail link's click handler records the tile, so listener timing no longer matters)
 
 ## 2026-12-18 — Sweep 3 combined (#1086, base `285fe93d3`, D1453, D1542, D1543, D1549, D1551)
 
@@ -961,24 +977,3 @@ All Lows are test-strength or documentation items, parked for the end batch.
 - Live-ledger behaviour.
 - Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
 - Two observers racing on the same restore.
-
-## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
-
-Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
-
-**Fixes:**
-- `--service-tier` is refused unless `--client codex`, before any process starts.
-- A catalogue timeout is reported as "catalogue unavailable".
-- A cleanup failure no longer replaces a decided result or an exception that is already propagating; it is recorded as `cleanup_error` instead of exit 124.
-- A model listed on two catalogue pages keeps the union of its tier sets.
-
-**Not applied:** findings 3 (`includeHidden`) and 4 (refusing a null observed tier) wait for K7.6. Finding 7 (the ledger line) was already on main.
-
-**Reviews:**
-- Sol xhigh: FAIL, 612CR-01 Medium. The guard test seeded no Claude route. Fixed in round 1.
-- `mx-precise` (Opus, high): PASS. Every new test fails when its hunk is reverted (probe `revert_hunks.py`), and 24 `finally`-path checks pass on Python 3.13.15.
-
-**Gates:** 380 dev and 159 sweep tests passed. Quality and security: 0 findings. Repo rules: 33 passed.
-
-- agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.

@@ -2,13 +2,19 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import {
+  FIELD,
+  JUNE,
+  SEPTEMBER,
+  expectLine,
+  expectRow,
+  inChoice,
+  mark,
+  park,
+} from "./iq-proof-steps.mjs";
 
-const FIELD = /Analyst view/u;
-const JUNE = "30 June 2025";
-const SEPTEMBER = "30 September 2025";
 const reviewed = (run) => ({ kind: "reviewed", run });
 const note = (run, text) => ({ kind: "note", run, text, publicConfirmed: true });
-const mark = (text, outline, icon) => ({ text, outline, icon });
 
 /** The write is made through the service's own route, as the account the page is signed in as. */
 async function write(context, endpoint, body, status) {
@@ -30,52 +36,6 @@ async function write(context, endpoint, body, status) {
   }
 }
 
-async function readMark(scope) {
-  const marks = scope.locator("[data-outline]");
-  const count = await marks.count();
-  if (count === 0) return null;
-  assert.equal(count, 1, "one mark per row or line");
-  const held = marks.first();
-  return mark(
-    (await held.innerText()).replace(/\s+/gu, ""),
-    await held.getAttribute("data-outline"),
-    (await held.locator("svg").count()) > 0,
-  );
-}
-
-const issuer = (page, name) => page.getByRole("rowheader").filter({ hasText: name });
-const runLine = (page, date) => page.getByRole("listitem").filter({ hasText: date });
-
-async function expectRow(page, name, expected) {
-  assert.deepEqual(await readMark(issuer(page, name)), expected, `${name}'s row`);
-}
-
-async function expectLine(page, name, date, expected) {
-  await page.getByRole("button", { name: `Show runs of ${name}`, exact: true }).click();
-  assert.deepEqual(await readMark(runLine(page, date)), expected, `${name}, ${date}`);
-  await page.getByRole("button", { name: `Hide runs of ${name}`, exact: true }).click();
-}
-
-async function choose(page, choice) {
-  await page.getByRole("button", { name: FIELD }).click();
-  await page.getByRole("option", { name: choice, exact: true }).click();
-}
-
-async function listed(page, name, yes, view) {
-  const row = issuer(page, name).first();
-  if (yes) await row.waitFor({ state: "visible" });
-  else await row.waitFor({ state: "detached" });
-  assert.equal(await issuer(page, name).count(), yes ? 1 : 0, `${name} under ${view}`);
-}
-
-/** P is in the named choice or not; the choice is picked on the page and then put back to All. */
-async function inChoice(page, name, view, yes) {
-  await choose(page, view);
-  await listed(page, name, yes, view);
-  await choose(page, "All");
-  await listed(page, name, true, "All");
-}
-
 /** The x of the first number column's header: it must not move when a mark is drawn. */
 async function numberColumnX(page) {
   const box = await page.getByRole("columnheader", { name: /Total lev/u }).boundingBox();
@@ -87,15 +47,14 @@ async function look(context, service, artifacts, step, check, expanded = []) {
   const page = await context.newPage();
   try {
     await page.goto(new URL("/", service.endpoint).href);
-    // Headless Chromium leaves the pointer at (0,0), which hovers the navigation rail open.
-    await page.mouse.move(800, 400);
+    await park(page);
     await page.getByRole("button", { name: FIELD }).waitFor();
     await page.getByRole("rowheader").first().waitFor();
     await check(page);
     for (const name of expanded) {
       await page.getByRole("button", { name: `Show runs of ${name}`, exact: true }).click();
     }
-    await page.mouse.move(800, 400);
+    await park(page);
     await artifacts.capture(page, step);
   } catch (error) {
     throw new Error(`${step} failed.\n${await page.locator("body").innerText()}`, {
