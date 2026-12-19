@@ -267,6 +267,60 @@ def test_a_route_alternation_gets_the_methods_the_code_serves(
     ]
 
 
+DISPATCH = """import re
+
+PREFIX = "/api/d"
+_DROP = re.compile(r"/items/([^/]+)/drop")
+
+
+def _both(handler):
+    if handler.command == "GET":
+        return 1
+    if handler.command == "POST":
+        return 2
+
+
+def _read(path, *, method):
+    if method != "GET":
+        raise ValueError
+    return path
+
+
+def _dispatch(handler, url):
+    path = url.path.removeprefix(PREFIX)
+    if path == "/items":
+        return _both(handler)
+    if path in {"/view", "/list"}:
+        return _read(path, method=handler.command)
+    if match := _DROP.fullmatch(path):
+        pass
+    else:
+        raise KeyError
+    if handler.command != "POST":
+        raise ValueError
+    if "/" in path:
+        return match[1]
+"""
+
+
+def test_a_prefix_stripping_dispatcher_gets_the_methods_its_branches_serve(
+    repo: Fixture, tmp_path: Path
+) -> None:
+    repo.put("react_frontend/d.py", DISPATCH)
+    repo.config("anchor-sources", [{"kind": "http", "file": "react_frontend/d.py"}])
+    out = tmp_path / "anchors.json"
+    repo.run("anchors", "--out", str(out))
+    found = [row["anchor"] for row in json.loads(out.read_text())]
+    assert [a for a in found if a.startswith("http:") and a != "http:ANY /api/d"] == [
+        "http:ANY /",  # `"/" in path` searches the text; it stays unresolved
+        "http:GET /items",
+        "http:GET /list",
+        "http:GET /view",
+        "http:POST /items",
+        "http:POST /items/([^/]+)/drop",
+    ]
+
+
 def test_real_repository_anchors(tmp_path: Path) -> None:
     out = tmp_path / "anchors.json"
     assert ql.main(["--root", str(REPO), "anchors", "--out", str(out)]) == 0

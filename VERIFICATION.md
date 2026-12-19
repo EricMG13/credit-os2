@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-19 — IQ slice 0 ledger (iq/all)
+
+- task=iq-s0-3 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4a agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b-2 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=y
+- task=iq-int-s0-anchors agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=y
+- Note: `iq-s0-3`, `iq-s0-4a` and `iq-s0-4b` exceed 2 fix rounds; the third round was approved under D1423, D1421 and by the owner.
+
 ## 2026-12-18 — Sweep 3 combined (#1086, base `285fe93d3`, D1453, D1542, D1543, D1549, D1551)
 
 - **Scope:** nine Sonnet cloud area sweeps (engine, analytical, backend, signal, reports, webapp, harness-ops, tests, docs) combined by merge commits into one PR by owner instruction; over the 800-line ceiling. Backend's own fixes landed earlier as #1061 and #1076. Remaining work (analytical Q-006 root-cause fix, webapp pre-merge Lows) is stacked on `claude/sweep-3-stack` (D1551); ANALYTICAL-Q-006-r2 (`faaf60f7`) is reverted here and fails closed until then.

@@ -227,8 +227,43 @@ class Module:
                 if named or parent.name in seen:
                     return named
                 uses = self.uses(parent.name)
-                return {m for use in uses for m in self.methods(use, seen | {parent.name})}
+                found = {m for use in uses for m in self.methods(use, seen | {parent.name})}
+                return found or self.dispatched(node, parent)
         return set()
+
+    def compared(self, scope: ast.AST) -> set[str]:
+        """The methods `scope` compares something with (`command != "POST"`, `method in {…}`)."""
+        found: set[str] = set()
+        for part in ast.walk(scope):
+            if isinstance(part, ast.Compare):
+                found |= {_literal(c) or "" for c in ast.walk(part)} & set(METHODS)
+        return found
+
+    def dispatched(self, node: ast.AST, function: ast.FunctionDef) -> set[str]:
+        """A path compared in an `if` of a function that strips a prefix off the request path
+        (`path = url.path.removeprefix(P)`) and dispatches on the rest: the methods compared
+        by the functions of this file that the `if` calls, else those the function itself
+        compares."""
+        if not any(
+            isinstance(n, ast.Attribute) and n.attr == "removeprefix" for n in ast.walk(function)
+        ):
+            return set()
+        branch = next(
+            (p for c, p in self.up(node) if isinstance(p, ast.If) and c is p.test), None
+        )
+        if isinstance(parent := self.parents.get(node), ast.Compare) and parent.left is node:
+            return set()  # `"/" in segment` searches the text; it is not the path compared
+        called = {
+            n.func.id
+            for part in (branch.body if branch else [])
+            for n in ast.walk(part)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        }
+        found: set[str] = set()
+        for other in self.nodes:
+            if isinstance(other, ast.FunctionDef) and other.name in called:
+                found |= self.compared(other)
+        return found or (self.compared(function) if branch else set())
 
     def uses(self, name: str, module: str = "self") -> list[ast.AST]:
         """Reads of `name` here (a bare name, or `module.name`)."""
