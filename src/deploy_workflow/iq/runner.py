@@ -213,7 +213,9 @@ class Runner:
                 ).fetchone()
                 if row is None:
                     raise chat.Missing("The message has no hold.")
-                live = _Live(message_id, row[0], generation, *row[1:5], limit=row[5])
+                live = _Live(
+                    message_id, row[0], generation, row[1], row[2], row[3], row[4], limit=row[5]
+                )
                 self._latest[live.session_id] = live
                 return live
         with self.store.read() as db:

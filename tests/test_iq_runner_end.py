@@ -1,4 +1,4 @@
-"""Task 23 acceptance examples: ending a message early, played by the scripted runtime (price 1.00)."""
+"""Task 23 acceptance examples: ending a message early (scripted runtime, price 1.00)."""
 
 import asyncio
 import logging
