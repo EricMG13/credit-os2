@@ -291,7 +291,7 @@ export function summarizeRecords(entries) {
 }
 
 export function softwareRenderer(renderer) {
-  return /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Microsoft Basic Render/iu.test(
+  return /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Software Renderer|Microsoft Basic Render/iu.test(
     renderer,
   );
 }
@@ -1195,9 +1195,9 @@ const placeIn = ({ id, fraction = 0.5 }) => {
   window.scrollTo(0, top + span * fraction);
 };
 
-// Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged only on a
-// hardware renderer (D1555) and when the machine is not busy; each also counts the draws the field made, so that a page that stopped drawing
-// cannot pass by keeping its canvas visible.
+// Frame times at 1920 x 1080 over five seconds at the sign-in screen and at each chapter, judged
+// only on a hardware renderer (D1555) and when the machine is not busy; each also counts the draws
+// the field made, so that a page that stopped drawing cannot pass by keeping its canvas visible.
 async function proveFrames(browser, base, requireL4) {
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
@@ -1224,7 +1224,8 @@ async function proveFrames(browser, base, requireL4) {
         const gl = canvas.getContext("webgl2");
         if (!gl) return null;
         const info = gl.getExtension("WEBGL_debug_renderer_info");
-        return gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+        if (!info) return null;
+        return gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
       });
   } catch (error) {
     // Fail closed: an unreadable renderer is recorded as unknown, so the frame samples stay unjudged.

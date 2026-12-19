@@ -119,6 +119,11 @@ test("softwareRenderer recognises software rasterisers only", () => {
   assert.equal(softwareRenderer(SWIFTSHADER), true);
   assert.equal(softwareRenderer("llvmpipe (LLVM 15.0.7, 256 bits)"), true);
   assert.equal(softwareRenderer("Microsoft Basic Render Driver"), true);
+  assert.equal(softwareRenderer("Apple Software Renderer"), true);
+  assert.equal(
+    softwareRenderer("ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)"),
+    false,
+  );
   assert.equal(softwareRenderer(L4), false);
 });
 
