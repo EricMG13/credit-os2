@@ -94,7 +94,20 @@ def _ok_reply(exchange):
     return Reply(reply["status"], reply["content_type"], reply["body"].encode("utf-8"))
 
 
-def test_handlers_are_off_by_default(db, db_path):
+def _spy_get(monkeypatch):
+    reads = []
+    real = mcp_servers.get
+
+    def get(*args, **kwargs):
+        reads.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_servers, "get", get)
+    return reads
+
+
+def test_handlers_are_off_by_default(db, db_path, monkeypatch):
+    reads = _spy_get(monkeypatch)
     net, ids = Net(), Ids()
     mcp = _mcp(net, ids)
     for handler in (lambda: _list(mcp, db, 1, "a"), lambda: _call(mcp, db, 1, "b")):
@@ -105,10 +118,12 @@ def test_handlers_are_off_by_default(db, db_path):
         assert list(reader.execute("SELECT * FROM outbound_log")) == []
         assert list(reader.execute("SELECT * FROM outbound_notice")) == []
     assert (net.resolved, net.targets, ids.calls) == ([], [], 0)
+    assert reads == []
 
 
 @pytest.mark.usefixtures("test_enabled")
-def test_1b_1_private_session_is_refused_before_the_server_is_read(db, db_path):
+def test_1b_1_private_session_is_refused_before_the_server_is_read(db, db_path, monkeypatch):
+    reads = _spy_get(monkeypatch)
     removed = _remove(db, _approve(db, name="Example removed"))
     approved = _approve(db)
     net, ids = Net(), Ids()
@@ -122,6 +137,26 @@ def test_1b_1_private_session_is_refused_before_the_server_is_read(db, db_path):
                 handler(mcp, db, server_id, key, session=2)
     assert _rows(db_path) == [(key, "private", "private_session") for key in keys]
     assert (net.resolved, net.targets, ids.calls) == ([], [], 0)
+    assert reads == []
+
+
+@pytest.mark.usefixtures("test_enabled")
+@pytest.mark.parametrize(("session", "code"), [(1, "bad_ask"), (2, "private_session")])
+def test_a_malformed_ask_is_logged_with_its_code(db, db_path, session, code):
+    server = _approve(db)
+    net, ids = Net(), Ids()
+    mcp = _mcp(net, ids)
+    label = "public" if session == 1 else "private"
+    asks = (
+        (mcp_tools.handle_list, "list", {"server_id": str(server.id)}),
+        (mcp_tools.handle_call, "call", {"server_id": server.id, "tool": "t", "arguments": "x"}),
+    )
+    for handler, key, asked in asks:
+        with pytest.raises(OutboundRefused) as refused:
+            handler(mcp, db, Turn(sid(session), 9, key), asked, now=NOW)
+        assert refused.value.code == code
+    assert _rows(db_path) == [("list", label, code), ("call", label, code)]
+    assert (net.resolved, net.sent, ids.calls) == ([], [], 0)
 
 
 @pytest.mark.usefixtures("test_enabled")
@@ -229,3 +264,37 @@ def test_no_dependency_was_added():
                 modules.add(node.module.split(".")[0])
     assert modules
     assert modules <= set(sys.stdlib_module_names) | {"deploy_workflow"}
+
+
+@pytest.mark.usefixtures("test_enabled")
+def test_what_leaves_is_what_the_row_holds(db, db_path, monkeypatch):
+    server = _approve(db)
+    net = Net([_ok_reply(CALLED)])
+    mcp = _mcp(net, lambda: "req-2")
+    asked = {"server_id": server.id, "tool": "get_weather", "arguments": dict(ARGUMENTS)}
+    real = outbound.authorise
+
+    def authorise_then_change(*args, **kwargs):
+        row_id = real(*args, **kwargs)
+        asked["tool"] = "other_tool"
+        asked["arguments"] = {"location": "Changed"}
+        return row_id
+
+    monkeypatch.setattr(outbound, "authorise", authorise_then_change)
+    mcp_tools.handle_call(mcp, db, Turn(sid(1), 9, "held"), asked, now=NOW)
+    with closing(sqlite3.connect(db_path)) as reader:
+        (query,) = reader.execute("SELECT query FROM outbound_log").fetchone()
+    held = json.loads(query)
+    sent = json.loads(net.sent[0].body)["params"]
+    assert (sent["name"], sent["arguments"]) == ("get_weather", ARGUMENTS)
+    assert (sent["name"], sent["arguments"]) == (held["tool"], held["arguments"])
+
+
+@pytest.mark.usefixtures("test_enabled")
+def test_a_refused_request_leaves_the_handlers_unchanged(db):
+    server = _approve(db)
+    for name, handler in (("list", _list), ("call", _call)):
+        net = Net([Reply(400, "application/json", b"{}")])
+        with pytest.raises(mcp_client.McpRefused, match="^fetch_refused$"):
+            handler(_mcp(net, Ids()), db, server.id, name)
+        assert len(net.sent) == 1
