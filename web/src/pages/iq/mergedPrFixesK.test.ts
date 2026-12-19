@@ -40,7 +40,9 @@ const delta = (seq: number, messageId: number): Ev => ({ seq, messageId, kind: "
 const batch = (events: Ev[], lastSeq: number) => Response.json({ events, lastSeq, more: false });
 const afterFullWait = (r: () => Response) => () =>
   new Promise<Response>((resolve) => {
-    setTimeout(() => resolve(r()), 25_000);
+    setTimeout(() => {
+      resolve(r());
+    }, 25_000);
   });
 
 it("keeps polling after message 1 ends and a full-length wait comes back empty", async () => {
