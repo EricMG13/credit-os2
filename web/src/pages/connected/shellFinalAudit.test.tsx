@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetIqCapabilityForTests } from "./iq/api";
 import { ReportLibrary } from "./LibraryIndex";
 import { RunActivity } from "./RunActivity";
 import { RunProgress } from "./RunProgress";
@@ -56,6 +57,7 @@ function reply(data: unknown) {
   );
 }
 
+beforeEach(resetIqCapabilityForTests);
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -233,11 +235,8 @@ describe("C1-008 the opened row", () => {
       "/report/north-2026#deliverables",
     );
     expect(screen.queryByText(/verified finding/)).toBeNull();
-    // The capability (`/connected/context`) is read once at most: the iq api module caches it
-    // for the whole file, so it is 0 when an earlier test here already read it.
-    expect(
-      fetch.mock.calls.filter(([url]) => url === "/connected/context").length,
-    ).toBeLessThanOrEqual(1);
+    // The page also reads the analyst-inputs capability exactly once (`/connected/context`).
+    expect(fetch.mock.calls.filter(([url]) => url === "/connected/context")).toHaveLength(1);
     expect(fetch.mock.calls.filter(([url]) => url !== "/connected/context")).toHaveLength(1);
   });
 });

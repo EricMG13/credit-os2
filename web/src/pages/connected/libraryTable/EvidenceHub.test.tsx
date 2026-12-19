@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
+import { resetIqCapabilityForTests } from "../iq/api";
 
 const ridge = /Kestrel Ridge/;
 const ok = { available: true, state: "available" };
@@ -86,7 +87,10 @@ const tab = (n: string) => screen.getByRole("tab", { name: n });
 const chg = (v: string) =>
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: v } });
 const row = (name: RegExp) => screen.getByRole("row", { name });
-beforeEach(() => vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600));
+beforeEach(() => {
+  resetIqCapabilityForTests();
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+});
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -185,14 +189,16 @@ it("mounts Evidence Hub at /?tab=evidence, supports truncated refetch and error/
     cleanup();
     trunc = isTrunc;
     fn.mockClear();
+    resetIqCapabilityForTests();
     fail = !isTrunc;
     render(<ReportLibrary />);
     if (isTrunc) {
       await screen.findByText("Showing 1 of 5 documents");
       chg("   ");
       const urls = fn.mock.calls.map(([url]) => url);
-      // Read once at most: the iq api module caches the capability for the whole file.
-      expect(urls.filter((url) => url === "/connected/context").length).toBeLessThanOrEqual(1);
+      // The Evidence Hub tab does not read the analyst-inputs capability (`/connected/context`);
+      // only the Issuers tab does, so a read here would be an extra one.
+      expect(urls.filter((url) => url === "/connected/context")).toHaveLength(0);
       expect(urls.filter((url) => url !== "/connected/context")).toEqual([
         "/connected/library/evidence",
       ]);

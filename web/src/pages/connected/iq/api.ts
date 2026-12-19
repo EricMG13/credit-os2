@@ -221,6 +221,12 @@ export const assignTopic = (id: number, body: AssignBody) =>
 let capability: boolean | undefined;
 let capabilityRead: Promise<boolean | undefined> | undefined;
 
+/** Test-only: forgets the cached analyst-inputs capability so the next mount reads it again. */
+export function resetIqCapabilityForTests() {
+  capability = undefined;
+  capabilityRead = undefined;
+}
+
 function readCapability() {
   capabilityRead ??= getContext(new AbortController().signal)
     .then(({ iqInputs }) => (capability = iqInputs))
