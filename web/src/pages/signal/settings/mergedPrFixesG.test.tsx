@@ -61,7 +61,10 @@ it("does not close the one-time invite code dialog on Escape", async () => {
   const expires = "2026-12-21T12:00:00+00:00";
   const issued = invitedRow(expires);
   stub([], () =>
-    Response.json({ account: issued, invite: { code: "CODE-ONCE-1234", expires_at: expires } }, { status: 201 }),
+    Response.json(
+      { account: issued, invite: { code: "CODE-ONCE-1234", expires_at: expires } },
+      { status: 201 },
+    ),
   );
   render(<AccountsSection profileType="admin" />);
   fireEvent.click(await screen.findByRole("button", { name: "Invite someone" }));

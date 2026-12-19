@@ -553,7 +553,7 @@ def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     # pull requests prove Chrome only; the merge queue and dispatch add Edge
     assert matrix["browser"] == (
         "${{ fromJSON(github.event_name == 'pull_request' && '[\"chrome\"]' "
-        "|| '[\"chrome\",\"msedge\"]') }}"
+        '|| \'["chrome","msedge"]\') }}'
     )
     assert matrix["shard"] == [1, 2, 3, 4]
     assert "continue-on-error" not in job

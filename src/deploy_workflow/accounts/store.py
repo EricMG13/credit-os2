@@ -300,7 +300,6 @@ def _check_made_here(db: sqlite3.Connection, path: Path) -> None:
 
 
 _BACKUP_BEFORE_VERSION = 4
-_BACKUP_TABLES = ("accounts", "passcodes")
 _BACKUP_MISMATCH = (
     "the account store has an earlier copy named accounts.db.before-v4 that is not a private"
     " regular file matching it: move that old copy aside and start again"
@@ -322,7 +321,7 @@ def _fsync_path(path: Path) -> None:
 
 
 def _accept_existing_backup(backup: Path, db: sqlite3.Connection) -> None:
-    """Accept `backup` only when it is a private regular file whose content equals the live store."""
+    """Accept `backup` only when it is a private regular file equal in content to the live store."""
     try:
         info = backup.lstat()
         if not stat.S_ISREG(info.st_mode):
@@ -372,7 +371,10 @@ def _backup_before_destructive(db: sqlite3.Connection) -> None:
     live_name = str(db.execute("PRAGMA database_list").fetchone()[2])
     if not live_name:
         return  # in-memory store: no file to lose
-    counts = (db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in _BACKUP_TABLES)
+    counts = (
+        db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0],
+        db.execute("SELECT COUNT(*) FROM passcodes").fetchone()[0],
+    )
     if not any(counts):
         return  # a store with no accounts or passcodes (a fresh install) has nothing to lose
     live = Path(live_name)
@@ -795,7 +797,8 @@ def _require_enabled_admin(db: sqlite3.Connection, actor_id: int) -> None:
 
 def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_admin: bool) -> None:
     target = db.execute(
-        "SELECT profile_type, disabled, passcode_set_at FROM accounts WHERE id=?", (account_id,)
+        "SELECT profile_type, disabled, identity_key, passcode_set_at FROM accounts WHERE id=?",
+        (account_id,),
     ).fetchone()
     if target is None:
         raise Missing(f"no account {account_id}")
@@ -803,13 +806,15 @@ def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_a
         removes_admin
         and target["profile_type"] == "admin"
         and not bool(target["disabled"])
-        and target["passcode_set_at"] is not None
+        and (target["passcode_set_at"] is not None or target["identity_key"] == LOCAL_IDENTITY_KEY)
     )
     if not loses_sign_in_admin:
         return
     enabled_admins = db.execute(
         "SELECT COUNT(*) FROM accounts"
-        " WHERE profile_type='admin' AND disabled=0 AND passcode_set_at IS NOT NULL"
+        " WHERE profile_type='admin' AND disabled=0"
+        " AND (passcode_set_at IS NOT NULL OR identity_key=?)",
+        (LOCAL_IDENTITY_KEY,),
     ).fetchone()[0]
     if enabled_admins == 1:
         raise LastAdmin("keep at least one enabled Admin")

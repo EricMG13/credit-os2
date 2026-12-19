@@ -1688,9 +1688,7 @@ def serve(  # noqa: PLR0913 - match the server options
                 if accounts_dir is None and not sign_in and ACCOUNTS_DIR_ENV in environment
                 else ""
             )
-            raise ValueError(
-                f"the front page is not built{reason}: run npm --prefix web run build"
-            )
+            raise ValueError(f"the front page is not built{reason}: run npm --prefix web run build")
         front_build = (front_page, assets)
     with (
         make_server(

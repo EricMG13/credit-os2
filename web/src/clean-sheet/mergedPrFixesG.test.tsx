@@ -13,7 +13,8 @@ it("treats an absent copilot_models as an empty map, not an unreadable context",
     vi.fn((input: RequestInfo | URL) => {
       const path =
         typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
-      if (path !== "/connected/context") return Promise.resolve(new Response(null, { status: 404 }));
+      if (path !== "/connected/context")
+        return Promise.resolve(new Response(null, { status: 404 }));
       return Promise.resolve(
         Response.json({
           run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },

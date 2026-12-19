@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ import pytest
 import react_frontend
 from deploy_workflow.accounts import store
 from deploy_workflow.run_start import service
+
+_ZONE_NOW = datetime(2026, 12, 18, tzinfo=UTC)
 
 
 def test_env_var_sign_in_is_announced_at_startup(
@@ -33,9 +36,7 @@ def test_env_var_sign_in_is_announced_at_startup(
     monkeypatch.setattr(service, "_loop", stop)
     folder = tmp_path / "private-store"
     with pytest.raises(KeyboardInterrupt):
-        react_frontend.serve(
-            root, web=web, environ={"CREDIT_OS_ACCOUNTS_DIR": str(folder)}
-        )
+        react_frontend.serve(root, web=web, environ={"CREDIT_OS_ACCOUNTS_DIR": str(folder)})
     assert "sign-in is on because CREDIT_OS_ACCOUNTS_DIR is set" in capsys.readouterr().err
 
 
@@ -90,8 +91,10 @@ def test_migration_4_keeps_a_private_copy_of_the_v3_store(tmp_path: Path) -> Non
         [
             sys.executable,
             "-c",
-            "import sys; from pathlib import Path; from deploy_workflow.accounts import store;"
-            " store.open_db(Path(sys.argv[1])).close()",
+            (
+                "import sys; from pathlib import Path; from deploy_workflow.accounts import store;"
+                " store.open_db(Path(sys.argv[1])).close()"
+            ),
             str(folder),
         ],
         timeout=60,
@@ -158,6 +161,8 @@ def test_the_windows_flush_opens_the_copy_for_writing(
         real_fsync(fd)
 
     monkeypatch.setattr(store, "_IS_WINDOWS", True)
+    monkeypatch.setattr(store, "_inside_local_appdata", lambda _where, _base: True)
+    monkeypatch.setattr(store.platform_io, "fsync_directory", lambda _folder: None)
     monkeypatch.setattr(store.os, "open", recording_open)
     monkeypatch.setattr(store.os, "fsync", windows_fsync)
     store.open_db(folder).close()
@@ -253,3 +258,47 @@ def test_unbuilt_front_page_error_names_the_env_var(tmp_path: Path) -> None:
         react_frontend.serve(
             root, web=web, environ={"CREDIT_OS_ACCOUNTS_DIR": str(tmp_path / "private-store")}
         )
+
+
+def _local_admin_store(tmp_path: Path) -> tuple[sqlite3.Connection, store.Account]:
+    db = store.open_db(tmp_path / "accounts")
+    local = store.ensure_local_admin(db, "Local Admin", now=datetime(2026, 12, 18, tzinfo=UTC))
+    return db, local
+
+
+def _row(db: sqlite3.Connection, account_id: int) -> tuple[str, int]:
+    row = db.execute(
+        "SELECT profile_type, disabled FROM accounts WHERE id=?", (account_id,)
+    ).fetchone()
+    return (row["profile_type"], row["disabled"])
+
+
+def test_the_local_admin_cannot_disable_or_demote_itself_as_the_last_admin(
+    tmp_path: Path,
+) -> None:
+    db, local = _local_admin_store(tmp_path)
+    try:
+        with pytest.raises(store.LastAdmin):
+            store.disable_account_as_admin(db, local.id, local.id, states_at=_ZONE_NOW)
+        with pytest.raises(store.LastAdmin):
+            store.set_profile_type_as_admin(db, local.id, local.id, "reader", states_at=_ZONE_NOW)
+        assert _row(db, local.id) == ("admin", 0)
+    finally:
+        db.close()
+
+
+def test_the_local_admin_may_be_disabled_when_a_passcode_admin_remains(tmp_path: Path) -> None:
+    db, local = _local_admin_store(tmp_path)
+    try:
+        with store.write_transaction(db):
+            db.execute(
+                "INSERT INTO accounts(identity_key, display_name, email, email_key, profile_type,"
+                " created_at, passcode_hash, passcode_salt, passcode_set_at)"
+                " VALUES ('test:second', 'Second Admin', 'second@example.org',"
+                " 'second@example.org', 'admin', '2026-12-18T00:00:00Z', x'01', x'02',"
+                " '2026-12-18T00:00:00Z')"
+            )
+        store.disable_account_as_admin(db, local.id, local.id, states_at=_ZONE_NOW)
+        assert _row(db, local.id) == ("admin", 1)
+    finally:
+        db.close()

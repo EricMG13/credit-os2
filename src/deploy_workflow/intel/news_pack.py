@@ -235,7 +235,8 @@ def _store_id(conn: sqlite3.Connection) -> str | None:
 
 
 def _drop_bare_hosts(text: str) -> str:
-    """Remove scheme-less hosts (any two-letter or listed TLD in lowercase, any-case .COM, host:port, IPv4, punycode).
+    """Remove scheme-less hosts (two-letter or listed lowercase TLD, any-case .COM, host:port,
+    IPv4, punycode).
 
     Fullwidth and ideographic dots are read as ASCII through leak_guard's normaliser, one
     character at a time so spans stay aligned with the original text. Labels and tails are

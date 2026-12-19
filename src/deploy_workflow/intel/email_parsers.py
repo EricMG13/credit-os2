@@ -87,7 +87,7 @@ _BBG_SECTIONS = {
 _RATING_SYMBOL = r"(?:Aaa|Aa[1-3]|A[1-3]|Baa[1-3]|Ba[1-3]|B[1-3]|Caa[1-3]?|Ca|C)(?!\w)"
 _POSSESSIVE_END = rf"['\u2019]s?\s+(?-i:(?=[a-z]|[A-Z]{{2,6}}\b|{_RATING_SYMBOL}))"
 _FITCH_POSSESSIVE_END = (
-    rf"['\u2019]s\s+(?-i:(?=Senior\b|Long-Term\b|Short-Term\b|Term\b|Notes\b|Subordinated\b))"
+    r"['\u2019]s\s+(?-i:(?=Senior\b|Long-Term\b|Short-Term\b|Term\b|Notes\b|Subordinated\b))"
 )
 _MOODYS_RE = _rc(
     r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"

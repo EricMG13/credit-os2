@@ -278,6 +278,28 @@ def assert_interrupt_call_files_removed(case):
         assert not call_bundle(call).exists()
 
 
+def assert_interrupt_outcome(case, answers, placed_sibling, unfinished):
+    """The answer files, records and relaunch state left behind by the interrupted batch."""
+    first, second, placed = answers
+    expected = {placed}
+    if placed_sibling:
+        expected.add(first)
+        assert first.read_bytes() == b"# First answer\n"
+    assert set(case.answers) == expected
+    assert placed.read_bytes() == b"# Already placed\n"
+    for answer in (first, second):
+        expected_files = {answer.with_name("1.request.json")}
+        if answer in expected:
+            expected_files.add(answer)
+        assert set(answer.parent.iterdir()) == expected_files
+    assert_interrupt_call_files_removed(case)
+    records = case.records
+    assert len(records) == 2
+    assert {row["module"] for row in records} == {FIRST, SECOND}
+    assert all(row.get("error") for row in records if row["module"] in unfinished)
+    assert_no_relaunch(case)
+
+
 @pytest.mark.parametrize("placed_sibling", [False, True], ids=["both-running", "one-answer-placed"])
 def test_interrupt_stops_only_started_children_and_never_relaunches(
     case, batch, monkeypatch, codex_children, placed_sibling
@@ -339,23 +361,7 @@ def test_interrupt_stops_only_started_children_and_never_relaunches(
     assert stopped == {codex_children[module].pid for module in unfinished}
     assert group_kills == {codex_children[module].pid for module in unfinished}
     assert all(child.returncode is not None for child in codex_children.values())
-    expected = {placed}
-    if placed_sibling:
-        expected.add(first)
-        assert first.read_bytes() == b"# First answer\n"
-    assert set(case.answers) == expected
-    assert placed.read_bytes() == b"# Already placed\n"
-    for answer in (first, second):
-        expected_files = {answer.with_name("1.request.json")}
-        if answer in expected:
-            expected_files.add(answer)
-        assert set(answer.parent.iterdir()) == expected_files
-    assert_interrupt_call_files_removed(case)
-    records = case.records
-    assert len(records) == 2
-    assert {row["module"] for row in records} == {FIRST, SECOND}
-    assert all(row.get("error") for row in records if row["module"] in unfinished)
-    assert_no_relaunch(case)
+    assert_interrupt_outcome(case, (first, second, placed), placed_sibling, unfinished)
 
 
 def test_sigterm_uses_the_interrupt_cleanup_path(case, batch, monkeypatch, codex_children):

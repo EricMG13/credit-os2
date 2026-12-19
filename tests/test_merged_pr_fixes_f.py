@@ -11,7 +11,8 @@ from react_frontend import preview
 
 
 @pytest.mark.parametrize(
-    "name", ["CP-1_attempt-2.md", "CP-1-retry-attempt-2.md", "CP-1-attempt-3.md", "CP-1 attempt-4.md"]
+    "name",
+    ["CP-1_attempt-2.md", "CP-1-retry-attempt-2.md", "CP-1-attempt-3.md", "CP-1 attempt-4.md"],
 )
 def test_a_root_attempt_named_by_output_label_is_accepted(name):
     assert preview._safe_source(name, "CP-1") == name

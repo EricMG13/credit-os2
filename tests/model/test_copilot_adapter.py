@@ -3043,7 +3043,7 @@ def _timeout_script(scenario: str) -> list[Step]:
     ("scenario", "expected"),
     [
         ("resumed", ("0.0002", "0.00025", (7, 2))),
-        ("compaction_only", ("0", "0.00005", (None, None))),
+        ("compaction_only", (None, None, (None, None))),
         ("booked", ("0.0002", "0.00028", (7, 2))),
         ("booked_replay", (None, None, (None, None))),
         ("repeated_start", (None, None, (None, None))),

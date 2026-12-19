@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from deploy_workflow.model import copilot_adapter
 from deploy_workflow.owners import cpos
 
 
@@ -74,3 +75,28 @@ def test_persist_counts_writers_per_module() -> None:
         loop._persistence_changed.wait_for = lambda pred, timeout: original(pred, 0.01)  # type: ignore[method-assign]
         assert loop.stop_persistence() == frozenset({"CP-1A"})
     assert loop._writers_by_module == {}
+
+
+def test_compaction_only_timeout_is_not_booked_as_a_known_zero_charge() -> None:
+    """#8 (D1562): a timeout whose only usage is a compaction charge is unknown, not $0."""
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    nano = {"totalNanoAiu": 5_000_000}
+    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": nano}
+    summary = {
+        "model": "gpt-6.1-sol",
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "finishReason": "stop",
+        "apiCallId": "summary",
+        "copilotUsage": nano,
+    }
+    records = [
+        {"type": "session.compaction_start", "data": START_CP8},
+        {"type": "assistant.usage", "data": summary},
+        {
+            "type": "session.compaction_complete",
+            "data": {**COMPLETE_CP8, "compactionTokensUsed": used},
+        },
+    ]
+    assert copilot_adapter._timeout_usages(records, "gpt-6.1-sol", []) is None

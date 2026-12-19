@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from test_run_start_submissions import _held, _source, layout  # noqa: F401
-
 import pytest
+from test_run_start_submissions import _held, _source, layout as _layout_fixture  # noqa: F401
 
 from deploy_workflow.run_start import submissions
-from deploy_workflow.run_start.submissions import Refused, files_folder, new
+from deploy_workflow.run_start.submissions import Refused, new
+
+
+@pytest.fixture(name="layout")
+def _layout(_layout_fixture):  # noqa: F811
+    return _layout_fixture
 
 
 def test_carry_rolls_back_a_file_whose_identity_read_fails(layout, tmp_path, monkeypatch):
