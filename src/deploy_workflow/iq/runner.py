@@ -52,14 +52,21 @@ def _category(error: Exception) -> str:
     return error.type_name if isinstance(error, SdkFailure) else type(error).__name__
 
 
-def _abort_late(task: asyncio.Future[None]) -> None:
-    """Log an abort that failed after its deadline passed, by category only (R23-25). A
-    cancellation or a `RuntimeDied` is our own termination ending the call: expected, quiet."""
-    if task.cancelled():
-        return
-    error = task.exception()
-    if isinstance(error, Exception) and not isinstance(error, RuntimeDied):
-        _LOG.warning("IQ abort failed late (%s).", _category(error))
+def _abort_late(live: _Live) -> Callable[[asyncio.Future[None]], None]:
+    """Log an abort that failed after its deadline passed, by category only (R23-25). Quiet only
+    when our own forced termination ended the call (`live.termination` is no longer the abort,
+    and the call raised `RuntimeDied`) or it was cancelled. A `RuntimeDied` before our
+    termination started is the client dying by itself, and is logged (R23-27)."""
+
+    def log(task: asyncio.Future[None]) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        ours = isinstance(error, RuntimeDied) and live.termination is not task
+        if isinstance(error, Exception) and not ours:
+            _LOG.warning("IQ abort failed late (%s).", _category(error))
+
+    return log
 
 
 @dataclass(frozen=True)
@@ -517,7 +524,7 @@ class Runner:
             try:
                 await asyncio.wait({abort}, timeout=_ABORT_S)  # a pending abort is not cancelled
                 if not abort.done():
-                    abort.add_done_callback(_abort_late)
+                    abort.add_done_callback(_abort_late(live))
                     raise TimeoutError  # the forced end below terminates it (PD-1a-42)
                 abort.result()
             except (RuntimeDied, SdkFailure, TimeoutError) as error:
