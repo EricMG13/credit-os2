@@ -1,7 +1,10 @@
 """Name, end and use covers inside the caller's transaction (S5-D7 to S5-D9).
 
-Writers require the caller's BEGIN IMMEDIATE and every permission is read again inside it, so
-a cover ended on another connection is refused. `alerts.authorising_covers` is the only
+Writers require the caller's BEGIN IMMEDIATE and every cover row is read again inside it, so
+a cover ended on another connection is refused. This module does not read `accounts.db`:
+callers of `add_cover`, `end_cover`, `cover_inbox`, `cover_mark_seen` and `log_access` MUST load
+`actor` (and `people` in `add_cover`) fresh from `accounts.db` immediately before opening the
+`iq.db` transaction, never from a cached session. `alerts.authorising_covers` is the only
 implementation of the authorisation rule; this module calls it. Every cover-facing read logs a
 `cover_access` row before it releases anything: if the log cannot be written, the call raises
 and returns nothing. Selectors write nothing and do not check who is asking (I11-4).
@@ -9,6 +12,7 @@ and returns nothing. Selectors write nothing and do not check who is asking (I11
 
 import json
 import sqlite3
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,10 +34,10 @@ from deploy_workflow.iq.alerts import (
     authorising_covers,
 )
 from deploy_workflow.iq.covers import (
+    COVER_ROLES,
     Cover,
     NewCover,
     Person,
-    can_cover,
     check_cover,
     is_active,
     valid_person,
@@ -42,6 +46,8 @@ from deploy_workflow.iq.covers import (
 
 PROMPT = "does_this_change_your_view"
 _ACTIONS = ("list_alerts", "mark_seen", "view_thesis", "view_questions", "open_session", "own_view")
+# Reject control, format, surrogate, and line/paragraph separators in log_access subjects.
+_SUBJECT_DISALLOWED_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
 
 
 @dataclass(frozen=True)
@@ -163,22 +169,27 @@ def add_cover(  # noqa: PLR0913 - plan Task 7 signature (seven arguments)
     owner_topics: frozenset[int],
     now: datetime,
 ) -> Cover:
+    """Name a new active cover and copy new owner alerts to it inside the caller's transaction.
+
+    Callers MUST load `people` (including `actor`) fresh from `accounts.db` immediately before
+    opening the `iq.db` transaction (never from a cached session).
+    """
     now = values.aware_utc(now, "now")
     _positive_id(actor_id, "actor_id")
     if not isinstance(people, Mapping):
         raise values.InvalidValue("people")
-    valid_request(new)
+    starts, ends = valid_request(new)
     _require_transaction(db)
     actor, owner, cover = (people.get(ident) for ident in (actor_id, new.owner_id, new.cover_id))
     if actor is None or owner is None or cover is None:
         raise values.InvalidValue("people")
-    if valid_person(actor).id != actor_id:
+    if not isinstance(actor, Person) or type(actor.id) is not int or actor.id != actor_id:
         raise values.InvalidValue("people")
     keys = check_cover(
         new,
         actor=actor,
-        owner=valid_person(owner),
-        cover=valid_person(cover),
+        owner=owner,
+        cover=cover,
         issuer_topics=issuer_topics,
         owner_topics=owner_topics,
         now=now,
@@ -194,8 +205,8 @@ def add_cover(  # noqa: PLR0913 - plan Task 7 signature (seven arguments)
         new.cover_id,
         json.dumps(list(new.topic_ids)),
         json.dumps(sorted(keys)),
-        utc_text(new.starts),
-        utc_text(new.ends),
+        utc_text(starts),
+        utc_text(ends),
         actor_id,
         utc_text(now),
         new.reason,
@@ -208,6 +219,11 @@ def add_cover(  # noqa: PLR0913 - plan Task 7 signature (seven arguments)
 def end_cover(
     db: sqlite3.Connection, cover_ref: int, *, rev: int, actor: Person, now: datetime
 ) -> Cover:
+    """End an active cover inside the caller's transaction.
+
+    Callers MUST load `actor` fresh from `accounts.db` immediately before opening the `iq.db`
+    transaction (never from a cached session).
+    """
     _positive_id(cover_ref, "cover_ref")
     values.revision(rev)
     valid_person(actor)
@@ -247,10 +263,15 @@ def _active_covers(db: sqlite3.Connection, actor_id: int, now: datetime) -> tupl
 def cover_inbox(
     db: sqlite3.Connection, *, actor: Person, now: datetime
 ) -> tuple[tuple[Alert, Receipt], ...]:
+    """Return active cover alerts after logging access.
+
+    Callers MUST load `actor` fresh from `accounts.db` immediately before opening the `iq.db`
+    transaction (never from a cached session).
+    """
     valid_person(actor)
     now = values.aware_utc(now, "now")
     _require_transaction(db)
-    if not can_cover(actor):
+    if actor.disabled or actor.profile_type not in COVER_ROLES:
         return ()
     actor_id = actor.id
     active = _active_covers(db, actor_id, now)
@@ -275,12 +296,17 @@ def cover_inbox(
 def cover_mark_seen(
     db: sqlite3.Connection, receipt_id: int, *, rev: int, actor: Person, now: datetime
 ) -> Receipt:
+    """Mark one cover receipt seen after logging access.
+
+    Callers MUST load `actor` fresh from `accounts.db` immediately before opening the `iq.db`
+    transaction (never from a cached session).
+    """
     _positive_id(receipt_id, "receipt_id")
     valid_person(actor)
     values.revision(rev)
     now = values.aware_utc(now, "now")
     _require_transaction(db)
-    if not can_cover(actor):
+    if actor.disabled or actor.profile_type not in COVER_ROLES:
         raise Missing
     actor_id = actor.id
     query = """
@@ -314,15 +340,24 @@ def log_access(  # noqa: PLR0913 - plan Task 7 signature (six arguments)
     subject: str,
     now: datetime,
 ) -> None:
+    """Append a `cover_access` entry for an active cover held by `actor`.
+
+    Callers MUST load `actor` fresh from `accounts.db` immediately before opening the `iq.db`
+    transaction (never from a cached session).
+    """
     _positive_id(cover_ref, "cover_ref")
     valid_person(actor)
     if action not in _ACTIONS:
         raise values.InvalidValue("action")
-    if not isinstance(subject, str) or not subject:
+    if (
+        type(subject) is not str
+        or not subject.strip()
+        or any(unicodedata.category(ch) in _SUBJECT_DISALLOWED_CATEGORIES for ch in subject)
+    ):
         raise values.InvalidValue("subject")
     now = values.aware_utc(now, "now")
     _require_transaction(db)
-    if not can_cover(actor):
+    if actor.disabled or actor.profile_type not in COVER_ROLES:
         raise Missing
     actor_id = actor.id
     cover = _cover_by_id(db, cover_ref)

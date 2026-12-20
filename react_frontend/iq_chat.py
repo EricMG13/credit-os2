@@ -2,24 +2,38 @@
 
 from __future__ import annotations
 
+import logging
+import re
+import sqlite3
+import sys
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final
-from urllib.parse import SplitResult
+from typing import Final, Literal
+from urllib.parse import SplitResult, parse_qs
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq.chat import Waiters
+from deploy_workflow.iq import chat, files, holds, inputs
+from deploy_workflow.iq.chat import Session, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runner import Runner
-from deploy_workflow.iq.runtime import Runtime
-from deploy_workflow.iq.spend import Spend
+from deploy_workflow.iq.runtime import (
+    Runtime,
+    RuntimeDied,
+    RuntimeUnavailable,
+    Seat,
+    SeatUnavailable,
+)
+from deploy_workflow.iq.spend import LabelWouldRise, Refused, Sent, Spend, month_of
 
 from . import iq
-from .iq_tools import ToolDeps
+from .iq_tools import ToolDeps, pins_for
 
 MAX_BODY = 64 * 1024
 MAX_TEXT = 32_000
@@ -27,6 +41,14 @@ SYSTEM: Final[str] = (
     "You are IQ, a credit research assistant. Answer clearly from the supplied "
     "evidence and tools, citing sources, runs, and as-of dates when used."
 )
+_LOG = logging.getLogger(__name__)
+_SEAT_CHECK_S = 10.0
+_PICKER_LIMIT = 20
+_SESSION_ID = re.compile(r"[0-9a-f]{32}")
+_SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
+_SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
+_SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
+_SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
@@ -46,8 +68,10 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "answer_running": (409, "An answer is running. Stop it to send another."),
         "label_would_rise": (
             409,
-            "Reading this will turn the chat private, and it cannot be made public again. "
-            "You can start a separate chat instead.",
+            (
+                "Reading this will turn the chat private, and it cannot be made public again. "
+                "You can start a separate chat instead."
+            ),
         ),
         "model_unavailable": (409, "The selected model is not available."),
         "runtime_unavailable": (409, "The AI runtime is unavailable right now."),
@@ -75,6 +99,8 @@ _CHAT_SEGMENTS: Final[tuple[str, ...]] = (
     f"{iq.PREFIX}/admin/settings",
     f"{iq.PREFIX}/admin/holds",
 )
+
+Operation = Literal["read", "write", "admin_read"]
 
 
 @dataclass(frozen=True)
@@ -105,16 +131,394 @@ def is_chat_path(path: str) -> bool:
     return any(path == segment or path.startswith(f"{segment}/") for segment in _CHAT_SEGMENTS)
 
 
-def _check_write_body(handler: http_base.Handler) -> None:
-    if handler.command not in ("POST", "PUT", "PATCH", "DELETE"):
-        return
-    if "Content-Length" not in handler.headers and "Transfer-Encoding" not in handler.headers:
-        return
+def may_open_iq(account: Account) -> bool:
+    """Whether ``account`` may open IQ (D1004: Admin only until slice 6)."""
+    return account.profile_type == "admin"
+
+
+def _access(
+    db: sqlite3.Connection, account: Account, session_id: str, operation: Operation
+) -> Session:
+    if not _SESSION_ID.fullmatch(session_id):
+        raise _error("not_found")
+    if not may_open_iq(account):
+        raise _error("not_found")
     try:
-        handler.sized_body(MAX_BODY)
+        found = chat.session(db, session_id)
+    except chat.Missing:
+        raise _error("not_found") from None
+    if found.owner_id == account.id:
+        if operation == "admin_read":
+            raise _error("forbidden")
+        return found
+    if account.profile_type != "admin":
+        raise _error("not_found")
+    if operation == "read":
+        raise _error("read_not_logged")
+    if operation == "admin_read":
+        return found
+    raise _error("forbidden")
+
+
+def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
+    if not accounts_dir.is_absolute() or accounts_dir.is_symlink():
+        raise account_store.StoreError("invalid account store folder")
+    db_path = accounts_dir / "accounts.db"
+    if db_path.is_symlink() or not db_path.is_file():
+        raise account_store.StoreError("missing account store")
+    if account_store._IS_WINDOWS:
+        account_store._check_windows_folder(accounts_dir)
+    else:
+        checks = ((accounts_dir, "the account store's folder"), (db_path, "the account store"))
+        for target, label in checks:
+            account_store._check_private(target, label)
+            if sys.platform.startswith("linux"):
+                account_store._check_no_acl(target, label)
+    with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=30)) as db:
+        db.row_factory = sqlite3.Row
+
+        def _verify() -> None:
+            account_store._check_made_here(db, db_path)
+            if account_store._made_by(db)[0] < len(account_store.MIGRATIONS):
+                raise account_store.StoreError(f"the account store {db_path} is not migrated")
+
+        account_store._retry_locked(_verify)
+        return {
+            p.id: account_store.effective_analyst_name(p) or p.display_name
+            for p in account_store.list_accounts(db)
+        }
+
+
+def _message_reply(message: chat.Message) -> dict[str, object]:
+    return {
+        "id": message.id,
+        "seq": message.seq,
+        "role": message.role,
+        "kind": message.kind,
+        "body": message.body,
+        "state": message.state,
+        "cause": message.cause,
+        "draft": message.state in chat.RUNNING,
+        "cites": [
+            {"source": c.source, "run": c.run, "asOf": c.as_of, "fileId": c.file_id}
+            for c in message.cites
+        ],
+        "pins": [
+            {"key": p.key, "run": p.run, "digest": p.digest, "label": p.label} for p in message.pins
+        ],
+        "flags": list(message.flags),
+    }
+
+
+def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
+    db: sqlite3.Connection,
+    s: Session,
+    spend: Spend,
+    accounts: Path,
+    now: datetime,
+    *,
+    owner: bool,
+) -> dict[str, object]:
+    budget = spend.state(db, s.owner_id, now=now)
+    payload: dict[str, object] = {
+        "id": s.id,
+        "label": s.label,
+        "state": s.state,
+        "rev": s.rev,
+        "lastSeq": chat.last_seq(db, s.id),
+        "messages": [_message_reply(m) for m in chat.transcript(db, s.id)],
+        "files": [
+            {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
+            for f in files.files_of(db, s.id)
+        ],
+        "budget": {
+            "percent": budget.percent,
+            "state": budget.state,
+            "cause": budget.cause,
+            "since": budget.since,
+            "remedy": budget.remedy,
+        },
+    }
+    if owner:
+        reads = chat.admin_reads(db, s.id)
+        names = _account_names_ro(accounts) if reads else {}
+        payload["adminReads"] = [
+            {
+                "name": names.get(item.admin_id, f"Account {item.admin_id}"),
+                "at": item.at,
+                "reason": item.reason,
+            }
+            for item in reads
+        ]
+    return payload
+
+
+def _read_write_body(handler: http_base.Handler) -> bytes | None:
+    if handler.command not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    if "Content-Length" not in handler.headers and "Transfer-Encoding" not in handler.headers:
+        return None
+    try:
+        return handler.sized_body(MAX_BODY)
     except http_base.Reply as error:
         codes = {411: "body_length_required", 413: "body_too_large"}
         raise _error(codes.get(error.status, "invalid_request")) from None
+
+
+def _parse_json_object(raw: bytes | None) -> dict[str, object]:
+    if raw is None:
+        raise _error("invalid_request")
+    try:
+        body = http_base.json_value(raw)
+    except http_base.Reply:
+        raise _error("invalid_request") from None
+    if not isinstance(body, dict):
+        raise _error("invalid_request")
+    return body
+
+
+def _post_sessions(deps: Deps, account: Account, raw: bytes | None) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    if raw:
+        _parse_json_object(raw)
+    now = deps.clock()
+    with deps.store.write() as db:
+        budget = deps.spend.budget(db, account.id, month_of(now))
+        model = budget[1] if budget is not None else holds.DEFAULT_MODEL
+        base = deps.runner.base_bytes
+        created = chat.new_session(db, account.id, model, context_bytes=base, now=now)
+    return http_base.Reply(201, {"id": created.id, "label": created.label, "rev": created.rev})
+
+
+def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    with deps.store.read() as db:
+        rows = db.execute(
+            "SELECT id, label, state, rev, created_at FROM sessions "
+            "WHERE owner_id = ? ORDER BY created_at DESC, id",
+            (account.id,),
+        ).fetchall()
+    return http_base.Reply(
+        200,
+        {
+            "sessions": [
+                {
+                    "id": r["id"],
+                    "label": r["label"],
+                    "state": r["state"],
+                    "rev": r["rev"],
+                    "createdAt": r["created_at"],
+                }
+                for r in rows
+            ]
+        },
+    )
+
+
+def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Reply:
+    now = deps.clock()
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "read")
+        payload = _session_reply(db, found, deps.spend, deps.tools.accounts, now, owner=True)
+    return http_base.Reply(200, payload)
+
+
+def _post_session_read(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "admin_read")
+    reason = iq._text(_parse_json_object(raw).get("reason"), 500)
+    if reason is None:
+        raise _error("reason_required")
+    now = deps.clock()
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "admin_read")
+        chat.log_admin_read(db, account.id, found.id, reason, now=now)
+        payload = _session_reply(db, found, deps.spend, deps.tools.accounts, now, owner=False)
+    return http_base.Reply(200, payload)
+
+
+_SEND_ERRORS: Final[Mapping[type[Exception], str]] = MappingProxyType(
+    {
+        chat.Closed: "session_closed",
+        chat.Running: "answer_running",
+        LabelWouldRise: "label_would_rise",
+        holds.ModelUnavailable: "model_unavailable",
+    }
+)
+
+
+def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], bool]:
+    body = _parse_json_object(raw)
+    rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
+    accept_private = body.get("acceptPrivate", False)
+    if (
+        isinstance(rev, bool)
+        or not isinstance(rev, int)
+        or text is None
+        or not isinstance(accept_private, bool)
+    ):
+        raise _error("invalid_request")
+    if "topicIds" not in body:
+        return rev, text, (), accept_private
+    raw_topics = body["topicIds"]
+    if isinstance(raw_topics, list) and all(isinstance(t, str) for t in raw_topics):
+        return rev, text, tuple(t for t in raw_topics if isinstance(t, str)), accept_private
+    raise _error("invalid_request")
+
+
+def _resolve_pins(deps: Deps, topic_ids: tuple[str, ...]) -> tuple[chat.Pin, ...]:
+    if not topic_ids:
+        return ()
+    if (resolved := pins_for(deps.tools.layout, topic_ids)) is not None:
+        return resolved
+    if iq._library(deps.tools.layout).status != "ready":
+        raise _error("library_unavailable")
+    raise _error("unknown_topic")
+
+
+def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
+    if deps.runtime.unusable(account_id):
+        raise _error("runtime_unavailable")
+    if config_id not in holds.MODELS:
+        raise _error("model_unavailable")
+    future: Future[Seat] | None = None
+    try:
+        future = deps.runtime.run(deps.runtime.seat(account_id, config_id))
+        return future.result(timeout=_SEAT_CHECK_S).prompt_tokens
+    except SeatUnavailable:
+        raise _error("model_unavailable") from None
+    except RuntimeUnavailable as error:
+        _LOG.warning("IQ runtime unavailable (%s).", error.reason)
+        raise _error("runtime_unavailable") from None
+    except (RuntimeDied, RuntimeError, TimeoutError) as error:
+        if isinstance(error, TimeoutError) and future is not None:
+            future.cancel()
+        _LOG.warning("IQ runtime unavailable (%s).", type(error).__name__)
+        raise _error("runtime_unavailable") from None
+
+
+def _reserve_message(
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    send_args: tuple[int, str, tuple[chat.Pin, ...], bool, int | None],
+) -> tuple[Sent | Refused, int, int]:
+    rev, text, pins, accept_private, seat_tokens = send_args
+    now = deps.clock()
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        try:
+            result = deps.spend.send(
+                db,
+                found,
+                rev=rev,
+                text=text,
+                pins=pins,
+                private_pick=False,
+                accept_private=accept_private,
+                seat_tokens=seat_tokens,
+                now=now,
+            )
+        except chat.RevConflict:
+            cur = _session_reply(
+                db, chat.session(db, found.id), deps.spend, deps.tools.accounts, now, owner=True
+            )
+            msg = CODES["revision_conflict"][1]
+            conflict = {"error": "revision_conflict", "message": msg, "current": cur}
+            raise http_base.Reply(409, conflict) from None
+        except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
+            raise _error(_SEND_ERRORS[type(error)]) from None
+        return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+
+
+def _post_session_messages(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "write")
+    rev, text, topic_ids, accept_private = _parse_message_body(raw)
+    pins = _resolve_pins(deps, topic_ids)
+    seat_tokens = _check_seat(deps, account.id, found.model)
+    send_args = (rev, text, pins, accept_private, seat_tokens)
+    result, new_rev, last_seq = _reserve_message(deps, account, session_id, send_args)
+    deps.waiters.bump(session_id)
+    if isinstance(result, Refused):
+        if result.status == 413:
+            raise _error("will_not_fit")
+        return http_base.Reply(
+            402, {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+        )
+    deps.runner.start(session_id, result.answer.id)
+    out = {"rev": new_rev, "messageId": result.answer.id, "lastSeq": last_seq}
+    return http_base.Reply(202, out)
+
+
+def _post_session_stop(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    if raw:
+        _parse_json_object(raw)
+    return http_base.Reply(200, {"stopped": deps.runner.stop(session_id)})
+
+
+def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    values = parse_qs(url.query, keep_blank_values=True).get("q", [])
+    query = (values[0] if values else "").strip().casefold()
+    library = iq._library(deps.tools.layout)
+    if library.status != "ready":
+        raise _error("library_unavailable")
+    groups = inputs.issuers(library.runs)
+    latest = inputs.latest_runs(library.runs)
+    by_folder = {run.folder: run for run in library.runs}
+    matched = [
+        {"key": issuer.key, "name": issuer.name, "asOf": by_folder[latest[key]].as_of}
+        for key, issuer in sorted(
+            groups.items(), key=lambda item: (item[1].name.casefold(), item[0])
+        )
+        if not query or query in issuer.name.casefold()
+    ]
+    return http_base.Reply(200, {"issuers": matched[:_PICKER_LIMIT]})
+
+
+def _dispatch_session_post(
+    path: str, deps: Deps, account: Account, raw: bytes | None
+) -> http_base.Reply | None:
+    if match := _SESSION_READ_ROUTE.fullmatch(path):
+        return _post_session_read(deps, account, match[1], raw)
+    if match := _SESSION_MESSAGES_ROUTE.fullmatch(path):
+        return _post_session_messages(deps, account, match[1], raw)
+    if match := _SESSION_STOP_ROUTE.fullmatch(path):
+        return _post_session_stop(deps, account, match[1], raw)
+    return None
+
+
+def _dispatch(
+    handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
+) -> http_base.Reply:
+    raw = _read_write_body(handler)
+    path = url.path.removeprefix(iq.PREFIX)
+    method = handler.command
+    if path == "/sessions":
+        if method == "GET":
+            return _get_sessions(deps, account)
+        if method == "POST":
+            return _post_sessions(deps, account, raw)
+    elif path == "/picker" and method == "GET":
+        return _get_picker(url, deps, account)
+    elif method == "GET" and (match := _SESSION_ROUTE.fullmatch(path)):
+        return _get_session(deps, account, match[1])
+    elif method == "POST":
+        if (out := _dispatch_session_post(path, deps, account, raw)) is not None:
+            return out
+    raise _error("not_found")
 
 
 def reply(
@@ -133,5 +537,4 @@ def reply(
         if account.profile_type == "admin":
             body["reason"] = deps.reason
         return http_base.Reply(409, body)
-    _check_write_body(handler)
-    return _error("not_found")
+    return _dispatch(handler, url, deps, account)

@@ -8,6 +8,8 @@ from itertools import chain
 from typing import Literal, NamedTuple
 
 from deploy_workflow.credit_os.store import issuer_groups
+from deploy_workflow.iq import direction, leading
+from deploy_workflow.iq.direction import Differs, ModelCall
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot, Topic
 
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
@@ -45,10 +47,11 @@ class Unmatched(NamedTuple):
 
 @dataclass(frozen=True)
 class Mark:
-    kind: Literal["note", "reviewed"] | None
+    kind: Literal["recommendation", "note", "reviewed"] | None
     author_id: int | None
     dashed: bool
     others: int
+    differs: bool = False
 
 
 @dataclass(frozen=True)
@@ -109,14 +112,34 @@ def _recency(row: InputRow | RunMark) -> tuple[str, int]:
     return row.committed_at, row.id if isinstance(row, InputRow) else row.n
 
 
-def _mark(folder: str, views: Sequence[InputRow], reviews: Sequence[InputRow | RunMark]) -> Mark:
+def _mark(
+    folder: str,
+    views: Sequence[InputRow],
+    reviews: Sequence[InputRow | RunMark],
+    *,
+    model_call: ModelCall | None = None,
+) -> Mark:
+    lead = leading.leading(views)
+    if lead is not None:
+        by_id = {
+            row.id: row
+            for row in views
+            if row.kind == "recommendation" and row.state == "published" and row.label == "public"
+        }
+        chosen = by_id[lead.leader.id]
+        grade = chosen.grade or ""
+        differs = isinstance(direction.compare(grade, model_call), Differs)
+        others = {row.author_id for row in chain(views, reviews)} - {chosen.author_id}
+        return Mark(
+            "recommendation", chosen.author_id, chosen.run_id != folder, len(others), differs
+        )
     notes = [row for row in views if row.kind in ("note", "research")]
-    chosen = max(notes or reviews, key=_recency, default=None)
-    if chosen is None:
+    fallback = max(notes or reviews, key=_recency, default=None)
+    if fallback is None:
         return Mark(None, None, False, 0)
-    others = {row.author_id for row in chain(views, reviews)} - {chosen.author_id}
+    others = {row.author_id for row in chain(views, reviews)} - {fallback.author_id}
     kind: Literal["note", "reviewed"] = "note" if notes else "reviewed"
-    return Mark(kind, chosen.author_id, chosen.run_id != folder, len(others))
+    return Mark(kind, fallback.author_id, fallback.run_id != folder, len(others))
 
 
 def _published_by_topic(snap: Snapshot) -> dict[int, list[InputRow]]:
@@ -132,7 +155,12 @@ def _issuer_inputs(key: str, snap: Snapshot, rows: dict[int, list[InputRow]]) ->
     return rows.get(topic.id, []) if topic is not None else []
 
 
-def issuer_marks(library: Sequence[RunRef], snap: Snapshot) -> dict[str, IssuerMark]:
+def issuer_marks(
+    library: Sequence[RunRef],
+    snap: Snapshot,
+    *,
+    model_calls: Mapping[str, ModelCall | None] | None = None,
+) -> dict[str, IssuerMark]:
     published = _published_by_topic(snap)
     result: dict[str, IssuerMark] = {}
     for key, group in issuers(library).items():
@@ -151,11 +179,19 @@ def issuer_marks(library: Sequence[RunRef], snap: Snapshot) -> dict[str, IssuerM
             if not public_run
             else not (reviews or any(row.run_id == latest.folder for row in views))
         )
-        result[key] = IssuerMark(latest.folder, _mark(latest.folder, views, reviews), has, needs)
+        call = (model_calls or {}).get(latest.folder)
+        result[key] = IssuerMark(
+            latest.folder, _mark(latest.folder, views, reviews, model_call=call), has, needs
+        )
     return result
 
 
-def run_marks(library: Sequence[RunRef], snap: Snapshot) -> dict[str, Mark]:
+def run_marks(
+    library: Sequence[RunRef],
+    snap: Snapshot,
+    *,
+    model_calls: Mapping[str, ModelCall | None] | None = None,
+) -> dict[str, Mark]:
     published = _published_by_topic(snap)
     private_folders = {run.folder for run in library if run.label == "private"}
     private: dict[str, list[RunMark]] = defaultdict(list)
@@ -176,7 +212,8 @@ def run_marks(library: Sequence[RunRef], snap: Snapshot) -> dict[str, Mark]:
                 if run.label == "private"
                 else [row for row in local if row.kind == "reviewed"]
             )
-            result[run.folder] = _mark(run.folder, views, reviews)
+            call = (model_calls or {}).get(run.folder)
+            result[run.folder] = _mark(run.folder, views, reviews, model_call=call)
     return result
 
 

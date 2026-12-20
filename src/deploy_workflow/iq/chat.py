@@ -4,22 +4,32 @@ import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from itertools import islice
 from threading import Condition
-from typing import Literal
+from typing import Final, Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text
 
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
+SUMMARY_PROMPT: Final[str] = (
+    "Summarise the conversation so far, including key findings, citations, "
+    "and open questions, so it can continue in a new chat."
+)
 _SAVEPOINT = "iq_chat_write"
 _MAX_EVENTS = 500
 _MAX_WAITERS = 4
+_MAX_GENERATIONS = 1024
+_MAX_SQLITE_INTEGER = (1 << 63) - 1
+_CONTEXT_BYTES_ERROR = (
+    "The stored or resulting context byte count is invalid or out of 64-bit integer range."
+)
 _ANSWER_ENDS = ("complete", "stopped", "capped", "failed", "interrupted")
 _TRANSITIONS = {
-    "saved": ("sending", "failed", "stopped"),
+    "saved": ("failed", "stopped"),
     "sending": ("streaming", *_ANSWER_ENDS),
     "streaming": _ANSWER_ENDS,
 }
@@ -178,6 +188,13 @@ def _message(row: sqlite3.Row) -> Message:
     )
 
 
+def _check_non_negative_int(value: int, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"The {name} must be an integer.")
+    if value < 0 or value > _MAX_SQLITE_INTEGER:
+        raise ValueError(f"The {name} must be a non-negative 64-bit integer.")
+
+
 def new_session(  # noqa: PLR0913 - signature fixed by plan Task 10
     db: sqlite3.Connection,
     owner_id: int,
@@ -188,6 +205,7 @@ def new_session(  # noqa: PLR0913 - signature fixed by plan Task 10
     source_id: str | None = None,
     now: datetime,
 ) -> Session:
+    _check_non_negative_int(context_bytes, "context byte count")
     row = db.execute(
         """INSERT INTO sessions
             (id, owner_id, label, model, state, rev, generation,
@@ -252,8 +270,8 @@ def events_after(
     db: sqlite3.Connection, session_id: str, after: int, limit: int = _MAX_EVENTS
 ) -> Batch:
     """Read one page after the exclusive cursor, preserving the stored bodies."""
-    if limit < 1:
-        raise ValueError("The event page limit must be positive.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("The event page limit must be a positive integer.")
     page_size = min(limit, _MAX_EVENTS)
     rows = db.execute(
         """SELECT seq, message_id, kind, body FROM events
@@ -275,6 +293,10 @@ def log_admin_read(
     db: sqlite3.Connection, admin_id: int, session_id: str, reason: str, *, now: datetime
 ) -> None:
     """Record one authorised read in the caller's transaction."""
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("A reason is required to log an admin read.")
+    if "\x00" in reason:
+        raise ValueError("The reason may not contain a NUL character.")
     db.execute(
         "INSERT INTO admin_reads (admin_id, session_id, reason, at) VALUES (?, ?, ?, ?)",
         (admin_id, session_id, reason, utc_text(now)),
@@ -290,29 +312,72 @@ def admin_reads(db: sqlite3.Connection, session_id: str) -> tuple[AdminRead, ...
 
 
 class Waiters:
-    """Coordinate event polling between commits without holding a database handle."""
+    """Coordinate event polling between commits without holding a database handle.
 
-    def __init__(self) -> None:
+    Evicting or forgetting an idle session advances the shared generation floor so
+    dropped sessions never miss a wakeup, which can cause spurious wakeups for
+    unbumped sessions waiting in ``wait()`` when more than ``max_sessions`` churn.
+    """
+
+    def __init__(self, *, max_sessions: int = _MAX_GENERATIONS) -> None:
+        if type(max_sessions) is not int or max_sessions < 1:
+            raise ValueError("The waiter session cap must be a positive integer.")
         self._condition = Condition()
         self._generations: dict[str, int] = {}
+        self._floor = 0
+        self._max_sessions = max_sessions
         self._accounts: dict[int, int] = {}
+        self._waiting: dict[str, int] = {}
 
     def generation(self, session_id: str) -> int:
         with self._condition:
-            return self._generations.get(session_id, 0)
+            return self._generations.get(session_id, self._floor)
+
+    def _evict_session(self, session_id: str) -> None:
+        val = self._generations.pop(session_id, None)
+        if val is not None:
+            self._floor = max(self._floor, val + 1)
+
+    def _evict_idle(self) -> None:
+        excess = len(self._generations) - self._max_sessions
+        if excess <= 0:
+            return
+        idle = (sid for sid in self._generations if self._waiting.get(sid, 0) == 0)
+        for sid in tuple(islice(idle, excess)):
+            self._evict_session(sid)
 
     def bump(self, session_id: str) -> None:
         """Notify pollers after the transaction that added an event commits."""
         with self._condition:
-            self._generations[session_id] = self._generations.get(session_id, 0) + 1
+            current = max(self._generations.pop(session_id, self._floor), self._floor)
+            self._generations[session_id] = current + 1
+            self._evict_idle()
             self._condition.notify_all()
 
     def wait(self, session_id: str, seen: int, seconds: float) -> int:
         with self._condition:
-            self._condition.wait_for(
-                lambda: self._generations.get(session_id, 0) > seen, timeout=seconds
-            )
-            return self._generations.get(session_id, 0)
+            self._waiting[session_id] = self._waiting.get(session_id, 0) + 1
+            try:
+                self._condition.wait_for(
+                    lambda: self._generations.get(session_id, self._floor) > seen,
+                    timeout=seconds,
+                )
+                return self._generations.get(session_id, self._floor)
+            finally:
+                count = self._waiting[session_id]
+                if count <= 1:
+                    del self._waiting[session_id]
+                    self._evict_idle()
+                else:
+                    self._waiting[session_id] = count - 1
+
+    def forget(self, session_id: str) -> bool:
+        """Evict an idle session's generation counter; return False while a poller waits."""
+        with self._condition:
+            if self._waiting.get(session_id, 0) > 0:
+                return False
+            self._evict_session(session_id)
+            return True
 
     def enter(self, account_id: int) -> bool:
         with self._condition:
@@ -342,28 +407,50 @@ def _state_event(db: sqlite3.Connection, answer: Message, rev: int, at: str) -> 
 
 
 def _advance_turn(db: sqlite3.Connection, s: Session, n: int) -> int:
+    _check_non_negative_int(n, "context byte count")
     row = db.execute(
         "UPDATE sessions SET rev = rev + 1, context_bytes = context_bytes + ? "
-        "WHERE id = ? AND rev = ? RETURNING rev",
-        (n, s.id, s.rev),
+        "WHERE id = ? AND rev = ? AND typeof(context_bytes) = 'integer' "
+        "AND context_bytes >= 0 AND context_bytes <= ? "
+        "RETURNING rev",
+        (n, s.id, s.rev, _MAX_SQLITE_INTEGER - n),
     ).fetchone()
     if row is None:
-        raise RevConflict(session(db, s.id).rev)
+        current = session(db, s.id)
+        if current.rev != s.rev:
+            raise RevConflict(current.rev)
+        raise ValueError(_CONTEXT_BYTES_ERROR)
     rev: int = row[0]
     return rev
+
+
+def _checked_pins(pins: Sequence[Pin]) -> tuple[Pin, ...]:
+    if isinstance(pins, (str, bytes)) or not isinstance(pins, Sequence):
+        raise TypeError("Turn pins must be a sequence of Pin records.")
+    checked = tuple(pins)
+    if any(not isinstance(pin, Pin) for pin in checked):
+        raise TypeError("Turn pins must be Pin records.")
+    return checked
 
 
 def _store_turn(
     db: sqlite3.Connection, s: Session, turn: _Turn, now: datetime
 ) -> tuple[Message, Message]:
     at = utc_text(now)
-    if any(not isinstance(pin, Pin) for pin in turn.pins):
-        raise TypeError("Turn pins must be Pin records.")
-    pins_json = json.dumps([asdict(pin) for pin in turn.pins])
+    turn_pins = _checked_pins(turn.pins)
     refused = turn.state == "refused"
     rev = _advance_turn(db, s, 0 if refused else len(turn.text.encode("utf-8")))
     if turn.raise_private:
         raise_label(db, s.id, now=now)
+    # Fail closed if a non-public pin reaches storage while the session is still public.
+    if any(pin.label != "public" for pin in turn_pins) and session(db, s.id).label == "public":
+        raise ValueError("A non-public pin cannot be stored in a public session.")
+    pins_json = json.dumps(
+        [
+            asdict(replace(pin, label="public" if pin.label == "public" else "private"))
+            for pin in turn_pins
+        ]
+    )
     seq = db.execute(
         "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?", (s.id,)
     ).fetchone()[0]
@@ -452,9 +539,16 @@ def raise_label(db: sqlite3.Connection, session_id: str, *, now: datetime) -> bo
 
 
 def add_context(db: sqlite3.Connection, session_id: str, n: int) -> None:
-    db.execute(
-        "UPDATE sessions SET context_bytes = context_bytes + ? WHERE id = ?", (n, session_id)
-    )
+    _check_non_negative_int(n, "context byte count")
+    row = db.execute(
+        "UPDATE sessions SET context_bytes = context_bytes + ? "
+        "WHERE id = ? AND typeof(context_bytes) = 'integer' "
+        "AND context_bytes >= 0 AND context_bytes <= ? "
+        "RETURNING context_bytes",
+        (n, session_id, _MAX_SQLITE_INTEGER - n),
+    ).fetchone()
+    if row is None and db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone():
+        raise ValueError(_CONTEXT_BYTES_ERROR)
 
 
 def pins(db: sqlite3.Connection, session_id: str) -> tuple[Pin, ...]:
@@ -471,13 +565,9 @@ def _store_state(
     if state not in _TRANSITIONS.get(current["state"], ()):
         raise ValueError("Invalid message state transition.")
     row = db.execute(
-        """UPDATE messages SET state = :state, cause = :cause
-            WHERE id = :id AND (:state <> 'sending' OR stop_requested = 0)
-            RETURNING *""",
-        {"state": state, "cause": cause, "id": current["id"]},
+        "UPDATE messages SET state = ?, cause = ? WHERE id = ? RETURNING *",
+        (state, cause, current["id"]),
     ).fetchone()
-    if row is None:
-        raise ValueError("The message cannot enter sending after Stop.")
     message = _message(row)
     if state in _ANSWER_ENDS:
         rev = db.execute(
@@ -670,3 +760,47 @@ def recover(db: sqlite3.Connection, *, now: datetime) -> Recovered:
             else:
                 interrupted.append(_store_state(db, row, "interrupted", None, at))
     return Recovered(tuple(not_sent), tuple(interrupted))
+
+
+def continue_into(  # noqa: PLR0913 - signature fixed by plan Task 43
+    db: sqlite3.Connection,
+    source_id: str,
+    *,
+    model: str,
+    base_bytes: int,
+    opening: str | None,
+    now: datetime,
+) -> Session:
+    """Create a continuation destination session and record the transition on the source."""
+    if isinstance(base_bytes, bool) or not isinstance(base_bytes, int):
+        raise TypeError("The base byte count must be an integer.")
+    if base_bytes < 0:
+        raise ValueError("The base byte count must be non-negative.")
+    if opening is not None and not isinstance(opening, str):
+        raise TypeError("The opening summary must be a string or None.")
+    at = utc_text(now)
+    opening_bytes = len(opening.encode("utf-8")) if opening is not None else 0
+    with _savepoint(db):
+        source = session(db, source_id)
+        dest = new_session(
+            db,
+            source.owner_id,
+            model,
+            context_bytes=base_bytes + opening_bytes,
+            label=source.label,
+            source_id=source.id,
+            now=now,
+        )
+        if opening is not None:
+            db.execute(
+                """INSERT INTO messages
+                    (session_id, seq, role, kind, body, state, cause, pins, created_at)
+                    VALUES (?, 1, 'host', 'opening', ?, 'complete', NULL, '[]', ?)""",
+                (dest.id, opening, at),
+            )
+            _append_event(db, dest.id, (None, "notice", "opening:summary"), at)
+        else:
+            _append_event(db, dest.id, (None, "notice", "opening:empty"), at)
+        db.execute("UPDATE sessions SET rev = rev + 1 WHERE id = ?", (source.id,))
+        _append_event(db, source.id, (None, "notice", f"continued:{dest.id}"), at)
+        return dest

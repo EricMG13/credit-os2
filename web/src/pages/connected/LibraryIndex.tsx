@@ -133,22 +133,36 @@ type Scopes = Record<(typeof SCOPE_FIELDS)[number], ReturnType<typeof scopeChoic
 /** The analyst marks, read once while analyst inputs are on; a failure is logged. */
 function useMarks(enabled: boolean) {
   const [marks, setMarks] = useState<MarksReply>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     getMarks(controller.signal).then(
       (reply) => {
-        if (!controller.signal.aborted) setMarks(reply);
+        if (controller.signal.aborted) return;
+        setMarks(reply);
+        setFailed(false);
       },
       (failure: unknown) => {
-        if (!controller.signal.aborted) console.error("Could not load the analyst marks", failure);
+        if (controller.signal.aborted) return;
+        console.error("Could not load the analyst marks", failure);
+        setFailed(true);
       },
     );
     return () => {
       controller.abort();
     };
-  }, [enabled]);
-  return enabled ? marks : undefined;
+  }, [enabled, attempt]);
+  const retryMarks = useCallback(() => {
+    setFailed(false);
+    setAttempt((count) => count + 1);
+  }, []);
+  return {
+    marks: enabled ? marks : undefined,
+    marksFailed: enabled && failed,
+    retryMarks,
+  };
 }
 
 const ANALYST_CHOICES = [
@@ -234,7 +248,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       ) : null,
     [isPinned, pending, toggle],
   );
-  const marks = useMarks(useIqInputs() === true);
+  const { marks, marksFailed, retryMarks } = useMarks(useIqInputs() === true);
   const groups = useMemo(() => groupIssuers(index), [index]);
   // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
   // the other filters' choices, and the pathway options, come from every run; the period choices
@@ -329,6 +343,21 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
             </Button>
           }
         />
+      )}
+      {marksFailed && (
+        <Alert
+          tone="warning"
+          title="Analyst marks could not be loaded."
+          action={
+            <Button size="sm" color="secondary" onPress={retryMarks}>
+              Retry
+            </Button>
+          }
+        >
+          {filters.analystView
+            ? "The analyst-view filter cannot be applied until marks load."
+            : "Analyst marks and the analyst-view filter are unavailable until marks load."}
+        </Alert>
       )}
       <LibraryFilterBar
         choices={choices}

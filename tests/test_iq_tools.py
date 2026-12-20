@@ -151,8 +151,7 @@ def _pptx_bytes(line: str) -> bytes:
 def _note(
     text: str, run_id: str = "P2", label: Label = "public", author_id: int = 1
 ) -> iq_store.NewInput:
-    fields = ("note", author_id, text, run_id, iq_seed.SEPTEMBER, "d1", label, label)
-    return iq_store.NewInput(*fields)
+    return iq_store.NewInput("note", author_id, text, run_id, iq_seed.SEPTEMBER, "d1", label, label)
 
 
 def _walk_imports(tree: ast.AST) -> Iterator[str]:
@@ -192,13 +191,13 @@ def test_every_tool_is_declared_inbound(tmp_path: Path, monkeypatch: pytest.Monk
 def _assert_no_forbidden_ast() -> None:
     source = Path(__file__).resolve().parents[1] / "react_frontend" / "iq_tools.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
-    bad_mods = "socket urllib http httpx requests aiohttp run_start scheduler".split()
+    bad_mods = {"socket", "urllib", "http", "httpx", "requests", "aiohttp", "run_start"}
+    bad_mods |= {"scheduler"}
     for mod in _walk_imports(tree):
         assert not any(bad in mod for bad in bad_mods), f"forbidden import: {mod}"
-    bad_names = set(
-        "summary submit resume issue_summary issue_resume_preview resume_preview"
-        " inspect_resume stage_resume_files _summary _submit _resume _resume_preview".split()
-    )
+    bad_names = {"summary", "submit", "resume", "issue_summary", "issue_resume_preview"}
+    bad_names |= {"resume_preview", "inspect_resume", "stage_resume_files", "_summary", "_submit"}
+    bad_names |= {"_resume", "_resume_preview"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             assert node.attr not in bad_names, f"forbidden attr: {node.attr}"
@@ -304,11 +303,8 @@ def test_my_watchlists_lists_owned_and_shared_only(
     deps.watchlists.create(
         a1, {"name": "Mine", "kind": "issuers", "items": ["Example P"], "shared": False}, now=NOW
     )
-    deps.watchlists.create(
-        a2,
-        {"name": "Other Secret", "kind": "issuers", "items": ["Example N"], "shared": False},
-        now=NOW,
-    )
+    other_wl = {"name": "Other Secret", "kind": "issuers", "items": ["Example N"], "shared": False}
+    deps.watchlists.create(a2, other_wl, now=NOW)
     deps.watchlists.create(
         a2, {"name": "Shared Desk", "kind": "issuers", "items": ["id:xp"], "shared": True}, now=NOW
     )
@@ -326,15 +322,9 @@ def test_a_watchlist_item_matches_exactly_or_is_text(
     deps = _make_deps(tmp_path, monkeypatch)
     iq_seed.publish(deps.layout, "base")
     account = _add_account(deps.accounts, "Analyst One", "a1@example.test")
+    items = ["Example P", "id:xp", "example p holdings", "XS123"]
     deps.watchlists.create(
-        account,
-        {
-            "name": "Exactness",
-            "kind": "issuers",
-            "items": ["Example P", "id:xp", "example p holdings", "XS123"],
-            "shared": False,
-        },
-        now=NOW,
+        account, {"name": "Exactness", "kind": "issuers", "items": items, "shared": False}, now=NOW
     )
     tool = _tool(deps, "my_watchlists")
     res = tool.run({}, _ctx(account_id=account.id, label="public"))
@@ -363,11 +353,8 @@ def test_my_watchlists_leaves_out_private_issuers_in_a_public_session(
     deps = _make_deps(tmp_path, monkeypatch)
     iq_seed.publish(deps.layout, "base")
     account = _add_account(deps.accounts, "Analyst One", "a1@example.test")
-    deps.watchlists.create(
-        account,
-        {"name": "Mixed", "kind": "issuers", "items": ["Example P", "Example Q"], "shared": False},
-        now=NOW,
-    )
+    wl = {"name": "Mixed", "kind": "issuers", "items": ["Example P", "Example Q"], "shared": False}
+    deps.watchlists.create(account, wl, now=NOW)
     tool = _tool(deps, "my_watchlists")
 
     pub = tool.run({}, _ctx(account_id=account.id, label="public"))

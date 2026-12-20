@@ -397,20 +397,33 @@ def _copy_refused(tmp_path, monkeypatch) -> None:
         other.execute("ROLLBACK")
 
 
-def _stale_backup_refused(tmp_path) -> None:
+def _stale_backup_retaken(tmp_path, caplog) -> None:
     folder = _fresh(tmp_path, "three")
     live = folder / FILE
     install.verified_copy(live, BACKUP)
     _sql(live, "UPDATE meta SET value = 'x' WHERE key = 'chat_schema_sha256'")
-    kept = _held(folder, BACKUP)
-    with pytest.raises(install.CopyFailed):
-        _install(folder)
-    after = _held(folder, BACKUP)
-    assert after[FILE] == kept[FILE]
-    assert after[BACKUP] == kept[BACKUP]
+    backup = folder / BACKUP
+    stale = _digests(backup)
+    expected = _digests(live)
+    assert stale != expected
+    caplog.clear()
+    _install(folder)
+    assert len(_in_eight(live)) == 47
+    meta = _meta(live)
+    assert meta[VERSION_KEY] == "1"
+    assert meta[HASH_KEY] == DIGEST
+    assert _digests(backup) == expected
+    assert _digests(backup) != stale
+    assert _meta(backup)["chat_schema_sha256"] == "x"
+    assert _in_eight(backup) == {}
+    assert VERSION_KEY not in _meta(backup)
+    assert HASH_KEY not in _meta(backup)
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ backup left by a failed install is stale; taking a new one"
+    ]
 
 
-def test_migration_is_forward_only_and_backed_up(tmp_path, monkeypatch):
+def test_migration_is_forward_only_and_backed_up(tmp_path, monkeypatch, caplog):
     prefixes = ("CREATE TABLE ", "CREATE UNIQUE INDEX ", "CREATE TRIGGER ")
     assert all(statement.startswith(prefixes) for statement in schema_1b.DDL)
     assert [sum(s.startswith(p) for s in schema_1b.DDL) for p in prefixes] == [8, 1, 32]
@@ -453,7 +466,7 @@ def test_migration_is_forward_only_and_backed_up(tmp_path, monkeypatch):
     monkeypatch.undo()
     _copy_refused(tmp_path, monkeypatch)
     monkeypatch.undo()
-    _stale_backup_refused(tmp_path)
+    _stale_backup_retaken(tmp_path, caplog)
 
 
 def test_two_openers_migrate_once(tmp_path):

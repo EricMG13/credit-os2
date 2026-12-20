@@ -158,10 +158,19 @@ export async function attachFile(
     body: file,
   });
 }
+const POLL_WAIT_S = 25;
+const POLL_WAIT_SLACK_MS = POLL_WAIT_S * 1000 - 2000;
+
+function monotonicNow(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
 export function getEvents(
   id: string,
   after: number,
-  wait = 25,
+  wait = POLL_WAIT_S,
   signal?: AbortSignal,
 ): Promise<EventBatch> {
   const query = new URLSearchParams({ after: String(after), wait: String(wait) }).toString();
@@ -243,12 +252,18 @@ const TERMINAL_STATES = new Set([
   "refused",
 ]);
 
-const POLL_WAIT_S = 25;
-
 function isTerminal(event: EventReply): boolean {
   if (event.kind !== "state") return false;
-  const { state } = JSON.parse(event.body) as { state: string };
-  return TERMINAL_STATES.has(state);
+  try {
+    const parsed: unknown = JSON.parse(event.body);
+    if (typeof parsed !== "object" || parsed === null) return false;
+    const state = (parsed as { state?: unknown }).state;
+    return typeof state === "string" && TERMINAL_STATES.has(state);
+  } catch {
+    // Malformed state event JSON is logged and treated as non-terminal so polling can continue.
+    console.warn("Ignoring malformed IQ state event");
+    return false;
+  }
 }
 
 export function useEvents(
@@ -288,6 +303,7 @@ export function useEvents(
     function deliver(batch: EventBatch) {
       retryMs = 500;
       let reload = false;
+      const beforeHighest = cursor.highest;
       for (const event of batch.events) {
         if (!active()) return;
         if (event.seq <= cursor.highest) continue;
@@ -297,19 +313,21 @@ export function useEvents(
         cursor.highest = Math.max(cursor.highest, event.seq);
         reload ||= gap || terminal;
       }
+      const progressed = cursor.highest > beforeHighest;
       if (active() && reload) callbacksRef.current.onReload?.();
       if (!active()) return;
       if (batch.more) {
-        idleMs = 0;
-        poll();
-        return;
-      }
-      if (batch.events.length > 0) {
+        if (progressed) {
+          idleMs = 0;
+          poll();
+          return;
+        }
+      } else if (progressed) {
         idleMs = 0;
         timer = setTimeout(poll, 0);
         return;
       }
-      if (Date.now() - startedAt >= POLL_WAIT_S * 1000) {
+      if (monotonicNow() - startedAt >= POLL_WAIT_SLACK_MS) {
         idleMs = 0;
         timer = setTimeout(poll, 0);
         return;
@@ -333,7 +351,7 @@ export function useEvents(
     function poll() {
       if (!active()) return;
       // Request failures feed the retry path; a callback exception stops polling, reported once.
-      startedAt = Date.now();
+      startedAt = monotonicNow();
       void getEvents(sessionId, cursor.highest, POLL_WAIT_S, controller.signal)
         .then(deliver, failed)
         .catch((error: unknown) => {

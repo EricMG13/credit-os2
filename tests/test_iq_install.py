@@ -399,6 +399,12 @@ def _stale_backup(install, live):
     sql(live, "UPDATE meta SET value = 'y' WHERE key = 'elsewhere_note'")
 
 
+def _corrupt_backup(_install, live):
+    backup = live.with_name(PROBE_BACKUP)
+    backup.write_bytes(_PRIOR)
+    backup.chmod(0o600)
+
+
 def _warning_names_only_the_error(caplog, name):
     (record,) = caplog.records
     message = record.getMessage()
@@ -411,7 +417,7 @@ def _warning_names_only_the_error(caplog, name):
 
 # (prepare, fault, copy, CopyFailed rather than a plain StoreError)
 _FAILURES = [
-    pytest.param(_stale_backup, None, None, True, id="a-stale-backup"),
+    pytest.param(_corrupt_backup, None, None, True, id="a-corrupt-backup"),
     pytest.param(None, ("execute", "CREATE TABLE probe_items"), None, False, id="b-first-ddl"),
     pytest.param(None, ("executemany", "INSERT INTO meta"), None, False, id="c-meta-insert"),
     pytest.param(None, None, lambda p: p.with_name(OTHER_BACKUP), True, id="d-other-path"),
@@ -461,7 +467,7 @@ def test_a_failed_install_is_retried_on_its_own_backup(install, live, monkeypatc
 
 
 def test_a_stale_left_over_backup_is_retaken_after_another_family_installs(
-    install, live, monkeypatch
+    install, live, monkeypatch, caplog
 ):
     family, neighbour = probe(), other()
     armed = _inject(monkeypatch, "execute", "CREATE TABLE probe_items")
@@ -471,12 +477,17 @@ def test_a_stale_left_over_backup_is_retaken_after_another_family_installs(
     install.ensure(live.parent, neighbour)
     backup = live.with_name(PROBE_BACKUP)
     stale = _digests(install, backup)
-    assert stale != _digests(install, live)
+    expected = _digests(install, live)
+    assert stale != expected
+    caplog.clear()
 
     install.ensure(live.parent, family)
 
     assert _state(live) == (PROBE_TABLES | _OTHER_TABLES, {**_PROBE_KEYS, **_OTHER_KEYS})
-    assert _digests(install, backup) != stale
+    assert _digests(install, backup) == expected
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ backup left by a failed install is stale; taking a new one"
+    ]
 
 
 def test_a_held_lock_is_a_plain_store_error(install, live, monkeypatch, caplog):
@@ -666,8 +677,34 @@ def test_a_hot_journal_is_inspected_read_only_and_left_alone(install, live):
     assert (live.read_bytes(), journal.read_bytes()) == before
 
 
-def test_a_stale_backup_beside_a_wal_leaves_the_wal_alone(install, live):
+def test_a_stale_backup_beside_a_wal_is_retaken_and_preserves_wal_commits(install, live, caplog):
     _stale_backup(install, live)
+    _wal_sql(live, "INSERT INTO meta VALUES ('wal_note', 'z')")
+    backup = live.with_name(PROBE_BACKUP)
+    assert live.with_name(FILE + "-wal").stat().st_size > 0
+    stale = _digests(install, backup)
+    expected = _digests(install, live)
+    assert stale != expected
+    caplog.clear()
+
+    install.ensure(live.parent, probe())
+
+    assert _state(live) == (PROBE_TABLES, _PROBE_KEYS)
+    assert _state(backup) == (set(), {})
+    assert _digests(install, backup) == expected
+    for path in (backup, live):
+        with _ro(path) as db:
+            meta = dict(db.execute("SELECT key, value FROM meta"))
+        assert meta["elsewhere_note"] == "y"
+        assert meta["wal_note"] == "z"
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ backup left by a failed install is stale; taking a new one"
+    ]
+    _lock_is_free(live)
+
+
+def test_a_corrupt_backup_beside_a_wal_leaves_the_wal_alone(install, live):
+    _corrupt_backup(install, live)
     _wal_sql(live, "INSERT INTO meta VALUES ('wal_note', 'z')")
     backup = live.with_name(PROBE_BACKUP)
     assert live.with_name(FILE + "-wal").stat().st_size > 0

@@ -510,9 +510,8 @@ def _open_fork_chats(folder: Path) -> ChatStore:
 
 class _Rig:
     def __init__(self, tmp_path: Path) -> None:
-        self.folder = _private_folder(tmp_path / "accounts")
+        self.folder, self.clients = _private_folder(tmp_path / "accounts"), []
         self.chats = _open_fork_chats(self.folder)
-        self.clients: list[Any] = []
         scr = scripted.Script([scripted.Delta("Ans."), scripted.Idle()])
         base = scripted.factory(lambda _t: scr)
         self.host = runtime.Runtime(
@@ -757,9 +756,8 @@ def test_the_label_and_drafts_are_copied(rig: _Rig) -> None:
     with install.connect(rig.folder / iq_store.FILE) as db:
         q = "SELECT id, stored_in, replaces FROM drafts WHERE session_id = ? ORDER BY id"
         r0, r1 = db.execute(q, (rec.target_session_id,)).fetchall()
-        assert (r0["stored_in"], r0["replaces"], r1["stored_in"], r1["replaces"]) == (
-            src.id, None, src.id, r0["id"]
-        )
+        assert (r0["stored_in"], r0["replaces"]) == (src.id, None)
+        assert (r1["stored_in"], r1["replaces"]) == (src.id, r0["id"])
         tp = drafts.Place(db, lambda s: rig.folder / s, Turn(rec.target_session_id, None, "d2"))
         assert r0["id"] not in (d1.id, d2.id) and drafts.read(tp, r1["id"])[1] == b"v2"
 
@@ -868,7 +866,8 @@ def test_runtime_fork_session_checks_and_wraps_sdk(
         sess = await client.fork_session("src-sdk", "u2", **opts)
         arg = fork_rpc.call_args.args[0]
         assert (sess.session_id, arg.session_id, arg.to_event_id) == ("forked-1", "src-sdk", "u2")
-        assert sdk.resume_session.call_args.kwargs["continue_pending_work"] is False
+        kw = sdk.resume_session.call_args.kwargs
+        assert kw["continue_pending_work"] is False and "config_directory" in kw
         raw_bad = SimpleNamespace(session_id="other", disconnect=AsyncMock())
         for bad_id, bad_raw in ((" ", raw_forked), ("forked-2", raw_bad)):
             fork_rpc.return_value = SimpleNamespace(session_id=bad_id)

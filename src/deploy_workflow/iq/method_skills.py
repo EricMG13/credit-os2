@@ -210,11 +210,21 @@ def method_digest(method: str, *, root: Path = method_scripts.ROOT) -> str:
 
 
 def _account_id(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+    return type(value) is int and value > 0
 
 
 def _sha256_text(value: object) -> bool:
-    return isinstance(value, str) and _SHA256.fullmatch(value) is not None
+    return type(value) is str and _SHA256.fullmatch(value) is not None
+
+
+def _equal_str(first: object, second: object) -> bool:
+    return type(first) is str and type(second) is str and str.__eq__(first, second) is True
+
+
+def _equal_optional_str(first: object, second: object) -> bool:
+    if first is None and second is None:
+        return True
+    return _equal_str(first, second)
 
 
 def _ordered(before: str, after: str) -> bool:
@@ -234,15 +244,23 @@ def evidence(verification: Verification) -> None:
         raise EvidenceRefused(skill, n, "key")
     if not _account_id(verification.skill_author):
         raise EvidenceRefused(skill, n, "author")
-    if verification.key_author == verification.skill_author:
+    if int.__eq__(verification.key_author, verification.skill_author) is True:
         raise EvidenceRefused(skill, n, "self_authored")
     if not _sha256_text(reproduction.output_sha256):
         raise EvidenceRefused(skill, n, "output")
-    if reproduction.pair != verification.pair or reproduction.key_sha256 != verification.key_sha256:
+    if (
+        not _equal_str(reproduction.pair.skill, verification.pair.skill)
+        or not _equal_optional_str(reproduction.pair.method, verification.pair.method)
+        or not _equal_str(reproduction.key_sha256, verification.key_sha256)
+    ):
         raise EvidenceRefused(skill, n, "version")
     if reproduction.passed is not True:
         raise EvidenceRefused(skill, n, "not_reproduced")
-    if not _ordered(reproduction.at, verification.at):
+    if (
+        type(reproduction.at) is not str
+        or type(verification.at) is not str
+        or not _ordered(reproduction.at, verification.at)
+    ):
         raise EvidenceRefused(skill, n, "order")
 
 
@@ -256,8 +274,8 @@ def decide(pair: Pair, verifications: Sequence[Verification]) -> Status:
     if latest.withdrawn is not None:
         return "not_verified"
     evidence(latest)
-    if pair.skill != latest.pair.skill:
+    if not _equal_str(pair.skill, latest.pair.skill):
         return "changed_since_verified"
-    if pair.method != latest.pair.method:
+    if not _equal_optional_str(pair.method, latest.pair.method):
         return "method_changed"
     return "verified"

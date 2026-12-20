@@ -64,15 +64,13 @@ _NO_ARGS = _obj_schema({})
 _MAX_QUERY_LENGTH = 200
 _EVIDENCE_LIMIT = 200
 _EVIDENCE_SCAN_LIMIT = 1000
-_EVIDENCE_FIELDS = (
-    ("date", "documentName", "documentType", "runAsOf", "runFolder")
-    + ("source", "usage", "readBy", "evidenceUrl", "sha256")
-)
+_EV_HEAD = ("date", "documentName", "documentType", "runAsOf", "runFolder")
+_EV_TAIL = ("source", "usage", "readBy", "evidenceUrl", "sha256")
+_EVIDENCE_FIELDS = _EV_HEAD + _EV_TAIL
 _EVIDENCE_SEARCH_FIELDS = ("documentName", "documentType", "source", "runFolder")
-_OPTIONAL_FACT_FIELDS = (
-    ("period", "row", "unit", "heading", "direction")
-    + ("quoteDate", "impact", "confidence", "mappedFrom")
-)
+_FACT_HEAD = ("period", "row", "unit", "heading", "direction")
+_FACT_TAIL = ("quoteDate", "impact", "confidence", "mappedFrom")
+_OPTIONAL_FACT_FIELDS = _FACT_HEAD + _FACT_TAIL
 _FIND_ISSUER_PARAMETERS: dict[str, Any] = {
     "type": "object",
     "properties": {
