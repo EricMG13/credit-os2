@@ -9,7 +9,7 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +20,7 @@ from uuid import UUID
 import copilot
 import pytest
 import test_iq_runner as base
-from copilot._sdk_protocol import get_sdk_protocol_version
+from copilot._sdk_protocol_version import get_sdk_protocol_version
 from iq_1b_fixtures import add_session, iq_db, sid
 
 import proof.iq_scripted_runtime as scripted
@@ -32,6 +32,7 @@ NOW = datetime(2026, 12, 20, 10, tzinfo=UTC)
 LUNA = "copilot-luna-xhigh"
 TOKEN = "fixture-credential"
 REGISTERED = frozenset({"find_issuer", "web_search", "mcp_tools", "mcp_call"})
+DENY = {"permissionDecision": "deny"}
 
 
 class _WireServer:
@@ -82,7 +83,10 @@ class _WireServer:
         return fut.result(timeout=2.0)
 
     def _reply_for(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if method in ("connect", "ping"):
+        if method == "connect":
+            ver = get_sdk_protocol_version()
+            return {"ok": True, "protocolVersion": ver, "version": "1.0.28"}
+        if method == "ping":
             return {"protocolVersion": get_sdk_protocol_version()}
         if method in ("session.create", "session.resume"):
             return {"sessionId": params.get("sessionId", "s1")}
@@ -103,7 +107,10 @@ class _WireServer:
                 if not isinstance(method, str):
                     fut = self._pending.pop(msg.get("id", -1), None)
                     if fut is not None and not fut.done():
-                        fut.set_result(msg.get("result") or {})
+                        if "error" in msg:
+                            fut.set_exception(RuntimeError(repr(msg["error"])))
+                        else:
+                            fut.set_result(msg.get("result") or {})
                     continue
                 params = msg.get("params") or {}
                 self.requests.append((method, params))
@@ -162,6 +169,7 @@ def _wire_client(
     orig = adapter.check_ruling
     monkeypatch.setattr(adapter, "check_ruling", lambda c, _p, **kw: orig(c, ruling, **kw))
     server = _WireServer()
+
     async def start_server(self: Any) -> None:
         self._process = server.process
 
@@ -176,6 +184,11 @@ def _wire_client(
 
 def _public_policy(_db: sqlite3.Connection, _session_id: str) -> outbound.Policy:
     return outbound.Policy(outbound.Guard(), None)
+
+
+class _BrokenSink(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        raise OSError("disk full")
 
 
 def _setup_store(tmp_path: Path) -> Path:
@@ -235,9 +248,26 @@ def test_the_wire_payload_is_the_restricted_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base_opts = runtime.session_options(LUNA, (), "sys", {}, lambda _e: None)
-    with pytest.raises(ValueError, match="config_directory_required"):
-        sdk_config.apply_restrictions(base_opts, None)
+    for bad_dir in (None, Path(), Path("relative")):
+        with pytest.raises(ValueError, match="config_directory_required"):
+            sdk_config.apply_restrictions(base_opts, bad_dir)
     cfg = sdk_config.empty_config_dir(tmp_path)
+
+    class _LyingMap(Mapping[str, Any]):
+        def __init__(self) -> None:
+            self._n = 0
+
+        def __getitem__(self, key: str) -> Any:
+            return {} if key == "mcp_servers" else base_opts[key]
+
+        def __iter__(self) -> Iterator[str]:
+            self._n += 1
+            return iter(base_opts if self._n == 1 else {**base_opts, "mcp_servers": {}})
+
+        def __len__(self) -> int:
+            return len(base_opts)
+
+    assert "mcp_servers" not in sdk_config.apply_restrictions(_LyingMap(), cfg)
     for key in sdk_config.FORBIDDEN_KEYS:
         with pytest.raises(ValueError):
             sdk_config.apply_restrictions({**base_opts, key: None}, cfg)
@@ -308,12 +338,13 @@ def test_pre_tool_denies_what_the_session_did_not_register(tmp_path: Path) -> No
     deps = sdk_config.HookDeps(db_path, frozenset({"find_issuer"}), _public_policy, lambda: NOW)
     ok_call = {"toolName": "find_issuer", "toolArgs": {}}
     assert sdk_config.pre_tool_guard(deps, sid(1), 9, ok_call) is None
+    for bad_mid in (None, 0, -1):
+        assert sdk_config.pre_tool_guard(deps, sid(1), bad_mid, ok_call) == DENY
     for name in ("bash", "sec_fetch", "web_search", "mcp_call"):
-        assert sdk_config.pre_tool_guard(deps, sid(1), 9, {"toolName": name, "toolArgs": {}}) == {
-            "permissionDecision": "deny"
-        }
+        call = {"toolName": name, "toolArgs": {}}
+        assert sdk_config.pre_tool_guard(deps, sid(1), 9, call) == DENY
     for bad in (None, [], {}, {"toolName": 123}, {"toolName": ""}):
-        assert sdk_config.pre_tool_guard(deps, sid(1), 9, bad) == {"permissionDecision": "deny"}
+        assert sdk_config.pre_tool_guard(deps, sid(1), 9, bad) == DENY
     assert _outbound_rows(db_path) == []
 
 
@@ -358,7 +389,7 @@ def test_a_hook_only_refusal_is_logged_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db_path = _setup_store(tmp_path)
-    args = {"query": "Example P covenant"}
+    call = {"toolName": "web_search", "toolArgs": {"query": "Example P covenant"}}
 
     def policy(_db: sqlite3.Connection, _sid: str) -> outbound.Policy:
         return outbound.Policy(outbound.Guard(private_names=("SecretCo",)), None)
@@ -367,45 +398,35 @@ def test_a_hook_only_refusal_is_logged_once(
     no_policy = sdk_config.HookDeps(
         db_path, REGISTERED, Mock(side_effect=AssertionError("called")), lambda: NOW
     )
-    assert sdk_config.pre_tool_guard(
-        no_policy, sid(1), None, {"toolName": "web_search", "toolArgs": args}
-    ) == {"permissionDecision": "deny"}
+    assert sdk_config.pre_tool_guard(no_policy, sid(1), None, call) == DENY
     assert _outbound_rows(db_path) == []
 
-    assert sdk_config.pre_tool_guard(
-        deps, sid(2), 9, {"toolName": "web_search", "toolArgs": args}
-    ) == {"permissionDecision": "deny"}
+    assert sdk_config.pre_tool_guard(deps, sid(2), 9, call) == DENY
     rows = _outbound_rows(db_path)
     assert len(rows) == 1 and rows[0]["outcome"] == "private_session"
     assert len(_notice_rows(db_path)) == 1
-    assert sdk_config.pre_tool_guard(
-        deps, sid(1), 9, {"toolName": "web_search", "toolArgs": args}
-    ) is None
+    assert sdk_config.pre_tool_guard(deps, sid(1), 9, call) is None
     assert len(_outbound_rows(db_path)) == 1
 
     fixed = UUID("00000000-0000-0000-0000-0000000000aa")
     monkeypatch.setattr(sdk_config, "uuid4", lambda: fixed)
     assert sdk_config.pre_tool_guard(
         deps, sid(1), 9, {"toolName": "web_search", "toolArgs": {"query": "SecretCo filing"}}
-    ) == {"permissionDecision": "deny"}
-    assert sdk_config.pre_tool_guard(
-        deps, sid(1), 9, {"toolName": "web_search", "toolArgs": args}
-    ) == {"permissionDecision": "deny"}
+    ) == DENY
+    assert sdk_config.pre_tool_guard(deps, sid(1), 9, call) == DENY
     assert len(_outbound_rows(db_path)) == 2
     monkeypatch.undo()
 
     minted: list[str] = []
     real_hook = outbound.hook_decision
 
-    def spy(db: sqlite3.Connection, turn: outbound.Turn, call: outbound.Call, **kw: Any) -> Any:
+    def spy(db: sqlite3.Connection, turn: outbound.Turn, item: outbound.Call, **kw: Any) -> Any:
         minted.append(turn.call_key)
-        return real_hook(db, turn, call, **kw)
+        return real_hook(db, turn, item, **kw)
 
     monkeypatch.setattr(outbound, "hook_decision", spy)
     for _ in range(2):
-        assert sdk_config.pre_tool_guard(
-            deps, sid(1), 9, {"toolName": "web_search", "toolArgs": args}
-        ) is None
+        assert sdk_config.pre_tool_guard(deps, sid(1), 9, call) is None
     assert len(minted) == 2 and minted[0] != minted[1]
     assert all(k.startswith("hook-") for k in minted)
 
@@ -437,18 +458,14 @@ def test_pre_tool_hook_denies_on_any_error(
         assert sdk_config.pre_tool_guard(missing, sid(1), 9, data) == deny
     assert any(r.levelno == logging.ERROR for r in caplog.records)
 
-    class BrokenSink(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            raise OSError("sink broken")
-
     logger = logging.getLogger(sdk_config.__name__)
-    monkeypatch.setattr(logger, "handlers", [BrokenSink()])
+    monkeypatch.setattr(logger, "handlers", [_BrokenSink()])
     monkeypatch.setattr(logger, "propagate", False)
     assert sdk_config.pre_tool_guard(bad_policy, sid(1), 9, data) == deny
 
 
 def test_the_pre_mcp_hook_ends_the_message(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = "SECRET-MCP-PAYLOAD"
     steps = (
@@ -496,6 +513,7 @@ def test_the_pre_mcp_hook_ends_the_message(
         r.clients[0].release("b")
         done = r.wait(answer)
         assert done.state == "stopped" and done.cause is None
+        assert "should not land" not in done.body
     finally:
         r.host.close()
 
@@ -503,3 +521,10 @@ def test_the_pre_mcp_hook_ends_the_message(
     with caplog.at_level(logging.WARNING):
         assert hook(mcp_input, {"session_id": session.session_id}) is None
     assert any(rec.levelno == logging.WARNING for rec in caplog.records)
+
+    breached: list[str] = []
+    logger = logging.getLogger(sdk_config.__name__)
+    monkeypatch.setattr(logger, "handlers", [_BrokenSink()])
+    monkeypatch.setattr(logger, "propagate", False)
+    assert sdk_config.pre_mcp_breach(lambda: breached.append("yes"))(mcp_input, {}) is None
+    assert breached == ["yes"]
