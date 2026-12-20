@@ -105,7 +105,7 @@ describe("Evidence, Record draws no spend or cost (coverage/F-5)", () => {
   });
 
   it("redacts price headers, cell amounts, count and title on Model calls", () => {
-    const slice = structuredClone(fixture.slice) as CallsSlice;
+    const slice = structuredClone(fixture.slice) as unknown as CallsSlice;
     const calls = slice.issuers[0]?.runs[0]?.evidence.record.calls;
     if (calls === undefined) throw new Error("no calls");
     calls.title = "Model calls ($4.20)";
@@ -127,7 +127,7 @@ describe("Evidence, Record draws no spend or cost (coverage/F-5)", () => {
   });
 
   it("omits the Total row sentence from the partial footnote when Total is redacted", () => {
-    const slice = structuredClone(fixture.slice) as CallsSlice;
+    const slice = structuredClone(fixture.slice) as unknown as CallsSlice;
     const calls = slice.issuers[0]?.runs[0]?.evidence.record.calls;
     if (calls === undefined) throw new Error("no calls");
     calls.columns = ["Module", "Calls", "Cost, USD"];
