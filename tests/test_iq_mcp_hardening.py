@@ -13,6 +13,7 @@ import pytest
 from iq_1b_fixtures import add_session, iq_db, sid
 from test_iq_mcp import ARGUMENTS, RESPONSE_R, SERVER, Net, Reply
 
+from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import gates, mcp_client, mcp_servers, mcp_tools, outbound
 
 NOW = datetime(2026, 12, 19, 9, tzinfo=UTC)
@@ -73,8 +74,6 @@ def test_canonical_reply_size_is_capped_after_float_expansion():
 
 
 def test_duplicate_json_keys_in_reply_are_refused():
-    assert outbound.unique_json_object is outbound._unique_object
-
     dup_id = (
         b'{"jsonrpc":"2.0","id":"wrong","id":"req-1",'
         b'"result":{"content":[{"type":"text","text":"ok"}]}}'
@@ -194,6 +193,8 @@ def test_call_tool_rejects_non_dict_mapping_and_exposes_socket_timeout():
 
 
 def test_mcp_name_header_length_is_bounded():
+    assert outbound.MAX_MCP_NAME_BYTES == mcp_client.MAX_MCP_NAME_BYTES
+    assert outbound.mcp_name is mcp_client.mcp_name
     limit = mcp_client.MAX_MCP_NAME_BYTES
     max_plain = "a" * limit
     assert mcp_client.mcp_name(max_plain) == max_plain
@@ -221,3 +222,54 @@ def test_mcp_name_header_length_is_bounded():
         assert bad.value.__cause__ is None
         assert bad.value.__context__ is None
         assert (net.resolved, net.targets, net.sent, id_calls) == ([], [], [], [])
+
+
+def test_handle_call_refuses_oversized_mcp_name_as_bad_ask(tmp_path, monkeypatch):
+    monkeypatch.setattr(gates, "ON", frozenset({"outside_mcp"}))
+    called_get: list[int] = []
+    monkeypatch.setattr(mcp_servers, "get", lambda *args: called_get.append(1))
+
+    admin = Account(
+        7, "example-admin", "Example P", "p@example.test", None, None, "admin", NOW, False
+    )
+    db_path = tmp_path / "iq.db"
+    with iq_db(db_path) as db:
+        with db:
+            add_session(db, sid(1), label="public")
+        server = mcp_servers.approve(
+            db, admin, mcp_servers.NewServer("Example server", SERVER.url, "public"), now=NOW
+        )
+        for key, bad_tool in (("plain-over", "a" * 4097), ("utf8-over", "\u00e9" * 1600)):
+            net = Net([Reply(200, "application/json", RESPONSE_R.encode("utf-8"))])
+            id_calls: list[int] = []
+            wire = mcp_client.Wire(net.resolver, net.connect, lambda: net.now, _single_id(id_calls))
+            mcp = mcp_tools.Mcp(wire, outbound.Policy(outbound.Guard(), None))
+            asked = {"server_id": server.id, "tool": bad_tool, "arguments": ARGUMENTS}
+
+            query = outbound.query_of("mcp_call", asked)
+            assert query is not None
+            with pytest.raises(outbound.OutboundRefused, match="^bad_ask$") as check_refused:
+                outbound.check("public", query, outbound.Guard())
+            assert check_refused.value.__cause__ is None
+            assert check_refused.value.__context__ is None
+
+            with pytest.raises(outbound.OutboundRefused, match="^bad_ask$") as refused:
+                mcp_tools.handle_call(mcp, db, outbound.Turn(sid(1), 9, key), asked, now=NOW)
+            assert refused.value.__cause__ is None
+            assert refused.value.__context__ is None
+            assert not db.in_transaction
+            assert (net.resolved, net.targets, net.sent, id_calls) == ([], [], [], [])
+
+    assert called_get == []
+    with closing(sqlite3.connect(db_path)) as reader:
+        rows = reader.execute(
+            "SELECT id, call_key, label, outcome FROM outbound_log ORDER BY id"
+        ).fetchall()
+        assert [(r[1], r[2], r[3]) for r in rows] == [
+            ("plain-over", "public", "bad_ask"),
+            ("utf8-over", "public", "bad_ask"),
+        ]
+        notices = reader.execute(
+            "SELECT outbound_log_id, session_id FROM outbound_notice ORDER BY id"
+        ).fetchall()
+        assert notices == [(rows[0][0], sid(1)), (rows[1][0], sid(1))]

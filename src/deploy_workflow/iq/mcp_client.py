@@ -1,6 +1,5 @@
 """One POST per call to an approved outside MCP server (spec 2026-07-28); no retry."""
 
-import base64
 import json
 import logging
 import time
@@ -18,7 +17,7 @@ MAX_REPLY = 256 * 1024
 SOCKET_TIMEOUT_S = 10.0
 READ_TIMEOUT_S = SOCKET_TIMEOUT_S
 TOTAL_TIMEOUT_S = 30.0
-MAX_MCP_NAME_BYTES = 4096
+MAX_MCP_NAME_BYTES = outbound.MAX_MCP_NAME_BYTES
 LEFT_OUT = "Tools not listed because each needs a request header this client does not send: {n}"
 MORE = "This server has more tools. Only its first page is listed."
 
@@ -29,8 +28,6 @@ _META = {
 }
 _JSON = "application/json"
 _STREAM = "text/event-stream"
-_SENTINEL_START = "=?base64?"
-_SENTINEL_END = "?="
 _ANNOTATION = "x-mcp-header"
 Code = Literal["fetch_refused", "unsupported_reply", "rpc_error", "bad_reply"]
 
@@ -66,22 +63,7 @@ def _canonical_reply(value: object) -> str:
     return encoded
 
 
-def mcp_name(tool: str) -> str:
-    plain = (
-        tool != ""
-        and all(" " <= ch <= "~" for ch in tool)
-        and tool[0] != " "
-        and tool[-1] != " "
-        and not (tool.startswith(_SENTINEL_START) and tool.endswith(_SENTINEL_END))
-    )
-    if plain:
-        header = tool
-    else:
-        encoded = base64.b64encode(tool.encode("utf-8")).decode("ascii")
-        header = f"{_SENTINEL_START}{encoded}{_SENTINEL_END}"
-    if len(header.encode("ascii")) > MAX_MCP_NAME_BYTES:
-        raise ValueError("bad_request")
-    return header
+mcp_name = outbound.mcp_name
 
 
 def _post(

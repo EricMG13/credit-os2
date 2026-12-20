@@ -1,5 +1,6 @@
 """Authorise IQ outbound calls and commit their notices before dispatch."""
 
+import base64
 import json
 import logging
 import math
@@ -20,6 +21,7 @@ HOST_TOOLS: Mapping[str, str] = {"web_search": "web_search", "mcp_tools": "mcp",
 MAX_SEARCH_CHARS = 400
 MAX_MCP_CHARS = 16 * 1024
 MAX_NAME_CHARS = 200
+MAX_MCP_NAME_BYTES = 4096
 UNENCODABLE = "[arguments could not be stored]"
 OVERSIZED = "<oversized>"
 NOTICE_KINDS = ("web_search", "mcp_list", "mcp_call", "sec_fetch", "malformed", "unknown_tool")
@@ -32,6 +34,8 @@ _SEC_FIELDS = {"cik", "accession", "document"}
 _CONVERSION_ERRORS = (TypeError, ValueError, OverflowError, RecursionError)
 _LOG = logging.getLogger(__name__)
 _MALFORMED = "A tool call was refused: its arguments were not in the expected form."
+_MCP_SENTINEL_START = "=?base64?"
+_MCP_SENTINEL_END = "?="
 
 
 @dataclass(frozen=True)
@@ -290,7 +294,33 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-_unique_object = unique_json_object
+def mcp_name(tool: str) -> str:
+    """Encode an MCP tool name as its Mcp-Name header value within MAX_MCP_NAME_BYTES."""
+    if len(tool) > MAX_MCP_NAME_BYTES:
+        raise ValueError("bad_request")
+    plain = (
+        tool != ""
+        and all(" " <= ch <= "~" for ch in tool)
+        and tool[0] != " "
+        and tool[-1] != " "
+        and not (tool.startswith(_MCP_SENTINEL_START) and tool.endswith(_MCP_SENTINEL_END))
+    )
+    if plain:
+        header = tool
+    else:
+        encoded = base64.b64encode(tool.encode("utf-8")).decode("ascii")
+        header = f"{_MCP_SENTINEL_START}{encoded}{_MCP_SENTINEL_END}"
+    if len(header) > MAX_MCP_NAME_BYTES:
+        raise ValueError("bad_request")
+    return header
+
+
+def _valid_mcp_name(tool: str) -> bool:
+    try:
+        mcp_name(tool)
+    except ValueError:
+        return False
+    return True
 
 
 def _check_mcp_strings(text: str, guard: Guard) -> None:
@@ -299,7 +329,9 @@ def _check_mcp_strings(text: str, guard: Guard) -> None:
     except _CONVERSION_ERRORS:
         decoded = None
     match decoded:
-        case {"tool": str(), "arguments": dict()} if len(decoded) == 2:
+        case {"tool": str(tool), "arguments": dict()} if len(decoded) == 2:
+            if not _valid_mcp_name(tool):
+                raise OutboundRefused("bad_ask")
             for item in _strings(decoded):
                 _check_text(item, guard)
         case _:
