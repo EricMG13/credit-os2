@@ -42,6 +42,7 @@ const settle = () => act(() => vi.advanceTimersByTimeAsync(50));
 
 beforeAll(async () => {
   await import("./RunActivity");
+  await import("../../clean-sheet/NotificationsPanel");
 });
 beforeEach(() => {
   vi.useFakeTimers({
