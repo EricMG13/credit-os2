@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useEvents } from "./api";
@@ -146,6 +147,7 @@ it("polls immediately without backoff when an empty poll returns after 24.9 s", 
   renderHook(() => useEvents("s1", 1));
   await flush(0);
   await flush(24_900);
+  await setImmediate();
   await flush(0);
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
