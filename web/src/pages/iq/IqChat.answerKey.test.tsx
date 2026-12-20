@@ -89,7 +89,9 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
     }
     fireEvent.change(textbox, { target: { value: "What is a covenant?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith(`/iq/s/${SID}`));
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith(`/iq/s/${SID}`);
+    });
     expect(await screen.findByText("A covenant protects lenders.")).toBeVisible();
     expect(screen.getByText("Draft")).toBeVisible();
     expect(screen.getByText("Public")).toBeVisible();
@@ -171,7 +173,9 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
     expect(screen.queryByText("Draft")).toBeNull();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Follow-up?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(sentRev).toBe(3));
+    await waitFor(() => {
+      expect(sentRev).toBe(3);
+    });
   });
 
   it("D1200 / U-1 keeps Send disabled after Stop until terminal state reload draws", async () => {
@@ -243,7 +247,9 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
       });
       render(<ConnectedApp path="/" mode="live" signIn />);
       await screen.findByText("No reports yet");
-      await waitFor(() => expect(meCalls).toBe(1));
+      await waitFor(() => {
+        expect(meCalls).toBe(1);
+      });
       const rail = within(screen.getByRole("navigation", { name: "Areas" }));
       if (profile === "admin") {
         expect(await rail.findByRole("link", { name: "IQ" })).toHaveAttribute("href", "/iq");
