@@ -6,13 +6,14 @@ import ast
 import io
 import json
 import os
-import subprocess  # nosec B404
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,9 @@ import pytest
 
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.iq import holds
+from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq.runtime import ClientRequest
+from deploy_workflow.model.copilot_adapter import ClientOptions
 from proof import iq_scripted_runtime as scripted
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,9 +116,7 @@ def _run_proof_server(
         journey,
     ]
     pipe = subprocess.PIPE
-    proc = subprocess.Popen(  # nosec B603
-        cmd, cwd=ROOT, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True
-    )
+    proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True)
     try:
         announcement = json.loads(_read_first_line(proc))
         port = int(announcement["endpoint"].rstrip("/").rsplit(":", 1)[1])
@@ -155,12 +156,28 @@ def test_it_refuses_a_non_empty_root(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert not accounts.exists()
 
 
+def test_it_refuses_overlapping_folders_without_creating_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from proof import iq_chat_serve
+
+    root = tmp_path / "root"
+    accounts = root / "accounts"
+    with pytest.raises(SystemExit) as exc:
+        iq_chat_serve.main(_argv(root, accounts), stdin=io.StringIO(""))
+
+    assert exc.value.code != 0
+    assert "separate" in capsys.readouterr().err.lower()
+    assert not root.exists() and not accounts.exists()
+
+
 def test_it_binds_loopback_and_passes_an_empty_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from proof import iq_chat_serve
 
     recorded: dict[str, Any] = {}
+    root, accounts = tmp_path / "root", tmp_path / "accounts"
 
     class _FakeServer:
         server_address = ("127.0.0.1", 43210)
@@ -173,6 +190,12 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
 
     @contextmanager
     def _record_make_server(*args: Any, **kwargs: Any) -> Iterator[_FakeServer]:
+        assert "COPILOT_GITHUB_TOKEN" not in os.environ
+        assert "OPENAI_API_KEY" not in os.environ
+        assert holds.worst_case_call("copilot-luna-xhigh") == Decimal("1.00")
+        assert iq_runtime.check_live("copilot-luna-xhigh", {}, accounts) == ClientOptions(
+            "scripted", "scripted", str(accounts), {}
+        )
         recorded["args"], recorded["kwargs"] = args, kwargs
         yield _FakeServer()
 
@@ -180,11 +203,13 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
     monkeypatch.setenv("OPENAI_API_KEY", "should-be-cleared")
     monkeypatch.setattr(iq_chat_serve, "make_server", _record_make_server)
     original_call = holds.worst_case_call
+    original_check_live = iq_runtime.check_live
 
-    root, accounts = tmp_path / "root", tmp_path / "accounts"
     iq_chat_serve.main(_argv(root, accounts), stdin=io.StringIO(""))
 
     assert holds.worst_case_call is original_call
+    assert iq_runtime.check_live is original_check_live
+    assert "COPILOT_GITHUB_TOKEN" not in os.environ and "OPENAI_API_KEY" not in os.environ
     kwargs = recorded["kwargs"]
     assert kwargs["environ"] == {} and kwargs["sign_in"] is True and kwargs["port"] == 0
     assert kwargs["accounts_dir"] == accounts.resolve()

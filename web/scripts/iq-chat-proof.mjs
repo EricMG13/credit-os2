@@ -141,9 +141,10 @@ export async function startIqChat(journey, { web } = {}) {
       if (typeof name !== "string" || !name.trim() || /[\r\n]/u.test(name)) {
         throw new Error("Invalid barrier name");
       }
-      if (service.child.stdin.writable) {
-        service.child.stdin.write(`release ${name.trim()}\n`);
+      if (!service.child.stdin.writable) {
+        throw new Error("IQ chat proof service stdin is not writable");
       }
+      service.child.stdin.write(`release ${name.trim()}\n`);
     },
   };
   cleanups.set(handle, async () => {

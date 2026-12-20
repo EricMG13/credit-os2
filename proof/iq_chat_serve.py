@@ -9,7 +9,7 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,10 +22,12 @@ from typing import TextIO
 from deploy_workflow.accounts import invites, sessions, store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, holds
+from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import ClientFactory, ClientRequest, IqClient
 from deploy_workflow.iq.spend import Sent, Spend, Usage
+from deploy_workflow.model.copilot_adapter import ClientOptions
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
 from react_frontend import _is_inside, make_server
@@ -61,8 +63,21 @@ class _ServeConfig:
     tokens: dict[str, str]
 
 
-def _test_price(_model: str) -> Decimal:
+def _test_price(config: str) -> Decimal:
+    del config
     return _TEST_PRICE
+
+
+def _scripted_check_live(
+    config_id: str,
+    environ: Mapping[str, str],
+    home: Path,
+    *,
+    ruling: Path = iq_runtime.IQ_RULING,
+    rulings_root: Path | None = None,
+) -> ClientOptions:
+    del config_id, ruling, rulings_root
+    return ClientOptions("scripted", "scripted", str(home), dict(environ))
 
 
 def _empty(path: Path) -> bool:
@@ -118,7 +133,7 @@ def _seed_spending(accounts_dir: Path, admin_id: int, journey: str) -> None:
             if not isinstance(sent, Sent):
                 raise RuntimeError("Unable to seed prior IQ chat spending.")
             gen = chat.acquire_generation(db, sent.answer.id)
-            if gen is None or not chat.begin_send(db, sent.answer.id, gen, 8, now=now):
+            if gen is None or not chat.begin_send(db, sent.answer.id, gen, holds.CAP, now=now):
                 raise RuntimeError("Unable to authorise seeded IQ chat turn.")
             usage = Usage(f"seed-{idx}", chunk, int(chunk * _NANO_PER_USD), 10, 10, "stop")
             spend.record_usage(db, sess.id, usage, generation=gen, now=now)
@@ -208,7 +223,9 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
         os.environ.pop(key, None)
     factory, release = _tracked_factory(_script_selector())
     previous_call = holds.worst_case_call
+    original_check_live = iq_runtime.check_live
     holds.worst_case_call = _test_price
+    iq_runtime.check_live = _scripted_check_live
     try:
         with make_server(
             config.root,
@@ -238,12 +255,11 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
                 server.shutdown()
                 worker.join()
     finally:
+        iq_runtime.check_live = original_check_live
         holds.worst_case_call = previous_call
 
 
-def _validate_paths(
-    parser: argparse.ArgumentParser, args: argparse.Namespace
-) -> tuple[Path, Path]:
+def _validate_paths(parser: argparse.ArgumentParser, args: argparse.Namespace) -> tuple[Path, Path]:
     if args.root.is_symlink() or args.accounts_dir.is_symlink():
         parser.error("IQ proof folders may not be symlinks")
     root, accounts = args.root.resolve(), args.accounts_dir.resolve()
@@ -251,10 +267,12 @@ def _validate_paths(
         parser.error("IQ proof requires an empty run root and account folder")
     if not 0 <= args.port <= 65535:
         parser.error("--port must be from 0 to 65535")
-    if _is_inside(accounts, root) or _is_inside(root, accounts):
+    if accounts.is_relative_to(root) or root.is_relative_to(accounts):
         parser.error("the proof run root and account folder must be separate")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     accounts.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if _is_inside(accounts, root) or _is_inside(root, accounts):
+        parser.error("the proof run root and account folder must be separate")
     if os.name == "posix":
         accounts.chmod(0o700)
     try:
