@@ -563,7 +563,10 @@ describe("the SEC filings hook", () => {
       }
       return call.path.includes("/filings?");
     });
-    const { result, rerender } = mount(vi.fn<FetchAll>(() => Promise.resolve(true)), "");
+    const { result, rerender } = mount(
+      vi.fn<FetchAll>(() => Promise.resolve(true)),
+      "",
+    );
     await chosen(() => result.current);
     expect(result.current.listing).toBeUndefined();
     expect(result.current.working).toBe("");
