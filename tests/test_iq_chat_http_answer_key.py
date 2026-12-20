@@ -71,7 +71,7 @@ def answer_service(
     (web / "assets").mkdir(parents=True)
     (web / "index.html").write_text(
         '<html><head><meta http-equiv="Content-Security-Policy" '
-        'content="connect-src \'none\'"></head><body></body></html>',
+        "content=\"connect-src 'none'\"></head><body></body></html>",
         encoding="utf-8",
     )
     with ExitStack() as cleanup:
