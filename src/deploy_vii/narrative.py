@@ -184,9 +184,10 @@ class NarrativeReport(Contract):
 # ponytail: 4 entries; one large CP-1 ledger JSON plus its catalogue's duplicated `record_json`
 # strings can hold tens of MiB of serialized text and ~5-8x that in Pydantic/Python objects, so a
 # 4-entry cap alone can pin hundreds of MiB RSS (`execution.py:579-581`). Cap summed serialized
-# bytes at 128 MiB alongside the 4-entry limit.
+# bytes (ledger JSON + `record_json`) at 32 MiB (~160-256 MiB object RSS) alongside the
+# 4-entry limit.
 _CATALOGUE_CACHE_SIZE = 4
-_CATALOGUE_CACHE_MAX_BYTES = 128 * 1024 * 1024
+_CATALOGUE_CACHE_MAX_BYTES = 32 * 1024 * 1024
 _catalogue_cache: OrderedDict[str, tuple[tuple[EvidenceRecord, ...], int]] = OrderedDict()
 _catalogue_lock = Lock()
 

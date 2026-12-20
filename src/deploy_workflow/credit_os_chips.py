@@ -86,8 +86,9 @@ MODULE_NAMES: dict[str, str] = {**_BASE_MODULE_NAMES, **_READER_EXTRA_NAMES}
 
 
 def module_names(pathway: str | None = None) -> dict[str, str]:
-    """The module names a run of ``pathway`` is sent and shown: ``MODULE_NAMES`` with that
-    pathway's variants; for any other pathway (or none) exactly ``MODULE_NAMES``."""
+    """The reader display names shown for a run of ``pathway`` (not launcher prompt names):
+    ``MODULE_NAMES`` with that pathway's variants; for any other pathway (or none) exactly
+    ``MODULE_NAMES``."""
     return {**MODULE_NAMES, **PATHWAY_MODULE_NAMES.get(pathway or "", {})}
 
 

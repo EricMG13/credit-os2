@@ -1333,30 +1333,31 @@ def constraint_findings(row: Row, basis: NavBasis, findings: Findings) -> None:
         findings.add(sheet, f"I{row.number}", problem, RULE_FIX["amount_nav"])
 
 
-def _claim_sector(parameter: str, name: str, used: list[bool]) -> bool:
-    """Claim every non-overlapping span of `name` in `parameter`; True if any claimed."""
+def _claim_sector(parameter: str, name: str, claimed_spans: list[tuple[int, int]]) -> bool:
+    """Claim spans of `name` in `parameter` not inside a claimed span; True if any."""
     claimed, start, span = False, 0, len(name)
     while span and (at := parameter.find(name, start)) >= 0:
-        if any(used[at : at + span]):
+        end = at + span
+        if any(s <= at and end <= e for s, e in claimed_spans):
             start = at + 1
             continue
-        used[at : at + span] = [True] * span
+        claimed_spans.append((at, end))
         claimed = True
-        start = at + span
+        start = end
     return claimed
 
 
 def named_sector_rows(row: Row, sectors: Table) -> list[Row]:
     """The Sector_Exposure rows whose name is in the row's parameter, matched longest-first
-    without overlapping spans so `"Energy & Clean Energy"` keeps both while `"Clean Energy"`
-    keeps only `"Clean Energy"`."""
+    skipping spans contained in a claimed interval so `"Energy & Clean Energy"` keeps both
+    while `"Clean Energy"` keeps only `"Clean Energy"`."""
     parameter = row.raw["parameter"]
     names = sorted(
         {s.raw["sector"] for s in sectors.rows if s.ok("sector")},
         key=lambda name: (-len(name), name),
     )
-    used = [False] * len(parameter)
-    matched = {name for name in names if _claim_sector(parameter, name, used)}
+    claimed_spans: list[tuple[int, int]] = []
+    matched = {name for name in names if _claim_sector(parameter, name, claimed_spans)}
     return [s for s in sectors.rows if s.ok("sector") and s.raw["sector"] in matched]
 
 

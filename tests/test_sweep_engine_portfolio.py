@@ -99,3 +99,37 @@ def test_energy_and_clean_energy_both_match_as_ambiguous():
     ]
     assert len(found) == 1
     assert "more than one Sector_Exposure row" in found[0][2]
+
+
+def _with_sectors(parameter: str, *names: str) -> synth.Spec:
+    spec = synth.clean()
+    rows: list[list[synth.Cell]] = [
+        [name, 2.0 + i, 2 + i, 20.0, 18.0 - i, "Pass"] for i, name in enumerate(names)
+    ]
+    spec.rows["Sector_Exposure"].extend(rows)
+    row = spec.rows[COMPLIANCE][SECTOR_ROW - 1]
+    row[2], row[3], row[8], row[9] = parameter, 20.0, 2.0, 18.0
+    return spec
+
+
+def _ambiguous_findings(spec: synth.Spec) -> list[tuple[str, str, str]]:
+    return [i for i in issues(spec) if (i[0], i[1]) == (COMPLIANCE, f"C{SECTOR_ROW}")]
+
+
+def test_partially_overlapping_sectors_both_match_as_ambiguous():
+    found = _ambiguous_findings(
+        _with_sectors("Oil & Gas & Power limit 20%", "Oil & Gas", "Gas & Power")
+    )
+    assert len(found) == 1
+    assert "more than one Sector_Exposure row" in found[0][2]
+    assert "rows 7, 8" in found[0][2]
+
+
+def test_equal_length_overlapping_sectors_and_seam_spanning_sector_match():
+    found = _ambiguous_findings(_with_sectors("A & B & C limit 20%", "A & B", "B & C"))
+    assert len(found) == 1
+    assert "rows 7, 8" in found[0][2]
+
+    seam_found = _ambiguous_findings(_with_sectors("XABCDY limit 20%", "XAB", "CDY", "BC"))
+    assert len(seam_found) == 1
+    assert "rows 7, 8, 9" in seam_found[0][2]

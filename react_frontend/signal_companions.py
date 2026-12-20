@@ -33,6 +33,7 @@ _CP_PAREN = re.compile(r"(?<=\w)\s*\((CP-[A-Z0-9]+)\)")
 _CP_CODE = re.compile(r"(?<![\w-])CP-[A-Z0-9]+(?![\w-])")
 _MD_EMPH = re.compile(r"[*`]+|(?<!\w)_+|_+(?!\w)")
 _SOURCE_OPEN = re.compile(r"(?i)\s*\(\s*Sources?\s*:")
+_PARA_BREAK = re.compile(r"\r?\n[ \t]*\r?\n")
 _ABBREVIATIONS = (
     *("pp", "approx", "est", "ca", "no", "nos", "inc", "corp", "co", "ltd", "vs", "st", "mr"),
     *("mrs", "ms", "dr", "vol", "sec", "ex", "art", "ch", "fig", "pg", "ref"),
@@ -88,15 +89,13 @@ def _handoffs(ws: Row, rec: Row, run_key: str) -> Mapping[str, Any]:
     return live_builder._handoffs(ws, rec, run_key)[0] if ok else {}
 
 
-def _prefix_tail(out: Sequence[str], segment: str) -> tuple[str, bool]:
-    """Last non-whitespace char in ``out`` + ``segment`` and whether the tail ends with space."""
-    tail = segment or next((chunk for chunk in reversed(out) if chunk), "")
-    ends_ws = bool(tail) and tail[-1].isspace()
+def _prefix_tail(out: Sequence[str], segment: str) -> str:
+    """Last non-whitespace char in ``out`` + ``segment``, or ``""``."""
     for chunk in (segment, *reversed(out)):
         for ch in reversed(chunk):
             if not ch.isspace():
-                return ch, ends_ws
-    return "", ends_ws
+                return ch
+    return ""
 
 
 def _unclosed_source_end(
@@ -106,14 +105,34 @@ def _unclosed_source_end(
     and any period needed to preserve sentence separation before following prose."""
     line_end = text.find("\n", start)
     limit = len(text) if line_end < 0 else line_end
+    if limit > start and text[limit - 1] == "\r":
+        limit -= 1
     if (br := _SENTENCE_BREAK.search(text, start, limit)) is not None:
-        last_char, ends_ws = _prefix_tail(out, segment)
+        last_char = _prefix_tail(out, segment)
         if not last_char:
             return br.end(), ""
         if last_char in ".!?":
-            return (br.end() if ends_ws else br.start()), ""
+            return br.start(), ""
         return br.start(), "."
     return limit, ""
+
+
+def _paragraph_end(text: str, pos: int) -> int:
+    match = _PARA_BREAK.search(text, pos)
+    return len(text) if match is None else match.start()
+
+
+def _paren_closes(text: str, start: int, end: int) -> dict[int, int]:
+    """Map each balanced ``(`` in ``text[start:end]`` to the index after its ``)``."""
+    stack: list[int] = []
+    closes: dict[int, int] = {}
+    for idx in range(start, end):
+        ch = text[idx]
+        if ch == "(":
+            stack.append(idx)
+        elif ch == ")" and stack:
+            closes[stack.pop()] = idx + 1
+    return closes
 
 
 def _strip_sources(text: str) -> str:
@@ -122,16 +141,19 @@ def _strip_sources(text: str) -> str:
     end of the opening line when unbalanced."""
     out: list[str] = []
     pos = 0
+    para_end = -1
+    closes: dict[int, int] = {}
     while (found := _SOURCE_OPEN.search(text, pos)) is not None:
-        depth, end = 1, found.end()
-        while end < len(text) and depth and text[end : end + 2] != "\n\n":
-            depth += {"(": 1, ")": -1}.get(text[end], 0)
-            end += 1
+        if found.end() > para_end:
+            para_end = _paragraph_end(text, found.end())
+            closes = _paren_closes(text, found.start(), para_end)
         segment = text[pos : found.start()]
+        end = closes.get(text.find("(", found.start(), found.end()))
         suffix = ""
-        if depth:
+        if end is None:
             end, suffix = _unclosed_source_end(text, found.end(), out, segment)
-        out.append(segment)
+        if segment:
+            out.append(segment)
         if suffix:
             out.append(suffix)
         pos = end

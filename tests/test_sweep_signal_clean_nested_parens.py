@@ -62,7 +62,24 @@ from react_frontend import signal_companions as sc
             "Leverage 4.2x (Source: open\n\nNext paragraph (with note).",
             "Leverage 4.2x\n\nNext paragraph (with note).",
         ),
+        (
+            "Leverage 4.2x (Source: open\r\n\r\nNext paragraph (with note).",
+            "Leverage 4.2x\r\n\r\nNext paragraph (with note).",
+        ),
+        (
+            "Leverage 4.2x (Source: open\n \nNext paragraph (with note).",
+            "Leverage 4.2x\n \nNext paragraph (with note).",
+        ),
+        (
+            "Leverage 4.2x (Source: a. Note (with (Source: b) held.",
+            "Leverage 4.2x. Note (with held.",
+        ),
     ],
 )
 def test_source_span_is_removed_whole(text: str, expected: str) -> None:
     assert sc._clean(text, None) == expected
+
+
+def test_many_unclosed_source_spans_in_single_paragraph() -> None:
+    text = " ".join(["(Source: a. B"] * 500)
+    assert sc._clean(text, None) == ". ".join(["B"] * 500)

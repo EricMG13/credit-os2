@@ -252,8 +252,9 @@ def _launch_module_names(pathway: str | None = None) -> dict[str, str]:
 
 
 def voice_rules(pathway: str | None = None) -> str:
-    """The voice rules sent to a module: the module-name list is the pathway's (``module_names``);
-    for a pathway with no variant name the bytes are ``VOICE_RULES``."""
+    """The voice rules sent to a module: the module-name list is the pathway's
+    (``_launch_module_names``); for a pathway with no variant name the bytes are
+    ``VOICE_RULES``."""
     return _VOICE_HEAD + "; ".join(_launch_module_names(pathway).values()) + _VOICE_TAIL
 
 
