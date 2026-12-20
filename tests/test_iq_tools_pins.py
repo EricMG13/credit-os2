@@ -68,6 +68,8 @@ def test_pins_for_reads_one_view(tmp_path: Path) -> None:
     assert iq_tools.pins_for(layout, ("id:xp", "id:unknown")) is None
     assert iq_tools.pins_for(layout, cast(Any, "id:xp")) is None
     assert iq_tools.pins_for(layout, cast(Any, b"id:xp")) is None
+    assert iq_tools.pins_for(layout, cast(Any, bytearray())) is None
+    assert iq_tools.pins_for(layout, cast(Any, memoryview(b""))) is None
     assert iq_tools.pins_for(layout, cast(Any, 123)) is None
     assert iq_tools.pins_for(layout, cast(Any, ("id:xp", 123))) is None
 
@@ -301,3 +303,38 @@ def test_find_issuer_reverse_mixed_never_leaks_private_identity(
     assert json.loads(tool.run({"query": "secret42"}, public_ctx).text)["issuers"] == []
     zebra_rows = json.loads(tool.run({"query": "zebra"}, public_ctx).text)["issuers"]
     assert [r["name"] for r in zebra_rows] == ["Zebra Public"]
+
+
+def test_find_issuer_deduplicates_projected_public_issuer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import iq_tools
+
+    deps = _make_deps(tmp_path, monkeypatch)
+    iq_seed.publish(deps.layout, "base")
+    iq_seed.hide(deps.layout, "N1")
+    iq_seed.hide(deps.layout, "U1")
+    updates = (
+        ("public", None, "Alpha", "Alpha", "P1"),
+        ("public", "X1", "Alpha", "Alpha", "P2"),
+        ("private", "X2", "Alpha", "Alpha", "Q1"),
+    )
+    with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
+        db.executemany(
+            "UPDATE runs SET case_kind=?, issuer_id=?, issuer_name=?, recorded_name=? "
+            "WHERE folder=?",
+            updates,
+        )
+    tool = iq_tools.lookup_tools(deps)[0]
+    public_ctx = ToolContext(account_id=1, session_id="s1", label="public", pinned=())
+    pub = tool.run({}, public_ctx)
+    assert pub.label == "public"
+    rows = [(r["key"], r["name"], r["folder"], r["as_of"]) for r in json.loads(pub.text)["issuers"]]
+    assert rows == [("id:x1", "Alpha", "P2", "2025-09-30")]
+
+    private_ctx = ToolContext(account_id=1, session_id="s2", label="private", pinned=())
+    with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
+        db.execute("UPDATE runs SET case_kind='private', issuer_id='X1' WHERE folder='P1'")
+    priv = tool.run({"query": "id:x1"}, private_ctx)
+    assert priv.label == "private"
+    assert [(r["key"], r["folder"]) for r in json.loads(priv.text)["issuers"]] == [("id:x1", "P2")]

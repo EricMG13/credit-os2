@@ -140,7 +140,7 @@ def view(layout: Layout, folder: str | None) -> RunView | None:
 def pins_for(layout: Layout, keys: Sequence[str]) -> tuple[Pin, ...] | None:
     """Resolve issuer keys to pins on each issuer's latest admitted run in one snapshot."""
     if (
-        isinstance(keys, (str, bytes))
+        isinstance(keys, (str, bytes, bytearray, memoryview))
         or not isinstance(keys, Sequence)
         or any(not isinstance(k, str) for k in keys)
     ):
@@ -198,11 +198,18 @@ def _visible_issuers(
             for run in issuer.runs
         }
     visible: list[tuple[inputs.Issuer, RunRef]] = []
+    seen_keys: set[str] = set()
     for key, all_issuer in all_groups.items():
         ref = by_folder[latest[key]]
-        if not include_private and ref.label != "public":
+        if include_private:
+            visible.append((all_issuer, ref))
             continue
-        issuer = all_issuer if include_private else public_by_folder[ref.folder]
+        if ref.label != "public":
+            continue
+        issuer = public_by_folder[ref.folder]
+        if issuer.runs[0].folder != ref.folder or issuer.key in seen_keys:
+            continue
+        seen_keys.add(issuer.key)
         visible.append((issuer, ref))
     visible.sort(key=lambda item: (item[0].name.casefold(), item[0].key))
     return visible
@@ -220,7 +227,7 @@ def _find_issuer_run(layout: Layout, args: Mapping[str, Any], ctx: runner.ToolCo
     for issuer, ref in _visible_issuers(refs, include_private=ctx.label == "private"):
         if query and query not in issuer.name.casefold() and query not in issuer.key.casefold():
             continue
-        if ref.label != "public":
+        if any(r.label != "public" for r in issuer.runs):
             result_label = "private"
         entries.append(_issuer_entry(issuer, ref))
     return Labelled(json.dumps({"issuers": entries}, ensure_ascii=True), result_label)
