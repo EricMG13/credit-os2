@@ -545,16 +545,12 @@ def test_every_file_naming_a_skippable_doc_is_listed():
     unlisted: list[tuple[str, str]] = []
     for source in tracked:
         top = source.split("/")[0]
-        if source.endswith(".py") and top in {
-            "apps",
-            "proof",
-            "react_frontend",
-            "src",
-            "tests",
-            "tools",
-        }:
-            if source not in exempt:
-                unlisted.extend(_unlisted_doc_refs(source, docs))
+        if (
+            source.endswith(".py")
+            and top in {"apps", "proof", "react_frontend", "src", "tests", "tools"}
+            and source not in exempt
+        ):
+            unlisted.extend(_unlisted_doc_refs(source, docs))
     assert unlisted == []
 
 

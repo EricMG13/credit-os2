@@ -276,10 +276,9 @@ def test_barrier_aborts_immediately_when_wait_skipped_and_checks_alive_thread(
         sid, _ = _ven(db, "guard.com", "GuardTitle", "GuardBody")
     for waits in (0, 1):
         start = time.monotonic()
-        with pytest.raises(AssertionError):
-            with _barrier(tmp_path, sid, "ai") as bar:
-                if waits == 1:
-                    bar.wait()
+        with pytest.raises(AssertionError), _barrier(tmp_path, sid, "ai") as bar:
+            if waits == 1:
+                bar.wait()
         assert time.monotonic() - start < 2.0
         with pytest.raises(threading.BrokenBarrierError):
             bar.wait()
@@ -299,10 +298,9 @@ def test_barrier_aborts_immediately_when_wait_skipped_and_checks_alive_thread(
     monkeypatch.setattr(store, "set_source_policy", stuck_policy)
     monkeypatch.setattr(threading.Thread, "join", timed_out_join)
     try:
-        with pytest.raises(AssertionError):
-            with _barrier(tmp_path, sid, "ai") as bar:
-                bar.wait()
-                assert entered.wait(timeout=5.0)
+        with pytest.raises(AssertionError), _barrier(tmp_path, sid, "ai") as bar:
+            bar.wait()
+            assert entered.wait(timeout=5.0)
         assert worker_threads and worker_threads[0].is_alive()
     finally:
         release.set()
