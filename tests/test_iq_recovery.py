@@ -154,7 +154,7 @@ def test_a_message_saved_and_never_sent(make_rig):
     r2.runner.recover()
     recovered = r2.message(ans1)
     assert (recovered.state, recovered.cause, recovered.host_requests) == ("failed", "not sent", 0)
-    assert (r2.hold(ans1)[1], r2.total()) == ("released", Decimal("0"))
+    assert (r2.hold(ans1)[1], r2.total()) == ("released", Decimal(0))
 
 
 def test_1a_15_a_pending_tool_call_is_never_answered(make_rig):
@@ -344,11 +344,12 @@ def test_1a_19_events_survive_a_restart(make_rig):
     r1.until(lambda: r1.message(ans1).body == "First chunk.")
     with r1.store.read() as db:
         last_drawn = chat.last_seq(db, ans1.session_id)
-    r1.on_loop(
-        lambda: r1.clients[0]
-        .sessions[0]
-        ._emit("assistant.message_delta", deltaContent=" Second chunk.", messageId="m1")
-    )
+
+    def emit_second():
+        s = r1.clients[0].sessions[0]
+        s._emit("assistant.message_delta", deltaContent=" Second chunk.", messageId="m1")
+
+    r1.on_loop(emit_second)
     r1.until(lambda: r1.message(ans1).body == "First chunk. Second chunk.")
     _crash(r1)
 
@@ -499,10 +500,12 @@ def test_idle_call_during_terminate_is_deduped_and_next_send_completes(make_rig,
         nonlocal abort_calls
         abort_calls += 1
         return await real_abort(self, session_id, connected)
+
     async def gated_term(self, account):
         entered.set()
         await release.wait()
         await real_term(self, account)
+
     monkeypatch.setattr(runner.Runner, "_abort_idle", count_abort)
     monkeypatch.setattr(runner.Runner, "_terminate", gated_term)
     scripts = {
