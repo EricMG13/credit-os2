@@ -440,14 +440,14 @@ def _bb_pick(
 
 
 def _watchlist_pick(
-    tid: str, tools: ToolDeps, acct_id: int, runs: tuple[inputs.Run, ...]
+    tid: str, tools: ToolDeps, acct_id: int, runs: tuple[inputs.RunRef, ...]
 ) -> tuple[str, ...]:
     wls = iq_tools._active_watchlists(tools, acct_id) or ()
     wl = next((w for w in wls if w.get("id") == tid.removeprefix("watchlist:")), None)
     if wl is None:
         raise _error("unknown_topic")
     pmap = iq_tools._watchlist_index(runs, include_private=True)[0]
-    hits = [h[0][0].key for i in wl["items"] if len(h := pmap.get(i) or ()) == 1]
+    hits = [h[0][0].key for i in wl["items"] if (h := pmap.get(i)) is not None and len(h) == 1]
     return tuple(dict.fromkeys(hits))
 
 

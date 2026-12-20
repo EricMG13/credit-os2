@@ -16,7 +16,7 @@ from urllib.parse import SplitResult, parse_qs, quote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import chains, chat, evidence, files, spend, topic_keys, view_first
+from deploy_workflow.iq import chains, chat, evidence, files, inputs, spend, topic_keys, view_first
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
@@ -144,7 +144,7 @@ def _irow(k: str, nm: str, r: Any | None, t: str | None, a: list[str]) -> dict[s
 def _topic_issuers(
     d: Deps, pub: iq_topics.Publication, groups: Mapping[str, Any], runs: tuple[Any, ...]
 ) -> list[dict[str, Any]]:
-    latest, bf = iq_chat.inputs.latest_runs(runs), {r.folder: r for r in runs}
+    latest, bf = inputs.latest_runs(runs), {r.folder: r for r in runs}
     tk = {e["id"]: e.get("ticker") for e in pub["catalogue"]["real"]}
     pmap, unlinked = _read_signal(d.signal_root, groups)
     return [
@@ -161,7 +161,7 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
     if (lib := iq._library(deps.tools.layout)).status != "ready":
         raise _e("library_unavailable")
     pub = cast("iq_topics.Publication", iq_chat.read_publication(deps.tools.layout))
-    groups = iq_chat.inputs.issuers(lib.runs)
+    groups = inputs.issuers(lib.runs)
     mem = iq_topics.members(groups, deps.desk, pub, deps.signal_root)
     q = parse_qs(url.query, keep_blank_values=True).get("q", [""])[0].strip().casefold()
     iss = [
@@ -192,7 +192,8 @@ def _post_ev(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Repl
     b, ef = _j(raw), evidence.EvidenceFile
     ikey = cast("str", _str(b, "issuerKey"))
     opts = [_str(b, k, req=False) for k in ("event", "period", "instrument", "termsVersion")]
-    q = evidence.EvidenceQuery(opts[0] or "", *opts[1:], _str(b, "eventDate", req=False))
+    ev_d = _str(b, "eventDate", req=False)
+    q = evidence.EvidenceQuery(opts[0] or "", opts[1], opts[2], opts[3], ev_d)
     with d.store.read() as db:
         _own(db, a, sid)
         sfs = [ef(f.id, f.name, f.mark, f.state, f.sha256) for f in files.files_of(db, sid)]
@@ -229,13 +230,13 @@ def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_b
 def _spec(
     db: sqlite3.Connection, d: Deps, a: Account, f: chat.Session, b: Mapping[str, Any]
 ) -> cp.ChainSpec:
-    if (md := _str(b, "mode", lim=20)) not in {"auto", "grill"}:
+    if (md := _str(b, "mode", lim=20)) not in {"auto", "guided", "grill"}:
         raise _e("invalid_request")
     m, sp = spend.month_of(d.clock()), d.spend
     step, brow = Decimal(str(sp.hold_amount(db, f.model))), sp.budget(db, a.id, m)
     rem = max(Decimal("0.00"), brow[0] - sp.month_total(db, a.id, m)) if brow else None
     tv = _int(b, "thesisVersionId", req=False)
-    oc = _str(b, "evidenceOutcome", req=False, lim=40) or "none"
+    oc = _str(b, "evidenceOutcome", req=False, lim=40) or "use_run"
     args = (_slist(b, "skills"), _slist(b, "topics"), cast("Any", md), step, rem, tv)
     return cp.ChainSpec(*args, cast("Any", oc))
 
@@ -270,7 +271,9 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
         return _r(201 if res.created else 200, _ch_d(db, res.chain))
 
 
-def _cont_reply(d: Deps, sid: str, res: cp.AdvanceResult, drift: cp.ThesisDrift) -> http_base.Reply:
+def _cont_reply(
+    d: Deps, sid: str, res: cp.AdvanceResult, drift: cp.ThesisDrift | None
+) -> http_base.Reply:
     ch_d = cp.chain_to_dict(res.chain, drift=drift)
     if res.status == "needs_you" and res.cause == "view_first":
         msg = "View-first notes required."
@@ -327,7 +330,7 @@ def _draft_dict(d: rh.RunDraft) -> dict[str, Any]:
 def _resolve_draft_issuer(deps: Deps, ikey: str) -> tuple[str, str | None]:
     if (lib := iq._library(deps.tools.layout)).status != "ready":
         raise _e("unknown_topic")
-    groups = iq_chat.inputs.issuers(lib.runs)
+    groups = inputs.issuers(lib.runs)
     if ikey in groups:
         lbl = "private" if any(r.label != "public" for r in groups[ikey].runs) else "public"
         return groups[ikey].name, lbl
@@ -344,15 +347,17 @@ def _drafts_ep(
     if kind == "GET":
         with d.store.read() as db:
             _own(db, a, sid)
-            return _r(200, {"drafts": [_draft_dict(dr) for dr in rh.list_drafts(db, sid)]})
+            q = "SELECT * FROM iq_run_drafts WHERE session_id=? ORDER BY created_at, id"
+            drafts = [_draft_dict(rh._draft(r)) for r in db.execute(q, (sid,)).fetchall()]
+            return _r(200, {"drafts": drafts})
     b = _j(raw)
     if did is not None:
         rid = cast("str", _str(b, "runId", lim=160))
         dig = cast("str", _str(b, "deliveryDigest", lim=64))
         with d.store.write() as db, _iq_errors(bound_409=True):
             _own(db, a, sid)
-            req = rh.DraftBindRequest(did, sid, rid, dig)
-            return _r(200, _draft_dict(rh.record_draft_result(db, req, now=d.clock())))
+            bind_req = rh.DraftBindRequest(did, sid, rid, dig)
+            return _r(200, _draft_dict(rh.record_draft_result(db, bind_req, now=d.clock())))
     ik, p = cast("str", _str(b, "issuerKey")), cast("str", _str(b, "purpose", lim=80))
     fids = b.get("fileIds", [])
     if not isinstance(fids, list) or len(fids) > 50:
@@ -363,8 +368,8 @@ def _drafts_ep(
     qr = _str(b, "queueReason", req=False, lim=400)
     with d.store.write() as db, _iq_errors():
         _own(db, a, sid)
-        req = rh.DraftRequest(sid, a.id, ik, iname, p, fids, ilabel, qr)
-        res = rh.create_or_reopen_draft(db, req, now=d.clock())
+        draft_req = rh.DraftRequest(sid, a.id, ik, iname, p, fids, ilabel, qr)
+        res = rh.create_or_reopen_draft(db, draft_req, now=d.clock())
     return _r(201 if res.created else 200, _draft_dict(res.draft))
 
 

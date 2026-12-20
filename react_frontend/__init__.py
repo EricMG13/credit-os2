@@ -44,14 +44,13 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.iq import chat as iq_chat_model
 from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
-from deploy_workflow.iq import install, schema_1b, session_locks
+from deploy_workflow.iq import install, schema_1b, session_locks, workflows_schema
 from deploy_workflow.iq import queue_schema as iq_queue_schema
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq import spend as iq_spend
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq import thesis as iq_thesis
-from deploy_workflow.iq import workflows_schema
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.run_start import (
     public_sources,

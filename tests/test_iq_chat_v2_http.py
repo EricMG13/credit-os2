@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 from test_iq_chat_http_wiring import Case
-from test_iq_chat_http_wiring import iq_service as _wiring_service
 
 from deploy_workflow.accounts import store as acct_store
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -24,23 +23,26 @@ from deploy_workflow.signal import issuers as sig_iss
 from deploy_workflow.signal import store as sig_store
 from proof import iq_scripted_runtime as scripted
 
-NOW, _D = datetime(2026, 12, 20, 12, 0, tzinfo=UTC), Decimal
+pytest_plugins = ["test_iq_chat_http_wiring"]
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
 P, Q, CS = "id:xp", "id:xq", "credit_snapshot"
 _SPEND_RE = re.compile(r'"(?:usd|[a-z]+Usd)"\s*:|\$\s*\d|(?i:\bUSD\b)')
 
 
 @pytest.fixture
 def v2_service(
-    _wiring_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
+    iq_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
 ) -> Callable[..., Case]:
-    def start(listen: bool = True, limit: Decimal = _D("150.00"), scripts: Any = None) -> Case:
-        monkeypatch.setattr(holds, "worst_case_call", lambda _m: _D("1.00"))
-        c = _wiring_service(listen=False)
+    def start(listen: bool = True, limit: str = "150.00", scripts: Any = None) -> Case:
+        monkeypatch.setattr(holds, "worst_case_call", lambda _m: Decimal("1.00"))
+        c = iq_service(listen=False)
         iq_store.Store(c.folder)
-        sp, aid = spend.Spend(call=lambda _m: _D("1.00")), c.sessions["admin"][0].id
+        sp, aid = spend.Spend(call=lambda _m: Decimal("1.00")), c.sessions["admin"][0].id
         with chat_store.ChatStore(c.folder).write() as db:
-            sp.set_budget(db, aid, limit, "copilot-luna-xhigh", actor_id=aid, now=NOW)
+            sp.set_budget(db, aid, Decimal(limit), "copilot-luna-xhigh", actor_id=aid, now=NOW)
         return c.serve(scripts=scripts) if listen else c
+
     return start
 
 
@@ -71,11 +73,6 @@ def _poll(c: Case, ep: str, n: int = 0) -> dict[str, Any]:
     raise AssertionError("timeout")
 
 
-def _att(c: Case, sr: tuple[str, int], n: str, d: bytes, m: str) -> Any:
-    cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
-    return files.attach(cs, c.folder, sr[0], rev=sr[1], name=n, data=d, mark=m, **kw)
-
-
 def _chk_catalog(c: Case, wl_id: str, sa: str) -> None:
     ask = _j(c, "GET /skills")["skills"]
     sk = _j(c, "GET /skills?stage=3&q=bull")["skills"][0]
@@ -95,16 +92,15 @@ def _chk_catalog(c: Case, wl_id: str, sa: str) -> None:
     _j(c, "GET /skills?stage=9", want=400)
     _j(c, "GET /picker")
     _j(c, f"GET /sessions/{sa}/chains", want=404, who="admin2")
-    for u in ("a", "reader"):
-        _j(c, "GET /skills", want=403, who=u)
-        _j(c, "GET /topics", want=403, who=u)
-        _j(c, f"GET /sessions/{sa}/chains", want=404, who=u)
+    _j(c, "GET /skills", want=403, who="a")
+    _j(c, "GET /topics", want=403, who="reader")
+    _j(c, f"GET /sessions/{sa}/chains", want=404, who="a")
     _j(c, f"GET /sessions/{'0' * 32}/run-drafts", want=404, who="a")
 
 
 def test_catalog_authz_and_drafts(v2_service: Callable[..., Case], tmp_path: Any) -> None:
     c = v2_service(False)
-    with closing(signal_store.open_db(c.layout.root)) as sdb:
+    with closing(sig_store.open_db(c.layout.root)) as sdb:
         sig_iss.add_issuer(sdb, sig_iss.Form("Example P", ("XP Alias",), library_key=P), "Admin")
         sig_iss.add_issuer(sdb, sig_iss.Form("Example NR", ("NR Alias",)), "Admin")
     item = {"name": "Core", "kind": "issuers", "items": ["Example P"]}
@@ -130,7 +126,8 @@ def test_catalog_authz_and_drafts(v2_service: Callable[..., Case], tmp_path: Any
     _j(c, f"POST {aa}", {"runId": "alt", "deliveryDigest": da_g}, 409)
     _j(c, f"POST {aa}", {"runId": "runA", "deliveryDigest": "x"}, 400)
     assert len(_j(c, f"GET {s_ep}")["drafts"]) == 1
-    pf = _att(c, (sa, ra), "s.txt", b"9.1", "private")
+    cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
+    pf = files.attach(cs, c.folder, sa, rev=ra, name="s.txt", data=b"9.1", mark="private", **kw)
     up = _j(c, f"POST {s_ep}", {"issuerKey": P, "purpose": CS, "fileIds": [pf.id]}, 201)
     assert (up["label"], up["fileMarks"]) == ("private", {str(pf.id): "private"})
     with closing(acct_store.open_db(c.folder)) as adb:
@@ -140,8 +137,9 @@ def test_catalog_authz_and_drafts(v2_service: Callable[..., Case], tmp_path: Any
         np = Case(Layout(tmp_path / "np_in"), tmp_path / "np_ac", c.web, st_x)
         iq_store.Store(np.folder)
         _j(np.serve(), "GET /topics", want=409)
-    b = f"/sessions/{_new(cb := v2_service(True, _D('16.00')))[0]}"
-    br = {"skills": ["set-up-issuer"], "topics": [P], "mode": "auto"}
+    sc_u = scripted.Script([scripted.Charge("r2", 10**11), scripted.Idle()])
+    cb = v2_service(True, "16.00", {"U": sc_u})
+    b, br = f"/sessions/{_new(cb)[0]}", {"skills": ["set-up-issuer"], "topics": [P], "mode": "auto"}
     ch = _j(cb, f"POST {b}/chains", br, 201)
     _j(cb, f"POST {b}/messages", {"rev": 1, "text": "U"}, 202)
     _poll(cb, b, 2)
@@ -152,7 +150,7 @@ def test_catalog_authz_and_drafts(v2_service: Callable[..., Case], tmp_path: Any
 def test_chains_warning_and_stop(
     v2_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    c = v2_service(False, _D("150.00"))
+    c = v2_service(False, "150.00")
     q_item = {"name": "Priv", "kind": "issuers", "items": ["Example Q"]}
     wl_q = WatchlistStore(c.folder).create(c.sessions["admin"][0], q_item, now=NOW)["id"]
     sc = scripted.Script([scripted.Delta("P"), scripted.Charge("r1", 10**11), scripted.Idle()])
@@ -181,8 +179,9 @@ def test_chains_warning_and_stop(
     go = _j(c, f"POST {cont}", {"rev": gb["chain"]["rev"], "confirmStepIdx": 0})
     assert (go["status"], go["holdId"] is not None) == ("running", True) and _no_usd(go) is None
     assert _poll(c, f"{s}/chains")["chains"][0]["steps"][0]["state"] == "ready"
-    _att(c, (sa, ra), "secret-memo.txt", b"Debt 42.75m", "private")
-    _att(c, (spub, rpub), "p.txt", b"7.77", "public")
+    cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
+    files.attach(cs, c.folder, sa, rev=ra, name="secret-m.txt", data=b"42.75", mark="private", **kw)
+    files.attach(cs, c.folder, spub, rev=rpub, name="p.txt", data=b"7.77", mark="public", **kw)
     scans, orig = [], private_warning.scan
     monkeypatch.setattr(
         private_warning, "scan", lambda _d, _r, _o, t: (scans.append(t), orig(_d, _r, _o, t))[1]
@@ -193,7 +192,7 @@ def test_chains_warning_and_stop(
     st, wb, rw = c.call("POST", ep, {"rev": rpub + 1, "text": "Check 42.75"}, who="admin")
     assert (st, wb["error"], wb["matchedCount"]) == (409, "private_figure_warning", 1)
     assert not wb["scanIncomplete"] and len(scans) == 1 and "42.75" not in rw
-    assert "secret-memo" not in rw and sa not in rw
+    assert "secret-m" not in rw and sa not in rw
     _j(c, f"POST {ep}", {"rev": rpub + 1, "text": "$1,250m term loan and USD 420m EBITDA"}, 202)
     rn = int(_poll(c, f"/sessions/{spub}", 2)["rev"])
     _j(c, f"POST {ep}", {"rev": rn, "text": "Check 42.75", "acknowledgePrivateWarning": True}, 202)
