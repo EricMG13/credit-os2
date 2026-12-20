@@ -1,9 +1,10 @@
-"""Version 1 of the analyst inputs store."""
+"""Version 2 of the analyst inputs store."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
@@ -15,8 +16,10 @@ from typing import Literal
 from deploy_workflow.accounts import store as accounts
 
 FILE = "iq.db"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 KINDS = ("recommendation", "research", "note", "reviewed")
+_VERSION_1_HASH = "eb92096da15f3ffd90b1ebfbd612f3dcdbf32617470efeff64c041ebd6817fee"
+_LOG = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -34,7 +37,7 @@ CREATE TABLE inputs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, topic_id INTEGER NOT NULL REFERENCES topics(id),
     kind TEXT NOT NULL CHECK (kind IN ('recommendation', 'research', 'note', 'reviewed')),
     author_id INTEGER NOT NULL, text TEXT, grade TEXT, thesis_version_id INTEGER,
-    run_id TEXT NOT NULL, run_as_of TEXT, run_digest TEXT NOT NULL, run_case_kind TEXT,
+    run_id TEXT, run_as_of TEXT, run_digest TEXT, run_case_kind TEXT,
     label TEXT NOT NULL CHECK (label IN ('public', 'private')),
     state TEXT NOT NULL CHECK (state IN ('published', 'replaced', 'withdrawn')),
     committed_at TEXT NOT NULL, rev INTEGER NOT NULL,
@@ -52,8 +55,32 @@ CREATE TABLE run_marks (
     PRIMARY KEY (run_id, n)
 );
 CREATE UNIQUE INDEX one_run_mark ON run_marks(run_id, author_id) WHERE state = 'published';
+CREATE TABLE theme_claims (
+    version_id INTEGER NOT NULL, position INTEGER NOT NULL CHECK (position >= 0),
+    claim_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('sourced', 'derived', 'accepted')),
+    body TEXT NOT NULL, issuer_key TEXT NOT NULL, metric TEXT,
+    period_kind TEXT CHECK (period_kind IS NULL OR period_kind IN ('FY', 'LTM', 'quarter')),
+    period_end TEXT, PRIMARY KEY (version_id, position), UNIQUE (version_id, claim_id)
+);
+CREATE TABLE theme_drawn (version_id INTEGER PRIMARY KEY, draft TEXT NOT NULL, body TEXT NOT NULL);
 """
 _SCHEMA_HASH = hashlib.sha256(_SCHEMA.encode()).hexdigest()
+_STATEMENTS = tuple(statement.strip() for statement in _SCHEMA.strip().rstrip(";").split(";"))
+_INPUT_OBJS = frozenset(
+    {("table", "inputs"), ("index", "inputs_by_topic"), ("index", "one_review")}
+)
+_THEME_TABLES = frozenset({"theme_claims", "theme_drawn"})
+_PreservedState = tuple[list[tuple[object, ...]], list[tuple[object, ...]]]
+
+
+def _schema_names() -> frozenset[str]:
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript(_SCHEMA)
+        rows = db.execute("SELECT name FROM sqlite_master").fetchall()
+        return frozenset(str(name).lower() for (name,) in rows)
+
+
+_V2_NAMES = _schema_names()
 RefusalReason = Literal["not_this_build", "unknown_version", "not_private", "cannot_open"]
 _OPEN_ERRORS = {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
 _OPEN_ERRORS |= {sqlite3.SQLITE_READONLY}  # also a journal or WAL a reader cannot replay
@@ -178,6 +205,80 @@ def _verify(db: sqlite3.Connection, path: Path) -> bool:
     return True
 
 
+def _is_version_1(db: sqlite3.Connection) -> bool:
+    row: sqlite3.Row | None = db.execute(
+        "SELECT max(type = 'table' AND name = 'meta' AND sql LIKE 'CREATE TABLE %')"
+        " FROM sqlite_master"
+    ).fetchone()
+    if row is None or not row[0]:
+        return False
+    columns = {col["name"] for col in db.execute("PRAGMA table_info(meta)")}
+    if not {"key", "value"} <= columns:
+        return False
+    meta = dict(db.execute("SELECT key, value FROM meta"))
+    return meta.get("schema_version") == "1" and meta.get("schema_hash") == _VERSION_1_HASH
+
+
+def _check_v1_migratable(db: sqlite3.Connection, path: Path) -> bool:
+    if not _is_version_1(db):
+        if not _verify(db, path):
+            raise StoreRefused("not_this_build", "The IQ store was not made by this build.")
+        return False
+    for kind, name, tbl_name in db.execute("SELECT type, name, tbl_name FROM main.sqlite_master"):
+        kind_l, name_l, tbl_l = str(kind).lower(), str(name).lower(), str(tbl_name).lower()
+        bad_input = tbl_l == "inputs" and (kind_l, name_l) not in _INPUT_OBJS
+        if bad_input or name_l in _THEME_TABLES or tbl_l in _THEME_TABLES:
+            raise StoreRefused("not_this_build", "The IQ store was not made by this build.")
+    return True
+
+
+def _preserved_state(db: sqlite3.Connection) -> _PreservedState:
+    master_q = "SELECT type, name, tbl_name, sql FROM main.sqlite_master ORDER BY type, name"
+    meta_q = (
+        "SELECT key, value FROM main.meta"
+        " WHERE key NOT IN ('schema_version', 'schema_hash') ORDER BY key"
+    )
+    master = [tuple(r) for r in db.execute(master_q) if str(r["name"]).lower() not in _V2_NAMES]
+    return master, [tuple(r) for r in db.execute(meta_q)]
+
+
+def _apply_v2_schema(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TEMP TABLE inputs_holding AS SELECT * FROM main.inputs")
+    db.execute("DROP TABLE main.inputs")
+    db.execute(_STATEMENTS[3])
+    db.execute("INSERT INTO main.inputs SELECT * FROM temp.inputs_holding")
+    db.execute("DROP TABLE temp.inputs_holding")
+    for idx in (4, 5, 8, 9):
+        db.execute(_STATEMENTS[idx])
+    db.executemany(
+        "UPDATE main.meta SET value = ? WHERE key = ?",
+        ((str(SCHEMA_VERSION), "schema_version"), (_SCHEMA_HASH, "schema_hash")),
+    )
+
+
+def _check_migrated(
+    db: sqlite3.Connection,
+    before_digests: Mapping[str, str],
+    before_state: _PreservedState,
+    after_digests: Mapping[str, str],
+) -> bool:
+    if set(after_digests) - set(before_digests) != _THEME_TABLES:
+        return False
+    if set(before_digests) - set(after_digests):
+        return False
+    skip = {"sqlite_master", "meta"}
+    if any(after_digests[k] != v for k, v in before_digests.items() if k not in skip):
+        return False
+    if _preserved_state(db) != before_state:
+        return False
+    fks = (
+        "PRAGMA main.foreign_key_check(inputs)",
+        "PRAGMA main.foreign_key_check(theme_claims)",
+        "PRAGMA main.foreign_key_check(theme_drawn)",
+    )
+    return all(not db.execute(query).fetchall() for query in fks)
+
+
 def _checked_text(text: str | None) -> str | None:
     if text is not None and any("\ud800" <= character <= "\udfff" for character in text):
         raise ValueError("The input contains invalid Unicode.")
@@ -220,9 +321,7 @@ class Store:
         # A writable reader removes the -wal/-shm it made; beside a journal, read only (no replay).
         journal = any(Path(f"{self._path}{end}").exists() for end in ("-wal", "-shm", "-journal"))
         try:
-            with self._db(mode="ro" if journal else "rw") as db:
-                made = accounts._retry_locked(lambda: _verify(db, self._path))
-            if not made:
+            if not self._open_verified(journal):
                 self._initialize()
             with self._db() as db:
                 accounts._enable_wal(db)
@@ -232,11 +331,44 @@ class Store:
             message = f"Could not open the IQ store {self._path}."
             raise StoreRefused("cannot_open", message) from error
 
+    def _open_verified(self, journal: bool) -> bool:
+        mode: Literal["ro", "rw"] = "ro" if journal else "rw"
+        with self._db(mode=mode) as db:
+            if not accounts._retry_locked(lambda: _is_version_1(db)):
+                return accounts._retry_locked(lambda: _verify(db, self._path))
+        self._migrate_to_v2()
+        with self._db(mode=mode) as db:
+            return accounts._retry_locked(lambda: _verify(db, self._path))
+
+    def _migrate_to_v2(self) -> None:
+        from deploy_workflow.iq import install
+
+        try:
+            with install.connect(self._path, preserve_wal=True) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                if not _check_v1_migratable(db, self._path):
+                    return
+                install.verified_copy(self._path, f"{FILE}.before-2")
+                before_digests = install.table_digests(db)
+                before_state = _preserved_state(db)
+                _apply_v2_schema(db)
+                after_digests = install.table_digests(db)
+                if not _check_migrated(db, before_digests, before_state, after_digests):
+                    _LOG.warning("IQ store migration check failed")
+                    raise accounts.StoreError("The IQ store could not be migrated.")
+        except sqlite3.Error as error:
+            _LOG.warning(
+                "IQ store migration failed (%s, %s)",
+                type(error).__name__,
+                getattr(error, "sqlite_errorname", None),
+            )
+            raise accounts.StoreError("The IQ store could not be migrated.") from None
+
     def _initialize(self) -> None:
         with self._write() as db:
             if _verify(db, self._path):
                 return
-            for statement in _SCHEMA.strip().rstrip(";").split(";"):
+            for statement in _STATEMENTS:
                 db.execute(statement)
             db.executemany(
                 "INSERT INTO meta (key, value) VALUES (?, ?)",
@@ -278,6 +410,10 @@ class Store:
             return Snapshot(topics, inputs, tuple(RunMark(**dict(row)) for row in marks))
 
     def add(self, key: str, new: NewInput, *, now: datetime) -> tuple[InputRow, bool]:
+        run_id: object = new.run_id
+        run_digest: object = new.run_digest
+        if run_id is None or run_digest is None:
+            raise ValueError("The run reference and digest are required.")
         _checked_text(new.text)
         with self._write() as db:
             if new.kind == "reviewed":
