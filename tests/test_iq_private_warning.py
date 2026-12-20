@@ -51,14 +51,14 @@ class _Env:
         return self.sp.send(db, s, rev=s.rev, text=text, seat_tokens=None, now=NOW, **(_SND | kw))
 
 
-def _shared_pptx(slides: int, note_bytes: int) -> bytes:
-    buf, tgt = io.BytesIO(), "../notesSlides/notesSlide1.xml"
-    rel = f'<Relationships><Relationship Type=".../notesSlide" Target="{tgt}"/></Relationships>'
+def _shared_pptx(slides: int, note_bytes: int, sdir: str = "ppt/slides", rel: str = "") -> bytes:
+    t = rel or '<Relationship Type=".../notesSlide" Target="../notesSlides/notesSlide1.xml"/>'
+    buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("ppt/notesSlides/notesSlide1.xml", "99.99 " + "x" * note_bytes)
         for i in range(1, slides + 1):
-            zf.writestr(f"ppt/slides/slide{i}.xml", "<p:sld/>")
-            zf.writestr(f"ppt/slides/_rels/slide{i}.xml.rels", rel)
+            zf.writestr(f"{sdir}/slide{i}.xml", "<p:sld/>")
+            zf.writestr(f"{sdir}/_rels/slide{i}.xml.rels", f"<Relationships>{t}</Relationships>")
     return buf.getvalue()
 
 
@@ -113,7 +113,9 @@ def test_file_cap_zip_bomb_unreadable_and_zero_leak_logs(
     e1.put(e1.s2, "scan.pdf", b"%PDF-1.4 42.75")
     with e1.cs.read() as db:
         assert scan(db, e1.fd, 2, "42.75") == wr(0, True)
+    adv = '<Relationship Foo="a>b" Type=".../notesSlid&#x65;" Target="../notesSlides/{}"/>'
     e1.put(e1.s2, "big.pptx", _shared_pptx(12, 500))
+    e1.put(e1.s2, "adv.pptx", _shared_pptx(12, 500, "ppt/s", adv.format("notesSlide&#x31;.xml")))
     monkeypatch.setattr(private_warning, "MAX_EXTRACTED_BYTES", 4096)
     pt = private_warning.pptx_text
     monkeypatch.setattr(pt, "pptx_text", lambda _r: (_ for _ in ()).throw(AssertionError("called")))
@@ -121,6 +123,12 @@ def test_file_cap_zip_bomb_unreadable_and_zero_leak_logs(
         assert scan(db, e1.fd, 2, "99.99") == wr(0, True)
     monkeypatch.setattr(private_warning, "MAX_TOTAL_BYTES", 32)
     e1.put(e1.p1, "tot.txt", b"12.34 " * 10)
+    with e1.cs.read() as db:
+        assert scan(db, e1.fd, 1, "12.34") == wr(0, True)
+    monkeypatch.setattr(private_warning, "MAX_TOTAL_BYTES", 4096)
+    z = bytearray(_shared_pptx(1, 500))
+    z[z.rfind(b"PK\x03\x04") + 62] ^= 0xFF
+    e1.put(e1.p1, "bad.pptx", bytes(z))
     with e1.cs.read() as db:
         assert scan(db, e1.fd, 1, "12.34") == wr(0, True)
 

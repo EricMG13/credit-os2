@@ -31,10 +31,6 @@ _NUM_RE = re.compile(
     r"(?P<unit>%|bps|bp|mn|mm|bn|[xmbk])?(?![0-9A-Za-z]|\.[0-9]|,[0-9])",
     re.ASCII | re.IGNORECASE,
 )
-_SLIDE_REL_RE = re.compile(r"^ppt/slides/_rels/[^/]+\.xml\.rels$", re.IGNORECASE)
-_REL_TAG_RE = re.compile(r"<[^>]*\bRelationship\b[^>]*>", re.IGNORECASE)
-_REL_TARGET_RE = re.compile(r"""\bTarget\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
-_REL_TYPE_RE = re.compile(r"""\bType\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 
 
 class WarningResult(NamedTuple):
@@ -59,17 +55,15 @@ def _pptx_ref_bytes(
     shared = 0
     for rels_path, raw_rels in rels:
         base_dir = posixpath.dirname(posixpath.dirname(rels_path))
-        for tag_m in _REL_TAG_RE.finditer(raw_rels.decode("utf-8", errors="ignore")):
-            tag = tag_m.group(0)
-            if (tm := _REL_TARGET_RE.search(tag)) is None:
+        for el in pptx_text._decode_xml(raw_rels, rels_path).iter():
+            if el.tag.rsplit("}", 1)[-1] != "Relationship":
                 continue
-            if (ym := _REL_TYPE_RE.search(tag)) is not None and not ym.group(1).lower().endswith(
-                ("/notesslide", "/chart")
-            ):
+            if not el.attrib.get("Type", "").lower().endswith(("/notesslide", "/chart")):
                 continue
-            tgt = tm.group(1)
-            joined = tgt.lstrip("/") if tgt.startswith("/") else posixpath.join(base_dir, tgt)
-            shared += sizes.get(posixpath.normpath(joined).lower(), 0)
+            tgt = pptx_text._resolve_target(
+                base_dir, el.attrib.get("Target", ""), el.attrib.get("TargetMode")
+            )
+            shared += sizes.get(tgt.lower(), 0)
             if expanded + shared > limit:
                 raise ValueError("PPTX expanded reference size exceeds limit.")
     return shared
@@ -84,8 +78,13 @@ def _check_zip(raw: bytes, limit: int, *, is_pptx: bool = False) -> int:
         sizes: dict[str, int] = {}
         rels: list[tuple[str, bytes]] = []
         for info in infos:
-            member = 0
-            slide_rel = is_pptx and _SLIDE_REL_RE.fullmatch(info.filename)
+            member, low = 0, info.filename.lower()
+            slide_rel = (
+                is_pptx
+                and low.startswith("ppt/")
+                and posixpath.basename(posixpath.dirname(low)) == "_rels"
+                and low.endswith(".xml.rels")
+            )
             chunks: list[bytes] | None = [] if slide_rel else None
             with zf.open(info) as stream:
                 while chunk := stream.read(65_536):
@@ -94,7 +93,7 @@ def _check_zip(raw: bytes, limit: int, *, is_pptx: bool = False) -> int:
                         raise ValueError("ZIP expanded size exceeds limit.")
                     if chunks is not None:
                         chunks.append(chunk)
-            sizes[info.filename.lower()] = member
+            sizes[low] = member
             if chunks is not None:
                 rels.append((info.filename, b"".join(chunks)))
     return expanded + (_pptx_ref_bytes(rels, sizes, expanded, limit) if is_pptx else 0)
@@ -160,7 +159,7 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
         except _UNREADABLE as exc:
             _LOG.warning("IQ private warning skipped unreadable file (%s).", type(exc).__name__)
             incomplete = True
-            if isinstance(exc, ValueError):
+            if isinstance(exc, (ValueError, EOFError, zipfile.BadZipFile, zlib.error)):
                 total_bytes += limit
             continue
         total_bytes += used_bytes
