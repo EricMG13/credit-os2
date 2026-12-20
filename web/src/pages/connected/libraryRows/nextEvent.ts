@@ -1,6 +1,6 @@
 import { serviceText } from "../api";
 import { outputEntries, type Snapshot } from "../publishedReport";
-import { buildCalendar, upcomingCalendarRows } from "../report/Calendar";
+import { buildCalendar, upcomingCalendarRows } from "../report/calendarData";
 
 export type NextEvent = {
   /** The date as the module wrote it. */
