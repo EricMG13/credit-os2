@@ -34,6 +34,10 @@ const openMenu = async (b: HTMLElement, v: string, name?: string) => {
   ch(b, v);
   return screen.findByRole("listbox", name ? { name } : undefined);
 };
+const waitSent = (s: H.IqMsgBody[], b: H.IqMsgBody[]) =>
+  waitFor(() => {
+    expect(s).toEqual(b);
+  });
 type MenuFn = (u: string) => Promise<Response>;
 async function openChat(onMenu: MenuFn, sent: H.IqMsgBody[], s = H.makeSession()) {
   H.mockFetch((i, init) => {
@@ -73,10 +77,11 @@ describe("CommandMenus (2-7d)", () => {
     for (const r of ["button", "link", "textbox", "checkbox", "radio", "combobox"] as const)
       for (const el of screen.queryAllByRole(r))
         expect(el).not.toHaveAccessibleName(/stage|idea|issuer|publish|view first/i);
-    ch(box, "What is leverage?");
-    ch(box, "Contact email@example.com on 2026/09/30");
+    for (const v of ["What is leverage?", "Contact email@example.com on 2026/09/30"]) ch(box, v);
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(onMenu).not.toHaveBeenCalled();
+    expect(await openMenu(box, "/", "Stage skills")).toHaveTextContent(/\/0 Setup.*\/3.*\/4/);
+    expect(onMenu).toHaveBeenCalledWith("/connected/iq/skills?q=");
     const sList = await openMenu(box, "/3 ear", "Stage skills");
     expect(onMenu).toHaveBeenCalledWith("/connected/iq/skills?stage=3&q=ear");
     expect(opt(/Bull And Bear/, sList)).toHaveAttribute("aria-disabled", "true");
@@ -116,13 +121,10 @@ describe("CommandMenus (2-7d)", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(box).toHaveValue("Compare @Ex");
     ch(box, "Compare");
-    kd(box, "Enter", { isComposing: true });
-    kd(box, "Enter", { keyCode: 229 });
+    for (const o of [{ isComposing: true }, { keyCode: 229 }]) kd(box, "Enter", o);
     expect(sent).toEqual([]);
     kd(box, "Enter");
-    await waitFor(() => {
-      expect(sent).toEqual([{ rev: 1, text: "Compare", topicIds: ["watchlist:core"] }]);
-    });
+    await waitSent(sent, [{ rev: 1, text: "Compare", topicIds: ["watchlist:core"] }]);
   });
   it("stale responses, 409 library/iq_unavailable, and Retry preserve chips", async () => {
     const [first, second] = [H.makeDeferred(), H.makeDeferred()];
@@ -137,10 +139,9 @@ describe("CommandMenus (2-7d)", () => {
     const err = (e: string, m: string) => H.jsonReply({ error: e, message: m }, 409);
     const onMenu2: MenuFn = (u) => {
       const k = u.split("=")[1];
-      if (k === "E") return first.promise;
-      if (k === "Ex") return second.promise;
+      if (k === "E" || k === "Ex") return (k === "E" ? first : second).promise;
       if (k === "Lib") return err("library_unavailable", "Lib off");
-      return H.jsonReply(tp({ issuers: [XQ] }));
+      return H.jsonReply(tp(k === "a" ? {} : { issuers: [XQ] }));
     };
     const box = await openChat(onMenu2, sent, sess);
     ch(box, "@E");
@@ -148,18 +149,18 @@ describe("CommandMenus (2-7d)", () => {
     second.resolve(Response.json(tp({ issuers: [XQ] })));
     expect(await screen.findByRole("option", { name: /Example Q/ })).toBeVisible();
     first.resolve(Response.json(tp({ issuers: [{ ...XQ, key: "old", name: "Stale" }] })));
-    await act(() => first.promise.then(() => undefined));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(screen.queryByText("Stale")).toBeNull();
     fireEvent.click(opt(/Example Q/, await openMenu(box, "Draft @Ready")));
     ch(box, "Draft @Lib");
     expect(within(await screen.findByRole("alert")).getByText("Lib off")).toBeVisible();
     ch(box, "Draft ");
     clickBtn("Retry");
-    await waitFor(() => {
-      expect(sent).toEqual([{ rev: 1, text: "Prior" }]);
-    });
+    await waitSent(sent, [{ rev: 1, text: "Prior" }]);
     expect(rm("Example Q")).toBeVisible();
     expect(box).toHaveValue("Draft ");
+    ch(box, "@a");
+    expect(await screen.findByText("No matching options")).toBeVisible();
     cleanup();
     ch(await openChat(() => err("iq_unavailable", "IQ off"), sent), "Draft @Iq");
     expect(await screen.findByText("IQ is switched off on this service")).toBeVisible();

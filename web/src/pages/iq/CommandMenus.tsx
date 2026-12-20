@@ -22,7 +22,7 @@ type Entry = {
 type Sec = { heading: string; items: readonly Entry[] };
 
 const TOPIC_RE = /(?:^|\s)(@([^\s]*))$/;
-const SKILL_RE = /(?:^|\s)(\/(?:([0-6])(?:\s+([^\s]*)|([^\s]*))?|([^\s]+)))$/;
+const SKILL_RE = /(?:^|\s)(\/(?:([0-6])(?:\s+([^\s]*)|([^\s]*))?|([^\s]*)))$/;
 const STAGES = ["Setup", "Triage", "Frame", "Analysis", "Challenge", "Output", "Monitor"];
 const OFF_MKT = "Market topics are switched off.";
 const PILL =
@@ -80,7 +80,8 @@ function buildSecs(tr: Trigger | null, cur: Lookup | null): { secs: Sec[]; empty
     ["m", "Markets", t.markets.items, t.markets.available ? "ready" : "off"],
   ] as const;
   const mq = tr.q.toLowerCase();
-  if (tr.q && !t.issuers.length && gs.every((g) => !g[2].length) && !"markets".includes(mq))
+  const noMkt = !(mq === "" || "markets".startsWith(mq));
+  if (tr.q && !t.issuers.length && gs.every((g) => !g[2].length) && noMkt)
     return { secs: [], empty: true };
   const secs: Sec[] = [
     ...sec(
@@ -152,8 +153,10 @@ export function CommandMenus(p: {
       } catch (err: unknown) {
         if (sig.aborted || nonce !== nonceRef.current) return;
         if (isFailure(err) && (err.error === "iq_unavailable" || isPageMissingFailure(err))) {
-          errRef.current?.(err);
-          return;
+          if (errRef.current) {
+            errRef.current(err);
+            return;
+          }
         }
         if (!isFailure(err)) console.warn("IQ command menu lookup failed", err);
         setLookup({ key: reqKey, err: isFailure(err) ? err.message : "Could not load options." });
@@ -179,15 +182,12 @@ export function CommandMenus(p: {
     if (ref) {
       ref.current = (a) => {
         if (!open || (!enabled.length && a !== "close")) return false;
+        const i = Math.max(0, enabled.findIndex((x) => x.id === activeId));
         if (a === "close") setDismissed(p.text);
+        else if (a === "pick") pickEntry(enabled[i]);
         else {
-          const idx = enabled.findIndex((x) => x.id === activeId);
-          const i = idx < 0 ? 0 : idx;
-          if (a === "pick") pickEntry(enabled[i]);
-          else {
-            const d = a === "next" ? 1 : enabled.length - 1;
-            setActiveKey(enabled[(i + d) % enabled.length]?.id ?? null);
-          }
+          const d = a === "next" ? 1 : enabled.length - 1;
+          setActiveKey(enabled[(i + d) % enabled.length]?.id ?? null);
         }
         return true;
       };
