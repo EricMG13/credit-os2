@@ -69,18 +69,27 @@ _STATEMENTS = tuple(statement.strip() for statement in _SCHEMA.strip().rstrip(";
 _INPUT_OBJS = frozenset(
     {("table", "inputs"), ("index", "inputs_by_topic"), ("index", "one_review")}
 )
+_V1_TABLES = frozenset({"meta", "topics", "topic_moves", "inputs", "run_marks"})
+_V1_INDEXES = {"inputs_by_topic": "inputs", "one_review": "inputs", "one_run_mark": "run_marks"}
+_INPUT_COLS = (
+    "id, topic_id, kind, author_id, text, grade, thesis_version_id, run_id, run_as_of,"
+    " run_digest, run_case_kind, label, state, committed_at, rev, withdrawn_by,"
+    " withdrawn_at, withdrawn_reason"
+)
+_COPY_PARTS = ("INSERT INTO main.inputs", "(" + _INPUT_COLS + ")", "SELECT", _INPUT_COLS)
+_COPY_INPUTS = " ".join((*_COPY_PARTS, "FROM temp.inputs_holding"))
 _THEME_TABLES = frozenset({"theme_claims", "theme_drawn"})
 _PreservedState = tuple[list[tuple[object, ...]], list[tuple[object, ...]]]
 
 
-def _schema_names() -> frozenset[str]:
+def _schema_objects() -> frozenset[tuple[str, str]]:
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript(_SCHEMA)
-        rows = db.execute("SELECT name FROM sqlite_master").fetchall()
-        return frozenset(str(name).lower() for (name,) in rows)
+        rows = db.execute("SELECT type, name FROM sqlite_master")
+        return frozenset((str(kind).lower(), str(name).lower()) for kind, name in rows)
 
 
-_V2_NAMES = _schema_names()
+_V2_OBJECTS = _schema_objects()
 RefusalReason = Literal["not_this_build", "unknown_version", "not_private", "cannot_open"]
 _OPEN_ERRORS = {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
 _OPEN_ERRORS |= {sqlite3.SQLITE_READONLY}  # also a journal or WAL a reader cannot replay
@@ -219,16 +228,46 @@ def _is_version_1(db: sqlite3.Connection) -> bool:
     return meta.get("schema_version") == "1" and meta.get("schema_hash") == _VERSION_1_HASH
 
 
+def _has_v1_core(
+    db: sqlite3.Connection, objects: Mapping[tuple[str, str], tuple[str, str]]
+) -> bool:
+    for table in _V1_TABLES:
+        entry = objects.get(("table", table))
+        if entry is None or entry[0] != table or " ".join(entry[1].split()[:2]) != "CREATE TABLE":
+            return False
+    for index, table in _V1_INDEXES.items():
+        entry = objects.get(("index", index))
+        if entry is None or entry[0] != table:
+            return False
+    meta_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_info(meta)"))
+    input_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_info(inputs)"))
+    return meta_cols == ("key", "value") and input_cols == tuple(_INPUT_COLS.split(", "))
+
+
+def _is_v1_objects(db: sqlite3.Connection) -> bool:
+    objects: dict[tuple[str, str], tuple[str, str]] = {}
+    for kind, name, tbl_name, sql in db.execute(
+        "SELECT type, name, tbl_name, sql FROM main.sqlite_master"
+    ):
+        kind_l, name_l, tbl_l = str(kind).lower(), str(name).lower(), str(tbl_name).lower()
+        is_meta_obj = (kind_l, name_l) == ("table", "meta") or (
+            kind_l == "index" and name_l.startswith("sqlite_autoindex_meta_") and sql is None
+        )
+        bad_input = tbl_l == "inputs" and (kind_l, name_l) not in _INPUT_OBJS
+        bad_meta = tbl_l == "meta" and not is_meta_obj
+        if bad_input or bad_meta or name_l in _THEME_TABLES or tbl_l in _THEME_TABLES:
+            return False
+        objects[(kind_l, name_l)] = (tbl_l, "" if sql is None else str(sql).upper())
+    return _has_v1_core(db, objects)
+
+
 def _check_v1_migratable(db: sqlite3.Connection, path: Path) -> bool:
     if not _is_version_1(db):
         if not _verify(db, path):
             raise StoreRefused("not_this_build", "The IQ store was not made by this build.")
         return False
-    for kind, name, tbl_name in db.execute("SELECT type, name, tbl_name FROM main.sqlite_master"):
-        kind_l, name_l, tbl_l = str(kind).lower(), str(name).lower(), str(tbl_name).lower()
-        bad_input = tbl_l == "inputs" and (kind_l, name_l) not in _INPUT_OBJS
-        if bad_input or name_l in _THEME_TABLES or tbl_l in _THEME_TABLES:
-            raise StoreRefused("not_this_build", "The IQ store was not made by this build.")
+    if not _is_v1_objects(db):
+        raise StoreRefused("not_this_build", "The IQ store was not made by this build.")
     return True
 
 
@@ -238,7 +277,11 @@ def _preserved_state(db: sqlite3.Connection) -> _PreservedState:
         "SELECT key, value FROM main.meta"
         " WHERE key NOT IN ('schema_version', 'schema_hash') ORDER BY key"
     )
-    master = [tuple(r) for r in db.execute(master_q) if str(r["name"]).lower() not in _V2_NAMES]
+    master = [
+        tuple(r)
+        for r in db.execute(master_q)
+        if (str(r["type"]).lower(), str(r["name"]).lower()) not in _V2_OBJECTS
+    ]
     return master, [tuple(r) for r in db.execute(meta_q)]
 
 
@@ -246,7 +289,8 @@ def _apply_v2_schema(db: sqlite3.Connection) -> None:
     db.execute("CREATE TEMP TABLE inputs_holding AS SELECT * FROM main.inputs")
     db.execute("DROP TABLE main.inputs")
     db.execute(_STATEMENTS[3])
-    db.execute("INSERT INTO main.inputs SELECT * FROM temp.inputs_holding")
+    if db.execute("SELECT 1 FROM temp.inputs_holding LIMIT 1").fetchone() is not None:
+        db.execute(_COPY_INPUTS)
     db.execute("DROP TABLE temp.inputs_holding")
     for idx in (4, 5, 8, 9):
         db.execute(_STATEMENTS[idx])
@@ -262,21 +306,23 @@ def _check_migrated(
     before_state: _PreservedState,
     after_digests: Mapping[str, str],
 ) -> bool:
-    if set(after_digests) - set(before_digests) != _THEME_TABLES:
-        return False
-    if set(before_digests) - set(after_digests):
+    before_keys, after_keys = set(before_digests), set(after_digests)
+    if after_keys - before_keys != _THEME_TABLES or before_keys - after_keys:
         return False
     skip = {"sqlite_master", "meta"}
     if any(after_digests[k] != v for k, v in before_digests.items() if k not in skip):
         return False
     if _preserved_state(db) != before_state:
         return False
-    fks = (
-        "PRAGMA main.foreign_key_check(inputs)",
-        "PRAGMA main.foreign_key_check(theme_claims)",
-        "PRAGMA main.foreign_key_check(theme_drawn)",
+    meta_q = "SELECT key, value FROM main.meta WHERE key IN ('schema_version', 'schema_hash')"
+    expected_meta = {"schema_version": str(SCHEMA_VERSION), "schema_hash": _SCHEMA_HASH}
+    if dict(db.execute(meta_q)) != expected_meta:
+        return False
+    no_rows = (
+        *(f"SELECT 1 FROM main.{t} LIMIT 1" for t in ("theme_claims", "theme_drawn")),
+        *(f"PRAGMA main.foreign_key_check({t})" for t in ("inputs", "theme_claims", "theme_drawn")),
     )
-    return all(not db.execute(query).fetchall() for query in fks)
+    return all(db.execute(query).fetchone() is None for query in no_rows)
 
 
 def _checked_text(text: str | None) -> str | None:
@@ -348,6 +394,7 @@ class Store:
                 db.execute("BEGIN IMMEDIATE")
                 if not _check_v1_migratable(db, self._path):
                     return
+                db.execute("DELETE FROM main.meta WHERE 0")
                 install.verified_copy(self._path, f"{FILE}.before-2")
                 before_digests = install.table_digests(db)
                 before_state = _preserved_state(db)
