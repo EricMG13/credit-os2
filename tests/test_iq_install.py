@@ -677,9 +677,7 @@ def test_a_hot_journal_is_inspected_read_only_and_left_alone(install, live):
     assert (live.read_bytes(), journal.read_bytes()) == before
 
 
-def test_a_stale_backup_beside_a_wal_is_retaken_and_preserves_wal_commits(
-    install, live, caplog
-):
+def test_a_stale_backup_beside_a_wal_is_retaken_and_preserves_wal_commits(install, live, caplog):
     _stale_backup(install, live)
     _wal_sql(live, "INSERT INTO meta VALUES ('wal_note', 'z')")
     backup = live.with_name(PROBE_BACKUP)

@@ -461,6 +461,8 @@ def test_stale_copy_with_pending_wal_is_retaken_and_preserves_note(
         row, _ = _note(store)
         assert live.with_name(FILE + "-wal").stat().st_size > 32
         stale = _digests(backup)
+        expected = _digests(live)
+        assert stale != expected
 
         def verify_after_reader_closes(path):
             reader.close()
@@ -471,7 +473,10 @@ def test_stale_copy_with_pending_wal_is_retaken_and_preserves_note(
         ChatStore(folder)
 
     assert CHAT_TABLES <= _tables(live)
-    assert _digests(backup) != stale
+    meta = _meta(live)
+    assert meta["chat_schema_version"] == "1"
+    assert meta["chat_schema_sha256"] == DDL_SHA256
+    assert _digests(backup) == expected
     assert _sql(backup, "SELECT text FROM inputs") == [(row.text,)]
     assert store.snapshot(frozenset()).inputs == (row,)
     assert [r.getMessage() for r in caplog.records] == [
