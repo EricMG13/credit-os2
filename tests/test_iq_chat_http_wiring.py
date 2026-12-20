@@ -84,6 +84,9 @@ def _serve(
             thread.join()
 
 
+_SCRIPTED = object()
+
+
 class Case:
     def __init__(self, layout: Layout, folder: Path, web: Path, stack: ExitStack) -> None:
         self.layout = layout
@@ -100,13 +103,9 @@ class Case:
         sign_in: bool = True,
         scripts: dict[str, scripted.Script] | None = None,
         environ: Mapping[str, str] | None = None,
-        iq_client_factory: iq_runtime.ClientFactory | None = None,
+        iq_client_factory: Any = _SCRIPTED,
     ) -> Case:
         self.stack.close()
-        chosen = scripts or {}
-        factory = iq_client_factory or scripted.factory(
-            lambda text: chosen.get(text, scripted.Script([]))
-        )
         if environ is None:
             cli = self.web.parent / "copilot-runtime"
             cli.touch()
@@ -116,7 +115,14 @@ class Case:
             }
         else:
             env = environ
-        options: dict[str, Any] = {"iq_client_factory": factory}
+        options: dict[str, Any] = {}
+        if iq_client_factory is _SCRIPTED:
+            chosen = scripts or {}
+            options["iq_client_factory"] = scripted.factory(
+                lambda text: chosen.get(text, scripted.Script([]))
+            )
+        elif iq_client_factory is not None:
+            options["iq_client_factory"] = iq_client_factory
         if sign_in:
             options.update(sign_in=True, accounts_dir=self.folder)
         self.server = self.stack.enter_context(

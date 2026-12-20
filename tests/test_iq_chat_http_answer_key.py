@@ -207,6 +207,7 @@ def _turn_holds(case: Case, msg_ids: tuple[int, int]) -> int:
 
 def _patch_ruling(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     original = adapter.check_ruling
+    monkeypatch.setattr(adapter, "LIVE_RULINGS_ROOT", path.parent)
 
     def check(config: str, ruling_path: Path, **kwargs: Any) -> Any:
         target = path if ruling_path == iq_runtime.IQ_RULING else ruling_path
@@ -217,7 +218,7 @@ def _patch_ruling(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
 
 def _write_ruling(path: Path, *configs: str) -> None:
     path.write_text(
-        f"lifts: live-provider-pause\nby: owner\ndate: 2026-12-18\nconfigs: {', '.join(configs)}\n",
+        f"lifts: live-provider-pause\nby: user\ndate: 2026-12-18\nconfigs: {', '.join(configs)}\n",
         encoding="utf-8",
     )
 
@@ -311,10 +312,9 @@ def test_1a_3_two_tabs_send_at_once(answer_service: Callable[..., Case]) -> None
         assert total == Decimal("86.00")
     finally:
         if clients:
-            _wait_until(lambda: clients[0].created >= 1)
             clients[0].release("hold-open")
-            if winners := [sid for sid, st, _, _ in results if st == 202]:
-                _wait_complete(case, winners[0])
+        if winners := [sid for sid, st, _, _ in results if st == 202]:
+            _wait_complete(case, winners[0])
 
 
 def test_1a_7_private_issuer(answer_service: Callable[..., Case]) -> None:
@@ -515,7 +515,7 @@ def test_the_real_runtime_is_refused_without_a_ruling(
     monkeypatch.setattr(copilot, "CopilotClient", recorder)
     case = answer_service(listen=False)
     _seed_spend(case, Decimal("100.00"))
-    case.serve(environ={}, iq_client_factory=iq_runtime.real_client)
+    case.serve(environ={}, iq_client_factory=None)
     sid = _new_session(case)
 
     status, payload, raw = _send(case, sid, 1, "What is a covenant?")
@@ -569,7 +569,7 @@ def test_an_unusable_runtime_refuses_sends(
 
 
 def test_the_reply_carries_the_new_rev(answer_service: Callable[..., Case]) -> None:
-    factory = _make_factory({"First": _ok_script(), "Second": _ok_script()})
+    factory = _make_factory({"First": _ok_script(req_id="r1"), "Second": _ok_script(req_id="r2")})
     case, sid = _boot(answer_service, factory=factory)
 
     st1, rep1, raw1 = _send(case, sid, 1, "First")

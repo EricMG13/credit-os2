@@ -7,6 +7,7 @@ import re
 import sqlite3
 import sys
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -22,7 +23,13 @@ from deploy_workflow.iq import chat, files, holds
 from deploy_workflow.iq.chat import Session, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runner import Runner
-from deploy_workflow.iq.runtime import Runtime, RuntimeDied, RuntimeUnavailable, SeatUnavailable
+from deploy_workflow.iq.runtime import (
+    Runtime,
+    RuntimeDied,
+    RuntimeUnavailable,
+    Seat,
+    SeatUnavailable,
+)
 from deploy_workflow.iq.spend import LabelWouldRise, Refused, Sent, Spend, month_of
 
 from . import iq
@@ -344,7 +351,7 @@ _SEND_ERRORS: Final[Mapping[type[Exception], str]] = MappingProxyType(
 def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], bool]:
     body = _parse_json_object(raw)
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
-    raw_topics, accept_private = body.get("topicIds"), body.get("acceptPrivate", False)
+    accept_private = body.get("acceptPrivate", False)
     if (
         isinstance(rev, bool)
         or not isinstance(rev, int)
@@ -352,8 +359,9 @@ def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], b
         or not isinstance(accept_private, bool)
     ):
         raise _error("invalid_request")
-    if raw_topics is None:
+    if "topicIds" not in body:
         return rev, text, (), accept_private
+    raw_topics = body["topicIds"]
     if isinstance(raw_topics, list) and all(isinstance(t, str) for t in raw_topics):
         return rev, text, tuple(t for t in raw_topics if isinstance(t, str)), accept_private
     raise _error("invalid_request")
@@ -374,6 +382,7 @@ def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
         raise _error("runtime_unavailable")
     if config_id not in holds.MODELS:
         raise _error("model_unavailable")
+    future: Future[Seat] | None = None
     try:
         future = deps.runtime.run(deps.runtime.seat(account_id, config_id))
         return future.result(timeout=_SEAT_CHECK_S).prompt_tokens
@@ -383,7 +392,7 @@ def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
         _LOG.warning("IQ runtime unavailable (%s).", error.reason)
         raise _error("runtime_unavailable") from None
     except (RuntimeDied, RuntimeError, TimeoutError) as error:
-        if isinstance(error, TimeoutError):
+        if isinstance(error, TimeoutError) and future is not None:
             future.cancel()
         _LOG.warning("IQ runtime unavailable (%s).", type(error).__name__)
         raise _error("runtime_unavailable") from None
