@@ -122,7 +122,7 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
                     <div className="flex flex-wrap items-center gap-1">
                       <AriaButton
                         slot="close"
-                        className={`${TARGET} min-w-0 wrap-anywhere`}
+                        className={`${TARGET} wrap-anywhere`}
                         onPress={onApplyView.bind(null, v)}
                       >
                         {name}
