@@ -950,7 +950,7 @@ def _put_admin_budget(
         raise _error("not_found")
     body = _parse_strict_json(raw, frozenset({"limitUsd", "model"}))
     limit = _parse_limit_usd(body.get("limitUsd"))
-    model = body["model"] if "model" in body else holds.DEFAULT_MODEL
+    model = body.get("model", holds.DEFAULT_MODEL)
     if not isinstance(model, str):
         raise _error("invalid_request")
     now = deps.clock()
