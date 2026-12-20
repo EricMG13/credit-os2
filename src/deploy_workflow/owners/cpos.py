@@ -1752,7 +1752,9 @@ class _ModuleLoop:
     ) -> None:
         self.foreground_purge_done.wait()
         self._record_revocations(board)
-        if self.reported_revocations() - known:
+        with self._persistence_changed:
+            unpurged = bool(self.unpurged_modules)
+        if (self.reported_revocations() - known) or unpurged:
             _purge_after_stop(interrupt, partial(purge, self), deferred=True)
 
     def _record_revocations(self, board: _Board) -> None:
@@ -2204,9 +2206,9 @@ def _purge_unpublished_on_revocation(
     held = modules.stop_persistence()
     directory = modules.directory
     all_affected = modules.affected_modules_on_revocation() | modules.purged_modules
-    unpurged_held = held & all_affected
+    unpurged_held = held & (all_affected - modules.purged_modules)
     affected = all_affected - modules.purged_modules - held
-    if hasattr(modules, "unpurged_modules"):
+    with modules._persistence_changed:
         modules.unpurged_modules.clear()
         modules.unpurged_modules.update(unpurged_held)
     if not affected and modules.purged_modules:

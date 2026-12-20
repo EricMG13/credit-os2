@@ -75,14 +75,19 @@ def test_range_starting_with_a_data_row_sets_no_columns() -> None:
 
 
 @pytest.mark.parametrize(
-    "header", ["Year ended 31 December Notes 2023 2022", "Year ended December 31, Note 2025 2024"]
+    "header", ["Year ended 31 December Notes 2023 2022", "Note Year ended December 31, 2025 2024"]
 )
 def test_period_label_header_sets_two_columns_so_note_ref_is_exempt(header: str) -> None:
     line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
 
 
 @pytest.mark.parametrize(
-    "header", ["Year ended 31 December 2023 2022", "Year ended December 31, 2025 2024"]
+    "header",
+    [
+        "Year ended 31 December 2023 2022",
+        "Year ended December 31, 2025 2024",
+        "In millions, except note per share 2023 2022",
+    ],
 )
 def test_note_ref_not_exempt_without_notes_column_in_header(header: str) -> None:
     with pytest.raises(ToolError, match=r"line:2 of s1"):
@@ -96,7 +101,13 @@ def test_note_ref_not_exempt_without_notes_column_in_header(header: str) -> None
         "12,5 Notes 2023 2022",
         "(note 5) 2023 2022",
         "(note 5) Notes 2023 2022",
+        "(note 5) Notes Year ended 31 December 2023 2022",
+        "(note 5) Year ended 31 December 2023 2022",
+        "Note 5 Year ended 31 December 2023 2022",
+        "(5) Note December 31, 2023 2022",
+        "Note 12 December 31, 2023 2022",
         "(foo bar) Notes 2023 2022",
+        "(foo) (bar) 2023 2022",
     ],
 )
 def test_non_alphabetic_and_parenthesized_non_period_headers_set_no_columns(header: str) -> None:

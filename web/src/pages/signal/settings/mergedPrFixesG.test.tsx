@@ -88,13 +88,15 @@ it("keeps the invite dialog open on Escape and backdrop click, closes on Done", 
   const dialog = await screen.findByRole("dialog", { name: "Invite code for Ben Example" });
   fireEvent.keyDown(dialog, { key: "Escape" });
   fireEvent.keyUp(dialog, { key: "Escape" });
-  const overlay = dialog.closest(".react-aria-ModalOverlay");
+  const overlay = dialog.closest("[class*='bg-overlay']");
   expect(overlay).not.toBeNull();
-  if (overlay) {
-    fireEvent.mouseDown(overlay);
-    fireEvent.mouseUp(overlay);
-    fireEvent.click(overlay);
-  }
+  expect(overlay).toHaveClass("fixed", "inset-0");
+  if (!overlay) throw new Error("Expected modal overlay");
+  fireEvent.pointerDown(overlay);
+  fireEvent.mouseDown(overlay);
+  fireEvent.pointerUp(overlay);
+  fireEvent.mouseUp(overlay);
+  fireEvent.click(overlay);
   await waitFor(() => {
     expect(screen.getByText("CODE-ONCE-1234")).toBeVisible();
   });

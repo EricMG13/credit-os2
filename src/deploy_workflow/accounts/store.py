@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import ntpath
 import os
 import sqlite3
@@ -42,6 +43,7 @@ RESERVED_DISPLAY_NAMES = frozenset({"before accounts"})
 
 RELATIVE_FOLDER = "the account store's folder must be an absolute path"
 _JOINERS = "\u200c\u200d"  # needed to spell Persian and other scripts; kept in names
+_LOG = logging.getLogger(__name__)
 
 
 class StoreError(ValueError):
@@ -324,8 +326,8 @@ def _fsync_path(path: Path) -> None:
 
 def _check_existing_backup_file(live: Path, backup: Path) -> None:
     info = backup.lstat()
-    live_info = live.lstat()
-    if not stat.S_ISREG(info.st_mode):
+    live_info = live.stat()
+    if not stat.S_ISREG(info.st_mode) or not stat.S_ISREG(live_info.st_mode):
         raise StoreError(_BACKUP_MISMATCH)
     if (info.st_dev, info.st_ino) == (live_info.st_dev, live_info.st_ino):
         raise StoreError(_BACKUP_MISMATCH)
@@ -336,6 +338,17 @@ def _check_existing_backup_file(live: Path, backup: Path) -> None:
             _check_no_acl(backup, "the earlier copy of the account store")
 
 
+def _read_backup_header(backup: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    if not _IS_WINDOWS:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(backup, flags)
+    try:
+        return os.read(descriptor, 100)
+    finally:
+        os.close(descriptor)
+
+
 def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) -> None:
     """Accept `backup` only when it is a private regular file equal in content to the live store."""
     try:
@@ -344,6 +357,13 @@ def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) ->
             sidecar = backup.with_name(backup.name + suffix)
             if sidecar.exists(follow_symlinks=False) or sidecar.is_symlink():
                 raise StoreError(_BACKUP_MISMATCH)
+        header = _read_backup_header(backup)
+        if (
+            len(header) < 100
+            or header[:16] != b"SQLite format 3\x00"
+            or header[18:20] != b"\x01\x01"
+        ):
+            raise StoreError(_BACKUP_MISMATCH)
         with closing(
             sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
         ) as copy:
@@ -383,9 +403,15 @@ def _copy_live_store(live: Path, destination: sqlite3.Connection) -> None:
 def _create_staged_backup(staged: Path) -> None:
     try:
         descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError as exc:
+        raise _copy_error(exc) from exc
+    try:
         os.close(descriptor)
     except OSError as exc:
-        staged.unlink(missing_ok=True)
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError as unlink_exc:
+            _LOG.warning("could not remove staged backup %s (%s)", staged, unlink_exc)
         raise _copy_error(exc) from exc
 
 

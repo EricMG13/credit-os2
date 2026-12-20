@@ -172,13 +172,39 @@ def _value_columns(header: str) -> int | None:
     return count if count >= 2 else None
 
 
-def _has_only_period_tokens(tokens: list[str], words: list[str]) -> bool:
-    has_month = bool(_MONTHS.intersection(words))
-    for token in tokens:
+def _parens_balanced(text: str) -> bool:
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _is_month_token(token: str) -> bool:
+    return token.strip("(),.:;") in _MONTHS
+
+
+def _is_day_token(tokens: list[str], index: int) -> bool:
+    cleaned = tokens[index].strip(",.")
+    if not re.fullmatch(r"\d{1,2}", cleaned) or not 1 <= int(cleaned) <= 31:
+        return False
+    if index > 0 and _is_month_token(tokens[index - 1]):
+        return True
+    if index + 1 >= len(tokens) or not _is_month_token(tokens[index + 1]):
+        return False
+    if index > 0 and _NOTE_HEADER.fullmatch(tokens[index - 1].strip("(),.:;")):
+        return False
+    return index + 2 >= len(tokens) or not re.fullmatch(r"\d{1,2}", tokens[index + 2].strip(",."))
+
+
+def _has_only_period_tokens(tokens: list[str]) -> bool:
+    for index, token in enumerate(tokens):
         cleaned = token.strip("(),.:;")
-        if any(ch.isdigit() for ch in cleaned) and not (
-            has_month and re.fullmatch(r"\d{1,2}", cleaned)
-        ):
+        if any(ch.isdigit() for ch in cleaned) and not _is_day_token(tokens, index):
             return False
     return True
 
@@ -195,18 +221,29 @@ def _sets_columns(line: str) -> bool:
     if not tokens:
         return True
     label = " ".join(tokens)
-    words = _WORD.findall(label)
-    inner = label.strip("()")
-    if not words or not _WORD.findall(inner) or not is_period_label(inner):
+    if not _parens_balanced(label):
         return False
-    return _has_only_period_tokens(tokens, words)
+    inner = label
+    while inner.startswith("(") and inner.endswith(")") and _parens_balanced(inner[1:-1]):
+        inner = inner[1:-1].strip()
+    if inner.startswith("(") and inner.endswith(")"):
+        return False
+    if not _WORD.findall(inner) or not is_period_label(inner):
+        return False
+    return _has_only_period_tokens(tokens)
 
 
 def _has_note_column(header: str) -> bool:
-    tokens = _PIPE.sub("  ", header).split()
-    while tokens and _YEAR.fullmatch(tokens[-1]):
-        tokens.pop()
-    return any(_NOTE_HEADER.fullmatch(token) for token in tokens)
+    respaced = respace(_PIPE.sub("  ", header))
+    cells = [cell.strip() for cell in re.split(r"\s{2,}", respaced) if cell.strip()]
+    while cells and _YEAR.fullmatch(cells[-1]):
+        cells.pop()
+    if not cells:
+        return False
+    if len(cells) == 1:
+        # Single-space `convert_html` headers join a trailing `Note`/`Notes` column onto the lead.
+        return _NOTE_HEADER.fullmatch(cells[0].split()[-1]) is not None
+    return any(_NOTE_HEADER.fullmatch(cell) for cell in cells)
 
 
 def _unreadable_cells(

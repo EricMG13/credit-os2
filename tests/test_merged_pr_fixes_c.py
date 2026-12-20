@@ -41,6 +41,8 @@ def test_a_drain_timeout_purges_idle_modules_and_keeps_the_held_one(tmp_path: Pa
         stop_persistence=lambda: frozenset({"CP-1A"}),
         affected_modules_on_revocation=lambda: {"CP-1", "CP-1A"},
         purged_modules=set(),
+        unpurged_modules=set(),
+        _persistence_changed=threading.Condition(),
         changes=None,
     )
     retained = {"CP-1": b"idle input", "CP-1A": b"held input"}
@@ -91,6 +93,7 @@ def test_unrelated_stalled_writer_does_not_raise_drain_timeout(tmp_path: Path) -
         affected_modules_on_revocation=lambda: {"CP-1"},
         purged_modules=set(),
         unpurged_modules=set(),
+        _persistence_changed=threading.Condition(),
         changes=None,
     )
     cpos._purge_unpublished_on_revocation(modules, {}, {}, ())  # type: ignore[arg-type]
@@ -109,6 +112,7 @@ def test_drain_timeout_names_only_unpurged_affected_modules(
         affected_modules_on_revocation=lambda: {"CP-1", "CP-1A"},
         purged_modules=set(),
         unpurged_modules=set(),
+        _persistence_changed=threading.Condition(),
         changes=None,
     )
 
@@ -175,6 +179,53 @@ def test_persist_notifies_all_drain_waiters() -> None:
         assert not d.is_alive()
     assert notified == 1
     assert results == [frozenset(), frozenset()]
+
+
+def test_late_revocation_retries_unpurged_module_after_writer_drains(tmp_path: Path) -> None:
+    held_file = tmp_path / "requests" / "CP-1A" / "fp" / "1.request.json"
+    held_file.parent.mkdir(parents=True)
+    held_file.write_bytes(b"{}")
+
+    loop = cpos._ModuleLoop.__new__(cpos._ModuleLoop)
+    loop.directory = tmp_path
+    loop.ordered = ("CP-1A",)
+    loop.producers = {"CP-1A": ()}
+    loop.admitted_by_module = {}
+    loop.in_flight_admitted = {}
+    loop._admitted_lock = threading.Lock()
+    loop._persistence_changed = threading.Condition()
+    loop._active_writers = 0
+    loop._writers_by_module = {}
+    loop._purging = False
+    loop.flights = {}
+    loop.failures = {"CP-1A": cpos.SignalAuthorityRevoked("revoked")}
+    loop.foreground_purge_done = threading.Event()
+    loop.purged_modules = set()
+    loop.unpurged_modules = set()
+    loop.changes = None
+    loop.signal_authority_verifier = None
+
+    board = cpos._Board(loop.ordered, {})
+    known = loop.reported_revocations()
+    interrupt = KeyboardInterrupt("stop")
+
+    def purge(mod: cpos._ModuleLoop) -> None:
+        cpos._purge_unpublished_on_revocation(mod, {}, {}, ())
+
+    original_wait_for = loop._persistence_changed.wait_for
+    with loop._persist("CP-1A"):
+        loop._persistence_changed.wait_for = (  # type: ignore[method-assign]
+            lambda pred, timeout=None: original_wait_for(pred, 0.01)
+        )
+        cpos._purge_after_stop(interrupt, lambda: purge(loop))
+        loop.foreground_purge_done.set()
+        assert loop.unpurged_modules == {"CP-1A"}
+        assert held_file.exists()
+    loop._persistence_changed.wait_for = original_wait_for  # type: ignore[method-assign]
+    loop._purge_late_revocation(board, interrupt, purge, known)
+    assert not held_file.exists()
+    assert loop.unpurged_modules == set()
+    assert loop.purged_modules == {"CP-1A"}
 
 
 def test_compaction_only_timeout_is_not_booked_as_a_known_zero_charge() -> None:

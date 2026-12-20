@@ -737,9 +737,10 @@ def _place(
             os.replace(temp_path, target)
             if carried is not None:
                 try:
-                    carried.placed = _identity(target)
                     carried.stored_name = stored
+                    carried.placed = _identity(target)
                 except OSError:
+                    carried.stored_name = None
                     target.unlink(missing_ok=True)  # still ours: the lock is held
                     raise
         except (NotADirectoryError, FileExistsError) as error:

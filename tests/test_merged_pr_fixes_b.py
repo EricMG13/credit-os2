@@ -314,8 +314,12 @@ def test_a_wal_mode_existing_backup_is_refused(tmp_path: Path) -> None:
     wal_backup.execute("PRAGMA journal_mode=WAL")
     wal_backup.close()
     backup.chmod(0o600)
+    for suffix in ("-wal", "-shm", "-journal"):
+        assert not backup.with_name(backup.name + suffix).exists()
     with pytest.raises(store.StoreError, match="move that old copy aside"):
         store.open_db(folder)
+    for suffix in ("-wal", "-shm", "-journal"):
+        assert not backup.with_name(backup.name + suffix).exists()
     assert _version(path) == "3"
 
 
