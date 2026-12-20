@@ -22,7 +22,7 @@ const fixedSentence = (code: string) =>
 export const badCharacterSentence = (what: "note" | "reason") =>
   `The ${what} holds a tab or an invisible character that cannot be saved. Remove it.`;
 
-const SIGN_IN = "Your sign-in may have ended. Sign in again, then try again.";
+export const SIGN_IN = "Your sign-in may have ended. Sign in again, then try again.";
 
 // The service refuses Unicode categories Cc, Cf and Cs in a note or reason, other than a line
 // feed (`react_frontend/iq.py`, `_text`). Cs is a lone surrogate in a JavaScript string.

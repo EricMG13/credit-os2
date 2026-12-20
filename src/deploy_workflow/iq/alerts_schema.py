@@ -325,6 +325,8 @@ def _cut(schema: str) -> tuple[str, ...]:
         if sqlite3.complete_statement(statement):
             statements.append(statement)
             statement = ""
+    if statement.strip():
+        raise ValueError("Unterminated SQL statement in alerts schema.")
     return tuple(statements)
 
 

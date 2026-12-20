@@ -324,12 +324,15 @@ def test_the_holds_own_ceiling_is_used(store):
     with store.write() as db:
         session_id, message_id, hold = _started(db, model=OPUS, context=395_900)
         # production gets the ceiling from the seat's prompt limit through holds.ceiling
-        seat = replace(hold, context_tokens=holds.ceiling(400_000))
+        ceiling = holds.ceiling(400_000)
+        db.execute("UPDATE holds SET context_tokens = ? WHERE id = ?", (ceiling, hold.id))
+        # a caller-supplied copy with a higher ceiling must not override the stored hold
+        forged = replace(hold, context_tokens=CEILING)
         before = _rows(db)
-        assert release(db, session_id, message_id, Labelled("12345", "public"), seat) == Held(
+        assert release(db, session_id, message_id, Labelled("12345", "public"), forged) == Held(
             TOO_LONG
         )
         assert _rows(db) == before
-        assert release(db, session_id, message_id, Labelled("1234", "public"), seat) == Released(
+        assert release(db, session_id, message_id, Labelled("1234", "public"), forged) == Released(
             "1234", 2
         )

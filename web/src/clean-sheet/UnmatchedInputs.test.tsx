@@ -142,8 +142,14 @@ describe("UnmatchedInputs list", () => {
     expect(within(table).queryAllByText("figures not checked")).toHaveLength(1);
   });
 
-  it("draws Reviewed for a reviewed input whatever text it carries, and the text for a note (L4)", async () => {
-    const reviewed = { ...published, id: 32, kind: "reviewed" as const, text: "stray words" };
+  it("draws Reviewed for a reviewed input and never figures not checked (L4)", async () => {
+    const reviewed = {
+      ...published,
+      id: 32,
+      kind: "reviewed" as const,
+      text: "stray words",
+      figuresUnchecked: true,
+    };
     const noted = { ...published, id: 33, text: "A real note" };
     serve({
       unmatched: [
@@ -157,6 +163,7 @@ describe("UnmatchedInputs list", () => {
     const table = await screen.findByRole("table", { name: "Unmatched analyst inputs" });
     expect(within(table).getByText("Reviewed")).toBeVisible();
     expect(within(table).queryByText("stray words")).toBeNull();
+    expect(within(table).queryByText("figures not checked")).toBeNull();
     expect(within(table).getByText("A real note")).toBeVisible();
   });
 
@@ -368,7 +375,7 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fetchMock = serve({
       unmatched: [ok(list), ok(list)],
-      assign: () => new Response(null, { status: 404 }),
+      assign: refuse(404, { error: "not_found", message: "x" }),
     });
     render(<UnmatchedInputs />);
     await pick("name:Example P", "P0");
@@ -388,6 +395,8 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
   it.each([
     ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
     ["a 503", () => new Response(null, { status: 503 })],
+    ["a 408", () => new Response(null, { status: 408 })],
+    ["a non-JSON 400", () => new Response("bad gateway", { status: 400 })],
     ["a 200 whose body cannot be read", () => new Response("not json", { status: 200 })],
   ])(
     "says the move could not be confirmed and reloads the list after %s",
@@ -407,7 +416,7 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
 
   it.each([
     ["a 409 refusal", 409, { error: "private_case", message: "x" }],
-    ["a 403 refusal", 403, { error: "forbidden", message: "x" }],
+    ["a 400 refusal", 400, { error: "invalid_request", message: "x" }],
   ])("keeps its sentence and does not reload after %s", async (_name, status, body) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fetchMock = serve({ unmatched: [ok(list), ok(list)], assign: refuse(status, body) });
@@ -420,6 +429,38 @@ describe("UnmatchedInputs failures by code (PD-24, S0-23)", () => {
     expect(screen.queryByText(unconfirmed)).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(unmatchedCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it.each([
+    ["401", 401, { error: "unauthorized", message: "x" }],
+    ["403", 403, { error: "forbidden", message: "x" }],
+  ])("shows the sign-in sentence and does not reload after %s", async (_name, status, body) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetchMock = serve({ unmatched: [ok(list), ok(list)], assign: refuse(status, body) });
+    render(<UnmatchedInputs />);
+    await pick("name:Example P", "P0");
+    fireEvent.click(moveButton("name:Example P"));
+    expect(
+      await screen.findByText("Your sign-in may have ended. Sign in again, then try again."),
+    ).toBeVisible();
+    expect(screen.queryByText(unconfirmed)).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unmatchedCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("keeps the unconfirmed notice when the post-move reload fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    serve({
+      unmatched: [ok(list), () => new Response(null, { status: 500 })],
+      assign: () => new Response(null, { status: 503 }),
+    });
+    render(<UnmatchedInputs />);
+    await pick("name:Example P", "P0");
+    fireEvent.click(moveButton("name:Example P"));
+    expect(await screen.findByText(unconfirmed)).toBeVisible();
+    expect(
+      await screen.findByText("The unmatched analyst inputs could not be loaded"),
+    ).toBeVisible();
   });
 
   it("keeps no pick or reason made against an older list once a reload lands (AU-1, S0-31)", async () => {
@@ -518,6 +559,7 @@ describe("UnmatchedInputs with analyst inputs off (S0-32)", () => {
   it.each([
     ["no reason", { error: "iq_unavailable", message: "x" }],
     ["an unknown reason", { error: "iq_unavailable", message: "x", reason: "other" }],
+    ["a prototype key", { error: "iq_unavailable", message: "x", reason: "toString" }],
   ])("draws only 'Analyst inputs are off' for %s", async (_name, body) => {
     serve({ unmatched: [refuse(409, body)] });
     render(<UnmatchedInputs />);

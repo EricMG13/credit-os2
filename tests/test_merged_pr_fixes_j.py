@@ -47,6 +47,8 @@ def _failed_then_other_installed(install, live, monkeypatch):
 
 
 def test_a_failed_removal_of_a_stale_backup_is_a_path_free_store_error(tmp_path, monkeypatch):
+    from pathlib import Path
+
     from iq_install_fixtures import PROBE_BACKUP, make_slice_0
     from test_iq_install import probe
 
@@ -55,17 +57,19 @@ def test_a_failed_removal_of_a_stale_backup_is_a_path_free_store_error(tmp_path,
     live = make_slice_0(tmp_path)
     _failed_then_other_installed(install, live, monkeypatch)
     backup = live.with_name(PROBE_BACKUP)
-    real_unlink = type(backup).unlink
+    prior = backup.read_bytes()
+    real_replace = os.replace
 
-    def refuse(self, *args, **kwargs):
-        if self.name == PROBE_BACKUP:
-            raise PermissionError(13, "denied", str(self))
-        return real_unlink(self, *args, **kwargs)
+    def refuse(source, destination):
+        if Path(destination).name == PROBE_BACKUP:
+            raise PermissionError(13, "denied", str(destination))
+        return real_replace(source, destination)
 
-    monkeypatch.setattr(type(backup), "unlink", refuse)
+    monkeypatch.setattr(os, "replace", refuse)
     with pytest.raises(StoreError) as caught:
         install.ensure(live.parent, probe())
     assert str(live.parent) not in str(caught.value)
+    assert backup.read_bytes() == prior
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")

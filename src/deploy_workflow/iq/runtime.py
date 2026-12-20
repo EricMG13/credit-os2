@@ -16,6 +16,7 @@ from time import monotonic
 from types import MappingProxyType, ModuleType
 from typing import Any, Final, Literal, Protocol, cast
 
+from deploy_workflow.iq import sdk_config
 from deploy_workflow.model import adapter, pricing
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.copilot_adapter import (
@@ -350,7 +351,7 @@ class _SdkIqClient:
 
     @staticmethod
     def _guarded_options(options: Mapping[str, Any], *, resume: bool = False) -> dict[str, Any]:
-        if options.get("mcp_servers") is not None:
+        if "mcp_servers" in options:
             raise ValueError("IQ sessions do not allow mcp_servers.")
         guarded: dict[str, Any] = {
             **options,
@@ -362,7 +363,6 @@ class _SdkIqClient:
             "infinite_sessions": {"enabled": False},
             "autopilot": {"continuation_enabled": False},
         }
-        guarded.pop("mcp_servers", None)
         if resume:
             guarded["continue_pending_work"] = False
         else:
@@ -388,9 +388,12 @@ class _SdkIqClient:
         if self._raw._client is None:
             await self.start()
             self._check_session(guarded)
+        restricted = sdk_config.apply_restrictions(
+            guarded, sdk_config.empty_config_dir(self._request.home)
+        )
         transport = self._transport
         with transport.classify():
-            raw = cast(IqSession, await self._sdk.create_session(**guarded))
+            raw = cast(IqSession, await self._sdk.create_session(**restricted))
         self._require_active()
         return _SdkSession(raw, transport)
 
@@ -409,7 +412,10 @@ class _SdkIqClient:
         if metadata is None:
             raise SessionNotFound("The IQ runtime session was not found.")
         self._check_session(guarded)
-        sdk_options = self._sdk._session_options(guarded)
+        restricted = sdk_config.apply_restrictions(
+            guarded, sdk_config.empty_config_dir(self._request.home)
+        )
+        sdk_options = self._sdk._session_options(restricted)
         with transport.classify():
             raw: IqSession = await self._raw.resume_session(session_id, **sdk_options)
         self._require_active()

@@ -10,6 +10,7 @@ import re
 import sqlite3
 import stat
 import string
+import sys
 import time
 import unicodedata
 from collections.abc import Callable, Iterator, Sequence
@@ -999,13 +1000,86 @@ def _enable_wal(db: sqlite3.Connection) -> None:
         raise StoreError(f"could not enable WAL mode; database reports {mode!r}")
 
 
-def open_db(root: Path) -> sqlite3.Connection:
-    """Open (creating if needed) `<root>/signal/signal.db` and apply migrations; StoreError for a
-    store this build's migrations did not make (``_check_made_here``)."""
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _validate_read_only_store(folder: Path, path: Path) -> Path:
+    try:
+        folder_info = folder.lstat()
+        file_info = path.lstat()
+    except OSError as exc:
+        raise StoreError(f"there is no signal store at {path}") from exc
+    if stat.S_ISLNK(folder_info.st_mode) or not stat.S_ISDIR(folder_info.st_mode):
+        raise StoreError(f"the signal store directory cannot be a link: {folder}")
+    if stat.S_ISLNK(file_info.st_mode) or not stat.S_ISREG(file_info.st_mode):
+        raise StoreError(f"the signal store path must be a regular non-link file: {path}")
+    if file_info.st_nlink != 1:
+        raise StoreError(f"the signal store file cannot have multiple links: {path}")
+    try:
+        return path.resolve(strict=True)
+    except OSError as exc:
+        raise StoreError(f"there is no signal store at {path}") from exc
+
+
+def _has_sqlite_sidecar(path: Path) -> bool:
+    return any(
+        path.with_name(f"{path.name}-{suffix}").exists(follow_symlinks=False)
+        for suffix in ("wal", "shm", "journal")
+    )
+
+
+def _is_immutable_read_only(path: Path) -> bool:
+    if sys.platform == "win32" or _has_sqlite_sidecar(path):
+        return False
+    st_rdonly = int(getattr(os, "ST_RDONLY", 0))
+    if st_rdonly and (os.statvfs(path.parent).f_flag & st_rdonly):
+        return True
+    if os.access(path.parent, os.W_OK) or os.access(path, os.W_OK):
+        return False
+    dir_info = path.parent.lstat()
+    file_info = path.lstat()
+    if (
+        not stat.S_ISDIR(dir_info.st_mode)
+        or not stat.S_ISREG(file_info.st_mode)
+        or file_info.st_nlink != 1
+    ):
+        return False
+    # POSIX ACLs or a concurrent chmod can still grant writes; without ST_RDONLY,
+    # non-writable mode bits (& 0o222 == 0) are a best-effort immutability check.
+    dir_ro = (stat.S_IMODE(dir_info.st_mode) & 0o222) == 0
+    file_ro = (stat.S_IMODE(file_info.st_mode) & 0o222) == 0
+    return dir_ro and file_ro
+
+
+def _read_only_query(path: Path) -> str:
+    return "mode=ro&immutable=1" if _is_immutable_read_only(path) else "mode=ro"
+
+
+def _open_read_only(folder: Path, path: Path) -> sqlite3.Connection:
+    abs_path = _validate_read_only_store(folder, path)
+    uri = f"{abs_path.as_uri()}?{_read_only_query(abs_path)}"
+    db = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA foreign_keys=ON")
+        version, _ = _made_by(db)
+        if version == 0:
+            raise StoreError(f"the signal store at {path} is uninitialized")
+        _check_made_here(db, folder)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+def open_db(root: Path, *, read_only: bool = False) -> sqlite3.Connection:
+    """Open (creating if needed unless `read_only=True`) `<root>/signal/signal.db` and apply
+    migrations; StoreError for a store this build's migrations did not make (``_check_made_here``).
+    """
     folder = root / "signal"
-    folder.mkdir(mode=0o700, exist_ok=True)
     path = folder / "signal.db"
+    if read_only:
+        return _open_read_only(folder, path)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, exist_ok=True)
     if os.name != "nt":
         # SQLite copies the database mode to new WAL and shared-memory sidecars.
         with suppress(FileExistsError):
