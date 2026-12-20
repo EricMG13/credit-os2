@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  isL4Renderer,
   judgeFrames,
   option,
   parseChannel,
   parseProofMode,
+  sanitizeRenderer,
   softwareRenderer,
   summarizeRecords,
 } from "./front-proof.mjs";
@@ -66,12 +68,12 @@ test("judgeFrames guards empty gaps and marks saturated runners as unjudged", ()
   assert.equal(judged.pass, true);
   assert.match(judged.words, /median 16\.7 ms, 95th 16\.8 ms, load 0\.5 on 4 cores/u);
 
-  const saturated = judgeFrames([25, 45, 50], { load: 4.0, cores: 4 });
+  const saturated = judgeFrames([25, 45, 50], { load: 4.0, cores: 4, renderer: L4 });
   assert.equal(saturated.empty, false);
   assert.equal(saturated.judged, false);
   assert.equal(saturated.pass, false);
 
-  const zeroCores = judgeFrames([16.6], { load: 0, cores: 0 });
+  const zeroCores = judgeFrames([16.6], { load: 0, cores: 0, renderer: L4 });
   assert.equal(zeroCores.empty, false);
   assert.equal(zeroCores.judged, false);
 });
@@ -111,6 +113,12 @@ test("judgeFrames judges frame time only on a hardware WebGL renderer (D1555)", 
   assert.equal(unknown.judged, false);
   assert.match(unknown.words, /renderer unknown/u);
 
+  for (const blank of ["", "   ", null]) {
+    const result = judgeFrames([16.7], { load: 0.5, cores: 4, renderer: blank });
+    assert.equal(result.judged, false);
+    assert.match(result.words, /renderer unknown/u);
+  }
+
   const busy = judgeFrames([16.7], { load: 4, cores: 4, renderer: L4 });
   assert.equal(busy.judged, false);
 });
@@ -125,6 +133,24 @@ test("softwareRenderer recognises software rasterisers only", () => {
     false,
   );
   assert.equal(softwareRenderer(L4), false);
+  assert.equal(softwareRenderer(""), false);
+  assert.equal(softwareRenderer("   "), false);
+  assert.equal(softwareRenderer(null), false);
+  assert.equal(softwareRenderer(undefined), false);
+});
+
+test("isL4Renderer rejects software renderers and sanitizeRenderer strips control chars", () => {
+  assert.equal(isL4Renderer(L4), true);
+  assert.equal(
+    isL4Renderer("ANGLE (Google, Vulkan 1.3.0 (SwiftShader NVIDIA L4), SwiftShader driver)"),
+    false,
+  );
+  assert.equal(isL4Renderer(""), false);
+  assert.equal(isL4Renderer("   "), false);
+  assert.equal(isL4Renderer(null), false);
+
+  assert.equal(sanitizeRenderer("ANGLE\n\r\u001b[31m L4\u007f"), "ANGLE[31m L4");
+  assert.equal(sanitizeRenderer(null), null);
 });
 
 test("summarizeRecords excludes unjudged entries from pass counts without failing CI", () => {

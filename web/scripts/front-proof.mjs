@@ -291,8 +291,22 @@ export function summarizeRecords(entries) {
 }
 
 export function softwareRenderer(renderer) {
+  if (typeof renderer !== "string") return false;
   return /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Software Renderer|Microsoft Basic Render/iu.test(
     renderer,
+  );
+}
+
+export function sanitizeRenderer(renderer) {
+  if (typeof renderer !== "string") return renderer;
+  return renderer.replace(/[\u0000-\u001f\u007f]/gu, "");
+}
+
+export function isL4Renderer(renderer) {
+  return (
+    typeof renderer === "string" &&
+    !softwareRenderer(renderer) &&
+    /ANGLE.*Vulkan.*NVIDIA L4\b/iu.test(renderer)
   );
 }
 
@@ -305,7 +319,7 @@ export function judgeFrames(
   const median = sorted[sorted.length >> 1];
   const slowest = sorted[Math.floor(sorted.length * 0.95)];
   if (!Number.isFinite(median) || !Number.isFinite(slowest)) return { empty: true };
-  const known = typeof renderer === "string";
+  const known = typeof renderer === "string" && renderer.trim().length > 0;
   const software = known && softwareRenderer(renderer);
   const judged = cores > 0 && load < cores && known && !software;
   let words = `1920x1080 frames: median ${median.toFixed(1)} ms, 95th ${slowest.toFixed(1)} ms, load ${load.toFixed(1)} on ${cores} cores`;
@@ -1231,13 +1245,13 @@ async function proveFrames(browser, base, requireL4) {
     // Fail closed: an unreadable renderer is recorded as unknown, so the frame samples stay unjudged.
     console.warn("Front proof could not read the WebGL renderer:", error);
   }
-  console.log("Front proof WebGL renderer:", renderer);
+  console.log("Front proof WebGL renderer:", sanitizeRenderer(renderer));
   if (requireL4) {
     record(
       "1920x1080",
       "frame sampling uses ANGLE Vulkan on the NVIDIA L4",
       true,
-      typeof renderer === "string" && /ANGLE.*Vulkan.*NVIDIA L4\b/iu.test(renderer),
+      isL4Renderer(renderer),
       "",
     );
   }

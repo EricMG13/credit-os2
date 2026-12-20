@@ -26,6 +26,38 @@ function installPageProbe(page) {
   );
 }
 
+export function frameCapForRate(rate = 1) {
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new RangeError(`Expected positive playback rate, got ${String(rate)}`);
+  }
+  return Math.ceil(90 / rate);
+}
+
+export function setOverlayPlaybackRate(overlay, rate) {
+  let count = 0;
+  if (!overlay) return count;
+  for (const animation of document.getAnimations()) {
+    const target = animation.effect?.target;
+    if (!target || (target !== overlay && !overlay.contains(target))) continue;
+    if (animation.playState !== "running") continue;
+    if (animation.updatePlaybackRate) animation.updatePlaybackRate(rate);
+    else animation.playbackRate = rate;
+    count += 1;
+  }
+  return count;
+}
+
+async function ensureOverlayPlaybackRate(page) {
+  const installed = await page.evaluate(
+    () => typeof window.__s7aSetOverlayPlaybackRate === "function",
+  );
+  if (!installed) {
+    await page.evaluate(
+      "window.__s7aSetOverlayPlaybackRate = (" + setOverlayPlaybackRate + "); undefined;",
+    );
+  }
+}
+
 async function diagnostics(page) {
   const result = await page.evaluate(() => window.__motionProbe.diagnostics);
   assert.deepEqual(result, { csp: [], styleElementsAdded: 0 });
@@ -90,75 +122,72 @@ async function backdropPress(page, dialog) {
 // The slowdown is done in the page: CDP Animation.setPlaybackRate did not reach these CSS
 // animations in headless Chromium (measured: getAnimations() kept playbackRate 1 and real time).
 async function armExit(dialog, rate = 1) {
-  await dialog.evaluate((node, rate) => {
-    const modal = node.parentElement;
-    const overlay = modal.parentElement;
-    const start = node.getBoundingClientRect().x;
-    const frames = [];
-    let slowed = false;
-    const committed = () =>
-      !node.isConnected ||
-      overlay.hasAttribute("data-exiting") ||
-      modal.hasAttribute("data-exiting");
-    overlay.dataset.sceneState = "open";
-    window.s7aExit = window.__motionProbe
-      .sample(overlay, {
-        click() {
-          const began = performance.now();
-          const capture = (time) => {
-            if (!committed()) {
-              if (performance.now() - began < 2500) requestAnimationFrame(capture);
-              return;
-            }
-            if (!slowed) {
-              slowed = true;
-              // Only animations running at the first committed frame are slowed; none are
-              // expected to start later in the same exit.
-              if (rate !== 1) {
-                for (const animation of document.getAnimations()) {
-                  const target = animation.effect?.target;
-                  if (!target || (target !== overlay && !overlay.contains(target))) continue;
-                  if (animation.playState !== "running") continue;
-                  if (animation.updatePlaybackRate) animation.updatePlaybackRate(rate);
-                  else animation.playbackRate = rate;
-                }
+  await ensureOverlayPlaybackRate(dialog.page());
+  const frameCap = frameCapForRate(rate);
+  await dialog.evaluate(
+    (node, { rate, frameCap }) => {
+      const modal = node.parentElement;
+      const overlay = modal.parentElement;
+      const start = node.getBoundingClientRect().x;
+      const frames = [];
+      let slowed = false;
+      const committed = () =>
+        !node.isConnected ||
+        overlay.hasAttribute("data-exiting") ||
+        modal.hasAttribute("data-exiting");
+      overlay.dataset.sceneState = "open";
+      window.s7aExit = window.__motionProbe
+        .sample(overlay, {
+          click() {
+            const began = performance.now();
+            const capture = (time) => {
+              if (!committed()) {
+                if (performance.now() - began < 2500) requestAnimationFrame(capture);
+                return;
               }
-            }
-            overlay.dataset.sceneState = "closed";
-            const connected = node.isConnected;
-            frames.push({
-              time,
-              x: connected ? node.getBoundingClientRect().x : null,
-              cssSlide: connected && modal.classList.contains("animate-out"),
-              framed: document.documentElement.dataset.csDrawer === "true",
-              rate: (() => {
-                // The common rate of every running animation on the modal, null if they differ.
-                const rates = document
-                  .getAnimations()
-                  .filter(
-                    (animation) =>
-                      animation.playState === "running" && animation.effect?.target === modal,
-                  )
-                  .map((animation) => animation.playbackRate);
-                return rates.length > 0 && rates.every((value) => value === rates[0])
-                  ? rates[0]
-                  : null;
-              })(),
-            });
-            if (connected && frames.length < 90 && performance.now() - began < 2500)
-              requestAnimationFrame(capture);
-          };
-          requestAnimationFrame(capture);
-        },
-      })
-      .then(
-        (probe) => ({ probe, frames, start }),
-        (error) => ({ error: String(error) }),
-      );
-  }, rate);
+              if (!slowed) {
+                slowed = true;
+                // Only animations running at the first committed frame are slowed; none are
+                // expected to start later in the same exit.
+                if (rate !== 1) window.__s7aSetOverlayPlaybackRate(overlay, rate);
+              }
+              overlay.dataset.sceneState = "closed";
+              const connected = node.isConnected;
+              frames.push({
+                time,
+                x: connected ? node.getBoundingClientRect().x : null,
+                cssSlide: connected && modal.classList.contains("animate-out"),
+                framed: document.documentElement.dataset.csDrawer === "true",
+                rate: (() => {
+                  // The common rate of every running animation on the modal, null if they differ.
+                  const rates = document
+                    .getAnimations()
+                    .filter(
+                      (animation) =>
+                        animation.playState === "running" && animation.effect?.target === modal,
+                    )
+                    .map((animation) => animation.playbackRate);
+                  return rates.length > 0 && rates.every((value) => value === rates[0])
+                    ? rates[0]
+                    : null;
+                })(),
+              });
+              if (connected && frames.length < frameCap && performance.now() - began < 2500)
+                requestAnimationFrame(capture);
+            };
+            requestAnimationFrame(capture);
+          },
+        })
+        .then(
+          (probe) => ({ probe, frames, start }),
+          (error) => ({ error: String(error) }),
+        );
+    },
+    { rate, frameCap },
+  );
 }
 
-function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
+export function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
   assert.ok(
     probe?.settled && !probe.overflow,
     name + " frame sample did not settle within its bounds",
@@ -202,9 +231,15 @@ function assertTravel({ probe, frames, start }, reduced, name, rate = 1) {
       travel.every(({ cssSlide }) => cssSlide),
       name + " slowed exit must be the CSS slide",
     );
+    const firstSlowed = frames.findIndex(({ rate: applied }) => applied === rate);
+    assert.ok(firstSlowed >= 0, name + " exit was not slowed");
+    const afterSlowed = frames.slice(firstSlowed);
+    const lastSlowed = afterSlowed.findLastIndex(({ rate: applied }) => applied === rate);
     assert.ok(
-      frames.some(({ rate: applied }) => applied === rate),
-      name + " exit was not slowed",
+      afterSlowed.slice(0, lastSlowed + 1).every(({ rate: applied }) => applied === rate) &&
+        afterSlowed.slice(lastSlowed + 1).every(({ rate: applied }) => applied === null) &&
+        afterSlowed.slice(lastSlowed + 1).filter(({ x }) => x !== null).length <= 1,
+      name + " exit rate did not stay at " + rate,
     );
   }
   const limit =
@@ -237,29 +272,34 @@ export async function checkDrawerPrintMidExit(page, dialog, artifact) {
       (node) => node.isConnected && node.closest("[data-exiting]") !== null,
       original,
     );
+    await ensureOverlayPlaybackRate(page);
     // Slowed in the page, as armExit does: CDP Animation.setPlaybackRate does not reach these
     // CSS animations. At 0.1 the exit outlasts the print check below.
-    await original.evaluate((node) => {
-      const overlay = node.closest('[data-motion="leaving"]');
-      for (const animation of document.getAnimations()) {
-        const target = animation.effect?.target;
-        if (!target || !overlay || (target !== overlay && !overlay.contains(target))) continue;
-        if (animation.playState !== "running") continue;
-        if (animation.updatePlaybackRate) animation.updatePlaybackRate(0.1);
-        else animation.playbackRate = 0.1;
-      }
+    const count = await original.evaluate((node) => {
+      return window.__s7aSetOverlayPlaybackRate(node.closest('[data-motion="leaving"]'), 0.1);
     });
-    await page.emulateMedia({ media: "print" });
+    assert.ok(count > 0, "Expected running exit animations on the leaving overlay");
     try {
-      // Undrawn: still mounted (mid-exit) with display: none.
-      const undrawn = await original.evaluate((node) => {
-        const overlay = node.closest('[data-motion="leaving"]');
-        return node.isConnected && overlay !== null && getComputedStyle(overlay).display === "none";
-      });
-      assert.equal(undrawn, true, "A leaving drawer must be mounted and undrawn in print");
-      if (artifact) await page.screenshot({ path: artifact });
+      await page.emulateMedia({ media: "print" });
+      try {
+        // Undrawn: still mounted (mid-exit) with display: none.
+        const undrawn = await original.evaluate((node) => {
+          const overlay = node.closest('[data-motion="leaving"]');
+          return (
+            node.isConnected && overlay !== null && getComputedStyle(overlay).display === "none"
+          );
+        });
+        assert.equal(undrawn, true, "A leaving drawer must be mounted and undrawn in print");
+        if (artifact) await page.screenshot({ path: artifact });
+      } finally {
+        if (!page.isClosed()) await page.emulateMedia({ media: "screen" });
+      }
     } finally {
-      await page.emulateMedia({ media: "screen" });
+      if (!page.isClosed()) {
+        await original.evaluate((node) => {
+          window.__s7aSetOverlayPlaybackRate(node.closest('[data-motion="leaving"]'), 1);
+        });
+      }
     }
     await page.waitForFunction((node) => !node.isConnected, original, { timeout: 3000 });
   } finally {
