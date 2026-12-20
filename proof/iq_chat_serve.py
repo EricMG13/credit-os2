@@ -131,7 +131,7 @@ def _seed_spending(accounts_dir: Path, admin_id: int, journey: str) -> None:
                 now=now,
             )
             if not isinstance(sent, Sent):
-                raise RuntimeError("Unable to seed prior IQ chat spending.")
+                raise TypeError("Unable to seed prior IQ chat spending.")
             gen = chat.acquire_generation(db, sent.answer.id)
             if gen is None or not chat.begin_send(db, sent.answer.id, gen, holds.CAP, now=now):
                 raise RuntimeError("Unable to authorise seeded IQ chat turn.")

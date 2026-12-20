@@ -294,18 +294,18 @@ def test_it_is_imported_by_nothing_in_the_app() -> None:
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(path))
             for node in ast.walk(tree):
-                if isinstance(node, ast.Import) and any(
+                direct = isinstance(node, ast.Import) and any(
                     a.name == "iq_chat_serve" or a.name.startswith("proof.iq_chat_serve")
                     for a in node.names
-                ):
-                    offenders.append(path.relative_to(ROOT).as_posix())
-                elif isinstance(node, ast.ImportFrom) and (
+                )
+                relative = isinstance(node, ast.ImportFrom) and (
                     (node.module or "") in ("proof.iq_chat_serve", "iq_chat_serve")
                     or (
                         node.module == "proof"
                         and any(a.name == "iq_chat_serve" for a in node.names)
                     )
-                ):
+                )
+                if direct or relative:
                     offenders.append(path.relative_to(ROOT).as_posix())
             if "iq_chat_serve" in source:
                 offenders.append(path.relative_to(ROOT).as_posix())
