@@ -171,3 +171,25 @@ def test_m2_r1_fenced_headings_and_empty_h3(read_call) -> None:
         assert read_call(parse_source(masked), portfolio=False) is None
     empty = read_call(parse_source(_md("Final Action Bias: Core Hold.", " ")), portfolio=False)
     assert empty == ModelCall(ACTION_BIAS_LABEL, "Core Hold")
+
+
+def test_m2_r2_reopened_fence_and_single_space_headings(read_call) -> None:
+    b, p, pp = "Final Action Bias:", "Final Sizing Posture:", "Portfolio posture"
+    hold, inc = ModelCall(ACTION_BIAS_LABEL, "Core Hold"), ModelCall(SIZING_LABEL, "Include")
+    cases = [
+        (_md(f"### \n\n{p} Include.", pp), True, None),
+        (_md(f"## \n\n{b} Core Hold."), False, None),
+        (_md(f"# \n\n{b} Core Hold."), False, None),
+        (_md(f"```\nx\n```md\n<!--\n{b} Core Hold.\n-->\n```"), False, None),
+        (_md(f"``` <!--\nx\n```\n{b} Core Hold."), False, None),
+        (_md(f"```\nx\n```md\n## Findings \n### {pp} \n{p} Include.\n```"), True, inc),
+    ]
+    for op in ("```", "  ```"):
+        r = f"{op}\nx\n```md\n"
+        cases.append((_md(f"{r}## Gaps\n{b} Core Hold.\n```"), False, None))
+        cases.append((_md(f"{r}### Action bias\n{p} Include.\n```", pp), True, None))
+        kept = f"## Summary\n\n{r}## Findings\n### Action bias\n{b} Core Hold.\n```\n"
+        cases.append((kept, False, hold))
+        cases.append((_md(f"{b} Core Hold.\n\n{r}## Gaps\n{b} Avoid.\n```"), False, hold))
+    for md, port, exp in cases:
+        assert read_call(parse_source(md), portfolio=port) == exp

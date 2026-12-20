@@ -124,9 +124,7 @@ def _mark(
         by_id = {
             row.id: row
             for row in views
-            if row.kind == "recommendation"
-            and row.state == "published"
-            and row.label == "public"
+            if row.kind == "recommendation" and row.state == "published" and row.label == "public"
         }
         chosen = by_id[lead.leader.id]
         grade = chosen.grade or ""

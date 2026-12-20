@@ -15,56 +15,25 @@ from deploy_workflow.iq.direction import (
 )
 
 
-def _strip_fenced(lines: list[tuple[int, str]], fenced: bool) -> tuple[list[tuple[int, str]], bool]:
-    """Drop fence markers and fenced lines, carrying `fenced` across blocks."""
-    kept: list[tuple[int, str]] = []
-    for number, line in lines:
-        if line.lstrip().startswith(prose_checks.FENCE):
-            fenced = not fenced
-            continue
-        if not fenced:
-            kept.append((number, line))
-    return kept, fenced
-
-
-def _findings_lines(sections: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
-    """Return `(heading, line)` pairs for sentence lines inside `## Findings` H3 and subsections."""
-    out: list[tuple[str, str]] = []
-    parent = ""
-    h3_heading: str | None = None
-    fenced = False
+def _sections_markdown(sections: Sequence[Mapping[str, Any]]) -> str:
+    """Rebuild heading and text lines in order for `prose_checks.findings_sentence_lines`."""
+    lines: list[str] = []
     for section in sections:
-        level = int(section["level"])
-        heading = str(section["heading"]).strip()
-        if not fenced:
-            if level <= 2:
-                parent = heading if level == 2 else ""
-                h3_heading = None
-            elif level == 3:
-                h3_heading = heading if parent == "Findings" else None
+        hashes = "#" * int(section["level"])
+        lines.append(f"{hashes} {section['heading']}")
         for block in section.get("blocks", ()):
-            if block.get("type") != "text":
-                continue
-            start = int(block["line"])
-            lines = str(block["text"]).split("\n")
-            kept, fenced = _strip_fenced(
-                [(start + index, line) for index, line in enumerate(lines)], fenced
-            )
-            if h3_heading is None or not kept:
-                continue
-            for item in prose_checks._sentence_lines(kept):
-                if item.text.strip():
-                    out.append((h3_heading, item.text))
-    return out
+            if block.get("type") == "text":
+                lines.append(str(block["text"]))
+    return "\n".join(lines)
 
 
 def read_call(sections: Sequence[Mapping[str, Any]], *, portfolio: bool) -> ModelCall | None:
     """Return the parsed CP-6 ModelCall when single and valid, else None."""
-    lines = _findings_lines(sections)
+    lines = prose_checks.findings_sentence_lines(_sections_markdown(sections))
     for sizing in (portfolio, not portfolio):
         values = [
             extracted
-            for heading, line in lines
+            for heading, _, line in lines
             if (extracted := markdown_delivery.extract_call_value(heading, line, sizing=sizing))
             is not None
         ]
