@@ -1,0 +1,330 @@
+"""IQ Slice 2 chain execution, recovery, and thesis-drift tracking."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime
+
+from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq import chat, spend, view_first
+from deploy_workflow.iq.chains_plan import (
+    AdvanceRequest,
+    AdvanceResult,
+    Chain,
+    ChainMode,
+    ChainRevisionConflict,
+    ChainSpec,
+    ChainStep,
+    PlannedChain,
+    PlannedStep,
+    StartResult,
+    ThesisDrift,
+    _validate_plan,
+    advance_to_dict,
+    chain_to_dict,
+    hold_percent_text,
+    plan_chain,
+    plan_to_dict,
+)
+
+__all__ = [
+    "AdvanceRequest",
+    "AdvanceResult",
+    "Chain",
+    "ChainMode",
+    "ChainRevisionConflict",
+    "ChainSpec",
+    "ChainStep",
+    "PlannedChain",
+    "PlannedStep",
+    "StartResult",
+    "ThesisDrift",
+    "advance_next_step",
+    "advance_to_dict",
+    "chain_to_dict",
+    "hold_percent_text",
+    "on_step_finished",
+    "plan_chain",
+    "plan_to_dict",
+    "recover_interrupted",
+    "start_chain",
+    "thesis_status",
+]
+
+_STEP_ENDS = frozenset({"ready", *chat._ANSWER_ENDS})
+_TERMINAL = frozenset({"ready", "failed"})
+_ACTIVE_STEP = frozenset({"queued", "running", "needs_you", "stopped"})
+_RUNNABLE = frozenset({"queued", "needs_you", "stopped"})
+_UP_CH = "UPDATE iq_chains SET state = ?, rev = ?, updated_at = ? WHERE id = ?"
+_UP_ST = "UPDATE iq_chain_steps SET state = ? WHERE chain_id = ? AND idx = ?"
+_UP_ST_C = "UPDATE iq_chain_steps SET state = ?, cause = ? WHERE chain_id = ? AND idx = ?"
+
+
+@contextmanager
+def _tx(db: sqlite3.Connection) -> Iterator[None]:
+    if db.in_transaction:
+        with chat._savepoint(db):
+            yield
+        return
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        db.rollback()
+        raise
+    db.commit()
+
+
+def _to_step(r: sqlite3.Row) -> ChainStep:
+    c, i, s, tk, dp, rq, st, m, h, cs = r
+    d, q = tuple(json.loads(str(dp))), tuple(json.loads(str(rq)))
+    tk_s, cs_s = None if tk is None else str(tk), None if cs is None else str(cs)
+    m_i, h_i = None if m is None else int(m), None if h is None else int(h)
+    return ChainStep(str(c), int(i), str(s), tk_s, d, q, str(st), m_i, h_i, cs_s)
+
+
+def _load_chain(db: sqlite3.Connection, chain_id: str) -> Chain:
+    row = db.execute("SELECT * FROM iq_chains WHERE id = ?", (chain_id,)).fetchone()
+    if row is None:
+        raise LookupError("Not found.")
+    q = "SELECT * FROM iq_chain_steps WHERE chain_id = ? ORDER BY idx"
+    ss = tuple(_to_step(r) for r in db.execute(q, (chain_id,)).fetchall())
+    a, b, c, d, e, f, g, h, i, j, k = row
+    tv = None if f is None else int(f)
+    return Chain(str(a), str(b), int(c), str(d), e, tv, g, str(h), int(i), str(j), str(k), ss)
+
+
+def _find_active(db: sqlite3.Connection, sid: str, plan_key: str) -> Chain | None:
+    row = db.execute(
+        "SELECT id FROM iq_chains WHERE session_id = ? AND plan_key = ? "
+        "AND state NOT IN ('ready', 'failed')",
+        (sid, plan_key),
+    ).fetchone()
+    return None if row is None else _load_chain(db, str(row[0]))
+
+
+def start_chain(
+    db: sqlite3.Connection, *, session_id: str, owner_id: int, plan: PlannedChain, now: datetime
+) -> StartResult:
+    """Create a chain row or return the active chain matching `(session_id, plan_key)`."""
+    sid, oid = view_first._vtext(session_id, "session_id"), view_first._pint(owner_id, "owner_id")
+    steps = _validate_plan(plan)
+    ts = utc_text(now)
+    with _tx(db):
+        view_first._check_scope(db, oid, sid, None, plan.thesis_version_id)
+        if (existing := _find_active(db, sid, plan.plan_key)) is not None:
+            return StartResult(existing, False)
+        cid, p, jd = uuid.uuid4().hex, plan, json.dumps
+        cv = (cid, sid, oid, p.plan_key, p.mode, p.thesis_version_id, p.evidence_outcome, ts, ts)
+        rows = [
+            (cid, s.idx, s.skill_id, s.topic_key, jd(s.depends_on), jd(s.required_points))
+            for s in steps
+        ]
+        try:
+            q_st = "INSERT INTO iq_chain_steps VALUES(?,?,?,?,?,?,'queued',NULL,NULL,NULL)"
+            with chat._savepoint(db):
+                db.execute("INSERT INTO iq_chains VALUES(?,?,?,?,?,?,?,'queued',1,?,?)", cv)
+                db.executemany(q_st, rows)
+        except sqlite3.IntegrityError:
+            if (winner := _find_active(db, sid, plan.plan_key)) is not None:
+                return StartResult(winner, False)
+            raise
+        return StartResult(_load_chain(db, cid), True)
+
+
+def _next_runnable(steps: tuple[ChainStep, ...]) -> ChainStep | None:
+    for st in steps:
+        if st.state in _RUNNABLE and all(steps[d].state == "ready" for d in st.depends_on):
+            return st
+    return None
+
+
+def _pause_result(
+    db: sqlite3.Connection, ch: Chain, step: ChainStep, missing: tuple[str, ...], ts: str
+) -> AdvanceResult:
+    if step.state not in ("needs_you", "stopped"):
+        db.execute(_UP_ST, ("needs_you", ch.id, step.idx))
+    db.execute(_UP_CH, ("needs_you", ch.rev + 1, ts, ch.id))
+    ch2 = _load_chain(db, ch.id)
+    cause = "view_first" if missing else "confirm"
+    return AdvanceResult("needs_you", ch2, ch2.steps[step.idx], missing, cause, None, None)
+
+
+def _send_step(
+    db: sqlite3.Connection,
+    ctx: tuple[spend.Spend, Chain, ChainStep],
+    req: AdvanceRequest,
+    now: datetime,
+) -> AdvanceResult:
+    sp, ch, step = ctx
+    ts, sess = utc_text(now), chat.session(db, ch.session_id)
+    prompt = req.step_prompt or f"/{step.skill_id} {step.topic_key or ''}".strip()
+    sent = sp.send(
+        db,
+        sess,
+        rev=sess.rev,
+        text=prompt,
+        pins=req.pins,
+        private_pick=req.private_pick,
+        accept_private=req.accept_private,
+        seat_tokens=req.seat_tokens,
+        now=now,
+    )
+    if isinstance(sent, spend.Refused):
+        if step.state != "stopped":
+            db.execute(_UP_ST_C, ("stopped", sent.cause, ch.id, step.idx))
+        ch_st, res_st, cause, a_id, h_id = "stopped", "refused", sent.cause, None, None
+    else:
+        db.execute(
+            "UPDATE iq_chain_steps SET state = 'running', message_id = ?, hold_id = ?, "
+            "cause = NULL WHERE chain_id = ? AND idx = ?",
+            (sent.answer.id, sent.hold.id, ch.id, step.idx),
+        )
+        ch_st, res_st, cause, a_id, h_id = "running", "running", None, sent.answer.id, sent.hold.id
+    db.execute(_UP_CH, (ch_st, ch.rev + 1, ts, ch.id))
+    ch2 = _load_chain(db, ch.id)
+    return AdvanceResult(res_st, ch2, ch2.steps[step.idx], (), cause, a_id, h_id)
+
+
+def advance_next_step(
+    db: sqlite3.Connection, sp: spend.Spend, req: AdvanceRequest, *, now: datetime
+) -> AdvanceResult:
+    """Validate preconditions and advance at most one runnable step with one hold."""
+    view_first._pint(req.rev, "rev")
+    if req.confirm_step_idx is not None and type(req.confirm_step_idx) is not int:
+        raise TypeError("confirm_step_idx must be an integer.")
+    if req.step_prompt is not None:
+        view_first._vtext(req.step_prompt, field="step_prompt")
+    cid = view_first._vtext(req.chain_id, "chain_id")
+    oid = view_first._pint(req.owner_id, "owner_id")
+    ts = utc_text(now)
+    with _tx(db):
+        ch = _load_chain(db, cid)
+        if ch.owner_id != oid:
+            raise LookupError("Not found.")
+        if ch.rev != req.rev:
+            raise ChainRevisionConflict(ch.rev)
+        busy = ch.state in _TERMINAL or any(s.state == "running" for s in ch.steps)
+        if busy or (step := _next_runnable(ch.steps)) is None:
+            return AdvanceResult(ch.state, ch, None, (), None, None, None)
+        missing = view_first.missing_points(
+            db,
+            owner_id=ch.owner_id,
+            required=step.required_points,
+            session_id=ch.session_id,
+            chain_id=ch.id,
+            thesis_version_id=ch.thesis_version_id,
+        )
+        if missing or (ch.mode == "grill" and req.confirm_step_idx != step.idx):
+            return _pause_result(db, ch, step, missing, ts)
+        return _send_step(db, (sp, ch, step), req, now)
+
+
+def _aggregate_state(mode: ChainMode, steps: tuple[ChainStep, ...]) -> str:
+    if all(s.state == "ready" for s in steps):
+        return "ready"
+    if any(s.state == "failed" for s in steps) and not any(s.state in _ACTIVE_STEP for s in steps):
+        return "failed"
+    for st in ("running", "stopped", "needs_you"):
+        if any(s.state == st for s in steps):
+            return st
+    return "needs_you" if mode == "guided" and _next_runnable(steps) else "queued"
+
+
+def _block_dependents(
+    db: sqlite3.Connection, chain_id: str, failed_idx: int, steps: tuple[ChainStep, ...]
+) -> None:
+    blocked, changed = {failed_idx}, True
+    while changed:
+        changed = False
+        for s in steps:
+            hit = any(d in blocked for d in s.depends_on)
+            if s.idx not in blocked and s.state in _RUNNABLE and hit:
+                blocked.add(s.idx)
+                db.execute(_UP_ST, ("blocked", chain_id, s.idx))
+                changed = True
+
+
+def on_step_finished(
+    db: sqlite3.Connection, message_id: int, end_state: str, *, now: datetime
+) -> Chain | None:
+    """Record step completion/failure/stop, block dependents on failure, and update chain."""
+    mid = view_first._pint(message_id, "message_id")
+    if not isinstance(end_state, str):
+        raise TypeError("end_state must be a string.")
+    if end_state not in _STEP_ENDS:
+        raise ValueError(f"Unsupported step end state: {end_state}")
+    ts = utc_text(now)
+    with _tx(db):
+        row = db.execute(
+            "SELECT chain_id, idx, state FROM iq_chain_steps WHERE message_id = ?", (mid,)
+        ).fetchone()
+        if row is None:
+            return None
+        cid, idx, cur = str(row[0]), int(row[1]), str(row[2])
+        if cur != "running":
+            return _load_chain(db, cid)
+        if end_state in ("ready", "complete"):
+            step_state, cause = "ready", None
+        elif end_state == "interrupted":
+            step_state, cause = "stopped", "interrupted"
+        else:
+            mrow = db.execute("SELECT cause FROM messages WHERE id = ?", (mid,)).fetchone()
+            mc = None if mrow is None else mrow[0]
+            step_state = "failed"
+            cause = str(mc) if mc is not None else (None if end_state == "failed" else end_state)
+        db.execute(_UP_ST_C, (step_state, cause, cid, idx))
+        ch = _load_chain(db, cid)
+        if step_state == "failed":
+            _block_dependents(db, cid, idx, ch.steps)
+            ch = _load_chain(db, cid)
+        db.execute(_UP_CH, (_aggregate_state(ch.mode, ch.steps), ch.rev + 1, ts, cid))
+        return _load_chain(db, cid)
+
+
+def recover_interrupted(
+    db: sqlite3.Connection, message_ids: Sequence[int], *, now: datetime
+) -> tuple[Chain, ...]:
+    """Mark interrupted running steps `'stopped'` with `cause='interrupted'`."""
+    if isinstance(message_ids, str | bytes | bytearray | memoryview):
+        raise TypeError("message_ids must be a sequence of integers.")
+    mids = tuple(view_first._pint(m, "message_id") for m in message_ids)
+    ts = utc_text(now)
+    touched: dict[str, None] = {}
+    with _tx(db):
+        for mid in mids:
+            row = db.execute(
+                "SELECT chain_id,idx FROM iq_chain_steps WHERE message_id=? AND state='running'",
+                (mid,),
+            ).fetchone()
+            if row is not None:
+                cid, idx = str(row[0]), int(row[1])
+                db.execute(_UP_ST_C, ("stopped", "interrupted", cid, idx))
+                touched[cid] = None
+        for cid in touched:
+            ch = _load_chain(db, cid)
+            if ch.state not in _TERMINAL:
+                db.execute(_UP_CH, ("stopped", ch.rev + 1, ts, cid))
+        return tuple(_load_chain(db, cid) for cid in touched)
+
+
+def thesis_status(db: sqlite3.Connection, chain: Chain) -> ThesisDrift | None:
+    """Compare a chain's pinned thesis version against the latest version of that idea."""
+    oid = view_first._pint(chain.owner_id, "owner_id")
+    if chain.thesis_version_id is None:
+        return None
+    tv_id = view_first._pint(chain.thesis_version_id, "thesis_version_id")
+    row = db.execute(
+        "SELECT tv.n,(SELECT max(n) FROM thesis_versions WHERE idea_id=tv.idea_id) "
+        "FROM thesis_versions tv JOIN ideas i ON i.id=tv.idea_id WHERE tv.id=? AND i.owner_id=?",
+        (tv_id, oid),
+    ).fetchone()
+    if row is None:
+        return None
+    pn = int(row[0])
+    ln = pn if row[1] is None else int(row[1])
+    return ThesisDrift(pn, ln, ln > pn, f"written against version {pn}" if ln > pn else None)
