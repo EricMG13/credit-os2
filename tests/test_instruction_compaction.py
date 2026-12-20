@@ -29,6 +29,7 @@ from tools.instruction_compaction import (
 )
 from tools.instruction_compaction_probe import (
     Probe,
+    _cli_result,
     answer,
     claude_cli,
     main,
@@ -329,3 +330,65 @@ def test_make_probes_and_probe_module_hardening(tmp_path: Path) -> None:
     assert saved.read_text(encoding="utf-8") == original_saved
     assert not any("Grade each answer" in p for p in prompts_seen)
     assert all(not run["valid"] and run["marks"] == {} for run in result["runs"])
+
+
+def test_cli_result_prefers_bounded_error_result() -> None:
+    payload = {"is_error": True, "result": "quota exhausted", "modelUsage": {"pad": "x" * 2000}}
+    done = subprocess.CompletedProcess(["claude"], 0, stdout=json.dumps(payload), stderr="")
+    text, err = _cli_result(done)
+    assert text is None
+    assert "quota exhausted" in err
+
+    long_payload = {"is_error": True, "result": "e" * 3000}
+    done_long = subprocess.CompletedProcess(
+        ["claude"], 0, stdout=json.dumps(long_payload), stderr=""
+    )
+    _, long_err = _cli_result(done_long)
+    assert len(long_err) == 1500
+
+    empty_payload = {"is_error": True, "result": None}
+    done_empty = subprocess.CompletedProcess(
+        ["claude"], 0, stdout=json.dumps(empty_payload), stderr="stderr tail"
+    )
+    _, empty_err = _cli_result(done_empty)
+    assert "stderr tail" in empty_err
+
+
+def test_make_probes_rejects_non_scalar_answer_keys() -> None:
+    passage = "## Rule 1\n\nThreshold is 42x. " + ("detail " * 80)
+    body = passage + "\n\n## Padding\n\n" + ("word " * 800)
+    text = _instructions(("m0.md", body))
+    bad_keys: tuple[object, ...] = ([], {}, None, "   ")
+    replies = iter(json.dumps({"question": "What?", "answer_key": k}) for k in bad_keys)
+
+    def bad_writer(_prompt: str, _system: str, _effort: str) -> str:
+        return next(replies)
+
+    for _ in bad_keys:
+        assert make_probes("CP-TEST", text, bad_writer, "low") == []
+
+    def scalar_writer(_prompt: str, _system: str, _effort: str) -> str:
+        return json.dumps({"question": "What?", "answer_key": 42})
+
+    scalar_probes = make_probes("CP-TEST", text, scalar_writer, "low")
+    assert len(scalar_probes) == 1
+    assert scalar_probes[0]["answer_key"] == "42"
+
+
+def test_probe_module_skips_grade_when_probes_empty(tmp_path: Path) -> None:
+    folder = tmp_path / "instructions"
+    out = tmp_path / "out"
+    folder.mkdir()
+    out.mkdir()
+    text = _instructions(("m0.md", "small body\n"))
+    (folder / "CP-EMPTY.md").write_text(text, encoding="utf-8")
+    (out / "CP-EMPTY.probes.json").write_text("[]\n", encoding="utf-8")
+    prompts_seen: list[str] = []
+
+    def non_empty_answers_call(prompt: str, _system: str, _effort: str) -> str:
+        prompts_seen.append(prompt)
+        return json.dumps({"answers": {"q1": "something"}, "registers": []})
+
+    result = probe_module("CP-EMPTY", Probe(folder, out, 1, non_empty_answers_call, "low"))
+    assert not any("Grade each answer" in p for p in prompts_seen)
+    assert all(run["valid"] and run["marks"] == {} for run in result["runs"])

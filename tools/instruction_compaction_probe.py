@@ -129,8 +129,12 @@ def _cli_result(done: subprocess.CompletedProcess[str]) -> tuple[str | None, str
         envelope = json.loads(done.stdout)
     except json.JSONDecodeError as exc:
         return None, f"invalid JSON from claude CLI: {exc}: {done.stdout[-1500:]}"
-    if not isinstance(envelope, dict) or envelope.get("is_error"):
+    if not isinstance(envelope, dict):
         return None, raw_error
+    if envelope.get("is_error"):
+        err_result = envelope.get("result")
+        detail = str(err_result).strip()[:1500] if err_result is not None else ""
+        return None, detail or raw_error
     result = envelope.get("result")
     return ("" if result is None else str(result)), ""
 
@@ -236,7 +240,9 @@ def make_probes(module: str, text: str, call: Caller, effort: str) -> list[dict[
         answer_key = reply.get("answer_key")
         if not isinstance(question, str) or not question.strip():
             return {}
-        if answer_key is None or (isinstance(answer_key, str) and not answer_key.strip()):
+        if not isinstance(answer_key, (str, int, float, bool)):
+            return {}
+        if isinstance(answer_key, str) and not answer_key.strip():
             return {}
         return {
             "source": name,
@@ -358,7 +364,7 @@ def probe_module(module: str, probe: Probe) -> dict[str, Any]:
             "valid": bool(answers),
             **({} if answers else {"raw_reply": raw[:4000]}),
             "answers": answers,
-            "marks": grade(probes, answers, call) if answers else {},
+            "marks": grade(probes, answers, call) if answers and probes else {},
             "registers": register_check(truth, reply.get("registers")),
             "reads": reads,
             "read_bytes": read_bytes,
