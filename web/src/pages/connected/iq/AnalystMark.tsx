@@ -10,7 +10,7 @@ const KIND_WORDS = {
   reviewed: "Reviewed",
 } as const;
 const DASHED = "border border-dashed border-border-container ring-0";
-const FILLED = "bg-surface-inverse text-text-on-action ring-0";
+const FILLED = "border border-border-control bg-surface-inverse text-text-on-action ring-0";
 const FILLED_DASHED = "border border-dashed border-border-control ring-0";
 
 /** Full name, kind, earlier-run note, others, and model difference: hover text and label. */

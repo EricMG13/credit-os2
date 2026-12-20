@@ -31,6 +31,7 @@ describe("AnalystMark Order 1", () => {
     const { rerender } = render(<AnalystMark mark={run({ differs: false })} />);
     const rec = screen.getByRole("img", { name: /Analyst A, Recommendation/u });
     expect(rec).toHaveAttribute("data-fill", "filled");
+    expect(rec.querySelector("span")).toHaveClass("border-border-control", "bg-surface-inverse");
     expect(rec).toHaveAttribute("data-outline", "solid");
     expect(rec).toHaveTextContent("AA");
     expect(rec).not.toHaveAttribute("data-differs");
@@ -67,6 +68,7 @@ describe("AnalystMark Order 1", () => {
     render(<AnalystMark mark={issuer({ dashed: true, others: 1, differs: true })} />);
     const mark = screen.getByRole("img", { name: /Analyst B, Recommendation/u });
     expect(mark).toHaveAttribute("data-outline", "dashed");
+    expect(mark.querySelector("span")).toHaveClass("border-dashed", "border-border-control");
     expect(mark).toHaveAttribute("data-differs", "true");
     expect(mark).toHaveTextContent("AB+1");
     expect(within(mark).getByText("+1")).toBeVisible();

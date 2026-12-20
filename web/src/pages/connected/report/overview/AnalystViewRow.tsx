@@ -124,6 +124,9 @@ function ComparisonLine({ comparison }: { comparison: Comparison }) {
   );
 }
 
+const LEADER_CLS =
+  "border border-border-control bg-surface-inverse text-text-on-action ring-0";
+
 function LeadingSection({ leading }: { leading: LeadingBlock }) {
   const { leader, comparison, followers, withdrawn } = leading;
   const leaderRun = leader === null ? null : runLine(leader);
@@ -139,7 +142,7 @@ function LeadingSection({ leading }: { leading: LeadingBlock }) {
       {leader === null ? null : (
         <div className="flex flex-col gap-1.5">
           <div className={metaRow}>
-            <Badge size="sm" color="gray" className="bg-surface-inverse text-text-on-action ring-0">
+            <Badge size="sm" color="gray" className={LEADER_CLS}>
               {leader.grade}
             </Badge>
             <span className="font-medium text-text-primary">{leader.author.name}</span>
@@ -181,7 +184,9 @@ function LeadingSection({ leading }: { leading: LeadingBlock }) {
 
 function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawControl }) {
   const notes = [...reply.notes].sort((a, b) => b.committedAt.localeCompare(a.committedAt));
-  const leading = reply.leading ?? null;
+  const l = reply.leading;
+  const leading =
+    l && (l.leader !== null || l.followers.length > 0 || l.withdrawn.length > 0) ? l : null;
   if (!leading && notes.length + reply.reviewed.length + reply.withdrawn.length === 0) {
     return <p className="text-small text-text-secondary">No analyst has commented yet</p>;
   }

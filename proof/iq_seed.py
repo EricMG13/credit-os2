@@ -87,6 +87,7 @@ _BIAS_TEXT = (
 )
 _Z1 = _cp6("Final Sizing Posture: Include.", heading="Portfolio posture")
 _B1 = _cp6("Final Action Bias: Core Hold.", bottom="Not assessable: missing data.")
+_BIAS_NAMES = {"N2": "Neutral Corp", "U2": "Underweight Corp"}
 _ORDER1 = (
     _Run("P1", "XP", "Example P", JUNE, JULY, cp6=_cp6("Final Action Bias: Watchlist.")),
     _bias_run("P2", "XP", "Example P", "Core Hold"),
@@ -96,7 +97,7 @@ _ORDER1 = (
     _Run("B1", "XB", "Example B", cp6=_B1),
     _bias_run("C1", "XC", "Example C", "Core Hold.\n\nFinal Action Bias: Avoid"),
     *(
-        _bias_run(f, f"X{f}", f"Example {f}", b)
+        _bias_run(f, f"X{f}", _BIAS_NAMES.get(f, f"Example {f}"), b)
         for f, b in (pair.split(":", 1) for pair in _BIAS_TEXT.split(","))
     ),
     _bias_run("Q1", "XQ", "Example Q", "Avoid", case_kind="private"),
@@ -170,7 +171,7 @@ def _write(
         "publicationVerified": True,
     }
     summary = json.dumps(record)
-    run_content = json.dumps({**asdict(run), "pathway": run.pathway})
+    run_content = json.dumps({k: v for k, v in asdict(run).items() if k != "cp6" or v is not None})
     hashes = [
         hashlib.sha256(f"{purpose}:{run_content}".encode()).hexdigest()
         for purpose in ("delivery", "workflow", "completion", "fingerprint")

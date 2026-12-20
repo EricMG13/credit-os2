@@ -30,27 +30,28 @@ async function expectMark(scope, expected, label) {
   assert.equal(count, 1, `${label}: one mark`);
   const held = marks.first();
   const tri = (await held.locator('[data-shape="triangle"]').count()) > 0;
+  const d = await held.getAttribute("data-differs");
   const actual = [
     (await held.innerText()).replace(/\s+/gu, ""),
     await held.getAttribute("data-outline"),
     await held.getAttribute("data-fill"),
-    (await held.getAttribute("data-differs")) === "true",
+    d === "true" || (d === null ? false : d),
     tri,
   ];
   assert.deepEqual(actual, expected, label);
   const aria = await held.getAttribute("aria-label");
   assert.equal(await held.getAttribute("title"), aria, `${label}: title`);
   assert.ok(aria?.includes("Recommendation"), `${label}: Recommendation`);
-  if (expected[3]) assert.ok(aria?.includes("differs from the model"), `${label}: differs`);
+  assert.equal(Boolean(aria?.includes("differs from the model")), expected[3], `${label}: diff`);
 }
 
-async function verifyContrast(page) {
-  const ratios = await page.evaluate(() => {
+async function verifyContrast(page, targets) {
+  await page.evaluate((specs) => {
+    const prev = document.documentElement.dataset.theme ?? "light";
     const lum = (css) => {
-      const rgb = css.match(/\d+/gu).slice(0, 3);
-      return rgb
-        .map((n) => (Number(n) / 255 <= 0.03928 ? n / 3294.6 : ((n / 255 + 0.055) / 1.055) ** 2.4))
-        .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const c = css.match(/[\d.]+/gu).slice(0, 3);
+      const f = (n) => (n / 255 <= 0.03928 ? n / 3294.6 : ((n / 255 + 0.055) / 1.055) ** 2.4);
+      return c.map(f).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
     };
     const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     const bgOf = (el) => {
@@ -60,16 +61,33 @@ async function verifyContrast(page) {
       }
       return 1;
     };
-    const mark = document.querySelector('[data-fill="filled"][data-differs="true"]');
-    const badge = mark?.querySelector("span");
-    const tri = mark?.querySelector('[data-shape="triangle"]');
-    if (!badge || !tri) throw new Error("Missing filled differing mark or triangle");
-    return {
-      badge: ratio(lum(getComputedStyle(badge).color), bgOf(badge)),
-      triangle: ratio(lum(getComputedStyle(tri).color), bgOf(tri.parentElement ?? badge)),
-    };
-  });
-  assert.ok(ratios.badge >= 4.5 && ratios.triangle >= 4.5, JSON.stringify(ratios));
+    const probe = document.body.appendChild(document.createElement("div"));
+    probe.style.cssText =
+      "position:fixed;visibility:hidden;" +
+      "background:var(--color-surface-inverse);color:var(--color-text-on-action)";
+    try {
+      for (const next of ["light", "dark", "dim"]) {
+        document.documentElement.dataset.theme = next;
+        const { backgroundColor: wantBg, color: wantFg } = getComputedStyle(probe);
+        for (const [label, badgeSel, triSel] of specs) {
+          const badge = document.querySelector(badgeSel);
+          const tri = triSel ? document.querySelector(triSel) : null;
+          if (!badge || (triSel && !tri)) throw new Error(`${next} ${label}: missing`);
+          const bs = getComputedStyle(badge);
+          const text = ratio(lum(bs.color), lum(bs.backgroundColor));
+          const border = ratio(lum(bs.borderTopColor), bgOf(badge.parentElement));
+          const triR = tri ? ratio(lum(getComputedStyle(tri).color), bgOf(tri.parentElement)) : 5;
+          if (bs.backgroundColor !== wantBg || bs.color !== wantFg)
+            throw new Error(`${next} ${label}: token ${bs.backgroundColor} ${bs.color}`);
+          if (parseFloat(bs.borderTopWidth) < 1 || text < 4.5 || border < 3 || triR < 4.5)
+            throw new Error(`${next} ${label}: contrast ${text} ${border} ${triR}`);
+        }
+      }
+    } finally {
+      probe.remove();
+      document.documentElement.dataset.theme = prev;
+    }
+  }, targets);
 }
 
 async function checkLibrary(context, endpoint, artifacts) {
@@ -96,16 +114,19 @@ async function checkLibrary(context, endpoint, artifacts) {
     const sb = await slot.boundingBox();
     const mb = await slot.locator("[data-outline]").boundingBox();
     assert.ok(sb && mb && mb.x + mb.width <= sb.x + sb.width + 0.5, "w-20 fits AB+1 + triangle");
-    await verifyContrast(page);
+    const s = '[data-fill="filled"][data-outline="solid"][data-differs="true"]';
+    const d = '[data-fill="filled"][data-outline="dashed"]';
+    await verifyContrast(page, [
+      ["solid", `${s} > span:first-child`, `${s} [data-shape="triangle"]`],
+      ["dashed", `${d} > span:first-child`],
+    ]);
     const pMark = ["AB+1", "solid", "filled", true, true];
     const wDashed = ["AA", "dashed", "filled", false, false];
     const nSolid = ["AA", "solid", "filled", true, true];
     await expectMark(issuer(page, "Example P"), pMark, "Example P row");
     await expectMark(issuer(page, "Example W"), wDashed, "Example W row");
     await expectMark(issuer(page, "Example N"), nSolid, "Example N row");
-    for (const q of ["Example Q", "Example U", "Example D"]) {
-      await expectMark(issuer(page, q), null, `${q} row`);
-    }
+    for (const q of ["Q", "U", "D1"]) await expectMark(issuer(page, `Example ${q}`), null, q);
     await expectLine("Example P", SEPTEMBER, pMark);
     await expectLine("Example P", JUNE, null);
     await expectLine("Example W", JUNE, nSolid);
@@ -147,6 +168,10 @@ async function checkOverview(context, role, endpoint, artifacts) {
       await captureBlock(artifacts, p2.page, p2.block, "order1-overview-reader");
       return;
     }
+    const v = '[aria-label="Analyst view"]';
+    await verifyContrast(p2.page, [
+      ["overview", `${v} .bg-surface-inverse`, `${v} [data-shape="triangle"]`],
+    ]);
     await captureBlock(artifacts, p2.page, p2.block, "order1-overview-p2-differs");
   } finally {
     await p2.page.close();
@@ -174,7 +199,14 @@ async function checkOverview(context, role, endpoint, artifacts) {
       await view.block.getByText(text, { exact: true }).waitFor();
       assert.equal(await view.block.getByText("computed", { exact: true }).count(), comp);
       assert.equal(await view.block.locator('[data-shape="triangle"]').count(), tri);
-      if (folder === "D1") assert.equal(await view.block.getByText(EMPTY).count(), 0);
+      const body = await view.block.innerText();
+      if (folder === "D1") {
+        assert.ok(!body.includes(EMPTY) && body.includes("Withdrawn by Analyst A"), "D1 body");
+        assert.ok(!body.includes("Strong UW"), "D1 M6");
+      }
+      if (folder === "Q1") assert.ok(!body.includes("Strong OW"));
+      if (folder === "P1") assert.ok(body.includes(`written on the run of ${SEPTEMBER}`));
+      if (folder === "W2") assert.ok(body.includes(`written on the run of ${JUNE}`));
       if (step) await captureBlock(artifacts, view.page, view.block, step);
     } finally {
       await view.page.close();

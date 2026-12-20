@@ -112,6 +112,7 @@ describe("AnalystViewRow Order 1 leading section", () => {
     serve(reply(lead(), { notes: [note] }));
     render(<AnalystViewRow folder="P2" />);
     const gradeEl = await screen.findByText("Modest UW");
+    expect(gradeEl).toHaveClass("border-border-control", "bg-surface-inverse");
     const noteEl = screen.getByText("Channel check note");
     expect(screen.getByText("Analyst B")).toBeVisible();
     expect(screen.getByText("2 October 2025")).toBeVisible();
@@ -147,10 +148,12 @@ describe("AnalystViewRow Order 1 leading section", () => {
       expect.stringContaining("Differs: Modest UW, Analyst A"),
       expect.stringContaining("Agrees: Modest OW, Analyst B"),
     ]);
-    cleanup();
-    serve(reply(null));
-    render(<AnalystViewRow folder="P2" />);
-    expect(await screen.findByText("No analyst has commented yet")).toBeVisible();
+    for (const empty of [null, lead(null, null, [], [])]) {
+      cleanup();
+      serve(reply(empty));
+      render(<AnalystViewRow folder="P2" />);
+      expect(await screen.findByText("No analyst has commented yet")).toBeVisible();
+    }
   });
 
   it("hides withdrawn grade/text (M6) and keeps reader read-only", async () => {
