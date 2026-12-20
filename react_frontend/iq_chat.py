@@ -473,11 +473,7 @@ def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> in
     values = params.get(key)
     if values is None:
         return 0
-    if (
-        len(values) != 1
-        or not _DIGITS.fullmatch(values[0])
-        or len(values[0]) > len(str(ceiling))
-    ):
+    if len(values) != 1 or not _DIGITS.fullmatch(values[0]) or len(values[0]) > len(str(ceiling)):
         raise _error("invalid_request")
     value = int(values[0])
     if value > ceiling:
@@ -510,12 +506,13 @@ def _events_reply(batch: chat.Batch) -> http_base.Reply:
 
 
 def _live_account(handler: http_base.Handler, deps: Deps, account: Account) -> Account:
-    cookie_name = auth_gate.session_cookie_name(handler)
-    token = (
-        None
-        if getattr(handler, "local_user_id", None) is not None
-        else auth_gate.session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
-    )
+    local_user_id = getattr(handler, "local_user_id", None)
+    token: str | None = None
+    if local_user_id is None:
+        cookie_name = auth_gate.session_cookie_name(handler)
+        token = auth_gate.session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
+        if token is None:
+            raise _error("unauthorized")
     with closing(account_store.open_db(deps.tools.accounts, create=False)) as adb:
         fresh = (
             sessions.session_account(adb, token, now=deps.clock())

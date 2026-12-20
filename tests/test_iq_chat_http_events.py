@@ -574,7 +574,7 @@ def test_mid_wait_demotion_sign_out_and_disable_are_refused(
     assert st_out == 401 and body_out["error"] == "unauthorized", raw_out
 
     with closing(accounts.open_db(case.folder, create=False)) as db:
-        client.token = sessions.mint_session(db, admin_id, now=NOW)
+        client.token = sessions.mint_session(db, admin_id, now=datetime.now(UTC))
 
     def disable() -> None:
         with closing(accounts.open_db(case.folder, create=False)) as db:
