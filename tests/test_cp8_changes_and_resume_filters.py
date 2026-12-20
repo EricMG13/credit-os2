@@ -10,6 +10,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
+import react_frontend
 from inbox_fixtures import settings
 from signal_app import PAGE, short_folder
 from test_auth_local_user import _served
@@ -30,6 +31,11 @@ _OVER_CAP_CHANGES = (
     "not compared: CP-8's first request (about 210,000 request bytes, estimated from the "
     "earlier run's handoff sizes because this run's are not written yet) would hold up to "
     "USD 40.00, over the cap USD 30; the run is planned without CP-8"
+)
+_PUBLIC_OVER_CAP_CHANGES = (
+    "not compared: CP-8's first request (about 210,000 request bytes, estimated from the "
+    "earlier run's handoff sizes because this run's are not written yet) exceeds the run "
+    "limit; the run is planned without CP-8"
 )
 
 
@@ -99,7 +105,15 @@ def test_summary_endpoint_redacts_cp8_hold_usd_in_changes_for_all_roles(
             st, body = _call(server, "POST", f"/api/submissions/{sid}/summary", answers_for())
             assert st == 200
             assert "USD" not in json.dumps(body) and "40.00" not in json.dumps(body)
-            assert body["changes"] == service._LIMIT_ERROR
+            assert body["changes"] == _PUBLIC_OVER_CAP_CHANGES
+
+
+def test_cp8_public_note_wired_to_library_snapshot_scrubbing() -> None:
+    assert service.visible_changes_note(_OVER_CAP_CHANGES) == _PUBLIC_OVER_CAP_CHANGES
+    assert service.visible_changes_note("changes: not compared: USD 40.00") == service._LIMIT_ERROR
+    runs_map = {"r1": {"changes": {"note": f"changes: {_OVER_CAP_CHANGES}"}}}
+    react_frontend._strip_snapshot_costs(runs_map)
+    assert runs_map["r1"]["changes"]["note"] == f"changes: {_PUBLIC_OVER_CAP_CHANGES}"
 
 
 def test_post_resume_filters_audit_ids_while_keeping_record_intact(
@@ -113,7 +127,9 @@ def test_post_resume_filters_audit_ids_while_keeping_record_intact(
         monkeypatch.setattr(
             submissions,
             "issued_resume_approval",
-            lambda *_a, **_kw: submissions.IssuedApproval("d" * 64, "30", None, None, "", None),
+            lambda *_a, **_kw: submissions.IssuedApproval(
+                digest="d" * 64, prior="none", cap="30", encoded_limits=None
+            ),
         )
         monkeypatch.setattr(scheduler, "resume", lambda *_a, **_kw: record)
         with _serve_thread(service.make_server(scheduler, "127.0.0.1", 0)) as port:

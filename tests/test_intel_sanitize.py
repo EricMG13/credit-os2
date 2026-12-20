@@ -682,9 +682,13 @@ def test_sanitize_accepts_multipart_at_depth_limit() -> None:
     "raw",
     [
         "From: a@spglobal.com\r\n\r\nFr\u3164om: b@evil.com\nSent: Mon\n\nhi".encode(),
-        "From: a@spglobal.com\r\n\r\n\uff26\uff32\uff2f\uff2d: b@evil.com\nSent: Mon\n\nhi".encode(),
+        (
+            "From: a@spglobal.com\r\n\r\n"
+            "\uff26\uff32\uff2f\uff2d: b@evil.com\nSent: Mon\n\nhi"
+        ).encode(),
         "From: a@spglobal.com\r\n\r\nF\u00adrom: b@evil.com\nSent: Mon\n\nhi".encode(),
         "From: a@spglobal.com\r\nSubject: \uff26\uff37: S\r\n\r\nhi".encode(),
+        b"From: a@spglobal.com\r\nSubject: =?utf-8?q?=EF=BC=A6=EF=BC=B7:_S?=\r\n\r\nhi",
         b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n"
         b"<span>Fr&#12644;om: b@evil.com</span><span>Sent: Mon</span>",
     ],
@@ -692,3 +696,8 @@ def test_sanitize_accepts_multipart_at_depth_limit() -> None:
 def test_sanitize_folded_inline_forward_evasions_quarantined(raw: bytes) -> None:
     with pytest.raises(s.QuarantineError, match="^QUARANTINE_INLINE_FORWARD$"):
         s.sanitize_eml_bytes(raw)
+
+
+def test_sanitize_decodes_raw_utf8_subject_without_surrogates() -> None:
+    res = s.sanitize_eml_bytes("From: a@spglobal.com\r\nSubject: Q2 \u2014 Note\r\n\r\nhi".encode())
+    assert res.subject == "Q2 \u2014 Note"

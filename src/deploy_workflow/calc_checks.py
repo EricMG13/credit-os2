@@ -389,33 +389,43 @@ def _is_factor(node: ast.expr, env: dict[str, Decimal], want: Decimal) -> bool:
 
 
 def _scale_kind(
-    node: ast.AST, env: dict[str, Decimal], factor: Decimal
+    node: ast.AST,
+    env: dict[str, Decimal],
+    factor: Decimal,
+    *,
+    in_div_num: bool = False,
 ) -> Literal["explicit", "interior", "none"]:
     """Classify ``factor`` scaling in ``node`` as ``'explicit'``, ``'interior'``, or ``'none'``.
 
-    Top-level (or additive) ``* factor``, ``factor *``, or ``/ (1 / factor)`` is ``'explicit'``:
-    the formula already scales to percent/bps regardless of magnitude (even when ``|x| < 1``).
+    Top-level (or additive) ``* factor``, ``factor *``, or ``/ (1 / factor)`` (even inside a
+    numerator, such as ``0.005 / 0.01 / 2``) is ``'explicit'``: the formula already scales to
+    percent/bps regardless of magnitude (even when ``|x| < 1``).
     A ``factor`` multiplier inside a division numerator (``100 * a / b``) is ``'interior'``:
     ambiguous with a literal operand (``100 * 0.065 / 260 = 2.5%`` vs
-    ``100 * 2,891 / 60,981 = 4.74 != 474%``), so rescaling is suppressed only when ``|x| >= 1``.
+    ``100 * 2,891 / 60,981 = 4.74 != 474%``), so for percent scaling it suppresses rescaling only
+    when ``|x| >= 1``. Formulas like ``100 * (a - b) / b`` with ``|x| < 1`` share this AST shape
+    and retain an irreducible ambiguity without operand units.
     """
     if isinstance(node, ast.Expression):
-        return _scale_kind(node.body, env, factor)
+        return _scale_kind(node.body, env, factor, in_div_num=in_div_num)
     if isinstance(node, ast.UnaryOp):
-        return _scale_kind(node.operand, env, factor)
+        return _scale_kind(node.operand, env, factor, in_div_num=in_div_num)
     kind: Literal["explicit", "interior", "none"] = "none"
     if isinstance(node, ast.BinOp):
         if isinstance(node.op, ast.Div):
             if _is_factor(node.right, env, Decimal(1) / factor):
                 kind = "explicit"
-            elif _scale_kind(node.left, env, factor) != "none":
-                kind = "interior"
+            else:
+                kind = _scale_kind(node.left, env, factor, in_div_num=True)
         elif isinstance(node.op, ast.Mult) and (
             _is_factor(node.left, env, factor) or _is_factor(node.right, env, factor)
         ):
-            kind = "explicit"
+            kind = "interior" if in_div_num else "explicit"
         else:
-            sides = (_scale_kind(node.left, env, factor), _scale_kind(node.right, env, factor))
+            sides = (
+                _scale_kind(node.left, env, factor, in_div_num=in_div_num),
+                _scale_kind(node.right, env, factor, in_div_num=in_div_num),
+            )
             if "explicit" in sides:
                 kind = "explicit"
             elif "interior" in sides:
@@ -526,12 +536,13 @@ def _evaluate_and_compare(
     except DecimalException:
         # Fail-open on overflow/InvalidOperation beyond Emax=1000 (div-by-zero caught above).
         return None
-    # Top-level scaling (* 100, / 0.01, * 10000, / 0.0001) already yields percent/bps at any
-    # magnitude, including sub-1% results. Interior scaling in a division numerator
-    # (100 * a / b) is ambiguous with a literal 100 operand (100 * 0.065 / 260 = 2.5% vs
+    # Top-level scaling (* 100, / 0.01) and explicit / 0.01 in a numerator yield percent at any
+    # magnitude, including sub-1% results. Interior * 100 in a division numerator (100 * a / b)
+    # is ambiguous with a literal 100 operand (100 * 0.065 / 260 = 2.5% vs
     # 100 * 2,891 / 60,981 = 4.74 != 474%), so it suppresses rescaling only when |computed| >= 1.
+    # Basis-point scaling (* 10000, / 0.0001) suppresses bps rescaling unconditionally.
     has_pct = pct_scale == "explicit" or (pct_scale == "interior" and abs(computed) >= 1)
-    has_bps = bps_scale == "explicit" or (bps_scale == "interior" and abs(computed) >= 1)
+    has_bps = bps_scale != "none"
     rescale_pct = is_pct and not has_pct
     rescale_bps = is_bps and not has_bps
     try:

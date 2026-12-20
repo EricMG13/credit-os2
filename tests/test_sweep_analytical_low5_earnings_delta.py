@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal as D
 from types import SimpleNamespace
@@ -61,7 +62,11 @@ def _unit(measure: str) -> tuple[str, str | None, D]:
     return "MILLIONS", "USD", D(1000000)
 
 
-def _measure_facts(measure: str, vals: dict[tuple[str, str], D | None]) -> list[Fact]:
+def _measure_facts(
+    measure: str,
+    vals: dict[tuple[str, str], D | None],
+    lim: str = "Four quarters are required",
+) -> list[Fact]:
     unit, currency, scale = _unit(measure)
     out = [
         Fact(
@@ -86,7 +91,7 @@ def _measure_facts(measure: str, vals: dict[tuple[str, str], D | None]) -> list[
                 field=_column(pid),
                 amount=amount,
                 status="known" if amount is not None else "missing",
-                limitation=None if amount is not None else "Four quarters are required",
+                limitation=None if amount is not None else lim,
                 unit=unit,
                 currency=currency,
                 scale=scale,
@@ -97,7 +102,11 @@ def _measure_facts(measure: str, vals: dict[tuple[str, str], D | None]) -> list[
     return out
 
 
-def _facts(prior: dict[str, D], current: dict[str, D]) -> dict[str, Fact]:
+def _facts(
+    prior: Mapping[str, D | None],
+    current: Mapping[str, D | None],
+    lim: str = "Four quarters are required",
+) -> dict[str, Fact]:
     vals: dict[tuple[str, str], D | None] = {
         ("total_leverage_reported", "q1-2025"): None,
         ("net_leverage_reported", "q1-2025"): None,
@@ -107,7 +116,8 @@ def _facts(prior: dict[str, D], current: dict[str, D]) -> dict[str, Fact]:
         vals[(measure, "q2-2025")] = current[measure]
     facts = [f for pid in PERIODS for f in _period_facts(pid)]
     for measure in _MEASURES:
-        facts += _measure_facts(measure, vals)
+        m_lim = lim if measure in prior else "Four quarters are required"
+        facts += _measure_facts(measure, vals, m_lim)
     module = Module(
         run_id="r1",
         issuer_id="i1",
@@ -151,6 +161,17 @@ def test_negative_prior_delta_has_no_growth_limitation_and_growth_keeps_it() -> 
 
 def test_compose_delta_is_not_rebound_and_unsettled_delta_keeps_limitation() -> None:
     assert not hasattr(compose_delta, "__wrapped__")
-    facts = _facts({}, {})
-    lev_delta = facts["cp1b:T1B.2:total_leverage_reported:delta"]
-    assert (lev_delta.status, lev_delta.limitation) == ("missing", "Four quarters are required")
+    facts = _facts({"net_debt": None}, {"net_debt": D(1)}, "ZERO_DENOMINATOR; missing prior")
+    net_debt_delta = facts["cp1b:T1B.2:net_debt:delta"]
+    assert (net_debt_delta.status, net_debt_delta.limitation) == (
+        "missing",
+        "ZERO_DENOMINATOR; missing prior",
+    )
+    neg_facts = _facts(
+        {"net_debt": None}, {"net_debt": D(1)}, "NEGATIVE_DENOMINATOR; missing prior"
+    )
+    neg_delta = neg_facts["cp1b:T1B.2:net_debt:delta"]
+    assert (neg_delta.status, neg_delta.limitation) == (
+        "missing",
+        "NEGATIVE_DENOMINATOR; missing prior",
+    )

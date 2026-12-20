@@ -533,7 +533,8 @@ def _build_numeric_tables(
             f"Missing selected {prior_word} comparison basis; current {current_word} values "
             f"remain known; {opening} balance data exists; this is not a claim that balance data "
             f"is unavailable; {opening} is not silently aliased to requested {prior_word} income "
-            "basis; Whole-million monetary display; exact canonical values remain in facts/passports"
+            "basis; Whole-million monetary display; exact canonical values remain in "
+            "facts/passports"
         )
         if gap
         else (

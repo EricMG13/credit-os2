@@ -141,7 +141,8 @@ def test_earlier_or_invalid_published_line_does_not_mask_post_cutoff_date() -> N
         webfetch.SOURCE_BODY,
     )
     html_earlier_then_later = (
-        b"<html><body><div>Published: 2025-01-10</div><div>Published: 2027-01-05</div></body></html>"
+        b"<html><body><div>Published: 2025-01-10</div>"
+        b"<div>Published: 2027-01-05</div></body></html>"
     )
     assert webfetch.locate_published(HTML, html_earlier_then_later) == (
         date(2027, 1, 5),

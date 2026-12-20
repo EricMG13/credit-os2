@@ -81,6 +81,14 @@ _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 
 # Hangul default-ignorable fillers (Lo category, so Unicode C/M checks miss them).
 HANGUL_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
+_BODY_ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff\u115f\u1160\u3164\uffa0]")
+
+
+def _decode_header_surrogates(text: str) -> str:
+    """Decode ``surrogateescape`` bytes from raw non-ASCII headers as UTF-8."""
+    if not any(0xDC80 <= ord(ch) <= 0xDCFF for ch in text):
+        return text
+    return text.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
 
 
 def strip_invisible(text: str, *, separator: str = "") -> str:
@@ -135,7 +143,9 @@ _EMAIL_RE = re.compile(
     r"(?<![^\s@＠<>])[^\s@＠<>]+[@＠]"
     r"(?:(?:(?:[^\W_]|[-\u00ad])+[.\uff0e\u3002\u2024\uff61])+"
     r"(?:(?:[^\W\d_]|\u00ad){2,}|xn--[A-Za-z0-9-]{2,})(?![^\W_]|[-\u00ad])"
-    r"|\[(?:(?i:IPv6:))?[0-9A-Fa-f:.]+\])"
+    r"|[\[\uff3b](?:(?i:[I\uff29\uff49]\u00ad?[P\uff30\uff50]\u00ad?[v\uff36\uff56]\u00ad?"
+    r"[6\uff16]\u00ad?[:\uff1a]))?"
+    r"[0-9A-Fa-f\uff10-\uff19\uff21-\uff26\uff41-\uff46:.\uff1a\uff0e\u00ad]+[\]\uff3d])"
 )
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")
@@ -544,7 +554,7 @@ def _clean_body(raw_text: str, *, is_subject: bool = False) -> str:
     kept: list[str] = []
     in_roster, in_footer, blanks = False, False, 0
     spaced = _UNICODE_SPACE_RE.sub(" ", raw_text)
-    cleaned = _URL_RE.sub("", _BOIL_RE.sub("", _ZW_RE.sub("", spaced)))
+    cleaned = _URL_RE.sub("", _BOIL_RE.sub("", _BODY_ZW_RE.sub("", spaced)))
     for raw_ln in _NL_RAW_RE.sub("\n\n", cleaned).splitlines():
         if in_footer:
             continue
@@ -674,7 +684,7 @@ def sanitize_eml_bytes(
         raise QuarantineError("REJECT_MALFORMED_ENVELOPE")
     sender = _verify_domains(raw_msg, msg, expected_domain, run_local)
     plain_t, html_t, html_forward_t, links, omitted = _extract_mime(raw_msg)
-    raw_subj = str(msg.get("Subject") or "")
+    raw_subj = _decode_header_surrogates(str(msg.get("Subject") or ""))
     subject = _clean_subject(raw_subj)
     raw_screen = "\n".join(x for x in (raw_subj, plain_t, html_t) if x)
     views = (

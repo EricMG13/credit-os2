@@ -1817,7 +1817,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                 "ignored": list(prepared.ignored),
                 "omitted": list(prepared.omitted),
                 "omitted_titles": list(prepared.omitted_titles),
-                "changes": prepared.changes.removeprefix("changes: "),
+                "changes": (prepared.public_changes or prepared.changes).removeprefix("changes: "),
                 # The launcher's own statement for this prepared run, under the setting Submit
                 # launches with: `runs.command` passes no --web-lookup or --web-host, so the
                 # default rule, no case hosts and the run folder not yet started. The SEC line

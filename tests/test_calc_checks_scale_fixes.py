@@ -23,6 +23,10 @@ def _doc(row: str) -> str:
         ("| C1 | -(0.005 * 100) | -50% | % |", "= -0.5, not -50%."),
         ("| C1 | 0.00005 * 10000 | 5000bp | bp |", "= 0.5, not 5000bp."),
         ("| C1 | 0.00005 / 0.0001 | 5000bp | bp |", "= 0.5, not 5000bp."),
+        ("| C1 | 10000 * 0.00005 / 1 | 5000bp | bp |", "= 0.5, not 5000bp."),
+        ("| C1 | 10000 * 0.00005 / 2 | 2500bp | bp |", "= 0.25, not 2500bp."),
+        ("| C1 | 0.00005 / 0.0001 / 2 | 2500bp | bp |", "= 0.25, not 2500bp."),
+        ("| C1 | 0.005 / 0.01 / 2 | 25% | % |", "= 0.25, not 25%."),
         ("| C1 | 100 * 2,891 / 60,981 | 474% | % |", "not 474%."),
         ("| C1 | Inline 0.005 * 100 = 50% | Mixed | ratio |", "= 0.5, not 50%."),
     ],
@@ -35,7 +39,9 @@ def test_explicit_sub_one_percent_and_bps_scaling_flags_double_scale(
     assert expected_fragment in issues[0]
     assert "(40%)" not in issues[0]
     assert "(50%)" not in issues[0]
+    assert "(25%)" not in issues[0]
     assert "(5000bp)" not in issues[0]
+    assert "(2500bp)" not in issues[0]
 
 
 @pytest.mark.parametrize(
@@ -45,8 +51,12 @@ def test_explicit_sub_one_percent_and_bps_scaling_flags_double_scale(
         "| C1 | 0.005 * 100 | 0.5% | % |",
         "| C1 | 100 * 0.005 | 0.5% | % |",
         "| C1 | 0.005 / 0.01 | 0.5% | % |",
+        "| C1 | 0.005 / 0.01 / 2 | 0.25% | % |",
         "| C1 | 0.00005 * 10000 | 0.5bp | bp |",
         "| C1 | 0.00005 / 0.0001 | 0.5bp | bp |",
+        "| C1 | 10000 * 0.00005 / 1 | 0.5bp | bp |",
+        "| C1 | 10000 * 0.00005 / 2 | 0.25bp | bp |",
+        "| C1 | 0.00005 / 0.0001 / 2 | 0.25bp | bp |",
         "| C1 | 100 * 0.065 / 260 | 2.5% | % |",
         "| C1 | 100 * 2,891 / 60,981 | 4.74% | % |",
         "| C1 | 20 / (2 * 100) | 10% | % |",
