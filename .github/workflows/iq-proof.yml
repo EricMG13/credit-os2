@@ -1,5 +1,6 @@
 name: iq proof
 
+# On demand only: inputs.sha executes commit code on the runner, so only dispatch reviewed/trusted SHAs.
 run-name: iq proof ${{ inputs.script }} ${{ inputs.sha }}
 
 on:
@@ -15,7 +16,7 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.sha }}-${{ inputs.script }}
+  group: ${{ github.workflow }}/${{ inputs.sha }}/${{ inputs.script }}
   cancel-in-progress: true
 
 permissions:
@@ -30,11 +31,13 @@ jobs:
       - name: validate inputs
         id: validate
         env:
+          LC_ALL: C
           SHA: ${{ inputs.sha }}
           SCRIPT: ${{ inputs.script }}
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
-          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9-]+\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9-]+\.mjs$' >&2; exit 1; }
+          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$' >&2; exit 1; }
+          [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.sha }}
@@ -42,20 +45,22 @@ jobs:
           fetch-depth: 0
       - name: verify proof script is a regular file
         env:
+          LC_ALL: C
           SCRIPT: ${{ inputs.script }}
         run: |
-          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9-]+\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9-]+\.mjs$' >&2; exit 1; }
-          [[ -f "web/scripts/$SCRIPT" && ! -L "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
+          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$' >&2; exit 1; }
+          [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+          [[ ! -L web && ! -L web/scripts && ! -L "web/scripts/$SCRIPT" && -f "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
+          [[ "$(realpath -e -- "web/scripts/$SCRIPT")" == "$(realpath -e -- "$GITHUB_WORKSPACE")/web/scripts/$SCRIPT" ]] || { echo "proof script escapes workspace: web/scripts/$SCRIPT" >&2; exit 1; }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - run: npm --prefix web ci
       - run: npm --prefix web run build
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         with:
           version: "0.12.5"
+          enable-cache: false
       - name: prepare locked Python and browser dependencies
         run: |
           uv sync --frozen --group dev
@@ -71,9 +76,15 @@ jobs:
           CREDIT_OS_IQ_PROOF_OUT: proof-artifacts/iq-proof
           CREDIT_OS_PROOF_SHA: ${{ inputs.sha }}
         run: |
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
-          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9-]+\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9-]+\.mjs$' >&2; exit 1; }
-          [[ -f "web/scripts/$SCRIPT" && ! -L "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
+          (
+            export LC_ALL=C
+            [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
+            [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$' >&2; exit 1; }
+            [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+            [[ ! -L web && ! -L web/scripts && ! -L "web/scripts/$SCRIPT" && -f "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
+            [[ "$(realpath -e -- "web/scripts/$SCRIPT")" == "$(realpath -e -- "$GITHUB_WORKSPACE")/web/scripts/$SCRIPT" ]] || { echo "proof script escapes workspace: web/scripts/$SCRIPT" >&2; exit 1; }
+            [[ ! -L proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "symlinked proof-artifacts directory" >&2; exit 1; }
+          )
           mkdir -p proof-artifacts/iq-proof
           node "web/scripts/$SCRIPT"
       - name: upload IQ proof artifacts
@@ -81,6 +92,10 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: iq-proof-${{ inputs.script }}-${{ inputs.sha }}
-          path: proof-artifacts/
+          path: |
+            proof-artifacts/iq-*/*.png
+            proof-artifacts/iq-*/*.json
+            proof-artifacts/iq-proof/**/*.png
+            proof-artifacts/iq-proof/**/*.json
           if-no-files-found: warn
           retention-days: 7
