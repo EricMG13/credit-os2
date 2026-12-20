@@ -9,7 +9,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from deploy_workflow import rv_matching as rvm
 from deploy_workflow.credit_os import store
@@ -31,7 +31,34 @@ from . import market
 _LOG = logging.getLogger(__name__)
 _ELIGIBLE = (TAB_KIND_LOANS, TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
 
-type Publication = Mapping[str, Any]
+
+class _CatalogueEntry(TypedDict):
+    id: str
+    name: NotRequired[str | None]
+    cik: NotRequired[str | None]
+    ticker: NotRequired[str | None]
+
+
+class _InputRunRecord(TypedDict):
+    folder: str
+    issuer: NotRequired[object]
+    issuerKey: NotRequired[str | None]
+    issuerTerms: NotRequired[Sequence[str]]
+
+
+class _InputWorkspace(TypedDict):
+    runs: Mapping[str, _InputRunRecord]
+
+
+class _InputCatalogue(TypedDict):
+    real: Sequence[_CatalogueEntry]
+
+
+class Publication(TypedDict):
+    """Library publication projection consumed by IQ membership."""
+
+    workspace: _InputWorkspace
+    catalogue: _InputCatalogue
 
 
 class _AdmittedRunRecord(TypedDict):
@@ -46,7 +73,7 @@ class _AdmittedWorkspace(TypedDict):
 
 
 class _AdmittedCatalogue(TypedDict):
-    real: list[Mapping[str, Any]]
+    real: list[_CatalogueEntry]
 
 
 class AdmittedPublication(TypedDict):
@@ -176,7 +203,7 @@ def _admitted_publication(
             kept["issuer"] = record["issuer"]
         runs[run_key] = kept
     # Shallow aliasing of catalogue['real'] entries is intentional per PD-26/R-72.
-    real: list[Mapping[str, Any]] = [
+    real: list[_CatalogueEntry] = [
         entry for entry in publication["catalogue"]["real"] if entry["id"] in groups
     ]
     return {"workspace": {"runs": runs}, "catalogue": {"real": real}}
@@ -190,7 +217,7 @@ def _folder_keys(admitted: AdmittedPublication) -> dict[str, str]:
     by_folder = {record["folder"]: record for record in admitted["workspace"]["runs"].values()}
     keys: dict[str, str] = {}
     for entry in admitted["catalogue"]["real"]:
-        entry_id: str = entry["id"]
+        entry_id = entry["id"]
         record = by_folder.get(entry_id)
         if record is not None:
             keys.setdefault(entry_id, record.get("issuerKey") or record["folder"])
@@ -242,12 +269,12 @@ def _read_identities(
 ) -> tuple[MarketIssuer, ...] | None:
     """Resolve admitted identities; read Signal links strictly read-only when present."""
     try:
-        if signal_root is not None and (signal_root / "signal" / "signal.db").is_file():
-            pinned = _pinned_signal_identities(signal_root)
-            if pinned:
-                return market.issuer_identities(admitted, None, pinned=pinned)
-            return market.issuer_identities(admitted, None)
-        return market.issuer_identities(admitted, signal_root)
+        pinned = (
+            _pinned_signal_identities(signal_root)
+            if signal_root is not None and (signal_root / "signal" / "signal.db").is_file()
+            else ()
+        )
+        return market.issuer_identities(admitted, None, pinned=pinned)
     except (sqlite3.Error, OSError, StoreError) as error:
         _LOG.warning("Market identities unavailable for IQ membership: %s", type(error).__name__)
         return None

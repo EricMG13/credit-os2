@@ -336,6 +336,37 @@ def test_b18_f11_members_reads_signal_db_without_writes_or_mkdir(
         signal_dir.chmod(0o700)
         db_file.chmod(0o600)
     assert got.by_topic == A1_BY_P
-    assert any(kwargs.get("read_only") is True for _, kwargs, _ in open_calls)
+    assert open_calls and all(kwargs.get("read_only") is True for _, kwargs, _ in open_calls)
     assert not (signal_dir / "signal.db-wal").exists()
     assert not (signal_dir / "signal.db-shm").exists()
+
+
+def test_b18_f11_toctou_signal_db_appearing_never_triggers_rw_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    race = tmp_path / "race"
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    real_open_db = signal_store.open_db
+    real_issuer_identities = market.issuer_identities
+    seen_roots: list[Path | None] = []
+    open_calls = _wrap(monkeypatch, signal_store, "open_db")
+
+    def race_issuer_identities(
+        publication: Any, signal_root: Path | None, pinned: Any = ()
+    ) -> tuple[market.MarketIssuer, ...]:
+        seen_roots.append(signal_root)
+        if not (race / "signal" / "signal.db").exists():
+            with closing(real_open_db(race)) as db:
+                one = signal_issuers.add_issuer(
+                    db, signal_issuers.Form("Example P"), "Example Admin"
+                )
+                signal_issuers.set_library_key(db, one, "id:p")
+        return real_issuer_identities(publication, signal_root, pinned=pinned)
+
+    monkeypatch.setattr(market, "issuer_identities", race_issuer_identities)
+    got = iq_topics.members(issuers, desk, P_PUB, race)
+    assert got.status == "ready"
+    assert got.by_topic == A1_BY_P
+    assert seen_roots == [None]
+    assert open_calls == []

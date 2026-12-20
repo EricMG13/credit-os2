@@ -289,8 +289,10 @@ def test_b18_f14_empty_runs_issuer_is_marked_unplaceable() -> None:
     empty = inputs.Issuer("id:empty", "Example Empty", ())
     issuers = {"id:empty": empty, "id:p": ISSUERS["id:p"]}
     publication = _pub_of({"id:p": ISSUERS["id:p"]})
+    rows = (*ROWS[:1], _row(3, "Example Empty", A1))
     admitted = iq_topics._admitted_publication(publication, issuers)
-    _, unplaceable = iq_topics._place(issuers, admitted, _snap(*ROWS[:1]), {})
+    _, unplaceable = iq_topics._place(issuers, admitted, _snap(*rows), {})
     assert "id:empty" in unplaceable
-    got = iq_topics.members(issuers, _desk(_snap(*ROWS[:1])), publication, None)
+    got = iq_topics.members(issuers, _desk(_snap(*rows)), publication, None)
     assert got.by_topic == {"industry:Industry A": ("id:p",), "sector:Sector A1": ("id:p",)}
+    assert "id:empty" not in got.unclassified
