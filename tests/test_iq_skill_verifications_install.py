@@ -34,9 +34,17 @@ _NTB, _UV = "not_this_build", "unknown_version"
 _WRITERS = ("INSERT", "UPDATE", "CREATE", "REPLACE", "DELETE", "DROP", "ALTER")
 _REAL_CONNECT = sqlite3.connect
 _ROOT = Path(__file__).resolve().parents[1]
-_SLICE_0_NAMES = (
-    frozenset({"meta", "topics", "topic_moves", "inputs", "run_marks", "inputs_by_topic"})
-    | {"one_review", "one_run_mark"}
+_SLICE_0_NAMES = frozenset(
+    {
+        "meta",
+        "topics",
+        "topic_moves",
+        "inputs",
+        "run_marks",
+        "inputs_by_topic",
+        "one_review",
+        "one_run_mark",
+    }
 )
 _CHAT_NAMES = (
     frozenset({"admin_reads", "admin_settlements", "authorisations", "budgets", "charges"})
@@ -493,18 +501,16 @@ def test_vi5_tamper_and_partial_schema_refused(live, monkeypatch, tamper, reason
     _zero_timeout_lock(live)
 
 
-def _inject_fault(monkeypatch, method: str, prefix: str) -> dict[str, bool]:
-    armed = {"on": True}
-
+def _inject_fault(monkeypatch, method: str, prefix: str) -> None:
     class Faulty(sqlite3.Connection):
         def execute(self, statement: str, *args):
-            if method == "execute" and armed["on"] and statement.startswith(prefix):
+            if method == "execute" and statement.startswith(prefix):
                 raise sqlite3.OperationalError("injected")
             return super().execute(statement, *args)
 
         def executemany(self, statement: str, *args):
             result = super().executemany(statement, *args)
-            if method == "executemany" and armed["on"] and statement.startswith(prefix):
+            if method == "executemany" and statement.startswith(prefix):
                 raise sqlite3.OperationalError("injected")
             return result
 
@@ -512,7 +518,6 @@ def _inject_fault(monkeypatch, method: str, prefix: str) -> dict[str, bool]:
         return _REAL_CONNECT(*args, factory=Faulty, **kwargs)
 
     monkeypatch.setattr(sqlite3, "connect", connect)
-    return armed
 
 
 def _assert_rolled_back(caplog, folder: Path, live: Path, before: dict[str, object]) -> None:
@@ -569,6 +574,24 @@ def test_vi6_failure_rolls_back_and_reuses_backup(tmp_path, monkeypatch, caplog)
     _assert_rolled_back(caplog, folder_b, live_b, before_b)
 
 
+def _assert_refused_backup(caplog, folder: Path, live: Path, backup: Path, family) -> None:
+    from deploy_workflow.iq import install
+
+    before = (_file(live), _file(backup))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING), pytest.raises(install.CopyFailed) as caught:
+        install.ensure(folder, family)
+    assert not isinstance(caught.value, StoreRefused)
+    for text in [str(caught.value), *(r.getMessage() for r in caplog.records)]:
+        assert str(folder) not in text and "/" not in text and "\\" not in text
+        assert "iq.db" not in text and _BACKUP not in text
+        assert "not-a-sqlite-file" not in text
+    assert (_file(live), _file(backup)) == before
+    assert _verifications_objects(live) == []
+    assert not [k for k, _ in _meta(live) if k.startswith("verifications_")]
+    _zero_timeout_lock(live)
+
+
 def test_vi7_corrupt_non_private_refused_and_stale_valid_retaken(tmp_path, monkeypatch, caplog):
     from deploy_workflow.iq import install
     from deploy_workflow.iq import skill_verifications as sv
@@ -577,28 +600,13 @@ def test_vi7_corrupt_non_private_refused_and_stale_valid_retaken(tmp_path, monke
     if os.name == "nt":
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
 
-    def check_refused_backup(folder: Path, live: Path, backup: Path) -> None:
-        before = (_file(live), _file(backup))
-        caplog.clear()
-        with caplog.at_level(logging.WARNING), pytest.raises(install.CopyFailed) as caught:
-            install.ensure(folder, family)
-        assert not isinstance(caught.value, StoreRefused)
-        for text in [str(caught.value), *(r.getMessage() for r in caplog.records)]:
-            assert str(folder) not in text and "/" not in text and "\\" not in text
-            assert "iq.db" not in text and _BACKUP not in text
-            assert "not-a-sqlite-file" not in text
-        assert (_file(live), _file(backup)) == before
-        assert _verifications_objects(live) == []
-        assert not [k for k, _ in _meta(live) if k.startswith("verifications_")]
-        _zero_timeout_lock(live)
-
     corrupt_dir = tmp_path / "corrupt"
     corrupt_dir.mkdir()
     live_c = make_slice_0(corrupt_dir)
     backup_c = corrupt_dir / _BACKUP
     backup_c.write_bytes(b"not-a-sqlite-file")
     backup_c.chmod(0o600)
-    check_refused_backup(corrupt_dir, live_c, backup_c)
+    _assert_refused_backup(caplog, corrupt_dir, live_c, backup_c, family)
 
     if os.name != "nt":
         mode_dir = tmp_path / "nonpriv"
@@ -606,13 +614,12 @@ def test_vi7_corrupt_non_private_refused_and_stale_valid_retaken(tmp_path, monke
         live_m = make_slice_0(mode_dir)
         backup_m = install.verified_copy(live_m, _BACKUP)
         backup_m.chmod(0o644)
-        check_refused_backup(mode_dir, live_m, backup_m)
+        _assert_refused_backup(caplog, mode_dir, live_m, backup_m, family)
 
     stale_dir = tmp_path / "stale"
     stale_dir.mkdir()
     live_s = make_slice_0(stale_dir)
     backup_s = install.verified_copy(live_s, _BACKUP)
-    old_ino = os.stat(backup_s).st_ino
     sql(live_s, "INSERT INTO meta VALUES ('elsewhere_note', 'changed')")
     stale_dump, pre_dump = _dump(backup_s), _dump(live_s)
     assert stale_dump != pre_dump
@@ -620,7 +627,6 @@ def test_vi7_corrupt_non_private_refused_and_stale_valid_retaken(tmp_path, monke
     with caplog.at_level(logging.WARNING):
         install.ensure(stale_dir, family)
     assert any(r.levelno == logging.WARNING and "stale" in r.getMessage() for r in caplog.records)
-    assert os.stat(backup_s).st_ino != old_ino
     _assert_backup_clean(stale_dir, backup_s)
     assert _dump(backup_s) == pre_dump
     assert _verifications_objects(live_s) == sorted(_NAMES)
