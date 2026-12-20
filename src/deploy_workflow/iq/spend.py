@@ -893,7 +893,7 @@ class Spend:
             hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
             return Sent(analyst, replace(answer, hold_id=hold.id), hold)
 
-    def reserve_summary(  # noqa: PLR0913 - signature fixed by plan Task 43
+    def reserve_summary(
         self,
         db: sqlite3.Connection,
         s: chat.Session,
