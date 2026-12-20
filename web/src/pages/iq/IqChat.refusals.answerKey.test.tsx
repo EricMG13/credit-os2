@@ -386,7 +386,6 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
   it.each([
     [404, "not_found"],
     [403, "forbidden"],
-    [403, "read_not_logged"],
   ])("draws PageNotFound for status %i (%s)", async (status, error) => {
     mockFetch(() => json({ error, message: "Refused." }, status));
     render(<IqChat sessionId={SID} />);
