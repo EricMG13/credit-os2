@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import decimal
+import json
 import logging
 import math
 import re
@@ -14,7 +15,7 @@ from decimal import Decimal
 from fractions import Fraction
 from functools import reduce
 from itertools import chain, groupby
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
@@ -596,6 +597,22 @@ def _insert_hold(
     )
 
 
+_ALLOWED_SEND_FLAGS: Final = frozenset({"private_figure_warning"})
+
+
+def _checked_flags(flags: Sequence[str]) -> tuple[str, ...]:
+    if isinstance(flags, (str, bytes, bytearray, memoryview)) or not isinstance(flags, Sequence):
+        raise TypeError("Message flags must be a sequence of strings.")
+    if len(flags) > 16:
+        raise ValueError("Too many message flags.")
+    checked = tuple(flags)
+    if any(type(flag) is not str for flag in checked):
+        raise TypeError("Each message flag must be a string.")
+    if any(flag not in _ALLOWED_SEND_FLAGS for flag in checked):
+        raise ValueError("Unsupported message flag.")
+    return tuple(dict.fromkeys(checked))
+
+
 class Spend:
     """Read and write spend records within the caller's chat-store transaction."""
 
@@ -960,6 +977,11 @@ class Spend:
         total = self.month_total(db, account_id, month)
         return BUDGET if _add_money(total, amount) > budget[0] else None
 
+    def hold_amount(self, db: sqlite3.Connection, model: str) -> Decimal:
+        """Return one hold's worst-case USD amount for ``model`` at current settings."""
+        settings = self.settings(db)
+        return holds.hold(model, settings.cap, settings.allowance, call=self._call)
+
     def send(  # noqa: PLR0913 - signature fixed by plan Task 14
         self,
         db: sqlite3.Connection,
@@ -971,6 +993,7 @@ class Spend:
         private_pick: bool,
         accept_private: bool,
         seat_tokens: int | None,
+        flags: Sequence[str] = (),
         now: datetime,
     ) -> Sent | Refused:
         """Reserve a turn inside the caller's BEGIN IMMEDIATE transaction."""
@@ -978,6 +1001,7 @@ class Spend:
         if not isinstance(private_pick, bool) or not isinstance(accept_private, bool):
             raise TypeError("The private pick and acceptance flags must be booleans.")
         checked_pins = chat._checked_pins(pins)
+        checked_flags = _checked_flags(flags)
         # The label and context can change without a revision change.
         current = chat.session(db, s.id)
         # Any pin label other than "public" is treated as private (D1197, D1198).
@@ -1004,6 +1028,12 @@ class Spend:
             analyst, answer = chat.add_turn(
                 db, current, text=text, pins=checked_pins, raise_private=raise_private, now=now
             )
+            if checked_flags:
+                db.execute(
+                    "UPDATE messages SET flags = ? WHERE id = ?",
+                    (json.dumps(list(checked_flags)), analyst.id),
+                )
+                analyst = replace(analyst, flags=checked_flags)
             hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
             return Sent(analyst, replace(answer, hold_id=hold.id), hold)
 
