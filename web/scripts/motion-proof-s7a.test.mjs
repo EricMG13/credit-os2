@@ -182,7 +182,11 @@ async function withMockedBrowserGlobals(fn) {
   }
 }
 
-function setupMidExitCase({ throwOnScreenshot = false } = {}) {
+function setupMidExitCase({
+  throwOnScreenshot = false,
+  throwOnSlowdown = false,
+  throwOnRestore = false,
+} = {}) {
   const events = [];
   const state = { media: "screen", exiting: false, disposed: false };
   const overlay = {
@@ -208,6 +212,8 @@ function setupMidExitCase({ throwOnScreenshot = false } = {}) {
     updatePlaybackRate(rate) {
       events.push(["rate", rate, state.media]);
       this.playbackRate = rate;
+      if (throwOnSlowdown && rate === 0.1) throw new Error("slowdown failed");
+      if (throwOnRestore && rate === 1) throw new Error("context destroyed");
     },
   };
   globalThis.window = {};
@@ -307,5 +313,33 @@ test("checkDrawerPrintMidExit restores playbackRate to 1 and installs before Esc
     assert.equal(failing.animation.playbackRate, 1);
     assert.equal(failing.state.disposed, true);
     assert.equal(failing.state.media, "screen");
+
+    const slowdownFailing = setupMidExitCase({ throwOnSlowdown: true });
+    await assert.rejects(slowdownFailing.run, /slowdown failed/u);
+    assert.deepEqual(slowdownFailing.events, [
+      "install",
+      ["key", "Escape"],
+      ["rate", 0.1, "screen"],
+      ["rate", 1, "screen"],
+    ]);
+    assert.equal(slowdownFailing.animation.playbackRate, 1);
+    assert.equal(slowdownFailing.state.disposed, true);
+
+    const warnings = [];
+    const previousWarn = console.warn;
+    console.warn = (...args) => warnings.push(args);
+    try {
+      const masked = setupMidExitCase({ throwOnScreenshot: true, throwOnRestore: true });
+      await assert.rejects(masked.run, /screenshot failed/u);
+      assert.equal(masked.state.disposed, true);
+      assert.equal(masked.state.media, "screen");
+
+      const restoreOnly = setupMidExitCase({ throwOnRestore: true });
+      await assert.rejects(restoreOnly.run, /context destroyed/u);
+      assert.equal(restoreOnly.state.disposed, true);
+      assert.equal(warnings.length, 2);
+    } finally {
+      console.warn = previousWarn;
+    }
   });
 });

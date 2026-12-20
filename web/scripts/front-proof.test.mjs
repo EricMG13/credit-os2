@@ -113,7 +113,7 @@ test("judgeFrames judges frame time only on a hardware WebGL renderer (D1555)", 
   assert.equal(unknown.judged, false);
   assert.match(unknown.words, /renderer unknown/u);
 
-  for (const blank of ["", "   ", null]) {
+  for (const blank of ["", "   ", "\u009b\u202e\u2066 ", null]) {
     const result = judgeFrames([16.7], { load: 0.5, cores: 4, renderer: blank });
     assert.equal(result.judged, false);
     assert.match(result.words, /renderer unknown/u);
@@ -150,6 +150,7 @@ test("isL4Renderer rejects software renderers and sanitizeRenderer strips contro
   assert.equal(isL4Renderer(null), false);
 
   assert.equal(sanitizeRenderer("ANGLE\n\r\u001b[31m L4\u007f"), "ANGLE[31m L4");
+  assert.equal(sanitizeRenderer("ANGLE\u009b[31m \u202aL4\u202e\u2066!\u2069"), "ANGLE[31m L4!");
   assert.equal(sanitizeRenderer(null), null);
 });
 

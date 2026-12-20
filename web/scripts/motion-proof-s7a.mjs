@@ -285,13 +285,14 @@ export async function checkDrawerPrintMidExit(page, dialog, artifact) {
       (node) => node.isConnected && node.closest("[data-exiting]") !== null,
       original,
     );
-    // Slowed in the page, as armExit does: CDP Animation.setPlaybackRate does not reach these
-    // CSS animations. At 0.1 the exit outlasts the print check below.
-    const count = await original.evaluate((node) => {
-      return window.__s7aSetOverlayPlaybackRate(node.closest('[data-motion="leaving"]'), 0.1);
-    });
-    assert.ok(count > 0, "Expected running exit animations on the leaving overlay");
+    let hasPrimaryError = false;
     try {
+      // Slowed in the page, as armExit does: CDP Animation.setPlaybackRate does not reach these
+      // CSS animations. At 0.1 the exit outlasts the print check below.
+      const count = await original.evaluate((node) => {
+        return window.__s7aSetOverlayPlaybackRate(node.closest('[data-motion="leaving"]'), 0.1);
+      });
+      assert.ok(count > 0, "Expected running exit animations on the leaving overlay");
       await page.emulateMedia({ media: "print" });
       try {
         // Undrawn: still mounted (mid-exit) with display: none.
@@ -306,11 +307,19 @@ export async function checkDrawerPrintMidExit(page, dialog, artifact) {
       } finally {
         if (!page.isClosed()) await page.emulateMedia({ media: "screen" });
       }
+    } catch (error) {
+      hasPrimaryError = true;
+      throw error;
     } finally {
       if (!page.isClosed()) {
-        await original.evaluate((node) => {
-          window.__s7aSetOverlayPlaybackRate(node.closest('[data-motion="leaving"]'), 1);
-        });
+        try {
+          await original.evaluate((node) => {
+            window.__s7aSetOverlayPlaybackRate(node.closest('[data-motion="leaving"]'), 1);
+          });
+        } catch (restoreError) {
+          console.warn("motion-proof-s7a could not restore overlay playback rate:", restoreError);
+          if (!hasPrimaryError) throw restoreError;
+        }
       }
     }
     await page.waitForFunction((node) => !node.isConnected, original, { timeout: 3000 });
