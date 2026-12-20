@@ -1,31 +1,24 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { SessionReply } from "./api";
 import { AttachFile } from "./AttachFile";
 import { IqChat } from "./IqChat";
+import {
+  installIqTestCleanup,
+  jsonReply,
+  makeSession,
+  mockFetch,
+  NO_SPEND_MONEY,
+  pendingResponse,
+  TEST_SID,
+  urlOf,
+} from "./iqTestHelpers";
 
-const SID = "0123456789abcdef0123456789abcdef";
-const NO_SPEND_MONEY = /[$£€]|\bUSD\b/i;
 const PRIVATE_SENTENCE =
   "Reading this will turn the chat private, and it cannot be made public again. " +
   "You can start a separate chat instead.";
 type HeadersSeen = Record<"mark" | "rev" | "name" | "replaces" | "acceptPrivate", string | null>;
-const baseSess: SessionReply = {
-  id: SID,
-  label: "public",
-  state: "open",
-  rev: 1,
-  lastSeq: 1,
-  messages: [],
-  files: [],
-  budget: { percent: 0, state: "OK", cause: null, since: null, remedy: null },
-  adminReads: [],
-};
-const urlOf = (i: RequestInfo | URL) =>
-  typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
 const up = () => undefined;
-const pending = () => new Promise<Response>(() => undefined);
-const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
 const pick = (el: HTMLElement, name: string, type = "text/plain") => {
   fireEvent.change(el, { target: { files: [new File(["data"], name, { type })] } });
 };
@@ -45,22 +38,19 @@ function serveChat(
 ) {
   let gets = 0;
   let posts = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>((input, init) => {
-      const url = urlOf(input);
-      if (url === `/connected/iq/sessions/${SID}`) {
-        const reply = sessions[Math.min(gets, sessions.length - 1)] ?? baseSess;
-        gets += 1;
-        return json(reply);
-      }
-      if (url === `/connected/iq/sessions/${SID}/files`) {
-        posts += 1;
-        return onFile(headersOf(init), posts);
-      }
-      return pending();
-    }),
-  );
+  mockFetch((input, init) => {
+    const url = urlOf(input);
+    if (url === `/connected/iq/sessions/${TEST_SID}`) {
+      const reply = sessions[Math.min(gets, sessions.length - 1)] ?? makeSession();
+      gets += 1;
+      return jsonReply(reply);
+    }
+    if (url === `/connected/iq/sessions/${TEST_SID}/files`) {
+      posts += 1;
+      return onFile(headersOf(init), posts);
+    }
+    return pendingResponse();
+  });
 }
 function attachFromForm(name: string, mark: "Public file" | "Private file", type?: string) {
   pick(screen.getByLabelText("Attach file"), name, type);
@@ -68,27 +58,17 @@ function attachFromForm(name: string, mark: "Public file" | "Private file", type
   fireEvent.click(screen.getByRole("button", { name: "Attach" }));
 }
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+installIqTestCleanup();
 
 describe("AttachFile (1a-8, R-17)", () => {
   it("1a-8 disables Attach without a mark and sends headers once chosen", async () => {
     const row = { id: 10, name: "notes.txt", mark: "public", state: "attached" };
     let seen: HeadersSeen | undefined;
-    serveChat(
-      [
-        { ...baseSess, rev: 2 },
-        { ...baseSess, rev: 3, files: [row] },
-      ],
-      (h) => {
-        seen = h;
-        return json({ ...row, rev: 3 }, 201);
-      },
-    );
-    const { container } = render(<IqChat sessionId={SID} />);
+    serveChat([makeSession({ rev: 2 }), makeSession({ rev: 3, files: [row] })], (h) => {
+      seen = h;
+      return jsonReply({ ...row, rev: 3 }, 201);
+    });
+    const { container } = render(<IqChat sessionId={TEST_SID} />);
     const input = await screen.findByLabelText("Attach file");
     const pub = screen.getByRole("radio", { name: "Public file" });
     const attach = screen.getByRole("button", { name: "Attach" });
@@ -110,9 +90,9 @@ describe("AttachFile (1a-8, R-17)", () => {
 
   it("displays the refusal message when 400 unmarked is returned", async () => {
     serveChat([], () =>
-      json({ error: "unmarked", message: "The file needs a public or private mark." }, 400),
+      jsonReply({ error: "unmarked", message: "The file needs a public or private mark." }, 400),
     );
-    render(<AttachFile sessionId={SID} rev={1} files={[]} onUploaded={up} />);
+    render(<AttachFile sessionId={TEST_SID} rev={1} files={[]} onUploaded={up} />);
     attachFromForm("unmarked.txt", "Public file");
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("The file needs a public or private mark.")).toBeVisible();
@@ -122,14 +102,14 @@ describe("AttachFile (1a-8, R-17)", () => {
     const navigate = vi.fn<(path: string) => void>();
     const row = { id: 11, name: "memo.pdf", mark: "private", state: "attached" };
     const uploads: HeadersSeen[] = [];
-    const after: SessionReply = { ...baseSess, rev: 5, label: "private", files: [row] };
-    serveChat([{ ...baseSess, rev: 4 }, after], (h, n) => {
+    const after = makeSession({ rev: 5, label: "private", files: [row] });
+    serveChat([makeSession({ rev: 4 }), after], (h, n) => {
       uploads.push(h);
       return n === 1
-        ? json({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409)
-        : json({ ...row, rev: 5 }, 201);
+        ? jsonReply({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409)
+        : jsonReply({ ...row, rev: 5 }, 201);
     });
-    render(<IqChat sessionId={SID} navigate={navigate} />);
+    render(<IqChat sessionId={TEST_SID} navigate={navigate} />);
     await screen.findByLabelText("Attach file");
     attachFromForm("memo.pdf", "Private file", "application/pdf");
     const dialog = await screen.findByRole("dialog");
@@ -150,8 +130,8 @@ describe("AttachFile (1a-8, R-17)", () => {
 
   it("R-17 navigates to /iq when Start a separate chat is chosen", async () => {
     const nav = vi.fn<(path: string) => void>();
-    serveChat([], () => json({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409));
-    render(<AttachFile sessionId={SID} rev={2} files={[]} onUploaded={up} onNavigate={nav} />);
+    serveChat([], () => jsonReply({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409));
+    render(<AttachFile sessionId={TEST_SID} rev={2} files={[]} onUploaded={up} onNavigate={nav} />);
     attachFromForm("deal.txt", "Private file");
     fireEvent.click(within(await screen.findByRole("dialog")).getByText("Start a separate chat"));
     expect(nav).toHaveBeenCalledWith("/iq");
@@ -162,13 +142,15 @@ describe("AttachFile (1a-8, R-17)", () => {
     serveChat([], (h, n) => {
       revs.push(h.rev);
       return n === 1
-        ? json({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409)
-        : json({ id: 30, rev: 9 }, 201);
+        ? jsonReply({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409)
+        : jsonReply({ id: 30, rev: 9 }, 201);
     });
-    const { rerender } = render(<AttachFile sessionId={SID} rev={2} files={[]} onUploaded={up} />);
+    const { rerender } = render(
+      <AttachFile sessionId={TEST_SID} rev={2} files={[]} onUploaded={up} />,
+    );
     attachFromForm("q.txt", "Private file");
     const btn = await screen.findByRole("button", { name: "Turn this chat private" });
-    rerender(<AttachFile sessionId={SID} rev={9} files={[]} onUploaded={up} />);
+    rerender(<AttachFile sessionId={TEST_SID} rev={9} files={[]} onUploaded={up} />);
     fireEvent.click(btn);
     await waitFor(() => {
       expect(revs).toEqual(["2", "2"]);
@@ -180,12 +162,12 @@ describe("AttachFile (1a-8, R-17)", () => {
     const newRow = { id: 22, name: "new.txt", mark: "public", state: "attached" };
     let seen: HeadersSeen | undefined;
     const replacedRow = { ...oldRow, state: "replaced" };
-    const after: SessionReply = { ...baseSess, rev: 8, files: [replacedRow, newRow] };
-    serveChat([{ ...baseSess, rev: 7, files: [oldRow] }, after], (h) => {
+    const after = makeSession({ rev: 8, files: [replacedRow, newRow] });
+    serveChat([makeSession({ rev: 7, files: [oldRow] }), after], (h) => {
       seen = h;
-      return json({ ...newRow, rev: 8 }, 201);
+      return jsonReply({ ...newRow, rev: 8 }, 201);
     });
-    render(<IqChat sessionId={SID} />);
+    render(<IqChat sessionId={TEST_SID} />);
     const rowEl = (await screen.findByText("old.txt")).closest("li");
     if (!rowEl) throw new Error("Expected file list item");
     const row = within(rowEl);

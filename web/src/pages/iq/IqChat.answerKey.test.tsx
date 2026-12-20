@@ -1,86 +1,59 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../connected/ConnectedApp";
 import type { SessionReply } from "./api";
 import { IqChat } from "./IqChat";
+import {
+  eventBatchReply,
+  installIqTestCleanup,
+  type IqTestEvent,
+  jsonReply,
+  makeDeferred,
+  makeMessage,
+  makeSession,
+  mockFetch,
+  parseRequestBody,
+  pendingResponse,
+  TEST_SID,
+  urlOf,
+} from "./iqTestHelpers";
 
-const SID = "0123456789abcdef0123456789abcdef";
 const FORBIDDEN = /stage|idea|issuer|publish|view first/i;
-type Msg = SessionReply["messages"][number];
-type Ev = { seq: number; messageId: number | null; kind: string; body: string };
 
-const msg = (over: Partial<Msg> = {}): Msg => ({
-  id: 2,
-  seq: 1,
-  role: "assistant",
-  kind: "turn",
-  body: "",
-  state: "complete",
-  cause: null,
-  draft: false,
-  cites: [],
-  pins: [],
-  flags: [],
-  ...over,
-});
-const sess = (over: Partial<SessionReply> = {}): SessionReply => ({
-  id: SID,
-  label: "public",
-  state: "open",
-  rev: 1,
-  lastSeq: 1,
-  messages: [],
-  files: [],
-  budget: { percent: 0, state: "OK", cause: null, since: null, remedy: null },
-  adminReads: [],
-  ...over,
-});
-const urlOf = (i: RequestInfo | URL) =>
-  typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
-const pending = () => new Promise<Response>(() => undefined);
-const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
-const mockFetch = (fn: typeof fetch) => vi.stubGlobal("fetch", vi.fn<typeof fetch>(fn));
 const serveSession = (data: SessionReply) =>
-  mockFetch((i) => (urlOf(i) === `/connected/iq/sessions/${SID}` ? json(data) : pending()));
-const ev = (events: Ev[], lastSeq: number) => json({ events, lastSeq, more: false });
-const delta = (seq: number, messageId: number, body: string): Ev => ({
+  mockFetch((i) =>
+    urlOf(i) === `/connected/iq/sessions/${TEST_SID}` ? jsonReply(data) : pendingResponse(),
+  );
+const delta = (seq: number, messageId: number, body: string): IqTestEvent => ({
   seq,
   messageId,
   kind: "delta",
   body,
 });
 const stateEv = (seq: number, messageId: number, state: string, rev: number) =>
-  ev([{ seq, messageId, kind: "state", body: JSON.stringify({ state, rev }) }], seq);
+  eventBatchReply([{ seq, messageId, kind: "state", body: JSON.stringify({ state, rev }) }], seq);
 
-function deferred() {
-  let resolve!: (r: Response | PromiseLike<Response>) => void;
-  const promise = new Promise<Response>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+installIqTestCleanup();
 
 describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   it("1a-1 creates a session, navigates, sends, and streams deltas live", async () => {
     const navigate = vi.fn<(path: string) => void>();
-    const hold = deferred();
+    const hold = makeDeferred();
     let polls = 0;
     mockFetch((input) => {
       const url = urlOf(input);
-      if (url === "/connected/iq/sessions") return json({ id: SID, label: "public", rev: 1 }, 201);
-      if (url === `/connected/iq/sessions/${SID}/messages`)
-        return json({ rev: 2, messageId: 10, lastSeq: 1 }, 202);
-      if (!url.startsWith(`/connected/iq/sessions/${SID}/events`)) return pending();
+      if (url === "/connected/iq/sessions") {
+        return jsonReply({ id: TEST_SID, label: "public", rev: 1 }, 201);
+      }
+      if (url === `/connected/iq/sessions/${TEST_SID}/messages`) {
+        return jsonReply({ rev: 2, messageId: 10, lastSeq: 1 }, 202);
+      }
+      if (!url.startsWith(`/connected/iq/sessions/${TEST_SID}/events`)) return pendingResponse();
       polls += 1;
-      if (polls === 1)
-        return ev([delta(2, 10, "A covenant "), delta(3, 10, "protects lenders.")], 3);
-      return polls === 2 ? hold.promise : pending();
+      if (polls === 1) {
+        return eventBatchReply([delta(2, 10, "A covenant "), delta(3, 10, "protects lenders.")], 3);
+      }
+      return polls === 2 ? hold.promise : pendingResponse();
     });
     render(<IqChat navigate={navigate} />);
     const textbox = screen.getByRole("textbox");
@@ -90,7 +63,7 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
     fireEvent.change(textbox, { target: { value: "What is a covenant?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => {
-      expect(navigate).toHaveBeenCalledWith(`/iq/s/${SID}`);
+      expect(navigate).toHaveBeenCalledWith(`/iq/s/${TEST_SID}`);
     });
     expect(await screen.findByText("A covenant protects lenders.")).toBeVisible();
     expect(screen.getByText("Draft")).toBeVisible();
@@ -102,13 +75,13 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   });
 
   it("1a-11 renders answer text before cites and flags replaced-file answers", async () => {
-    const data = sess({
+    const data = makeSession({
       label: "private",
       rev: 3,
       lastSeq: 5,
       messages: [
-        msg({ id: 1, role: "analyst", body: "Summarize leverage." }),
-        msg({
+        makeMessage({ id: 1, role: "analyst", body: "Summarize leverage." }),
+        makeMessage({
           seq: 2,
           body: "Net leverage is 4.2x.",
           cites: [
@@ -119,7 +92,7 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
       ],
     });
     serveSession(data);
-    render(<IqChat sessionId={SID} />);
+    render(<IqChat sessionId={TEST_SID} />);
     const answer = await screen.findByText("Net leverage is 4.2x.");
     const source = screen.getByText("Q3 Credit Package");
     expect(screen.getByText("Private")).toBeVisible();
@@ -130,41 +103,42 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   });
 
   it("1a-19 avoids duplicate delta text and reloads cites and rev on terminal state", async () => {
-    const ask = msg({ id: 1, seq: 1, role: "analyst", body: "Check ratio." });
-    const initial = sess({
+    const ask = makeMessage({ id: 1, seq: 1, role: "analyst", body: "Check ratio." });
+    const initial = makeSession({
       rev: 2,
       lastSeq: 1,
-      messages: [ask, msg({ seq: 2, body: "First ", state: "streaming", draft: true })],
+      messages: [ask, makeMessage({ seq: 2, body: "First ", state: "streaming", draft: true })],
     });
     const cite = { source: "Indenture", run: "run-9", asOf: "2026-10-01", fileId: null };
-    const reloaded = sess({
+    const reloaded = makeSession({
       rev: 3,
       lastSeq: 3,
-      messages: [ask, msg({ seq: 2, body: "First second.", cites: [cite] })],
+      messages: [ask, makeMessage({ seq: 2, body: "First second.", cites: [cite] })],
     });
-    const secondPoll = deferred();
+    const secondPoll = makeDeferred();
     let gets = 0;
     let polls = 0;
     let sentRev: number | undefined;
     mockFetch((input, init) => {
       const url = urlOf(input);
-      if (url === `/connected/iq/sessions/${SID}`) {
+      if (url === `/connected/iq/sessions/${TEST_SID}`) {
         gets += 1;
-        return json(gets === 1 ? initial : reloaded);
+        return jsonReply(gets === 1 ? initial : reloaded);
       }
-      if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
+      if (url.startsWith(`/connected/iq/sessions/${TEST_SID}/events`)) {
         polls += 1;
-        if (polls === 1) return ev([delta(2, 2, "second."), delta(2, 2, "second.")], 2);
-        return polls === 2 ? secondPoll.promise : pending();
+        if (polls === 1) {
+          return eventBatchReply([delta(2, 2, "second."), delta(2, 2, "second.")], 2);
+        }
+        return polls === 2 ? secondPoll.promise : pendingResponse();
       }
-      if (url === `/connected/iq/sessions/${SID}/messages`) {
-        const raw = typeof init?.body === "string" ? init.body : "{}";
-        sentRev = (JSON.parse(raw) as { rev: number }).rev;
-        return json({ rev: 4, messageId: 3, lastSeq: 4 }, 202);
+      if (url === `/connected/iq/sessions/${TEST_SID}/messages`) {
+        sentRev = (parseRequestBody(init) as { rev: number }).rev;
+        return jsonReply({ rev: 4, messageId: 3, lastSeq: 4 }, 202);
       }
-      return pending();
+      return pendingResponse();
     });
-    render(<IqChat sessionId={SID} />);
+    render(<IqChat sessionId={TEST_SID} />);
     expect(await screen.findByText("First second.")).toBeVisible();
     expect(screen.getAllByText("First second.")).toHaveLength(1);
     secondPoll.resolve(stateEv(3, 2, "complete", 3));
@@ -179,27 +153,27 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   });
 
   it("D1200 / U-1 keeps Send disabled after Stop until terminal state reload draws", async () => {
-    const draft = msg({ seq: 2, body: "Working…", state: "streaming", draft: true });
-    const running = sess({ rev: 2, lastSeq: 1, messages: [draft] });
+    const draft = makeMessage({ seq: 2, body: "Working…", state: "streaming", draft: true });
+    const running = makeSession({ rev: 2, lastSeq: 1, messages: [draft] });
     const end = { ...draft, state: "stopped", draft: false };
-    const stopped = sess({ rev: 3, lastSeq: 2, messages: [end] });
-    const gate = deferred();
+    const stopped = makeSession({ rev: 3, lastSeq: 2, messages: [end] });
+    const gate = makeDeferred();
     let gets = 0;
     let polls = 0;
     mockFetch((input) => {
       const url = urlOf(input);
-      if (url === `/connected/iq/sessions/${SID}`) {
+      if (url === `/connected/iq/sessions/${TEST_SID}`) {
         gets += 1;
-        return json(gets === 1 ? running : stopped);
+        return jsonReply(gets === 1 ? running : stopped);
       }
-      if (url === `/connected/iq/sessions/${SID}/stop`) return json({ stopped: true });
-      if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
+      if (url === `/connected/iq/sessions/${TEST_SID}/stop`) return jsonReply({ stopped: true });
+      if (url.startsWith(`/connected/iq/sessions/${TEST_SID}/events`)) {
         polls += 1;
-        return polls === 1 ? gate.promise : pending();
+        return polls === 1 ? gate.promise : pendingResponse();
       }
-      return pending();
+      return pendingResponse();
     });
-    render(<IqChat sessionId={SID} />);
+    render(<IqChat sessionId={TEST_SID} />);
     const stop = await screen.findByRole("button", { name: "Stop" });
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     fireEvent.click(stop);
@@ -210,17 +184,20 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   });
 
   it("renders <b>x</b> literally as seven characters with no HTML element", async () => {
-    const data = sess({ messages: [msg({ body: "<b>x</b>" })] });
+    const data = makeSession({ messages: [makeMessage({ body: "<b>x</b>" })] });
     serveSession(data);
-    const { container } = render(<IqChat sessionId={SID} />);
+    const { container } = render(<IqChat sessionId={TEST_SID} />);
     expect(await screen.findByText("<b>x</b>")).toBeVisible();
     expect(container.querySelector("b")).toBeNull();
   });
 
   it("clears previous session and badge when switching from a session back to /iq", async () => {
-    const data = sess({ label: "private", messages: [msg({ body: "Loaded once." })] });
+    const data = makeSession({
+      label: "private",
+      messages: [makeMessage({ body: "Loaded once." })],
+    });
     serveSession(data);
-    const { rerender } = render(<IqChat sessionId={SID} />);
+    const { rerender } = render(<IqChat sessionId={TEST_SID} />);
     expect(await screen.findByText("Loaded once.")).toBeVisible();
     expect(screen.getByText("Private")).toBeVisible();
     rerender(<IqChat sessionId={undefined} />);
@@ -229,8 +206,8 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   });
 
   it("draws the page-not-found state on a 404", async () => {
-    mockFetch(() => json({ error: "not_found", message: "Not found." }, 404));
-    render(<IqChat sessionId={SID} />);
+    mockFetch(() => jsonReply({ error: "not_found", message: "Not found." }, 404));
+    render(<IqChat sessionId={TEST_SID} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   });
 
@@ -240,10 +217,10 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
       let meCalls = 0;
       mockFetch((i) => {
         if (urlOf(i) !== "/auth/me") {
-          return json({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] });
+          return jsonReply({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] });
         }
         meCalls += 1;
-        return json({ account: { id: 7, display_name: "Ada", profile_type: profile } });
+        return jsonReply({ account: { id: 7, display_name: "Ada", profile_type: profile } });
       });
       render(<ConnectedApp path="/" mode="live" signIn />);
       await screen.findByText("No reports yet");

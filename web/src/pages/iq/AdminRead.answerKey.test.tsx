@@ -1,84 +1,80 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import type { SessionReply } from "./api";
 import { IqChat } from "./IqChat";
+import {
+  installIqTestCleanup,
+  jsonReply,
+  makeMessage,
+  makeSession,
+  mockFetch,
+  NO_SPEND_MONEY,
+  parseRequestBody,
+  pendingResponse,
+  TEST_SID,
+  urlOf,
+} from "./iqTestHelpers";
 
-const SID = "0123456789abcdef0123456789abcdef";
-const NO_SPEND_MONEY = /[$£€]|\bUSD\b/i;
 const FORBIDDEN = /^(Send|Attach|Stop|Continue|Copy|Use)$/i;
-type Msg = SessionReply["messages"][number];
-const BASE_MSG: Msg = {
-  id: 2,
-  seq: 1,
-  role: "assistant",
-  kind: "turn",
-  body: "",
-  state: "complete",
-  cause: null,
-  draft: false,
-  cites: [],
-  pins: [],
-  flags: [],
-};
-const BASE_READ: Omit<SessionReply, "adminReads"> = {
-  id: SID,
-  label: "private",
-  state: "open",
-  rev: 2,
-  lastSeq: 2,
-  messages: [],
-  files: [],
-  budget: { percent: 10, state: "OK", cause: null, since: null, remedy: null },
-};
-const urlOf = (i: RequestInfo | URL) =>
-  typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
-const pending = () => new Promise<Response>(() => undefined);
-const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
-function serveRead(onRead: (body: { reason: string }) => Promise<Response>) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof fetch>((input, init) => {
-      const url = urlOf(input);
-      if (url === `/connected/iq/sessions/${SID}`) {
-        return json({ error: "read_not_logged", message: "Log a reason to read this chat." }, 403);
-      }
-      if (url === `/connected/iq/sessions/${SID}/read`) {
-        const raw = typeof init?.body === "string" ? init.body : "{}";
-        return onRead(JSON.parse(raw) as { reason: string });
-      }
-      return pending();
-    }),
-  );
+
+function readPayload(over: Partial<SessionReply> = {}): Omit<SessionReply, "adminReads"> {
+  const full = makeSession({
+    label: "private",
+    rev: 2,
+    lastSeq: 2,
+    budget: { percent: 10, state: "OK", cause: null, since: null, remedy: null },
+    ...over,
+  });
+  return {
+    id: full.id,
+    label: full.label,
+    state: full.state,
+    rev: full.rev,
+    lastSeq: full.lastSeq,
+    messages: full.messages,
+    files: full.files,
+    budget: full.budget,
+  };
 }
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+function serveRead(onRead: (body: { reason: string }) => Promise<Response>) {
+  mockFetch((input, init) => {
+    const url = urlOf(input);
+    if (url === `/connected/iq/sessions/${TEST_SID}`) {
+      return jsonReply(
+        { error: "read_not_logged", message: "Log a reason to read this chat." },
+        403,
+      );
+    }
+    if (url === `/connected/iq/sessions/${TEST_SID}/read`) {
+      return onRead(parseRequestBody(init) as { reason: string });
+    }
+    return pendingResponse();
+  });
+}
+
+installIqTestCleanup();
 
 describe("AdminRead and owner Admin reads log (1a-9, R-12)", () => {
   it("1a-9 draws reason box on 403 read_not_logged and renders read-only transcript", async () => {
     let postedBody: { reason: string } | undefined;
-    const transcript = {
-      ...BASE_READ,
+    const transcript = readPayload({
       messages: [
-        { ...BASE_MSG, id: 1, seq: 1, role: "analyst", body: "What is net leverage?" },
-        {
-          ...BASE_MSG,
+        makeMessage({ id: 1, seq: 1, role: "analyst", body: "What is net leverage?" }),
+        makeMessage({
           seq: 2,
           body: "Net leverage is 3.8x.",
           state: "interrupted",
           cites: [{ source: "Credit Memo", run: "run-1", asOf: "2026-11-01", fileId: 5 }],
-        },
+        }),
       ],
       files: [{ id: 5, name: "covenants.pdf", mark: "private", state: "attached" }],
-    };
+    });
     serveRead((body) => {
       postedBody = body;
-      return json(transcript);
+      return jsonReply(transcript);
     });
-    const { container } = render(<IqChat sessionId={SID} />);
+    const { container } = render(<IqChat sessionId={TEST_SID} />);
     const reasonBox = await screen.findByRole("textbox", { name: "Reason to read this chat" });
     const readButton = screen.getByRole("button", { name: "Read" });
     expect(readButton).toBeDisabled();
@@ -107,10 +103,10 @@ describe("AdminRead and owner Admin reads log (1a-9, R-12)", () => {
     serveRead(() => {
       calls += 1;
       return calls === 1
-        ? json({ error: "reason_required", message: "Enter a plain-text reason." }, 400)
-        : json({ error: "forbidden", message: "You do not have permission to do this." }, 403);
+        ? jsonReply({ error: "reason_required", message: "Enter a plain-text reason." }, 400)
+        : jsonReply({ error: "forbidden", message: "You do not have permission to do this." }, 403);
     });
-    render(<IqChat sessionId={SID} />);
+    render(<IqChat sessionId={TEST_SID} />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Reason to read this chat" }), {
       target: { value: "Audit" },
     });
@@ -122,21 +118,21 @@ describe("AdminRead and owner Admin reads log (1a-9, R-12)", () => {
   });
 
   it("1a-9 lists Admin reads on the owner view with name, date, and reason", async () => {
-    const ownerSession: SessionReply = {
-      ...BASE_READ,
-      label: "public",
+    const ownerSession = makeSession({
+      rev: 2,
+      lastSeq: 2,
+      budget: { percent: 10, state: "OK", cause: null, since: null, remedy: null },
       adminReads: [
         { name: "Morgan Lee", at: "2026-12-20T14:30:00Z", reason: "Monthly audit check" },
         { name: "Priya Shah", at: "2026-12-20T15:00:00Z", reason: "Verify attachment mark" },
       ],
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>((i) =>
-        urlOf(i) === `/connected/iq/sessions/${SID}` ? json(ownerSession) : pending(),
-      ),
+    });
+    mockFetch((i) =>
+      urlOf(i) === `/connected/iq/sessions/${TEST_SID}`
+        ? jsonReply(ownerSession)
+        : pendingResponse(),
     );
-    render(<IqChat sessionId={SID} />);
+    render(<IqChat sessionId={TEST_SID} />);
     const heading = await screen.findByRole("heading", { name: "Admin reads" });
     const section = heading.closest("section");
     if (!section) throw new Error("Expected Admin reads section");
