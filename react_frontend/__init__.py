@@ -43,6 +43,7 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.iq import chat as iq_chat_model
 from deploy_workflow.iq import holds as iq_holds
+from deploy_workflow.iq import install, schema_1b, session_locks
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq import spend as iq_spend
@@ -65,6 +66,7 @@ from . import (
     auth_routes,
     coverage,
     deliverables,
+    iq_1b,
     iq_chat,
     iq_tools,
     library,
@@ -863,6 +865,7 @@ class _AppRoutes(NamedTuple):
     signal_reader: SignalProjectionReader | None = None
     iq: iq_routes.Deps | iq_routes.Off | None = None
     iq_chat: iq_chat.Deps | iq_routes.Off | None = None
+    iq_1b: iq_1b.Deps | iq_routes.Off | None = None
 
 
 def _db_issuer_scope(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> dict[str, Any]:
@@ -943,6 +946,13 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
     reply = watchlist_routes.reply(handler, url, routes.watchlists, handler.account)
     if reply is not None:
         raise reply
+
+
+def _iq_1b_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if iq_1b.is_1b_path(url.path):
+        reply = iq_1b.reply(handler, url, routes.iq_1b, handler.account)
+        if reply is not None:
+            raise reply
 
 
 def _iq_chat_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -1059,6 +1069,8 @@ def _other_method(
     path = urlsplit(handler.path).path
     if watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif iq_1b.is_1b_path(path):
+        handler.serve_request(lambda url: _iq_1b_request(handler, url, routes))
     elif iq_chat.is_chat_path(path):
         handler.serve_request(lambda url: _iq_chat_request(handler, url, routes))
     elif iq_routes.is_iq_path(path):
@@ -1075,6 +1087,8 @@ def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
     path = urlsplit(handler.path).path
     if watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif iq_1b.is_1b_path(path):
+        handler.serve_request(lambda url: _iq_1b_request(handler, url, routes))
     elif iq_chat.is_chat_path(path):
         handler.serve_request(lambda url: _iq_chat_request(handler, url, routes))
     elif path.startswith(screens.PREFIX + "/"):
@@ -1087,6 +1101,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _watchlists_request(handler, url, routes)
+    _iq_1b_request(handler, url, routes)
     _iq_chat_request(handler, url, routes)
     _iq_request(handler, url, routes)
     _coverage_v2_request(handler, url, routes)
@@ -1185,6 +1200,7 @@ def _handler(
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
             _watchlists_request(self, url, routes)
+            _iq_1b_request(self, url, routes)
             _iq_chat_request(self, url, routes)
             _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
@@ -1200,6 +1216,7 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _watchlists_request(self, url, routes)
+            _iq_1b_request(self, url, routes)
             _iq_chat_request(self, url, routes)
             _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
@@ -1602,10 +1619,30 @@ def _open_iq(
     if accounts is None:
         return None, None
     try:
-        return iq_routes.Deps(iq_store.Store(accounts), layout, accounts, desk), ChatStore(accounts)
+        store = iq_store.Store(accounts)
+        chat_store = ChatStore(accounts)
+        install.ensure(accounts, schema_1b.FAMILY)
+        return iq_routes.Deps(store, layout, accounts, desk), chat_store
     except iq_store.StoreRefused as error:
         logging.getLogger(__name__).error("IQ store refused: %s", error)
         return iq_routes.Off(error.reason), None
+
+
+def _iq_1b_deps(
+    iq_deps: iq_routes.Deps | iq_routes.Off | None,
+    chat_store: ChatStore | None,
+    locks: session_locks.SessionLocks,
+) -> iq_1b.Deps | iq_routes.Off | None:
+    if isinstance(iq_deps, iq_routes.Off):
+        return iq_deps
+    if iq_deps is None or chat_store is None:
+        return None
+    return iq_1b.Deps(
+        accounts=iq_deps.accounts,
+        chats=chat_store,
+        locks=locks,
+        clock=iq_chat._now,
+    )
 
 
 def _iq_chat_deps(
@@ -1715,6 +1752,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         iq_chat_deps = _iq_chat_deps(
             resources, iq_deps, chat_store, watchlist_store, (iq_client_factory, environment)
         )
+        iq_1b_deps = _iq_1b_deps(iq_deps, chat_store, session_locks.SessionLocks())
         # A proof run and the read-only preview open no feed store and run no background loop.
         hosted = (
             None
@@ -1751,6 +1789,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 signal_reader,
                 iq_deps,
                 iq_chat_deps,
+                iq_1b_deps,
             ),
             read_only=read_only,
         )
