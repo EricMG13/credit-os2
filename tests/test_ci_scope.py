@@ -555,7 +555,7 @@ def test_every_file_naming_a_skippable_doc_is_listed():
 def test_every_web_file_a_python_file_names_runs_the_shards():
     """A literal `web/...` path to a real file is a reader unless declared above."""
     tracked = set(_git(ROOT, "ls-files").splitlines())
-    exempt = set(ci_scope.TESTS_WHEN_SKIPPED) | NAMES_ONLY | COVERED_BY_SKIPPED_TESTS
+    exempt = set(ci_scope.TESTS_WHEN_SKIPPED) | NAMES_ONLY
     unlisted = []
     for source in sorted(tracked):
         top = source.split("/")[0]

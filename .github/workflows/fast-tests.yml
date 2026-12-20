@@ -18,13 +18,15 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   preflight:
     name: verify commit is on a same-repo branch or pull request
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: require a full commit SHA reachable from same-repo refs
         env:
@@ -41,7 +43,8 @@ jobs:
           export GIT_ASKPASS="$askpass"
           export GIT_TERMINAL_PROMPT=0
           remote="https://x-access-token@github.com/${GITHUB_REPOSITORY}.git"
-          if git ls-remote --heads "$remote" | awk '{print $1}' | grep -Fxq "$SHA"; then
+          git ls-remote --heads "$remote" | awk '{print $1}' > "$tmp/heads.txt"
+          if grep -Fxq -- "$SHA" "$tmp/heads.txt"; then
             echo "Verified: $SHA is a same-repo branch head"
             exit 0
           fi
@@ -50,13 +53,16 @@ jobs:
               --jq ".[] | select(.head.repo.full_name == \"${GITHUB_REPOSITORY}\") | .number"
           )
           refspecs=("+refs/heads/*:refs/remotes/origin/heads/*")
-          while IFS= read -r pr_num; do
-            [[ -n "$pr_num" ]] && refspecs+=("+refs/pull/${pr_num}/head:refs/remotes/origin/pr/${pr_num}")
+          while IFS= read -r pr_num || [[ -n "$pr_num" ]]; do
+            if [[ -n "$pr_num" ]]; then
+              refspecs+=("+refs/pull/${pr_num}/head:refs/remotes/origin/pr/${pr_num}")
+            fi
           done <<< "$same_repo_prs"
           repo_dir="$tmp/repo.git"
           git init --bare -q "$repo_dir"
           git -C "$repo_dir" fetch -q --filter=tree:0 "$remote" "${refspecs[@]}"
-          if git -C "$repo_dir" rev-list --all | grep -Fxq "$SHA"; then
+          git -C "$repo_dir" rev-list --all > "$tmp/commits.txt"
+          if grep -Fxq -- "$SHA" "$tmp/commits.txt"; then
             echo "Verified: $SHA is reachable from same-repo refs/heads/* or refs/pull/*/head"
             exit 0
           fi

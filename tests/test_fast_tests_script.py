@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -243,3 +244,136 @@ def test_fast_tests_workflow_runs_trusted_inline_pytest_with_concurrency():
     assert "[[:space:]]" in workflow
     assert r"\s" not in workflow
     assert "tests proof/test_launcher.py" in workflow
+
+
+def test_fast_tests_workflow_gates_shards_on_ubuntu_preflight() -> None:
+    text = (ROOT / ".github" / "workflows" / "fast-tests.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    preflight = jobs["preflight"]
+    shard = jobs["shard"]
+    aggregator = jobs["fast-tests"]
+
+    assert preflight["runs-on"] == "ubuntu-latest"
+    assert preflight["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert "preflight" in shard["needs"]
+    assert "permissions" not in shard
+    assert aggregator["runs-on"] == "ubuntu-latest"
+    assert "preflight" in aggregator["needs"]
+    assert "shard" in aggregator["needs"]
+    assert "permissions" not in aggregator
+
+    gate_step = aggregator["steps"][-1]
+    assert gate_step["env"]["PREFLIGHT"] == "${{ needs.preflight.result }}"
+    assert '[[ "$PREFLIGHT" == "success" && "$SHARDS" == "success" ]]' in gate_step["run"]
+
+
+_FAKE_GIT_PREFLIGHT = """#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "-C" ]]; then
+  shift 2
+fi
+case "${1:-}" in
+  ls-remote)
+    if [[ "${FAKE_LS_REMOTE_MATCH:-0}" == "1" ]]; then
+      printf '%s\\trefs/heads/main\\n' "$TARGET_SHA"
+    fi
+    awk -v n="${FAKE_LS_REMOTE_COUNT:-1}" '
+      BEGIN {
+        p = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        for (i = 1; i <= n; i++) printf "%s%08x\\trefs/heads/b%d\\n", p, i, i
+      }
+    '
+    ;;
+  init|fetch)
+    exit 0
+    ;;
+  rev-list)
+    if [[ "${FAKE_REV_LIST_MATCH:-0}" == "1" ]]; then
+      printf '%s\\n' "$TARGET_SHA"
+    fi
+    awk -v n="${FAKE_REV_LIST_COUNT:-1}" '
+      BEGIN {
+        p = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        for (i = 1; i <= n; i++) printf "%s%08x\\n", p, i
+      }
+    '
+    ;;
+  *)
+    echo "unexpected git invocation: $*" >&2
+    exit 99
+    ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("extra_env", "expected_rc", "expected_msg"),
+    [
+        (
+            {"FAKE_LS_REMOTE_MATCH": "1", "FAKE_LS_REMOTE_COUNT": "2500"},
+            0,
+            "same-repo branch head",
+        ),
+        (
+            {
+                "FAKE_LS_REMOTE_MATCH": "0",
+                "FAKE_LS_REMOTE_COUNT": "1",
+                "FAKE_GH_PRS": "",
+                "FAKE_REV_LIST_MATCH": "1",
+                "FAKE_REV_LIST_COUNT": "2500",
+            },
+            0,
+            "reachable from same-repo",
+        ),
+        (
+            {
+                "FAKE_LS_REMOTE_MATCH": "0",
+                "FAKE_LS_REMOTE_COUNT": "1",
+                "FAKE_GH_PRS": "12\n34\n",
+                "FAKE_REV_LIST_MATCH": "0",
+                "FAKE_REV_LIST_COUNT": "2500",
+            },
+            1,
+            "Refusing SHA",
+        ),
+    ],
+    ids=("head-large-stream", "reachable-large-stream", "unreachable-large-stream"),
+)
+def test_fast_tests_preflight_handles_large_git_streams_without_sigpipe(
+    tmp_path: Path, extra_env: dict[str, str], expected_rc: int, expected_msg: str
+) -> None:
+    text = (ROOT / ".github" / "workflows" / "fast-tests.yml").read_text(encoding="utf-8")
+    preflight_run = yaml.safe_load(text)["jobs"]["preflight"]["steps"][0]["run"]
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_git = fake_bin / "git"
+    fake_git.write_text(_FAKE_GIT_PREFLIGHT, encoding="utf-8")
+    fake_git.chmod(0o755)
+    fake_gh = fake_bin / "gh"
+    fake_gh.write_text("#!/usr/bin/env bash\nprintf '%s' \"${FAKE_GH_PRS:-}\"\n", encoding="utf-8")
+    fake_gh.chmod(0o755)
+    script_tmp = tmp_path / "tmp"
+    script_tmp.mkdir()
+    target_sha = "c" * 40
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "SHA": target_sha,
+        "TARGET_SHA": target_sha,
+        "GH_TOKEN": "fake-token",
+        "GITHUB_REPOSITORY": "owner/repo",
+        "TMPDIR": str(script_tmp),
+        **extra_env,
+    }
+    result = subprocess.run(
+        ["bash", "-c", preflight_run],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected_rc, result.stdout + result.stderr
+    assert expected_msg in (result.stdout + result.stderr)

@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from tests import test_repo_rules
 from tests.test_package_react_windows import package_react_windows, validate_source
 from tests.test_repo_rules import is_credential_file
 
@@ -109,9 +110,12 @@ def test_validate_source_keeps_non_credential_lookalikes(entry):
         ("private/a.txt", True),
         (".copilot-home/t", True),
         (".env", True),
+        (".ENV", True),
         ("web/.env.local", True),
+        ("sub/.env.prod", True),
         (".env.example", False),
         ("web/.env.example", False),
+        ("sub/.ENV.EXAMPLE", False),
         ("tests/fixtures/credentials_schema.json", False),
         ("src/x/id_rsa_test.py", False),
         ("src/x/id_ed25519_test.py", False),
@@ -125,3 +129,13 @@ def test_credential_archive_filter_matches_repo_rules(path: str, expected: bool)
     )
     assert is_credential_file(path) is expected
     assert archive_unsafe is expected
+
+
+def test_credential_constants_match_repo_rules() -> None:
+    assert set(package_react_windows.CREDENTIAL_SUFFIXES) == set(
+        test_repo_rules._CREDENTIAL_SUFFIXES
+    )
+    assert package_react_windows.CREDENTIAL_SUFFIXES == test_repo_rules._CREDENTIAL_SUFFIXES
+    assert package_react_windows.CREDENTIAL_DIRS == test_repo_rules._CREDENTIAL_DIRS
+    assert package_react_windows.CREDENTIAL_SSH_KEYS == test_repo_rules._CREDENTIAL_SSH_KEYS
+    assert package_react_windows.CREDENTIAL_NAMES == test_repo_rules._CREDENTIAL_FILENAMES
