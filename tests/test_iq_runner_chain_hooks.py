@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
@@ -24,7 +24,7 @@ class _Rig(tr.Rig):
         with self.store.write() as db:
             self.session = chat.new_session(db, 1, tr.MODEL, context_bytes=0, now=tr.NOW)
 
-    def __enter__(self) -> _Rig:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_a: object) -> None:

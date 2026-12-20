@@ -69,9 +69,9 @@ def _latest_run(
     payload = library_store.get_run_payload(db, ref.folder)
     raw_rec = payload.get("run") if isinstance(payload, Mapping) else None
     rec: Mapping[str, Any] = raw_rec if isinstance(raw_rec, Mapping) else {}
-    ri = rec.get("instruments")
-    is_seq = isinstance(ri, Sequence) and not isinstance(ri, (str, bytes))
-    inst = (tuple(x for x in ri if _txt(x)) or None) if is_seq else None
+    ri, inst = rec.get("instruments"), None
+    if isinstance(ri, Sequence) and not isinstance(ri, (str, bytes)):
+        inst = tuple(x for x in ri if _txt(x)) or None
     tv = _txt(rec.get("terms_version")) or _txt(rec.get("termsVersion"))
     return evidence.EvidenceRun(
         ref.folder, ref.digest, ref.as_of or "", _txt(rec.get("period")), inst, tv, ref.label
@@ -123,13 +123,13 @@ def _propose_draft(
 ) -> Labelled:
     try:
         if not isinstance(args, Mapping):
-            raise ValueError("Invalid arguments.")
+            raise TypeError("Invalid arguments.")
         key, name = _req(args, "issuer_key"), _req(args, "issuer_name")
         purpose, fids = _req(args, "purpose", 80), _fids(args)
         reason = _s(args, "queue_reason", 400)
         if purpose not in run_handoff.ACTIVE_PURPOSES:
             raise ValueError("Invalid purpose.")
-    except ValueError:
+    except (TypeError, ValueError):
         return Labelled("Invalid arguments.", "public")
     ok, run_lbl = _issuer_run_label(deps.layout, key)
     if not ok:
