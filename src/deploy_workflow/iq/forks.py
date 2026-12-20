@@ -1,8 +1,32 @@
-"""Fork schema family (`iq1bfork`) for IQ slice 1b."""
+"""Fork schema family (`iq1bfork`) and session fork workflow for IQ slice 1b."""
 
-from typing import Final
+from __future__ import annotations
 
-from deploy_workflow.iq import install
+import logging
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Final, Literal
+
+from deploy_workflow.accounts.store import Account, utc_text
+from deploy_workflow.iq import (
+    chat,
+    drafts,
+    gates,
+    install,
+    outbound,
+    runtime,
+    safelog,
+    session_locks,
+    signal_carry,
+)
+from deploy_workflow.iq.chat import Label
+from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.iq.runtime import Runtime
+
+_LOG = logging.getLogger(__name__)
+ForkKind = Literal["edit", "regenerate", "branch"]
 
 DDL: tuple[str, ...] = (
     (
@@ -105,3 +129,225 @@ BEGIN
 END;""",
 )
 FAMILY: Final[install.Family] = install.Family(name="iq1bfork", version=1, ddl=DDL)
+
+
+class ForkError(Exception):
+    """Refusal or failure of an IQ session fork using a fixed error code."""
+
+    def __init__(self, code: Literal["bad_ask", "fork_failed", "closed"]) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class ForkRequest:
+    source_session_id: str
+    kind: ForkKind
+    source_message_id: int | None = None
+    after_event_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ForkRecord:
+    id: int
+    source_session_id: str
+    target_session_id: str
+    kind: ForkKind
+    state: Literal["pending", "ready", "failed"]
+    source_label: Label
+    error_code: str | None
+
+
+@dataclass(frozen=True)
+class ForkDeps:
+    store: ChatStore
+    runtime: Runtime
+    locks: session_locks.SessionLocks
+    system: str
+    files_root: Path
+
+
+def record_message_event(db: sqlite3.Connection, message_id: int, sdk_event_id: str) -> None:
+    """Record one message's SDK event id in the caller's transaction."""
+    if not db.in_transaction:
+        raise sqlite3.ProgrammingError("Fork writes require an active transaction.")
+    db.execute(
+        "INSERT INTO fork_message_events (message_id, sdk_event_id) VALUES (?, ?)",
+        (message_id, sdk_event_id),
+    )
+
+
+def _validate_request(req: ForkRequest) -> None:
+    if not isinstance(req, ForkRequest):
+        raise ForkError("bad_ask")
+    if req.kind in ("edit", "regenerate"):
+        bad_id = type(req.source_message_id) is not int or req.source_message_id <= 0
+        if bad_id or req.after_event_id is not None:
+            raise ForkError("bad_ask")
+        return
+    if req.kind != "branch" or req.source_message_id is not None:
+        raise ForkError("bad_ask")
+    evt = req.after_event_id
+    if type(evt) is not str or not evt or "\x00" in evt:
+        raise ForkError("bad_ask")
+
+
+def _query_one(db: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> Any:
+    row: sqlite3.Row | None = db.execute(sql, params).fetchone()
+    if row is None:
+        raise ForkError("bad_ask")
+    return row[0]
+
+
+def boundary_of(db: sqlite3.Connection, req: ForkRequest) -> str:
+    """Resolve the exclusive SDK event boundary for a fork request."""
+    _validate_request(req)
+    if req.kind in ("edit", "regenerate"):
+        sql = (
+            "SELECT fme.sdk_event_id FROM fork_message_events AS fme JOIN messages AS m "
+            "ON m.id = fme.message_id WHERE m.id = ? AND m.session_id = ? AND m.role = 'analyst'"
+        )
+        return str(_query_one(db, sql, (req.source_message_id, req.source_session_id)))
+    anchor_seq = _query_one(
+        db,
+        "SELECT m.seq FROM fork_message_events AS fme JOIN messages AS m ON m.id = fme.message_id "
+        "WHERE m.session_id = ? AND fme.sdk_event_id = ?",
+        (req.source_session_id, req.after_event_id),
+    )
+    return str(
+        _query_one(
+            db,
+            "SELECT fme.sdk_event_id FROM messages AS m JOIN fork_message_events AS fme "
+            "ON fme.message_id = m.id WHERE m.session_id = ? AND m.seq > ? "
+            "ORDER BY m.seq ASC LIMIT 1",
+            (req.source_session_id, anchor_seq),
+        )
+    )
+
+
+def _check_actor_owns(deps: ForkDeps, actor: Account, session_id: str) -> None:
+    bad = (
+        not isinstance(actor, Account)
+        or actor.disabled is not False
+        or type(actor.id) is not int
+        or actor.id <= 0
+    )
+    if bad or not outbound.is_session_id(session_id):
+        raise chat.Missing("The chat does not exist.")
+    with deps.store.read() as db:
+        if chat.session(db, session_id).owner_id != actor.id:
+            raise chat.Missing("The chat does not exist.")
+
+
+def _create_pending(
+    deps: ForkDeps, actor: Account, req: ForkRequest, now: datetime
+) -> tuple[int, chat.Session, str, str]:
+    with deps.locks.hold(req.source_session_id), deps.store.write() as db:
+        source = chat.session(db, req.source_session_id)
+        if source.owner_id != actor.id or actor.disabled is not False:
+            raise chat.Missing("The chat does not exist.")
+        if source.state != "open" or signal_carry.closed(db, source.id):
+            raise ForkError("closed")
+        if source.sdk_session_id is None:
+            raise ForkError("bad_ask")
+        to_event_id = boundary_of(db, req)
+        target = chat.new_session(
+            db, actor.id, source.model, context_bytes=source.context_bytes,
+            label=source.label, source_id=source.id, now=now,
+        )
+        at = utc_text(now)
+        vals = (
+            source.id, target.id, actor.id, req.kind,
+            req.source_message_id, to_event_id, source.label, at, at,
+        )
+        row: sqlite3.Row | None = db.execute(
+            "INSERT INTO forks (source_session_id, target_session_id, owner_id, kind, "
+            "source_message_id, boundary_event_id, source_label, state, error_code, "
+            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?) "
+            "RETURNING id",
+            vals,
+        ).fetchone()
+        if row is None:
+            raise sqlite3.IntegrityError("fork row id missing")
+        holder = signal_carry.Holder
+        signal_carry.copy(db, holder("session", source.id), holder("session", target.id), now=now)
+        drafts.copy_rows(db, source.id, target.id, now=now)
+        return int(row[0]), target, source.sdk_session_id, to_event_id
+
+
+def _mark_failed(store: ChatStore, fork_id: int, *, now: datetime) -> None:
+    with store.write() as db:
+        db.execute(
+            "UPDATE forks SET state='failed', error_code='fork_failed', updated_at=? WHERE id=?",
+            (utc_text(now), fork_id),
+        )
+
+
+async def _fork_and_settle(
+    deps: ForkDeps, actor_id: int, pending: tuple[int, chat.Session, str, str],
+    options: dict[str, Any], now: datetime,
+) -> None:
+    fork_id, target, sdk_source_id, to_event_id = pending
+    client = await deps.runtime.client_for(actor_id, target.model)
+    forked = await client.fork_session(sdk_source_id, to_event_id, **options)
+    try:
+        with deps.store.write() as db:
+            chat.set_fork_sdk_session(db, target.id, forked.session_id)
+            db.execute(
+                "UPDATE forks SET state = 'ready', updated_at = ? WHERE id = ?",
+                (utc_text(now), fork_id),
+            )
+    finally:
+        try:
+            await forked.disconnect()
+        except Exception as error:
+            safelog.error_frames(_LOG, "IQ fork disconnect failed", error)
+
+
+def fork(deps: ForkDeps, actor: Account, req: ForkRequest, *, now: datetime) -> ForkRecord:
+    """Fork an open owned session at an exclusive SDK event boundary."""
+    gates.require("fork")
+    _validate_request(req)
+    _check_actor_owns(deps, actor, req.source_session_id)
+    pending = _create_pending(deps, actor, req, now)
+    fork_id, target, _, _ = pending
+    options = runtime.session_options(target.model, (), deps.system, {}, lambda _event: None)
+    try:
+        deps.runtime.run(_fork_and_settle(deps, actor.id, pending, options, now)).result()
+    except Exception as error:
+        safelog.error_frames(_LOG, "IQ fork failed", error)
+        _mark_failed(deps.store, fork_id, now=now)
+        raise ForkError("fork_failed") from None
+    return ForkRecord(
+        fork_id, req.source_session_id, target.id, req.kind, "ready", target.label, None
+    )
+
+
+def is_offered(db: sqlite3.Connection, session_id: str) -> bool:
+    """Return True unless the session is a fork whose state is not ready."""
+    row: sqlite3.Row | None = db.execute(
+        "SELECT 1 FROM forks WHERE target_session_id = ? AND state <> 'ready'", (session_id,)
+    ).fetchone()
+    return row is None
+
+
+def offered_sessions(db: sqlite3.Connection, owner_id: int) -> tuple[chat.Session, ...]:
+    """Return an owner's sessions excluding forks that are not ready."""
+    return tuple(s for s in chat.sessions_of(db, owner_id) if is_offered(db, s.id))
+
+
+def fail_pending(store: ChatStore, *, now: datetime) -> int:
+    """Mark any pending fork rows failed on startup, writing nothing if none exist."""
+    with store.read() as db:
+        has_pending: sqlite3.Row | None = db.execute(
+            "SELECT 1 FROM forks WHERE state = 'pending' LIMIT 1"
+        ).fetchone()
+    if has_pending is None:
+        return 0
+    with store.write() as db:
+        updated = db.execute(
+            "UPDATE forks SET state = 'failed', error_code = 'start_up_interrupted', "
+            "updated_at = ? WHERE state = 'pending'",
+            (utc_text(now),),
+        )
+        return updated.rowcount
