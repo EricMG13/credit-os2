@@ -1,8 +1,9 @@
 """The verification store: the table, its unit-test creator and the three functions (PD-16).
 
-The table is the contract; `record`, `withdraw` and `records` use it. No production path makes
-the table until 4-1c-4 adopts it into the shared installer (`iq/install.py`); `create_tables`
-is for unit tests. No `sqlite3.Error` is caught here, and no refusal carries a reason or a digest.
+The table is the contract; `record`, `withdraw` and `records` use it. `VERIFICATIONS` defines
+the shared installer family (`iq/install.py`), while production start-up adoption awaits 4-1c-4b;
+`create_tables` is for unit tests. No `sqlite3.Error` is caught here, and no refusal carries a
+reason or a digest.
 """
 
 import re
@@ -12,6 +13,7 @@ from datetime import datetime
 from typing import Literal, cast
 
 from deploy_workflow.accounts.store import Account, utc_text, write_transaction
+from deploy_workflow.iq import install
 from deploy_workflow.iq.method_skills import (
     Pair,
     Reproduction,
@@ -126,6 +128,7 @@ BEGIN
     SELECT RAISE(ABORT, 'delete refused');
 END""",
 )
+VERIFICATIONS: install.Family = install.Family(name="verifications", version=1, ddl=DDL)
 
 
 def create_tables(db: sqlite3.Connection) -> None:
