@@ -17,17 +17,23 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import inputs, runner
 from deploy_workflow.iq import store as iq_store
-from deploy_workflow.iq.chat import Label, Labelled, Pin
+from deploy_workflow.iq.chat import Cite, Label, Labelled, Pin
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.inputs import RunRef
 
-from . import admission
+from . import admission, coverage
 
 NOT_PINNED = "That run is not pinned to this chat."
 
 _LOG = logging.getLogger(__name__)
 _LIBRARY_UNAVAILABLE = "The library cannot be read right now."
 _MAX_QUERY_LENGTH = 200
+_EVIDENCE_LIMIT = 200
+_EVIDENCE_FIELDS = (
+    ("date", "documentName", "documentType", "runAsOf", "runFolder")
+    + ("source", "usage", "readBy", "evidenceUrl", "sha256")
+)
+_OPTIONAL_FACT_FIELDS = ("period", "row", "unit", "impact", "confidence")
 _FIND_ISSUER_PARAMETERS: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -94,9 +100,9 @@ def _read_admitted(
     return tuple(_run_ref(row, checked=checked) for row in rows)
 
 
-def _read_snapshot[T](
+def _read_snapshot_admitted[T](
     layout: Layout,
-    reader: Callable[[sqlite3.Connection, tuple[RunRef, ...]], T | None],
+    reader: Callable[[sqlite3.Connection, tuple[RunRef, ...], admission.AdmissionFilter], T | None],
 ) -> T | None:
     if not admission.has_library_db(layout):
         _LOG.warning("IQ library unavailable: absent")
@@ -111,13 +117,20 @@ def _read_snapshot[T](
                     _LOG.warning("IQ library unavailable: blocked")
                     return None
                 refs = _read_admitted(db, admitted, meta)
-                return reader(db, refs)
+                return reader(db, refs, admitted)
             finally:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
     except (library_store.LibraryStoreError, sqlite3.Error) as error:
         _LOG.warning("IQ library unavailable: unreadable (%s)", type(error).__name__)
         return None
+
+
+def _read_snapshot[T](
+    layout: Layout,
+    reader: Callable[[sqlite3.Connection, tuple[RunRef, ...]], T | None],
+) -> T | None:
+    return _read_snapshot_admitted(layout, lambda db, refs, _admitted: reader(db, refs))
 
 
 def view(layout: Layout, folder: str | None) -> RunView | None:
@@ -252,5 +265,186 @@ def lookup_tools(deps: ToolDeps) -> tuple[runner.Tool, ...]:
             parameters=_FIND_ISSUER_PARAMETERS,
             inbound=True,
             run=run,
+        ),
+    )
+
+
+def _pinned_folder(args: Mapping[str, Any], ctx: runner.ToolContext) -> str | None:
+    folder = args.get("folder") if isinstance(args, Mapping) else None
+    pins = {pin.run for pin in ctx.pinned}
+    return folder if isinstance(folder, str) and folder and folder in pins else None
+
+
+def _optional_filter(args: Mapping[str, Any], key: str) -> str | Labelled:
+    raw = args.get(key)
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        return Labelled(f"{key} must be a string.", "public")
+    if len(raw) > _MAX_QUERY_LENGTH:
+        return Labelled(f"{key} is too long.", "public")
+    return raw.strip()
+
+
+def _extract_run_facts(
+    row: Mapping[str, Any], payload: Mapping[str, Any]
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    raw_run = payload.get("run")
+    if not isinstance(raw_run, Mapping):
+        raise library_store.LibraryStoreError("The library run payload is missing its run.")
+    key, run = str(row["run_key"]), dict(raw_run)
+    library_store.overlay_run_summary(run, json.loads(row["run_summary_json"]), str(row["folder"]))
+    workspace: dict[str, Any] = {
+        "runs": {key: run},
+        "outputs": dict(o) if isinstance(o := payload.get("outputs"), Mapping) else {},
+        "handoffs": dict(h) if isinstance(h := payload.get("handoffs"), Mapping) else {},
+    }
+    return coverage._run_entry(workspace, key, run, json.loads(row["catalogue_json"]))[1]
+
+
+def _fact_entry(field: Mapping[str, Any], fact: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    basis = fact.get("basis")
+    entry: dict[str, Any] = {
+        "module": field["module"],
+        "group": field["group"],
+        "label": field["label"],
+        "text": fact["text"],
+        "basis": basis,
+        "line": fact["line"],
+        "output": fact["output"],
+        "digest": fact["sha256"],
+        **{k: v for k in _OPTIONAL_FACT_FIELDS if (v := fact.get(k)) is not None},
+    }
+    fallback = f"{field['module']}:{fact['output']}:L{fact['line']}"
+    source = basis if isinstance(basis, str) and basis.strip() else fallback
+    return entry, source
+
+
+def _run_result(
+    matched: RunRef, key: str, items: Sequence[Mapping[str, Any]], cites: Sequence[Cite]
+) -> Labelled:
+    body = {"folder": matched.folder, "asOf": matched.as_of, "digest": matched.digest, key: items}
+    return Labelled(json.dumps(body, ensure_ascii=True), matched.label, tuple(cites))
+
+
+def _with_pinned_run(
+    layout: Layout,
+    args: Mapping[str, Any],
+    ctx: runner.ToolContext,
+    reader: Callable[[sqlite3.Connection, RunRef, admission.AdmissionFilter], Labelled],
+) -> Labelled:
+    folder = _pinned_folder(args, ctx)
+    if folder is None:
+        return Labelled(NOT_PINNED, "public")
+
+    def read(
+        db: sqlite3.Connection, refs: tuple[RunRef, ...], admitted: admission.AdmissionFilter
+    ) -> Labelled:
+        matched = next((ref for ref in refs if ref.folder == folder), None)
+        return Labelled(NOT_PINNED, "public") if matched is None else reader(db, matched, admitted)
+
+    result = _read_snapshot_admitted(layout, read)
+    return Labelled(_LIBRARY_UNAVAILABLE, "public") if result is None else result
+
+
+def _run_facts_tool(
+    layout: Layout, args: Mapping[str, Any], ctx: runner.ToolContext, *, figures: bool
+) -> Labelled:
+    def read_facts(
+        db: sqlite3.Connection, matched: RunRef, _admitted: admission.AdmissionFilter
+    ) -> Labelled:
+        row = library_store.get_run_row(db, matched.folder)
+        payload = library_store.get_run_payload(db, matched.folder)
+        if row is None or payload is None:
+            return Labelled(NOT_PINNED, "public")
+        selected = [
+            _fact_entry(field, fact)
+            for field, fact in _extract_run_facts(row, payload)
+            if (field.get("kind") == "number") == figures
+        ]
+        cites = [Cite(source=src, run=matched.folder, as_of=matched.as_of) for _, src in selected]
+        items = [entry for entry, _ in selected]
+        return _run_result(matched, "figures" if figures else "findings", items, cites)
+
+    return _with_pinned_run(layout, args, ctx, read_facts)
+
+
+def _search_evidence_run(
+    layout: Layout, args: Mapping[str, Any], ctx: runner.ToolContext
+) -> Labelled:
+    if _pinned_folder(args, ctx) is None:
+        return Labelled(NOT_PINNED, "public")
+    filters: dict[str, str] = {}
+    for key in ("query", "document_type", "source"):
+        parsed = _optional_filter(args, key)
+        if isinstance(parsed, Labelled):
+            return parsed
+        filters[key] = parsed
+
+    def read_evidence(
+        db: sqlite3.Connection, matched: RunRef, admitted: admission.AdmissionFilter
+    ) -> Labelled:
+        found = library_store.query_evidence(
+            db,
+            run_folder=matched.folder,
+            q=filters["query"],
+            document_type=filters["document_type"],
+            source=filters["source"],
+            limit=_EVIDENCE_LIMIT,
+            exclude_folders=admitted.unfinished,
+            exclude_unreadable_stems=admitted.unreadable_stems,
+        )
+        documents = [
+            {k: doc[k] for k in _EVIDENCE_FIELDS if k in doc}
+            for doc in found["documents"]
+            if doc.get("runFolder") == matched.folder
+        ]
+        cites = [
+            Cite(source=name, run=matched.folder, as_of=matched.as_of)
+            for doc in documents
+            if isinstance(name := doc.get("documentName"), str) and name
+        ]
+        return _run_result(matched, "documents", documents, cites)
+
+    return _with_pinned_run(layout, args, ctx, read_evidence)
+
+
+def _folder_schema(**extra: dict[str, str]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {"folder": {"type": "string", "description": "Pinned run folder."}, **extra},
+        "required": ["folder"],
+        "additionalProperties": False,
+    }
+
+
+def run_tools(deps: ToolDeps) -> tuple[runner.Tool, ...]:
+    """Return the read-only issuer lookup and pinned-run tools."""
+    return (
+        *lookup_tools(deps),
+        runner.Tool(
+            name="run_findings",
+            description="Read the findings, bottom line, and limitations of one pinned run.",
+            parameters=_folder_schema(),
+            inbound=True,
+            run=lambda args, ctx: _run_facts_tool(deps.layout, args, ctx, figures=False),
+        ),
+        runner.Tool(
+            name="run_figures",
+            description="Read the numeric figures and sources of one pinned run.",
+            parameters=_folder_schema(),
+            inbound=True,
+            run=lambda args, ctx: _run_facts_tool(deps.layout, args, ctx, figures=True),
+        ),
+        runner.Tool(
+            name="search_evidence",
+            description="Search the evidence documents of one pinned run.",
+            parameters=_folder_schema(
+                query={"type": "string", "description": "Optional substring filter."},
+                document_type={"type": "string", "description": "Optional document type filter."},
+                source={"type": "string", "description": "Optional source filter."},
+            ),
+            inbound=True,
+            run=lambda args, ctx: _search_evidence_run(deps.layout, args, ctx),
         ),
     )
