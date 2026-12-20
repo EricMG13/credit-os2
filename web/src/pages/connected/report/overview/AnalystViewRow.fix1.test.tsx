@@ -265,7 +265,7 @@ describe("in-flight guards and deterministic note ordering", () => {
     expect(await screen.findByText(/reviewed this run/)).toBeVisible();
   });
 
-  it("disables Cancel while submitting and skips late onDone after unmount", async () => {
+  it("guards Cancel, Escape, and backdrop while busy and skips late onDone", async () => {
     const { fetchMock, resolve } = serveDeferred();
     const { unmount } = render(<AnalystViewRow folder="P2" />);
     const { dialog, box, save } = await openNote();
@@ -274,9 +274,19 @@ describe("in-flight guards and deterministic note ordering", () => {
     fireEvent.click(save);
     expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(save).toBeDisabled();
+    const dialogNode = screen.getByRole("dialog");
+    fireEvent.keyDown(dialogNode, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    const overlay = dialogNode.closest(".fixed.inset-0");
+    if (!overlay) throw new Error("Expected modal overlay");
+    fireEvent.pointerDown(overlay, { pointerType: "mouse", button: 0 });
+    fireEvent.click(overlay, { button: 0 });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     unmount();
     resolve(noteItem(2, "Spoke to management"));
-    await Promise.resolve();
+    await new Promise<void>((done) => {
+      setTimeout(done, 0);
+    });
     expect(fetchMock.mock.calls.filter(([u]) => u.includes("/inputs?"))).toHaveLength(1);
   });
 

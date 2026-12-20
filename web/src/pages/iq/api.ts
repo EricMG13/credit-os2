@@ -213,23 +213,16 @@ type AdminStopsReply = {
 export function getStops(): Promise<AdminStopsReply> {
   return call("/connected/iq/admin/stops");
 }
-export function clearStop(id: number, reason: string): Promise<{ cleared: boolean }> {
+export function clearStop(id: number, reason: string): Promise<unknown> {
   return call(`/connected/iq/admin/stops/${String(id)}/clear`, json("POST", { reason }));
 }
-export function putBudget(
-  account: number,
-  limitUsd: string,
-  model?: string,
-): Promise<{ account: number; model: string }> {
+export function putBudget(account: number, limitUsd: string, model?: string): Promise<unknown> {
   return call(
     `/connected/iq/admin/budgets/${String(account)}`,
     json("PUT", { limitUsd, ...(model === undefined ? {} : { model }) }),
   );
 }
-export function putSettings(
-  cap: number,
-  allowance: number,
-): Promise<{ cap: number; allowance: number }> {
+export function putSettings(cap: number, allowance: number): Promise<unknown> {
   return call("/connected/iq/admin/settings", json("PUT", { cap, allowance }));
 }
 export function settleHold(

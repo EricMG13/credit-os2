@@ -1,4 +1,12 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
 import { resetIqCapabilityForTests, retryIqCapability, useIqInputs } from "./api";
@@ -6,6 +14,7 @@ import { resetIqCapabilityForTests, retryIqCapability, useIqInputs } from "./api
 beforeEach(resetIqCapabilityForTests);
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
@@ -44,18 +53,20 @@ describe("B08-08 and B08-17: Library marks retry and useIqInputs retry", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: /Analyst view/u })).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("rowheader", { name: /Example P/ })).toBeNull();
+    expect(screen.getByText("No issuers match these filters.")).toBeVisible();
   });
 
   it("retries /connected/context via retryIqCapability and updates mounted hooks", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce(Response.json({ iq_inputs: true }));
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useIqInputs());
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledTimes(1);
     });
     expect(result.current).toBeUndefined();
     await act(async () => {
@@ -63,5 +74,32 @@ describe("B08-08 and B08-17: Library marks retry and useIqInputs retry", () => {
     });
     expect(result.current).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("automatically retries /connected/context with bounded backoff without manual retry", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ iq_inputs: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useIqInputs());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    for (const [ms, calls] of [[999, 1], [1, 2], [2000, 3], [4000, 4], [30_000, 4]] as const) {
+      await vi.advanceTimersByTimeAsync(ms);
+      expect(fetchMock).toHaveBeenCalledTimes(calls);
+    }
+    expect(result.current).toBeUndefined();
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(result.current).toBe(true);
   });
 });
