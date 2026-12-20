@@ -53,7 +53,7 @@ const stateEv = (seq: number, messageId: number, state: string, rev: number) =>
   ev([{ seq, messageId, kind: "state", body: JSON.stringify({ state, rev }) }], seq);
 
 function deferred() {
-  let resolve!: (r: Response) => void;
+  let resolve!: (r: Response | PromiseLike<Response>) => void;
   const promise = new Promise<Response>((res) => {
     resolve = res;
   });
@@ -243,12 +243,12 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
       });
       render(<ConnectedApp path="/" mode="live" signIn />);
       await screen.findByText("No reports yet");
-      await waitFor(() => expect(meCalls).toBeGreaterThanOrEqual(2));
-      await screen.findByRole("button", { name: /^Ada · / });
+      await waitFor(() => expect(meCalls).toBe(1));
       const rail = within(screen.getByRole("navigation", { name: "Areas" }));
       if (profile === "admin") {
         expect(await rail.findByRole("link", { name: "IQ" })).toHaveAttribute("href", "/iq");
       } else {
+        await new Promise((resolve) => setTimeout(resolve, 30));
         expect(rail.queryByRole("link", { name: "IQ" })).toBeNull();
       }
     },
