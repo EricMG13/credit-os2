@@ -46,8 +46,9 @@ def v2_service(
     return start
 
 
-def _no_usd(v: Any) -> None:
+def _no_usd(v: Any) -> Any:
     assert not _SPEND_RE.search(json.dumps(v)), v
+    return v
 
 
 def _j(c: Case, ep: str, b: Any = None, want: int = 200, who: str = "admin") -> Any:
@@ -65,7 +66,7 @@ def _new(c: Case) -> tuple[str, int]:
 def _poll(c: Case, ep: str, n: int = 0) -> dict[str, Any]:
     for _ in range(250):
         b = _j(c, f"GET {ep}")
-        if (n and len(b["messages"]) >= n and b["messages"][-1]["state"] == "ready") or (
+        if (n and len(b["messages"]) >= n and b["messages"][-1]["state"] == "complete") or (
             not n and any(x["state"] != "running" for x in b["chains"])
         ):
             return b
@@ -134,7 +135,8 @@ def test_catalog_authz_and_drafts(v2_service: Callable[..., Case], tmp_path: Any
         acct_store.disable_account(adb, c.sessions["admin2"][0].id)
     _j(c, "GET /skills", want=401, who="admin2")
     with ExitStack() as st_x:
-        np = Case(Layout(tmp_path), tmp_path / "np_ac", c.web, st_x)
+        (np_r := tmp_path / "np_in").mkdir()
+        np = Case(Layout(np_r), tmp_path / "np_ac", c.web, st_x)
         iq_store.Store(np.folder)
         _j(np.serve(), "GET /topics", want=409)
     sc_u = scripted.Script([scripted.Charge("r2", 10**11), scripted.Idle()])
@@ -143,8 +145,8 @@ def test_catalog_authz_and_drafts(v2_service: Callable[..., Case], tmp_path: Any
     ch = _j(cb, f"POST {b}/chains", br, 201)
     _j(cb, f"POST {b}/messages", {"rev": 1, "text": "U"}, 202)
     _poll(cb, b, 2)
-    b402 = _j(cb, f"POST {b}/chains/{ch['id']}/continue", {"rev": ch["rev"]}, 402)
-    assert b402["error"] == "stopped" and _no_usd(b402) is None
+    b402 = _no_usd(_j(cb, f"POST {b}/chains/{ch['id']}/continue", {"rev": ch["rev"]}, 402))
+    assert b402["error"] == "stopped"
 
 
 def test_chains_warning_and_stop(
@@ -157,9 +159,8 @@ def test_chains_warning_and_stop(
     c.serve(scripts={"/earnings-refresh id:xp": sc})
     sa, (spub, rpub) = _new(c)[0], _new(c)
     s, req = f"/sessions/{sa}", {"skills": ["earnings-refresh"], "topics": [P, "id:xn"]}
-    pb = _j(c, f"POST {s}/chains/plan", req | {"mode": "grill"})
+    pb = _no_usd(_j(c, f"POST {s}/chains/plan", req | {"mode": "grill"}))
     assert (pb["holdPercent"], pb["fitsBudget"], len(pb["steps"])) == ("21.4%", True, 2)
-    _no_usd(pb)
     _j(c, f"POST {s}/chains/plan", {"skills": ["compare-issuers"], "topics": [P]}, 400)
     tnt = {"skills": ["earnings-refresh"], "topics": [f"watchlist:{wl_q}"], "mode": "auto"}
     assert _j(c, f"POST {s}/chains", tnt, 409)["error"] == "label_would_rise"
@@ -175,8 +176,8 @@ def test_chains_warning_and_stop(
     vf_b = {"rev": evf["chain"]["rev"], "viewFirst": {"what_would_change": "L"}}
     gb = _j(c, f"POST {cont}", vf_b)
     assert (gb["status"], gb["cause"]) == ("needs_you", "confirm")
-    go = _j(c, f"POST {cont}", {"rev": gb["chain"]["rev"], "confirmStepIdx": 0})
-    assert (go["status"], go["holdId"] is not None) == ("running", True) and _no_usd(go) is None
+    go = _no_usd(_j(c, f"POST {cont}", {"rev": gb["chain"]["rev"], "confirmStepIdx": 0}))
+    assert (go["status"], go["holdId"] is not None) == ("running", True)
     assert _poll(c, f"{s}/chains")["chains"][0]["steps"][0]["state"] == "ready"
     cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
     ra = int(_j(c, f"GET {s}")["rev"])
