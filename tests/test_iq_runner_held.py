@@ -324,7 +324,9 @@ def test_a_held_call_is_never_given_a_result_after_the_acknowledgement(make_rig,
     _install_outcome_spy(monkeypatch, outcomes)
 
     cap_steps = (scripted.TurnStart("t1"), *_calls(1, 10), scripted.Idle())
-    r_cap = make_rig({"Example question": base.script(*cap_steps)}, tools=(_tool(),))
+    r_cap = make_rig(
+        {"Example question": base.script(*cap_steps, enforce_hook_deny=False)}, tools=(_tool(),)
+    )
     assert r_cap.wait(_go(r_cap)).state == "capped"
     r_cap.until(lambda: any(cid == "c8" for cid, _, _ in outcomes))
     assert "c8" not in r_cap.clients[0].sessions[0].answered
