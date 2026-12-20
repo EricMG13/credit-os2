@@ -228,4 +228,15 @@ describe("libraryColumns cells", () => {
     expect(container.textContent).toBe("gap");
     expect(container.querySelectorAll('[title="Last good read of the RV book"]')).toHaveLength(0);
   });
+
+  it("never renders a duplicate state badge across issuer and report columns (B01-F08)", () => {
+    const partial = { ...full, state: "Partial" };
+    const metrics = setup("metrics");
+    const status = setup("status");
+    const display = issuerRow(partial);
+    expect(metrics.columns.map((c) => text(c.cell(display))).join("|")).toContain("S");
+    expect(metrics.state).toHaveBeenCalledTimes(1);
+    expect(status.columns.map((c) => text(c.cell(display))).join("|")).toContain("S");
+    expect(status.state).toHaveBeenCalledTimes(1);
+  });
 });

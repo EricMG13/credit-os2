@@ -2,6 +2,7 @@ import { SearchLg } from "@untitledui/icons";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import type { Reader, RunRecord } from "./slice";
+import { PRICE_PATTERN } from "../run/pricePattern";
 import { DownloadButton } from "./parts/DownloadButton";
 import { NothingForModule } from "./parts/ModuleFilter";
 import {
@@ -143,22 +144,27 @@ function Registers({ registers }: { registers: RunRecord["registers"] }) {
 /** The delivered head of the column of module codes, which no page draws (amendment 2026-11-12). */
 const CODE_HEAD = "Code";
 
-/**
- * What no page draws: a price, a cost or a spending cap (ruling 2026-12-16, coverage/F-5). A delivered
- * column, sentence or section that names one is left out whole, never reworded.
- */
-const PRICE =
-  /\b(?:cap(?:s|ped)?|budget|spend(?:s|ing)?|spent|cost)\b|\p{Sc}\s*\d|\b(?:USD|EUR|GBP|CAD|AUD|JPY)\s*\d/iu;
+function hasPriceText(value: string | null | undefined): boolean {
+  return typeof value === "string" && PRICE_PATTERN.test(value);
+}
 
 /**
  * The model-calls table as drawn: the delivered table without its "Code" column and any column whose
- * head names a price, every other head and cell as delivered. A row's cells are one fewer than the
- * heads, so column `at` is cell `at - 1`.
+ * head or cell values name a price, every other head and cell as delivered. A row's cells are one
+ * fewer than the heads, so column `at` is cell `at - 1`.
  */
 function withoutCodes({ columns, rows, total }: RunRecord["calls"]) {
   const gone = new Set<number>();
   columns.forEach((head, at) => {
-    if (at > 0 && (head === CODE_HEAD || PRICE.test(head))) gone.add(at);
+    if (
+      at > 0 &&
+      (head === CODE_HEAD ||
+        hasPriceText(head) ||
+        rows.some((r) => hasPriceText(r.cells[at - 1])) ||
+        hasPriceText(total.cells[at - 1]))
+    ) {
+      gone.add(at);
+    }
   });
   const drop = <T,>(items: readonly T[], shift: number) =>
     items.filter((_, i) => !gone.has(i + shift));
@@ -166,7 +172,11 @@ function withoutCodes({ columns, rows, total }: RunRecord["calls"]) {
     label,
     cells: drop(cells, 1),
   });
-  return { head: drop(columns, 0), rows: rows.map(row), total: row(total) };
+  return {
+    head: drop(columns, 0).map((head, at) => (at === 0 && hasPriceText(head) ? "Module" : head)),
+    rows: rows.filter((r) => !hasPriceText(r.label)).map(row),
+    total: hasPriceText(total.label) ? null : row(total),
+  };
 }
 
 /**
@@ -197,18 +207,22 @@ function Calls({
       />
     );
   }
+  const displayRows = chosen === null && total !== null ? [...held, total] : held;
+  if (displayRows.length === 0) return null;
   const partial = chosen === null && rows.length < modules;
-  const note = PRICE.test(calls.note) ? null : calls.note;
+  const title = hasPriceText(calls.title) ? "Model calls" : calls.title;
+  const count = chosen === null && !hasPriceText(calls.count) ? calls.count : null;
+  const note = hasPriceText(calls.note) ? null : calls.note;
   return (
     <TableCard
-      title={calls.title}
-      count={chosen === null ? calls.count : null}
+      title={title}
+      count={count}
       note={chosen === null || note === null ? note : `Unfiltered call record: ${note}`}
-      label={calls.title}
+      label={title}
       size="text-h4"
       trace={null}
       head={head}
-      rows={chosen === null ? [...held, total] : held}
+      rows={displayRows}
       footnotes={
         partial
           ? [
@@ -216,7 +230,9 @@ function Calls({
             ]
           : []
       }
-      tableClass={chosen === null ? "[&_tbody_tr:last-child>*]:font-semibold" : ""}
+      tableClass={
+        chosen === null && total !== null ? "[&_tbody_tr:last-child>*]:font-semibold" : ""
+      }
     />
   );
 }

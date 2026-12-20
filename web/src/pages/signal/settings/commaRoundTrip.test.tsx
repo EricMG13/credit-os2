@@ -62,7 +62,7 @@ async function topicEdit(change: (keywords: HTMLInputElement) => void) {
   return sent(write);
 }
 
-describe("comma values survive an unchanged save (SIGNAL-Q-020)", () => {
+describe("comma values survive sibling edits verbatim (B05-09, SIGNAL-Q-020)", () => {
   it("posts an issuer's aliases as stored when only the name is changed", async () => {
     const body = await issuerEdit(() => {
       fireEvent.change(screen.getByRole("textbox", { name: /Name/ }), {
@@ -73,11 +73,15 @@ describe("comma values survive an unchanged save (SIGNAL-Q-020)", () => {
     expect(body["aliases"]).toEqual(["Acme, Inc.", "ACME"]);
   });
 
-  it("still parses an edited alias field by commas", async () => {
+  it("preserves comma-bearing aliases verbatim across sibling edits", async () => {
     const body = await issuerEdit((box) => {
-      fireEvent.change(box, { target: { value: "Acme, Inc., ACME, Acme Co" } });
+      fireEvent.click(screen.getByRole("button", { name: "Remove ACME" }));
+      fireEvent.change(box, { target: { value: "Acme Co" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add alias" }));
+      fireEvent.change(box, { target: { value: "Boston, LLC" } });
+      fireEvent.keyDown(box, { key: "Enter" });
     });
-    expect(body["aliases"]).toEqual(["Acme", "Inc.", "ACME", "Acme Co"]);
+    expect(body["aliases"]).toEqual(["Acme, Inc.", "Acme Co", "Boston, LLC"]);
   });
 
   it("posts a topic's keywords as stored when only the name is changed", async () => {
@@ -89,10 +93,20 @@ describe("comma values survive an unchanged save (SIGNAL-Q-020)", () => {
     expect(body["keywords"]).toEqual(["Smith, Jones & Co"]);
   });
 
-  it("still parses an edited keyword field by commas", async () => {
+  it("preserves comma-bearing keywords verbatim when adding a sibling entry", async () => {
     const body = await topicEdit((box) => {
-      fireEvent.change(box, { target: { value: "Smith, Jones" } });
+      fireEvent.change(box, { target: { value: "Chapter 11, DIP" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add keyword" }));
+      fireEvent.change(box, { target: { value: "restructuring" } });
+      fireEvent.keyDown(box, { key: "Enter" });
     });
-    expect(body["keywords"]).toEqual(["Smith", "Jones"]);
+    expect(body["keywords"]).toEqual(["Smith, Jones & Co", "Chapter 11, DIP", "restructuring"]);
+  });
+
+  it("removes a comma-bearing entry cleanly via its accessible Remove button", async () => {
+    const body = await issuerEdit(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove Acme, Inc." }));
+    });
+    expect(body["aliases"]).toEqual(["ACME"]);
   });
 });

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { LibraryData } from "@/data";
+import { pricesDrawn } from "../run/noPrice.testkit";
 import { SourceContext } from "../source";
 import { libraryRoutes as routes } from "./routes";
 
@@ -89,5 +90,44 @@ describe("Evidence, Record draws no spend or cost (coverage/F-5)", () => {
     expect(screen.getByRole("table", { name: "Model calls" })).toBeVisible();
     expect(screen.getByRole("table", { name: "Module timings" })).toBeVisible();
     expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("redacts price headers, cell amounts, count and title on Model calls", () => {
+    const slice = structuredClone(fixture.slice) as {
+      issuers: {
+        runs: {
+          evidence: {
+            record: {
+              calls: {
+                title: string;
+                count: string;
+                note: string;
+                columns: string[];
+                rows: { label: string; cells: (string | null)[] }[];
+                total: { label: string; cells: (string | null)[] };
+              };
+            };
+          };
+        }[];
+      }[];
+    };
+    const calls = slice.issuers[0]?.runs[0]?.evidence.record.calls;
+    if (calls === undefined) throw new Error("no calls");
+    calls.title = "Model calls ($4.20)";
+    calls.count = "$4.20";
+    calls.note = "Token pricing and fees.";
+    calls.columns = ["Module", "Calls", "Price (USD)", "Costs", "Amount paid", "Value"];
+    calls.rows = [{ label: "Business profile", cells: ["3", "0.50", "0.50", "0.50", "$1.20"] }];
+    calls.total = { label: "Total", cells: ["3", "0.50", "0.50", "0.50", "$4.20"] };
+
+    renderRecord("halden-aerostructures", "2026-09-30", slice);
+    const table = screen.getByRole("table", { name: "Model calls" });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent),
+    ).toEqual(["Module", "Calls"]);
+    expect(screen.getByRole("heading", { name: "Model calls" })).toBeVisible();
+    expect(pricesDrawn()).toEqual([]);
   });
 });

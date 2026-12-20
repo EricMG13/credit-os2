@@ -26,12 +26,19 @@ function nameSentence(names: readonly string[]) {
  * it answers and what it needs first. The rules add what a chosen module needs, say why, and hold
  * the two every run opens with. Three presets set the choice.
  */
-export function CustomPicker({ view }: { view: IntakeView }) {
+export function CustomPicker({ view }: { view: Pick<IntakeView, "modules" | "chooseModules"> }) {
   const prefix = useId();
   const done = complete(view.modules);
   // Parents only a phase tick put in the list: they return to "Added" when its last phase is cleared.
   const [phaseAdded, setPhaseAdded] = useState<ReadonlySet<string>>(new Set());
-  const choose = (modules: string[]) => {
+  const [prevModules, setPrevModules] = useState(view.modules);
+  if (view.modules !== prevModules) {
+    setPrevModules(view.modules);
+    if ([...phaseAdded].some((id) => !view.modules.includes(id))) {
+      setPhaseAdded(new Set([...phaseAdded].filter((id) => view.modules.includes(id))));
+    }
+  }
+  const choosePreset = (modules: string[]) => {
     setPhaseAdded(new Set());
     view.chooseModules(modules);
   };
@@ -48,7 +55,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
             color="secondary"
             size="sm"
             onPress={() => {
-              choose([...preset.modules]);
+              choosePreset([...preset.modules]);
             }}
           >
             {preset.name}
@@ -84,7 +91,13 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                         (id) => id !== module.id && !phaseIds.includes(id),
                       );
                       if (event.target.checked) next.push(module.id);
-                      choose(next);
+                      setPhaseAdded((held) => {
+                        if (!held.has(module.id)) return held;
+                        const trimmed = new Set(held);
+                        trimmed.delete(module.id);
+                        return trimmed;
+                      });
+                      view.chooseModules(next);
                     }}
                   />
                   {moduleName(module.id, NAME)}

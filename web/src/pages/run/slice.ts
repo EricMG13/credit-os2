@@ -1,6 +1,7 @@
 // The run pages' slice: the types delivery (3B) and the service (5C) write to, and the reader
 // that validates a whole slice by hand. The first failure wins and names its path.
 import type { SliceResult } from "../route-table";
+import { PRICE_CORE_WORDS_SOURCE, PRICE_CURRENCY_SOURCE } from "./pricePattern";
 import { type ActivityRecord, activity } from "./slice-activity";
 import { Invalid, fail, idOrNull, list, obj } from "./slice-read";
 import { type StartDraft, draft } from "./slice-start";
@@ -8,19 +9,28 @@ import { type StartDraft, draft } from "./slice-start";
 export type { Readiness, Row, StartDraft } from "./slice-start";
 export type RunSlice = { drafts: StartDraft[]; runs: ActivityRecord[]; current: string | null };
 
-const PRICE =
-  /\b(?:cap(?:s|ped)?|budget|spend(?:s|ing)?|spent(?! waiting\b)|costs?|(?:provider|run|model)(?: call)?(?:['’]s)? pric(?:es?|ing)|paid)\b|\p{Sc}\s*\d|\b(?:USD|EUR|GBP|CAD|AUD|JPY)\s*\d/iu;
+const PROVIDER_PRICE =
+  /\b(?:provider|run|model)(?:['\u2019]s)?(?: call)?(?:['\u2019]s)?\s+pric(?:es?|ing)\b/iu;
+const ISSUER_PRICE =
+  /\b(?:bond|share|equity|loan|note|debt|market|issue|oil|gas|commodity|spot|sale)\s+pric(?:es?|ing)\b/giu;
+const PRICE = new RegExp(
+  `\\b(?:${PRICE_CORE_WORDS_SOURCE}|spent(?! waiting\\b)|pric(?:es?|ing))\\b|${PRICE_CURRENCY_SOURCE}`,
+  "iu",
+);
 const PRICE_SUFFIX =
-  /, (?:cap )?(?:[A-Z]{3}\s+|\p{Sc}\s*)\d[\d,]*(?:\.\d+)?(?: spent)?(?=\.?\s|\.?$)/gu;
+  /, (?:cap )?(?:[A-Z]{3}\s+|\p{Sc}\s*)\d[\d,]*(?:\.\d+)?(?: spent)?(?=[,.;]?\s|\.?$)/gu;
 const PRICE_CLAUSE =
   / when the run reached its cap| at the cap| and nothing was spent|, not in the spend| or change what it spends; the cap still applies/gu;
 /** Hide pricing in legacy saved prose while retaining module timings. */
-export function withoutRunPricing(text: string) {
+export function withoutRunPricing(text: string): string {
   return text
     .replace(PRICE_SUFFIX, "")
     .replace(PRICE_CLAUSE, "")
     .split(/(?<=[.!?])\s+/u)
-    .filter((sentence) => !PRICE.test(sentence))
+    .filter(
+      (sentence) =>
+        !PROVIDER_PRICE.test(sentence) && !PRICE.test(sentence.replace(ISSUER_PRICE, "")),
+    )
     .join(" ");
 }
 

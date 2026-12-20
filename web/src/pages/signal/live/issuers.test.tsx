@@ -325,7 +325,10 @@ describe("Settings, Issuers, on the service", () => {
     expect(dialog.getByRole("heading", { name: "New issuer" })).toBeInTheDocument();
     expect(dialog.getByText(/^10 digits\./)).toBeInTheDocument();
     type(/^Name/, "  Brightwell Foods ");
-    type(/^Aliases/, " Brightwell , BWF,, ");
+    type(/^Aliases/, " Brightwell ");
+    press("Add alias");
+    type(/^Aliases/, "BWF");
+    fireEvent.keyDown(dialog.getByRole("textbox", { name: /^Aliases/ }), { key: "Enter" });
     type(/^SEC number/, "0000000099");
     press("Add issuer");
     await waitFor(() => {
@@ -358,10 +361,12 @@ describe("Settings, Issuers, on the service", () => {
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByRole("heading", { name: "Edit Tessaly Telecom" })).toBeInTheDocument();
     expect(dialog.getByRole("textbox", { name: /^Name/ })).toHaveValue("Tessaly Telecom");
-    expect(dialog.getByRole("textbox", { name: /^Aliases/ })).toHaveValue("Tessaly");
+    expect(dialog.getByRole("button", { name: "Remove Tessaly" })).toBeInTheDocument();
+    expect(dialog.getByRole("textbox", { name: /^Aliases/ })).toHaveValue("");
     expect(dialog.getByRole("textbox", { name: /^SEC number/ })).toHaveValue("0001702780");
     expect(dialog.queryByRole("textbox", { name: /^Library/ })).toBeNull();
-    type(/^Aliases/, "Tessaly, TSLY");
+    type(/^Aliases/, "TSLY");
+    press("Add alias");
     type(/^SEC number/, "");
     press("Save issuer");
     await waitFor(() => {
@@ -398,7 +403,7 @@ describe("Settings, Issuers, on the service", () => {
     const service = await open();
     press("Edit: Corvane Packaging");
     await screen.findByRole("dialog");
-    type(/^Aliases/, "");
+    press("Remove Corvane");
     press("Save issuer");
     await waitFor(() => {
       expect(writes(service)).toEqual(["POST /signal/api/issuers/2/edit"]);

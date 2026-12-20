@@ -292,7 +292,10 @@ const CASES: Case[] = [
     steps: () => {
       press("New topic");
       type(/^Name/, "Retail");
-      type(/^Keywords/, "stores, footfall ,");
+      type(/^Keywords/, "stores");
+      press("Add keyword");
+      type(/^Keywords/, "footfall");
+      press("Add keyword");
       flip("News");
       flip("Rating actions");
       press("Add topic");
