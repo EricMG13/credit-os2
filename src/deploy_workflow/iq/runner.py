@@ -105,6 +105,15 @@ def _idle_abort_late(task: asyncio.Future[None]) -> None:
         _LOG.warning("IQ idle abort failed late (%s).", _category(err))
 
 
+def _unsubscribe_idle(unsubscribe: Callable[[], None] | None) -> None:
+    if unsubscribe is not None:
+        try:
+            with _sdk():
+                unsubscribe()
+        except (RuntimeDied, SdkFailure) as error:
+            _LOG.debug("IQ idle unsubscribe failed (%s).", _category(error))
+
+
 class _Retry: ...
 
 
@@ -638,12 +647,8 @@ class Runner:
                 ok = await self._send_idle_abort(connected.session, ack)
             except (RuntimeDied, SdkFailure) as error:
                 _LOG.warning("IQ idle abort failed (%s).", _category(error))
-            if unsubscribe is not None:
-                try:
-                    with _sdk():
-                        unsubscribe()
-                except (RuntimeDied, SdkFailure) as error:
-                    _LOG.debug("IQ idle unsubscribe failed (%s).", _category(error))
+            finally:
+                _unsubscribe_idle(unsubscribe)
             if not ok and self._connected.get(session_id) is connected:
                 for each in tuple(connected.watch):
                     each.latch(each.death())
@@ -659,10 +664,12 @@ class Runner:
         deadline = loop.time() + _ABORT_S
         with _sdk():
             abort_task = asyncio.ensure_future(session.abort())
-        abort_task.add_done_callback(_idle_abort_late)
         await asyncio.wait({abort_task}, timeout=_ABORT_S)
         if not abort_task.done():
+            abort_task.add_done_callback(_idle_abort_late)
             abort_task.cancel()
+            return False
+        if abort_task.cancelled():
             return False
         with _sdk():
             abort_task.result()
