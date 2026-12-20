@@ -804,6 +804,17 @@ class Runtime:
         finally:
             task.cancel()
 
+    def pending_client(self, account_id: int) -> IqClient | None:
+        """Return the account's client only when it is still starting or retiring."""
+        hosted = self._clients.get(account_id)
+        if hosted is not None and (not hosted.starting.done() or hosted.retirement is not None):
+            return hosted
+        return None
+
+    def has_client(self, account_id: int, client: IqClient) -> bool:
+        """Report whether `client` is currently hosted for `account_id`."""
+        return self._clients.get(account_id) is client
+
     async def terminate(self, account_id: int, client: IqClient | None = None) -> bool:
         """Force-stop the client; `client` must be the exact handle returned by `client_for()`."""
         if self.unusable(account_id):
