@@ -26,9 +26,11 @@ from react_frontend import iq_tools, iq_tools_s2
 
 NOW, MODEL = datetime(2026, 12, 20, 12, tzinfo=UTC), "copilot-luna-xhigh"
 ROOT = Path(__file__).resolve().parents[1]
-BANNED_MODS = frozenset("run_start scheduler socket urllib http httpx requests aiohttp".split())
-_B1 = "summary submit resume issue_summary issue_resume_preview resume_preview".split()
-_B2 = "inspect_resume stage_resume_files _summary _submit _resume _resume_preview".split()
+BANNED_MODS = frozenset(
+    {"run_start", "scheduler", "socket", "urllib", "http", "httpx", "requests", "aiohttp"}
+)
+_B1 = ("summary", "submit", "resume", "issue_summary", "issue_resume_preview", "resume_preview")
+_B2 = ("inspect_resume", "stage_resume_files", "_summary", "_submit", "_resume", "_resume_preview")
 BANNED_IDS = frozenset((*_B1, *_B2))
 
 
@@ -51,12 +53,11 @@ def _deps(
     for d in (accounts, files_dir):
         d.mkdir(mode=0o700, exist_ok=True)
         d.chmod(0o700)
+    ins_st = iq_store.Store(accounts)
     layout, chats = Layout(root / "library"), ChatStore(accounts)
     for fam in (thesis.FAMILY, FAMILY):
         install.ensure(accounts, fam)
-    s1 = iq_tools.ToolDeps(
-        layout, accounts, WatchlistStore(accounts), iq_store.Store(accounts), chats, files_dir
-    )
+    s1 = iq_tools.ToolDeps(layout, accounts, WatchlistStore(accounts), ins_st, chats, files_dir)
     return s1, iq_tools_s2.Slice2ToolDeps(layout, chats, lambda: NOW)
 
 
@@ -65,8 +66,9 @@ def _ctx(sid: str, label: Label = "public") -> runner.ToolContext:
 
 
 def _put(s1: iq_tools.ToolDeps, sess: chat.Session, name: str, mark: str) -> files.StoredFile:
-    kw: dict[str, Any] = dict(mark=mark, replaces=None, accept_private=mark == "private", now=NOW)
-    return files.attach(s1.chats, s1.files, sess.id, rev=sess.rev, name=name, data=b"Memo", **kw)
+    a_p = mark == "private"
+    kw: dict[str, Any] = {"name": name, "data": b"Memo", "mark": mark, "replaces": None, "now": NOW}
+    return files.attach(s1.chats, s1.files, sess.id, rev=sess.rev, accept_private=a_p, **kw)
 
 
 def _ban_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -122,11 +124,11 @@ def test_s2_tools_no_provider_or_socket_and_edge_cases(
     f_pub = _put(s1, sa, "pub.txt", "public")
     ev_ok = ce({"issuer_key": "id:xp", "event": "Q3", "event_date": "2025-09-01"}, _ctx(sa.id))
     assert isinstance(ev_ok, Labelled) and json.loads(ev_ok.text)["outcome"] == "use_run"
-    gap_q = {"issuer_key": "id:xp", "instrument": "TLB", "event_date": "2025-12-01"}
-    gap = json.loads(ce(gap_q, _ctx(sa.id)).text)
-    exp_g = {"event": "event_after_run", "instrument": "not_recorded_in_run"}
+    gq = {"issuer_key": "id:xp", "instrument": "TLB", "event_date": "2025-12-01"}
+    gap = json.loads(ce(gq, _ctx(sa.id)).text)
+    gm = {g["field"]: g["reason"] for g in gap["gaps"]}
     assert gap["outcome"] == "use_run_with_gap"
-    assert {g["field"]: g["reason"] for g in gap["gaps"]} == exp_g
+    assert gm == {"event": "event_after_run", "instrument": "not_recorded_in_run"}
     empty = json.loads(ce({"issuer_key": "id:none"}, _ctx(sa.id)).text)
     assert (empty["outcome"], empty["offers"]) == ("draft_run", ["use_files", "draft_run"])
     base_dr = {"issuer_key": "id:xp", "issuer_name": "Example P", "purpose": "credit_snapshot"}
@@ -138,8 +140,7 @@ def test_s2_tools_no_provider_or_socket_and_edge_cases(
     assert uf.label == "private" and json.loads(uf.text)["outcome"] == "use_files"
     pq = ce({"issuer_key": "id:xq"}, _ctx(sa.id))
     assert pq.label == "private" and json.loads(pq.text)["privateInput"] is True
-    d1 = pr(base_dr | {"file_ids": [f_priv.id]}, _ctx(sa.id))
-    d1_b = json.loads(d1.text)
+    d1_b = json.loads((d1 := pr(base_dr | {"file_ids": [f_priv.id]}, _ctx(sa.id))).text)
     assert d1.label == "private" and (d1_b["created"], d1_b["rev"]) == (False, 2)
     for bad in (base_dr | {"purpose": "custom"}, base_dr | {"file_ids": [f_priv.id]}):
         err = pr(bad, _ctx(sb.id))

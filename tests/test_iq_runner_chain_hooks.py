@@ -21,6 +21,7 @@ from deploy_workflow.iq.runtime import Runtime
 from deploy_workflow.iq.workflows_schema import FAMILY
 
 NOW, MODEL, WAIT = datetime(2026, 12, 20, 14, 0, tzinfo=UTC), holds.DEFAULT_MODEL, 10.0
+_P_KW: dict[str, Any] = {"pins": (), "private_pick": False, "accept_private": False}
 
 
 class _Rig:
@@ -45,6 +46,12 @@ class _Rig:
             with self.store.write() as db:
                 self.spend.set_budget(db, 1, Decimal("200.00"), MODEL, actor_id=1, now=NOW)
                 self.session = chat.new_session(db, 1, MODEL, context_bytes=0, now=NOW)
+
+    def on_loop(self, fn: Any) -> None:
+        async def _run() -> None:
+            fn()
+
+        self.host.run(_run()).result(WAIT)
 
     def until(self, pred: Any) -> None:
         async def poll() -> None:
@@ -82,11 +89,9 @@ class _Rig:
             return chains.advance_next_step(db, self.spend, req, now=NOW)
 
     def send_plain(self, text: str) -> spend.Sent:
-        kw: dict[str, Any] = dict(
-            pins=(), private_pick=False, accept_private=False, seat_tokens=None, now=NOW
-        )
         with self.store.write() as db:
-            res = self.spend.send(db, self.session, rev=self.session.rev, text=text, **kw)
+            s = self.session
+            res = self.spend.send(db, s, rev=s.rev, text=text, seat_tokens=None, now=NOW, **_P_KW)
             assert isinstance(res, spend.Sent)
             return res
 
@@ -102,10 +107,6 @@ def _open(
         rig.host.close()
 
 
-def _spec(skills: tuple[str, ...], topics: tuple[str, ...]) -> chains.ChainSpec:
-    return chains.ChainSpec(skills, topics, "auto", Decimal(16), Decimal(200))
-
-
 def _ok(t: str) -> sr.Script:
     return sr.Script([sr.TurnStart(t), sr.Delta("D"), sr.Idle()])
 
@@ -116,15 +117,15 @@ def test_runner_step_completion_and_crash_recovery_row_7_2d(
     s1 = sr.Script([sr.TurnStart("t1"), sr.Delta("P"), sr.Barrier("b")])
     sc1 = {"/earnings-quality example-p": _ok("t0"), "/covenants example-p": s1}
     with _open(tmp_path, sc1) as r:
-        spec = _spec(("earnings-quality", "covenants", "doubt-check"), ("example-p",))
+        sk = ("earnings-quality", "covenants", "doubt-check")
+        spec = chains.ChainSpec(sk, ("example-p",), "auto", Decimal(16), Decimal(200))
         ch, m0 = r.start(spec, "direction", "what_would_change")
         assert r.go(m0) == "complete" and r.ch(ch.id).steps[0].state == "ready"
         m1 = r.adv(ch.id).message_id or 0
         r.runner.start(r.session.id, m1)
         r.until(lambda: r.mst(m1) == "streaming")
         monkeypatch.setattr(r.runner, "_last_act", lambda *_a, **_kw: None)
-        r.host.run(asyncio.sleep(0)).result(WAIT)
-        r.clients[0]._close()
+        r.on_loop(lambda: r.clients[0]._close())
         r.until(lambda: not r.runner._tasks)
     with _open(tmp_path, {"/covenants example-p": _ok("t2")}, s2=False, fresh=False) as r2:
         r2.runner.recover()
@@ -140,11 +141,12 @@ def test_runner_step_completion_and_crash_recovery_row_7_2d(
 def test_runner_failure_not_sent_and_fail_closed_row_7_2e(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fail_s = sr.Script([sr.Error("SdkBoom")])
+    fail_s = sr.Script([sr.Fail("SdkBoom")])
     sc = {"/earnings-quality example-p": fail_s, "/earnings-quality example-q": _ok("t1")}
     sc["/covenants example-q"] = fail_s
     with _open(tmp_path / "s2", sc) as rig:
-        spec = _spec(("earnings-quality", "covenants"), ("example-p", "example-q"))
+        sk, tp = ("earnings-quality", "covenants"), ("example-p", "example-q")
+        spec = chains.ChainSpec(sk, tp, "auto", Decimal(16), Decimal(200))
         ch, m0 = rig.start(spec, "direction")
         assert rig.go(m0) == "failed"
         c1 = rig.ch(ch.id)
@@ -156,10 +158,9 @@ def test_runner_failure_not_sent_and_fail_closed_row_7_2e(
         assert rig.ch(ch.id).state == "failed"
         cns, mns = rig.start(spec, "direction")
         rig.runner.recover()
-        rec_ns = rig.ch(cns.id)
-        s0 = rec_ns.steps[0]
-        assert (rec_ns.state, s0.state, s0.cause) == ("stopped", "stopped", "interrupted")
-        assert rig.mst(mns) == "failed"
+        ns = rig.ch(cns.id)
+        assert (ns.state, ns.steps[0].state, rig.mst(mns)) == ("stopped", "stopped", "failed")
+        assert ns.steps[0].cause == "interrupted"
 
         def _boom(*_a: object, **_kw: object) -> None:
             raise sqlite3.OperationalError("corrupt chain")

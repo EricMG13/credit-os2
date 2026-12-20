@@ -102,7 +102,8 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
         "ORDER BY f.id DESC LIMIT ?"
     )
     rows = db.execute(sql, (owner_id, MAX_FILES + 1)).fetchall()
-    incomplete, matched, total_bytes = len(rows) > MAX_FILES, set(), 0
+    incomplete, total_bytes = len(rows) > MAX_FILES, 0
+    matched: set[str] = set()
     for row in rows[:MAX_FILES]:
         stored = files._stored(row)
         if (suffix := Path(stored.name).suffix.lower()) not in _SUPPORTED:

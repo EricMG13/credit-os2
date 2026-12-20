@@ -19,9 +19,7 @@ from deploy_workflow.iq.chat_store import ChatStore
 
 NOW, MODEL = datetime(2026, 12, 20, 12, tzinfo=UTC), holds.DEFAULT_MODEL
 _PF = ("private_figure_warning",)
-_SND: dict[str, Any] = dict(
-    pins=(), private_pick=False, accept_private=False, seat_tokens=None, now=NOW
-)
+_SND: dict[str, Any] = {"pins": (), "private_pick": False, "accept_private": False}
 
 
 class _Env:
@@ -54,7 +52,7 @@ class _Env:
 
     def snd(self, db: Any, sid: str, text: str, **kw: Any) -> spend.Sent | spend.Refused:
         s = chat.session(db, sid)
-        return self.sp.send(db, s, rev=s.rev, text=text, **(_SND | kw))
+        return self.sp.send(db, s, rev=s.rev, text=text, seat_tokens=None, now=NOW, **(_SND | kw))
 
 
 def _docx(text: str) -> bytes:
@@ -132,10 +130,11 @@ def test_spend_hold_amount_and_atomic_flags(
         assert isinstance(sent, spend.Sent) and (sent.answer.flags, sent.analyst.flags) == ((), _PF)
         row = db.execute("SELECT flags FROM messages WHERE id = ?", (sent.analyst.id,)).fetchone()
         assert json.loads(row[0]) == list(_PF)
+        s_err = chat.new_session(db, 1, MODEL, context_bytes=0, label="public", now=NOW).id
         n_before = db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
         monkeypatch.setattr(
             spend, "_insert_hold", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom"))
         )
         with pytest.raises(RuntimeError, match="boom"):
-            e.snd(db, e.s1, "Hi", flags=_PF)
+            e.snd(db, s_err, "Hi", flags=_PF)
         assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == n_before

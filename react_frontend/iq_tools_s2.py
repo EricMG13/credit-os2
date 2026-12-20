@@ -69,7 +69,9 @@ def _latest_run(
     payload = library_store.get_run_payload(db, ref.folder)
     rec = payload.get("run") if isinstance(payload, Mapping) else None
     if not isinstance(rec, Mapping):
-        return evidence.EvidenceRun(ref.folder, ref.digest, ref.as_of or "", label=ref.label)
+        return evidence.EvidenceRun(
+            ref.folder, ref.digest, ref.as_of or "", None, None, None, ref.label
+        )
     ri, inst = rec.get("instruments"), None
     if isinstance(ri, Sequence) and not isinstance(ri, (str, bytes)):
         inst = tuple(x for x in ri if _txt(x)) or None
@@ -79,9 +81,7 @@ def _latest_run(
     )
 
 
-def _check_ev(
-    deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
-) -> Labelled:
+def _check_ev(deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext) -> Labelled:
     if not isinstance(args, Mapping):
         return Labelled("Invalid arguments.", "public")
     try:
