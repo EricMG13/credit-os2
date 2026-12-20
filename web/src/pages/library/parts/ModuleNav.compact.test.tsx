@@ -197,3 +197,110 @@ it("S3-028 bounds a short page's navigator by its visible height without trappin
     if (width !== undefined) Object.defineProperty(window, "innerWidth", width);
   }
 });
+
+it("registers a passive capture scroll listener once across search input changes", () => {
+  const addSpy = vi.spyOn(window, "addEventListener");
+  try {
+    render(
+      <ModuleNav
+        issuer="issuer"
+        run="run"
+        sections={sections}
+        active="bottom-line"
+        onSection={() => undefined}
+        modules={modules}
+        current="business"
+      />,
+    );
+    const scrollCalls = () => addSpy.mock.calls.filter(([type]) => type === "scroll");
+    const resizeCalls = () => addSpy.mock.calls.filter(([type]) => type === "resize");
+    expect(scrollCalls().map(([, , options]) => options)).toEqual([
+      { capture: true, passive: true },
+    ]);
+    const initialResizeCount = resizeCalls().length;
+    expect(initialResizeCount).toBeGreaterThanOrEqual(1);
+    const search = screen.getByRole("textbox", { name: "Search modules" });
+    fireEvent.change(search, { target: { value: "cap" } });
+    expect(screen.queryByRole("link", { name: /^Business profile/ })).toBeNull();
+    fireEvent.change(search, { target: { value: "capital" } });
+    expect(scrollCalls()).toHaveLength(1);
+    expect(resizeCalls()).toHaveLength(initialResizeCount);
+  } finally {
+    addSpy.mockRestore();
+  }
+});
+
+it("skips redundant nav.style.maxHeight writes when height is unchanged", () => {
+  const height = Object.getOwnPropertyDescriptor(window, "innerHeight");
+  const width = Object.getOwnPropertyDescriptor(window, "innerWidth");
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const top = this.tagName === "NAV" ? 364 : 460;
+      const boxHeight = this.tagName === "NAV" ? 512 : 400;
+      return {
+        top,
+        bottom: top + boxHeight,
+        left: 0,
+        right: 200,
+        width: 200,
+        height: boxHeight,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+    });
+  let ownMaxHeight: PropertyDescriptor | undefined;
+  let navStyle: CSSStyleDeclaration | undefined;
+  try {
+    render(
+      <ModuleNav
+        issuer="issuer"
+        run="run"
+        sections={sections}
+        active="bottom-line"
+        onSection={() => undefined}
+        modules={modules}
+        current="capital"
+      />,
+    );
+    const nav = screen.getByRole("navigation", { name: "Modules and sections" });
+    expect(nav.style.maxHeight).toBe("512px");
+    navStyle = nav.style;
+    let maxHeight = navStyle.maxHeight;
+    const setMaxHeight = vi.fn((value: string) => {
+      maxHeight = value;
+    });
+    ownMaxHeight = Object.getOwnPropertyDescriptor(navStyle, "maxHeight");
+    Object.defineProperty(navStyle, "maxHeight", {
+      configurable: true,
+      get: () => maxHeight,
+      set: setMaxHeight,
+    });
+    fireEvent.scroll(window);
+    fireEvent.scroll(window);
+    expect(setMaxHeight).not.toHaveBeenCalled();
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 700 });
+    fireEvent(window, new Event("resize"));
+    expect(setMaxHeight).toHaveBeenCalledTimes(1);
+    expect(setMaxHeight).toHaveBeenCalledWith("312px");
+    fireEvent.scroll(window);
+    expect(setMaxHeight).toHaveBeenCalledTimes(1);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+    fireEvent(window, new Event("resize"));
+    expect(setMaxHeight).toHaveBeenCalledTimes(2);
+    expect(setMaxHeight).toHaveBeenCalledWith("");
+    fireEvent.scroll(window);
+    expect(setMaxHeight).toHaveBeenCalledTimes(2);
+  } finally {
+    if (navStyle !== undefined) {
+      if (ownMaxHeight !== undefined) Object.defineProperty(navStyle, "maxHeight", ownMaxHeight);
+      else Reflect.deleteProperty(navStyle, "maxHeight");
+    }
+    bounds.mockRestore();
+    if (height !== undefined) Object.defineProperty(window, "innerHeight", height);
+    if (width !== undefined) Object.defineProperty(window, "innerWidth", width);
+  }
+});
