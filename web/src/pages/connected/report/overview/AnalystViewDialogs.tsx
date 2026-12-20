@@ -59,7 +59,7 @@ function WriteDialog({
       isDismissable={!busy}
       isKeyboardDismissDisabled={busy}
       onOpenChange={(open) => {
-        if (!open && !busy) onClose();
+        if (!open && !busy && !busyRef.current) onClose();
       }}
     >
       <Modal className="sm:max-w-160">

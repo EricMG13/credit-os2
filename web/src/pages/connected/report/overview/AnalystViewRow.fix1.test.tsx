@@ -229,18 +229,23 @@ describe("a dialog opens with its text box focused", () => {
 });
 
 describe("in-flight guards and deterministic note ordering", () => {
-  function serveDeferred() {
+  function serveDeferred(reply: InputsReply = empty) {
     let resolveWrite!: (reply: Response) => void;
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === "/auth/me")
         return Promise.resolve(Response.json({ account: { id: 1, profile_type: "analyst" } }));
-      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(empty));
+      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(reply));
       return new Promise<Response>((resolve) => {
         resolveWrite = resolve;
       });
     });
     vi.stubGlobal("fetch", fetchMock);
-    return { fetchMock, resolve: (body: object) => resolveWrite(Response.json(body)) };
+    return {
+      fetchMock,
+      resolve: (body: object, status = 200) => {
+        resolveWrite(Response.json(body, { status }));
+      },
+    };
   }
 
   const noteItem = (id: number, text: string) => ({
@@ -317,5 +322,59 @@ describe("in-flight guards and deterministic note ordering", () => {
       expect.stringContaining("Second id 9"),
       expect.stringContaining("First id 5"),
     ]);
+  });
+
+  const staleBody = (state: "published" | "withdrawn") => ({
+    error: "revision_conflict",
+    message: "x",
+    current: { id: "r1", rev: 2, state },
+  });
+
+  it("ignores a stale Reviewed POST when switching to another folder", async () => {
+    const { fetchMock, resolve } = serveDeferred();
+    const p3Reads = () => fetchMock.mock.calls.filter(([u]) => u.endsWith("?run=P3"));
+    const { rerender } = render(<AnalystViewRow folder="P2" />);
+    const button = await screen.findByRole("button", { name: "Reviewed" });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    rerender(<AnalystViewRow folder="P3" />);
+    const nextButton = await screen.findByRole("button", { name: "Reviewed" });
+    expect(nextButton).toBeEnabled();
+    expect(p3Reads()).toHaveLength(1);
+    resolve(staleBody("published"), 409);
+    await new Promise<void>((done) => {
+      setTimeout(done, 0);
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(nextButton).toBeEnabled();
+    expect(p3Reads()).toHaveLength(1);
+  });
+
+  it("ignores a stale WithdrawDialog POST on r1 when switching to another folder", async () => {
+    const { fetchMock, resolve } = serveDeferred({ ...empty, reviewed: [mark(true)] });
+    const p3Reads = () => fetchMock.mock.calls.filter(([u]) => u.endsWith("?run=P3"));
+    const { rerender } = render(<AnalystViewRow folder="P2" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
+    const oldDialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(oldDialog.getByRole("textbox", { name: /^Reason\*?$/ }), {
+      target: { value: "Old run" },
+    });
+    fireEvent.click(oldDialog.getByRole("button", { name: "Withdraw" }));
+    rerender(<AnalystViewRow folder="P3" />);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
+    const newDialog = within(await screen.findByRole("dialog"));
+    const newReason = newDialog.getByRole("textbox", { name: /^Reason\*?$/ });
+    fireEvent.change(newReason, { target: { value: "New run" } });
+    resolve(staleBody("withdrawn"), 409);
+    await new Promise<void>((done) => {
+      setTimeout(done, 0);
+    });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(newReason).toHaveValue("New run");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(p3Reads()).toHaveLength(1);
   });
 });

@@ -290,5 +290,5 @@ function Block({ folder }: { folder: string }) {
 
 /** The Overview's "Analyst view" tile; not drawn while analyst inputs are not known to be on. */
 export function AnalystViewRow({ folder }: { folder: string }) {
-  return useIqInputs() === true ? <Block folder={folder} /> : null;
+  return useIqInputs() === true ? <Block key={folder} folder={folder} /> : null;
 }

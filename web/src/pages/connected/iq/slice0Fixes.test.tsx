@@ -14,7 +14,14 @@ afterEach(() => {
 
 const ok = (body: unknown) => Promise.resolve(Response.json(body));
 const run = { folder: "P2", issuerKey: "P", pathway: "full_credit_assessment" };
-const row = { id: "P2", name: "Example P", issuer: "P", title: "A", date: "2025-09-30", period: "P" };
+const row = {
+  id: "P2",
+  name: "Example P",
+  issuer: "P",
+  title: "A",
+  date: "2025-09-30",
+  period: "P",
+};
 const lib = { catalogue: { real: [{ ...row, metrics: {} }] }, workspace: { runs: { P2: run } } };
 const badge = { kind: "reviewed", initials: "AA", name: "Analyst A", dashed: false, others: 0 };
 

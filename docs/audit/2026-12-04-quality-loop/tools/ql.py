@@ -206,11 +206,10 @@ def _method_compare(part: ast.Compare) -> tuple[bool, set[str]] | None:
 
 
 def _is_405_return(stmt: ast.stmt) -> bool:
-    return (
-        isinstance(stmt, ast.Return)
-        and isinstance(stmt.value, ast.Call)
-        and any(isinstance(arg, ast.Constant) and arg.value == 405 for arg in stmt.value.args)
-    )
+    if not isinstance(stmt, ast.Return) or not isinstance(stmt.value, ast.Call):
+        return False
+    values = [*stmt.value.args, *(kw.value for kw in stmt.value.keywords if kw.arg == "status")]
+    return any(isinstance(value, ast.Constant) and value.value == 405 for value in values)
 
 
 def _exits(stmts: list[ast.stmt], *, refusal: bool = False) -> bool:
@@ -257,6 +256,56 @@ def _guard_methods(stmt: ast.If) -> set[str]:
             return set()
         found |= parsed[1]
     return found
+
+
+def _positive_methods(expr: ast.expr, *, negated: bool = False) -> set[str]:
+    """Methods required when `expr` holds (or fails when `negated` is true)."""
+    inner_neg, inner = _unwrap_not(expr)
+    neg = negated ^ inner_neg
+    if isinstance(inner, ast.Compare):
+        parsed = _method_compare(inner)
+        if parsed is None:
+            return set()
+        positive = not parsed[0] if neg else parsed[0]
+        return parsed[1] if positive else set()
+    if isinstance(inner, ast.BoolOp):
+        is_and = isinstance(inner.op, ast.And) ^ neg
+        parts = [_positive_methods(value, negated=neg) for value in inner.values]
+        if is_and or (parts and all(parts)):
+            return {method for part in parts for method in part}
+    return set()
+
+
+def _enclosing_suite(parent: ast.AST, child: ast.AST) -> list[ast.stmt] | None:
+    suites: tuple[list[ast.stmt], ...] = ()
+    if isinstance(parent, ast.If | ast.For | ast.AsyncFor | ast.While):
+        suites = (parent.body, parent.orelse)
+    elif isinstance(parent, ast.Try | ast.TryStar):
+        suites = (parent.body, parent.orelse, parent.finalbody)
+    elif isinstance(parent, ast.With | ast.AsyncWith | ast.ExceptHandler | ast.match_case):
+        suites = (parent.body,)
+    return next((suite for suite in suites if any(stmt is child for stmt in suite)), None)
+
+
+def _suite_guards(
+    suite: list[ast.stmt], target: ast.stmt, falls_through: bool
+) -> tuple[set[str], bool]:
+    """Refusal guards in `suite` governing `target`, and whether control can fall past `suite`."""
+    idx = next((i for i, stmt in enumerate(suite) if stmt is target), None)
+    if idx is None:
+        return set(), falls_through
+    found: set[str] = set()
+    for stmt in suite[:idx]:
+        if isinstance(stmt, ast.If):
+            found |= _guard_methods(stmt)
+    if not falls_through:
+        return found, False
+    for stmt in suite[idx + 1 :]:
+        if isinstance(stmt, ast.If):
+            found |= _guard_methods(stmt)
+        if _exits([stmt]):
+            return found, False
+    return found, True
 
 
 class Module:
@@ -369,25 +418,22 @@ class Module:
     def _preceding_guards(self, branch: ast.If, function: ast.FunctionDef) -> set[str]:
         """Method guards in `function` that govern `branch`."""
         found: set[str] = set()
-        top_stmt: ast.stmt | None = None
+        falls_through = not _exits(branch.body)
         for child, parent in self.up(branch):
-            if parent is function and isinstance(child, ast.stmt):
-                top_stmt = child
+            if parent is function:
+                if isinstance(child, ast.stmt):
+                    guards, _ = _suite_guards(function.body, child, falls_through)
+                    found |= guards
                 break
-            if isinstance(parent, ast.If) and child in parent.body:
-                found |= self.compared(parent.test)
-        if top_stmt is None:
-            return found
-        idx = function.body.index(top_stmt)
-        for stmt in function.body[:idx]:
-            if isinstance(stmt, ast.If):
-                found |= _guard_methods(stmt)
-        if not _exits(branch.body):
-            for stmt in function.body[idx + 1 :]:
-                if isinstance(stmt, ast.If):
-                    found |= _guard_methods(stmt)
-                if _exits([stmt]):
-                    break
+            if isinstance(parent, ast.If):
+                if any(stmt is child for stmt in parent.body):
+                    found |= _positive_methods(parent.test)
+                elif any(stmt is child for stmt in parent.orelse):
+                    found |= _positive_methods(parent.test, negated=True)
+            suite = _enclosing_suite(parent, child)
+            if suite is not None and isinstance(child, ast.stmt):
+                guards, falls_through = _suite_guards(suite, child, falls_through)
+                found |= guards
         return found
 
     def dispatched(self, node: ast.AST, function: ast.FunctionDef) -> set[str]:
