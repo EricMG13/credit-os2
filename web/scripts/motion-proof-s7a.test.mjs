@@ -176,7 +176,7 @@ async function withMockedBrowserGlobals(fn) {
     return await fn();
   } finally {
     for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete globalThis[key];
+      if (value === undefined) Reflect.deleteProperty(globalThis, key);
       else globalThis[key] = value;
     }
   }
