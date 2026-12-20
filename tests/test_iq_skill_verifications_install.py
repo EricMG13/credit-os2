@@ -32,14 +32,16 @@ _GUARDS = (
 _NAMES = frozenset({_TABLE, *_GUARDS})
 _NTB, _UV = "not_this_build", "unknown_version"
 _WRITERS = ("INSERT", "UPDATE", "CREATE", "REPLACE", "DELETE", "DROP", "ALTER")
+_REAL_CONNECT = sqlite3.connect
 _ROOT = Path(__file__).resolve().parents[1]
-_SLICE_0_NAMES = frozenset(
-    "meta topics topic_moves inputs run_marks inputs_by_topic one_review one_run_mark".split()
+_SLICE_0_NAMES = (
+    frozenset({"meta", "topics", "topic_moves", "inputs", "run_marks", "inputs_by_topic"})
+    | {"one_review", "one_run_mark"}
 )
-_CHAT_NAMES = frozenset(
-    "admin_reads admin_settlements authorisations budgets charges events files holds"
-    " iq_settings messages sessions stops one_running one_generation"
-    " one_charge_per_request one_open_stop".split()
+_CHAT_NAMES = (
+    frozenset({"admin_reads", "admin_settlements", "authorisations", "budgets", "charges"})
+    | {"events", "files", "holds", "iq_settings", "messages", "sessions", "stops"}
+    | {"one_running", "one_generation", "one_charge_per_request", "one_open_stop"}
 )
 
 
@@ -85,6 +87,15 @@ def _zero_timeout_lock(path: Path) -> None:
         db.execute("ROLLBACK")
 
 
+def _assert_backup_clean(folder: Path, backup: Path) -> None:
+    if os.name != "nt":
+        assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+    with closing(sqlite3.connect(backup)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert not [n for n in os.listdir(folder) if n.startswith((f"{_BACKUP}-", f".{_BACKUP}-"))]
+    assert not any(Path(f"{backup}{end}").exists() for end in ("-journal", "-wal", "-shm"))
+
+
 def _verifications_objects(path: Path) -> list[str]:
     return sorted(
         name
@@ -104,10 +115,9 @@ def _wal_sql(live: Path, *statements: str) -> None:
 @contextmanager
 def _traced(monkeypatch):
     seen: list[str] = []
-    real = sqlite3.connect
 
     def connect(*args, **kwargs):
-        db = real(*args, **kwargs)
+        db = _REAL_CONNECT(*args, **kwargs)
         db.set_trace_callback(seen.append)
         return db
 
@@ -195,7 +205,7 @@ def test_vi2_fresh_install_and_backup(live):
         for statement in sv.DDL:
             db.execute(statement)
         expected = set(db.execute("SELECT type, name, tbl_name, sql FROM sqlite_master"))
-    assert {row for row in _master(live) if row[1] in _NAMES} == expected
+    assert {row for row in _master(live) if row[1] in _NAMES or row[2] == _TABLE} == expected
     assert _meta(live) == sorted(
         [*before_meta, (_VERSION_KEY, "1"), (_HASH_KEY, VERIFICATIONS_DIGEST)]
     )
@@ -208,12 +218,7 @@ def test_vi2_fresh_install_and_backup(live):
     backup = folder / _BACKUP
     gained = {n for n in os.listdir(folder) if not n.startswith("iq.db-")} - before_names
     assert gained == {_BACKUP}
-    if os.name != "nt":
-        assert stat.S_IMODE(backup.stat().st_mode) == 0o600
-    with closing(sqlite3.connect(backup)) as db:
-        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
-    assert not [n for n in os.listdir(folder) if n.startswith((f"{_BACKUP}-", f".{_BACKUP}-"))]
-    assert not any(Path(f"{backup}{end}").exists() for end in ("-journal", "-wal", "-shm"))
+    _assert_backup_clean(folder, backup)
     assert _verifications_objects(backup) == []
     assert not [row for row in _meta(backup) if row[0].startswith("verifications_")]
     assert _dump(backup) == before_dump
@@ -308,14 +313,16 @@ def test_vi4_coexists_with_chat_iq1b_and_alerts_both_orders(tmp_path, monkeypatc
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
 
     def check_second_pass(folder: Path, *tracked: Path) -> None:
-        before = ([_file(p) for p in tracked], _listing(folder))
+        names = ("iq.db-wal", *(f"iq.db.before-{k}-1" for k in ("chat", "iq1b", "alerts")))
+        watch = [*tracked, *(folder / n for n in names)]
+        before = ([_file(p) for p in watch], _listing(folder))
         with _traced(monkeypatch) as seen:
             chat_store.ChatStore(folder)
             install.ensure(folder, schema_1b.FAMILY)
             install.ensure(folder, alerts_schema.ALERTS)
             install.ensure(folder, family)
         _assert_writes_nothing(seen)
-        assert ([_file(p) for p in tracked], _listing(folder)) == before
+        assert ([_file(p) for p in watch], _listing(folder)) == before
 
     all_four = frozenset({"chat", "iq1b", "alerts", "verifications"})
     folder_a = tmp_path / "a"
@@ -366,7 +373,7 @@ _TAMPER_CASES = [
             p,
             f"DROP TRIGGER {_GUARD_DEL}",
             f"CREATE TRIGGER {_GUARD_DEL} AFTER DELETE ON {_TABLE}"
-            " BEGIN SELECT RAISE(ABORT, 'x'); END",
+            " BEGIN SELECT RAISE(ABORT, 'delete refused'); END",
         ),
         _NTB,
         id="guard-delete-after",
@@ -376,7 +383,7 @@ _TAMPER_CASES = [
             p,
             f"DROP TRIGGER {_GUARD_DEL}",
             f"CREATE TRIGGER {_GUARD_DEL} BEFORE DELETE ON {_TABLE} WHEN 0"
-            " BEGIN SELECT RAISE(ABORT, 'x'); END",
+            " BEGIN SELECT RAISE(ABORT, 'delete refused'); END",
         ),
         _NTB,
         id="guard-delete-when-0",
@@ -465,6 +472,7 @@ def test_vi5_tamper_and_partial_schema_refused(live, monkeypatch, tamper, reason
         if Path(f"{live}{suffix}").exists():
             shutil.copy2(f"{live}{suffix}", f"{copy}{suffix}")
     master, meta, dump = _master(copy), _meta(copy), _dump(copy)
+    listing_before = _listing(folder)
 
     with pytest.raises(StoreRefused) as caught:
         install.ensure(folder, family)
@@ -476,6 +484,7 @@ def test_vi5_tamper_and_partial_schema_refused(live, monkeypatch, tamper, reason
         assert wal_before is None and wal_after is not None and wal_after[1] == b""
         assert Path(f"{live}-shm").exists()
     assert _file(live) == live_before
+    assert _listing(folder) == listing_before
     if had_backup:
         assert _file(backup) == backup_before
     else:
@@ -486,7 +495,6 @@ def test_vi5_tamper_and_partial_schema_refused(live, monkeypatch, tamper, reason
 
 def _inject_fault(monkeypatch, method: str, prefix: str) -> dict[str, bool]:
     armed = {"on": True}
-    real = sqlite3.connect
 
     class Faulty(sqlite3.Connection):
         def execute(self, statement: str, *args):
@@ -500,18 +508,25 @@ def _inject_fault(monkeypatch, method: str, prefix: str) -> dict[str, bool]:
                 raise sqlite3.OperationalError("injected")
             return result
 
-    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: real(*a, factory=Faulty, **k))
+    def connect(*args, **kwargs):
+        return _REAL_CONNECT(*args, factory=Faulty, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
     return armed
 
 
-def _assert_failure_warning(caplog, folder: Path) -> None:
+def _assert_rolled_back(caplog, folder: Path, live: Path, before: dict[str, object]) -> None:
+    assert _verifications_objects(live) == []
+    assert not [k for k, _ in _meta(live) if k.startswith("verifications_")]
+    assert _dump(live) == before
+    _zero_timeout_lock(live)
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     msg = warnings[0].getMessage()
     assert "verifications" in msg and "OperationalError" in msg
     assert "iq.db" not in msg and _TABLE not in msg
     assert str(folder) not in msg and "/" not in msg and "\\" not in msg
-    assert "CREATE" not in msg and "INSERT" not in msg
+    assert "CREATE" not in msg and "INSERT" not in msg and "injected" not in msg
 
 
 def test_vi6_failure_rolls_back_and_reuses_backup(tmp_path, monkeypatch, caplog):
@@ -526,19 +541,15 @@ def test_vi6_failure_rolls_back_and_reuses_backup(tmp_path, monkeypatch, caplog)
     folder_a.mkdir()
     live_a = make_slice_0(folder_a)
     before_a = _dump(live_a)
-    armed = _inject_fault(monkeypatch, "execute", "CREATE TABLE skill_verifications")
-    with caplog.at_level(logging.WARNING), pytest.raises(StoreError) as caught_a:
-        install.ensure(folder_a, family)
+    with monkeypatch.context() as patch:
+        _inject_fault(patch, "execute", "CREATE TABLE skill_verifications")
+        with caplog.at_level(logging.WARNING), pytest.raises(StoreError) as caught_a:
+            install.ensure(folder_a, family)
     assert type(caught_a.value) is StoreError
-    assert _verifications_objects(live_a) == []
-    assert not [k for k, _ in _meta(live_a) if k.startswith("verifications_")]
-    assert _dump(live_a) == before_a
-    _zero_timeout_lock(live_a)
-    _assert_failure_warning(caplog, folder_a)
+    _assert_rolled_back(caplog, folder_a, live_a, before_a)
 
     backup_a = folder_a / _BACKUP
     inode = backup_a.stat().st_ino
-    armed["on"] = False
     install.ensure(folder_a, family)
     assert _verifications_objects(live_a) == sorted(_NAMES)
     assert (_VERSION_KEY, "1") in _meta(live_a)
@@ -550,15 +561,12 @@ def test_vi6_failure_rolls_back_and_reuses_backup(tmp_path, monkeypatch, caplog)
     live_b = make_slice_0(folder_b)
     before_b = _dump(live_b)
     caplog.clear()
-    _inject_fault(monkeypatch, "executemany", "INSERT INTO meta")
-    with caplog.at_level(logging.WARNING), pytest.raises(StoreError) as caught_b:
-        install.ensure(folder_b, family)
+    with monkeypatch.context() as patch:
+        _inject_fault(patch, "executemany", "INSERT INTO meta")
+        with caplog.at_level(logging.WARNING), pytest.raises(StoreError) as caught_b:
+            install.ensure(folder_b, family)
     assert type(caught_b.value) is StoreError
-    assert _verifications_objects(live_b) == []
-    assert not [k for k, _ in _meta(live_b) if k.startswith("verifications_")]
-    assert _dump(live_b) == before_b
-    _zero_timeout_lock(live_b)
-    _assert_failure_warning(caplog, folder_b)
+    _assert_rolled_back(caplog, folder_b, live_b, before_b)
 
 
 def test_vi7_corrupt_non_private_refused_and_stale_valid_retaken(tmp_path, monkeypatch, caplog):
@@ -571,9 +579,14 @@ def test_vi7_corrupt_non_private_refused_and_stale_valid_retaken(tmp_path, monke
 
     def check_refused_backup(folder: Path, live: Path, backup: Path) -> None:
         before = (_file(live), _file(backup))
-        with pytest.raises(install.CopyFailed) as caught:
+        caplog.clear()
+        with caplog.at_level(logging.WARNING), pytest.raises(install.CopyFailed) as caught:
             install.ensure(folder, family)
         assert not isinstance(caught.value, StoreRefused)
+        for text in [str(caught.value), *(r.getMessage() for r in caplog.records)]:
+            assert str(folder) not in text and "/" not in text and "\\" not in text
+            assert "iq.db" not in text and _BACKUP not in text
+            assert "not-a-sqlite-file" not in text
         assert (_file(live), _file(backup)) == before
         assert _verifications_objects(live) == []
         assert not [k for k, _ in _meta(live) if k.startswith("verifications_")]
@@ -599,16 +612,21 @@ def test_vi7_corrupt_non_private_refused_and_stale_valid_retaken(tmp_path, monke
     stale_dir.mkdir()
     live_s = make_slice_0(stale_dir)
     backup_s = install.verified_copy(live_s, _BACKUP)
+    old_ino = os.stat(backup_s).st_ino
     sql(live_s, "INSERT INTO meta VALUES ('elsewhere_note', 'changed')")
     stale_dump, pre_dump = _dump(backup_s), _dump(live_s)
     assert stale_dump != pre_dump
+    caplog.clear()
     with caplog.at_level(logging.WARNING):
         install.ensure(stale_dir, family)
     assert any(r.levelno == logging.WARNING and "stale" in r.getMessage() for r in caplog.records)
+    assert os.stat(backup_s).st_ino != old_ino
+    _assert_backup_clean(stale_dir, backup_s)
     assert _dump(backup_s) == pre_dump
     assert _verifications_objects(live_s) == sorted(_NAMES)
     meta = dict(_meta(live_s))
     assert (meta[_VERSION_KEY], meta[_HASH_KEY]) == ("1", VERIFICATIONS_DIGEST)
+    _zero_timeout_lock(live_s)
 
 
 def test_vi8_family_build_rules_reject_bad_ddl_and_name():
@@ -636,9 +654,18 @@ def test_vi8_family_build_rules_reject_bad_ddl_and_name():
             install.Family(name, 1, ddl)
 
 
-def _import_aliases(tree: ast.AST, in_iq: bool) -> dict[str, set[str]]:
+def _resolve_module(node: ast.ImportFrom, pkg_parts: tuple[str, ...]) -> str:
+    mod = node.module or ""
+    if node.level == 0:
+        return mod
+    if node.level - 1 > len(pkg_parts):
+        return ""
+    base = ".".join(pkg_parts[: len(pkg_parts) + 1 - node.level])
+    return f"{base}.{mod}" if base and mod else (base or mod)
+
+
+def _import_aliases(tree: ast.AST, pkg_parts: tuple[str, ...]) -> dict[str, set[str]]:
     buckets: dict[str, set[str]] = {"sv": set(), "ct": set(), "verif": set(), "ensure": set()}
-    rel_map = {"": "iq", "skill_verifications": "sv", "install": "inst"}
     abs_map = {
         "deploy_workflow.iq": "iq",
         "deploy_workflow.iq.skill_verifications": "sv",
@@ -658,11 +685,15 @@ def _import_aliases(tree: ast.AST, in_iq: bool) -> dict[str, set[str]]:
             continue
         if not isinstance(node, ast.ImportFrom):
             continue
-        mod = node.module or ""
-        kind = rel_map.get(mod) if (node.level == 1 and in_iq) else abs_map.get(mod)
+        kind = abs_map.get(_resolve_module(node, pkg_parts))
+        if kind is None:
+            continue
         for alias in node.names:
-            bucket = rules.get((kind or "", alias.name))
-            if bucket is not None:
+            if alias.name == "*":
+                for (rk, rn), b in rules.items():
+                    if rk == kind:
+                        buckets[b].add(rn)
+            elif (bucket := rules.get((kind, alias.name))) is not None:
                 buckets[bucket].add(alias.asname or alias.name)
     return buckets
 
@@ -717,9 +748,10 @@ def test_vi9_no_production_caller_yet():
     ensure_callers: list[str] = []
     ct_callers: list[str] = []
     for folder_name in ("src", "react_frontend"):
-        for path in sorted((_ROOT / folder_name).rglob("*.py")):
+        root_dir = _ROOT / folder_name
+        for path in sorted(root_dir.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            aliases = _import_aliases(tree, path.parent.name == "iq")
+            aliases = _import_aliases(tree, path.parent.relative_to(root_dir).parts)
             ensure_hit, ct_hit = _call_hits(tree, aliases)
             rel = path.relative_to(_ROOT).as_posix()
             if ensure_hit:
