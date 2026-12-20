@@ -7,13 +7,17 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from threading import Condition
-from typing import Literal
+from typing import Final, Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text
 
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
+SUMMARY_PROMPT: Final[str] = (
+    "Summarise the conversation so far, including key findings, citations, "
+    "and open questions, so it can continue in a new chat."
+)
 _SAVEPOINT = "iq_chat_write"
 _MAX_EVENTS = 500
 _MAX_WAITERS = 4
@@ -639,3 +643,47 @@ def recover(db: sqlite3.Connection, *, now: datetime) -> Recovered:
             else:
                 interrupted.append(_store_state(db, row, "interrupted", None, at))
     return Recovered(tuple(not_sent), tuple(interrupted))
+
+
+def continue_into(  # noqa: PLR0913 - signature fixed by plan Task 43
+    db: sqlite3.Connection,
+    source_id: str,
+    *,
+    model: str,
+    base_bytes: int,
+    opening: str | None,
+    now: datetime,
+) -> Session:
+    """Create a continuation destination session and record the transition on the source."""
+    if isinstance(base_bytes, bool) or not isinstance(base_bytes, int):
+        raise TypeError("The base byte count must be an integer.")
+    if base_bytes < 0:
+        raise ValueError("The base byte count must be non-negative.")
+    if opening is not None and not isinstance(opening, str):
+        raise TypeError("The opening summary must be a string or None.")
+    at = utc_text(now)
+    opening_bytes = len(opening.encode("utf-8")) if opening is not None else 0
+    with _savepoint(db):
+        source = session(db, source_id)
+        dest = new_session(
+            db,
+            source.owner_id,
+            model,
+            context_bytes=base_bytes + opening_bytes,
+            label=source.label,
+            source_id=source.id,
+            now=now,
+        )
+        if opening is not None:
+            db.execute(
+                """INSERT INTO messages
+                    (session_id, seq, role, kind, body, state, cause, pins, created_at)
+                    VALUES (?, 1, 'host', 'opening', ?, 'complete', NULL, '[]', ?)""",
+                (dest.id, opening, at),
+            )
+            _append_event(db, dest.id, (None, "notice", "opening:summary"), at)
+        else:
+            _append_event(db, dest.id, (None, "notice", "opening:empty"), at)
+        db.execute("UPDATE sessions SET rev = rev + 1 WHERE id = ?", (source.id,))
+        _append_event(db, source.id, (None, "notice", f"continued:{dest.id}"), at)
+        return dest

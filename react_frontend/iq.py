@@ -358,7 +358,7 @@ def _cp6_sections(
 
 def _read_model_call(
     db: sqlite3.Connection, run: RunRef, run_key: str
-) -> model_call.ModelCall | None:
+) -> direction.ModelCall | None:
     if run.label != "public":
         return None
     payload = library_store.get_run_payload(db, run.folder)
@@ -379,7 +379,7 @@ def _read_model_call(
     )
 
 
-def _comparison(grade: str, call: model_call.ModelCall | None) -> ReplyBody:
+def _comparison(grade: str, call: direction.ModelCall | None) -> ReplyBody:
     outcome = direction.compare(grade, call)
     if isinstance(outcome, direction.NoModelCall):
         return {"kind": "none", "text": "No model call to compare"}
@@ -475,8 +475,8 @@ def _model_calls(
     issuers: Mapping[str, inputs.Issuer],
     snap: Snapshot,
     run_keys: Mapping[str, str],
-) -> dict[str, model_call.ModelCall | None]:
-    calls: dict[str, model_call.ModelCall | None] = {}
+) -> dict[str, direction.ModelCall | None]:
+    calls: dict[str, direction.ModelCall | None] = {}
     recs_by_topic: dict[int, set[str]] = defaultdict(set)
     for row in snap.inputs:
         if row.kind == "recommendation" and row.state == "published" and row.label == "public":
