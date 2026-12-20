@@ -1,0 +1,56 @@
+import { Badge } from "@/components/base/badges/badges";
+import type { SessionReply } from "./api";
+
+const REPLACED_FLAG = "file replaced";
+const roleLabel = (role: string) =>
+  role === "analyst" ? "You" : role === "assistant" ? "IQ" : "Note";
+
+export function MessageList({
+  messages,
+}: {
+  messages: readonly SessionReply["messages"][number][];
+}) {
+  return (
+    <ol aria-label="Messages" className="flex flex-col gap-4">
+      {messages.map((message) => {
+        const cites = !message.draft && message.cites.length > 0 ? message.cites : [];
+        return (
+          <li key={message.id} className="cs-ops-card flex flex-col gap-2 shadow-none">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold tracking-wide text-[var(--cs-ink-secondary)]">
+                {roleLabel(message.role)}
+              </span>
+              {message.draft && <Badge size="sm" color="sky">Draft</Badge>}
+            </div>
+            <p className="whitespace-pre-wrap text-body text-[var(--cs-ink)]">{message.body}</p>
+            {message.flags.includes(REPLACED_FLAG) && (
+              <p role="note" className="text-small font-medium text-[var(--color-warning-text)]">
+                A file this answer used was replaced
+              </p>
+            )}
+            {cites.length > 0 && (
+              <ul
+                aria-label="Sources cited"
+                className="mt-1 flex flex-col gap-1 border-t border-[var(--cs-border)] pt-2.5"
+              >
+                {cites.map((cite, index) => (
+                  <li
+                    key={`${cite.source}-${cite.run ?? ""}-${cite.asOf ?? ""}-${String(index)}`}
+                    className={
+                      "flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs " +
+                      "text-[var(--cs-ink-secondary)]"
+                    }
+                  >
+                    <span className="font-medium text-[var(--cs-ink)]">{cite.source}</span>
+                    {cite.run && <><span aria-hidden="true">·</span><span>{cite.run}</span></>}
+                    {cite.asOf && <><span aria-hidden="true">·</span><span>{cite.asOf}</span></>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
