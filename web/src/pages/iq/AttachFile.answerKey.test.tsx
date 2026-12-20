@@ -78,10 +78,16 @@ describe("AttachFile (1a-8, R-17)", () => {
   it("1a-8 disables Attach without a mark and sends headers once chosen", async () => {
     const row = { id: 10, name: "notes.txt", mark: "public", state: "attached" };
     let seen: HeadersSeen | undefined;
-    serveChat([{ ...baseSess, rev: 2 }, { ...baseSess, rev: 3, files: [row] }], (h) => {
-      seen = h;
-      return json({ ...row, rev: 3 }, 201);
-    });
+    serveChat(
+      [
+        { ...baseSess, rev: 2 },
+        { ...baseSess, rev: 3, files: [row] },
+      ],
+      (h) => {
+        seen = h;
+        return json({ ...row, rev: 3 }, 201);
+      },
+    );
     const { container } = render(<IqChat sessionId={SID} />);
     const input = await screen.findByLabelText("Attach file");
     const pub = screen.getByRole("radio", { name: "Public file" });
