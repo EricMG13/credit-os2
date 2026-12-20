@@ -10,12 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Context, Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from deploy_vii.bindings import Binding, BindingMap, validate_bindings
 from deploy_vii.contracts import (
@@ -431,6 +431,62 @@ class _PostureOutcome:
     reason: str | None = None
 
 
+def extract_call_value(heading: str, line: str, *, sizing: bool) -> str | None:
+    """Extract a normalized CP-6 posture or bias value from one Findings sentence line."""
+    if sizing and heading not in _POSTURE_SECTIONS:
+        return None
+    prefix = "Final Sizing Posture:" if sizing else "Final Action Bias:"
+    clean = re.sub(r"[*_`]", "", line).lstrip()
+    if not clean.startswith(prefix):
+        return None
+    value = _POSTURE_END.split(clean[len(prefix) :], maxsplit=1)[0]
+    return " ".join(value.split())
+
+
+def resolve_call_values(
+    values: Sequence[str], *, choices: Collection[str]
+) -> tuple[Literal["ok", "conflict", "unknown"], tuple[str, ...]]:
+    """Deduplicate extracted CP-6 values in order and classify them against `choices`."""
+    unique = tuple(dict.fromkeys(values))
+    if not unique:
+        raise ValueError("resolve_call_values requires at least one value")
+    if len(unique) > 1:
+        return "conflict", unique
+    if unique[0] in choices:
+        return "ok", (unique[0],)
+    return "unknown", (unique[0],)
+
+
+def _prose_facts_by_line(
+    module: ModuleView, metadata: dict[str, tuple[str, str]]
+) -> dict[int, tuple[Fact, int]]:
+    return {
+        int(citation.locator.split()[-1]): (fact, citation_index)
+        for fact in module.facts
+        if (meta := metadata.get(fact.table_id)) and meta[1] == "prose"
+        for citation_index, citation in enumerate(fact.citations)
+    }
+
+
+def _find_posture_records(
+    lines: list[tuple[str, int, str]],
+    fact_by_line: dict[int, tuple[Fact, int]],
+    *,
+    portfolio: bool,
+) -> tuple[bool, str, str, list[tuple[Fact, int, str]]] | None:
+    for sizing in (portfolio, not portfolio):
+        label = "Portfolio posture" if sizing else "Action bias"
+        prefix = "Final Sizing Posture:" if sizing else "Final Action Bias:"
+        records: list[tuple[Fact, int, str]] = []
+        for title, number, line in lines:
+            extracted = extract_call_value(title, line, sizing=sizing)
+            if extracted is not None and (location := fact_by_line.get(number)):
+                records.append((*location, extracted))
+        if records:
+            return sizing, label, prefix, records
+    return None
+
+
 def _portfolio_call(
     module: ModuleView | None,
     text: str,
@@ -442,39 +498,26 @@ def _portfolio_call(
     """Copy the pathway's preferred written formulation, or state why the call is withheld."""
     if module is None or module.module_id != "CP-6" or module.status == "blocked":
         return None
-    fact_by_line = {
-        int(citation.locator.split()[-1]): (fact, citation_index)
-        for fact in module.facts
-        if (meta := metadata.get(fact.table_id)) and meta[1] == "prose"
-        for citation_index, citation in enumerate(fact.citations)
-    }
-    lines = findings_sentence_lines(text)
-    for sizing in (portfolio, not portfolio):
-        label = "Portfolio posture" if sizing else "Action bias"
-        prefix = "Final Sizing Posture:" if sizing else "Final Action Bias:"
-        records: list[tuple[Fact, int, str]] = []
-        for title, number, line in lines:
-            if sizing and title not in _POSTURE_SECTIONS:
-                continue
-            clean = re.sub(r"[*_`]", "", line).lstrip()
-            if clean.startswith(prefix) and (location := fact_by_line.get(number)):
-                value = _POSTURE_END.split(clean[len(prefix) :], maxsplit=1)[0]
-                records.append((*location, " ".join(value.split())))
-        if records:
-            break
-    else:
+    found = _find_posture_records(
+        findings_sentence_lines(text),
+        _prose_facts_by_line(module, metadata),
+        portfolio=portfolio,
+    )
+    if found is None:
         prefix = "Final Sizing Posture:" if portfolio else "Final Action Bias:"
         return _PostureOutcome(
             withheld="no_posture",
             reason=f'The call is withheld because the Committee decision has no "{prefix}" line.',
         )
+    sizing, label, prefix, records = found
     fact, citation_index, value = records[0]
     fact_id = fact.fact_id
     duplicate_paragraphs = (
         portfolio and sizing and any(other.fact_id != fact_id for other, _, _ in records)
     )
-    values = tuple(dict.fromkeys(value for _, _, value in records))
-    if len(values) > 1 and not duplicate_paragraphs:
+    choices = SIZING_POSTURES if sizing else METHOD_ACTION_BIASES
+    status, values = resolve_call_values([item for _, _, item in records], choices=choices)
+    if status == "conflict" and not duplicate_paragraphs:
         return _PostureOutcome(
             withheld="unknown_posture",
             reason=(
@@ -490,8 +533,7 @@ def _portfolio_call(
         raise ValueError(
             "markdown_posture: one explicit terminal CP-6 posture with a citation required"
         )
-    choices = SIZING_POSTURES if sizing else METHOD_ACTION_BIASES
-    if value not in choices:
+    if status == "unknown":
         return _PostureOutcome(
             withheld="unknown_posture",
             reason=(
@@ -503,7 +545,7 @@ def _portfolio_call(
         item=CallItem(
             kind="fact",
             label=label,
-            value_text=value,
+            value_text=values[0],
             ref_id=source_refs[citation_index],
         )
     )

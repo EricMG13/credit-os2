@@ -18,6 +18,7 @@ TOPICS = (
 )
 KINDS = st.sampled_from(("research", "recommendation", "note", "reviewed"))
 STATES = st.sampled_from(("published", "withdrawn", "replaced"))
+GRADES = st.sampled_from(("Strong OW", "Modest OW", "MW", "Modest UW", "Strong UW"))
 
 
 @st.composite
@@ -31,7 +32,15 @@ def cases(draw):
         )
     )
     rows = tuple(
-        input_row(run, id=n, topic=topic, author=author, kind=kind, state=state)
+        input_row(
+            run,
+            id=n,
+            topic=topic,
+            author=author,
+            kind=kind,
+            state=state,
+            grade=draw(GRADES) if kind == "recommendation" else None,
+        )
         for n, (run, topic, author, kind, state) in enumerate(descriptions, 1)
     )
     reviewers = st.tuples(st.sampled_from((Q1, M2)), st.integers(1, 4))
@@ -130,19 +139,23 @@ def test_a_counted_note_takes_precedence_over_reviewed(case):
     lines = inputs.run_marks(library, snap)
     for key, group in inputs.issuers(library).items():
         topic = snap.topics.get(key)
-        note_runs = {
-            row.run_id
+        counted_rows = [
+            row
             for row in snap.inputs
             if topic is not None
             and row.topic_id == topic.id
             and row.label == "public"
             and row.state == "published"
-            and row.kind in ("note", "research")
-        }
-        assert (issuer_marks[key].mark.kind == "note") == bool(note_runs)
+        ]
+        rec_runs = {row.run_id for row in counted_rows if row.kind == "recommendation"}
+        note_runs = {row.run_id for row in counted_rows if row.kind in ("note", "research")}
+        assert (issuer_marks[key].mark.kind == "recommendation") == bool(rec_runs)
+        assert (issuer_marks[key].mark.kind == "note") == (bool(note_runs) and not rec_runs)
         for index, run in enumerate(group.runs):
-            counted = run.folder in note_runs if index else bool(note_runs)
-            assert (lines[run.folder].kind == "note") == counted
+            has_rec = run.folder in rec_runs if index else bool(rec_runs)
+            has_note = run.folder in note_runs if index else bool(note_runs)
+            assert (lines[run.folder].kind == "recommendation") == has_rec
+            assert (lines[run.folder].kind == "note") == (has_note and not has_rec)
 
 
 @settings(max_examples=150)
