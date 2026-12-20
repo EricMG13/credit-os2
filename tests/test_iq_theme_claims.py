@@ -152,26 +152,23 @@ def test_r48_save_rejects_invalid_inputs_without_partial_writes(db_path: Path) -
 
 
 def test_r49_corrupt_claim_row_raises_version_id_only(db_path: Path) -> None:
-    acc = "UPDATE theme_claims SET kind='accepted', body="
+    acc = "UPDATE theme_claims SET kind='accepted', body='"
+    drv = "UPDATE theme_claims SET kind = 'derived', body = '"
     corrupt_sql = (
         ("UPDATE theme_claims SET kind = 'bogus'", 0),
         ("UPDATE theme_claims SET kind = 'sourced', body = '{not-json'", 0),
         ("UPDATE theme_claims SET kind = 'sourced', body = '[]'", 0),
         ("UPDATE theme_claims SET kind = 'sourced', body = '{\"address\":\"x\"}'", 0),
-        (f"{acc}'{{\"statement\":\"secret text\",\"accepted_by\":true}}'", 2),
+        (acc + '{"statement":"secret text","accepted_by":true}\'', 2),
         ("UPDATE theme_claims SET kind = 'sourced', period_kind = 'H1'", 0),
         ("UPDATE theme_claims SET kind = 'sourced', period_end = '20251231'", 0),
-        (
-            "UPDATE theme_claims SET kind = 'derived',"
-            " body = '{\"statement\":\"s\",\"accepted_by\":1}'",
-            1,
-        ),
+        (drv + '{"statement":"s","accepted_by":1}\'', 1),
         ("UPDATE theme_claims SET body = CAST(X'534543524554FF' AS TEXT)", 0),
         ("UPDATE theme_claims SET issuer_key = CAST(X'534543524554FF' AS TEXT)", 0),
         ("UPDATE theme_claims SET position = CAST(X'534543524554FF' AS TEXT)", 0),
-        (f"{acc}'{{\"statement\":\"\\ud800\",\"accepted_by\":null}}'", 2),
-        (f"{acc}'{{\"statement\":\"s\",\"statement\":\"x\",\"accepted_by\":null}}'", 2),
-        *((f"{acc}'{{\"statement\":\"s\",\"accepted_by\":{c}}}'", 2) for c in ("NaN", "Infinity")),
+        (acc + '{"statement":"\\ud800","accepted_by":null}\'', 2),
+        (acc + '{"statement":"s","statement":"x","accepted_by":null}\'', 2),
+        *((acc + f'{{"statement":"s","accepted_by":{c}}}\'', 2) for c in ("NaN", "Infinity")),
         *((f"UPDATE theme_claims SET position = {p}", i) for p, i in ((-1, 0), (9, 1), (4, 0))),
         ("UPDATE theme_claims SET metric = NULL", 2),
         ("UPDATE theme_claims SET metric = ''", 2),

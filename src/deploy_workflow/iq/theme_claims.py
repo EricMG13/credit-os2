@@ -75,7 +75,7 @@ def _require_strs(values: Sequence[object]) -> bool:
 
 
 def _serialize_sourced(claim: claims.Sourced) -> tuple[str, str, str]:
-    if not isinstance(claim.run, claims.PinnedRun):
+    if type(claim.run) is not claims.PinnedRun:
         raise ValueError("Invalid sourced claim.")
     body: dict[str, object] = {
         "run": {"run_id": claim.run.run_id, "digest": claim.run.digest},
@@ -86,10 +86,8 @@ def _serialize_sourced(claim: claims.Sourced) -> tuple[str, str, str]:
         "unit": claim.unit,
         "value": claim.value,
     }
-    if (
-        not _require_strs((claim.id, claim.run.run_id, claim.run.digest))
-        or not _require_strs([v for k, v in body.items() if k != "run"])
-    ):
+    hdr = (claim.id, claim.run.run_id, claim.run.digest)
+    if not _require_strs(hdr) or not _require_strs([v for k, v in body.items() if k != "run"]):
         raise ValueError("Invalid sourced claim.")
     return claim.id, "sourced", _canonical_json(body)
 
@@ -162,7 +160,8 @@ def save(
     """Insert a version's claim rows once in position order inside the caller's transaction."""
     _require_transaction(db)
     vid = _check_version_id(version_id)
-    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes, bytearray)):
+    ok = isinstance(rows, Sequence) and not isinstance(rows, (str, bytes, bytearray))
+    if not ok:
         raise ValueError("Invalid claim rows.")
     prepared = [_serialize_row(row) for row in rows]
     if len({item[0] for item in prepared}) != len(prepared):
@@ -351,7 +350,8 @@ def record_drawn(  # noqa: PLR0913 - signature fixed by plan Task 6
     vid = _check_version_id(version_id)
     if not _exact_str(draft):
         raise ValueError("Invalid draft digest.")
-    if not isinstance(criteria, Sequence) or isinstance(criteria, (str, bytes, bytearray)):
+    ok = isinstance(criteria, Sequence) and not isinstance(criteria, (str, bytes, bytearray))
+    if not ok:
         raise ValueError("Invalid criteria.")
     if type(quarter) is not theme_sheet.Quarter:
         raise ValueError("Invalid quarter.")
