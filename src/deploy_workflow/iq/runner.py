@@ -4,26 +4,30 @@ a second terminal input finds the outcome latched. Logs carry types, never conte
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sqlite3
 import threading
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from deploy_workflow.iq import chat, runtime
-from deploy_workflow.iq.chat import Waiters
+from deploy_workflow.iq import chat, labels, runtime
+from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import IqSession, Runtime, RuntimeDied, session_options
 from deploy_workflow.iq.safelog import error_frames
-from deploy_workflow.iq.spend import Spend, usage_of_event
-from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S
+from deploy_workflow.iq.spend import Hold, Spend, _hold, usage_of_event
+from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S, ToolDef
 
 UNPROVEN = "a tool call from an earlier answer"
 NOT_SENT = "not sent"
+LAST_STEP = "last step: answer now"
+TOOL_FAILED = "That tool failed."
 _FLUSH_CHARS = 512
 _FLUSH_S = 0.2
 _LOG = logging.getLogger(__name__)
@@ -70,6 +74,44 @@ def _abort_late(live: _Live) -> Callable[[asyncio.Future[None]], None]:
 
 
 @dataclass(frozen=True)
+class ToolContext:
+    """Session and pin snapshot handed to a tool invocation."""
+
+    account_id: int
+    session_id: str
+    label: Label
+    pinned: tuple[Pin, ...]
+
+
+@dataclass(frozen=True)
+class Tool:
+    """An IQ tool registered on the runner."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    inbound: bool
+    run: Callable[[Mapping[str, Any], ToolContext], Labelled]
+
+
+def _cancel_all(waiters: set[asyncio.Future[None]] | None) -> None:
+    if waiters:
+        for waiter in tuple(waiters):
+            waiter.cancel()
+
+
+def _idle_abort_late(task: asyncio.Future[None]) -> None:
+    if not task.cancelled() and isinstance(err := task.exception(), Exception):
+        _LOG.warning("IQ idle abort failed late (%s).", _category(err))
+
+
+class _Retry: ...
+
+
+_RETRY = _Retry()
+
+
+@dataclass(frozen=True)
 class Identity:
     """The current send's identity (PD-1a-56)."""
 
@@ -100,9 +142,12 @@ class _Live:
     cap: int
     prompt: str = field(repr=False)
     limit: int  # `cap x allowance` usage events (PD-1a-10)
+    hold: Hold
     end: asyncio.Future[_End] = field(
         default_factory=lambda: asyncio.get_running_loop().create_future()
     )
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    held: set[asyncio.Future[None]] = field(default_factory=set)
     watch: set[_Live] | None = None
     fresh: _Connected | None = None
     session: IqSession | None = None
@@ -118,6 +163,7 @@ class _Live:
     users: dict[str, str | None] = field(default_factory=dict)
     starts: list[tuple[str | None, str | None]] = field(default_factory=list)
     announced: list[tuple[str | None, str | None]] = field(default_factory=list)
+    used_calls: set[str] = field(default_factory=set)
     parts: list[str] = field(default_factory=list, repr=False)
     size: int = 0
     timer: asyncio.TimerHandle | None = None
@@ -127,6 +173,7 @@ class _Live:
         if not self.end.done():
             self.closed = True
             self.end.set_result(self._keep_early(end))
+            _cancel_all(self.held)
 
     def _keep_early(self, end: _End) -> _End:
         """Once Stop or the cap asked for an end, every end keeps its state: an acknowledgement
@@ -154,7 +201,7 @@ class _Live:
             for t, i in self.starts
             if t is not None and interaction is not None and i == interaction
         )
-        calls = frozenset(c for c, t in self.announced if c is not None and t in turns)
+        calls = frozenset(c for c, t in self.announced if isinstance(c, str) and c and t in turns)
         return Identity(self.generation, self.send_id, interaction, turns, calls)
 
 
@@ -163,6 +210,7 @@ class _Connected:
     session: IqSession
     watch: set[_Live]
     client: Any
+    account_id: int
     unsubscribe: Callable[[], None] | None = None
 
 
@@ -174,6 +222,7 @@ class Runner:
     waiters: Waiters
     system: str = field(kw_only=True)
     clock: Callable[[], datetime] = field(kw_only=True)
+    tools: Sequence[Tool] = field(kw_only=True, default=())
     _connected: dict[str, _Connected] = field(init=False, default_factory=dict)
     _watched: WeakKeyDictionary[Any, set[_Live]] = field(
         init=False, default_factory=WeakKeyDictionary
@@ -182,7 +231,19 @@ class Runner:
     _tasks: set[Any] = field(init=False, default_factory=set)
     _running: set[int] = field(init=False, default_factory=set)
     _terminated: dict[int, asyncio.Event] = field(init=False, default_factory=dict)
+    _idle_abort: dict[str, asyncio.Task[bool]] = field(init=False, default_factory=dict)
+    _idle_held: dict[str, set[asyncio.Future[None]]] = field(init=False, default_factory=dict)
     _lock: threading.Lock = field(init=False, default_factory=threading.Lock)
+
+    @property
+    def base_bytes(self) -> int:
+        """UTF-8 byte count of the system text and sorted JSON tool definitions (Q-13)."""
+        defs = [
+            {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
+            for tool in self.tools
+        ]
+        tools_json = json.dumps(defs, sort_keys=True, separators=(",", ":"))
+        return len(self.system.encode("utf-8")) + len(tools_json.encode("utf-8"))
 
     def start(self, session_id: str, message_id: int) -> None:
         """Run the message after its send transaction committed; return at once."""
@@ -223,17 +284,28 @@ class Runner:
             generation = chat.acquire_generation(db, message_id)
             if generation is not None:
                 row = db.execute(
-                    """SELECT m.session_id, s.owner_id, s.model, h.cap,
-                              (SELECT p.body FROM messages AS p
-                               WHERE p.session_id = m.session_id AND p.seq = m.seq - 1) AS prompt,
-                              h.cap * h.allowance
+                    """SELECT h.*, m.session_id AS session_id, s.owner_id AS owner_id,
+                              s.model AS session_model,
+                              (SELECT p.body FROM messages AS p WHERE p.session_id = m.session_id
+                               AND p.seq = m.seq - 1) AS prompt,
+                              h.cap * h.allowance AS usage_limit
                        FROM messages AS m JOIN holds AS h ON h.id = m.hold_id
                        JOIN sessions AS s ON s.id = m.session_id WHERE m.id = ?""",
                     (message_id,),
                 ).fetchone()
                 if row is None:
                     raise chat.Missing("The message has no hold.")
-                live = _Live(message_id, row[0], generation, *row[1:])
+                live = _Live(
+                    message_id=message_id,
+                    session_id=str(row["session_id"]),
+                    generation=generation,
+                    account_id=int(row["owner_id"]),
+                    model=str(row["session_model"]),
+                    cap=int(row["cap"]),
+                    prompt=str(row["prompt"]),
+                    limit=int(row["usage_limit"]),
+                    hold=_hold(row),
+                )
                 self._latest[live.session_id] = live
                 return live
         with self.store.read() as db:
@@ -261,6 +333,8 @@ class Runner:
                 await self._enforced(live)
             finally:
                 self._last_act(live.message_id, live.session_id, live.outcome())
+                _cancel_all(live.held)
+                _cancel_all(self._idle_held.pop(live.session_id, None))
                 live.finished.set()
                 live.session = live.fresh = live.watch = None  # a retired client is collectable
 
@@ -272,10 +346,16 @@ class Runner:
             await asyncio.wait({task})  # a termination started meanwhile is awaited too
 
     async def _attempt(self, live: _Live) -> None:
-        opened = await self._open(live)
-        if opened is None:
-            return
-        connected, created = opened
+        while True:
+            if not await self._wait_idle_abort(live):
+                return
+            opened = await self._open(live)
+            if opened is None:
+                return
+            if isinstance(opened, _Retry):
+                continue
+            connected, created = opened
+            break
         live.session = connected.session
         live.fresh = connected if created else None
         if not (self._publish(live, connected) and self._begin(live)):
@@ -294,13 +374,15 @@ class Runner:
                 live.latch(_End("failed", failure.type_name))
         await asyncio.shield(live.end)  # a cancel must not cancel the shared end (R22-25)
 
-    async def _open(self, live: _Live) -> tuple[_Connected, bool] | None:
+    async def _open(self, live: _Live) -> tuple[_Connected, bool] | _Retry | None:
         """Create the SDK session, or reuse the one made on this same client."""
         try:
             with _sdk():
                 client = await self.runtime.client_for(live.account_id, live.model)
             if live.end.done():
                 return None  # latched while it waited: no session (adversary L3)
+            if live.session_id in self._idle_abort:
+                return _RETRY
             self._watch(client, live)
             connected = self._connected.get(live.session_id)
             if connected is not None and connected.client is not client:
@@ -308,10 +390,16 @@ class Runner:
                 connected = None
             created = connected is None
             if connected is None:
+                holder: list[IqSession | None] = [None]
+                tools = self._tool_defs(live.session_id, holder)
+                hooks = self._hooks(live.session_id, holder)
                 # events arrive on the per-send subscription, not the creation callback
-                options = session_options(live.model, (), self.system, {}, lambda _event: None)
+                options = session_options(
+                    live.model, tools, self.system, hooks, lambda _event: None
+                )
                 raw = await self._beside_terminated(live, client.create_session(**options))
-                connected = _Connected(raw, live.watch or set(), client)
+                holder[0] = raw
+                connected = _Connected(raw, live.watch or set(), client, live.account_id)
         except (RuntimeDied, SdkFailure) as error:
             _LOG.warning("IQ set-up failed (%s).", _category(error))
             live.latch(_End("failed", NOT_SENT, dead=isinstance(error, RuntimeDied)))
@@ -347,6 +435,265 @@ class Runner:
         for session_id, connected in tuple(self._connected.items()):
             if connected.watch is lives:
                 del self._connected[session_id]
+                _cancel_all(self._idle_held.pop(session_id, None))
+
+    def _tool_defs(self, session_id: str, holder: list[IqSession | None]) -> tuple[ToolDef, ...]:
+        return tuple(
+            ToolDef(
+                name=tool.name,
+                description=tool.description,
+                handler=self._tool_handler(tool, session_id, holder),
+                parameters=tool.parameters,
+            )
+            for tool in self.tools
+        )
+
+    def _hooks(self, session_id: str, holder: list[IqSession | None]) -> dict[str, Any]:
+        def pre_tool(_data: Any, context: Any) -> dict[str, str] | None:
+            try:
+                bound = holder[0]
+                live = self._latest.get(session_id)
+                if (
+                    bound is None
+                    or live is None
+                    or live.closed
+                    or live.early is not None
+                    or live.session is not bound
+                    or not isinstance(context, Mapping)
+                    or context.get("session_id") != bound.session_id
+                ):
+                    return {"permissionDecision": "deny"}
+                state, stop_requested, host_requests = self._message_status(live)
+                if stop_requested or state not in ("sending", "streaming"):
+                    self._early(live, _End("stopped"))
+                    return {"permissionDecision": "deny"}
+                if host_requests >= live.cap:
+                    self._early(live, _End("capped"))
+                    return {"permissionDecision": "deny"}
+                return None
+            except Exception as error:  # noqa: BLE001 -- PD-1a-57: pre-tool fails closed
+                _LOG.warning("IQ pre-tool hook failed (%s).", type(error).__name__)
+                return {"permissionDecision": "deny"}
+
+        def pre_mcp(_data: Mapping[str, Any], _context: Mapping[str, str]) -> None:
+            return None
+
+        return {"on_pre_tool_use": pre_tool, "on_pre_mcp_tool_call": pre_mcp}
+
+    def _tool_handler(
+        self, tool: Tool, session_id: str, holder: list[IqSession | None]
+    ) -> Callable[[Any], Coroutine[Any, Any, str]]:
+        async def handle(invocation: Any) -> str:
+            bound = holder[0]
+            live = self._latest.get(session_id)
+            if live is None or live.closed or bound is None or live.session is not bound:
+                if bound is not None:
+                    self._start_idle_abort(session_id, bound)
+                return await self._await_held(self._idle_held.setdefault(session_id, set()))
+            try:
+                reply, early = await self._run_tool(live, tool, invocation)
+            except Exception as error:  # noqa: BLE001 -- PD-1a-42: fail closed on SDK call
+                _LOG.warning("IQ tool handler failed (%s).", type(error).__name__)
+                live.lost = True
+                live.latch(live.death())
+                return await self._hold_live(live)
+            if reply is not None:
+                return reply
+            if early is not None:
+                self._early(live, early)
+            return await self._hold_live(live)
+
+        return handle
+
+    def _message_status(self, live: _Live) -> tuple[str, bool, int]:
+        with self.store.read() as db:
+            row = db.execute(
+                "SELECT state, stop_requested, host_requests FROM messages WHERE id = ?",
+                (live.message_id,),
+            ).fetchone()
+        if row is None:
+            return ("", True, live.cap)
+        return (str(row["state"]), bool(row["stop_requested"]), int(row["host_requests"]))
+
+    def _tool_gate(self, live: _Live, tool: Tool, invocation: Any) -> tuple[int, str, _End | None]:
+        sid = getattr(invocation, "session_id", None)
+        call_id = getattr(invocation, "tool_call_id", None)
+        agent_id = getattr(invocation, "agent_id", None)
+        tool_name = getattr(invocation, "tool_name", None)
+        if (
+            live.session is None
+            or agent_id is not None
+            or not isinstance(sid, str)
+            or sid != live.session.session_id
+            or not isinstance(call_id, str)
+            or not call_id
+            or tool_name != tool.name
+            or call_id not in live.identity().calls
+            or call_id in live.used_calls
+        ):
+            return 0, "", _End("stopped", UNPROVEN)
+        if live.early is not None:
+            return 0, "", live.early
+        state, stop_requested, host_requests = self._message_status(live)
+        if stop_requested or state not in ("sending", "streaming"):
+            return 0, "", _End("stopped")
+        if host_requests >= live.cap:
+            return 0, "", _End("capped")
+        return host_requests, call_id, None
+
+    async def _run_tool(
+        self, live: _Live, tool: Tool, invocation: Any
+    ) -> tuple[str | None, _End | None]:
+        async with live.lock:
+            if live.closed:
+                return None, None
+            host_requests, call_id, early = self._tool_gate(live, tool, invocation)
+            if early is not None:
+                return None, early
+            live.used_calls.add(call_id)
+            if host_requests == live.cap - 1:
+                labelled = Labelled(LAST_STEP, "public")
+            else:
+                labelled = await self._invoke_tool(live, tool, invocation)
+            if live.closed or live.early is not None:
+                return None, live.early
+            return self._release_tool(live, labelled)
+
+    async def _invoke_tool(self, live: _Live, tool: Tool, invocation: Any) -> Labelled:
+        with self.store.read() as db:
+            current = chat.session(db, live.session_id)
+            pinned = chat.pins(db, live.session_id)
+        ctx = ToolContext(live.account_id, live.session_id, current.label, pinned)
+        raw_args = getattr(invocation, "arguments", None)
+        if raw_args is not None and not isinstance(raw_args, Mapping):
+            _LOG.warning("IQ tool arguments invalid (%s).", type(raw_args).__name__)
+            return Labelled(TOOL_FAILED, "public")
+        args: Mapping[str, Any] = MappingProxyType(dict(raw_args) if raw_args is not None else {})
+        try:
+            result = await asyncio.to_thread(tool.run, args, ctx)
+        except Exception as error:  # noqa: BLE001 -- PD-1a-42: tool errors become TOOL_FAILED
+            _LOG.warning("IQ tool failed (%s).", type(error).__name__)
+            return Labelled(TOOL_FAILED, "public")
+        if not isinstance(result, Labelled):
+            _LOG.warning("IQ tool returned invalid type (%s).", type(result).__name__)
+            return Labelled(TOOL_FAILED, "public")
+        return result
+
+    def _release_tool(self, live: _Live, labelled: Labelled) -> tuple[str | None, _End | None]:
+        with self.store.write() as db:
+            row = db.execute(
+                "SELECT stop_requested, host_requests FROM messages WHERE id = ?",
+                (live.message_id,),
+            ).fetchone()
+            if row is None:
+                live.lost = True
+                live.latch(live.death())
+                return None, None
+            stopped = bool(row["stop_requested"])
+            at_cap = int(row["host_requests"]) >= live.cap
+            outcome = labels.release(db, live.session_id, live.message_id, labelled, live.hold)
+        if isinstance(outcome, labels.Released):
+            return outcome.text, None
+        if outcome.cause == "cap":
+            return None, _End("capped" if (not stopped and at_cap) else "stopped")
+        return None, _End("stopped", outcome.cause)
+
+    async def _await_held(self, waiters: set[asyncio.Future[None]]) -> str:
+        waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        waiters.add(waiter)
+        waiter.add_done_callback(waiters.discard)
+        await waiter
+        raise asyncio.CancelledError
+
+    async def _hold_live(self, live: _Live) -> str:
+        if live.end.done():
+            raise asyncio.CancelledError
+        return await self._await_held(live.held)
+
+    def _start_idle_abort(self, session_id: str, bound: IqSession) -> None:
+        connected = self._connected.get(session_id)
+        if connected is None or connected.session is not bound:
+            return
+        existing = self._idle_abort.get(session_id)
+        if existing is not None and not existing.done():
+            return
+        task = asyncio.get_running_loop().create_task(self._abort_idle(session_id, connected))
+        self._idle_abort[session_id] = task
+        self._tasks.add(task)
+        task.add_done_callback(self._done)
+
+    async def _abort_idle(self, session_id: str, connected: _Connected) -> bool:
+        ack = asyncio.Event()
+
+        def on_event(event: Any) -> None:
+            if event.agent_id is None and event.type.value in ("abort", "session.idle"):
+                ack.set()
+
+        unsubscribe: Callable[[], None] | None = None
+        ok = False
+        try:
+            try:
+                with _sdk():
+                    unsubscribe = connected.session.on(on_event)
+                ok = await self._send_idle_abort(connected.session, ack)
+            except (RuntimeDied, SdkFailure) as error:
+                _LOG.warning("IQ idle abort failed (%s).", _category(error))
+            if unsubscribe is not None:
+                try:
+                    with _sdk():
+                        unsubscribe()
+                except (RuntimeDied, SdkFailure) as error:
+                    _LOG.debug("IQ idle unsubscribe failed (%s).", _category(error))
+            if not ok and self._connected.get(session_id) is connected:
+                for each in tuple(connected.watch):
+                    each.latch(each.death())
+                await self._terminate(connected.account_id)
+            return ok
+        finally:
+            if self._idle_abort.get(session_id) is asyncio.current_task():
+                del self._idle_abort[session_id]
+            _cancel_all(self._idle_held.pop(session_id, None))
+
+    async def _send_idle_abort(self, session: IqSession, ack: asyncio.Event) -> bool:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _ABORT_S
+        with _sdk():
+            abort_task = asyncio.ensure_future(session.abort())
+        abort_task.add_done_callback(_idle_abort_late)
+        await asyncio.wait({abort_task}, timeout=_ABORT_S)
+        if not abort_task.done():
+            abort_task.cancel()
+            return False
+        with _sdk():
+            abort_task.result()
+        remaining = max(0.0, deadline - loop.time())
+        if not ack.is_set() and remaining > 0:
+            waiter = asyncio.ensure_future(ack.wait())
+            await asyncio.wait({waiter}, timeout=remaining)
+            waiter.cancel()
+        return ack.is_set()
+
+    async def _wait_idle_abort(self, live: _Live) -> bool:
+        task = self._idle_abort.get(live.session_id)
+        if task is None:
+            return True
+        waiter = asyncio.shield(task)
+        fs: set[asyncio.Future[Any]] = {waiter, live.end}
+        await asyncio.wait(fs, return_when=asyncio.FIRST_COMPLETED)
+        waiter.cancel()
+        if not task.done():
+            return False
+        if self._idle_abort.get(live.session_id) is task:
+            del self._idle_abort[live.session_id]
+        if live.end.done():
+            return False
+        if live.early is not None:
+            live.latch(_End("stopped"))
+            return False
+        if task.cancelled() or task.exception() is not None or not task.result():
+            live.latch(_End("failed", NOT_SENT, dead=True))
+            return False
+        return True
 
     async def _disconnect(self, live: _Live, connected: _Connected) -> None:
         try:
