@@ -13,6 +13,7 @@ import {
   type Failure,
 } from "./api";
 import { AnalystsSection, SettingsSection, UnknownHoldsSection } from "./IqAdminPanels";
+import { McpServers } from "./McpServers";
 import { IQ_OFF_TITLE, iqOffReason, isFailure, isPageMissingFailure } from "./refusals";
 
 type StopsLoad = { ok: true; data: AdminStopsReply } | { ok: false; failure: Failure };
@@ -286,6 +287,7 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
           )
         }
       />
+      <McpServers readOnly={readOnly} />
     </AdminFrame>
   );
 }
