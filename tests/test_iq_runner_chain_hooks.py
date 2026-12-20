@@ -141,7 +141,7 @@ def test_runner_step_completion_and_crash_recovery_row_7_2d(
 def test_runner_failure_not_sent_and_fail_closed_row_7_2e(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fail_s = sr.Script([sr.Fail("SdkBoom")])
+    fail_s = sr.Script([sr.Dies()])
     sc = {"/earnings-quality example-p": fail_s, "/earnings-quality example-q": _ok("t1")}
     sc["/covenants example-q"] = fail_s
     with _open(tmp_path / "s2", sc) as rig:

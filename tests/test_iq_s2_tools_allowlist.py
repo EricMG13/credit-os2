@@ -129,7 +129,7 @@ def test_s2_tools_no_provider_or_socket_and_edge_cases(
     gm = {g["field"]: g["reason"] for g in gap["gaps"]}
     assert gap["outcome"] == "use_run_with_gap"
     assert gm == {"event": "event_after_run", "instrument": "not_recorded_in_run"}
-    empty = json.loads(ce({"issuer_key": "id:none"}, _ctx(sa.id)).text)
+    empty = json.loads(ce({"issuer_key": "id:none"}, _ctx(sb.id)).text)
     assert (empty["outcome"], empty["offers"]) == ("draft_run", ["use_files", "draft_run"])
     base_dr = {"issuer_key": "id:xp", "issuer_name": "Example P", "purpose": "credit_snapshot"}
     b_pub = json.loads(pr(base_dr | {"file_ids": [f_pub.id]}, _ctx(sa.id)).text)
