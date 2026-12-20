@@ -1,0 +1,137 @@
+"""Acceptance tests for `deploy_workflow.iq.model_call` (PR 2-5a, rows 5-A..5-C)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from test_qa_s8a_status_posture import OTHER, _delivery, _report, _writes
+
+from deploy_workflow.credit_os.source import parse_source
+from deploy_workflow.iq.direction import (
+    ACTION_BIAS_DIRECTIONS,
+    ACTION_BIAS_LABEL,
+    SIZING_LABEL,
+    ModelCall,
+    NoModelCall,
+    compare,
+)
+
+
+@pytest.fixture
+def read_call():
+    from deploy_workflow.iq.model_call import read_call as fn
+
+    return fn
+
+
+def _md(line: str, heading: str = "Action bias") -> str:
+    return f"## Findings\n\n### {heading}\n\n{line}\n"
+
+
+@pytest.mark.parametrize("value", list(ACTION_BIAS_DIRECTIONS))
+@pytest.mark.parametrize("portfolio", [False, True])
+def test_5a_all_nine_action_biases_are_read(read_call, value: str, portfolio: bool) -> None:
+    sections = parse_source(_md(f"Final Action Bias: {value}."))
+    assert read_call(sections, portfolio=portfolio) == ModelCall(ACTION_BIAS_LABEL, value)
+
+
+@pytest.mark.parametrize("word", ["Overweight", "Neutral", "Underweight"])
+def test_5a_delivery_still_withholds_the_three_older_words(
+    read_call, tmp_path: Path, word: str
+) -> None:
+    assert read_call(parse_source(_md(f"Final Action Bias: {word}.")), portfolio=False) == (
+        ModelCall(ACTION_BIAS_LABEL, word)
+    )
+    report = _report(_delivery(tmp_path, OTHER, _writes(OTHER, "bias", word, shape="real")))
+    assert report.call_withheld == "unknown_posture"
+    assert report.call_withheld_reason is not None and word in report.call_withheld_reason
+
+
+@pytest.mark.parametrize("value", ["Watchlist", "Requires More Work", "Strong Buy", ""])
+@pytest.mark.parametrize("portfolio", [False, True])
+def test_5b_non_comparable_or_unknown_action_bias_is_none(
+    read_call, value: str, portfolio: bool
+) -> None:
+    sections = parse_source(_md(f"Final Action Bias: {value}."))
+    assert read_call(sections, portfolio=portfolio) is None
+
+
+@pytest.mark.parametrize("value", ["Include", "Requires More Work"])
+@pytest.mark.parametrize("portfolio", [True, False])
+def test_5b_sizing_only_returns_portfolio_posture_and_never_compares(
+    read_call, value: str, portfolio: bool
+) -> None:
+    call = read_call(
+        parse_source(_md(f"Final Sizing Posture: {value}.", "Portfolio posture")),
+        portfolio=portfolio,
+    )
+    assert call == ModelCall(SIZING_LABEL, value)
+    assert compare("MW", call) == NoModelCall()
+
+
+def test_5b_portfolio_flag_prefers_matching_call_when_both_exist(read_call) -> None:
+    sections = parse_source(
+        "## Findings\n\n### Portfolio posture\n\nFinal Sizing Posture: Avoid.\n\n"
+        "### Action bias\n\nFinal Action Bias: Core Hold.\n"
+    )
+    assert read_call(sections, portfolio=True) == ModelCall(SIZING_LABEL, "Avoid")
+    assert read_call(sections, portfolio=False) == ModelCall(ACTION_BIAS_LABEL, "Core Hold")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "Final Action Bias: Core Hold.\n\nFinal Action Bias: Avoid.",
+        "Final Action Bias: Watchlist.\n\nFinal Action Bias: Core Hold.",
+    ],
+)
+def test_5b_conflicting_action_bias_lines_return_none(read_call, lines: str) -> None:
+    assert read_call(parse_source(_md(lines)), portfolio=False) is None
+
+
+def test_5b_conflicting_sizing_lines_return_none(read_call) -> None:
+    md = _md("Final Sizing Posture: Include.\n\nFinal Sizing Posture: Avoid.", "Portfolio posture")
+    assert read_call(parse_source(md), portfolio=True) is None
+
+
+@pytest.mark.parametrize(
+    "sections", [[], parse_source("## Findings\n\n### Action bias\n\nNo call.\n")]
+)
+def test_5b_empty_or_absent_call_returns_none(read_call, sections: list[dict[str, object]]) -> None:
+    assert read_call(sections, portfolio=False) is None
+    assert read_call(sections, portfolio=True) is None
+
+
+def test_5c_duplicate_identical_lines_succeed(read_call) -> None:
+    md = _md("Final Action Bias: Core Hold.\n\nFinal Action Bias: Core Hold.")
+    assert read_call(parse_source(md), portfolio=False) == ModelCall(ACTION_BIAS_LABEL, "Core Hold")
+
+
+def test_5c_fenced_and_outside_findings_and_basis_ignored(read_call) -> None:
+    fenced = _md("```markdown\nFinal Action Bias: Core Hold.\n```")
+    outside = "## Appendix\n\n### Action bias\n\nFinal Action Bias: Core Hold.\n"
+    basis_only = _md("Committee notes follow.\nBasis: Final Action Bias: Avoid.")
+    for md in (fenced, outside, basis_only):
+        assert read_call(parse_source(md), portfolio=False) is None
+    with_basis = _md("Final Action Bias: Core Hold.\nBasis: Final Action Bias: Avoid.")
+    assert read_call(parse_source(with_basis), portfolio=False) == ModelCall(
+        ACTION_BIAS_LABEL, "Core Hold"
+    )
+
+
+def test_5c_bullet_and_emphasis_stripped(read_call) -> None:
+    md = _md("- Final Action Bias: **Core Hold**.")
+    assert read_call(parse_source(md), portfolio=False) == ModelCall(ACTION_BIAS_LABEL, "Core Hold")
+
+
+def test_5c_sizing_outside_posture_heading_and_table_blocks_ignored(read_call) -> None:
+    wrong = parse_source(_md("Final Sizing Posture: Include.", "Action bias"))
+    assert read_call(wrong, portfolio=True) is None
+    table = (
+        "## Findings\n\n### Action bias\n\n"
+        "| K | V |\n| - | - |\n| C | Final Action Bias: Core Hold. |\n"
+    )
+    assert read_call(parse_source(table), portfolio=False) is None
+    h4 = "## Findings\n\n### Summary\n\n#### Detail\n\nFinal Action Bias: Core Hold.\n"
+    assert read_call(parse_source(h4), portfolio=False) is None
