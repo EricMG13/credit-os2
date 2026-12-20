@@ -20,10 +20,11 @@ import {
 
 const FORBIDDEN = /stage|idea|issuer|publish|view first/i;
 
-const serveSession = (data: SessionReply) =>
+const serveSession = (data: SessionReply) => {
   mockFetch((i) =>
     urlOf(i) === `/connected/iq/sessions/${TEST_SID}` ? jsonReply(data) : pendingResponse(),
   );
+};
 const delta = (seq: number, messageId: number, body: string): IqTestEvent => ({
   seq,
   messageId,

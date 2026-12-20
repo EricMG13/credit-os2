@@ -19,6 +19,7 @@ import {
 
 async function openPickerChat(opts: {
   session?: SessionReply;
+  pickerUrl?: string;
   onPicker: (url: string) => Promise<Response>;
   onMessage?: (init?: RequestInit) => Promise<Response>;
   initialInput?: string;
@@ -28,7 +29,9 @@ async function openPickerChat(opts: {
     if (url === `/connected/iq/sessions/${TEST_SID}`) {
       return jsonReply(opts.session ?? makeSession());
     }
-    if (url.startsWith("/connected/iq/picker")) return opts.onPicker(url);
+    if (opts.pickerUrl ? url === opts.pickerUrl : url.startsWith("/connected/iq/picker")) {
+      return opts.onPicker(url);
+    }
     if (url === `/connected/iq/sessions/${TEST_SID}/messages` && opts.onMessage) {
       return opts.onMessage(init);
     }
@@ -144,6 +147,7 @@ describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
   it("draws failure.message in an alert on 409 library_unavailable without crashing", async () => {
     const message = "The library cannot be read right now.";
     const textbox = await openPickerChat({
+      pickerUrl: "/connected/iq/picker?q=Ex",
       onPicker: () => jsonReply({ error: "library_unavailable", message }, 409),
       initialInput: "@Ex",
     });
@@ -155,6 +159,7 @@ describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
 
   it("routes 409 iq_unavailable from picker to IQ unavailable state in IqChat", async () => {
     await openPickerChat({
+      pickerUrl: "/connected/iq/picker?q=Ex",
       onPicker: () => jsonReply({ error: "iq_unavailable", message: "IQ off" }, 409),
       initialInput: "@Ex",
     });
@@ -178,6 +183,7 @@ describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
     });
     const textbox = await openPickerChat({
       session: sess,
+      pickerUrl: "/connected/iq/picker?q=Ex",
       onPicker: () =>
         jsonReply({ issuers: [{ key: "XQ", name: "Example Q", asOf: "2026-10-15" }] }),
       onMessage: (init) => {

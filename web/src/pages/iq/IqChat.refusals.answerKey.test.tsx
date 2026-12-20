@@ -68,7 +68,7 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     await expectStoppedAlert(
       container,
       ["Stopped", "monthly budget", "An Admin can raise the budget"],
-      getBudgetCalls(),
+      getBudgetCalls,
     );
   });
 
@@ -86,7 +86,7 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     await expectStoppedAlert(
       container,
       ["Stopped", "monthly budget", "An Admin can clear this"],
-      getBudgetCalls(),
+      getBudgetCalls,
     );
   });
 
@@ -104,7 +104,7 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     await expectStoppedAlert(
       container,
       ["Stopped", "monthly budget", "An Admin can raise the budget"],
-      getBudgetCalls(),
+      getBudgetCalls,
     );
   });
 

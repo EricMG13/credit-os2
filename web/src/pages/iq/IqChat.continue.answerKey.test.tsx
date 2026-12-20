@@ -88,16 +88,17 @@ describe("IqChat continuation (1a-45)", () => {
       SOURCE_ID,
       sourceSession({ state: "archived", rev: 4, lastSeq: 7 }),
       (url, init) => {
-      if (url === `/connected/iq/sessions/${SOURCE_ID}/continue`) {
-        seenRev = parseRev(init);
-        return jsonReply({ messageId: 12, rev: 5, lastSeq: 8 }, 202);
-      }
-      if (url.startsWith(`/connected/iq/sessions/${SOURCE_ID}/events`)) {
-        pollQueries.push(url);
-        if (url.includes("after=7&wait=25")) return pollGate.promise;
-      }
-      return undefined;
-    });
+        if (url === `/connected/iq/sessions/${SOURCE_ID}/continue`) {
+          seenRev = parseRev(init);
+          return jsonReply({ messageId: 12, rev: 5, lastSeq: 8 }, 202);
+        }
+        if (url.startsWith(`/connected/iq/sessions/${SOURCE_ID}/events`)) {
+          pollQueries.push(url);
+          if (url.includes("after=7&wait=25")) return pollGate.promise;
+        }
+        return undefined;
+      },
+    );
     render(<IqChat sessionId={SOURCE_ID} navigate={navigate} />);
     const continueBtn = await screen.findByRole("button", { name: "Continue in a new chat" });
     fireEvent.click(continueBtn);
@@ -235,7 +236,7 @@ describe("IqChat continuation (1a-45)", () => {
     await expectStoppedAlert(
       container,
       ["Stopped", "monthly budget", "An Admin can clear this"],
-      budgetCalls,
+      () => budgetCalls,
     );
   });
 

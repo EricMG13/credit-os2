@@ -21,13 +21,16 @@ import { LABEL_WOULD_RISE_NOTICE } from "./refusals";
 function servePrivateFlow(opts: {
   sent?: IqMsgBody[];
   acceptReply?: { rev: number; messageId: number; lastSeq: number };
+  serveSessionGet?: boolean;
   onRoute?: (url: string) => Promise<Response> | undefined;
 }) {
   mockFetch((input, init) => {
     const url = urlOf(input);
     const custom = opts.onRoute?.(url);
     if (custom) return custom;
-    if (url === `/connected/iq/sessions/${TEST_SID}`) return jsonReply(makeSession({ rev: 2 }));
+    if ((opts.serveSessionGet ?? true) && url === `/connected/iq/sessions/${TEST_SID}`) {
+      return jsonReply(makeSession({ rev: 2 }));
+    }
     if (url === "/connected/iq/picker?q=Ex") {
       return jsonReply({ issuers: [{ key: "XQ", name: "Example Q", asOf: "2026-09-30" }] });
     }
@@ -83,6 +86,7 @@ describe("PrivateCard (1a-7)", () => {
     servePrivateFlow({
       sent,
       acceptReply: { rev: 2, messageId: 12, lastSeq: 1 },
+      serveSessionGet: false,
       onRoute: (url) =>
         url === "/connected/iq/sessions"
           ? jsonReply({ id: TEST_SID, label: "public", rev: 1 }, 201)

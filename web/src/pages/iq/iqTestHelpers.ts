@@ -98,11 +98,11 @@ export function sendChatPrompt(text: string): void {
 export async function expectStoppedAlert(
   container: HTMLElement,
   texts: readonly string[],
-  budgetCalls: number,
+  getBudgetCalls: () => number,
 ): Promise<void> {
   const alert = await screen.findByRole("alert");
   for (const text of texts) expect(within(alert).getByText(text)).toBeVisible();
-  expect(budgetCalls).toBe(1);
+  expect(getBudgetCalls()).toBe(1);
   expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
 }
 
