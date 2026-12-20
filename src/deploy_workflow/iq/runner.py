@@ -621,7 +621,9 @@ class Runner:
             if live is None or live.closed or bound is None or live.session is not bound:
                 if bound is not None:
                     self._start_idle_abort(session_id, bound)
-                return await self._await_held(self._idle_held.setdefault(session_id, set()))
+                if session_id in self._idle_abort or (live is not None and not live.end.done()):
+                    return await self._await_held(self._idle_held.setdefault(session_id, set()))
+                raise asyncio.CancelledError
             try:
                 reply, early = await self._run_tool(live, tool, invocation)
             except Exception as error:  # noqa: BLE001 -- PD-1a-42: fail closed on SDK call
@@ -792,8 +794,6 @@ class Runner:
             return ok
         finally:
             self._clear_idle_abort(session_id, asyncio.current_task())
-            if session_id not in self._idle_abort:
-                _cancel_all(self._idle_held.pop(session_id, None))
 
     async def _terminate_idle(self, session_id: str, connected: _Connected) -> None:
         if self._connected.get(session_id) is connected:
