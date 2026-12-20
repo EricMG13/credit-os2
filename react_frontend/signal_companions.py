@@ -33,7 +33,17 @@ _CP_PAREN = re.compile(r"(?<=\w)\s*\((CP-[A-Z0-9]+)\)")
 _CP_CODE = re.compile(r"(?<![\w-])CP-[A-Z0-9]+(?![\w-])")
 _MD_EMPH = re.compile(r"[*`]+|(?<!\w)_+|_+(?!\w)")
 _SOURCE_OPEN = re.compile(r"(?i)\s*\(\s*Sources?\s*:")
-_SENTENCE_BREAK = re.compile(r"(?<=[.!?])(?<!\bp\.)(?<!\bpp\.)\s+(?=[A-Z])")
+_ABBREVIATIONS = (
+    *("pp", "approx", "est", "ca", "no", "nos", "inc", "corp", "co", "ltd", "vs", "st", "mr"),
+    *("mrs", "ms", "dr", "vol", "sec", "ex", "art", "ch", "fig", "pg", "ref"),
+    *("jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"),
+)
+_NOT_AFTER = ("[a-z]", *_ABBREVIATIONS)
+_SENTENCE_BREAK = re.compile(
+    r"(?<=[.!?])"
+    + "".join(rf"(?<!(?i:\b{word})\.)" for word in _NOT_AFTER)
+    + r"[ \t]+(?=[A-Z])"
+)
 _REF_RE = re.compile(
     r"(?i)(?:^|\n|;\s*)\s*Basis\s*:[^\n]*|\b(?:sha256\s*:\s*)?"
     r"(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b|\b[\w-]+(?:\.[\w-]+)*\."
@@ -78,33 +88,52 @@ def _handoffs(ws: Row, rec: Row, run_key: str) -> Mapping[str, Any]:
     return live_builder._handoffs(ws, rec, run_key)[0] if ok else {}
 
 
-def _unclosed_source_end(text: str, start: int, prefix: str) -> int:
-    """Where an unclosed ``(Source: ...`` span starting at ``start`` ends: at the first
-    sentence break on the same line, or at the end of that line."""
+def _prefix_tail(out: Sequence[str], segment: str) -> tuple[str, bool]:
+    """Last non-whitespace char in ``out`` + ``segment`` and whether the tail ends with space."""
+    tail = segment or next((chunk for chunk in reversed(out) if chunk), "")
+    ends_ws = bool(tail) and tail[-1].isspace()
+    for chunk in (segment, *reversed(out)):
+        for ch in reversed(chunk):
+            if not ch.isspace():
+                return ch, ends_ws
+    return "", ends_ws
+
+
+def _unclosed_source_end(
+    text: str, start: int, out: Sequence[str], segment: str
+) -> tuple[int, str]:
+    """Where an unclosed ``(Source: ...`` span starting at ``start`` ends on its opening line,
+    and any period needed to preserve sentence separation before following prose."""
     line_end = text.find("\n", start)
     limit = len(text) if line_end < 0 else line_end
     if (br := _SENTENCE_BREAK.search(text, start, limit)) is not None:
-        trimmed = prefix.rstrip()
-        if not trimmed:
-            return br.end()
-        return br.start() if trimmed.endswith((".", "!", "?")) else br.start() - 1
-    return limit
+        last_char, ends_ws = _prefix_tail(out, segment)
+        if not last_char:
+            return br.end(), ""
+        if last_char in ".!?":
+            return (br.end() if ends_ws else br.start()), ""
+        return br.start(), "."
+    return limit, ""
 
 
 def _strip_sources(text: str) -> str:
     """`text` without its "(Source: ...)" spans; a span ends at its balanced ")" (nested
-    parentheses included), or at the sentence break / end of line when unbalanced."""
+    parentheses included, across single newlines within a paragraph), or at the sentence break /
+    end of the opening line when unbalanced."""
     out: list[str] = []
     pos = 0
     while (found := _SOURCE_OPEN.search(text, pos)) is not None:
         depth, end = 1, found.end()
-        while end < len(text) and text[end] != "\n" and depth:
+        while end < len(text) and depth and text[end : end + 2] != "\n\n":
             depth += {"(": 1, ")": -1}.get(text[end], 0)
             end += 1
-        prefix = "".join(out) + text[pos : found.start()]
+        segment = text[pos : found.start()]
+        suffix = ""
         if depth:
-            end = _unclosed_source_end(text, found.end(), prefix)
-        out.append(text[pos : found.start()])
+            end, suffix = _unclosed_source_end(text, found.end(), out, segment)
+        out.append(segment)
+        if suffix:
+            out.append(suffix)
         pos = end
     return "".join(out) + text[pos:]
 

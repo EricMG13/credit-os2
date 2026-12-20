@@ -12,7 +12,6 @@ from signal_ai_fakes import FakeModel, ok
 from signal_app import Live
 from test_signal_ai_digest import points
 from test_signal_digest import NOW, make, source, story
-from test_signal_settings import COOKIES, cookie, seed_story
 
 from deploy_workflow.signal import ai_ledger, ai_run, api_settings, digests, store
 from deploy_workflow.signal.service import Loop
@@ -44,15 +43,15 @@ def test_run_digest_respects_digest_purpose_when_only_stories_enabled(
     monkeypatch.setattr(api_settings, "_now", lambda: NOW)
     db = store.open_db(tmp_path)
     ai_ledger.set_cap(db, Decimal(15), NOW)
+    wire = source(db)
+    story(db, wire, "Story A", NOW - timedelta(hours=1))
     db.close()
-    seed_story(tmp_path, "Story A")
     setup = fakes.setup(tmp_path / "s", FakeModel(), clock=NOW)
     ruling = tmp_path / "s" / "rulings" / fakes.RULING_NAME
     ruling.write_text(ruling.read_text(encoding="utf-8") + "purposes: stories\n", encoding="utf-8")
     loop = Loop(tmp_path, ai=setup)
     with Live(tmp_path, loop=loop, signed_in=True) as svc:
-        COOKIES.clear()
-        COOKIES["Mara L"] = svc.create_account_session("Mara L", "analyst")[1]
+        session = f"credit_os_session={svc.create_account_session('Mara L', 'analyst')[1]}"
         body = {
             "name": "D1",
             "covers": ["All stories"],
@@ -61,7 +60,7 @@ def test_run_digest_respects_digest_purpose_when_only_stories_enabled(
             "brief": "",
             "lookAhead": 3,
         }
-        assert svc.call("POST", "/api/digests", body=body, cookie=cookie("Mara L"))[0] == 200
-        status, _, reply = svc.call("POST", "/api/digests/1/run", cookie=cookie("Mara L"))
+        assert svc.call("POST", "/api/digests", body=body, cookie=session)[0] == 200
+        status, _, reply = svc.call("POST", "/api/digests/1/run", cookie=session)
         assert status == 200
         assert reply["outcome"] == "skipped"

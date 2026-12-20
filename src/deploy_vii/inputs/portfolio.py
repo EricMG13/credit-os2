@@ -1351,7 +1351,10 @@ def named_sector_rows(row: Row, sectors: Table) -> list[Row]:
     without overlapping spans so `"Energy & Clean Energy"` keeps both while `"Clean Energy"`
     keeps only `"Clean Energy"`."""
     parameter = row.raw["parameter"]
-    names = sorted({s.raw["sector"] for s in sectors.rows if s.ok("sector")}, key=len, reverse=True)
+    names = sorted(
+        {s.raw["sector"] for s in sectors.rows if s.ok("sector")},
+        key=lambda name: (-len(name), name),
+    )
     used = [False] * len(parameter)
     matched = {name for name in names if _claim_sector(parameter, name, used)}
     return [s for s in sectors.rows if s.ok("sector") and s.raw["sector"] in matched]

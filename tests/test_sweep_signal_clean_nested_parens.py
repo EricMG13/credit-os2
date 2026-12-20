@@ -24,12 +24,43 @@ from react_frontend import signal_companions as sc
             "Leverage 4.2x",
         ),
         (
-            "Leverage 4.2x (Source: Q3 deck (draft; see note. Leverage improved (before refinancing).",
+            (
+                "Leverage 4.2x (Source: Q3 deck (draft; see note. "
+                "Leverage improved (before refinancing)."
+            ),
             "Leverage 4.2x. Leverage improved (before refinancing).",
         ),
         (
             "(Source: Q3 deck (draft; see note. Leverage improved (before refinancing).",
             "Leverage improved (before refinancing).",
+        ),
+        ("Leverage 4.2x (Source: Acme Corp. Annual report (draft", "Leverage 4.2x"),
+        ("Leverage 4.2x (Source: Acme Inc. Debt schedule", "Leverage 4.2x"),
+        ("Leverage 4.2x (Source: U.S. SEC filing", "Leverage 4.2x"),
+        ("Leverage 4.2x (Source: FRED St. Louis series", "Leverage 4.2x"),
+        (
+            "Leverage 4.2x (Source: Sec. IV, Ex. A, Art. 2, Ch. 3, Fig. 1",
+            "Leverage 4.2x",
+        ),
+        (
+            "Leverage 4.2x (Source: Q3 presentation\n(p. 12)) held at 5.1x",
+            "Leverage 4.2x held at 5.1x",
+        ),
+        (
+            "Leverage 4.2x (Source: Q3 report,\npage 12) held flat.",
+            "Leverage 4.2x held flat.",
+        ),
+        (
+            "Leverage 4.2x (Source: What happened? Leverage improved.",
+            "Leverage 4.2x. Leverage improved.",
+        ),
+        (
+            "Leverage 4.2x. (Source: See note. Leverage improved.",
+            "Leverage 4.2x. Leverage improved.",
+        ),
+        (
+            "Leverage 4.2x (Source: open\n\nNext paragraph (with note).",
+            "Leverage 4.2x\n\nNext paragraph (with note).",
         ),
     ],
 )

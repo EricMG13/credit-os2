@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
-from deploy_vii.inputs.portfolio_export import validate_export
+from deploy_vii.inputs.portfolio_export import (
+    ConstraintRow,
+    Findings,
+    Recomputed,
+    Target,
+    _named_finding,
+    validate_export,
+)
 from tools import synthetic_portfolio_exports as synth
 
 RUN_DATE = date(2025, 3, 31)
@@ -92,17 +100,30 @@ def test_all_unpriced_export_accepts_named_largest_issuer_that_is_held():
     assert not any("Aster" in p for p in problems)
 
 
+def _unpriced_named_sector_findings(sector: str, rank: int = 2) -> list[str]:
+    found = Recomputed(
+        value=Decimal(0),
+        sectors={"Software": Decimal(0), "Chemicals": Decimal(0), "Healthcare": Decimal(0)},
+    )
+    item = ConstraintRow(
+        "constraints.csv",
+        5,
+        {"id": "C-04", "parameter": f"{rank}nd largest sector: {sector}"},
+    )
+    goal = Target(f"sector {sector}", Decimal(0), "%", ("sector", sector), rank)
+    findings = Findings()
+    _named_finding(item, goal, found, findings)
+    return [issue.problem for issue in findings.ordered()]
+
+
 def test_all_unpriced_export_does_not_rank_named_constraint_sector_at_zero():
-    spec = _unpriced_spec()
-    # Chemicals is held (3rd in insertion order); when all holdings are unpriced, no sector has a
-    # share so C-04 naming Chemicals as 2nd largest must not report 0.00%.
-    synth._set(spec.constraints, "C-04", 2, "2nd largest sector: Chemicals")
-    problems = [i.problem for i in _report(spec).issues]
+    # Healthcare is held (3rd in sectors insertion order, after Software and Chemicals); when all
+    # holdings are unpriced, no sector has a share so C-04 naming Healthcare as 2nd largest must
+    # not report a rank mismatch at 0.00%.
+    problems = _unpriced_named_sector_findings("Healthcare", rank=2)
     assert not any("2nd largest sector" in p or "(0.00%)" in p for p in problems)
 
 
 def test_all_unpriced_export_still_flags_unheld_named_constraint_sector():
-    spec = _unpriced_spec()
-    synth._set(spec.constraints, "C-04", 2, "2nd largest sector: Utilities")
-    problems = [i.problem for i in _report(spec).issues]
+    problems = _unpriced_named_sector_findings("Utilities", rank=2)
     assert any("names the sector Utilities, which no holding is in" in p for p in problems)

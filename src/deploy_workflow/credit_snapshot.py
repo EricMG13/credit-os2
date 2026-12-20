@@ -172,9 +172,7 @@ def figure(text: str) -> Figure | None:
 UNNAMED_MODULE = "Unnamed module"
 # The methodology's module codes that have no reader name (web/src/pages/connected/api.ts
 # `UNNAMED_CODES`): drawn as `UNNAMED_MODULE`, never as the code.
-UNNAMED_CODES = frozenset(
-    {"CP-MEMO", "CP-OS", "CP-PARSE", "CP-L20", "CP-L23", "CP-L30", "CP-L40"}
-)
+UNNAMED_CODES = frozenset({"CP-MEMO", "CP-OS", "CP-PARSE", "CP-L20", "CP-L23", "CP-L30", "CP-L40"})
 _FLAGS = re.IGNORECASE | re.ASCII
 _FILE_EXTENSIONS = "jsonl?|x?html?|xml|pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|zip"
 # A file name ahead before the next ";", ",", "|" or line end: the code belongs to a stored name.
