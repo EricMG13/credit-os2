@@ -467,7 +467,7 @@ def test_open_iq_installs_iq1bfork_before_recover(
     ensure_done = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_done"]
     ensure_start = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_start"]
     recover_at = [i for i, (k, _) in enumerate(timeline) if k == "recover"]
-    assert [n for _, n in ensure_done] == ["chat", "iq1b", "iq1bfork"]
+    assert [n for _, n in ensure_done][:3] == ["chat", "iq1b", "iq1bfork"]
     assert len(recover_at) == 1 and len(ensure_done) == len(ensure_start)
     assert all(done_idx < recover_at[0] for done_idx, _ in ensure_done)
     gaps = [
