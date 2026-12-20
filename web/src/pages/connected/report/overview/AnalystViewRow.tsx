@@ -124,8 +124,7 @@ function ComparisonLine({ comparison }: { comparison: Comparison }) {
   );
 }
 
-const LEADER_CLS =
-  "border border-border-control bg-surface-inverse text-text-on-action ring-0";
+const LEADER_CLS = "border border-border-control bg-surface-inverse text-text-on-action ring-0";
 
 function LeadingSection({ leading }: { leading: LeadingBlock }) {
   const { leader, comparison, followers, withdrawn } = leading;
