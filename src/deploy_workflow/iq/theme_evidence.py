@@ -103,7 +103,7 @@ def _field_invalid(row: ThemeClaim) -> bool:
     # An accepted claim has no metric of its own, so a non-empty metric is stated (PD-22,
     # S3C-4); no other claim states one.
     if isinstance(claim, claims.Accepted):
-        return not row.metric
+        return type(row.metric) is not str or not row.metric.strip()
     return row.metric is not None
 
 
@@ -112,29 +112,53 @@ def _issuer_differs(row: ThemeClaim, recorded: str) -> bool:
     return isinstance(claim, claims.Sourced | claims.Derived) and claim.issuer != recorded
 
 
-def _claim_id(row: ThemeClaim) -> str:
-    """An unsupported claim object may carry no id; it is refused as field-invalid."""
-    return str(getattr(row.claim, "id", ""))
+def _claim_id(row: ThemeClaim) -> str | None:
+    """Return the exact str claim id for supported claim objects, or None when invalid."""
+    claim = row.claim
+    if not isinstance(claim, claims.Sourced | claims.Derived | claims.Accepted):
+        return None
+    claim_id = getattr(claim, "id", None)
+    return claim_id if type(claim_id) is str else None
+
+
+def _validated_row_ids(rows: Sequence[ThemeClaim]) -> list[tuple[ThemeClaim, str]]:
+    invalid_keys: set[str] = set()
+    row_ids: list[tuple[ThemeClaim, str]] = []
+    for row in rows:
+        claim_id = _claim_id(row)
+        if claim_id is None:
+            raw_id = getattr(row.claim, "id", None)
+            invalid_keys.add(raw_id if isinstance(raw_id, str) and type(raw_id) is str else "")
+        else:
+            row_ids.append((row, claim_id))
+    if invalid_keys:
+        raise ClaimSetRefused("claim_field_invalid", tuple(sorted(invalid_keys)))
+    return row_ids
 
 
 def validate(rows: Sequence[ThemeClaim], names: Sequence[theme_sheet.Name]) -> None:
     """Refuse the whole claim set, with every claim id at fault, in PD-21's order."""
+    row_ids = _validated_row_ids(rows)
     recorded: dict[str, str] = {}
     for name in names:
         recorded.setdefault(name.key, name.name)
     seen: set[str] = set()
     repeated: set[str] = set()
-    for row in rows:
-        (repeated if _claim_id(row) in seen else seen).add(_claim_id(row))
-    unknown = [row for row in rows if row.issuer_key not in recorded]
-    known = [row for row in rows if row.issuer_key in recorded]
+    for _, claim_id in row_ids:
+        (repeated if claim_id in seen else seen).add(claim_id)
+    unknown = [(row, claim_id) for row, claim_id in row_ids if row.issuer_key not in recorded]
+    known = [(row, claim_id) for row, claim_id in row_ids if row.issuer_key in recorded]
     faults = (
         ("claim_repeated", repeated),
-        ("claim_issuer_unknown", {_claim_id(row) for row in unknown}),
-        ("claim_field_invalid", {_claim_id(row) for row in known if _field_invalid(row)}),
+        ("claim_issuer_unknown", {claim_id for _, claim_id in unknown}),
+        ("claim_field_invalid", {claim_id for row, claim_id in known if _field_invalid(row)}),
         (
             "claim_issuer_differs",
-            {_claim_id(row) for row in known if _issuer_differs(row, recorded[row.issuer_key])},
+            {
+                claim_id
+                for row, claim_id in known
+                if _issuer_differs(row, recorded[row.issuer_key])
+            },
         ),
     )
     for code, ids in faults:
@@ -199,11 +223,24 @@ def _iso(value: date | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
+def _stated_by_id(sheet: theme_sheet.Sheet, evaluated: ThemeEvaluated) -> dict[str, ThemeClaim]:
+    stated: dict[str, ThemeClaim] = {}
+    for part in evaluated.parts:
+        for row in part.stated:
+            claim_id = row.claim.id
+            if claim_id in stated:
+                raise ValueError("Duplicate claim id in evaluated parts")
+            stated[claim_id] = row
+    if any(item.claim_id not in stated for item in sheet.inventory):
+        raise ValueError("Sheet inventory claim id missing from evaluated parts")
+    return stated
+
+
 def theme_content_digest(
     sheet: theme_sheet.Sheet, order: Sequence[str], evaluated: ThemeEvaluated
 ) -> str:
     """Hash PD-20's canonical body; slice 2's own digest is called once per issuer."""
-    stated = {row.claim.id: row for part in evaluated.parts for row in part.stated}
+    stated = _stated_by_id(sheet, evaluated)
     ranked_keys = tuple(row.name.key for row in sheet.ranked)
     if ranked_keys != tuple(order):
         raise ValueError("Order does not match the sheet's ranked rows")
