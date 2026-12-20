@@ -109,7 +109,7 @@ def _refused_and_kept(path, reason):
 
 
 def test_new_file_is_version_1_and_private(path, store):
-    assert _sql(path, "SELECT value FROM meta WHERE key = 'schema_version'") == [("1",)]
+    assert _sql(path, "SELECT value FROM meta WHERE key = 'schema_version'") == [("2",)]
     if os.name != "nt":
         assert path.stat().st_mode & 0o777 == 0o600
 
@@ -129,7 +129,7 @@ def test_wal_file_with_a_meta_view_is_refused_and_kept(path):
 
 def test_unknown_version_is_refused_and_kept(path, store):
     assert _sql(path, "PRAGMA journal_mode") == [("wal",)]
-    _sql(path, "UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+    _sql(path, "UPDATE meta SET value = '3' WHERE key = 'schema_version'")
     _refused_and_kept(path, "unknown_version")
 
 

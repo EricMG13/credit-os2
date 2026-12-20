@@ -99,6 +99,8 @@ def test_copy_equals_the_live_file_table_by_table(live):
         "topic_moves",
         "inputs",
         "run_marks",
+        "theme_claims",
+        "theme_drawn",
     }
     assert digests == _digests(live)
     assert _read(backup, "SELECT key, rev FROM topics") == [("id:xp", 1)]
