@@ -193,38 +193,63 @@ LIFTING = {
 RULINGS = REPO / "docs" / "rulings"
 
 
+def _probe_ruling(path: Path, root: Path, configs: list[str], scope: str | None) -> frozenset[str]:
+    passed = set[str]()
+    for config_id in configs:
+        try:
+            if config_id in CONFIG_MODELS:
+                result = check_live_gate(spec_for(config_id), path, rulings_root=root, scope=scope)
+            else:
+                result = check_ruling(config_id, path, rulings_root=root, scope=scope)
+        except LivePauseInForce:  # a refusal: the config stays out of this file's set
+            continue
+        assert result.path == path.resolve()
+        assert str(result.date) == path.name[:10], f"{path.name}: dated {result.date}"
+        passed.add(config_id)
+    return frozenset(passed)
+
+
 def assert_rulings_match_pins(root: Path) -> None:
     """Ask the gate about every file under ``root``: each model config, each pinned grant and each
-    token on the file's own ``configs:`` lines. What it lets through must be the pin table."""
+    token on the file's own ``configs:`` lines across ``None``, pinned and declared scopes. What it
+    lets through must match ``LIFTING`` and ``SCOPED``."""
     files = sorted(p for p in root.rglob("*") if p.is_file())
     assert files, "the rulings folder must exist and hold files"
     pinned = set[str]().union(*LIFTING.values())
     lifted: dict[str, frozenset[str]] = {}
+    discovered_scoped: dict[str, str] = {}
     for path in files:
         rel = path.relative_to(root).as_posix()
-        expected_scope = SCOPED.get(rel)
-        lines = re.findall(
-            r"^[ \t]*configs:[ \t]*(.*?)[ \t]*$", path.read_text(encoding="utf-8"), re.MULTILINE
-        )
+        text = path.read_text(encoding="utf-8")
+        lines = re.findall(r"^[ \t]*configs:[ \t]*(.*?)[ \t]*$", text, re.MULTILINE)
         tokens = [t for line in lines for t in re.split(r"[\s,]+", line) if t]
-        passed = set[str]()
-        for config_id in sorted({*CONFIG_MODELS, *pinned, *tokens}):
-            try:
-                if config_id in CONFIG_MODELS:
-                    result = check_live_gate(
-                        spec_for(config_id), path, rulings_root=root, scope=expected_scope
-                    )
-                else:
-                    result = check_ruling(config_id, path, rulings_root=root, scope=expected_scope)
-            except LivePauseInForce:  # a refusal: the config stays out of this file's set
-                continue
-            assert result.path == path.resolve()
-            assert str(result.date) == path.name[:10], f"{path.name}: dated {result.date}"
-            passed.add(config_id)
+        declared_scopes = [
+            s.rstrip("\r")
+            for s in re.findall(r"^[ \t]*scope:[ \t]*(.*?)[ \t]*$", text, re.MULTILINE)
+        ]
+        configs = sorted({*CONFIG_MODELS, *pinned, *tokens})
+        unscoped = _probe_ruling(path, root, configs, None)
+        if unscoped:
+            assert rel not in SCOPED, f"{path.name}: scoped ruling passed with scope=None"
+            passed = unscoped
+        else:
+            candidate_scopes = sorted({*SCOPED.values(), *(s for s in declared_scopes if s)})
+            hits = [
+                (scope, got)
+                for scope in candidate_scopes
+                if (got := _probe_ruling(path, root, configs, scope))
+            ]
+            if hits:
+                assert len(hits) == 1, f"{path.name}: passed under multiple scopes"
+                found_scope, passed = hits[0]
+                discovered_scoped[rel] = found_scope
+            else:
+                passed = frozenset()
         if passed:
             assert len(tokens) == len(set(tokens)), f"{path.name}: a config is listed twice"
-            lifted[rel] = frozenset(passed)
+            lifted[rel] = passed
     assert lifted == LIFTING
+    assert discovered_scoped == SCOPED
 
 
 def test_only_the_pinned_rulings_lift_the_pause() -> None:
@@ -232,10 +257,12 @@ def test_only_the_pinned_rulings_lift_the_pause() -> None:
     assert_rulings_match_pins(RULINGS)
 
 
-def _lifting_ruling(path: Path, configs: str) -> None:
+def _lifting_ruling(path: Path, configs: str, *, scope: str | None = None) -> None:
     path.parent.mkdir(exist_ok=True)
+    scope_line = "" if scope is None else f"scope: {scope}\n"
     path.write_text(
-        f"lifts: live-provider-pause\nby: user\ndate: {path.name[:10]}\nconfigs: {configs}\n",
+        f"lifts: live-provider-pause\nby: user\ndate: {path.name[:10]}\n"
+        f"configs: {configs}\n{scope_line}",
         encoding="utf-8",
     )
 
@@ -247,29 +274,45 @@ def _widen(path: Path, extra: str) -> None:
     path.write_text(widened, encoding="utf-8")
 
 
+def _edit_scope(path: Path, repl: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    updated = re.sub(r"^[ \t]*scope:.*\n", repl, text, flags=re.MULTILINE)
+    assert updated != text
+    path.write_text(updated, encoding="utf-8")
+
+
 _PINNED = "2026-11-04-live-module-tests.md"
 _UNPINNED = "2026-11-13-negative-cash-not-calculable.md"
+_SCOPED_RULING = "2026-12-18-iq-live-provider-pause.md"
 
 
 @pytest.mark.parametrize(
     "change",
     [
         lambda root: _lifting_ruling(root / "2026-12-31-new.md", "sol-medium"),
+        lambda root: _lifting_ruling(root / "2026-12-31-iq.md", "copilot-luna-xhigh", scope="iq"),
+        lambda root: _lifting_ruling(root / "2026-12-31-other.md", "sol-medium", scope="other"),
         lambda root: _lifting_ruling(root / "sub" / "2026-12-31-new.txt", "a-new-grant"),
         lambda root: _lifting_ruling(root / _UNPINNED, "deepseek-max"),
         lambda root: _widen(root / _PINNED, "opus-high"),
         lambda root: _widen(root / _PINNED, "a-new-grant"),
         lambda root: _lifting_ruling(root / _PINNED, "opus-medium"),
         lambda root: (root / _PINNED).unlink(),
+        lambda root: _edit_scope(root / _SCOPED_RULING, ""),
+        lambda root: _edit_scope(root / _SCOPED_RULING, "scope: run\n"),
     ],
     ids=[
         "new-ruling",
+        "new-scoped-iq-ruling",
+        "new-scoped-other-ruling",
         "new-nested-ruling-unknown-grant",
         "unpinned-ruling-starts-lifting",
         "widened",
         "widened-unknown-grant",
         "changed",
         "pinned-missing",
+        "scoped-dropped",
+        "scoped-changed",
     ],
 )
 def test_the_pin_check_fails_when_the_rulings_move(

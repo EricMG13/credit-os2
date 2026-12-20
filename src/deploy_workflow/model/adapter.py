@@ -73,9 +73,7 @@ _REFLECTED_RAW = b'"[redacted]"'
 _UNPARSABLE_RAW = b'"[withheld: UnparsableReply]"'
 _PAUSE_LIFT = "live-provider-pause"
 _RULING_KEYS = ("lifts", "by", "date", "configs")
-_RULING_LINE = re.compile(
-    r"^[ \t]*(lifts|by|date|configs|scope):[ \t]*(.*?)[ \t]*$", re.MULTILINE
-)
+_RULING_LINE = re.compile(r"^[ \t]*(lifts|by|date|configs|scope):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 

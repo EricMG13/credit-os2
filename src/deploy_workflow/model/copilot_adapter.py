@@ -93,8 +93,8 @@ from deploy_workflow.model.turn import (
 #
 # One isolated SDK session per module exchange (invocation digest). The adapter's own thread runs
 # an asyncio loop; ``complete`` is synchronous and submits one coroutine per call. The SDK is
-# imported only by ``real_client`` and ``deploy_workflow.iq.runtime._sdk_bindings``; everything above
-# it talks to ``ClientLike``/``SessionLike``.
+# imported only by ``real_client`` and ``deploy_workflow.iq.runtime._sdk_bindings``; everything
+# above it talks to ``ClientLike``/``SessionLike``.
 
 REJECT = "reject"  # the one permission verdict: ``real_client`` maps it to the SDK's reject result
 _ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\s\\/:()'\"<>]+[\\/])+[^\s\\/:()'\"<>]*")
@@ -510,13 +510,6 @@ def _price_over_rates(
     return None
 
 
-def _valid_batch_size(prices: dict[str, Any]) -> int | None:
-    batch = prices.get("batchSize")
-    if isinstance(batch, int) and type(batch) is int and batch > 0:
-        return batch
-    return None
-
-
 def _long_price_problem(
     models: list[dict[str, Any]], model: str, top: tuple[Decimal, Decimal]
 ) -> str | None:
@@ -529,7 +522,7 @@ def _long_price_problem(
     if listing is None:
         return "the seat lists no long-tier prices"
     prices, tier = listing
-    batch = _valid_batch_size(prices)
+    batch = _positive_limit(prices, "batchSize")
     if batch is None:
         return "the seat's price batchSize is not a positive integer"
     for name in ("inputPrice", "outputPrice"):
@@ -548,7 +541,7 @@ def _default_price_problem(
     prices = _token_prices(models, model)
     if prices is None:
         return None
-    batch = _valid_batch_size(prices)
+    batch = _positive_limit(prices, "batchSize")
     if batch is None:
         return "the seat's price batchSize is not a positive integer"
     return _price_over_rates(prices, "default-tier", batch, top)

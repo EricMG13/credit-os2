@@ -349,15 +349,25 @@ class _SdkIqClient:
             return await self._sdk.list_models()
 
     @staticmethod
-    def _guarded_options(options: Mapping[str, Any]) -> dict[str, Any]:
-        return {
+    def _guarded_options(options: Mapping[str, Any], *, resume: bool = False) -> dict[str, Any]:
+        if options.get("mcp_servers") is not None:
+            raise ValueError("IQ sessions do not allow mcp_servers.")
+        guarded: dict[str, Any] = {
             **options,
             **RESTRICTIONS,
             "excluded_builtin_agents": list(RESTRICTIONS["excluded_builtin_agents"]),
             "tools": list(options.get("tools", ())),
             "available_tools": ["custom:*"],
             "on_permission_request": reject_permission,
+            "infinite_sessions": {"enabled": False},
+            "autopilot": {"continuation_enabled": False},
         }
+        guarded.pop("mcp_servers", None)
+        if resume:
+            guarded["continue_pending_work"] = False
+        else:
+            guarded.pop("continue_pending_work", None)
+        return guarded
 
     def _check_session(self, options: Mapping[str, Any]) -> None:
         request = self._request
@@ -386,7 +396,7 @@ class _SdkIqClient:
 
     async def resume_session(self, session_id: str, **options: Any) -> IqSession:
         self._require_active()
-        guarded = self._guarded_options(options)
+        guarded = self._guarded_options(options, resume=True)
         self._check_session(guarded)
         rpc, transport = self._rpc, self._transport
         if rpc is None or self._raw._client is not rpc or transport.closed:
@@ -405,14 +415,16 @@ class _SdkIqClient:
         self._require_active()
         return _SdkSession(raw, transport)
 
-    async def _teardown(self, step: Callable[[], Coroutine[Any, Any, None]]) -> None:
+    async def _teardown(
+        self,
+        step: Callable[[], Coroutine[Any, Any, None]],
+        ignored: tuple[type[Exception], ...],
+    ) -> None:
         self._retired = True
         try:
             await step()
         except Exception as error:
-            if isinstance(error, self._process_exited) or (
-                self._transport.closed and isinstance(error, (OSError, RuntimeError))
-            ):
+            if isinstance(error, ignored):
                 log.debug(
                     "IQ runtime teardown ignored post-exit error (%s).",
                     type(error).__name__,
@@ -421,10 +433,10 @@ class _SdkIqClient:
             raise
 
     async def stop(self) -> None:
-        await self._teardown(self._sdk.stop)
+        await self._teardown(self._sdk.stop, (self._process_exited,))
 
     async def force_stop(self) -> None:
-        await self._teardown(self._sdk.force_stop)
+        await self._teardown(self._sdk.force_stop, (self._process_exited, ProcessLookupError))
 
 
 def real_client(request: ClientRequest) -> IqClient:
@@ -439,8 +451,6 @@ def _seat_price_problem(models: list[dict[str, Any]], config_id: str, model: str
     rates = pricing.reservation_rates(config_id)
     if problem := _default_price_problem(models, model, rates):
         return problem
-    if pricing.price_of(config_id).long_context_after is None:
-        return None
     prices = _token_prices(models, model)
     if prices is not None and "longContext" in prices:
         return _long_price_problem(models, model, rates)
