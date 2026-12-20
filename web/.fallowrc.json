@@ -13,6 +13,7 @@
     "scripts/dev-dashboard-proof.mjs",
     "scripts/front-proof.mjs",
     "scripts/iq-chat-proof.mjs",
+    "scripts/iq-proof-1a.mjs",
     "scripts/iq-proof-*.mjs",
     "scripts/motion-probe.mjs",
     "scripts/motion-probe.vite.config.mjs",
