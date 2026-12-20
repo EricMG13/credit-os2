@@ -20,9 +20,11 @@ import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
 import { Composer } from "./Composer";
+import { DraftsList } from "./DraftsList";
 import { IssuerPicker, type PickerIssuer } from "./IssuerPicker";
 import { MessageList } from "./MessageList";
 import { PrivateCard } from "./PrivateCard";
+import { QueryNotices } from "./QueryNotices";
 import {
   IQ_OFF_TITLE,
   OPENING_EMPTY_NOTICE,
@@ -712,6 +714,8 @@ export function IqChat({
         </div>
       )}
       {notice !== null && <RefusalBanner notice={notice} />}
+      {session && <QueryNotices sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
+      {session && <DraftsList sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
       {pendingPrivate !== null && (
         <PrivateCard
           busy={sending}
