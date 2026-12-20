@@ -78,7 +78,7 @@ def _recovered(make_rig, scripts=None, **options):
     return rig
 
 
-async def _instant_terminate(self, account_id):
+async def _instant_terminate(self, account_id, client=None):
     return True
 
 
@@ -464,14 +464,14 @@ def test_concurrent_terminate_keeps_terminated_event_for_disconnect(make_rig, mo
     async def hanging_disc(self):
         return await asyncio.Future() if self.session_id == sdk_id else await real_disc(self)
 
-    async def gated_term(self, account_id):
+    async def gated_term(self, account_id, client=None):
         nonlocal calls
         calls += 1
         if (idx := calls) <= 2:
             gates[idx] = asyncio.Event()
             (t1_in if idx == 1 else t2_in).set()
             await gates[idx].wait()
-        return await real_term(self, account_id)
+        return await real_term(self, account_id, client=client)
 
     monkeypatch.setattr(scripted.ScriptedSession, "disconnect", hanging_disc)
     monkeypatch.setattr(runtime.Runtime, "terminate", gated_term)
@@ -480,15 +480,16 @@ def test_concurrent_terminate_keeps_terminated_event_for_disconnect(make_rig, mo
     b = r2.go("b", ans1.session_id)
     assert t1_in.wait(base.WAIT)
     idle_task = r2.on_loop(lambda: r2.runner._idle_abort[b.session_id])
-    term2 = r2.host.run(r2.runner._terminate(1))
+    c1 = r2.on_loop(lambda: r2.host._clients[1])
+    term2 = r2.host.run(r2.runner._terminate(1, c1))
     assert t2_in.wait(base.WAIT)
     r2.on_loop(gates[1].set)
     done_b = r2.wait(b)
     assert (done_b.state, done_b.cause) == ("failed", "not sent") and not idle_task.cancelled()
-    assert r2.on_loop(lambda: 1 in r2.runner._terminated and r2.runner._terminated[1].is_set())
+    assert r2.on_loop(lambda: c1 in r2.runner._terminated and r2.runner._terminated[c1].is_set())
     r2.on_loop(gates[2].set)
     term2.result(base.WAIT)
-    assert r2.on_loop(lambda: 1 not in r2.runner._terminated and 1 not in r2.runner._terminating)
+    assert r2.on_loop(lambda: c1 not in r2.runner._terminated and c1 not in r2.runner._terminating)
 
 
 def test_prestart_cancel_of_idle_abort_clears_state_for_next_send(make_rig):
@@ -582,12 +583,13 @@ def test_stale_idle_abort_unwind_keeps_next_send_waiter(make_rig, monkeypatch):
 
     async def scenario():
         sid = ans1.session_id
-        session = r2.runner._connected[sid].session
+        connected = r2.runner._connected[sid]
+        session = connected.session
         r2.runner._start_idle_abort(sid, session)
         task1 = r2.runner._idle_abort[sid]
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        await r2.runner._terminate(1)
+        await r2.runner._terminate(1, connected.client)
         assert sid not in r2.runner._idle_abort and not task1.done()
         waiter_b = asyncio.get_running_loop().create_future()
         r2.runner._idle_held.setdefault(sid, set()).add(waiter_b)

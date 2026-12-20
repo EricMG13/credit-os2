@@ -69,6 +69,8 @@ def _prepare(
     tokens = _mint(accounts_dir)
     if refused_store:
         _refused_store(accounts_dir)
+    elif scenario == "order1":
+        iq_seed.seed_order1_inputs(accounts_dir, Layout(root))
     return {"tokens": tokens, "runs": runs}
 
 
