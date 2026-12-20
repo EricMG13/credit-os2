@@ -46,7 +46,8 @@ function activeTrigger(text: string): Trigger | null {
 
 const sec = (heading: string, items: Entry[]): Sec[] => (items.length ? [{ heading, items }] : []);
 
-function buildSecs(tr: Trigger, cur: Lookup): { secs: Sec[]; empty: boolean } {
+function buildSecs(tr: Trigger | null, cur: Lookup | null): { secs: Sec[]; empty: boolean } {
+  if (!tr || !cur || cur.err) return { secs: [], empty: false };
   if (cur.skills) {
     const secs = STAGES.flatMap((lbl, st) =>
       sec(
@@ -120,10 +121,8 @@ export function CommandMenus(p: {
   disabled?: boolean;
   actionRef?: RefObject<((a: MenuAction) => boolean) | null>;
   onMenuStateChange?: (s: { open: boolean; activeOptionId?: string }) => void;
-  onPickTopic: (t: PickedTopic, a: number, b: number) => void;
-  onRemoveTopic: (k: string) => void;
-  onPickSkill: (s: PickedSkill, a: number, b: number) => void;
-  onRemoveSkill: (id: string) => void;
+  onPick: (item: PickedTopic | PickedSkill, a: number, b: number) => void;
+  onRemove: (kind: "topic" | "skill", key: string) => void;
   onSessionError?: (f: Failure) => void;
 }) {
   const tr = p.disabled ? null : activeTrigger(p.text);
@@ -141,28 +140,25 @@ export function CommandMenus(p: {
   useEffect(() => {
     if (!reqKey || !kind) return;
     const ctrl = new AbortController();
+    const sig = ctrl.signal;
     const nonce = (nonceRef.current += 1);
-    void (
-      kind === "skill"
-        ? listSkills({ stage, query: q, signal: ctrl.signal }).then((r): Lookup => ({
-            key: reqKey,
-            skills: r.skills,
-          }))
-        : listTopics(q, ctrl.signal).then((r): Lookup => ({ key: reqKey, topics: r }))
-    ).then(
-      (next) => {
-        if (!ctrl.signal.aborted && nonce === nonceRef.current) setLookup(next);
-      },
-      (err: unknown) => {
-        if (ctrl.signal.aborted || nonce !== nonceRef.current) return;
+    void (async () => {
+      try {
+        const next: Lookup =
+          kind === "skill"
+            ? { key: reqKey, skills: (await listSkills({ stage, query: q, signal: sig })).skills }
+            : { key: reqKey, topics: await listTopics(q, sig) };
+        if (!sig.aborted && nonce === nonceRef.current) setLookup(next);
+      } catch (err: unknown) {
+        if (sig.aborted || nonce !== nonceRef.current) return;
         if (isFailure(err) && (err.error === "iq_unavailable" || isPageMissingFailure(err))) {
           errRef.current?.(err);
           return;
         }
         if (!isFailure(err)) console.warn("IQ command menu lookup failed", err);
         setLookup({ key: reqKey, err: isFailure(err) ? err.message : "Could not load options." });
-      },
-    );
+      }
+    })();
     return () => {
       ctrl.abort();
     };
@@ -170,15 +166,12 @@ export function CommandMenus(p: {
 
   const cur = lookup?.key === reqKey ? lookup : null;
   const hide = dismissed === p.text;
-  const { secs, empty } =
-    tr && !hide && cur && !cur.err ? buildSecs(tr, cur) : { secs: [] as Sec[], empty: false };
+  const { secs, empty } = buildSecs(tr, hide ? null : cur);
   const enabled = secs.flatMap((s) => s.items).filter((i) => !i.dis);
   const open = secs.length > 0;
   const activeId = enabled.some((i) => i.id === activeKey) ? activeKey : (enabled[0]?.id ?? null);
   const pickEntry = (e: Entry | undefined) => {
-    if (!e?.pick || e.dis || !tr) return;
-    if ("stage" in e.pick) p.onPickSkill(e.pick, tr.start, tr.end);
-    else p.onPickTopic(e.pick, tr.start, tr.end);
+    if (e?.pick && !e.dis && tr) p.onPick(e.pick, tr.start, tr.end);
   };
   useLayoutEffect(() => {
     errRef.current = p.onSessionError;
@@ -188,8 +181,7 @@ export function CommandMenus(p: {
         if (!open || (!enabled.length && a !== "close")) return false;
         if (a === "close") setDismissed(p.text);
         else {
-          const idx = enabled.findIndex((x) => x.id === activeId);
-          const i = idx < 0 ? 0 : idx;
+          const i = Math.max(0, enabled.findIndex((x) => x.id === activeId));
           if (a === "pick") pickEntry(enabled[i]);
           else {
             const d = a === "next" ? 1 : enabled.length - 1;
@@ -229,7 +221,7 @@ export function CommandMenus(p: {
                 aria-label={`Remove ${c.name}`}
                 className="text-xs text-[var(--cs-ink-secondary)] hover:text-[var(--cs-ink)]"
                 onClick={() => {
-                  (c.skill ? p.onRemoveSkill : p.onRemoveTopic)(c.key);
+                  p.onRemove(c.skill ? "skill" : "topic", c.key);
                 }}
               >
                 ×
@@ -238,11 +230,7 @@ export function CommandMenus(p: {
           ))}
         </ul>
       )}
-      {!hide && cur?.err && (
-        <p role="alert" className={ERR}>
-          {cur.err}
-        </p>
-      )}
+      {!hide && cur?.err && <p role="alert" className={ERR}>{cur.err}</p>}
       {!hide && empty && (
         <p role="status" className="text-small text-[var(--cs-ink-secondary)]">
           No matching options

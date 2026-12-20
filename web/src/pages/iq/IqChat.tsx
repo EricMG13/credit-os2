@@ -565,18 +565,13 @@ export function IqChat({
     navigate("/iq");
   }
 
-  function handlePickTopic(topic: PickedTopic, tokenStart: number, tokenEnd: number) {
-    setPickedTopics((prev) =>
-      prev.some((item) => item.key === topic.key) ? prev : [...prev, topic],
-    );
-    setComposerText((prev) => stripToken(prev, tokenStart, tokenEnd));
-  }
-
-  function handlePickSkill(skill: PickedSkill, tokenStart: number, tokenEnd: number) {
-    setPickedSkills((prev) =>
-      prev.some((item) => item.id === skill.id) ? prev : [...prev, skill],
-    );
-    setComposerText((prev) => stripToken(prev, tokenStart, tokenEnd));
+  function handlePick(item: PickedTopic | PickedSkill, a: number, b: number) {
+    if ("stage" in item) {
+      setPickedSkills((prev) => (prev.some((x) => x.id === item.id) ? prev : [...prev, item]));
+    } else {
+      setPickedTopics((prev) => (prev.some((x) => x.key === item.key) ? prev : [...prev, item]));
+    }
+    setComposerText((prev) => stripToken(prev, a, b));
   }
 
   async function stopTurn() {
@@ -777,13 +772,10 @@ export function IqChat({
         disabled={running || stopping || continuing || summarising || pendingPrivate !== null}
         actionRef={menuActionRef}
         onMenuStateChange={setMenuState}
-        onPickTopic={handlePickTopic}
-        onRemoveTopic={(key) => {
-          setPickedTopics((prev) => prev.filter((item) => item.key !== key));
-        }}
-        onPickSkill={handlePickSkill}
-        onRemoveSkill={(id) => {
-          setPickedSkills((prev) => prev.filter((item) => item.id !== id));
+        onPick={handlePick}
+        onRemove={(kind, k) => {
+          if (kind === "skill") setPickedSkills((p) => p.filter((x) => x.id !== k));
+          else setPickedTopics((p) => p.filter((x) => x.key !== k));
         }}
         onSessionError={handleAttachError}
       />

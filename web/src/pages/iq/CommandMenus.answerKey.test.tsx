@@ -77,7 +77,6 @@ describe("CommandMenus (2-7d)", () => {
     ch(box, "Contact email@example.com on 2026/09/30");
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(onMenu).not.toHaveBeenCalled();
-
     const sList = await openMenu(box, "/3 ear", "Stage skills");
     expect(onMenu).toHaveBeenCalledWith("/connected/iq/skills?stage=3&q=ear");
     expect(opt(/Bull And Bear/, sList)).toHaveAttribute("aria-disabled", "true");
@@ -88,7 +87,6 @@ describe("CommandMenus (2-7d)", () => {
     expect(box).toHaveValue("");
     clickBtn("Remove Earnings Refresh");
     expect(rm("Earnings Refresh")).toBeNull();
-
     const tList = await openMenu(box, "Compare @ExCo", "Matching topics");
     expect(tList).toHaveTextContent(/Issuers.*Watchlists.*Sectors.*Industries.*Markets/);
     expect(within(tList).getByText("No run")).toBeVisible();
@@ -109,7 +107,6 @@ describe("CommandMenus (2-7d)", () => {
     kd(box, "Tab");
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(box).toHaveValue("Compare ");
-
     fireEvent.click(opt(/Example P/, await openMenu(box, "Compare @ExCo")));
     expect(screen.getAllByRole("button", { name: "Remove Example P" })).toHaveLength(1);
     fireEvent.click(opt(/Core/, await openMenu(box, "Compare @ExCo")));
@@ -127,7 +124,6 @@ describe("CommandMenus (2-7d)", () => {
       expect(sent).toEqual([{ rev: 1, text: "Compare", topicIds: ["watchlist:core"] }]);
     });
   });
-
   it("stale responses, 409 library/iq_unavailable, and Retry preserve chips", async () => {
     const [first, second] = [H.makeDeferred(), H.makeDeferred()];
     const sent: H.IqMsgBody[] = [];

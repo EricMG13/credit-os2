@@ -57,18 +57,15 @@ export function Composer({
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     const ev: { readonly keyCode?: number } = e;
+    const k = e.key;
     const ime =
-      e.nativeEvent.isComposing ||
-      e.key === "Process" ||
-      ev.keyCode === 229 ||
-      composingRef.current;
-    const enter = e.key === "Enter" && !e.shiftKey;
+      e.nativeEvent.isComposing || k === "Process" || ev.keyCode === 229 || composingRef.current;
+    const enter = k === "Enter" && !e.shiftKey;
     if (ime) {
-      if (enter || (menuOpen && (e.key === "Tab" || e.key === "Escape"))) e.preventDefault();
+      if (enter || (menuOpen && (k === "Tab" || k === "Escape"))) e.preventDefault();
       return;
     }
     if (menuOpen && onMenuAction) {
-      const k = e.key;
       const hit =
         k === "ArrowDown" || k === "ArrowUp"
           ? onMenuAction(k === "ArrowDown" ? "next" : "prev")
