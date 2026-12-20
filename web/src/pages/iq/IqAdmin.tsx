@@ -4,6 +4,7 @@ import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { useResource } from "../connected/useResource";
 import { clearStop, getStops, type AdminStopsReply, type Failure } from "./api";
+import { McpServers } from "./McpServers";
 import { IQ_OFF_TITLE, iqOffReason, isFailure, isPageMissingFailure } from "./refusals";
 
 type StopsLoad = { ok: true; data: AdminStopsReply } | { ok: false; failure: Failure };
@@ -39,6 +40,7 @@ function IqOffState({ reason }: { reason?: string }) {
           <p className="text-small text-[var(--cs-ink-secondary)]">{reasonSentence}</p>
         )}
       </section>
+      <McpServers readOnly={readOnly} />
     </AdminFrame>
   );
 }
@@ -208,6 +210,7 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
           </div>
         )}
       </section>
+      <McpServers readOnly={readOnly} />
     </AdminFrame>
   );
 }

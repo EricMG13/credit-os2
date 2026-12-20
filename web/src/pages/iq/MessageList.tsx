@@ -6,8 +6,11 @@ import type { SessionReply } from "./api";
 type ChatMessage = SessionReply["messages"][number];
 
 const REPLACED_FLAG = "file replaced";
-const roleLabel = (role: string) =>
-  role === "analyst" ? "You" : role === "assistant" ? "IQ" : "Note";
+function roleLabel(role: string): string {
+  if (role === "analyst") return "You";
+  if (role === "assistant") return "IQ";
+  return "Note";
+}
 
 function precedingPrompt(messages: readonly ChatMessage[], index: number): string | null {
   for (let pos = index - 1; pos >= 0; pos -= 1) {
@@ -69,10 +72,7 @@ export function MessageList({
                 {cites.map((cite, index) => (
                   <li
                     key={`${cite.source}-${cite.run ?? ""}-${cite.asOf ?? ""}-${String(index)}`}
-                    className={
-                      "flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs " +
-                      "text-[var(--cs-ink-secondary)]"
-                    }
+                    className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--cs-ink-secondary)]"
                   >
                     <span className="font-medium text-[var(--cs-ink)]">{cite.source}</span>
                     {[cite.run, cite.asOf].map((part, index) =>

@@ -166,7 +166,7 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
   }
 
   function saveEdit(row: MemoryRow, draft: EditDraft) {
-    const label = row.label === "public" && draft.isPrivate ? "private" : undefined;
+    const label = row.label === "public" && draft.isPrivate ? ("private" as const) : undefined;
     const body = { rev: row.rev, text: draft.text, ...(label ? { label } : {}) };
     void runMutation(row.id, "Could not save memory.", async () => {
       const updated = await editMemory(row.id, body);
