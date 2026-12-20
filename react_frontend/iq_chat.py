@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Literal
-from urllib.parse import SplitResult, parse_qs
+from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions
@@ -48,6 +48,9 @@ _PICKER_LIMIT = 20
 _EVENTS_LIMIT = 500
 _MAX_EVENT_WAIT_S = 25
 _MAX_EVENT_AFTER = (1 << 63) - 1
+_MAX_ENCODED_NAME = 4096
+_FILE_CHUNK = 64 * 1024
+_BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _DIGITS = re.compile(r"[0-9]+")
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
 _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
@@ -55,6 +58,7 @@ _SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
 _SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
 _SESSION_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/events")
 _SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
+_SESSION_FILES_ROUTE = re.compile(r"/sessions/([^/]+)/files")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
@@ -93,6 +97,7 @@ _EXTRA_CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "unauthorized": (401, "Sign in first."),
         "body_length_required": (411, "A request body needs Content-Length."),
         "body_too_large": (413, "A request body is at most 64 KiB."),
+        "file_too_large": (413, "A file is at most 10 MiB."),
     }
 )
 
@@ -552,6 +557,185 @@ def _get_session_events(
     return _events_reply(batch)
 
 
+@dataclass(frozen=True)
+class _FileMeta:
+    name: str
+    mark: chat.Label
+    rev: int
+    replaces: int | None
+    accept_private: bool
+
+
+def _file_content_length(handler: http_base.Handler) -> int:
+    try:
+        length = handler.content_length()
+    except http_base.Reply as error:
+        code = "body_length_required" if error.status == 411 else "invalid_request"
+        raise _error(code) from None
+    if length > files.MAX_BYTES:
+        raise _error("file_too_large")
+    return length
+
+
+def _read_file_body(handler: http_base.Handler, length: int) -> bytes:
+    body = http_base.Body(handler.rfile)
+    buf = bytearray()
+    remaining = length
+    while remaining > 0:
+        chunk = body.read(min(_FILE_CHUNK, remaining))
+        if not chunk:
+            raise _error("invalid_request")
+        buf.extend(chunk)
+        remaining -= len(chunk)
+    return bytes(buf)
+
+
+def _parse_file_name(handler: http_base.Handler) -> str:
+    values = handler.headers.get_all("X-IQ-File-Name") or []
+    if len(values) != 1:
+        raise _error("invalid_request")
+    raw_name = values[0]
+    if len(raw_name) > _MAX_ENCODED_NAME or _BAD_PERCENT.search(raw_name):
+        raise _error("invalid_request")
+    try:
+        name = unquote(raw_name, encoding="utf-8", errors="strict")
+    except UnicodeDecodeError:
+        raise _error("invalid_request") from None
+    try:
+        files._check_name(name)
+    except ValueError:
+        raise _error("invalid_request") from None
+    return name
+
+
+def _parse_file_mark(handler: http_base.Handler) -> chat.Label:
+    values = handler.headers.get_all("X-IQ-File-Mark") or []
+    if len(values) > 1:
+        raise _error("invalid_request")
+    try:
+        return files._check_mark(values[0] if values else None)
+    except files.Unmarked:
+        raise _error("unmarked") from None
+
+
+def _parse_header_int(handler: http_base.Handler, header: str) -> int:
+    values = handler.headers.get_all(header) or []
+    if len(values) != 1:
+        raise _error("invalid_request")
+    text = values[0].strip(" \t")
+    if not _DIGITS.fullmatch(text) or len(text) > len(str(_MAX_EVENT_AFTER)):
+        raise _error("invalid_request")
+    value = int(text)
+    if value > _MAX_EVENT_AFTER:
+        raise _error("invalid_request")
+    return value
+
+
+def _parse_optional_int(handler: http_base.Handler, header: str) -> int | None:
+    if header not in handler.headers:
+        return None
+    return _parse_header_int(handler, header)
+
+
+def _parse_header_bool(handler: http_base.Handler, header: str) -> bool:
+    values = handler.headers.get_all(header) or []
+    if not values:
+        return False
+    if len(values) == 1 and (text := values[0].strip(" \t")) in ("true", "false"):
+        return text == "true"
+    raise _error("invalid_request")
+
+
+def _parse_file_headers(handler: http_base.Handler) -> _FileMeta:
+    return _FileMeta(
+        name=_parse_file_name(handler),
+        mark=_parse_file_mark(handler),
+        rev=_parse_header_int(handler, "X-IQ-Rev"),
+        replaces=_parse_optional_int(handler, "X-IQ-Replaces"),
+        accept_private=_parse_header_bool(handler, "X-IQ-Accept-Private"),
+    )
+
+
+def _preflight_attach(db: sqlite3.Connection, found: Session, meta: _FileMeta) -> None:
+    if found.rev != meta.rev:
+        return
+    if meta.replaces is not None:
+        try:
+            files._check_replacement(db, found.id, meta.replaces, meta.mark)
+        except chat.Missing:
+            raise _error("not_found") from None
+        except files.StaleReplacement:
+            raise _error("invalid_request") from None
+        except files.MarkLowered:
+            raise _error("mark_lowered") from None
+    if found.label == "public" and meta.mark == "private" and not meta.accept_private:
+        raise _error("label_would_rise")
+
+
+def _attach_file(
+    deps: Deps, account: Account, session_id: str, meta: _FileMeta, data: bytes
+) -> files.StoredFile:
+    now = deps.clock()
+    try:
+        return files.attach(
+            deps.store,
+            deps.files,
+            session_id,
+            rev=meta.rev,
+            name=meta.name,
+            data=data,
+            mark=meta.mark,
+            replaces=meta.replaces,
+            accept_private=meta.accept_private,
+            now=now,
+        )
+    except files.Unmarked:
+        raise _error("unmarked") from None
+    except files.MarkLowered:
+        raise _error("mark_lowered") from None
+    except LabelWouldRise:
+        raise _error("label_would_rise") from None
+    except chat.Missing:
+        raise _error("not_found") from None
+    except chat.RevConflict:
+        with deps.store.read() as db:
+            current_session = _access(db, account, session_id, "write")
+            cur = _session_reply(
+                db, current_session, deps.spend, deps.tools.accounts, now, owner=True
+            )
+        msg = CODES["revision_conflict"][1]
+        conflict = {"error": "revision_conflict", "message": msg, "current": cur}
+        raise http_base.Reply(409, conflict) from None
+    except (files.StaleReplacement, ValueError, TypeError):
+        raise _error("invalid_request") from None
+
+
+def _post_session_files(
+    handler: http_base.Handler, deps: Deps, account: Account, session_id: str
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    length = _file_content_length(handler)
+    meta = _parse_file_headers(handler)
+    data = _read_file_body(handler, length)
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        found = _access(db, fresh, session_id, "write")
+        _preflight_attach(db, found, meta)
+    stored = _attach_file(deps, fresh, session_id, meta, data)
+    deps.waiters.bump(session_id)
+    return http_base.Reply(
+        201,
+        {
+            "id": stored.id,
+            "name": stored.name,
+            "mark": stored.mark,
+            "state": stored.state,
+            "rev": meta.rev + 1,
+        },
+    )
+
+
 def _post_session_stop(
     deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
@@ -612,22 +796,24 @@ def _dispatch_session_post(
 def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
-    raw = _read_write_body(handler)
     path = url.path.removeprefix(iq.PREFIX)
     method = handler.command
-    if path == "/sessions":
-        if method == "GET":
-            return _get_sessions(deps, account)
-        if method == "POST":
-            return _post_sessions(deps, account, raw)
+    if method == "POST" and (match := _SESSION_FILES_ROUTE.fullmatch(path)):
+        return _post_session_files(handler, deps, account, match[1])
+    raw = _read_write_body(handler)
+    out: http_base.Reply | None = None
+    if path == "/sessions" and method == "GET":
+        out = _get_sessions(deps, account)
+    elif path == "/sessions" and method == "POST":
+        out = _post_sessions(deps, account, raw)
     elif path == "/picker" and method == "GET":
-        return _get_picker(url, deps, account)
+        out = _get_picker(url, deps, account)
     elif method == "GET":
-        if (out := _dispatch_session_get(handler, path, url, deps, account)) is not None:
-            return out
+        out = _dispatch_session_get(handler, path, url, deps, account)
     elif method == "POST":
-        if (out := _dispatch_session_post(path, deps, account, raw)) is not None:
-            return out
+        out = _dispatch_session_post(path, deps, account, raw)
+    if out is not None:
+        return out
     raise _error("not_found")
 
 
