@@ -20,6 +20,7 @@ import {
   Coverage,
   HelpPage,
   IqChat,
+  IqMemory,
   ReportLibrary,
   ReportReader,
   RunActivity,
@@ -89,6 +90,9 @@ function SessionEnded() {
   return <SessionExpiredRecovery local={local} />;
 }
 
+const isIqRoute = (kind: Route["kind"]) =>
+  kind === "iq" || kind === "iq-session" || kind === "iq-memory";
+
 function areaOf(route: Route): Area | null {
   if (route.kind === "workspace" || route.kind === "landing" || route.kind === "missing")
     return null;
@@ -100,7 +104,7 @@ function areaOf(route: Route): Area | null {
     route.kind === "admin"
   )
     return route.kind;
-  if (route.kind === "iq" || route.kind === "iq-session") return "iq";
+  if (isIqRoute(route.kind)) return "iq";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
@@ -118,6 +122,7 @@ function routeTitle(route: Route) {
   if (route.kind === "report") return "Credit report";
   if (route.kind === "signal") return "Signal";
   if (route.kind === "iq" || route.kind === "iq-session") return "IQ";
+  if (route.kind === "iq-memory") return "IQ Memory";
   if (route.kind === "coverage") return "Coverage";
   if (route.kind === "missing") return "Page not found";
   return "Library";
@@ -148,8 +153,7 @@ function CurrentPage({
   admin: boolean;
   adminPending: boolean;
 }) {
-  const isAdminRoute =
-    route.kind === "admin" || route.kind === "iq" || route.kind === "iq-session";
+  const isAdminRoute = route.kind === "admin" || isIqRoute(route.kind);
   if (isAdminRoute && adminPending) return <LoadingPage />;
   if (route.kind === "settings")
     return (
@@ -183,8 +187,8 @@ function CurrentPage({
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
-  if (readOnly && (route.kind === "iq" || route.kind === "iq-session"))
-    return <PageNotFound readOnly={readOnly} />;
+  if (readOnly && isIqRoute(route.kind)) return <PageNotFound readOnly={readOnly} />;
+  if (route.kind === "iq-memory") return <IqMemory readOnly={readOnly} />;
   if (route.kind === "iq" || route.kind === "iq-session")
     return (
       <IqChat
@@ -272,8 +276,7 @@ export function ConnectedApp({
   const admin = adminAccess === "admin";
   const routed = routeOf(spaPath ?? path, hasSignal, signedIn);
   // With sign-in on, /admin and /iq are page-not-found for any profile that is not Admin.
-  const isAdminOnly =
-    routed.kind === "admin" || routed.kind === "iq" || routed.kind === "iq-session";
+  const isAdminOnly = routed.kind === "admin" || isIqRoute(routed.kind);
   const route: Route = isAdminOnly && adminAccess === "other" ? { kind: "missing" } : routed;
   const navigateIq =
     navigate === assign
@@ -379,7 +382,7 @@ export function ConnectedApp({
               draftIssuer={draftIssuer}
               mode={mode}
               readOnly={readOnly}
-              navigate={route.kind === "iq" || route.kind === "iq-session" ? navigateIq : navigate}
+              navigate={isIqRoute(route.kind) ? navigateIq : navigate}
               signIn={signIn}
               signedIn={signedIn}
               signal={hasSignal}

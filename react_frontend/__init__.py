@@ -487,8 +487,11 @@ def _static_cache(path: str, relative: str, *, sign_in: bool = False) -> str | N
     return "no-store" if sign_in else None
 
 
+_IQ_PAGES = frozenset({"/iq", "/iq/admin", "/iq/memory"})
+
+
 def _iq_page(path: str) -> bool:
-    return path.removesuffix("/") in {"/iq", "/iq/admin"} or bool(IQ_SESSION_PAGE.fullmatch(path))
+    return path.removesuffix("/") in _IQ_PAGES or bool(IQ_SESSION_PAGE.fullmatch(path))
 
 
 def _app_page(path: str, *, signal: bool = False, sign_in: bool = False) -> bool:

@@ -12,7 +12,9 @@ import {
   type SessionReply,
 } from "./api";
 import { Composer } from "./Composer";
+import { DraftsList } from "./DraftsList";
 import { MessageList } from "./MessageList";
+import { QueryNotices } from "./QueryNotices";
 
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type ChatMessage = SessionReply["messages"][number];
@@ -214,6 +216,8 @@ export function IqChat({
         )}
       </header>
       {session && renderedMessages.length > 0 && <MessageList messages={renderedMessages} />}
+      {session && <QueryNotices sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
+      {session && <DraftsList sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
       <Composer
         running={running}
         stopping={stopping}

@@ -55,6 +55,7 @@ export const RunActivity = page(() => import("./RunActivity").then((file) => fil
 export const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
 export const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
 export const IqChat = page(() => import("../iq/IqChat").then((file) => file.IqChat));
+export const IqMemory = page(() => import("../iq/Memory").then((file) => file.Memory));
 export const SignalLive = page(() =>
   import("../signal/live/SignalLive").then((file) => file.SignalLive),
 );
@@ -87,6 +88,7 @@ export type Route =
   | { kind: "start" }
   | { kind: "iq" }
   | { kind: "iq-session"; id: string }
+  | { kind: "iq-memory" }
   | { kind: "signal" }
   | { kind: "missing" };
 
@@ -103,6 +105,7 @@ export function routeOf(path: string, signal: boolean, signedIn = false): Route 
   if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
   if (path === "/start" || path === "/start/") return { kind: "start" };
   if (path === "/iq" || path === "/iq/") return { kind: "iq" };
+  if (path === "/iq/memory" || path === "/iq/memory/") return { kind: "iq-memory" };
   const iqSession = IQ_SESSION.exec(path)?.[1];
   if (iqSession) return { kind: "iq-session", id: iqSession };
   if (signal && (path === "/signal" || path === "/signal/")) return { kind: "signal" };
@@ -149,6 +152,7 @@ export function preloadPage(
   if (route.kind === "run-list") return RunActivity.ask().catch(unloaded);
   if (route.kind === "run") return RunProgress.ask().catch(unloaded);
   if (route.kind === "iq" || route.kind === "iq-session") return IqChat.ask().catch(unloaded);
+  if (route.kind === "iq-memory") return IqMemory.ask().catch(unloaded);
   if (route.kind === "signal") return SignalLive.ask().catch(unloaded);
   return Promise.resolve();
 }
