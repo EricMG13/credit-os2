@@ -3,11 +3,11 @@ import { localTrace } from "@/pages/library/parts/TraceParts";
 import { cx } from "@/utils/cx";
 
 /** The non-interactive half of a gap, when the row or figure already owns its source control. */
-export function MissingMark() {
+export function MissingMark({ label = "Value not available" }: { label?: string }) {
   return (
     <>
       <span aria-hidden="true">–</span>
-      <span className="sr-only">Value not available</span>
+      <span className="sr-only">{label}</span>
     </>
   );
 }

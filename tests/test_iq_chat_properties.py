@@ -14,6 +14,19 @@ NOW = datetime(2026, 12, 17, 9, tzinfo=UTC)
 MODEL = "copilot-luna-xhigh"
 
 
+def _send(db, session_id, message_id):
+    hold_id = db.execute(
+        """INSERT INTO holds
+            (account_id, message_id, month, model, cap, allowance, context_tokens, usd, state)
+            VALUES (1, ?, '2026-12', ?, 8, 2, 1050000, '16', 'held') RETURNING id""",
+        (message_id, MODEL),
+    ).fetchone()[0]
+    db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, message_id))
+    generation = chat.acquire_generation(db, message_id)
+    assert chat.begin_send(db, message_id, generation, 8, now=NOW) is True
+    return next(m for m in chat.transcript(db, session_id) if m.id == message_id)
+
+
 def _apply(db, s, action, answer):
     if action == "notice":
         chat.raise_label(db, s.id, now=NOW)
@@ -26,7 +39,7 @@ def _apply(db, s, action, answer):
         return answer, 1
     if answer is not None:
         if action == "send" and answer.state == "saved":
-            return chat.set_state(db, answer.id, "sending", now=NOW), 1
+            return _send(db, s.id, answer.id), 1
         if action == "delta" and answer.state in ("sending", "streaming"):
             chat.append_text(db, answer.id, "Text", now=NOW)
             return chat.transcript(db, s.id)[-1], 2 if answer.state == "sending" else 1

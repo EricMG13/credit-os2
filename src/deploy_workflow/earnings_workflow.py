@@ -8,8 +8,10 @@ manifest (`cases/earnings/`) is not in this repository.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
+from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Literal
@@ -426,6 +428,35 @@ def _require_register_claims(producer: Module, report: EarningsDeltaReport) -> N
         raise ValueError(_UNSUPPORTED)
 
 
+_GROWTH_ONLY_REASONS = ("ZERO_DENOMINATOR", "NEGATIVE_DENOMINATOR")
+
+
+def _delta_without_growth_tokens[**P](compose: Callable[P, Module]) -> Callable[P, Module]:
+    """A composer whose delta facts do not state why the growth is missing: `point.reason` names
+    ZERO_DENOMINATOR or NEGATIVE_DENOMINATOR for the growth only, so a known delta carries
+    neither (its limitation is None when nothing else remains); the growth fact keeps them."""
+
+    @functools.wraps(compose)
+    def composed(*args: P.args, **kwargs: P.kwargs) -> Module:
+        module = compose(*args, **kwargs)
+        facts = tuple(
+            f.model_copy(update={"limitation": _delta_reason(f.limitation)})
+            if f.fact_id.startswith("cp1b:T1B.1:") and f.fact_id.endswith(":delta")
+            else f
+            for f in module.facts
+        )
+        return Module.model_validate_json(
+            module.model_copy(update={"facts": facts}).model_dump_json()
+        )
+
+    return composed
+
+
+def _delta_reason(reason: str | None) -> str | None:
+    kept = [r for r in (reason or "").split("; ") if r and r not in _GROWTH_ONLY_REASONS]
+    return "; ".join(kept) or None
+
+
 def compose_delta(
     producer: Module,
     report: EarningsDeltaReport,
@@ -684,6 +715,9 @@ def compose_delta(
         claims=(claim,),
         limitations=own_limits,
     )
+
+
+compose_delta = _delta_without_growth_tokens(compose_delta)
 
 
 # The frozen earnings owner runtime (EarningsWorkflow and its transport) followed here; removed.

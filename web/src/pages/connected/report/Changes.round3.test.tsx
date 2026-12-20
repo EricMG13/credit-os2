@@ -92,7 +92,7 @@ describe("Changes table round 3", () => {
       "See comparison evidence.",
       "See comparison evidence.",
     ]);
-    expect(within(table).queryByLabelText("Left blank")).toBeNull();
+    expect(within(table).queryByText("Left blank")).toBeNull();
     expect(table.textContent).not.toMatch(
       /filing\.pdf|report_2026|p\. 3|page 9|Source reference unavailable/,
     );
@@ -109,7 +109,7 @@ describe("Changes table round 3", () => {
       "3.50x (FY25)",
       "–",
       "See comparison evidence. · Same-period analysis change",
-      "—",
+      "–Left blank",
     ]);
     expect(table.textContent).not.toMatch(/filing\.pdf|p\. 3|Source reference unavailable/);
     expect(within(row).getAllByRole("link")).toHaveLength(1);
@@ -160,7 +160,7 @@ describe("Changes table round 3", () => {
       "2.0x (FY2025)",
       "+0.5x",
       "See comparison evidence. · Same-period analysis change",
-      "—",
+      "–Left blank",
     ]);
     for (const r of rows) expect(within(r).getAllByRole("link")).toHaveLength(1);
     expect(screen.getByRole("table").textContent).not.toContain("Source reference unavailable");

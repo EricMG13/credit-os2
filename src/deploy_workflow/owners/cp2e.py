@@ -148,6 +148,13 @@ def _combine(a: Value, b: Value, fn: Callable[[Decimal, Decimal], Decimal]) -> V
     return _known(fn(a.amount, b.amount))
 
 
+def _after_hedge(exposure: Value, hedge: Value) -> Value:
+    """exposure * (1 - hedge); a known zero exposure stays zero whatever the hedge ratio is."""
+    if exposure.amount == 0:
+        return exposure
+    return _combine(exposure, hedge, lambda e, h: e * (1 - h))
+
+
 # --- the pure sensitivity arithmetic -----------------------------------------------------------
 @dataclass(frozen=True)
 class Operands:
@@ -220,24 +227,34 @@ def _gross(floating: Value, floor_bp: Decimal | None, shock_bp: Decimal) -> Valu
     return _known(floating.amount * shock_bp / 10000)
 
 
-def _rate_shock(
-    shock_bp: Decimal,
-    *,
-    floating: Value,
-    floor_bp: Decimal | None,
-    hedge: Value,
-    interest: Value,
-    ebitda: Value,
-    fcf: Value,
-    cov_base: Value,
-) -> RateShock:
+@dataclass(frozen=True)
+class _RateOperands:
+    """The sensitivity operands every rate shock reads."""
+
+    floating: Value
+    floor_bp: Decimal | None
+    hedge: Value
+    interest: Value
+    ebitda: Value
+    fcf: Value
+    cov_base: Value
+
+
+def _rate_shock(shock_bp: Decimal, operands: _RateOperands) -> RateShock:
+    floating, floor_bp, hedge = operands.floating, operands.floor_bp, operands.hedge
+    interest, ebitda, fcf, cov_base = (
+        operands.interest,
+        operands.ebitda,
+        operands.fcf,
+        operands.cov_base,
+    )
     gross = _gross(floating, floor_bp, shock_bp)
     interest_after = _combine(gross, interest, lambda g, i: i + g)
     cov_after = _ratio(ebitda, interest_after, "interest after the shock")
     return RateShock(
         shock_bp=_known(shock_bp),
         gross=gross,
-        net=_combine(gross, hedge, lambda g, h: g * (1 - h)),
+        net=_after_hedge(gross, hedge),
         interest_after=interest_after,
         cov_after=cov_after,
         cov_change=_combine(cov_after, cov_base, lambda a, b: a - b),
@@ -298,19 +315,16 @@ def derive_sensitivity(
             foreign_debt = _missing(_NO_BALANCE)
         else:
             foreign_debt = _known(balance if op.debt_foreign else Decimal(0))
-        rate = tuple(
-            _rate_shock(
-                k,
-                floating=floating,
-                floor_bp=op.floor_bp,
-                hedge=hedge,
-                interest=interest,
-                ebitda=ebitda,
-                fcf=fcf,
-                cov_base=cov_base,
-            )
-            for k in rate_shocks_bp
+        rate_operands = _RateOperands(
+            floating=floating,
+            floor_bp=op.floor_bp,
+            hedge=hedge,
+            interest=interest,
+            ebitda=ebitda,
+            fcf=fcf,
+            cov_base=cov_base,
         )
+        rate = tuple(_rate_shock(k, rate_operands) for k in rate_shocks_bp)
         fx = tuple(
             _fx_shock(
                 m,
@@ -326,7 +340,7 @@ def derive_sensitivity(
             floating_share=_ratio(floating, debt, "total debt"),
             cov_base=cov_base,
             lev_base=_ratio(debt, ebitda, "EBITDA"),
-            floating_after_hedge=_combine(floating, hedge, lambda f, h: f * (1 - h)),
+            floating_after_hedge=_after_hedge(floating, hedge),
             rate=rate,
             foreign_debt=foreign_debt,
             foreign_debt_share=_ratio(foreign_debt, debt, "total debt"),
@@ -505,8 +519,8 @@ class MacroFxInputs:
 def _row_decimal(token: str) -> Decimal:
     """A statement-row value; parentheses mean negative."""
     if token.startswith("(") and token.endswith(")"):
-        return -Decimal(token[1:-1])
-    return Decimal(token)
+        return -Decimal(token[1:-1].replace(",", ""))
+    return Decimal(token.replace(",", ""))
 
 
 def _cite(ref: Mapping[str, Any]) -> Cite:
@@ -624,7 +638,8 @@ _ROW_LABELS = {
 }
 _SENTENCE_NUM = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,4})?")  # operand bound: at most 999.9999
 _CELLS = re.compile(r"  +")  # statement cells are separated by two or more spaces
-_ROW_NUM = re.compile(r"[0-9]+(?:\.[0-9]+)?|\([0-9]+(?:\.[0-9]+)?\)")  # parentheses balanced
+_ROW_AMOUNT = r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?"  # thousands groups of three
+_ROW_NUM = re.compile(rf"{_ROW_AMOUNT}|\({_ROW_AMOUNT}\)")  # parentheses balanced
 _HEDGE_NUM = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,2})?")
 _RATE_PHRASE = re.compile(r"\b(floating|fixed)[\s-]+rate\b", re.IGNORECASE)
 _MAX_SHOCKS = 3

@@ -62,6 +62,9 @@ ${rows.join("\n")}
   return baskets.getByRole("row", { name: /General debt basket/ });
 }
 
+// A gap draws an aria-hidden dash followed by its sr-only reason (a11y M1).
+const UNAVAILABLE = "–Value not available";
+
 function cells(rows: string[], basket?: string) {
   const row = basketRow(rows, basket);
   const drawn = within(row).getAllByRole("cell");
@@ -86,15 +89,15 @@ describe("typed baskets take capacity and usage from the T4C.5 row of the same n
 
   it("dashes unstated cells and a capacity that only repeats the formula", () => {
     const unstated = register("General debt basket", "Not supplied: allocations", FORMULA);
-    expect(cells([unstated])).toEqual({ usage: "–", capacity: "–" });
+    expect(cells([unstated])).toEqual({ usage: UNAVAILABLE, capacity: UNAVAILABLE });
   });
 
   it.each(["General debt basket (secured)", "General debt", "general debt basket"])(
     "does not join the register row named %s",
     (name) => {
       expect(cells([register(name, USAGE, "USD 120 millions")])).toEqual({
-        usage: "–",
-        capacity: "–",
+        usage: UNAVAILABLE,
+        capacity: UNAVAILABLE,
       });
     },
   );

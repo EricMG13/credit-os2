@@ -268,6 +268,9 @@ def _drawn_reasons(draft: ThemeDraft, evaluated: ThemeEvaluated) -> tuple[tuple[
     )
 
 
+SHEET_CHANGED = "sheet_changed"  # PD-27: the evidence moved after the draft the analyst saw
+
+
 def check_theme_sign_off(
     draft: ThemeDraft, policy: claims.Policy, signer_id: int, resolver: claims.RowResolver
 ) -> ThemeReady | claims.Refused:
@@ -304,4 +307,9 @@ def check_theme_sign_off(
     )
     if missing:
         return claims.Refused(missing, combined)
-    return ThemeReady(theme_content_digest(sheet, draft.order, evaluated), sheet, evaluated)
+    digest = theme_content_digest(sheet, draft.order, evaluated)
+    # PD-27, step 6a: sign the digest the analyst saw, or nothing. Fix-1 item 4: only an exact
+    # `str` compared by `str.__eq__` counts, so a text type with its own `__eq__` cannot pass.
+    if not (type(draft.signed) is str and str.__eq__(digest, draft.signed) is True):
+        return claims.Refused(((SHEET_CHANGED, ""),), ())
+    return ThemeReady(digest, sheet, evaluated)

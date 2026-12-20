@@ -10,9 +10,9 @@ Route each pane by the canonical module code. The listed renderer reads that mod
 
 | Module code | Pane | Built lead | Exact typed section or visual mapping |
 |---|---|---|---|
-| `CP-0` | Sources | `SourceReadinessLead` (`web/src/pages/connected/report/leads/sourceReadiness.tsx`) | `T1 Input gate` (`Gate field`, `Resolved input`, `Readiness boundary`) supplies overall gate fields; the lead renders the module's own typed readiness matrix with its authored area, state and reason cells. |
-| `CP-5` | Validation | `ClearanceLead` (`web/src/pages/connected/report/leads/validation.tsx`) | The unique two-column `Item | Value` table with a `Status` row supplies the verdict when present; gap and contradiction registers are selected by their typed headers, and clearance prose is read from its authored text block. |
-| `CP-6` | Decision | `CommitteeLead` (`web/src/pages/connected/report/leads/committee.tsx`) | Committee lead visual and the `T6A.4` cross-examination register when present; the stance table and register remain independently sourced from this module. |
+| `CP-0` | Source readiness | `SourceReadinessLead` (`web/src/pages/connected/report/leads/sourceReadiness.tsx`) | `T1 Input gate` (`Gate field`, `Resolved input`, `Readiness boundary`) supplies overall gate fields; the lead renders the module's own typed readiness matrix with its authored area, state and reason cells. |
+| `CP-5` | Evidence validation | `ClearanceLead` (`web/src/pages/connected/report/leads/validation.tsx`) | The unique two-column `Item | Value` table with a `Status` row supplies the verdict when present; gap and contradiction registers are selected by their typed headers, and clearance prose is read from its authored text block. |
+| `CP-6` | Committee decision | `CommitteeLead` (`web/src/pages/connected/report/leads/committee.tsx`) | Committee lead visual and the `T6A.4` cross-examination register when present; the stance table and register remain independently sourced from this module. |
 
 Pane headings follow the selected module identity; section headings and table headers remain those authored in its handoff. An absent selector stays an explicit gap.
 

@@ -172,6 +172,7 @@ def _loaded(path: str) -> Loaded:
 
 _HEADING = re.compile(r"^#{1,6}\s")
 _FENCE = re.compile(r"^\s*(```|~~~)")
+_TABLE_TAG = re.compile(r"^\s*<!-- table-id: ")
 _SEPARATOR = re.compile(r":?-{3,}:?")
 Table = tuple[list[str], list[list[str]]]
 
@@ -231,24 +232,58 @@ def launcher_register_start(ident: str) -> re.Pattern[str]:
     return re.compile(rf"{tag}|{heading}", re.MULTILINE)
 
 
+def _continues(lines: list[str], end: int, columns: int) -> bool:
+    """Whether the register goes on after the table that ends before line ``end``: a pipe-less
+    row with the table's cells, or, after blank lines, more pipe rows (a new header and separator
+    start another table; a heading or tag ends the register)."""
+    first = lines[end] if end < len(lines) else ""
+    if first.strip():
+        plain = not (_HEADING.match(first) or _TABLE_TAG.match(first))
+        return plain and len(re.split(r"(?<!\\)\|", first)) >= columns
+    at = next((i for i in range(end, len(lines)) if lines[i].strip()), len(lines))
+    if at >= len(lines) or not lines[at].lstrip().startswith("|"):
+        return False
+    under = _cells(lines[at + 1]) if at + 1 < len(lines) else []
+    return not (under and all(_SEPARATOR.fullmatch(c) for c in under))  # a header starts a table
+
+
 def _table_after(
-    lines: list[str], start: int, name: str, *, raw_cells: bool = False
+    lines: list[str],
+    start: int,
+    name: str,
+    *,
+    raw_cells: bool = False,
+    own: re.Pattern[str] | None = None,
 ) -> Table | str:
-    """The first pipe table after line ``start`` and before the next heading."""
-    at = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("|")), None)
-    if at is None or any(_HEADING.match(line) for line in lines[start + 1 : at]):
+    """The first pipe table after line ``start`` and before the next heading or the next
+    `<!-- table-id: ... -->` tag (a tag ``own`` matches is the register's own, not a boundary).
+    A table the register goes on with after a blank line, or in a row with no leading pipe, is
+    not read."""
+    at = None
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line.lstrip().startswith("|"):
+            at = i
+            break
+        if _HEADING.match(line) or (
+            _TABLE_TAG.match(line) and (own is None or own.match(line) is None)
+        ):
+            break
+    if at is None:
         return f"{name} has no table"
     header = _cells(lines[at], plain=not raw_cells)
     separator = _cells(lines[at + 1], plain=not raw_cells) if at + 1 < len(lines) else []
     if not separator or not all(_SEPARATOR.fullmatch(c) for c in separator):
         return f"{name}'s table has no separator row under its header"
     rows: list[list[str]] = []
-    for line in lines[at + 2 :]:
-        if not line.lstrip().startswith("|"):
-            break
-        rows.append(_cells(line, plain=not raw_cells))
+    end = at + 2
+    while end < len(lines) and lines[end].lstrip().startswith("|"):
+        rows.append(_cells(lines[end], plain=not raw_cells))
         if len(rows[-1]) != len(header):
             return f"{name}'s table has a row of {len(rows[-1])} cells under {len(header)} columns"
+        end += 1
+    if _continues(lines, end, len(header)):
+        return f"{name}'s table continues after a blank line or in a row with no leading pipe"
     return header, rows
 
 
@@ -292,7 +327,7 @@ def register_table(
         following = next((i for i in range(start + 1, len(lines)) if lines[i].strip()), start)
         if _HEADING.match(lines[following]):
             start = following
-    return _table_after(lines, start, ident, raw_cells=raw_cells)
+    return _table_after(lines, start, ident, raw_cells=raw_cells, own=pattern)
 
 
 def register_table_lines(text: str, ident: str) -> list[str]:
@@ -685,12 +720,17 @@ class _Bridge:
     halves: dict[str, float]  # each read input's half-last-place rounding
 
 
-def _bridge_rows(table: Table, item: int) -> dict[str, list[str]] | str:
+def _bridge_rows(table: Table, cols: dict[str, int]) -> dict[str, list[str]] | str:
+    item, unit = cols["Bridge Item"], cols["Currency and Scale"]
     names = {_label(n): field for field, all_names in BRIDGE_ROWS.items() for n in all_names}
     names |= {_label(ENDING): "ending"} | {_label(n): "part:" + n for n in BEGINNING_PARTS}
     rows: dict[str, list[str]] = {}
     for row in table[1]:
         key = names.get(_label(row[item]), "other:" + row[item])
+        if key.startswith("other:") and not any(
+            c for at, c in enumerate(row) if at not in (item, unit)
+        ):
+            continue  # a spacer or a section header states no amount: not a row of the bridge
         if key in rows:
             return f"T2E.5 has two `{row[item]}` rows"
         rows[key] = row
@@ -711,7 +751,7 @@ def _bridge_gap(absent: list[str], blanks: list[str]) -> str | None:
 
 def _read_bridge(table: Table, tables: types.ModuleType) -> _Bridge | str:
     cols = _columns(table, BRIDGE_COLUMNS, "T2E.5")
-    rows = cols if isinstance(cols, str) else _bridge_rows(table, cols["Bridge Item"])
+    rows = cols if isinstance(cols, str) else _bridge_rows(table, cols)
     if isinstance(cols, str) or isinstance(rows, str):
         return str(rows)
     units = {rows[k][cols["Currency and Scale"]] for k in (*BRIDGE_ROWS, "ending") if k in rows}

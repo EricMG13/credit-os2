@@ -112,18 +112,18 @@ export const figureText = (text: string) => readerCell(text) ?? text.trim().spli
 export const labelText = (text: string, what: string) =>
   readerCell(text) ?? `${what} named in Evidence`;
 
-const GAP_WORD = /^(Not (?:supplied|calculated))\b/;
+const GAP_WORD = /^(Not (?:supplied|calculated|calculable|applicable))\b/i;
 const SHORT_WORD = 16;
 
 /**
- * The word a cell with no figure is drawn with: the module's "Not supplied" or "Not calculated";
+ * The word a cell with no figure is drawn with: the module's "Not supplied", "Not calculable", "Not applicable" or "Not calculated";
  * a short word of its own ("n.m."); "Not supplied" for an empty cell; otherwise "No figure", its
  * words then drawn as its reason.
  */
 export function gapWord(text: string) {
   const trimmed = text.trim();
   const stated = GAP_WORD.exec(trimmed)?.[1];
-  if (stated) return stated;
+  if (stated) return stated.charAt(0).toUpperCase() + stated.slice(1).toLowerCase();
   if (!trimmed) return "Not supplied";
   const words = readerCell(trimmed);
   return words !== null && words === trimmed && words.length <= SHORT_WORD ? words : "No figure";

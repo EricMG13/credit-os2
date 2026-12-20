@@ -328,10 +328,10 @@ def _rematch(db: sqlite3.Connection, issuer: Issuer) -> None:
         )
 
 
-def _writer_name(raw: str) -> str:
+def writer_name(raw: str, what: str = "who adds the issuer") -> str:
     """The writer's display name as ``identity.clean_name`` keeps it: ZWNJ/ZWJ stay in the name,
-    but they alone are not a name and every other format or control character is refused."""
-    what = "who adds the issuer"
+    but they alone are not a name and every other format or control character is refused.
+    `what` names the field in the refusal (the command line's ``--by`` checks share this)."""
     name = raw.strip()
     plain = name.translate(_NO_JOINERS)
     if len(name) > MAX_NAME or (name and not plain.strip()):  # the bound counts joiners too
@@ -344,7 +344,7 @@ def add_issuer(db: sqlite3.Connection, form: Form, created_by: str) -> int:
     """Store an issuer, propose its filing source when it has a CIK, and match the stored stories,
     in one write transaction. Conflict at ``MAX_ISSUERS`` or for a phrase or CIK already taken."""
     checked = clean(form)
-    created_by = _writer_name(created_by)
+    created_by = writer_name(created_by)
     with _write_transaction(db):
         if db.execute("SELECT COUNT(*) FROM issuers").fetchone()[0] >= MAX_ISSUERS:
             raise Conflict(f"Signal holds {MAX_ISSUERS} issuers, the most it can; remove one first")

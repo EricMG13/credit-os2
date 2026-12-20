@@ -206,6 +206,15 @@ def cited_spans(match: re.Match[str]) -> list[tuple[str, str]]:
     return items
 
 
+def _backwards_gap(first: int, last: int) -> Locator:
+    """A cited range whose last page is before its first: no page is read from it."""
+    return locator(
+        "gap",
+        label=f"p.{first}-{last} · range runs backwards",
+        note="the cited page range runs backwards",
+    )
+
+
 def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
     """One locator per page or range the citation lists; a plural marker may list several."""
     result = []
@@ -217,6 +226,9 @@ def page_locators(match: re.Match[str], key: Resolved | None) -> list[Locator]:
         first, last = int(first_text), int(last_text) if last_text else None
         if last == first:
             last = None  # "3–3" is page 3
+        if last is not None and last < first:
+            result.append(_backwards_gap(first, last))
+            continue
         if key is None:
             loc = locator(
                 "gap", page=first, page_end=last, label=f"p.{span_text(first, last)} · no key"
@@ -278,6 +290,9 @@ def basis_file_locators(
     result: list[Locator] = []
     for a, b in spans:
         first, last = int(a), int(b) if b else None
+        if last is not None and last < first:
+            result.append(_backwards_gap(first, last))
+            continue
         span = span_text(first, last)
         if file not in files:
             label = f"{file} p.{span} · not in inventory"

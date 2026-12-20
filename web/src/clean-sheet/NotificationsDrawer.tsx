@@ -194,7 +194,12 @@ function NotificationRunSection({
             title={item.issuerName || "Issuer not named"}
             trailing={
               <div className="flex items-center gap-2">
-                {item.unread && <span aria-label="Unread" className="cs-ops-bell-dot shrink-0" />}
+                {item.unread && (
+                  <>
+                    <span className="sr-only">Unread</span>
+                    <span aria-hidden="true" className="cs-ops-bell-dot shrink-0" />
+                  </>
+                )}
                 <StatusBadge set="Run states" state={item.state} live={item.live} />
               </div>
             }
@@ -246,7 +251,12 @@ function ScreenNotificationSection({
               onFollow(item);
             }}
             trailing={
-              !item.read && <span aria-label="Unread" className="cs-ops-bell-dot shrink-0" />
+              !item.read && (
+                <>
+                  <span className="sr-only">Unread</span>
+                  <span aria-hidden="true" className="cs-ops-bell-dot shrink-0" />
+                </>
+              )
             }
           >
             {item.at ? (

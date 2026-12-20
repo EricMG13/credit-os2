@@ -68,13 +68,13 @@ Credit OS
 ├─ Coverage                     Decider, Analyst   across the book: who has what, who ranks where
 ├─ Run activity                 Analyst            what is running, what failed
 │   └─ Run progress             Analyst            where this run is
-├─ Start run                    Analyst            what will this run do, not do, and cost
+├─ Start run                    Analyst            what will this run do and not do
 │   └─ Documents → Purpose → More context → Review and start
 └─ Signal                       Analyst, Decider   what happened outside that touches my names
     ├─ Feed                     For you, Latest, Saved, one topic
     ├─ Group → Thread           what colleagues shared and said
     ├─ Digest                   the scheduled brief
-    └─ Settings                 Groups, Thread rules, Sources, Topics, Digests, Notifications, AI and cost
+    └─ Settings                 Groups, Thread rules, Sources, Topics, Digests, Notifications, AI state
 ```
 
 Signal is in the app in live mode; the read-only preview and synthetic mode do not host it. The
@@ -225,7 +225,7 @@ is missing.
 | P2 | Sources: used, and supplied but not used | Table with file, type, pages, hash, used by | Sources tab | Code |
 | P2 | Script checks: pass, fail, not run | Matrix of check × module | Checks tab | Code |
 | P3 | Handoffs, calculation JSON and Model downloads | Summary lists handoffs as links; hashes and downloads are on Record. The Record list of recorded file hashes shows `instructions/CP-*.md` as stored | Record tab | Code |
-| P3 | Run record: calls, cap, spend, models, timings | Key-value table, closed by default | Record tab | Code |
+| P3 | Run record: calls, models, timings (no cap or spend, F-5) | Key-value table, closed by default | Record tab | Code |
 
 ### Report · Calendar and History
 
@@ -238,19 +238,19 @@ is missing.
 
 ### Start run
 
-For the Analyst. Goal: collect documents and purpose, and commit spend. Insight wanted: what
-this run will do, will not do, and cost, before Submit.
+For the Analyst. Goal: collect documents and purpose, and commit the run. Insight wanted: what
+this run will do and will not do before Submit.
 
 | Step | Rank | What to show | How | Where | Needs |
 |---|---|---|---|---|---|
-| All | P1 | Readiness per module for the chosen pathway, and the cap | Persistent panel: module list by stage with ready, conditional, blocked; "USD x of USD cap" | Right rail, every step | Code |
+| All | P1 | Readiness per module for the chosen pathway | Persistent panel: module list by stage with ready, conditional, blocked; no cap or price (F-5) | Right rail, every step | Code |
 | All | P2 | Where I am | Four-step stepper | Top | Code |
 | Documents | P1 | Drop zone; each file's detected type and what it unlocks | Upload list with a type chip and "unlocks: covenants, liquidity…" | Main | Code |
 | Documents | P2 | What is missing for the modules I will want | Gap rows with the module they block | Under the list | Code |
-| Purpose | P1 | Eight pathways as what they answer, their module count and cap | Cards: question, modules, cap. Not a dropdown | Main | Code |
+| Purpose | P1 | Eight pathways as what they answer, their typical duration and module count | Cards: question, clock and duration, modules. Not a dropdown | Main | Code |
 | More context | P2 | Questions for deep research, legal document status, portfolio workbook, ratings | Short form in groups | Main | Code |
-| Review and start | P1 | What the run will do, what it will not do, and what it will cost | Three blocks; each limit is a checkbox the analyst accepts | Main | Code |
-| Review and start | P1 | Submit with the cap in the button label | One primary button; confirmation dialog | Bottom | Code |
+| Review and start | P1 | What the run will do and what it will not do | Three blocks; each limit is a checkbox the analyst accepts | Main | Code |
+| Review and start | P1 | Submit | One primary button; confirmation dialog | Bottom | Code |
 | Review and start | P2 | For a private issuer: what leaves the building | Plain statement before Submit | Above the button | Code |
 
 ### Run activity and run progress
@@ -262,7 +262,7 @@ For the Analyst. Goal: show progress. Insight wanted: is it working, where is it
 | Activity | P1 | Runs in flight and their state | List, running first; state chip; progress as modules done of total | Main | Code |
 | Activity | P2 | Failed, capped or interrupted runs with the reason | Reason in words on the row | Main | Code |
 | Progress | P1 | The pipeline live: which module is running, which are done, which failed | The same staged node graph as Overview, animated on the running edge | Top | Code |
-| Progress | P1 | Spend against the cap | Meter with the amount in mono | Beside the pipeline | Code |
+| Progress | P1 | Modules finished and elapsed | Summary card | Beside the pipeline | Code |
 | Progress | P2 | What just happened | Feed, newest first | Under the pipeline | Code |
 | Progress | P1 (done) | Open report | One primary button | Top right | Code |
 | Progress | P1 (failed) | What failed, why, and what to do | Notice with retry or resume | Top | Code |
@@ -295,7 +295,7 @@ names that stories are gathered under; the only tie to the Library is a link
 | Group | P1 | What was shared in the group, with its note, comment count and last activity | The feed's tile and rows, each with "Open thread" | Main | Code |
 | Thread | P1 | The story or note, the comments and replies, the reply box | Side panel over the group, from the right; comment times in mono | Right | Code |
 | Digest | P1 | The newest issue: its numbered points, each with the stories behind it | Numbered panel; the issue title as the page title; earlier issues on a tile under it | Main | Code; a paid-call ruling |
-| Settings | P2 | One section at a time: groups, thread rules, sources, topics, issuers, digests, notifications, AI and cost | Section tabs (beside from 1280px, a row above below it); each section on one tile; sources as a sortable table | Main | Code |
+| Settings | P2 | One section at a time: groups, thread rules, sources, topics, issuers, digests, notifications, AI state | Section tabs (beside from 1280px, a row above below it); each section on one tile; sources as a sortable table | Main | Code |
 | Settings, Issuers | P2 | The watchlist as writers keep it: each issuer's name, aliases, SEC number and library key, what the service does with its filings, and whether filings are fetched at all | A row per issuer; the service's sentence on filings once above the list; New issuer, Edit and Delete in a dialog, a refusal as the service's sentence in it. Writers only | Main | Code |
 | All | P1 (empty, failed) | Nothing followed, nothing saved, no approved source, no match; the service cannot be reached; a write was refused | Empty state with one sentence and one action; error notice with Retry; a refusal as a red notice that stays in view | In place | Code |
 | All | E | Source feed addresses and ids | Not on a reading screen | Settings, Sources; the service's own records | — |

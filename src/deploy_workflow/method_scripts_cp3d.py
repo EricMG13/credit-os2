@@ -1076,6 +1076,28 @@ def _split_inline_call(seg: str) -> list[str]:
     return [seg]
 
 
+_LEG_GLUE_RE = re.compile(r"(?:call(?:able)?|then|and|or|[/&()\s])*", re.IGNORECASE)
+
+
+def _split_call_legs(seg: str) -> list[str]:
+    """Split a segment holding several `<date|Ny> @ <price>` legs into one segment per leg.
+
+    Only when the text around the legs is nothing but call words, `then`/`and`/`or`, `/`, `&`,
+    brackets and whitespace; otherwise the segment is returned whole and parsed as unparsed.
+    """
+    matches = list(_CALL_LEG_RE.finditer(seg))
+    if len(matches) < 2 or _NC_PRICE_RE.search(seg) or _MAKE_WHOLE_RE.search(seg):
+        return [seg]
+    pos = 0
+    for m in matches:
+        if not _LEG_GLUE_RE.fullmatch(seg[pos : m.start()]):
+            return [seg]
+        pos = m.end()
+    if not _LEG_GLUE_RE.fullmatch(seg[pos:]):
+        return [seg]
+    return [m[0] for m in matches]
+
+
 def _parse_call_segment(seg: str) -> tuple[CallLeg | None, bool, str | None]:
     """Return ``(leg, is_nc_period, err_msg)`` for one non-maturity segment."""
     if _MAKE_WHOLE_RE.search(seg):
@@ -1084,7 +1106,8 @@ def _parse_call_segment(seg: str) -> tuple[CallLeg | None, bool, str | None]:
     if m_nc:
         price = Decimal(100) if m_nc[2].casefold() == "par" else Decimal(m_nc[2])
         return CallLeg(call_price=price, call_years=Decimal(m_nc[1])), False, None
-    m_leg = _CALL_LEG_RE.search(seg)
+    multi_leg = len(_CALL_LEG_RE.findall(seg)) > 1
+    m_leg = None if multi_leg else _CALL_LEG_RE.search(seg)
     if m_leg:
         target, raw_p = m_leg[1], m_leg[2]
         price = Decimal(100) if raw_p.casefold() == "par" else Decimal(raw_p)
@@ -1094,7 +1117,7 @@ def _parse_call_segment(seg: str) -> tuple[CallLeg | None, bool, str | None]:
         return CallLeg(call_price=price, call_years=c_years, call_date=c_date), False, None
     if re.fullmatch(r"(?:non[- ]?callable|no\s+call|bullet)", seg, re.IGNORECASE):
         return None, False, None
-    if _NC_PERIOD_RE.search(seg):
+    if not multi_leg and _NC_PERIOD_RE.search(seg):
         return None, True, None
     return None, False, f"unparsed call leg `{seg}`"
 
@@ -1105,7 +1128,12 @@ def _parse_maturity_and_calls(
     if blank(cell, tables):
         raise _NotChecked("maturity/call is not stated")
     plain = _plain(cell)
-    segments = [sub for seg in _split_top_level(plain) for sub in _split_inline_call(seg)]
+    segments = [
+        leg_seg
+        for seg in _split_top_level(plain)
+        for sub in _split_inline_call(seg)
+        for leg_seg in _split_call_legs(sub)
+    ]
     mat_idx = next(
         (i for i, s in enumerate(segments) if re.search(r"\bmatur(?:ity|ing)\b", s, re.IGNORECASE)),
         None,

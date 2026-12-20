@@ -107,7 +107,7 @@ function chartOutput(entry: OutputEntry): {
 const FOCUS =
   "outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-2 max-[480px]:min-h-11";
 const NUMBER = /^[-+\u2212(]?[\d.,]+\)?(?:\s?[%x])?$/;
-const GAP_CELL = /^Not supplied\b/i;
+const GAP_CELL = /^Not (?:supplied|calculable|applicable)\b/i;
 
 type Cell = string | null | { withheld: true } | { gap: true };
 

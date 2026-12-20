@@ -436,7 +436,7 @@ describe("NotificationsBell", () => {
     const saved = window.localStorage.getItem("credit-os:notifications-read-at");
     expect(saved).toBeTruthy();
     expect(Number.isNaN(Date.parse(saved ?? ""))).toBe(false);
-    expect(within(dialog).queryByLabelText("Unread")).toBeNull();
+    expect(within(dialog).queryByText("Unread")).toBeNull();
   });
 });
 
@@ -499,16 +499,16 @@ describe("NotificationsBell screen notifications", () => {
     // R17-36: the meta line is the time only, with no kind word and no screen name repeated.
     const first = within(section).getByRole("link", { name: /Northbridge Holdco left/ });
     expect(first.closest("li")).toHaveTextContent(
-      "Northbridge Holdco left Leverage watch28 Nov 2026, 09:55 UTC",
+      "Northbridge Holdco left Leverage watchUnread28 Nov 2026, 09:55 UTC",
     );
     // One of the two is unread on the server.
-    expect(within(section).getAllByLabelText("Unread")).toHaveLength(1);
+    expect(within(section).getAllByText("Unread")).toHaveLength(1);
     // Run activity is still there beside it.
     expect(within(dialog).getByRole("link", { name: "Northbridge Holdco" })).toBeVisible();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
     await waitFor(() => {
-      expect(within(section).queryByLabelText("Unread")).toBeNull();
+      expect(within(section).queryByText("Unread")).toBeNull();
     });
     // Only the notification the list showed unread (id 7) is posted, never {all: true}.
     expect(posted).toEqual([{ ids: [7] }]);
@@ -528,7 +528,7 @@ describe("NotificationsBell screen notifications", () => {
     const section = await within(dialog).findByRole("region", { name: "Screen notifications" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Mark all read" }));
     await waitFor(() => {
-      expect(within(section).queryByLabelText("Unread")).toBeNull();
+      expect(within(section).queryByText("Unread")).toBeNull();
     });
     expect(window.localStorage.getItem("credit-os:notifications-read-at")).toBeNull();
     expect(warn).toHaveBeenCalled();
@@ -691,6 +691,30 @@ describe("AdminConsole", () => {
     expect(line).toHaveClass("text-body", "text-[var(--cs-ink-secondary)]");
     expect(line).not.toHaveClass("text-small");
     expect(line.className).not.toContain("text-[var(--cs-ink)]");
+  });
+
+  it("draws no unmatched-inputs section and reads no profile with sign-in off", async () => {
+    const fetch = stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
+      "/connected/iq/unmatched": () => Response.json({ topics: [], issuers: [] }),
+      "/connected/context": () =>
+        Response.json({
+          iq_inputs: true,
+          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+          identity: { issuer_name: "", issuer_id: "" },
+          copilot_models: {},
+          submission_caps_usd: {},
+          run_access: { can_prepare: false },
+        }),
+    });
+    render(<AdminConsole mode="live" readOnly={false} signIn={false} signal={false} />);
+    await screen.findByRole("region", { name: "Configured models" });
+    expect(screen.queryByText(/Unmatched analyst inputs/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: /Unmatched analyst inputs/i })).toBeNull();
+    const asked = fetch.mock.calls.map(([address]) => address);
+    expect(asked).not.toContain("/auth/me");
+    expect(asked).not.toContain("/connected/iq/unmatched");
   });
 });
 

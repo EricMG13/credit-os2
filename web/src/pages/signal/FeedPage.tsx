@@ -190,7 +190,9 @@ function visible(
   entries: FeedEntry[],
   { kind, needle: query, windowFilter, marketFilter, issuerId }: FeedFilters,
 ): FeedEntry[] {
-  const needle = query.toLowerCase();
+  const needle = query.toLowerCase().trim();
+  // Every whitespace-split term must appear, in any order, as the server's search does.
+  const terms = needle.split(/\s+/u).filter((term) => term !== "");
   // The market choices are fixed labels. Match a whole phrase so CLOs does not match “close”.
   const market =
     marketFilter === null
@@ -204,9 +206,15 @@ function visible(
     if (issuerId !== null) return hasIssuer(entry, issuerId);
     if (needle === "") return true;
     const issuers = story.issuers.map((issuer) => issuer.name);
-    return [story.headline, story.summary ?? "", story.source.name, ...story.tags, ...issuers].some(
-      (text) => text.toLowerCase().includes(needle),
-    );
+    const fields = [
+      story.headline,
+      story.summary ?? "",
+      story.source.name,
+      ...story.tags,
+      ...issuers,
+    ];
+    const haystack = fields.join(" ").toLowerCase();
+    return terms.every((term) => haystack.includes(term));
   });
 }
 

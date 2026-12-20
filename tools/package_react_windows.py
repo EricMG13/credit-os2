@@ -62,6 +62,17 @@ RESERVED_BUNDLE_PATHS = frozenset(
 )
 
 
+# Mirrors is_credential_file in tests/test_repo_rules.py (not imported from tests/).
+CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12")
+CREDENTIAL_DIRS = frozenset({"private", ".copilot-home"})
+
+
+def _is_credential_name(low: str) -> bool:
+    if low == "id_rsa" or low.startswith("id_rsa."):
+        return True
+    return low == "credentials.json" or (low.startswith("credentials.") and low.endswith(".json"))
+
+
 def _is_unsafe_segment(part: str) -> bool:
     if part in {"", ".", ".."}:
         return True
@@ -87,9 +98,12 @@ def _is_unsafe_archive_path(
     if any(_is_unsafe_segment(part) for part in parts):
         return True
     parts_low = tuple(part.casefold() for part in parts)
-    bad_ext = parts_low[-1].endswith((".rtf", ".key", ".pem"))
+    dirs = parts_low if is_dir else parts_low[:-1]
+    bad_dir = bool(CREDENTIAL_DIRS.intersection(dirs))
+    bad_ext = parts_low[-1].endswith((".rtf", *CREDENTIAL_SUFFIXES))
+    bad_name = _is_credential_name(parts_low[-1])
     bad_dist = reject_web_dist and parts_low[:2] == ("web", "dist")
-    return bad_ext or bad_dist
+    return bad_ext or bad_dist or bad_dir or bad_name
 
 
 def _record_archive_path(written: set[str], arcname: str) -> None:

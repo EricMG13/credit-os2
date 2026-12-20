@@ -4,6 +4,278 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-19 — IQ slice 0 ledger (iq/all)
+
+- task=iq-s0-3 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4a agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
+- task=iq-s0-4b-2 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=y
+- task=iq-int-s0-anchors agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=y
+- Note: `iq-s0-3`, `iq-s0-4a` and `iq-s0-4b` exceed 2 fix rounds; the third round was approved under D1423, D1421 and by the owner.
+- task=iq-s0-lows-web agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=2 gates-first-pass=n
+- task=iq-s0-lows-proof agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
+- task=iq-s0-lows-tools agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=1 gates-first-pass=n
+- Slice 0 pre-merge review (mx-architect, Claude seat): FAIL (M1 Admin list missing "figures not checked", M2 answer-key edits, M3 refused writes offered Save), then PASS on the end-batch heads (#1098, #1099, #1100). Owner D1578: keep the three element-lookup answer-key edits under D1422; the pinned-issuers key counts the context read exactly once per mount (D1579 test-only cache reset, D1580). Codex slot A, combined passes and `/code-review` have no route in the cloud session (named gap).
+
+## 2026-12-19 — Frontend accessibility Mediums M1–M9 (#1096, base `63cb07eb2`, D1567–D1576, D1586)
+
+- **Scope:** the nine Medium findings of the 2026-12-19 frontend audit (ui-ux-pro-max rules, DESIGN.md wins): gap cells keep the dash and add a screen-reader reason (M1); sign-in fields marked invalid and tied to the alert only for field problems (M2); Market file and RV history status regions always mounted (M3, M4); compact activity feed in a log region (M5); inline delete confirmation for watchlists and saved views, focus to Cancel (M6); Snapshot bridge legend and signed labels in Edit, Reader and print (M7); tornado better/worse words where a bar is green or red (M8); Unread as text beside the dot (M9). Visible change outside the rows: empty handoff-table cells now draw `–` (MissingMark, DESIGN.md:28) where they drew `—`.
+- **Answer keys:** 14 `*.a11yMediums.answerKey.test.tsx` files committed first (bcb69028f, 786cb90ec) and red on CI for missing behaviour; all pass at the merge head. The M8 panel-wide count was a key defect (textContent joins elements), fixed in the key by root cause K-rootcause-01.
+- **Reviews:** per-task Opus `mx-precise` (same-vendor under D637; Codex and Gemini out of usage, D1570); slot A and combined passes are named gaps. Rulings R-A1–R-A4 (existing-test query changes; sr-only reasons). Pre-merge review, Neon slot B, combined passes, confidence-review, tournament, sweep, browser proof and Impeccable critique not run: owner "merge when green" (D1586).
+- **Open Medium (owner D1587, merged as is):** after a failed Confirm delete, focus does not return to Delete in Chrome: the focus guard in `CollectionParts.tsx:64-65` cannot tell React Aria FocusScope's containment move from the user's own (B re-review, d3e4b69ce/5caf9aca3). Cancel-while-busy is affected the same way. jsdom cannot show it.
+- **Fidelity:** CI web tests, static checks and the four connected browser proofs at the merge head; no rendered check of the bridge labels, tornado words, confirm row or empty-card spacing.
+- task=a11y-K-answer-keys agent=mx-scaffold route=claude/sonnet/low/default fix-rounds=2 gates-first-pass=n (round 2 root cause K-rootcause-01, key defect)
+- task=a11y-A-markup agent=mx-scaffold route=claude/sonnet/low/default fix-rounds=2 gates-first-pass=n
+- task=a11y-B-delete-confirm agent=mx-feature route=claude/sonnet/medium/default fix-rounds=2 gates-first-pass=n (round 2 root cause B-rootcause-01, focus effect)
+- task=a11y-C-snapshot-charts agent=mx-feature route=claude/sonnet/medium/default fix-rounds=0 gates-first-pass=n (only the M8 key defect failed)
+## 2026-12-18 — Main CI fixes: #1007, #994, #1019, #1090, #1092 (owner merges)
+
+- **Scope:** fast-tests runner variable (#1007, `a4a045c13`); `check_origin` fails closed when an account store has no sign-in routes, plus the market-match test helper (#994, `63cb07eb2`); seven failing `main` checks plus the retired-name helper (#1019, `893c5ffaf`). Checks judged on GitHub-hosted runners only; the GCP runners lack `sudo` for browser dependencies (D1536).
+- **Known gap at merge:** the front-page proof's "1920x1080 sign-in frames" check failed on hosted runners (software WebGL, about 300 ms a frame); D1555 rules it is judged only on a hardware renderer (#1090).
+- **Not verified:** the Python fast tests for #1019's fixes 7 and 8 (not in `checks`); review of the conflict resolutions in #994's two `main` merges, beyond targeted tests and the gate.
+- `task=ci-fast-tests-runner agent=mx-scaffold route=claude/sonnet/low/- fix-rounds=0 gates-first-pass=n/a` (#1007)
+- `task=auth-routes-test-helpers agent=mx-feature route=claude/claude-sonnet-5-5/medium/subscription fix-rounds=1 gates-first-pass=n` (#994; mostly superseded by `6f3959933`)
+- `task=check-origin-fail-closed agent=mx-feature route=claude/claude-sonnet-5-5/medium/subscription fix-rounds=2 gates-first-pass=n` (#994)
+- `task=mcg-1-3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=y` (#1019)
+- `task=mcg-4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=1 gates-first-pass=y` (#1019)
+- `task=mcg-proof agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=y` (#1019)
+- `task=mcg-msal agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a` (#1019)
+- `task=mcg-retired agent=mx-scaffold route=claude/claude-sonnet-5-5/low/native fix-rounds=0 gates-first-pass=n/a` (#1019)
+- `task=front-frames-d1555 agent=mx-feature route=claude/sonnet-5.5/medium/default fix-rounds=0 gates-first-pass=y` (#1090, squash `bb8376bad`; D1555: the 17/34 ms frame budget is judged only on a hardware WebGL renderer, software samples recorded unjudged with the renderer named; after it no automated job judges the budget, since hosted runners render in SwiftShader and no workflow runs `--mode frames` on the L4)
+- `task=RAILFOCUS-Q025-FLAKE agent=mx-feature route=claude/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a` (#1092, merged `25c9aeab8`; D1565: the rail link's click handler records the tile, so listener timing no longer matters)
+
+## 2026-12-18 — Sweep 3 combined (#1086, base `285fe93d3`, D1453, D1542, D1543, D1549, D1551)
+
+- **Scope:** nine Sonnet cloud area sweeps (engine, analytical, backend, signal, reports, webapp, harness-ops, tests, docs) combined by merge commits into one PR by owner instruction; over the 800-line ceiling. Backend's own fixes landed earlier as #1061 and #1076. Remaining work (analytical Q-006 root-cause fix, webapp pre-merge Lows) is stacked on `claude/sweep-3-stack` (D1551); ANALYTICAL-Q-006-r2 (`faaf60f7`) is reverted here and fails closed until then.
+- **Reviews:** per-task Claude reviews in each area (same-vendor under D637; Codex and Gemini out of usage, D1474/D1484). Pre-merge review split into five sections (owner): engine PASS, web PASS, analytical/signal/tooling Mediums fixed and re-reviewed by Opus (signal PASS; analytical Medium on the r2 fix reverted here, root-cause fix PASS on the stack). `/code-review`: one wrong-figure message fixed (`calc_checks`), two pre-existing Lows parked. `/security-review`: no High or Medium. Codex and Gemini combined passes: named gap (no route).
+- **Hosted:** Python gate, bandit/pip-audit/npm audit and gitleaks pass; fast tests on the GCP runners (D1487) log `test_coverage_perf_budget` at 113–119 ms under runner load (passes 5/5 at 84 ms median idle; D1542 logs it). Browser proofs: S15 Evidence › Record motion intermittent (6/6 pass on main, area heads and `e3451756`); `front-proof` 1920×1080 sign-in frame timing fails under runner load; the motion-proof S7a drawer print test passed on rerun.
+- **Owner rulings recorded:** D1539, D1540 (D1541); D1545, D1546 (analytical rounds); D1547 (ENGINE-Q-003 three rounds); D1552 (ANALYTICAL-SECFIX-R1 four rounds, accepted).
+- task=ENGINE-Q-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ENGINE-Q-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=ENGINE-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=3 gates-first-pass=n (owner D1547: three rounds, each a new narrower symlink-race finding)
+- task=ENGINE-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-Q-005 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ENGINE-Q-006 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-Q-007 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-Q-008 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=2 gates-first-pass=y
+- task=ENGINE-Q-009 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-Q-010 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=2 gates-first-pass=y
+- task=ENGINE-Q-011 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ENGINE-Q-012 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-Q-014 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-Q-015 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-R-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-R-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ENGINE-P-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- Fidelity (engine): Q-005 waterfall SVG byte-identical without a gap (sha256 pin); gap case Playwright screenshot viewed at 6dbf2555. Q-010/Q-011 report_view summaries headless-Chrome screenshots at be2ead50/3985161a; round 2-3 `_clip` changes unit tests only. No Impeccable (absent in cloud).
+- task=ANALYTICAL-Q-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=ANALYTICAL-Q-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=ANALYTICAL-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=ANALYTICAL-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=ANALYTICAL-Q-005 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=ANALYTICAL-Q-006 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-007 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-008 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=ANALYTICAL-Q-009 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=ANALYTICAL-Q-010 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-011 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-012 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-013 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=ANALYTICAL-Q-014 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-015 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-016 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-017 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-018 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-019 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-020 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-021 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-022 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-023 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-024 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=ANALYTICAL-Q-025 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-026 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-027 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-028 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-029 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=ANALYTICAL-Q-030 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-031 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-032 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=ANALYTICAL-Q-033 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-034 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-035 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-036 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-037 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-039 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=ANALYTICAL-Q-040 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-042 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-043 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=ANALYTICAL-Q-044 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-045 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-046 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-047 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-048 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-049 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-050 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-051 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-052 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-053 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=ANALYTICAL-Q-054 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-055 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-056 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-057 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-058 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-Q-059 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-SECFIX-R1 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=4 gates-first-pass=n
+- task=ANALYTICAL-PM-M1 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=ANALYTICAL-PM-L2 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-PM-L3 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-PM-L4 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-PM-D1546 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=ANALYTICAL-PM-CR1 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=SIGNAL-Q-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=SIGNAL-Q-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=SIGNAL-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=2 gates-first-pass=n
+- task=SIGNAL-Q-005 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-006 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=SIGNAL-Q-007 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-008 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=SIGNAL-Q-009 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=SIGNAL-Q-010 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=SIGNAL-Q-011 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=SIGNAL-Q-012 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=SIGNAL-Q-013 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=SIGNAL-Q-014 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-015 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-016 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=SIGNAL-Q-017 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-018 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-019 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=SIGNAL-Q-020 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=SIGNAL-Q-021 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=SIGNAL-Q-022 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=SIGNAL-Q-023 agent=mx-scaffold route=claude-cloud/sonnet/low/default fix-rounds=0 gates-first-pass=y
+- task=SIGNAL-Q-024 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=SIGNAL-P-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=SIGNAL-P-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- Fidelity (Signal UI, web/src/pages/signal/ only: feed multi-term search, AI-off briefing note, settings comma round-trip, live write-timeout re-read, ThreadPanel reply draft, AI spend display without prices): proof:connected Chromium at 89cefead 23 passed, 8 failed (same 8 on base d40a32dc); vitest per changed component; Impeccable unavailable, manual DESIGN.md critique no High/Medium; not re-run at 042ded2c (no UI change).
+- task=REPORTS-Q-001 agent=unknown route=claude-cloud/unknown/unknown/default fix-rounds=1 gates-first-pass=n
+- task=REPORTS-Q-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=REPORTS-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-005 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=REPORTS-Q-006 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-007 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-008 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-009 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-010 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-012 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-013 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-014 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-015 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-016 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-017 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-018 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-019 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-020 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=REPORTS-Q-021 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=REPORTS-Q-022 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-023 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=REPORTS-Q-026 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- Fidelity (reports): Overview Downside/stress, Forecast liquidity and cash, Evidence search/links/retry, Records, downloads, Calendar, News, lead tiles — jsdom text and markup against independent per-finding examples, plus proof:connected on the synthetic fixture (29/31; the 2 failures also fail on base). No real-browser or Impeccable check of the changed edge states.
+- task=WEBAPP-Q-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=WEBAPP-Q-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=WEBAPP-Q-007 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-008 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-009 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-010 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-011 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-012 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-013 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-014 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-Q-016 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-X-SIGNAL-BASE-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-X-BASE-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-X-REPORTS-Q-024 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=WEBAPP-X-REPORTS-Q-025 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=WEBAPP-TASKREVIEW-LOWS agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- Fidelity (webapp): proof:snapshot Chrome on Credit Snapshot (121 and 80 checks, no console/CSP errors); DESIGN.md critique of Evidence > Record, Start run custom picker, Run progress resume (Impeccable not installed); Playwright rail-focus check (Q-025); proof:connected 29/31 at head, 2 failures as on base d40a32dc; S15 6/6 pass on main, 0d0da66c, 4f351ea1 and e3451756 (CI failure intermittent).
+- task=HARNESS-Q-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-002 agent=mx-scaffold route=claude-cloud/sonnet/low/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-005 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-006 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-007 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-008 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-009 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-010 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-011 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-012 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-013 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-014 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-015 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-016 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-017 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-018 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-019 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-020 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-021 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-022 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-023 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-024 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-025 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-026 agent=mx-scaffold route=claude-cloud/sonnet/low/default fix-rounds=0 gates-first-pass=n
+- task=HARNESS-Q-027 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-028 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=HARNESS-Q-029 agent=mx-scaffold route=claude-cloud/sonnet/low/default fix-rounds=0 gates-first-pass=n
+- Fidelity (HARNESS-Q-027/Q-028, 0cb3a4a5): connected-proof.mjs checkScenarioTable expected headers include the CP-2A designation line (exact deepEqual kept); motion-proof-s9a.mjs issuer-link selector cell->rowheader (same link). Red->green in Chrome for Testing 158; test:scripts 17 and 509 passed. Not run in Edge or branded Chrome.
+- task=TESTS-Q-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- task=TESTS-Q-005 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-006 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-008 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-009 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-010 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-011 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-013 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=n
+- task=TESTS-Q-014 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-015 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-016 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-017 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-018 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-020 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-022 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-023 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-024 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-025 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-Q-026 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-X-HARNESS-2 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=TESTS-R-001..007 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=TESTS-P agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n/a
+- task=DOCS-Q-001 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=DOCS-Q-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- task=DOCS-Q-003 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=DOCS-Q-004 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=BACKEND-P-002 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=BACKEND-FIX1 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=1 gates-first-pass=y
+- **Stack #1088** (merged `d1140f4c` on the owner's word, CI not awaited; D1551): ANALYTICAL-Q-006 root-cause fix (Opus re-review PASS) and webapp S4 Lows.
+- task=ANALYTICAL-Q-006-R3-RC agent=mx-autonomous route=claude-cloud/opus/high/default fix-rounds=0 gates-first-pass=n/a
+- task=ANALYTICAL-Q-006-R3 agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=n
+- task=ANALYTICAL-Q-006-R3-B105 agent=mx-scaffold route=claude-cloud/sonnet/low/default fix-rounds=0 gates-first-pass=y
+- task=WEBAPP-PREMERGE-S4-LOWS agent=mx-feature route=claude-cloud/sonnet/medium/default fix-rounds=0 gates-first-pass=y
+- **Merges:** #1086 merged `52816cc9` at `28094fbd` on the owner's word with its CI skipped; at the earlier head `dcc18297` every failing job also failed on main (D1542).
+- **Not verified:** the full suite (weekly run); Codex and Gemini review seats; Impeccable (not installed; DESIGN.md critiques instead); Edge and branded Chrome for several proof-script changes; the #1022 backend ledger lines (not returned); `market.due` with a future-dated check (end batch).
+## 2026-12-18 — Main checks green on hosted runners (#1019, head `9c93809d2`, base `911851027`, D1497/D1503/D1506)
+
+- **Scope:** test-only repairs of seven stale checks on `main` (class check reads `front-assets`; Review Edit count 6; E-RN-01 reports stub; D1020 key fixture runs are Delivered (D1503); proof expects U-15 designations and the U-14 screener row header (D1506); audit-time msal manifest). No production code.
+- **Evidence:** on `0943fefa` (GitHub-hosted) web shards 1-2, static checks, ruff/mypy gate, gitleaks and audits passed. On `9c93809d` the `gcp-ci` runners failed browser installs (no passwordless sudo) and timed out web shard 1; not a code failure. Locally (Claude cloud) the three web files (35/35), `classes.test.mjs` (23/23) and the msal fixture test passed.
+- task=mcg-1-3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+- task=mcg-4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=1 gates-first-pass=n/a
+- task=mcg-msal agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
+- task=mcg-proof agent=mx-feature route=claude/claude-sonnet-5-5/medium/native fix-rounds=0 gates-first-pass=n/a
 ## 2026-12-17 — AK-DG9 answer key fix (#887, merged `36697ca6e`, head `08d60c02b`, fix commits `c8f0382c0`, `7edf5c74f` on base `a2f974b92`)
 - **Scope:** `react_frontend/__init__.py` `_form_template` no longer sends `run.reporting_currency` (it leaked "USD" through `/connected/context`, against the 2026-11-16 reporting-currency ruling and AK-DG9); `tests/test_react_frontend.py` mirrors it; `tests/test_no_ui_prices_answer_key.py` corrected under D1289 (valid analyst name; a reader resume expects 403 with no USD or spending-cap text). D1290: native `mx-scaffold` writers, no approved dev run existed.
 - **Reviews:** `mx-precise` task review of `c8f0382c0` PASS, no findings. Not run before merge: a review of `7edf5c74f`, slot A, `/code-review`, combined passes 1 and 2, the pre-merge review.
@@ -716,275 +988,3 @@ All Lows are test-strength or documentation items, parked for the end batch.
 - Live-ledger behaviour.
 - Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
 - Two observers racing on the same restore.
-
-## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
-
-Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
-
-**Fixes:**
-- `--service-tier` is refused unless `--client codex`, before any process starts.
-- A catalogue timeout is reported as "catalogue unavailable".
-- A cleanup failure no longer replaces a decided result or an exception that is already propagating; it is recorded as `cleanup_error` instead of exit 124.
-- A model listed on two catalogue pages keeps the union of its tier sets.
-
-**Not applied:** findings 3 (`includeHidden`) and 4 (refusing a null observed tier) wait for K7.6. Finding 7 (the ledger line) was already on main.
-
-**Reviews:**
-- Sol xhigh: FAIL, 612CR-01 Medium. The guard test seeded no Claude route. Fixed in round 1.
-- `mx-precise` (Opus, high): PASS. Every new test fails when its hunk is reverted (probe `revert_hunks.py`), and 24 `finally`-path checks pass on Python 3.13.15.
-
-**Gates:** 380 dev and 159 sweep tests passed. Quality and security: 0 findings. Repo rules: 33 passed.
-
-- agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-- Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.
-
-## 2026-12-12 — Factory gaps Plan 3, PR C1b (#612): Codex service tier dispatch and reviewer candidate isolation
-
-PR 612 is T2. It is stacked on PR 610, branch `claude/fg3-c1b-dispatch-tier`, head `4ca6cf7c1`.
-
-**What it adds:**
-- `--service-tier priority|ultrafast`, checked inside admission against a `model/list` catalogue read across all its pages. The check runs on the route actually selected: Sol requires ultrafast, Astra never runs tiered, and the tier must be in that model's `serviceTiers`.
-- `serviceTier` is sent on `thread/start` and validated before `turn/start`. A mismatch (`TierMismatch`) exits 125. A mid-turn tier change interrupts the run, and its reroutes are recorded in `worker-result`.
-- Reviewer cohorts are pinned to `--candidate`: a full sha, with the worktree's HEAD detached as git resolves it. This is checked in prepare and again inside the admission transaction.
-- A tiered dispatch revalidates the worktree after the catalogue read.
-
-**Answer keys:** reviewer-built in `4acdfa059` (`tests/fixtures/dev_dispatch`), with coordinator rulings R-T2-1..5.
-
-**Task reviews:**
-- Opus 5.5 high `mx-precise`: PASS.
-- Sol xhigh ultrafast: T2-01 High (candidate not rechecked at admission), fixed in `9e1047c2b`.
-- `mx-adversary`: PASS.
-- `mx-invariants`: PASS (17 mutants).
-
-**Finish steps:**
-- Lows and the rewrite tournament's winner: `f636f406c`.
-- xloop inspection (Claude Opus 5.5 medium): APPROVED.
-
-**Pre-merge (D539):**
-- Fable 5.2 high `mx-architect` (adversarial-reviewer): PASS.
-- Gemini gemini-4-neon-xhigh: PASS.
-- Codex gpt-6.3-astra high: C1b-A01 Medium, a catalogue-read window. Fixed in `06faf4d6e`; the scoped Opus re-review CLOSED it.
-
-**Later reviews:**
-- `/code-review` (high): 6 nits and 1 pre-existing, no High or Medium.
-- `/security-review`: no high-confidence vulnerabilities.
-
-**Gates on `ca5e3b258`, run outside the sandbox, all exit 0:**
-- 374 dev tests and 159 sweep tests passed; done-gate 66 passed.
-- Quality and security gates: 0 findings.
-- Repo rules, gitleaks and the dashboard proof pass.
-
-- T2: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y. Lows `f636f406c`: same route, fix-rounds=0 gates-first-pass=y. Pre-merge fix `06faf4d6e`: same route, fix-rounds=1 gates-first-pass=y.
-- Not verified:
-  - Real Codex app-server behaviour (K7.6, owner-gated): `model/list` before `account/read`, hidden models, null vs `default` tier, a local `service_tier` config, xhigh with ultrafast.
-  - 14 loopback tests were checked only outside the sandbox.
-
-## 2026-12-12 — Factory gaps Plan 3, PR C1: current route admission, attempt roles, decision-bound escapes
-
-- **Scope:** `tools/dev_ledger.py`, `dev_route.py`, `dev_observe.py`, `dev_dispatch.py`, `web/scripts/dev-dashboard-proof.mjs`. Run `fg3-c1` (base `46448441c`). Reviewer-built answer keys in `tests/fixtures/dev_ledger` and `tests/fixtures/dev_route` (`1817c7205`).
-- **Gates, run outside the builder sandbox on `091cb2142`:** ten dev test files: 299 passed. Sweep and integration set: 159 passed. `tools/quality_gate.py` and `--checks security`: 0 findings. Dashboard proof on `112b83b89` in live Chrome and Edge: exit 0; it exited 1 before the fix.
-- **Reviews:**
-  - **Task reviews:** Opus 5.5 medium `mx-precise` and `gpt-6.2-sol` xhigh ultrafast on each task, plus `mx-adversary` and `mx-invariants`.
-  - **Pre-merge:** Fable 5.2 high `mx-architect` found PM-C1-01 (fixed). `gpt-6.3-astra` high found C1-A01/A02; their root causes predate this PR and go to the owner (D546). `gemini-4-neon-xhigh`: PASS.
-  - **Inspection and finish steps:** xloop inspection by Claude Opus: APPROVED. Confidence review: no new defect. Rewrite tournament: incumbent holds. Sweep discovery: no new defect.
-- **Ledger lines:**
-  - T1a: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
-  - T1b: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-  - PM-C1-01: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y
-  - /code-review findings (owner instruction): agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. Commit `2b68dffe9` applies items 1, 2 and 4–8; item 3 (D545) is skipped pending a ruling on the frozen K3.20(d) seed. Scoped Opus `mx-precise` (high) re-review: PASS, with Lows F1 and F2 parked.
-- **Concurrent first open:** commit `6b5060596` fixes "database is locked" when several processes first open a ledger, legacy or fresh, at once. The cause was the rollback-to-WAL switch, where SQLite skips the busy handler; base `46448441c` has the same bug. agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. mx-invariants: PASS. Real-process runs: 93/400 failures before the fix, 0/800 after.
-- **Main merged (`8672c0e81`, main `e3e00ebb4`) and #609 conflict fixed (`9fd8831ca`).** #609's done-gate fixture reserved attempts without the role that C1 now requires. The fix is setup-only: `role="builder"`. agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y. Done-gate tests: 66 passed.
-- **Gitleaks:** commit `08ba9f9a6` adds a narrow allowlist for 64-hex `cohort_key` digests under `tests/fixtures/dev_route/` (owner ruling D549). The tracked-files and PR-history scans exit 0. Negative controls are still reported.
-- **Gates on `2b68dffe9`, run outside the sandbox, all exit 0:** dev files: 316 passed. Sweep set: 159 passed. Quality and security: 0 findings. Repo rules: 33 passed. Gitleaks and the dashboard proof also pass.
-- **Parked to the end batch:** D545 (the restore manifest's canary id is not hash-bound); missing tests for surviving mutants (INV-T1b-01/02, PM-G-02); xloop R1/R2; T1B-06.
-- **Not verified:**
-  - The speed tier `codex exec` actually used (it reports none).
-  - Mutation testing of the changed functions.
-  - The live ledger, which is still unmigrated and opened only with main's tools.
-  - A real Codex dispatch.
-  - Sol dispatch itself: this PR refuses it until C1b adds the ultrafast launch.
-
-## 2026-12-08 — Lows batch: G1 report delivery
-
-- **Gates (branch `claude/lows-report`, base origin/main):** `quality_gate.py --base origin/main` and `--checks security` 0 findings; affected pytest (coverage statements, prose checks, CP-0 copy, typed, repo rules) 567 passed; web `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on changed files exit 0; vitest on every changed file plus the report, leads, overview, visuals and workbench folders passed; probe `601-bold-dash-figures` exit 0.
-- L1 (T4.9 LTM binding blocked by filing-cited source cells): agent=mx-feature fix-rounds=0 gates-first-pass=y
-- L2 (pro forma only in Limitations): not fixed, parked residual by the reviewer's own ruling.
-- L3 BreakPoints later bases marked: agent=mx-feature fix-rounds=0 gates-first-pass=y
-- L4 forecast tooltip rounded operands and thousands separators: agent=mx-feature fix-rounds=0 gates-first-pass=y
-- L5 Forecast years dates: not fixed, D-1 (`Forecast.periods.test.tsx`) rules compact periods with no raw ISO dates.
-- L6 lead names an unstated year: agent=mx-feature fix-rounds=0 gates-first-pass=y
-- #601 L2 billions drawn in the written unit: agent=mx-feature fix-rounds=0 gates-first-pass=y
-- #601 claimSplit trailing dash: agent=mx-feature fix-rounds=0 gates-first-pass=y
-- #594 L2 Signal preview ties and L3 shadow slot pin: agent=mx-feature fix-rounds=0 gates-first-pass=y
-- Not verified: no browser or Impeccable check; probe_ltm_binding.py still exits 1 on case D (item 2, parked) and C (Info); full suite not run; no real ALSN run output; thousands-separator change for non-money kinds has no dedicated test.
-
-## 2026-12-08 — Lows batch: G3 app shell and cost visibility
-
-Gates (exit 0): `npx vitest run src/pages/connected/` (704 files, 8,276 tests); `tsc --noEmit`, eslint `--max-warnings=0` and prettier `--check` on the changed web files; pytest `test_cap_changed_admin_figure`, `test_cost_visibility_answer_key`, `test_pathway_tiers`; `tools/quality_gate.py --base origin/main` and `--checks security`. Red first: the chunk-failure test failed on main's `ReportLibrary.tsx` (no tab boundary); the Admin figure test failed on the figure-free refusal; the role-pending test failed with the guard removed.
-
-- #594 L4 failed tab chunk contained to the tab with a retry (`retryableLazy.tsx`, `TabLoadBoundary`): agent=mx-feature fix-rounds=0 gates-first-pass=y
-- #587 L1 Admin changed-cap refusal states the figure again (`submissions.CapChanged`): agent=mx-feature fix-rounds=0 gates-first-pass=n
-- #588 Admin resume approval waits for the role read (`CostRolePending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
-- #588 fallback "Spend, loading" gating test committed from the probe: agent=mx-feature fix-rounds=0 gates-first-pass=y
-- #606 review Lows (retry scope, boundary key): agent=mx-feature fix-rounds=0 gates-first-pass=n
-
-Not verified: a real failed chunk load in a browser; the role-pending window in the running app (tested through the providers, not `useAdminAccess` timing); Admin refusal over the other submit routes (resume preview keeps its own header check); C-b2 items left to their PR.
-
-## 2026-12-08 — Lows batch: G2 Python analysis and tests
-
-- Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).
-- #593 Low (gross-profit skip too broad: `_OTHER_COST_LINE`/`_OTHER_REVENUE_TOTAL` now skip on any other `cost of ...` or `total revenue...` row, exempting metric and finance rows): agent=mx-feature fix-rounds=1 gates-first-pass=y
-- #601 L1 (`_AMENDMENT_WORD` now `amendments?|amending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
-- #598 Low (`gc.unfreeze` is global; Python offers no selective unfreeze): not fixed, reported.
-- Not verified: `601-amendments-name-base.py` (needs a scratch copy of the base module); other cost-of nouns beyond the listed allowlist are not treated as ambiguity.
-
-## 2026-12-08 — Lows batch: docs (G4)
-Docs only. Checks: `quality_gate.py --base origin/main` and `--checks security` (exit codes in the commit report), link check on the edited files.
-- #597 Custom cap in the go-live prompt and the old per-module matrix carried into R27, R28, L12, S16, P36: agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- #599/#600 ledger lines added to the work-PC skills entry: agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- Not verified: no red test applies (docs); the new checklist rows were not run on a work PC; the old matrix was compared by term search, not row by row against a live run.
-
-## 2026-12-08 — Shaped Credit Narrative, Impeccable & Adversarial Remediation (`restore_credit_narrative`, base `8c1b80bc0` → `2110bd556`)
-
-- **Scope:** Full approved Revision 5 plan (`docs/rulings/2026-12-08-shaped-credit-narrative.md`, `docs/superpowers/specs/2026-12-08-shaped-credit-narrative.md`, `docs/superpowers/plans/2026-12-08-shaped-credit-narrative.md`, ledger run `shaped-credit-narrative-2026-12-08`; owner overrides: Neon `Model="inherit"` for all `mx-*`, concurrency cap 20x, D-01..D-08 defaults, `xloop=no`, `USD 0` paid LLM spend). PR 0 replay superseded by merged `#589`–`#593` on live `origin/main` (`8c1b80bc0`, preserving `#594` lazy `Modules` split, `#596` Teams, `#598` perf budget). Delivered across stacked `<= 800`-line commits: PR 1 (claim-first `narrativeModel.ts`, `ShapedNarrative`, `CommentaryGrid`, Overview D-01/`ModuleViewsRow`/C-09/`StressRow`/`DatesRow`, W-08 `TraceDrawer`/`PublishedTrace`), PR 2a (`BentoGrid` `items-start`, `ConfidenceGauge` D-05, `ModuleFrame`/`ReportContent`/`slotContent`), PR 2b (atomic `Modules.tsx` Tier 1/Tier 2 switch-over, 17 leads + `#594` `cp2gSlots`/`cp3Slots` cleanup, `reportView.ts` D216), PR 2c-1 (`CP-1`..`CP-1D`), PR 2c-2 (`CP-2`/`EdgeMap`, `CP-2A`, `CP-2E`/`CP-0`/`EventAxis`, `CP-3`/`CP-4`/Stage 05 rail), PR 3 (`News` open findings + `#modules/issuer-news` slug in `api.ts`, `Calendar` D-06/pagination/crowding, `EvidenceGaps` W-10, `Changes` N-04, `Forecast`/`CP-2G` C-08 with zero unlabelled delivery arithmetic, `ReportLibrary` Deliverables captions & `Run progress` pill), PR 4a (`Coverage`, `Charts & Compare` W-06, `Library` W-03, `EvidenceHub` W-02), and PR 4b (`Start Run` W-07/D-08/`run_expectations.py`, `Run Activity`/`Run Progress` C-12/`delivered-with-gaps`/`_cpnews_view_hash`, `Signal`, `Settings`, `Help`).
-- **Gates, Browser & Reviews:** On `2110bd556`: `quality_gate.py --base origin/main` (`0` findings across 7 files / 1,406 lines), `git merge-tree --write-tree origin/main HEAD` (`0` conflicts), `.agents/agents` mirror (`0`), `gitleaks` (`0`), `test_repo_rules.py` (`33/33`), reconciled Python pytest (`453/453` + pre-rebase `2,785/2,785`), full Web Vitest (`1,031/1,031` files / `13,426` passed pre-rebase + `341` targeted post-rebase), `eslint`, `prettier`, `tsc`, `npm audit` (`0`), `knip` (`0`), `jscpd` (`<= 3%`), `vite build`, `bundle-split.test.mjs` (`4/4`, `ReportLibrary` `244.2 kB`, `Modules` `80.6 kB`), `classes.test.mjs` (`23/23`), `test:scripts` (`124/124`), `test:file:gates` (Chrome `PASS connected HTTP News, Trace and Evidence` + all routes). Real-Chrome `proof.serve` (`http://127.0.0.1:8789`) `check-render.cjs` across 19 routes × `1440/1280/1024 px` × Light/Dark/Dim + 8 interactive walkthrough flows + PNG Impeccable visual audit caught and fixed 4 UI defects (`LibraryTable` `min-h-8`, `HelpPage` Glossary `[C]`/`[M]` + `min-h-8`, `IssuerNameLink` `min-h-8`, `News` open findings), re-verifying `0` failures on `#news`, `/coverage` (Light/Dark/Dim), `/help`, and `0` target failures on `/` (only pre-existing `origin/main` `LibraryTable.tsx:615` scroll-region note). `mx-advisor` plan critique; per-task `mx-precise` PASS (`H=0, M=0`); `confidence-review` + `rewrite-tournament` (`splitClaim` Challenger 2c linear $O(N)$ applied; `writtenLiquidityFromForward` Incumbent holds + `activeModuleEntry` fail-closed fix); whole-branch `mx-architect` `adversarial-reviewer` initial FAIL (`2H, 2M, 5L` — H-1 `Cash+Undrawn` removed, H-2 rebased onto `8c1b80bc0`, M-1 `_cpnews_view_hash` self-trust removed, M-2 `run_expectations.py` pure amendment fixed, L-1..L-4 fixed) → fresh `mx-architect` re-review **PASS (`H=0, M=0, L=0, I=3`)**.
-- **Ledger:** pr1-1a-narrative: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr1-1a-overview-fixes: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr1-1a-tracedrawer: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr1-1b-overview: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr2a-bento-frame: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr2b-modules-leads: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr2c1-cp1-foundation: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr2c1-cp1a-to-1d: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr2c2-cp2-2a-2e-0: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr2c2-cp3-4-rail: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr3-news-cal-ev-chg: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr3-forecast-cp2g: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr3-report-library-polish: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr4a-coverage-risk: `agent=mx-feature model=inherit fix-rounds=0 gates-first-pass=y`; pr4a-charts-library: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr4b-start-run: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; pr4b-activity-ops: `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`; arch-fixes (H-1/M-1/M-2/L-1..L-4): `agent=mx-feature model=inherit fix-rounds=1 gates-first-pass=y`.
-- PR manager CI fix (proof follows the 2026-12-08 ruling; LibraryTable collapse 20 s budget): agent=mx-scaffold fix-rounds=1 gates-first-pass=n; pre-merge fix round 1 (M1 `RunC12.test.tsx` Spend test rendered as Admin; M2 `claimSplit.ts` keeps a signed figure after a bold label): agent=mx-feature, pre-merge fix round 1; D476 restored three weakened answer-key checks
-- **Not verified:** Weekly CI full repository pytest/Vitest suite on final post-rebase SHA `2110bd556` (targeted 453 Python + 341 Vitest + full `test:scripts`/`test:file:gates` ran on `2110bd556`; full 1,031-file Vitest & 2,785-test pytest ran immediately prior to the final rebase/fix commits); live Chrome DevTools MCP (`DevToolsActivePort` not enabled on user Chrome — interactive browser proof & `check-render.cjs` ran via Playwright real Google Chrome against offline `proof.serve`); live Signal-enabled `/connected/notifications` endpoint and live paid issuer LLM runs (`USD 0`, never authorized); single legacy `6f30d1f8b` (`472670f57`) commit is 834 lines (mostly `drawnFigures` deletions) if opened standalone rather than split.
-
-
-## 2026-12-08 — Light theme is the default (owner request)
-
-Gates: `web/src/shell/theme.test.tsx` failed first (2 of 8: unknown stored value and nothing stored expected `light`, got `system`), then passed after `readChoice()` fell back to `"light"`; the CleanShell Account-menu test's default radio changed from System to Light. vitest on `src/shell`, `src/clean-sheet`, `src/pages/connected/ConnectedApp*` and `ReportLibrary*` 0; `tsc --noEmit` 0; eslint `--max-warnings=0` and prettier on changed files 0; `tests/test_repo_rules.py` 0. A stored choice (including System) is still honoured.
-Fix round 1 (pre-merge M1): `web/public/assets/theme-init.js` still defaulted to `system` at first paint. Its tests in `theme.test.tsx` were changed first (nothing stored with OS dark, `sepia` and blocked storage expect `light`; stored `system` follows the OS) and failed 3 of 9, then passed once the script defaulted and fell back to `light` and accepted a stored `system`; probe `602-first-paint-default.sh` exit 1 then 0. `DESIGN.md` and the `kit-chrome.mjs` comment now say Light default.
-- Light default: agent=mx-scaffold fix-rounds=1 gates-first-pass=n
-- Not verified: browser rendering of the first-visit theme; full web suite (weekly CI).
-
-## 2026-12-08 — Last items C-b1b (#588): run detail, run page and resume preview hide costs from non-admins (C3a second half, C4c; mx-adversary M2 from #587)
-Gates (as the PR reports): AK-C4 failed first on the base; targeted pytest pass; quality gate and `--checks security` 0; lint, typecheck, prettier pass. PR manager (D470): merged #587 + main; RunProgress.tsx conflict with the #594 sweep refactor resolved by mx-feature, role gating re-applied in `RunPipelineTile` and `RunProgressFallback`; tsc, eslint 0; 13 vitest files / 116 tests incl. `costVisibility.answerKey.test.tsx` pass. Ledger line added by the PR manager; the implementing agent was not recorded by its session.
-- C3a second half, C4c: agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded
-- Not verified: browser AK-C16 and Impeccable; `/activity.js` and listing cost fields (C-b2); full suite (weekly CI).
-
-## 2026-12-08 — Last items C-b1a2 (#587): run costs hidden from non-admins (spec §6; D363, D379; splits D440, D442)
-Gates: quality gate 0; security gate 0; AK-C1 failed first on main; AK-C1/2/3/5/6/13/14 service tests and AK-C15 page test passed; mutmut on the gate 10/10 killed; size 761 vs C-b1a1. `proof:connected` Chrome and Edge pass at cad6db952; built-in browser: analyst context, Purpose and Review show no cap, estimate, meter or USD; Admin context keeps `submission_caps_usd`. CI fast-tests shard 2 failed once on `test_coverage_perf_budget` (concurrency p95 ~550 ms on the runner); the test passed locally on this head and on #586's, and the failed job was re-run. Reviews: mx-precise PASS (2 Lows parked); mx-adversary 2 Medium + 1 Low → fix round 1 (idempotent analyst resubmit, figure-free cap refusal) → re-review PASS, 5 probes exit 0; coordinator confidence-review, tournament, sweep: M2 (resume preview) moved to C-b1b, `/activity.js` to C-b2 (D441); pre-merge (mx-architect) PASS, 3 Lows parked; /code-review 4 nits, parked; /security-review no finding at or above the bar.
-- C3a (context, summary, Submit), C4a cost half, C5: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded (the implementer's first-run gate report was not kept).
-- Not verified: analyst Submit end to end (needs a verified Copilot seat; AK-C15 vitest covers it); resume preview and run page (C-b1b); `/activity.js` and the listing (C-b2); Entra sign-in mode; Impeccable (end of run); full suite (weekly CI).
-
-## 2026-12-08 — Last items PR D (#596): Teams Adaptive Cards, no cost, DESIGN.md colours (D363, D364)
-Gates (as the PR reports): quality gate 0; security gate 0; `tests/test_inbox_teams.py` + `tests/test_repo_rules.py` pass; `node --test tools/teams_brand_images.test.mjs` pass; 620 changed lines. CI 20/20 green at 088c38341. Reviews: mx-precise D1 PASS, D2 PASS (2 Low, 3 Info parked); confidence review no defect; pre-merge mx-architect (PR comment). Ledger line added by the PR manager (D467); the implementing agent was not recorded by its session.
-- D1 Teams cards: agent=unrecorded fix-rounds=0 gates-first-pass=n/a
-- D2 brand images: agent=unrecorded fix-rounds=0 gates-first-pass=n/a
-- Not verified: D3 owner post to a Teams test channel in light and dark (Work PC); `rendered-light-dark-2x.png` still old; full suite (weekly CI).
-
-## 2026-12-08 — Coverage perf budget: freeze the collected-suite heap during the benchmark (D454)
-Cause (mx-autonomous): in a sharded CI process a full GC over the collected suite (~785k tracked objects, ~240 ms) landed inside `test_perf_budgets`'s 20-request concurrency window, so conc p95 read ~530 ms against 100 ms on #587/#588 shard 2; no leak, no production cause, no #587 test in that shard. Fix: `gc.collect(); gc.freeze()` around the benchmark (test-only); budgets unchanged. New test forces a full collection in the window over ~1M ballast objects: p95 171.9 ms and failed before the fix, passes after. Gates: perf file 5 passed; local shard-2 prefix with a forced collection 368 passed (p95 ~41 ms); quality gate and `--checks security` 0.
-- Perf-budget GC freeze: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Not verified: margin on the 2-core CI runner beyond this PR's own CI; other timing tests (e.g. `test_json_limits_and_isolation`, shard 6) that may share the fragility.
-
-## 2026-12-08 — Unified `both` sweep (`app_performance_optimization_sweep`, section `app`, base `799803503` → `33f7ba94f`, reconciled with `origin/main` `36c44d80d`)
-
-- **Scope:** Connected app refactoring + optimization (`web/`, `react_frontend/`, `apps/issuer-library/`, excl. Signal news per `OD-1`; `USD 0` live spend `OD-3`; zero new deps `OD-5`; zero `*.answerKey.test.*` edits; `docs/sweeps/both/runs/2026-12-07/report.md`). Stage A (`ec336e693`, `5139d3d2c`, sealed `5139d3d2c`): Overview decoupling (`REF-001`), `RunProgress`/`Monitor`/`MonitorRatingTabbedCard` complexity reduction (`CC 82/60/55 -> 9/5/10`, max `18/16/14`; `REF-002..003`), 4 prod clones removed (`jscpd 2.80% -> 2.78%`; `REF-004`), `# type: ignore 1 -> 0` / `PLR0913 6 -> 5` / Fallow warning `1 -> 0` (`REF-005`), and TDD defect fixes in `gapReader.ts` (`REF-006`) and `libraryTable/model.ts` (`REF-007`). Stage B (`059ae801c`, `d399b21af`, `18cd34270`, `5628e8a96`, `6c58e8f45`, Low batch `33f7ba94f`, re-baselined on `5139d3d2c`): `PERF-001` (`ReportLibrary` `1,566.8 -> 236.4 KiB` raw `-84.9%` / `480.1 -> 79.0 KiB` gz9 `-83.6%`; `0` Recharts in `ReportLibrary`, `Forecast` `113.2 KiB`, and `Evidence` `91.1 KiB`), `PERF-002` (`admission_published_hit_120` peak alloc `71,324.9 -> 517.2 KiB` `-99.3%`, latency `-10.5%`, `library_index_120` `-13.1%`, cold-miss single-read fix `5628e8a96` zero regression), `PERF-003` (`sources.scoped` admitted `9.586 -> 0.213 ms` `-97.8%`), `PERF-004` (`coverage_v2_query_miss_120_real` `0.93 -> 0.51 ms` `-45.7%`; `perf-1000` cold miss `44.15 -> 40.04 ms` `-9.3%`, same-cohort page `21.98 ms` `-50.2%`), `PERF-005` (`scale120/report_overview` ready `241.3 -> 144.1 ms` `-40.3%`, `report_forecast` ready `313.5 -> 145.5 ms` `-53.6%`, `AbortController` on discarded `trackAhead`), `PERF-008` (`scale120/library` script `193.1 -> 165.5 ms` `-14.3%`, long task `165 -> 92 ms` `-44.2%`), `PERF-009` (`coverage._order` `1,312 -> 48` `asOf` reads `-96.3%`), `PERF-010` (`live_market.run_stores` ancestor cache, `live_builder_universe_120` `-13.7%`). `PERF-006` reverted (`-7.80 KiB` < `10 KiB` floor); `PERF-007` declined (`D-PERF-007=NO`); `PERF-011` deferred.
-- **Gates, Browser & Reviews:** `quality_gate.py --base origin/main` (`0`), `--checks security` (`0`), `mypy react_frontend` (`0`), `gitleaks` (`0`), `.agents/agents` sync (`0`), `test_repo_rules.py` (`33/33`), affected pytest (`1,919` passed in-scope), `eslint`/`prettier`/`tsc`/`knip`/`fallow@3.51.0`/`jscpd` (`2.78%`)/`build`/`bundle-split.test.mjs` (`4/4`)/`test:scripts` (`128/128`)/`test:file:gates` (`97/97`), affected Vitest (`477/477`, `5,464` passed + `4/4` cold-cache `32/32`). `proof:connected` `2/2` PASS (Chrome `158.0.8127.108`, Edge `158.0.4370.61`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:18421`, `1440×900`) `5/5` journeys + Impeccable PASS (`0` console/page errors). Pre-dispatch `mx-advisor`, per-task `mx-precise`/`mx-adversary`/`mx-invariants`, `confidence-review` (`0`), `rewrite-tournament` (Incumbent holds), whole-branch `mx-architect` `adversarial-reviewer` **PASS (`CLEAN`, `0H/0M/5L/3I`)**, Low batch (`33f7ba94f`) applied.
-- **Ledger:** A1: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A2: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; A3: `agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y`; B1 (incl. Recharts/Evidence & Low batch): `agent=mx-feature model=pro fix-rounds=3 gates-first-pass=n`; B2: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`; B3: `agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y`.
-- **Not verified:** Weekly CI full suite + 80% global coverage; Windows I/O & no-GIL Python; OS-limit thread exhaustion (`<= 8` threads macOS cap); `mx-adversary` at `xhigh` (ran at coordinator `high`); live paid runs (`USD 0`).
-
-## 2026-12-08 — ALSN live remediation stack #589–#593 (PR manager; no coordinator recorded)
-
-Five stacked PRs from a session no local client claims (owner D449: the PR manager pushes). PR manager fixes, test first:
-#590 CI failure, the D-ORC-008 pins test could not read `SHOCKS`/`SCENARIOS` (`133593831`); #589 code-review Lows
-(`dda0f8fda`); #589 mx-adversary M1 (split key in the compaction KeyReflected message) and M2 (summariser charge booked twice
-across the call boundary) (`c039ee330`), re-review PASS; #593 CP-1 gross profit read "Revenue" before "Total revenue"
-(`0caf7bd4f`, D452). Merged up the stack by merge commits. Gates on the fix commits under `env -i`: quality gate and
-`--checks security` 0; targeted pytest and vitest 0; reviewer probes 0 (idle-timeout case pre-existing, D451).
-
-- ALSN-1 (#589): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (PR manager round: mx-feature, gates-first-pass=y).
-- ALSN-2a (#590): agent=unrecorded fix-rounds=1 gates-first-pass=n (CI failed on the pins test; PR manager round: mx-feature, gates-first-pass=y).
-- ALSN-2b (#591): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
-- ALSN-3 (#592): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
-- ALSN-4 (#593): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (Low fix D452 and pre-merge Medium fix 2f32cca0b, CP-1 gross profit on multi-line statements: mx-feature, gates-first-pass=y; re-review PASS).
-- Lows to the end batch: open-span charge matched by value, two open spans at a boundary. D451 follow-up PR: idle-timeout and summed-path compaction double-booking (pre-existing).
-- Not verified: ALSN browser render and Impeccable (the live run is not on this Mac; CI `proof:connected` covers the fixture); live Copilot event order; full suite (weekly CI).
-
-## 2026-12-08 — Work-PC go-live, PR B: old prompts out, links re-pointed (D336, D446)
-Docs only, stacked on #595: `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` removed; `WORK-PC-INIT-PROMPT.md` renamed unchanged to `docs/audit/2026-11-16-final/work-pc-init-prompt.md`; seven files re-pointed per the brief's disposition table; hash evidence (`provenance.json`, `installed-tools.log`) and dated spec citations untouched. Gates: quality gate 0; repo rules and work-PC delta tests 59 passed; link and anchor check 0 bad. Review: mx-feature, rename pure (sha256 equal), dispositions exact; 1 Medium (a cached quote or unsettled hold must never become a new submission, lost with the old prompt) + 7 Lows → restored in prompt rule 6, P22, P28–P30, R6, R23, R26; coordinator read the fix diff.
-- WPC-B: agent=mx-scaffold fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature).
-- Follow-up: P29 names the `validate-input` kinds, `--as-of` and `--json` (usage-error exit 2 spot-checked); the three 2026-12-05 specs cite the new homes with "(was …)"; SUMMARY explains why the rehearsal evidence hash differs from the moved file. Not verified: P29 fixtures not run.
-- Follow-up 2: development skills saved in `.agents/skills/` (`grilling`, `prior-art`, `confidence-review`, `rewrite-tournament`, `adversarial-reviewer`, `sweep` copied unchanged from `~/.claude/skills`; `security-review` written new; Impeccable and `project-gates` not copied), go-live prompt step 1 item 8, step 3 workflow and step 4 install, Platform P31–P35. Review: mx-feature (2 Medium, 4 Low, all applied). Gates: quality gate 0, repo rules and delta tests 59 passed, link check 0 bad, gitleaks clean. Not verified: whether the work PC seat loads `SKILL.md` folders; the sweep chain not run without git. agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (#599; the Medium and Low fixes were applied after the mx-feature review; the session did not record the agent).
-- #600 (`adversarial-reviewer` skill saved in `.agents/skills/`, docs only): agent=unrecorded fix-rounds=unrecorded gates-first-pass=unrecorded (the session did not record them).
-
-## 2026-12-08 — Work-PC go-live prompt and checklists, PR A (D334–D347, D445, D446, D448)
-Docs only: `docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md`, five checklists under `docs/work-pc/checklists/`, work-PC-only list in `docs/TODO.md`, README, three links in `WORK-PC-PROMPT.md`. Gates: quality gate 0 (0 lines in scope); repo rules and work-PC delta tests 59 passed; relative link and anchor check 0 bad; size 696. Reviews: mx-advisor on the plan (2 High, 5 Medium applied to the brief); mx-feature review against answer key A1–A14: all rows hold, 1 Medium (office sign-in before gate 4) + 3 Lows → fix round 1 → scoped re-review PASS; credentials read by hand (gitleaks allowlists `docs/work-pc/`).
-- WPC-A: agent=mx-architect fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature). Update for #586 (merged) and open #587–#596: Admin presses Submit, R24 cost hidden from non-admins, R25 launcher typical time, R4/R6 Copilot recovery and 1M tier, S13 Teams light/dark; mx-feature, links 0 bad, 59 passed. REPORT.md saved by the coordinator on owner's word (D448) after a host guard refused the agent's write.
-- Not verified: every work-PC fact (Fusion name and price, Copilot search callability, Playwright policy, share path, IT test address); PR B (old prompt removal, audit rename, remaining link re-points); confidence-review, tournament, sweep and pre-merge review skipped as a docs-only PR (CLAUDE.md).
-
-
-## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
-Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
-- C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
-- Not verified: Impeccable on the rendered cards (end of run); context-reply cost with a large state folder; full suite (weekly CI).
-
-## 2026-12-08 — Last items B2b (#584): RV peer selector, rule D377 (spec §4.2–4.5)
-Gates: quality gate 0; lint-imports 0 (5 kept); 33 selector tests passed (answer key AK-P1–P6, P9–P11, hypothesis properties, edges); mutmut 570/577 killed, 7 equivalent; size 753. Reviews: mx-precise FAIL (order key used FIGI) → fix round 1 → PASS; coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS, 4 Lows parked, Low 1 raised as owner decision D439 (added loans and the three-issuer minimum, needed before B2c); reviewer probe exit 0; /code-review 5 nits, parked.
-- B2.2: agent=mx-feature fix-rounds=1 gates-first-pass=y. CI fix (bandit B101, three asserts → explicit raises): mx-scaffold, no round counted.
-- Not verified: wiring and receipt (B2c, B3); a real desk workbook; full suite (weekly CI).
-
-## 2026-12-08 — Last items B1b (#582): RV header search (F1, F10, AK-F9), v3 consumers, D437 Loans refresh guard
-Gates: quality gate 0; targeted pytest 344 passed (guard) and AK-F9 failed first on main; size 229. Reviews: mx-precise PASS (B1.2, B1.3, D437 guard; probe `probe_d437_loans_detection.py` exit 0); coordinator confidence-review, tournament, sweep: no defect (header-search cost parked); pre-merge (mx-architect, second account) PASS, D436 answered by D437 (a formula-bearing Loans book gets a failed receipt and its values are withheld until B3a); /code-review 4 nits, parked.
-- B1.2: agent=mx-feature fix-rounds=0 gates-first-pass=y. B1.3: agent=mx-feature fix-rounds=0 gates-first-pass=y. D437 guard: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: full suite (weekly CI); header-search cost on large non-RV sheets; resume of a failed Loans receipt end to end; a real desk workbook.
-
-## 2026-12-08 — Last items B2a (#583): RV helpers moved to rv_dimensions (spec §4.1)
-Gates: quality gate 0; lint-imports 0; mypy on analytics, query_engine, service_projections 0 (after the review fix); 411 tests passed; size 195 + fix. Reviews: mx-precise PASS (equivalence probe 0 mismatches); pre-merge (mx-architect, second account) PASS, Low fixed (9 mypy attr-defined: `finite` imported from rv_dimensions where used); /code-review 3 nits, parked.
-- B2.1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (review Low fixed by mx-scaffold, no round counted).
-- Not verified: full suite (weekly CI).
-
-## 2026-12-07 — Last items C-a (#576): issuer name opens the latest report (D362, D426)
-Gates: lint, typecheck 0; vitest workbench + libraryTable 44 files 339 passed; `proof:connected` Chrome 158 and Edge 158 pass at a93bb3b70 (Workbench row `/report/` link asserted); CI 20/20 at ea250758b. Reviews: mx-precise C1 PASS, C2 PASS; pre-merge (mx-architect, second account) FAIL M1 proof lookup, M2 Movers card → fixed, re-review PASS; /code-review 7 nits parked. CI fix: quality-loop harness strips the served `bics` key (main red since #574).
-- C1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. C2: agent=mx-feature fix-rounds=2 gates-first-pass=y (proof port; Movers card).
-- Not verified: Impeccable on the rendered pages (end of run); real Tab+Enter; Firefox/WebKit.
-
-## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
-Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
-- PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.
-- Not verified: browser and Impeccable (no visible change until A-b); CI not run on PRs (weekly suite).
-- A-a nits (#575): agent=mx-feature fix-rounds=0 gates-first-pass=y (match loans skip id-less/repeated rows, loan-id dedup strips, sponsors in shared loop; 3 tests failed first on main).
-
-## 2026-12-07 — Coverage W6 integration (#508, #509, #557–#559, #562) with the CP-8 Credit Direction comparison (D387)
-
-- **Scope:** one integration PR (#572) merging the W6 stack over main after #570 and #571. Capital structure is drawn by written structure only (D385): named EBITDA columns only from an exact handoff header, every other multiple on its own row with its basis and trace, chart Amount never shown as Principal, debt-stack chart tables only from reader sections. The risk gauge shows a prior date only from a published CP-8 `comparable` Credit Direction record (D387, D402–D404, D407; `docs/rulings/2026-12-07-cp8-credit-direction-comparison.md`). Synthetic fixtures only (D403): no retained paid CP-8 response.
-- **Launch reservation (paid-run code):** with the plan flag and CP-2 scheduled, the CP-8 hold adds the largest possible `credit_direction` entry for the pinned prior; unflagged plans reserve exactly as before; no cap or price constant changed. Frozen probes: 49 prior × current pack outcomes (the no-table entry is the unique maximum and equals the allowance) and three unreadable-scorecard dispatches on both launch routes with and without prior CP-2 (`probes-t1r2`, 19 passed; the missing-prior probe in `probes-t1` 1 passed). The re-review's adaptation of the earlier blocked-scorecard probe measured 566 of 590 and 594 of 618 bytes used.
-- **Checks:** T2b sharded suite (`test_changes*`, `test_cp8*`, `test_update_library*`, `test_cpos*`, repo rules) 4,031 passed, 1 skipped; T2 fix re-review 1,198 passed; T1 fix 2 targeted 814 passed; socket-free answer keys 523 passed; D387 web probes 9 passed and gauge/companion tests 18 passed; `lint-imports` and the quality gate exit 0.
-- **Reviews:** capital re-reviews 1–2 raised four Mediums (prose basis parsing, dropped aggregate leverage, gauge marker from a non-comparable CP-8 row, a Sources-section table drawn); D385 and D387 replaced the parsing; re-review 3 PASS at `c3f0a4e7d`. D387 T1 review raised a reservation Medium (missing prior CP-2), fixed by fix 1 (`0ff6551ab`); its re-review raised a second (unbounded scorecard diagnostic), closed by D407 and fix 2, adversary re-review PASS at `07706f0e8`. T2 review raised two Mediums (publication trusted a refused register; canned answers hard-coded views); re-review PASS at `dc211e4d1`. T3 review PASS.
-- **Ledger:** W6 capital: agent=mx-feature fix-rounds=5 gates-first-pass=n (round 2 followed an `mx-autonomous` plan; rounds 4–5 by owner D416 and D417 after the pre-merge review). D387-T1: agent=mx-feature fix-rounds=2 gates-first-pass=n (fix 2 followed an `mx-autonomous` plan and owner D407). D387-T2: agent=mx-feature fix-rounds=1 gates-first-pass=n. D387-T2b: agent=mx-feature fix-rounds=0 gates-first-pass=n (first Ruff format and lint runs exited 1). D387-T3: agent=mx-feature fix-rounds=0 gates-first-pass=n. D387-T4 (ruling): agent=mx-architect fix-rounds=0 gates-first-pass=n/a. CI timeouts, method hash, knip: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. Layout fix: agent=mx-feature fix-rounds=0 gates-first-pass=n (route: Codex quota ended mid-task, finished on agy `claude-sonnet-5-5-medium`).
-- **Browser and Impeccable (Chrome, 1440/1280/1024, synthetic cases A–C plus outdated retained TransDigm CP-1):** gauge marker, trace targets, Changes register and capital content pass. The first pass found the capital table off-screen (1,551–2,643 px in a 410–490 px card) and gauge Source controls outside their tiles; after `add07b93f` Tranche and Principal are visible at 1024 with a sticky Tranche column and every control sits in its tile; `check-render` failures fell from 15 to 1, a pre-existing 8×8 band button. Two P2 table readability items are parked.
-- **Pre-merge (`mx-architect`, Fable, second account):** FAIL on M1, T4.18 Principal drawn in millions for any bare currency code (GBP thousands 600000 drew £600,000m). Owner D416 allowed fix 4 (scale only from T4.18's own declaration, as main's `principal_unit`; `dfe39b686`); its re-review found R1, a USD row in a GBP-declared register drawn in GBP; owner D417 allowed fix 5 (`81c35ebb2`), re-review confirmed. R1R-1, glued units (`USDbn`), was parked as unusual input (D418). Paid-run cap, publication, gauge and compatibility held.
-- **Claude reviews at `81c35ebb2`:** `/security-review` no High or Medium (reservation re-measured never smaller than the real entry, margin 0–110 bytes). `/code-review` one Medium, CR-1: a resumed pre-D387 run with a prior is refused; this is the designed fail-closed behaviour stated in the ruling and probed in the pre-merge review, so no change. Lows CR-2–CR-5 and SR-1 parked. CI 20/20 green.
-- **Not verified:** a live CP-8 response; executor behaviour at an actual cap or context boundary; Edge, dark and dim themes.
-
-## 2026-12-12 — Motion S0a: go/no-go spike and frame-sampling probe (`claude/motion-s0`, base `origin/main` `164cad75b`)
-- **Scope:** `motion` 14.14.0 and `@animate-ui/react` 2.5.1 pinned; `web/src/motion/` (tokens, print rule, `mountInitial`, probe page); `web/scripts/motion-probe*.mjs`. Nothing in the product imports Motion yet (S0b). about 1703 changed lines without the lock at the final head (1,419 before the review fixes and the ruling file): a recorded cap exception (D727).
-- **Spike:** GO (D729). CSP: zero violations and no `<style>` added for layout, `layoutId`, exit, custom property and Disclosure in served and `file://` forms. The closed Disclosure stays mounted and is exempt from the at-rest check (D719). Print and at-rest pass. Reduce: first paint still with `mountInitial` (D723); D724 semantics.
-- **Gates:** probe tests 22 passed; `mountInitial` vitest 2 passed; tsc, eslint, prettier, knip, build, `file-check.mjs`, `bundle-split`/`policy` tests (6 passed), quality gate and `--checks security` 0 findings. `--print` exit 0 both forms; `--reduce` exit 0 except a first-frame sampling race in 2 of 6 runs (D729, fixed in S0b).
-- **Reviews:** Sol xhigh and `mx-precise` on the spike; after both fix rounds all 11 findings fixed (both reviewers). Sol re-review raised a new Medium (default exit check accepts another element's fade, D749): owner moved it to S0b with D729 and a symlink entry-guard Low.
-- S0a: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n (round 2 the root-cause round: `mx-autonomous` plan, fresh Sol writer). Gap (D770): S0a's Codex writers and reviewers were launched with `codex exec` directly, not through `tools/dev_dispatch.py`, so no ledger attempt records their resolved routes; requested routes only.
-- **Pre-merge (D539):** Fable 2 High (Fallow entries; audit requirements table lacked the new packages), fixed in an owner-authorised extra round (D758, `07973196b`; audit pin rows 57, npmd 12). Astra 2 Medium (moved to S0b by the owner, D758) and Gemini 1 Medium (D759), all in the detector. `/code-review`: the dependency record now lands in this PR (`docs/rulings/2026-12-12-motion-dependencies.md`; bundle rows measured in S0b).
-- Not verified: product-entry CSP with `MotionRoot` mounted and bundle budgets with Motion imported (S0b); the tarball-reading row was done in the spike, not re-read at pre-merge.
-
-## 2026-12-13 — QA root-cause S1a/S1d: launcher host mode and register scope (#636, merged `ddf67dc45`, head `9280c8857`, D791)
-- **Scope:** host mode for every module of the three pathways, `HOST_READING` for absent tools, run-local `--register-scope`, judged-instruction scope (`owners/cpos_launch*.py`, `cpos.py`). Ruling `docs/rulings/2026-12-12-qa-root-cause.md` (D696 row added).
-- **Reviews:** task review Sol xhigh + slot B; pre-merge (D539) Fable pass, Neon pass, Astra 2 Medium fixed under D756 (fix round, root-cause round), re-reviews Sol xhigh and Neon pass; `/code-review` 2 nits withdrawn (already refused in `prepare()`). Size overrun accepted (D752, D772).
-- **Gates:** named tests 371 passed; `tests/test_cpos_launch.py` 1,432 passed, 1 skipped; quality gate and `--checks security` 0 findings; CI 20 of 20 on `9280c8857`.
-- task=S1a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n
-- task=S1d agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n
-- task=PR636-premerge agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y
-- Not verified: no live host run on this head (B0 runs use the driver, #637); browser proof not owed (no analyst-visible change).
-
-[Archived earlier verification entries](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L979).
-
-[Archived Coverage W5 integration verification (#495–#507)](https://github.com/EricMG13/credit-os2/blob/f42bc9a8cc6306d6349a8eff665cd7c392c37a51/VERIFICATION.md#L910)
-
-[Archived Motion S0b verification for #644](https://github.com/EricMG13/credit-os2/blob/3d4c38848166984b2a626ff20174f6fa535aec19/VERIFICATION.md#L990)
-
-[Archived Interactive Credit Snapshot verification](https://github.com/EricMG13/credit-os2/blob/6d12c1b6afcf0973373d94d793a4a2e8413dc17a/VERIFICATION.md)
-
-[Archived verification for #868](https://github.com/EricMG13/credit-os2/blob/bb1cf7bb370eb9e0b72ce407355294cdfcb9d3d6/VERIFICATION.md) remains in the prior ledger revision.

@@ -10,6 +10,8 @@ Any connection can write to ``sqlite_sequence``.
 
 import sqlite3
 
+from deploy_workflow.iq import install
+
 TABLES = (
     "monitors",
     "monitor_state",
@@ -314,12 +316,24 @@ END;
 """
 
 
-def create_tables(db: sqlite3.Connection) -> None:
-    """Install the schema without committing the caller's transaction."""
-    # executescript would commit a pending transaction in legacy transaction mode.
+def _cut(schema: str) -> tuple[str, ...]:
+    """Cut the schema into its statements, each exactly as written."""
+    statements: list[str] = []
     statement = ""
-    for line in SCHEMA.splitlines(keepends=True):
+    for line in schema.splitlines(keepends=True):
         statement += line
         if sqlite3.complete_statement(statement):
-            db.execute(statement)
+            statements.append(statement)
             statement = ""
+    return tuple(statements)
+
+
+DDL: tuple[str, ...] = _cut(SCHEMA)
+ALERTS = install.Family(name="alerts", version=1, ddl=DDL)
+
+
+def create_tables(db: sqlite3.Connection) -> None:
+    """Install the schema without committing the caller's transaction (unit tests only)."""
+    # executescript would commit a pending transaction in legacy transaction mode.
+    for statement in DDL:
+        db.execute(statement)

@@ -97,6 +97,9 @@ const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?$/;
 
 function numberText(cell: string, unit?: unknown): string | null {
   let text = cell.trim().replaceAll("−", "-");
+  // The unit may close an accounting negative: "(5.0)%" is "(5.0%)".
+  const closed = /^\(([^()]+)\)\s*(%|x|m|bn|millions?|billions?)$/i.exec(text);
+  if (closed) text = `(${closed[1] ?? ""}${closed[2] ?? ""})`;
   if (/^\([^()]+\)$/.test(text)) {
     const inner = text.slice(1, -1);
     if (/^[+-]/.test(inner)) return null;

@@ -587,7 +587,7 @@ export type RecordRegister = {
 
 /**
  * The Record tab. `timings` is the module timings table (the mock's gantt Chart side is not drawn);
- * `hashes` are values to copy; `spend` is delivered text and the bar's position; `calls` is the model
+ * `hashes` are values to copy; `spend` is kept only as checked data, no price or cap is drawn; `calls` is the model
  * calls table with its total row as delivered; `registers` are the files the modules wrote.
  */
 export type RunRecord = {
@@ -610,7 +610,12 @@ export type RunRecord = {
       what: string;
     }[];
   };
-  spend: { title: string; progress: { text: string; value: number; max: number }; note: string };
+  /** Read and checked when the data file holds it, never drawn (ruling 2026-12-16, coverage/F-5). */
+  spend: {
+    title: string;
+    progress: { text: string; value: number; max: number };
+    note: string;
+  } | null;
   calls: {
     title: string;
     count: string;

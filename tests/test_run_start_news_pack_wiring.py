@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import loopback_http
 import pytest
 from inbox_fixtures import CONTEXT, layout, pump, settings
 from test_run_start_news_pack import AS_OF, ENT, P_FRAC, P_IN, PORTAL, VE, _eml, _env, _seed
@@ -82,7 +83,7 @@ class _Svc:
         for k, v in (headers or {}).items():
             req.add_header(k, v)
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            with loopback_http.urlopen(req, timeout=20) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as err:
             return err.code, err.read()

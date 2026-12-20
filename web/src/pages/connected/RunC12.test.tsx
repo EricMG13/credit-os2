@@ -457,7 +457,7 @@ describe("C-12 NotificationsDrawer stale cleanup and exact count parity", () => 
 
     fireEvent.click(bell);
     const dialog = await screen.findByRole("dialog", { name: "Notifications" });
-    expect(within(dialog).getAllByLabelText("Unread")).toHaveLength(1);
+    expect(within(dialog).getAllByText("Unread")).toHaveLength(1);
     expect(within(dialog).getByText("Meridian Foods")).toBeVisible();
     expect(within(dialog).queryByText("Allison Transmission")).toBeNull();
     expect(within(dialog).queryByText("Northbridge")).toBeNull();

@@ -1,8 +1,10 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { Suspense, type ComponentProps, useState, type ReactNode } from "react";
 import { Expanding } from "@/components/kit/Expanding";
+import { retryableLazy, TabLoadBoundary } from "../retryableLazy";
+import type { EvidenceUnusedResolved } from "./EvidenceUnusedResolved";
 import { UnusedSectionsView, type AuditScope } from "./EvidenceUnusedView";
 
-const LazyEvidenceUnusedResolved = lazy(() =>
+const unusedResolved = retryableLazy<ComponentProps<typeof EvidenceUnusedResolved>>(() =>
   import("./EvidenceUnusedResolved").then((file) => ({ default: file.EvidenceUnusedResolved })),
 );
 
@@ -11,15 +13,21 @@ function UnusedSections({ view, ...scope }: AuditScope) {
     return <UnusedSectionsView run={scope.run} entries={scope.entries} module={scope.module} />;
   }
   return (
-    <Suspense
-      fallback={
-        <p className="text-small text-text-secondary" role="status">
-          Loading unused handoff sections...
-        </p>
-      }
+    <TabLoadBoundary
+      onRetry={() => {
+        unusedResolved.reset();
+      }}
     >
-      <LazyEvidenceUnusedResolved {...scope} view={view} />
-    </Suspense>
+      <Suspense
+        fallback={
+          <p className="text-small text-text-secondary" role="status">
+            Loading unused handoff sections...
+          </p>
+        }
+      >
+        <unusedResolved.Loaded {...scope} view={view} />
+      </Suspense>
+    </TabLoadBoundary>
   );
 }
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from signal_app import PAGE, short_folder, start_serving
+from signal_app import local_user_dirs, start_serving
 
 import react_frontend
 from react_frontend import make_server, serve
@@ -20,10 +20,7 @@ from react_frontend import make_server, serve
 
 @pytest.fixture
 def dirs() -> Iterator[tuple[Path, Path, Path]]:
-    with short_folder() as name:
-        r, w, a = (Path(name) / d for d in ("root", "web", "accounts"))
-        r.mkdir(), w.mkdir(), (w / "index.html").write_text(PAGE, encoding="utf-8")
-        yield r, w, a
+    yield from local_user_dirs()
 
 
 def _serve_once(dirs: tuple[Path, Path, Path], name: str, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1004,7 +1004,9 @@ def _limitations(*, operands: Operands, bridge: Bridge) -> tuple[tuple[str, str,
         out += _facility_limitations(f, bridge.balance_date, bridge.basis.currency)
     for label, text in check_cp1_totals(operands=operands, bridge=bridge):
         out.append((f"CP-1 {label} cross-check", "Limitation", text))
-    if isinstance(bridge.undrawn_revolver, Gap):
+    # The lower-bound wording qualifies the cash-only headroom row; with that row a gap there is
+    # no figure to qualify (ANALYTICAL-Q-033).
+    if isinstance(bridge.undrawn_revolver, Gap) and not isinstance(bridge.cash_only_headroom, Gap):
         named = revolver_state(bridge.undrawn_revolver)
         if named is not None:
             text = FUNDING_GAP_ON_CASH_ALONE_STATE.format(
@@ -1667,10 +1669,16 @@ def _claims(o: Operands, b: Bridge, tables: tuple[Table, ...]) -> tuple[ClaimTex
     if b.minimum_cash is None:
         out.append(c.claim("CP-2D-GAP-01", GAP_NOT_ASSESSED, ()))
     elif not isinstance(b.funding_gap, Gap) and b.funding_gap == 0:
-        template = (
-            f"Resources at the horizon end exceed the assumed minimum cash by "
-            f"{c.slot('T2E.5.r06')}; no funding gap arises."
-        )
+        if not isinstance(b.headroom, Gap) and b.headroom == 0:
+            template = (
+                "Resources at the horizon end equal the assumed minimum cash; "
+                "no funding gap arises."
+            )
+        else:
+            template = (
+                f"Resources at the horizon end exceed the assumed minimum cash by "
+                f"{c.slot('T2E.5.r06')}; no funding gap arises."
+            )
         out.append(c.claim("CP-2D-GAP-01", template, gap_cites))
     elif not isinstance(b.funding_gap, Gap):
         gap = c.slot("T2E.5.r07")

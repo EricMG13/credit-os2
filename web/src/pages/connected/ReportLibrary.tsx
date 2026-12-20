@@ -56,6 +56,7 @@ import { RunSwitcher } from "./report/RunSwitcher";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
+import { AnalystViewRow } from "./report/overview/AnalystViewRow";
 import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
 import { NewsStrip } from "./report/overview/NewsStrip";
@@ -178,6 +179,35 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
     keywords: "history earlier runs",
   },
 ];
+
+/**
+ * The deliverable a Resources rail link named. The link's own click handler records it here,
+ * because its `#deliverables` navigation opens a new entry whose state does not carry it; the
+ * new tab uses it once.
+ */
+let railFocus: { id: string; folder: string } | null = null;
+
+function entryFocusId(): string | null {
+  const state: unknown = window.history.state;
+  return typeof state === "object" &&
+    state !== null &&
+    "reportDeliverableFocusId" in state &&
+    typeof state.reportDeliverableFocusId === "string"
+    ? state.reportDeliverableFocusId
+    : null;
+}
+
+function dropUnlessDeliverables() {
+  if (window.location.hash !== "#deliverables") railFocus = null;
+}
+
+/** Called by a Resources rail link's own click handler; "" (Open Deliverables) disarms. */
+function armRailFocus(id: string, folder: string) {
+  railFocus = id ? { id, folder } : null;
+  // One-shot: the next navigation keeps it only if it lands on Deliverables. The same function
+  // is never registered twice, so repeated clicks add no listeners.
+  if (railFocus) window.addEventListener("hashchange", dropUnlessDeliverables, { once: true });
+}
 
 function openPurposePrint(id: ReportExportsMeta["options"][number]["id"]) {
   const currentState: unknown = window.history.state;
@@ -412,6 +442,7 @@ const OverviewTiles = memo(function OverviewTiles({
   return (
     <Bento animate={animate}>
       <CallRow {...props} retainedPreview={preview} />
+      {!preview && <AnalystViewRow folder={run.folder} />}
       <OverviewCreditGauges {...props} />
       <JudgementRow {...props} view={judgementView} />
       {structureInScope && <StructureRow {...props} />}
@@ -466,6 +497,9 @@ function Overview({
             workbookAvailable={workbook}
             options={exports.options}
             recommendationReview={review}
+            onDeliverable={(id) => {
+              armRailFocus(id, run.folder);
+            }}
           />
           <ScopedSignalStrip {...signal} />
         </aside>
@@ -542,18 +576,24 @@ const ReportPage = memo(function ReportPage({
   onTabCommit: () => void;
 }) {
   const view = useMemo(() => buildReportView(snapshot, routeKey, run), [snapshot, routeKey, run]);
+  const folderRef = useRef(run.folder);
+  useEffect(() => {
+    folderRef.current = run.folder;
+  }, [run.folder]);
+  useEffect(
+    () => () => {
+      railFocus = null;
+    },
+    [],
+  );
   useEffect(() => {
     if (tab !== "deliverables") return;
-    const state: unknown = window.history.state;
-    if (
-      typeof state !== "object" ||
-      state === null ||
-      !("reportDeliverableFocusId" in state) ||
-      typeof state.reportDeliverableFocusId !== "string"
-    )
-      return;
+    const armed = railFocus?.folder === folderRef.current ? railFocus.id : null;
+    railFocus = null;
+    const id = entryFocusId() ?? armed;
+    if (id === null) return;
     [...document.querySelectorAll<HTMLElement>("[data-deliverable-id]")]
-      .find((element) => element.dataset.deliverableId === state.reportDeliverableFocusId)
+      .find((element) => element.dataset.deliverableId === id)
       ?.focus();
   }, [tab]);
   const labels = useMemo(() => runLabels(view.entries, run), [view, run]);
