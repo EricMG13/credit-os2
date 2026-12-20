@@ -7,6 +7,7 @@ a path outside the submission's own ``files`` folder. A refusal leaves no file b
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -20,7 +21,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -740,12 +741,11 @@ def _unlink_temporary(temp_path: Path) -> None:
         raise Refused("the upload could not be cleaned up; try again") from error
 
 
-def add_file(layout: Layout, sid: str, name: str, body: BinaryIO, length: int) -> str:
-    """Store ``length`` bytes from ``body`` under a safe version of ``name``; return that name.
-
-    The bytes go to a temporary name in the submission folder and are renamed into place on
-    success, so a refusal or a cut-off upload leaves nothing behind. A name already stored is
-    replaced, except for a file opened by ``open_regular`` (a carry), which is refused as taken."""
+@contextlib.contextmanager
+def stage_file(
+    layout: Layout, sid: str, name: str, body: BinaryIO, length: int
+) -> Iterator[tuple[str, Callable[[], None]]]:
+    """Write ``length`` bytes from ``body`` to a temp file and yield ``(stored, place)``."""
     folder = _folder(layout, sid)
     if _is_sealed(folder):
         raise Refused("this submission has been submitted")
@@ -759,7 +759,9 @@ def add_file(layout: Layout, sid: str, name: str, body: BinaryIO, length: int) -
     temp_path = folder / tmp
     try:
         _write(body, temp_path, length)
-        _place(folder, parts, temp_path, replace=not isinstance(body, _Carried))
+        yield stored, lambda: _place(
+            folder, parts, temp_path, replace=not isinstance(body, _Carried)
+        )
     finally:
         # The reservation is released first: a failed unlink must not hold it for the life of the
         # process (it blocks ``seal`` and the sweep).
@@ -770,6 +772,16 @@ def add_file(layout: Layout, sid: str, name: str, body: BinaryIO, length: int) -
                 _PENDING.pop(sid, None)
         _unlink_temporary(temp_path)
     _touch(folder)
+
+
+def add_file(layout: Layout, sid: str, name: str, body: BinaryIO, length: int) -> str:
+    """Store ``length`` bytes from ``body`` under a safe version of ``name``; return that name.
+
+    The bytes go to a temporary name in the submission folder and are renamed into place on
+    success, so a refusal or a cut-off upload leaves nothing behind. A name already stored is
+    replaced, except for a file opened by ``open_regular`` (a carry), which is refused as taken."""
+    with stage_file(layout, sid, name, body, length) as (stored, place):
+        place()
     return stored
 
 

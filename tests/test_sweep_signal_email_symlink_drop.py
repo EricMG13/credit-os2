@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 from collections.abc import Callable, Iterator
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_signal_email_watch import _WinErr, _load_win32_watch
 
 from deploy_workflow.signal import email_watch, ingest, store
 
@@ -225,3 +227,92 @@ def test_reject_symlink_restores_directory_swapped_before_rename(
         assert (link / "keep.txt").read_text(encoding="utf-8") == "dir-content"
         assert not list(claim_dir.iterdir()) and _audit_rows(db) == 0
         assert target.read_text(encoding="utf-8") == "x"
+
+
+@_POSIX_ONLY
+def test_restore_dir_claim_collision_in_incoming_uses_dot_retry(tmp_path: Path) -> None:
+    with _db_env(tmp_path) as (drop, domain, claim_dir, _, db, _):
+        (staged := claim_dir / "c1.claim").mkdir(mode=0o700)
+        (staged / "keep.json").write_bytes(_envelope("spglobal.com", "<keep@v>"))
+        inc_fd = email_watch._dir_open(drop / "incoming")
+        claim_fd = email_watch._dir_open(claim_dir)
+        try:
+            email_watch._restore_dir_claim(inc_fd, claim_fd, "c1.claim", domain.name)
+        finally:
+            os.close(claim_fd)
+            os.close(inc_fd)
+        assert not list(claim_dir.iterdir())
+        (retry_dir,) = list((drop / "incoming").glob(".retry-*"))
+        assert (retry_dir / "keep.json").exists()
+        assert email_watch.watch_drop_dir_once(db, drop, NOW) == email_watch.WatcherOutcome(True)
+        assert (retry_dir / "keep.json").exists() and _audit_rows(db) == 0
+
+
+@_POSIX_ONLY
+def test_restore_dir_claim_retries_on_rename_race(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _db_env(tmp_path) as (drop, domain, claim_dir, _, _, _):
+        domain.rmdir()
+        (staged := claim_dir / "c1.claim").mkdir(mode=0o700)
+        (staged / "keep.json").write_bytes(b"{}")
+        real_rename, raced = os.rename, []
+
+        def collide_once(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+            if dst == "spglobal.com" and not raced:
+                raced.append(True)
+                domain.mkdir(mode=0o700)
+                (domain / "other.json").write_bytes(b"{}")
+                raise OSError(errno.ENOTEMPTY, "not empty")
+            real_rename(src, dst, *args, **kwargs)
+
+        monkeypatch.setattr(os, "rename", collide_once)
+        inc_fd = email_watch._dir_open(drop / "incoming")
+        claim_fd = email_watch._dir_open(claim_dir)
+        try:
+            email_watch._restore_dir_claim(inc_fd, claim_fd, "c1.claim", "spglobal.com")
+        finally:
+            os.close(claim_fd)
+            os.close(inc_fd)
+        assert raced and not list(claim_dir.iterdir())
+        (retry_dir,) = list((drop / "incoming").glob(".retry-*"))
+        assert (retry_dir / "keep.json").exists()
+
+
+def test_win32_reject_symlink_staged_rejects_and_guards_races(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _db_env(tmp_path) as (_, domain, claim_dir, target, db, sid):
+        mod, st = _load_win32_watch(monkeypatch)
+        (domain / "sym.json").symlink_to(target)
+        assert mod._reject_symlink_staged(db, (domain, claim_dir), sid, "sym.json", NOW) is True
+        assert len(st["renames"]) == 1 and len(st["disp"]) == 1 and len(st["closed"]) == 1
+        assert _audit_rows(db) == 1
+
+        (domain / "swap.json").symlink_to(target)
+        with monkeypatch.context() as patch:
+            patch.setattr(mod, "_win_attrs", lambda _h: 0x80)
+            rejected = mod._reject_symlink_staged(db, (domain, claim_dir), sid, "swap.json", NOW)
+            assert rejected is False
+        assert len(st["renames"]) == 1 and len(st["disp"]) == 1 and len(st["closed"]) == 2
+        assert _audit_rows(db) == 1
+
+        (domain / "sym_busy.json").symlink_to(target)
+        with monkeypatch.context() as patch:
+            patch.setattr(mod, "_win_open", lambda *_a, **_k: (_ for _ in ()).throw(_WinErr(32)))
+            assert (
+                mod._reject_symlink_staged(db, (domain, claim_dir), sid, "sym_busy.json", NOW)
+                is False
+            )
+        assert len(st["renames"]) == 1 and len(st["disp"]) == 1 and _audit_rows(db) == 1
+
+        (domain / "sym_err.json").symlink_to(target)
+        monkeypatch.setattr(
+            mod,
+            "audit_fail",
+            lambda *_a, **_k: (_ for _ in ()).throw(store.sqlite3.OperationalError("locked")),
+        )
+        with pytest.raises(store.sqlite3.OperationalError, match="locked"):
+            mod._reject_symlink_staged(db, (domain, claim_dir), sid, "sym_err.json", NOW)
+        assert len(st["renames"]) == 2 and len(st["disp"]) == 1 and len(st["closed"]) == 3
+        assert _audit_rows(db) == 1

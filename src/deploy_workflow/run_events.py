@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 import warnings
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -211,31 +212,97 @@ def append_event(directory: Path, event: str, **fields: str | int | list[str] | 
         warnings.warn(f"run event not recorded: {event}: {error}", RuntimeWarning, stacklevel=2)
 
 
-def read_events(path: Path, limit: int = 4 * 1024 * 1024) -> list[dict[str, Any]]:
-    """Read at most ``limit`` bytes; drop only an unparsable last line (a write in flight).
+_KEY_EVENTS = frozenset(
+    {
+        "launch_started",
+        "module_started",
+        "module_accepted",
+        "delivery_started",
+        "delivered",
+        "stopped",
+        "compaction_multiple",
+        "values_dropped_on_repair",
+        "dropped_values_check_failed",
+        "context_compaction_started",
+        "context_compacted",
+        "compaction_uncharged",
+        "compaction_charge_late",
+    }
+)
 
-    A log larger than ``limit`` yields its newest events (the last ``limit`` bytes, the cut
-    line dropped) with a warning, so the final stop state is never the part lost.
-    An unparsable earlier line raises ValueError naming its line number.
+
+def _parse_event_line(line: str, path_name: str, number: int) -> Any:
+    try:
+        return json.loads(line)
+    except (ValueError, RecursionError) as error:  # nested too deep is not an event either
+        raise ValueError(f"{path_name}: line {number} is not valid JSON") from error
+
+
+def _scan_prefix_events(
+    handle: io.BufferedReader, tail_start: int, path_name: str, limit: int
+) -> tuple[list[dict[str, Any]], int]:
+    handle.seek(0)
+    kept: deque[tuple[dict[str, Any], int]] = deque()
+    retained_bytes = 0
+    last_launch: dict[str, Any] | None = None
+    number = 0
+    while handle.tell() < tail_start:
+        raw_line = handle.readline(tail_start - handle.tell())
+        if not raw_line:
+            break
+        number += 1
+        parsed = _parse_event_line(raw_line.decode("utf-8", errors="replace"), path_name, number)
+        if isinstance(parsed, dict) and parsed.get("event") in _KEY_EVENTS:
+            if parsed.get("event") == "launch_started":
+                last_launch = parsed
+            kept.append((parsed, len(raw_line)))
+            retained_bytes += len(raw_line)
+            while retained_bytes > limit and kept:
+                _, dropped = kept.popleft()
+                retained_bytes -= dropped
+    events = [item for item, _ in kept]
+    if last_launch is not None and not any(e.get("event") == "launch_started" for e in events):
+        events.insert(0, last_launch)
+    return events, number
+
+
+def read_events(path: Path, limit: int = 4 * 1024 * 1024) -> list[dict[str, Any]]:
+    """Read at most ``limit`` bytes of recent events; preserve older state and review markers.
+
+    A log larger than ``limit`` stream-scans older lines to retain launch, module-state,
+    review and stop events, then yields the newest events (the last ``limit`` bytes, the cut
+    line dropped from the tail) with a warning, so concurrent-launch, review and stop state
+    are preserved. An unparsable earlier line raises ValueError naming its line number.
     """
+    prefix_events: list[dict[str, Any]] = []
+    prefix_lines = 0
     with path.open("rb") as handle:
         size = handle.seek(0, io.SEEK_END)
         if size > limit:
-            handle.seek(size - limit - 1)
+            tail_seek = size - limit - 1
+            handle.seek(tail_seek)
             raw = handle.read()
             cut = raw.find(b"\n")
-            raw = raw[cut + 1 :] if cut >= 0 else b""
-            _LOG.warning("%s exceeds %d bytes; older events omitted", path, limit)
+            if cut >= 0:
+                tail_start = tail_seek + cut + 1
+                raw = raw[cut + 1 :]
+                prefix_events, prefix_lines = _scan_prefix_events(
+                    handle, tail_start, path.name, limit
+                )
+            else:
+                raw = b""
+            _LOG.warning("%s exceeds %d bytes; older non-state events omitted", path, limit)
         else:
             handle.seek(0)
             raw = handle.read(limit)
     lines = raw.decode("utf-8", errors="replace").splitlines()
-    events: list[dict[str, Any]] = []
-    for number, line in enumerate(lines, start=1):
+    events = prefix_events
+    for offset, line in enumerate(lines, start=1):
+        number = prefix_lines + offset
         try:
             events.append(json.loads(line))
         except (ValueError, RecursionError) as error:  # nested too deep is not an event either
-            if number == len(lines):
+            if offset == len(lines):
                 break
             raise ValueError(f"{path.name}: line {number} is not valid JSON") from error
     return events

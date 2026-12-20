@@ -111,7 +111,7 @@ def _open_regular_inside(folder: Path, parts: list[str], relative: str) -> int:
             raise _open_error(error, relative) from error
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        cur_fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        cur_fd = os.open(folder, dir_flags)
     except OSError as error:
         raise _open_error(error, relative) from error
     try:

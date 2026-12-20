@@ -100,3 +100,36 @@ def test_read_inside_refuses_intermediate_directory_swapped_to_symlink(
     with pytest.raises(Refused, match="is a link"):
         read_inside(folder, "deliveries/d1/view.json")
     assert swapped
+
+
+def test_read_inside_refuses_run_folder_swapped_to_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
+        pytest.skip("platform lacks O_NOFOLLOW or dir_fd open")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "workflow.json").write_text("{}", encoding="utf-8")
+    folder = tmp_path / "run"
+    folder.mkdir()
+    target = folder / "workflow.json"
+    target.write_text('{"ok": true}', encoding="utf-8")
+    real_lstat = os.lstat
+    swapped = False
+
+    def swap_folder_after_lstat(
+        path: Path | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        nonlocal swapped
+        st = real_lstat(path, *args, **kwargs)
+        if Path(path) == target and not swapped:
+            swapped = True
+            target.unlink()
+            folder.rmdir()
+            folder.symlink_to(outside)
+        return st
+
+    monkeypatch.setattr(os, "lstat", swap_folder_after_lstat)
+    with pytest.raises(Refused, match="is a link"):
+        read_inside(folder, "workflow.json")
+    assert swapped

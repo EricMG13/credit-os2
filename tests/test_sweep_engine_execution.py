@@ -252,6 +252,37 @@ def test_swapped_child_between_cleanup_stat_and_rmdir_is_not_deleted(
     assert any("replaced during create" in r.getMessage() for r in caplog.records)
 
 
+@_FD_ONLY
+def test_swapped_directory_with_preexisting_snapshots_is_not_cleaned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    directory = runs / "exec"
+    preexisting = tmp_path / "preexisting"
+    (preexisting / "snapshots").mkdir(parents=True)
+    (preexisting / "snapshots" / "keep.txt").write_text("mine", encoding="utf-8")
+    (preexisting / "current").write_text("keep-current", encoding="utf-8")
+    (preexisting / ".tmp-keep").write_text("keep-tmp", encoding="utf-8")
+    real_open_child = execution._open_child_dir
+    swapped: list[bool] = []
+
+    def swap_before_open(parent_fd: int, name: str) -> int:
+        if name == "exec" and not swapped:
+            swapped.append(True)
+            directory.rename(runs / "exec-made")
+            preexisting.rename(directory)
+        return real_open_child(parent_fd, name)
+
+    monkeypatch.setattr(execution, "_open_child_dir", swap_before_open)
+    with pytest.raises(FileExistsError):
+        Execution.create(directory, _pack())
+    assert swapped
+    assert (directory / "snapshots" / "keep.txt").read_text(encoding="utf-8") == "mine"
+    assert (directory / "current").read_text(encoding="utf-8") == "keep-current"
+    assert (directory / ".tmp-keep").read_text(encoding="utf-8") == "keep-tmp"
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="platform has no mkfifo")
 def test_read_existing_fd_refuses_fifo_without_blocking(tmp_path: Path) -> None:
     os.mkfifo(tmp_path / "pipe")

@@ -706,23 +706,23 @@ def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]
     accept = ", ".join(sorted(media))
     kind = _Kind("filing document", accept, DOCUMENT_BYTES, DOCUMENT_SECONDS, media, False, True)
     body = _get(desk, url, kind)
-    stored = submissions.add_file(
+    with submissions.stage_file(
         layout, sid, _stored_name(filing, row), io.BytesIO(body), len(body)
-    )
-    origin = Origin(
-        name=stored,
-        sha256=hashlib.sha256(body).hexdigest(),
-        provider=public_origin.PROVIDER_SEC,
-        url=url,
-        cik=ten,
-        accession=filing.accession,
-        form=filing.form,
-        filed=filing.filed,
-        document=row.document,
-        document_type=row.type,
-        fetched_at=desk.wiring.now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    )
-    record(layout, sid, origin)
+    ) as (stored, place):
+        origin = Origin(
+            name=stored,
+            sha256=hashlib.sha256(body).hexdigest(),
+            provider=public_origin.PROVIDER_SEC,
+            url=url,
+            cik=ten,
+            accession=filing.accession,
+            form=filing.form,
+            filed=filing.filed,
+            document=row.document,
+            document_type=row.type,
+            fetched_at=desk.wiring.now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        _commit_record(layout, sid, origin, place=place)
     return {"name": stored, "origin": origin.shown()}
 
 
@@ -770,14 +770,16 @@ def _drop_failed(
         try:
             sha = record.sha256
             ours = sha if isinstance(sha, str) and _SHA256_TEXT.fullmatch(sha) else given
-            earlier = any(  # an accepted record already holds these very bytes under this name
-                held.name == name and held.sha256 == ours for held in _read_manifest(files.parent)
+            current = public_origin.file_sha256(target)
+            earlier = any(  # an accepted record already holds these bytes or the standing file
+                held.name == name and held.sha256 in (ours, current)
+                for held in _read_manifest(files.parent)
             )
             kept_earlier = earlier
             if (
                 ours is not None
                 and not earlier
-                and public_origin.file_sha256(target) == ours  # not stored since
+                and current == ours  # not stored since
             ):
                 target.unlink()
                 for parent in target.parents:  # no empty folder is left where a file was
@@ -799,6 +801,68 @@ def _drop_failed(
             log.warning("public sources: an answer of %s was not removed: %s", name, error)
 
 
+def _restore_manifest(manifest: Path, prior: bytes | None, sid: str) -> None:
+    try:
+        if prior is None:
+            manifest.unlink(missing_ok=True)
+        else:
+            public_origin.write_atomic(manifest, prior)
+    except OSError as error:
+        log.warning("public sources: manifest rollback failed for %s: %s", sid, error)
+
+
+def _commit_record(
+    layout: Layout,
+    sid: str,
+    item: public_origin.Record,
+    answers: Mapping[str, bytes] | None = None,
+    *,
+    place: Callable[[], None] | None = None,
+) -> None:
+    files = submissions.files_folder(layout, sid)
+    folder = files.parent
+    wrote: list[str] = []
+    given = None if place is not None else _stored_sha(files, item.name)
+    with _MANIFEST_LOCK:
+        try:
+            if sid in _CARRYING:  # a carry's records and copies are not to be crossed by this one
+                raise ValueError("a carry onto the draft is running")
+            if place is None and _stored_sha(files, item.name) != item.sha256:
+                raise ValueError("the stored file is no longer the fetched one")
+            _checked(item, answers or {})
+            for sha256, body in (answers or {}).items():
+                wrote.append(sha256)
+                public_origin.write_atomic(
+                    public_origin.plain_folder(folder / public_origin.SUBMISSION_ANSWERS) / sha256,
+                    body,
+                )
+            manifest = folder / MANIFEST
+            prior_records = _read_manifest(folder)
+            prior = manifest.read_bytes() if place is not None and manifest.exists() else None
+            kept = [held for held in prior_records if held.name != item.name]
+            public_origin.write_atomic(manifest, public_origin.dumps([*kept, item]))
+            if place is not None:
+                try:
+                    place()
+                except BaseException:
+                    _restore_manifest(manifest, prior, sid)
+                    raise
+        except (ValueError, TypeError, OSError) as error:  # TypeError: a field of a wrong type
+            log.warning("public sources: the record of %s could not be kept (%s)", sid, error)
+            try:  # a seal since may have moved the files
+                files = submissions.files_folder(layout, sid)
+            except Refused:
+                log.warning(
+                    "public sources: the files of %s could not be found again after a failed "
+                    "record; cleaning the folder read at entry",
+                    sid,
+                )
+            _drop_failed(files, item, wrote, given)
+            raise Refused(
+                "The file was fetched but its origin could not be kept; try again."
+            ) from None
+
+
 def record(
     layout: Layout,
     sid: str,
@@ -810,39 +874,7 @@ def record(
     cannot be written, or does not check, is a ``Refused`` that takes the file (open or sealed,
     wherever it was added) and the answers written by this call with it, so no fetched file is
     held without its origin."""
-    files = submissions.files_folder(layout, sid)
-    folder = files.parent
-    wrote: list[str] = []
-    given = _stored_sha(files, record.name)  # the file this call was given, as it is now
-    with _MANIFEST_LOCK:
-        try:
-            if sid in _CARRYING:  # a carry's records and copies are not to be crossed by this one
-                raise ValueError("a carry onto the draft is running")
-            if _stored_sha(files, record.name) != record.sha256:  # not the bytes it describes
-                raise ValueError("the stored file is no longer the fetched one")
-            _checked(record, answers or {})
-            for sha256, body in (answers or {}).items():
-                wrote.append(sha256)
-                public_origin.write_atomic(
-                    public_origin.plain_folder(folder / public_origin.SUBMISSION_ANSWERS) / sha256,
-                    body,
-                )
-            kept = [held for held in _read_manifest(folder) if held.name != record.name]
-            public_origin.write_atomic(folder / MANIFEST, public_origin.dumps([*kept, record]))
-        except (ValueError, TypeError, OSError) as error:  # TypeError: a field of a wrong type
-            log.warning("public sources: the record of %s could not be kept (%s)", sid, error)
-            try:  # a seal since may have moved the files
-                files = submissions.files_folder(layout, sid)
-            except Refused:
-                log.warning(
-                    "public sources: the files of %s could not be found again after a failed "
-                    "record; cleaning the folder read at entry",
-                    sid,
-                )
-            _drop_failed(files, record, wrote, given)
-            raise Refused(
-                "The file was fetched but its origin could not be kept; try again."
-            ) from None
+    _commit_record(layout, sid, record, answers)
 
 
 def listed(layout: Layout, sid: str) -> list[dict[str, str]]:

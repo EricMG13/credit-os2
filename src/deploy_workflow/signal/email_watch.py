@@ -167,17 +167,21 @@ if sys.platform != "win32":
         with os.fdopen(h_fd, "rb") as handle:
             return handle.read(EMAIL_MAX_BYTES + 1)
 
+    _DIR_COLLISION_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR)
+
     def _restore_dir_claim(src_fd: int, claim_fd: int, cname: str, fn: str) -> None:
-        # stdlib lacks RENAME_NOREPLACE; stat + fallback avoids clobbering a concurrent target,
-        # though a retry-* dir in incoming/ is polled as a domain dir on the next pass.
+        # stdlib lacks RENAME_NOREPLACE; stat + retry on collision avoids clobbering a concurrent
+        # target, and a dot-prefixed .retry-* name prevents poll_once treating it as unknown domain.
         for attempt in range(_RESTORE_ATTEMPTS):
-            target = fn if attempt == 0 else f"retry-{uuid4().hex}"
+            target = fn if attempt == 0 else f".retry-{uuid4().hex}"
             try:
                 os.stat(target, dir_fd=src_fd, follow_symlinks=False)
             except FileNotFoundError:
                 try:
                     os.rename(cname, target, src_dir_fd=claim_fd, dst_dir_fd=src_fd)
                 except OSError as err:
+                    if err.errno in _DIR_COLLISION_ERRNOS:
+                        continue
                     log.warning("drop_dir dir restore %s failed (%s)", cname, err)
                     return
                 if attempt > 0:
@@ -529,6 +533,10 @@ else:
             h = _win_open(src_ctx / name, 0x80110000, 0, 3, 0x02200000)
         except FileNotFoundError:
             return False
+        except OSError as err:
+            if getattr(err, "winerror", None) in (32, 33):
+                return False
+            raise
         dispose = False
         try:
             if not (_win_attrs(h) & 0x400):

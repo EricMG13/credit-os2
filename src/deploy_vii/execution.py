@@ -722,29 +722,17 @@ def _unlink_known_entries(dir_fd: int, folder: Path, names: Iterable[str]) -> No
 
 
 def _cleanup_subdir(dir_fd: int, child: str, captured_fd: int | None, directory: Path) -> None:
-    sub_fd = captured_fd
-    opened = False
-    if sub_fd is None:
-        try:
-            sub_fd = _open_child_dir(dir_fd, child)
-        except FileNotFoundError:
-            return
-        except OSError as error:
-            _log_failed_cleanup(os.open, str(directory / child), error)
-            return
-        opened = True
+    if captured_fd is None:
+        return
     try:
         current = os.stat(child, dir_fd=dir_fd, follow_symlinks=False)
-        if not _same_inode(os.fstat(sub_fd), current):
+        if not _same_inode(os.fstat(captured_fd), current):
             _log_failed_cleanup(os.stat, str(directory / child), OSError("subdirectory replaced"))
             return
-        _unlink_known_entries(sub_fd, directory / child, os.listdir(sub_fd))
+        _unlink_known_entries(captured_fd, directory / child, os.listdir(captured_fd))
     except OSError as error:
         _log_failed_cleanup(os.listdir, str(directory / child), error)
         return
-    finally:
-        if opened:
-            os.close(sub_fd)
     try:
         os.rmdir(child, dir_fd=dir_fd)
     except OSError as error:
@@ -756,6 +744,8 @@ def _cleanup_created(
     parent_fd: int | None,
     dir_fd: int | None,
     child_fds: Mapping[str, int] | None = None,
+    *,
+    wrote_initial: bool = False,
 ) -> None:
     if parent_fd is None:
         shutil.rmtree(directory, onexc=_log_failed_cleanup)
@@ -768,14 +758,15 @@ def _cleanup_created(
     known = child_fds or {}
     for child in ("snapshots", "blobs"):
         _cleanup_subdir(dir_fd, child, known.get(child), directory)
-    try:
-        top_entries = [
-            name for name in os.listdir(dir_fd) if name == "current" or name.startswith(".tmp-")
-        ]
-    except OSError as error:
-        _log_failed_cleanup(os.listdir, str(directory), error)
-        top_entries = []
-    _unlink_known_entries(dir_fd, directory, top_entries)
+    if wrote_initial:
+        try:
+            top_entries = [
+                name for name in os.listdir(dir_fd) if name == "current" or name.startswith(".tmp-")
+            ]
+        except OSError as error:
+            _log_failed_cleanup(os.listdir, str(directory), error)
+            top_entries = []
+        _unlink_known_entries(dir_fd, directory, top_entries)
     if not _is_same_dir_entry(dir_fd, parent_fd, directory):
         return
     try:
@@ -822,6 +813,7 @@ class Execution:
         parent_fd: int | None = None
         dir_fd: int | None = None
         child_fds: dict[str, int] = {}
+        wrote_initial = False
         if by_fd:
             directory.parent.mkdir(parents=True, exist_ok=True)
             parent_fd = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -840,6 +832,7 @@ class Execution:
                         os.mkdir(child, dir_fd=dir_fd)
                         child_fds[child] = _open_child_dir(dir_fd, child)
                 store = cls(directory)
+                wrote_initial = True
                 _write_initial(store, pack, directory, dir_fd, child_fds)
                 if dir_fd is not None and parent_fd is not None:
                     _require_same_directory(dir_fd, parent_fd, directory)
@@ -847,7 +840,9 @@ class Execution:
                 # best-effort cleanup: a failed removal is logged; the original error is
                 # re-raised. Through the parent fd, a parent swapped for a symlink since the
                 # mkdir cannot redirect the removal outside the tree this call built.
-                _cleanup_created(directory, parent_fd, dir_fd, child_fds)
+                _cleanup_created(
+                    directory, parent_fd, dir_fd, child_fds, wrote_initial=wrote_initial
+                )
                 raise
         finally:
             for descriptor in (*child_fds.values(), dir_fd, parent_fd):
