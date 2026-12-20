@@ -11,12 +11,14 @@ from concurrent.futures import Future
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Literal
-from urllib.parse import SplitResult, parse_qs
+from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import chat, files, holds, inputs
@@ -30,9 +32,19 @@ from deploy_workflow.iq.runtime import (
     Seat,
     SeatUnavailable,
 )
-from deploy_workflow.iq.spend import LabelWouldRise, Refused, Sent, Spend, month_of
+from deploy_workflow.iq.spend import (
+    BudgetState,
+    BudgetTooLow,
+    LabelWouldRise,
+    NoSummary,
+    Refused,
+    Sent,
+    Spend,
+    SummaryRefused,
+    month_of,
+)
 
-from . import iq
+from . import auth_gate, iq
 from .iq_tools import ToolDeps, pins_for
 
 MAX_BODY = 64 * 1024
@@ -44,11 +56,27 @@ SYSTEM: Final[str] = (
 _LOG = logging.getLogger(__name__)
 _SEAT_CHECK_S = 10.0
 _PICKER_LIMIT = 20
+_EVENTS_LIMIT = 500
+_MAX_EVENT_WAIT_S = 25
+_MAX_EVENT_AFTER = (1 << 63) - 1
+_MAX_ENCODED_NAME = 4096
+_FILE_CHUNK = 64 * 1024
+_BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_DIGITS = re.compile(r"[0-9]+")
+_POSITIVE_ID = re.compile(r"[1-9][0-9]{0,18}", re.ASCII)
+_LIMIT_USD = re.compile(r"(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?", re.ASCII)
+_PERCENT = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,2})?", re.ASCII)
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
 _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
 _SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
 _SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
+_SESSION_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/events")
 _SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
+_SESSION_FILES_ROUTE = re.compile(r"/sessions/([^/]+)/files")
+_SESSION_CONTINUE_ROUTE = re.compile(r"/sessions/([^/]+)/continue")
+_ADMIN_STOP_CLEAR_ROUTE = re.compile(r"/admin/stops/([^/]+)/clear")
+_ADMIN_BUDGET_ROUTE = re.compile(r"/admin/budgets/([^/]+)")
+_ADMIN_HOLD_SETTLE_ROUTE = re.compile(r"/admin/holds/([^/]+)/settle")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
@@ -87,6 +115,7 @@ _EXTRA_CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "unauthorized": (401, "Sign in first."),
         "body_length_required": (411, "A request body needs Content-Length."),
         "body_too_large": (413, "A request body is at most 64 KiB."),
+        "file_too_large": (413, "A file is at most 10 MiB."),
     }
 )
 
@@ -160,7 +189,7 @@ def _access(
     raise _error("forbidden")
 
 
-def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
+def _accounts_ro(accounts_dir: Path) -> tuple[Account, ...]:
     if not accounts_dir.is_absolute() or accounts_dir.is_symlink():
         raise account_store.StoreError("invalid account store folder")
     db_path = accounts_dir / "accounts.db"
@@ -183,10 +212,15 @@ def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
                 raise account_store.StoreError(f"the account store {db_path} is not migrated")
 
         account_store._retry_locked(_verify)
-        return {
-            p.id: account_store.effective_analyst_name(p) or p.display_name
-            for p in account_store.list_accounts(db)
-        }
+        return tuple(account_store.list_accounts(db))
+
+
+def _display_name(account: Account) -> str:
+    return account_store.effective_analyst_name(account) or account.display_name
+
+
+def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
+    return {p.id: _display_name(p) for p in _accounts_ro(accounts_dir)}
 
 
 def _message_reply(message: chat.Message) -> dict[str, object]:
@@ -207,6 +241,16 @@ def _message_reply(message: chat.Message) -> dict[str, object]:
             {"key": p.key, "run": p.run, "digest": p.digest, "label": p.label} for p in message.pins
         ],
         "flags": list(message.flags),
+    }
+
+
+def _budget_payload(budget: BudgetState) -> dict[str, object]:
+    return {
+        "percent": budget.percent,
+        "state": budget.state,
+        "cause": budget.cause,
+        "since": budget.since,
+        "remedy": budget.remedy,
     }
 
 
@@ -231,13 +275,7 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
             {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
             for f in files.files_of(db, s.id)
         ],
-        "budget": {
-            "percent": budget.percent,
-            "state": budget.state,
-            "cause": budget.cause,
-            "since": budget.since,
-            "remedy": budget.remedy,
-        },
+        "budget": _budget_payload(budget),
     }
     if owner:
         reads = chat.admin_reads(db, s.id)
@@ -401,6 +439,15 @@ def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
         raise _error("runtime_unavailable") from None
 
 
+def _conflict_reply(
+    db: sqlite3.Connection, deps: Deps, account: Account, session_id: str, now: datetime
+) -> http_base.Reply:
+    current = _access(db, account, session_id, "write")
+    cur = _session_reply(db, current, deps.spend, deps.tools.accounts, now, owner=True)
+    msg = CODES["revision_conflict"][1]
+    return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
+
+
 def _reserve_message(
     deps: Deps,
     account: Account,
@@ -424,12 +471,7 @@ def _reserve_message(
                 now=now,
             )
         except chat.RevConflict:
-            cur = _session_reply(
-                db, chat.session(db, found.id), deps.spend, deps.tools.accounts, now, owner=True
-            )
-            msg = CODES["revision_conflict"][1]
-            conflict = {"error": "revision_conflict", "message": msg, "current": cur}
-            raise http_base.Reply(409, conflict) from None
+            raise _conflict_reply(db, deps, account, found.id, now) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
@@ -455,6 +497,268 @@ def _post_session_messages(
     deps.runner.start(session_id, result.answer.id)
     out = {"rev": new_rev, "messageId": result.answer.id, "lastSeq": last_seq}
     return http_base.Reply(202, out)
+
+
+def _parse_query(query: str) -> dict[str, list[str]]:
+    try:
+        return parse_qs(query, keep_blank_values=True, max_num_fields=16)
+    except ValueError:
+        raise _error("invalid_request") from None
+
+
+def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> int:
+    values = params.get(key)
+    if values is None:
+        return 0
+    if len(values) != 1 or not _DIGITS.fullmatch(values[0]) or len(values[0]) > len(str(ceiling)):
+        raise _error("invalid_request")
+    value = int(values[0])
+    if value > ceiling:
+        raise _error("invalid_request")
+    return value
+
+
+def _read_events(deps: Deps, session_id: str, after: int) -> chat.Batch:
+    with deps.store.read() as db:
+        return chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+
+
+def _events_reply(batch: chat.Batch) -> http_base.Reply:
+    return http_base.Reply(
+        200,
+        {
+            "events": [
+                {
+                    "seq": event.seq,
+                    "messageId": event.message_id,
+                    "kind": event.kind,
+                    "body": event.body,
+                }
+                for event in batch.events
+            ],
+            "lastSeq": batch.last_seq,
+            "more": batch.more,
+        },
+    )
+
+
+def _live_account(handler: http_base.Handler, deps: Deps, account: Account) -> Account:
+    local_user_id = getattr(handler, "local_user_id", None)
+    token: str | None = None
+    if local_user_id is None:
+        cookie_name = auth_gate.session_cookie_name(handler)
+        token = auth_gate.session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
+        if token is None:
+            raise _error("unauthorized")
+    with closing(account_store.open_db(deps.tools.accounts, create=False)) as adb:
+        fresh = (
+            sessions.session_account(adb, token, now=deps.clock())
+            if token is not None
+            else account_store.account_by_id(adb, account.id)
+        )
+    if fresh is None or fresh.disabled:
+        raise _error("unauthorized")
+    return fresh
+
+
+def _get_session_events(
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    url: SplitResult,
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    params = _parse_query(url.query)
+    after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
+    wait = _parse_query_int(params, "wait", _MAX_EVENT_WAIT_S)
+    seen = deps.waiters.generation(session_id)
+    batch = _read_events(deps, session_id, after)
+    if batch.events or wait == 0 or not deps.waiters.enter(account.id):
+        return _events_reply(batch)
+    try:
+        deps.waiters.wait(session_id, seen, wait)
+    finally:
+        deps.waiters.leave(account.id)
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        _access(db, fresh, session_id, "write")
+        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+    return _events_reply(batch)
+
+
+@dataclass(frozen=True)
+class _FileMeta:
+    name: str
+    mark: chat.Label
+    rev: int
+    replaces: int | None
+    accept_private: bool
+
+
+def _file_content_length(handler: http_base.Handler) -> int:
+    try:
+        length = handler.content_length()
+    except http_base.Reply as error:
+        code = "body_length_required" if error.status == 411 else "invalid_request"
+        raise _error(code) from None
+    if length > files.MAX_BYTES:
+        raise _error("file_too_large")
+    return length
+
+
+def _read_file_body(handler: http_base.Handler, length: int) -> bytes:
+    body = http_base.Body(handler.rfile)
+    buf = bytearray()
+    remaining = length
+    while remaining > 0:
+        chunk = body.read(min(_FILE_CHUNK, remaining))
+        if not chunk:
+            raise _error("invalid_request")
+        buf.extend(chunk)
+        remaining -= len(chunk)
+    return bytes(buf)
+
+
+def _parse_file_name(handler: http_base.Handler) -> str:
+    values = handler.headers.get_all("X-IQ-File-Name") or []
+    if len(values) != 1:
+        raise _error("invalid_request")
+    raw_name = values[0]
+    if len(raw_name) > _MAX_ENCODED_NAME or _BAD_PERCENT.search(raw_name):
+        raise _error("invalid_request")
+    try:
+        name = unquote(raw_name, encoding="utf-8", errors="strict")
+    except UnicodeDecodeError:
+        raise _error("invalid_request") from None
+    try:
+        files._check_name(name)
+    except ValueError:
+        raise _error("invalid_request") from None
+    return name
+
+
+def _parse_file_mark(handler: http_base.Handler) -> chat.Label:
+    values = handler.headers.get_all("X-IQ-File-Mark") or []
+    if len(values) > 1:
+        raise _error("invalid_request")
+    try:
+        return files._check_mark(values[0] if values else None)
+    except files.Unmarked:
+        raise _error("unmarked") from None
+
+
+def _parse_header_int(handler: http_base.Handler, header: str) -> int:
+    values = handler.headers.get_all(header) or []
+    if len(values) != 1:
+        raise _error("invalid_request")
+    text = values[0].strip(" \t")
+    if not _DIGITS.fullmatch(text) or len(text) > len(str(_MAX_EVENT_AFTER)):
+        raise _error("invalid_request")
+    value = int(text)
+    if value > _MAX_EVENT_AFTER:
+        raise _error("invalid_request")
+    return value
+
+
+def _parse_optional_int(handler: http_base.Handler, header: str) -> int | None:
+    if header not in handler.headers:
+        return None
+    return _parse_header_int(handler, header)
+
+
+def _parse_header_bool(handler: http_base.Handler, header: str) -> bool:
+    values = handler.headers.get_all(header) or []
+    if not values:
+        return False
+    if len(values) == 1 and (text := values[0].strip(" \t")) in ("true", "false"):
+        return text == "true"
+    raise _error("invalid_request")
+
+
+def _parse_file_headers(handler: http_base.Handler) -> _FileMeta:
+    return _FileMeta(
+        name=_parse_file_name(handler),
+        mark=_parse_file_mark(handler),
+        rev=_parse_header_int(handler, "X-IQ-Rev"),
+        replaces=_parse_optional_int(handler, "X-IQ-Replaces"),
+        accept_private=_parse_header_bool(handler, "X-IQ-Accept-Private"),
+    )
+
+
+def _preflight_attach(db: sqlite3.Connection, found: Session, meta: _FileMeta) -> None:
+    if found.rev != meta.rev:
+        return
+    if meta.replaces is not None:
+        try:
+            files._check_replacement(db, found.id, meta.replaces, meta.mark)
+        except chat.Missing:
+            raise _error("not_found") from None
+        except files.StaleReplacement:
+            raise _error("invalid_request") from None
+        except files.MarkLowered:
+            raise _error("mark_lowered") from None
+    if found.label == "public" and meta.mark == "private" and not meta.accept_private:
+        raise _error("label_would_rise")
+
+
+def _attach_file(
+    deps: Deps, account: Account, session_id: str, meta: _FileMeta, data: bytes
+) -> files.StoredFile:
+    now = deps.clock()
+    try:
+        return files.attach(
+            deps.store,
+            deps.files,
+            session_id,
+            rev=meta.rev,
+            name=meta.name,
+            data=data,
+            mark=meta.mark,
+            replaces=meta.replaces,
+            accept_private=meta.accept_private,
+            now=now,
+        )
+    except files.Unmarked:
+        raise _error("unmarked") from None
+    except files.MarkLowered:
+        raise _error("mark_lowered") from None
+    except LabelWouldRise:
+        raise _error("label_would_rise") from None
+    except chat.Missing:
+        raise _error("not_found") from None
+    except chat.RevConflict:
+        with deps.store.read() as db:
+            raise _conflict_reply(db, deps, account, session_id, now) from None
+    except (files.StaleReplacement, ValueError, TypeError):
+        raise _error("invalid_request") from None
+
+
+def _post_session_files(
+    handler: http_base.Handler, deps: Deps, account: Account, session_id: str
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    length = _file_content_length(handler)
+    meta = _parse_file_headers(handler)
+    data = _read_file_body(handler, length)
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        found = _access(db, fresh, session_id, "write")
+        _preflight_attach(db, found, meta)
+    stored = _attach_file(deps, fresh, session_id, meta, data)
+    deps.waiters.bump(session_id)
+    return http_base.Reply(
+        201,
+        {
+            "id": stored.id,
+            "name": stored.name,
+            "mark": stored.mark,
+            "state": stored.state,
+            "rev": meta.rev + 1,
+        },
+    )
 
 
 def _post_session_stop(
@@ -488,8 +792,121 @@ def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Rep
     return http_base.Reply(200, {"issuers": matched[:_PICKER_LIMIT]})
 
 
+def _dispatch_session_get(
+    handler: http_base.Handler,
+    path: str,
+    url: SplitResult,
+    deps: Deps,
+    account: Account,
+) -> http_base.Reply | None:
+    if match := _SESSION_ROUTE.fullmatch(path):
+        return _get_session(deps, account, match[1])
+    if match := _SESSION_EVENTS_ROUTE.fullmatch(path):
+        return _get_session_events(handler, deps, account, match[1], url)
+    return None
+
+
+def _parse_continue_body(raw: bytes | None) -> int:
+    body = _parse_strict_json(raw, frozenset({"rev"}))
+    rev = body.get("rev")
+    if isinstance(rev, bool) or not isinstance(rev, int):
+        raise _error("invalid_request")
+    return rev
+
+
+def _reserve_continue(
+    deps: Deps, account: Account, session_id: str, attempt: tuple[int, int | None, bool]
+) -> tuple[http_base.Reply | None, int | None, str, str]:
+    rev, seat_tokens, seat_checked = attempt
+    now = deps.clock()
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        current = chat.session(db, found.id)
+        if not seat_checked and current.sdk_session_id and current.rev == rev:
+            running = db.execute(
+                "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
+                (found.id, *chat.RUNNING),
+            ).fetchone()
+            if running is None:
+                return None, None, "", current.model
+        try:
+            result = deps.spend.reserve_summary(
+                db, found, rev=rev, seat_tokens=seat_tokens, now=now
+            )
+        except chat.RevConflict:
+            raise _conflict_reply(db, deps, account, found.id, now) from None
+        except chat.Running:
+            raise _error("answer_running") from None
+        except holds.ModelUnavailable:
+            raise _error("model_unavailable") from None
+        if isinstance(result, SummaryRefused):
+            body = {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+            return http_base.Reply(402, body), None, "", ""
+        if isinstance(result, NoSummary):
+            budget = deps.spend.budget(db, found.owner_id, month_of(now))
+            model = budget[1] if budget is not None else found.model
+            dest = chat.continue_into(
+                db,
+                found.id,
+                model=model,
+                base_bytes=deps.runner.base_bytes,
+                opening=None,
+                now=now,
+            )
+            dest_body = {"id": dest.id, "label": dest.label, "rev": dest.rev}
+            return http_base.Reply(201, dest_body), None, dest.id, ""
+        new_rev = chat.session(db, found.id).rev
+        last_seq = chat.last_seq(db, found.id)
+        reply = http_base.Reply(
+            202, {"messageId": result.answer.id, "rev": new_rev, "lastSeq": last_seq}
+        )
+        return reply, result.answer.id, "", ""
+
+
+def _post_session_continue(
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    raw: bytes | None,
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    rev = _parse_continue_body(raw)
+    now = deps.clock()
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "write")
+        if found.rev != rev:
+            raise _conflict_reply(db, deps, account, found.id, now)
+    live, seat_tokens, seat_checked = account, None, False
+    model: str | None = found.model if found.sdk_session_id else None
+    for _ in range(2):
+        if model is not None:
+            seat_tokens = _check_seat(deps, live.id, model)
+            live = _live_account(handler, deps, live)
+            seat_checked = True
+        reply, message_id, dest_id, model = _reserve_continue(
+            deps, live, session_id, (rev, seat_tokens, seat_checked)
+        )
+        if reply is not None:
+            break
+    if reply is None:
+        raise RuntimeError("continue retry exhausted")
+    if reply.status != 402:
+        deps.waiters.bump(session_id)
+    if dest_id:
+        deps.waiters.bump(dest_id)
+    if message_id is not None:
+        deps.runner.start(session_id, message_id)
+    return reply
+
+
 def _dispatch_session_post(
-    path: str, deps: Deps, account: Account, raw: bytes | None
+    handler: http_base.Handler,
+    path: str,
+    deps: Deps,
+    account: Account,
+    raw: bytes | None,
 ) -> http_base.Reply | None:
     if match := _SESSION_READ_ROUTE.fullmatch(path):
         return _post_session_read(deps, account, match[1], raw)
@@ -497,27 +914,263 @@ def _dispatch_session_post(
         return _post_session_messages(deps, account, match[1], raw)
     if match := _SESSION_STOP_ROUTE.fullmatch(path):
         return _post_session_stop(deps, account, match[1], raw)
+    if match := _SESSION_CONTINUE_ROUTE.fullmatch(path):
+        return _post_session_continue(handler, deps, account, match[1], raw)
+    return None
+
+
+def _get_budget(deps: Deps, account: Account) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    now = deps.clock()
+    with deps.store.read() as db:
+        state = deps.spend.state(db, account.id, now=now)
+    return http_base.Reply(200, _budget_payload(state))
+
+
+def _require_admin(account: Account) -> None:
+    if account.profile_type != "admin":
+        raise _error("forbidden")
+
+
+def _parse_positive_id(raw_id: str) -> int:
+    if not _POSITIVE_ID.fullmatch(raw_id):
+        raise _error("not_found")
+    value = int(raw_id)
+    if value > _MAX_EVENT_AFTER:
+        raise _error("not_found")
+    return value
+
+
+def _parse_strict_json(raw: bytes | None, allowed_keys: frozenset[str]) -> dict[str, object]:
+    body = _parse_json_object(raw)
+    if set(body) - allowed_keys:
+        raise _error("invalid_request")
+    return body
+
+
+def _admin_account_ref(account_id: int, names: Mapping[int, str]) -> dict[str, object]:
+    return {"id": account_id, "name": names.get(account_id, f"Account {account_id}")}
+
+
+def _get_admin_stops(deps: Deps, account: Account) -> http_base.Reply:
+    _require_admin(account)
+    all_accounts = _accounts_ro(deps.tools.accounts)
+    names = {acct.id: _display_name(acct) for acct in all_accounts}
+    analysts = [
+        acct
+        for acct in all_accounts
+        if acct.profile_type in ("analyst", "admin") and not acct.disabled
+    ]
+    now = deps.clock()
+    month = month_of(now)
+    with deps.store.read() as db:
+        stops = deps.spend.open_stops(db)
+        unknown = deps.spend.unknown_holds(db)
+        unattributed = deps.spend.unattributed(db)
+        settings = deps.spend.settings(db)
+        highest_ratio = deps.spend.highest_ratio(db)
+        analyst_rows = []
+        for acct in analysts:
+            budget = deps.spend.budget(db, acct.id, month)
+            model = budget[1] if budget is not None else holds.DEFAULT_MODEL
+            state = deps.spend.state(db, acct.id, now=now)
+            analyst_rows.append(
+                {
+                    "account": {"id": acct.id, "name": names[acct.id]},
+                    "percent": state.percent,
+                    "state": state.state,
+                    "cause": state.cause,
+                    "model": model,
+                }
+            )
+    return http_base.Reply(
+        200,
+        {
+            "stops": [
+                {
+                    "id": s.id,
+                    "account": _admin_account_ref(s.account_id, names),
+                    "cause": s.cause,
+                    "month": s.month,
+                    "at": s.opened_at,
+                    "action": "clear",
+                }
+                for s in stops
+            ],
+            "unknown": [
+                {
+                    "holdId": h.hold_id,
+                    "account": _admin_account_ref(h.account_id, names),
+                    "at": h.at,
+                    "seenPercent": h.seen_percent,
+                }
+                for h in unknown
+            ],
+            "unattributed": unattributed,
+            "analysts": analyst_rows,
+            "settings": {"cap": settings.cap, "allowance": settings.allowance},
+            "highestRatio": highest_ratio,
+        },
+    )
+
+
+def _post_admin_stop_clear(
+    deps: Deps, account: Account, raw_id: str, raw: bytes | None
+) -> http_base.Reply:
+    _require_admin(account)
+    stop_id = _parse_positive_id(raw_id)
+    body = _parse_strict_json(raw, frozenset({"reason"}))
+    reason = iq._text(body.get("reason"), 500)
+    if reason is None:
+        raise _error("reason_required")
+    now = deps.clock()
+    with deps.store.write() as db:
+        try:
+            cleared = deps.spend.clear_stop(
+                db, stop_id, actor_id=account.id, reason=reason, now=now
+            )
+        except ValueError as err:
+            if "No open stop" in str(err):
+                raise _error("not_found") from None
+            raise _error("reason_required") from None
+    return http_base.Reply(200, {"id": cleared.id, "state": cleared.state})
+
+
+def _parse_decimal(value: object, pattern: re.Pattern[str]) -> Decimal:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise _error("invalid_amount")
+    amount = Decimal(value)
+    if amount <= 0:
+        raise _error("invalid_amount")
+    return amount
+
+
+def _put_admin_budget(
+    deps: Deps, account: Account, raw_account: str, raw: bytes | None
+) -> http_base.Reply:
+    _require_admin(account)
+    target_id = _parse_positive_id(raw_account)
+    if target_id not in {acct.id for acct in _accounts_ro(deps.tools.accounts)}:
+        raise _error("not_found")
+    body = _parse_strict_json(raw, frozenset({"limitUsd", "model"}))
+    limit = _parse_decimal(body.get("limitUsd"), _LIMIT_USD)
+    model = body.get("model", holds.DEFAULT_MODEL)
+    if not isinstance(model, str):
+        raise _error("invalid_request")
+    now = deps.clock()
+    with deps.store.write() as db:
+        try:
+            deps.spend.set_budget(db, target_id, limit, model, actor_id=account.id, now=now)
+        except holds.ModelUnavailable:
+            raise _error("model_unavailable") from None
+        except BudgetTooLow:
+            raise _error("budget_below_one_hold") from None
+        state = deps.spend.state(db, target_id, now=now)
+    return http_base.Reply(
+        200,
+        {
+            "accountId": target_id,
+            "model": model,
+            "percent": state.percent,
+            "state": state.state,
+            "cause": state.cause,
+        },
+    )
+
+
+def _parse_setting_int(value: object, minimum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _error("invalid_settings")
+    if not minimum <= value <= _MAX_EVENT_AFTER:
+        raise _error("invalid_settings")
+    return value
+
+
+def _put_admin_settings(deps: Deps, account: Account, raw: bytes | None) -> http_base.Reply:
+    _require_admin(account)
+    body = _parse_strict_json(raw, frozenset({"cap", "allowance"}))
+    cap = _parse_setting_int(body.get("cap"), 2)
+    allowance = _parse_setting_int(body.get("allowance"), 1)
+    now = deps.clock()
+    with deps.store.write() as db:
+        saved = deps.spend.set_settings(db, cap, allowance, actor_id=account.id, now=now)
+    return http_base.Reply(200, {"cap": saved.cap, "allowance": saved.allowance})
+
+
+def _post_admin_hold_settle(
+    deps: Deps, account: Account, raw_id: str, raw: bytes | None
+) -> http_base.Reply:
+    _require_admin(account)
+    hold_id = _parse_positive_id(raw_id)
+    body = _parse_strict_json(raw, frozenset({"reason", "percent"}))
+    reason = iq._text(body.get("reason"), 500)
+    if reason is None:
+        raise _error("reason_required")
+    percent = _parse_decimal(body.get("percent"), _PERCENT)
+    now = deps.clock()
+    with deps.store.write() as db:
+        try:
+            settled = deps.spend.admin_settle(
+                db, hold_id, percent, actor_id=account.id, reason=reason, now=now
+            )
+        except chat.Missing:
+            raise _error("not_found") from None
+        except ValueError as err:
+            message = str(err)
+            if "Only an unknown hold" in message:
+                raise _error("not_found") from None
+            if "percent" in message or "charges seen" in message:
+                raise _error("invalid_amount") from None
+            if "reason" in message:
+                raise _error("reason_required") from None
+            raise
+    return http_base.Reply(200, {"holdId": settled.id, "state": settled.state})
+
+
+def _dispatch_admin(
+    path: str, method: str, deps: Deps, account: Account, raw: bytes | None
+) -> http_base.Reply | None:
+    if method == "GET" and path == "/budget":
+        return _get_budget(deps, account)
+    if method == "GET" and path == "/admin/stops":
+        return _get_admin_stops(deps, account)
+    if method == "PUT" and path == "/admin/settings":
+        return _put_admin_settings(deps, account, raw)
+    param_routes = (
+        ("POST", _ADMIN_STOP_CLEAR_ROUTE, _post_admin_stop_clear),
+        ("PUT", _ADMIN_BUDGET_ROUTE, _put_admin_budget),
+        ("POST", _ADMIN_HOLD_SETTLE_ROUTE, _post_admin_hold_settle),
+    )
+    for route_method, pattern, handler in param_routes:
+        if method == route_method and (match := pattern.fullmatch(path)):
+            return handler(deps, account, match[1], raw)
     return None
 
 
 def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
-    raw = _read_write_body(handler)
     path = url.path.removeprefix(iq.PREFIX)
     method = handler.command
-    if path == "/sessions":
-        if method == "GET":
-            return _get_sessions(deps, account)
-        if method == "POST":
-            return _post_sessions(deps, account, raw)
+    if method == "POST" and (match := _SESSION_FILES_ROUTE.fullmatch(path)):
+        return _post_session_files(handler, deps, account, match[1])
+    raw = _read_write_body(handler)
+    out: http_base.Reply | None = None
+    if path == "/sessions" and method == "GET":
+        out = _get_sessions(deps, account)
+    elif path == "/sessions" and method == "POST":
+        out = _post_sessions(deps, account, raw)
     elif path == "/picker" and method == "GET":
-        return _get_picker(url, deps, account)
-    elif method == "GET" and (match := _SESSION_ROUTE.fullmatch(path)):
-        return _get_session(deps, account, match[1])
+        out = _get_picker(url, deps, account)
+    elif method == "GET":
+        out = _dispatch_session_get(handler, path, url, deps, account)
     elif method == "POST":
-        if (out := _dispatch_session_post(path, deps, account, raw)) is not None:
-            return out
+        out = _dispatch_session_post(handler, path, deps, account, raw)
+    if out is None:
+        out = _dispatch_admin(path, method, deps, account, raw)
+    if out is not None:
+        return out
     raise _error("not_found")
 
 

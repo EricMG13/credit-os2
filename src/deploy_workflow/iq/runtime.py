@@ -28,9 +28,11 @@ from deploy_workflow.model.copilot_adapter import (
     ToolDef,
     _attempt,
     _default_price_problem,
+    _long_price_problem,
     _positive_limit,
     _SdkClient,
     _seat_catalogue,
+    _token_prices,
     reject_permission,
     runtime_environment,
 )
@@ -93,6 +95,7 @@ class IqClient(Protocol):
     async def list_models(self) -> list[dict[str, Any]]: ...
     async def create_session(self, **options: Any) -> IqSession: ...
     async def resume_session(self, session_id: str, **options: Any) -> IqSession: ...
+    async def fork_session(self, session_id: str, evt_id: str, **options: Any) -> IqSession: ...
     async def stop(self) -> None: ...
     async def force_stop(self) -> None: ...
     def on_close(self, handler: Callable[[], None]) -> None: ...
@@ -113,7 +116,7 @@ def check_live(
     if not token:
         raise RuntimeUnavailable("no_credentials")
     try:
-        adapter.check_ruling(config_id, ruling, rulings_root=rulings_root)
+        adapter.check_ruling(config_id, ruling, rulings_root=rulings_root, scope="iq")
     except adapter.LivePauseInForce:
         raise RuntimeUnavailable("pause_in_force") from None
     runtime = environ.get(adapter.COPILOT_RUNTIME_VARIABLE)
@@ -267,6 +270,23 @@ class _SdkSession:
             await self._raw.disconnect()
 
 
+def _check_forked_id(value: Any) -> str:
+    try:
+        if isinstance(value, str) and value and value == value.strip() and "\x00" not in value:
+            value.encode("utf-8")
+            return value
+    except UnicodeEncodeError:
+        pass
+    raise ValueError("Invalid forked SDK session id.")
+
+
+async def _best_effort_disconnect(raw: Any) -> None:
+    try:
+        await raw.disconnect()
+    except Exception as error:  # noqa: BLE001 -- best-effort cleanup before raising
+        log.warning("IQ fork session cleanup failed (%s).", type(error).__name__)
+
+
 class _SdkIqClient:
     def __init__(
         self, sdk: _SdkClient, request: ClientRequest, process_exited: type[Exception]
@@ -343,8 +363,29 @@ class _SdkIqClient:
         self._close_handlers.append(handler)
 
     async def list_models(self) -> list[dict[str, Any]]:
+        self._require_active()
         with self._transport.classify():
             return await self._sdk.list_models()
+
+    @staticmethod
+    def _guarded_options(options: Mapping[str, Any], *, resume: bool = False) -> dict[str, Any]:
+        if "mcp_servers" in options:
+            raise ValueError("IQ sessions do not allow mcp_servers.")
+        guarded: dict[str, Any] = {
+            **options,
+            **RESTRICTIONS,
+            "excluded_builtin_agents": list(RESTRICTIONS["excluded_builtin_agents"]),
+            "tools": list(options.get("tools", ())),
+            "available_tools": ["custom:*"],
+            "on_permission_request": reject_permission,
+            "infinite_sessions": {"enabled": False},
+            "autopilot": {"continuation_enabled": False},
+        }
+        if resume:
+            guarded["continue_pending_work"] = False
+        else:
+            guarded.pop("continue_pending_work", None)
+        return guarded
 
     def _check_session(self, options: Mapping[str, Any]) -> None:
         request = self._request
@@ -360,22 +401,24 @@ class _SdkIqClient:
 
     async def create_session(self, **options: Any) -> IqSession:
         self._require_active()
-        self._check_session(options)
+        guarded = self._guarded_options(options)
+        self._check_session(guarded)
         if self._raw._client is None:
             await self.start()
-            self._check_session(options)
-        options = sdk_config.apply_restrictions(
-            options, sdk_config.empty_config_dir(self._request.home)
+            self._check_session(guarded)
+        restricted = sdk_config.apply_restrictions(
+            guarded, sdk_config.empty_config_dir(self._request.home)
         )
         transport = self._transport
         with transport.classify():
-            raw = cast(IqSession, await self._sdk.create_session(**options))
+            raw = cast(IqSession, await self._sdk.create_session(**restricted))
         self._require_active()
         return _SdkSession(raw, transport)
 
     async def resume_session(self, session_id: str, **options: Any) -> IqSession:
         self._require_active()
-        self._check_session(options)
+        guarded = self._guarded_options(options, resume=True)
+        self._check_session(guarded)
         rpc, transport = self._rpc, self._transport
         if rpc is None or self._raw._client is not rpc or transport.closed:
             raise RuntimeDied("The IQ runtime connection closed.")
@@ -386,25 +429,70 @@ class _SdkIqClient:
             raise RuntimeDied("The IQ runtime connection closed.")
         if metadata is None:
             raise SessionNotFound("The IQ runtime session was not found.")
-        self._check_session(options)
-        options = sdk_config.apply_restrictions(
-            options, sdk_config.empty_config_dir(self._request.home)
+        self._check_session(guarded)
+        restricted = sdk_config.apply_restrictions(
+            guarded, sdk_config.empty_config_dir(self._request.home)
         )
-        sdk_options = self._sdk._session_options(options)
+        sdk_options = self._sdk._session_options(restricted)
         with transport.classify():
             raw: IqSession = await self._raw.resume_session(session_id, **sdk_options)
         self._require_active()
         return _SdkSession(raw, transport)
 
-    async def stop(self) -> None:
+    async def fork_session(self, session_id: str, to_event_id: str, **options: Any) -> IqSession:
+        from copilot.generated.rpc import SessionsForkRequest
+
+        self._require_active()
+        guarded = self._guarded_options(options, resume=True)
+        self._check_session(guarded)
+        if self._raw._client is None:
+            await self.start()
+            self._check_session(guarded)
+        rpc, transport = self._rpc, self._transport
+        if rpc is None or self._raw._client is not rpc or transport.closed:
+            raise RuntimeDied("The IQ runtime connection closed.")
+        req = SessionsForkRequest(session_id=session_id, to_event_id=to_event_id)
+        with transport.classify():
+            forked = await self._raw.rpc.sessions.fork(req)
+            forked_id = _check_forked_id(forked.session_id)
+        self._require_active()
+        if self._raw._client is not rpc or transport.closed:
+            raise RuntimeDied("The IQ runtime connection closed.")
+        self._check_session(guarded)
+        restricted = sdk_config.apply_restrictions(
+            guarded, sdk_config.empty_config_dir(self._request.home)
+        )
+        sdk_options = self._sdk._session_options(restricted)
+        with transport.classify():
+            raw: IqSession = await self._raw.resume_session(forked_id, **sdk_options)
+        if self._retired or raw.session_id != forked_id:
+            await _best_effort_disconnect(raw)
+            self._require_active()
+            raise ValueError("Mismatched forked SDK session id.")
+        return _SdkSession(raw, transport)
+
+    async def _teardown(
+        self,
+        step: Callable[[], Coroutine[Any, Any, None]],
+        ignored: tuple[type[Exception], ...],
+    ) -> None:
         self._retired = True
-        with self._transport.classify():
-            await self._sdk.stop()
+        try:
+            await step()
+        except Exception as error:
+            if isinstance(error, ignored):
+                log.debug(
+                    "IQ runtime teardown ignored post-exit error (%s).",
+                    type(error).__name__,
+                )
+                return
+            raise
+
+    async def stop(self) -> None:
+        await self._teardown(self._sdk.stop, (self._process_exited,))
 
     async def force_stop(self) -> None:
-        self._retired = True
-        with self._transport.classify():
-            await self._sdk.force_stop()
+        await self._teardown(self._sdk.force_stop, (self._process_exited, ProcessLookupError))
 
 
 def real_client(request: ClientRequest) -> IqClient:
@@ -415,13 +503,23 @@ def real_client(request: ClientRequest) -> IqClient:
     return _SdkIqClient(client, request, process_exited)
 
 
+def _seat_price_problem(models: list[dict[str, Any]], config_id: str, model: str) -> str | None:
+    rates = pricing.reservation_rates(config_id)
+    if problem := _default_price_problem(models, model, rates):
+        return problem
+    prices = _token_prices(models, model)
+    if prices is not None and "longContext" in prices:
+        return _long_price_problem(models, model, rates)
+    return None
+
+
 def seat(models: list[dict[str, Any]], config_id: str) -> Seat:
     config = CONFIGS.get(config_id)
     if config is None or config.provider != "copilot":
         raise SeatUnavailable("not_listed")
     if config.effort not in _seat_catalogue(models).get(config.model, ()):
         raise SeatUnavailable("not_listed")
-    if _default_price_problem(models, config.model, pricing.reservation_rates(config_id)):
+    if _seat_price_problem(models, config_id, config.model):
         log.warning("prices_above_the_hold")
         raise SeatUnavailable("prices_above_the_hold")
     row = next(model for model in models if model.get("id") == config.model)
@@ -534,6 +632,12 @@ class _HostedClient:
                 await self.client.resume_session(session_id, **self._touched(options))
             )
 
+    async def fork_session(self, session_id: str, to_event_id: str, **options: Any) -> IqSession:
+        with self.operation():
+            return self._opened(
+                await self.client.fork_session(session_id, to_event_id, **self._touched(options))
+            )
+
     def _opened(self, raw: IqSession) -> _HostedSession:
         return _HostedSession(raw, self)
 
@@ -641,7 +745,12 @@ class Runtime:
         def notify_close() -> None:
             with self._lock:
                 if not self._closed:
-                    self._loop.call_soon_threadsafe(lost)
+                    try:
+                        self._loop.call_soon_threadsafe(lost)
+                    except RuntimeError:
+                        if not self._loop.is_closed():
+                            raise
+                        log.debug("IQ runtime close notification reached a closed event loop.")
 
         def started(task: asyncio.Task[None]) -> None:
             if not task.cancelled() and task.exception() is not None:
@@ -751,11 +860,23 @@ class Runtime:
         finally:
             task.cancel()
 
-    async def terminate(self, account_id: int) -> bool:
+    def pending_client(self, account_id: int) -> IqClient | None:
+        """Return the account's client only when it is still starting or retiring."""
+        hosted = self._clients.get(account_id)
+        if hosted is not None and (not hosted.starting.done() or hosted.retirement is not None):
+            return hosted
+        return None
+
+    def has_client(self, account_id: int, client: IqClient) -> bool:
+        """Report whether `client` is currently hosted for `account_id`."""
+        return self._clients.get(account_id) is client
+
+    async def terminate(self, account_id: int, client: IqClient | None = None) -> bool:
+        """Force-stop the client; `client` must be the exact handle returned by `client_for()`."""
         if self.unusable(account_id):
             return False
         hosted = self._clients.get(account_id)
-        if hosted is None:
+        if hosted is None or (client is not None and hosted is not client):
             return True
         return await asyncio.shield(self._retire(account_id, hosted, force=True))
 
@@ -769,7 +890,7 @@ class Runtime:
 
     async def _close_client(self, account_id: int, hosted: _HostedClient) -> None:
         if not await self._retire(account_id, hosted):
-            note = await self._stop_within("stop", hosted.stop(), _STOP_S)
+            note = await self._stop_within("force_stop", hosted.force_stop(), _FORCE_S)
             if note is not None:
                 log.warning("IQ runtime shutdown failed for account %s (%s).", account_id, note)
 

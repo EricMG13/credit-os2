@@ -1,0 +1,106 @@
+"""Queue schema family (`iq1bqueue`) for IQ slice 1b."""
+
+from typing import Final
+
+from deploy_workflow.iq import install
+
+DDL: tuple[str, ...] = (
+    """CREATE TABLE queued_messages (
+    id INTEGER PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
+    owner_id INTEGER NOT NULL CHECK (typeof(owner_id) = 'integer' AND owner_id > 0),
+    position INTEGER NOT NULL CHECK (typeof(position) = 'integer' AND position > 0),
+    body TEXT NOT NULL CHECK (
+        typeof(body) = 'text' AND length(body) BETWEEN 1 AND 32000
+        AND instr(body, char(0)) = 0
+    ),
+    topic_ids TEXT NOT NULL CHECK (
+        typeof(topic_ids) = 'text' AND instr(topic_ids, char(0)) = 0
+        AND json_valid(topic_ids) AND json_type(topic_ids) = 'array'
+    ),
+    accept_private INTEGER NOT NULL CHECK (
+        typeof(accept_private) = 'integer' AND accept_private IN (0, 1)
+    ),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'refused', 'cancelled')),
+    message_id INTEGER REFERENCES messages(id) CHECK (
+        message_id IS NULL OR (typeof(message_id) = 'integer' AND message_id > 0)
+    ),
+    error_code TEXT CHECK (
+        (state = 'refused' AND typeof(error_code) = 'text'
+            AND length(error_code) BETWEEN 1 AND 64 AND instr(error_code, char(0)) = 0)
+        OR (state <> 'refused' AND error_code IS NULL)
+    ),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (session_id, position),
+    CHECK (
+        (state = 'queued' AND message_id IS NULL)
+        OR (state = 'dispatched' AND message_id IS NOT NULL)
+        OR (state = 'cancelled' AND message_id IS NULL)
+        OR state = 'refused'
+    )
+);""",
+    (
+        "CREATE INDEX queued_messages_by_session_state"
+        " ON queued_messages(session_id, state, position);"
+    ),
+    (
+        "CREATE UNIQUE INDEX queued_messages_by_message"
+        " ON queued_messages(message_id) WHERE message_id IS NOT NULL;"
+    ),
+    """CREATE TRIGGER queued_messages_no_replacement BEFORE INSERT ON queued_messages
+BEGIN
+    SELECT RAISE(ABORT, 'new queued message must be queued') WHERE NEW.state <> 'queued';
+    SELECT RAISE(ABORT, 'session owner mismatch')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM sessions WHERE id = NEW.session_id AND owner_id = NEW.owner_id
+    );
+    SELECT RAISE(ABORT, 'row already exists')
+    WHERE EXISTS (
+        SELECT 1 FROM queued_messages
+        WHERE id = NEW.id OR (session_id = NEW.session_id AND position = NEW.position)
+    );
+END;""",
+    """CREATE TRIGGER queued_messages_positive_rowid AFTER INSERT ON queued_messages
+WHEN NEW.rowid <= 0
+BEGIN
+    SELECT RAISE(ABORT, 'invalid row id');
+END;""",
+    """CREATE TRIGGER queued_messages_guard_update BEFORE UPDATE ON queued_messages
+WHEN NOT (
+    OLD.id IS NEW.id
+    AND OLD.session_id IS NEW.session_id
+    AND OLD.owner_id IS NEW.owner_id
+    AND OLD.position IS NEW.position
+    AND OLD.body IS NEW.body
+    AND OLD.topic_ids IS NEW.topic_ids
+    AND OLD.accept_private IS NEW.accept_private
+    AND OLD.created_at IS NEW.created_at
+    AND OLD.state = 'queued'
+    AND NEW.state IN ('dispatched', 'refused', 'cancelled')
+    AND (
+        NEW.message_id IS NULL
+        OR (
+            EXISTS (
+                SELECT 1 FROM messages
+                WHERE id = NEW.message_id AND session_id = NEW.session_id
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM queued_messages
+                WHERE message_id = NEW.message_id AND id <> NEW.id
+            )
+        )
+    )
+)
+BEGIN
+    SELECT RAISE(ABORT, 'update refused');
+END;""",
+    """CREATE TRIGGER queued_messages_no_delete BEFORE DELETE ON queued_messages
+BEGIN
+    SELECT RAISE(ABORT, 'delete refused');
+END;""",
+)
+FAMILY: Final[install.Family] = install.Family(name="iq1bqueue", version=1, ddl=DDL)

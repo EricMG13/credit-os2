@@ -206,11 +206,11 @@ def _account_id(value: object) -> bool:
 
 
 def _skill_id(value: object) -> bool:
-    return isinstance(value, str) and _SKILL.fullmatch(value) is not None
+    return type(value) is str and _SKILL.fullmatch(value) is not None
 
 
 def _sha256(value: object) -> bool:
-    return isinstance(value, str) and _SHA256.fullmatch(value) is not None
+    return type(value) is str and _SHA256.fullmatch(value) is not None
 
 
 def _reason(value: object) -> str:
@@ -243,12 +243,44 @@ def _check_fields(admin_id: int, approval: Approval) -> None:
     if not _sha256(pair.skill) or not (pair.method is None or _sha256(pair.method)):
         raise Refused("pair")
     for author in (approval.skill_author, approval.key_author):
-        if _is_int(author) and not _SQLITE_MIN <= author <= _SQLITE_MAX:
+        if _is_int(author) and not (
+            int.__le__(_SQLITE_MIN, author) and int.__le__(author, _SQLITE_MAX)
+        ):
             raise Refused("account")
     _reason(approval.reason)
     for author in (approval.skill_author, approval.key_author):
         if _account_id(author) and int.__eq__(author, admin_id) is True:
             raise Refused("approver_is_author")
+
+
+def _is_str_subclass(value: object) -> bool:
+    return isinstance(value, str) and type(value) is not str
+
+
+def _is_int_subclass(value: object) -> bool:
+    return isinstance(value, int) and type(value) not in (int, bool)
+
+
+def _check_exact_fields(approval: Approval) -> None:
+    """Reject int/str subclasses across Approval, Pair and Reproduction before evidence()."""
+    repro = approval.reproduction
+    str_fields: tuple[object, ...] = (
+        approval.skill,
+        approval.pair.skill,
+        approval.pair.method,
+        approval.key_sha256,
+        approval.reason,
+        repro.pair.skill,
+        repro.pair.method,
+        repro.key_sha256,
+        repro.output_sha256,
+        repro.at,
+    )
+    authors = (approval.skill_author, approval.key_author)
+    if any(_is_str_subclass(value) for value in str_fields) or any(
+        _is_int_subclass(author) for author in authors
+    ):
+        raise TypeError("invalid approval")
 
 
 def _write_at(db: sqlite3.Connection, now: datetime) -> str:
@@ -315,6 +347,7 @@ def record(
     admin_id = _require_admin(admin)
     approval = _check_types(approval)
     _check_fields(admin_id, approval)
+    _check_exact_fields(approval)
     at = _write_at(db, now)
     with write_transaction(db):
         top = db.execute(
@@ -356,11 +389,13 @@ def withdraw(
             raise Missing("not_found")
         if row[16] is not None:
             raise AlreadyWithdrawn(change.skill, change.n)
-        db.execute(
+        updated = db.execute(
             "UPDATE skill_verifications SET withdrawn_by = ?, withdrawn_at = ?,"
             " withdrawn_reason = ? WHERE skill = ? AND n = ?",
             (admin_id, at, reason, change.skill, change.n),
         )
+        if updated.rowcount != 1:
+            raise RuntimeError("Expected exactly one withdrawn verification row.")
     return _verification((*row[:16], admin_id, at, reason))
 
 

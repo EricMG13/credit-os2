@@ -282,6 +282,40 @@ def test_issuer_name_counts_only_when_a_run_records_a_name() -> None:
     assert _members({"id:p": issuer}, _desk(_snap(*row))).by_topic == got.by_topic
 
 
+def test_b14_f9_catalogue_excludes_control_character_entries() -> None:
+    rows = (
+        _row(2, "Example P", {"Industry": "Industry\nA", "Sector": "Sector\tA1"}),
+        _row(3, "Example Q", A1),
+    )
+    got = _members({"id:p": ISSUERS["id:p"], "id:q": ISSUERS["id:q"]}, _desk(_snap(*rows)))
+    assert got.catalogue == topic_keys.Catalogue(("Industry A",), ("Sector A1",))
+
+    bad_only = (_row(2, "Example P", {"Industry": "Bad\x00Ind", "Sector": "Bad\rSec"}),)
+    empty = _members({"id:p": ISSUERS["id:p"]}, _desk(_snap(*bad_only)))
+    assert empty.catalogue == topic_keys.Catalogue((), ())
+
+
+def test_b14_f10_membership_by_topic_is_immutable() -> None:
+    unavailable = iq_topics.members(ISSUERS, None, None, None)
+    ready = _members({"id:p": ISSUERS["id:p"]}, _desk(_snap(*ROWS[:1])))
+    for mapping in (iq_topics._UNAVAILABLE.by_topic, unavailable.by_topic, ready.by_topic):
+        with pytest.raises(TypeError):
+            cast("dict[str, Any]", mapping)["x"] = ("id:p",)
+
+
+def test_b18_f14_empty_runs_issuer_is_marked_unplaceable() -> None:
+    empty = inputs.Issuer("id:empty", "Example Empty", ())
+    issuers = {"id:empty": empty, "id:p": ISSUERS["id:p"]}
+    publication = _pub_of({"id:p": ISSUERS["id:p"]})
+    rows = (*ROWS[:1], _row(3, "Example Empty", A1))
+    admitted = iq_topics._admitted_publication(publication, issuers)
+    _, unplaceable = iq_topics._place(issuers, admitted, _snap(*rows), {})
+    assert "id:empty" in unplaceable
+    got = iq_topics.members(issuers, _desk(_snap(*rows)), publication, None)
+    assert got.by_topic == {"industry:Industry A": ("id:p",), "sector:Sector A1": ("id:p",)}
+    assert "id:empty" not in got.unclassified
+
+
 def test_t7b_01_binding_wins_over_a_name_match_synthetic_regression() -> None:
     got = _run_members(_library(_rr("fp", "Example P", "p")), P_PUB, **{"id:p": (FIGI1, P_NAMES)})
     assert got.by_topic == A1_BY_P
@@ -378,9 +412,10 @@ def test_r60_each_reused_function_is_called_once_with_the_stated_arguments(
     )
     iq_topics.members(issuers, _desk(snap), handed, tmp_path)
     assert len(ident) == 1
-    (args, _, identities) = ident[0]
+    (args, kwargs, identities) = ident[0]
     assert args[0] is not handed
-    assert args[1] == tmp_path
+    assert args[1] is None
+    assert kwargs == {"pinned": ()}
     assert len(bound) == 1
     assert bound[0][0][0] is snap
     assert bound[0][0][1] == identities
@@ -417,7 +452,10 @@ def test_r61_a_folders_key_is_the_one_issuer_identities_gives_and_is_iqs(
         "f1": "f1",
     }
     assert sorted(issuers) == ["id:p", "name:Example Q", "run:f1"]
-    orphan = {"workspace": {"runs": {}}, "catalogue": {"real": [{"id": "z", "name": "N"}]}}
+    orphan: iq_topics.AdmittedPublication = {
+        "workspace": {"runs": {}},
+        "catalogue": {"real": [{"id": "z", "name": "N"}]},
+    }
     assert iq_topics._folder_keys(orphan) == {}
 
 

@@ -432,3 +432,20 @@ def test_sql_constants_keep_their_wording() -> None:
         "memory_revs JOIN latest USING (memory_id, rev)\n    WHERE memory_revs.state = "
         "'active'\n)\nSELECT 1 FROM active WHERE label = 'private' LIMIT 1"
     )
+
+
+def test_allocated_memory_id_stays_within_js_safe_integer_range(db: sqlite3.Connection) -> None:
+    max_safe_json_id = 2**53 - 1
+    limits: list[int] = []
+
+    def draw(limit: int) -> int:
+        limits.append(limit)
+        return limit - 1
+
+    with patch("secrets.randbelow", side_effect=draw):
+        row = memory.add(db, PAGE, "Example P", now=NOW)
+    assert limits == [9_007_199_254_740_991]
+    assert 1 <= row.id <= max_safe_json_id
+    assert float(row.id) == row.id
+    assert int(float(row.id)) == row.id
+    assert int(float(row.id - 1)) == row.id - 1
