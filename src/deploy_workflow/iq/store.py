@@ -106,6 +106,7 @@ class InputRow:
     withdrawn_by: int | None
     withdrawn_at: str | None
     withdrawn_reason: str | None
+    grade: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,7 @@ class RunMark:
     withdrawn_by: int | None
     withdrawn_at: str | None
     withdrawn_reason: str | None
+    grade: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,7 +187,7 @@ def _checked_text(text: str | None) -> str | None:
 
 def _input(row: sqlite3.Row) -> InputRow:
     fields = dict(row)
-    del fields["grade"], fields["thesis_version_id"]
+    del fields["thesis_version_id"]
     return InputRow(**fields)
 
 
