@@ -189,8 +189,7 @@ def _message_reply(message: chat.Message) -> dict[str, object]:
             for c in message.cites
         ],
         "pins": [
-            {"key": p.key, "run": p.run, "digest": p.digest, "label": p.label}
-            for p in message.pins
+            {"key": p.key, "run": p.run, "digest": p.digest, "label": p.label} for p in message.pins
         ],
         "flags": list(message.flags),
     }
