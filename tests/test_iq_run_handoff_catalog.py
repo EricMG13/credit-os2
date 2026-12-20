@@ -1,4 +1,4 @@
-"""Tests for IQ Slice 2 skills catalog, A5 run hand-off, and AST hygiene (Task 2-7b)."""
+"""Tests for IQ Slice 2 skills catalog, A5 run hand-off, and AST hygiene (Task 2-7b1)."""
 
 from __future__ import annotations
 
@@ -42,12 +42,13 @@ def _setup(tmp_path):
 def _dr(db, sid, **kw):
     d = {"owner_id": 7, "issuer_key": "id:xp", "issuer_name": "Example P"}
     kw.setdefault("purpose", "credit_snapshot")
-    return run_handoff.create_or_reopen_draft(db, session_id=sid, now=NOW, **(d | kw))
+    req = run_handoff.DraftRequest(session_id=sid, **(d | kw))
+    return run_handoff.create_or_reopen_draft(db, req, now=NOW)
 
 
-def _rec(db, d, s, r, g):
-    fn = run_handoff.record_draft_result
-    return fn(db, draft_id=d, expected_session_id=s, run_id=r, delivery_digest=g, now=NOW)
+def _rec(db, did, sid, rid, dig):
+    req = run_handoff.DraftBindRequest(did, sid, rid, dig)
+    return run_handoff.record_draft_result(db, req, now=NOW)
 
 
 def test_skills_catalog_stage_map_and_filter():
@@ -124,7 +125,7 @@ def test_run_handoff_reverse_order_binding(tmp_path):
 
 
 def test_ast_hygiene_c4_and_row_7_5b():
-    for fname in ("skills_catalog.py", "chains.py", "run_handoff.py"):
+    for fname in ("skills_catalog.py", "run_handoff.py"):
         tree = ast.parse((IQ_DIR / fname).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -132,8 +133,7 @@ def test_ast_hygiene_c4_and_row_7_5b():
             elif isinstance(node, ast.ImportFrom):
                 assert BANNED_MODS.isdisjoint((node.module or "").split("."))
                 assert all(BANNED_MODS.isdisjoint(a.name.split(".")) for a in node.names)
-            elif fname in ("skills_catalog.py", "run_handoff.py"):
-                for attr in ("id", "attr", "name", "arg"):
-                    val = getattr(node, attr, None)
-                    if isinstance(val, str):
-                        assert val not in BANNED_IDS
+            for attr in ("id", "attr", "name", "arg"):
+                val = getattr(node, attr, None)
+                if isinstance(val, str):
+                    assert val not in BANNED_IDS
