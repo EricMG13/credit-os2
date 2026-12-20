@@ -41,9 +41,7 @@ _ABBREVIATIONS = (
 )
 _NOT_AFTER = ("[a-z]", *_ABBREVIATIONS)
 _SENTENCE_BREAK = re.compile(
-    r"(?<=[.!?])"
-    + "".join(rf"(?<!(?i:\b{word})\.)" for word in _NOT_AFTER)
-    + r"[ \t]+(?=[A-Z])"
+    r"(?<=[.!?])" + "".join(rf"(?<!(?i:\b{word})\.)" for word in _NOT_AFTER) + r"[ \t]+(?=[A-Z])"
 )
 _REF_RE = re.compile(
     r"(?i)(?:^|\n|;\s*)\s*Basis\s*:[^\n]*|\b(?:sha256\s*:\s*)?"
