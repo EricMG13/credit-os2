@@ -8,8 +8,35 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text
+from deploy_workflow.iq import install
 
 STATES = ("draft", "published", "archived")
+DDL: tuple[str, ...] = (
+    """
+        CREATE TABLE ideas (
+            id INTEGER PRIMARY KEY,
+            owner_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            topic_ids TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('draft', 'published', 'archived')),
+            rev INTEGER NOT NULL CHECK (rev >= 1),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+    """
+        CREATE TABLE thesis_versions (
+            id INTEGER PRIMARY KEY,
+            idea_id INTEGER NOT NULL REFERENCES ideas(id),
+            n INTEGER NOT NULL CHECK (n >= 1),
+            text TEXT NOT NULL,
+            issuers TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (idea_id, n)
+        )
+        """,
+)
+FAMILY = install.Family(name="thesis", version=1, ddl=DDL)
 
 
 class Forbidden(PermissionError):
@@ -62,29 +89,8 @@ class ThesisVersion:
 
 def create_tables(db: sqlite3.Connection) -> None:
     """Install the thesis schema during the caller's migration."""
-    db.execute("""
-        CREATE TABLE ideas (
-            id INTEGER PRIMARY KEY,
-            owner_id INTEGER NOT NULL,
-            title TEXT NOT NULL,
-            topic_ids TEXT NOT NULL,
-            state TEXT NOT NULL CHECK (state IN ('draft', 'published', 'archived')),
-            rev INTEGER NOT NULL CHECK (rev >= 1),
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """)
-    db.execute("""
-        CREATE TABLE thesis_versions (
-            id INTEGER PRIMARY KEY,
-            idea_id INTEGER NOT NULL REFERENCES ideas(id),
-            n INTEGER NOT NULL CHECK (n >= 1),
-            text TEXT NOT NULL,
-            issuers TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            UNIQUE (idea_id, n)
-        )
-        """)
+    for statement in DDL:
+        db.execute(statement)
 
 
 def idea(db: sqlite3.Connection, idea_id: int) -> Idea:

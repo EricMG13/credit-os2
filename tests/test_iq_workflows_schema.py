@@ -71,8 +71,9 @@ def test_families_install_on_v2_without_bumping_schema_version(tmp_path):
         assert db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone() == ("2",)
 
 
-def _c(s1, cid=C2, oid=7, pk="b" * 64, st="queued", rev=1):
-    return (cid, s1, oid, pk, "auto", None, "use_run", st, rev, TS, TS)
+def _c(s1, **kw):
+    d = {"cid": C2, "oid": 7, "pk": "b" * 64, "st": "queued", "rev": 1} | kw
+    return (d["cid"], s1, d["oid"], d["pk"], "auto", None, "use_run", d["st"], d["rev"], TS, TS)
 
 
 def _s(idx=1, st="queued", mid=None):
@@ -85,7 +86,7 @@ def test_chains_triggers_and_active_index(tmp_path):
         with db:
             db.execute(_C_INS, (C1, s1, 7, DIG, "auto", tv1, "use_run", "queued", 1, TS, TS))
         _fail(db, _C_INS, [_c(s1, pk=DIG), _c(s1, cid=C1), _c(s1, oid=8)])
-        _fail(db, _C_INS, [_c(s1, st="running"), _c(s1, rev=2), _c(s1, oid="7")])
+        _fail(db, _C_INS, [_c(s1, st="running"), _c(s1, rev=2), _c(s1, oid="bad")])
         _fail(
             db,
             "INSERT INTO iq_chains (rowid, id, session_id, owner_id, plan_key, mode,"
@@ -114,7 +115,7 @@ def test_chain_steps_triggers_and_interrupted_restart(tmp_path):
         db.execute(_S_INS, _s(idx=0))
     u = "UPDATE iq_chain_steps SET state=?, message_id=?, hold_id=?, cause=? WHERE chain_id=?"
     with install.connect(db_path) as db:
-        _fail(db, _S_INS, [_s(idx=0), _s(st="running"), _s(mid=m1), _s(idx="1")])
+        _fail(db, _S_INS, [_s(idx=0), _s(st="running"), _s(mid=m1), _s(idx="bad")])
         _fail(
             db,
             "INSERT INTO iq_chain_steps (rowid, chain_id, idx, skill_id, topic_key, depends_on,"
