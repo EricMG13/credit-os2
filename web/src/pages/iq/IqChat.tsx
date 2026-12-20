@@ -143,7 +143,7 @@ export function IqChat({
     const token = epochRef.current;
     setSending(true);
     try {
-      const created = !session?.id || session.rev === undefined ? await createSession() : null;
+      const created = !session?.id ? await createSession() : null;
       if (epochRef.current !== token) return;
       const nextId = created?.id ?? session?.id;
       const rev = created?.rev ?? session?.rev;

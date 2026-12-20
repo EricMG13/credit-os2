@@ -73,8 +73,7 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
     let polls = 0;
     mockFetch((input) => {
       const url = urlOf(input);
-      if (url === "/connected/iq/sessions")
-        return json({ id: SID, label: "public", rev: 1 }, 201);
+      if (url === "/connected/iq/sessions") return json({ id: SID, label: "public", rev: 1 }, 201);
       if (url === `/connected/iq/sessions/${SID}/messages`)
         return json({ rev: 2, messageId: 10, lastSeq: 1 }, 202);
       if (!url.startsWith(`/connected/iq/sessions/${SID}/events`)) return pending();
@@ -234,17 +233,17 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   it.each(["admin", "analyst"] as const)(
     "shows the IQ rail link for Admin only (profile=%s)",
     async (profile) => {
-      let meCalled = false;
+      let meCalls = 0;
       mockFetch((i) => {
         if (urlOf(i) !== "/auth/me") {
           return json({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] });
         }
-        meCalled = true;
+        meCalls += 1;
         return json({ account: { id: 7, display_name: "Ada", profile_type: profile } });
       });
       render(<ConnectedApp path="/" mode="live" signIn />);
       await screen.findByText("No reports yet");
-      await waitFor(() => expect(meCalled).toBe(true));
+      await waitFor(() => expect(meCalls).toBeGreaterThanOrEqual(2));
       await screen.findByRole("button", { name: /^Ada · / });
       const rail = within(screen.getByRole("navigation", { name: "Areas" }));
       if (profile === "admin") {
