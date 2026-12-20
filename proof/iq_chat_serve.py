@@ -76,6 +76,7 @@ class _ServeConfig:
     port: int
     journey: str
     tokens: dict[str, str]
+    base_bytes: int = 0
 
 
 def _test_price(config: str) -> Decimal:
@@ -147,9 +148,7 @@ def _base_bytes(root: Path, accounts: Path) -> int:
     return len(iq_chat.SYSTEM.encode("utf-8")) + len(tools_json.encode("utf-8"))
 
 
-def _seed_turn(
-    db: sqlite3.Connection, spend: Spend, sess: chat.Session, turn: _SeedTurn
-) -> None:
+def _seed_turn(db: sqlite3.Connection, spend: Spend, sess: chat.Session, turn: _SeedTurn) -> None:
     sent = spend.send(
         db,
         sess,
@@ -162,7 +161,7 @@ def _seed_turn(
         now=turn.now,
     )
     if not isinstance(sent, Sent):
-        raise RuntimeError("Unable to seed prior IQ chat turn.")
+        raise TypeError("Unable to seed prior IQ chat turn.")
     gen = chat.acquire_generation(db, sent.answer.id)
     if gen is None or not chat.begin_send(db, sent.answer.id, gen, holds.CAP, now=turn.now):
         raise RuntimeError("Unable to authorise seeded IQ chat turn.")
@@ -173,9 +172,7 @@ def _seed_turn(
     spend.finish(db, sent.answer.id, "complete", now=turn.now)
 
 
-def _seed_prior_spend(
-    db: sqlite3.Connection, spend: Spend, admin_id: int, now: datetime
-) -> None:
+def _seed_prior_spend(db: sqlite3.Connection, spend: Spend, admin_id: int, now: datetime) -> None:
     remaining = Decimal("90.00")
     idx = 0
     while remaining > Decimal(0):
@@ -187,16 +184,11 @@ def _seed_prior_spend(
         idx += 1
 
 
-def _seed_spending(root: Path, accounts_dir: Path, admin_id: int, journey: str) -> None:
+def _seed_spending(accounts_dir: Path, admin_id: int, journey: str, base_bytes: int = 0) -> None:
     now = datetime.now(UTC)
     limit = Decimal("100.00")
     iq_store.Store(accounts_dir)
     spend = Spend(call=_test_price)
-    base = (
-        _base_bytes(root, accounts_dir)
-        if journey in ("continue-empty", "attach")
-        else 0
-    )
     with ChatStore(accounts_dir).write() as db:
         spend.set_budget(db, admin_id, limit, holds.DEFAULT_MODEL, actor_id=admin_id, now=now)
         if journey == "1a-2":
@@ -209,10 +201,14 @@ def _seed_spending(root: Path, accounts_dir: Path, admin_id: int, journey: str) 
             )
             _seed_turn(db, spend, sess, _SeedTurn("Unknown hold seed", usages, now=now))
         elif journey == "continue-empty":
-            sess = chat.new_session(db, admin_id, holds.DEFAULT_MODEL, context_bytes=base, now=now)
+            sess = chat.new_session(
+                db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes, now=now
+            )
             chat.archive(db, sess.id)
         elif journey == "attach":
-            sess = chat.new_session(db, admin_id, holds.DEFAULT_MODEL, context_bytes=base, now=now)
+            sess = chat.new_session(
+                db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes, now=now
+            )
             usage = Usage("seed-attach-0", Decimal("1.00"), _NANO_PER_USD, 10, 10, "stop")
             turn = _SeedTurn(
                 "What is a covenant?",
@@ -223,12 +219,11 @@ def _seed_spending(root: Path, accounts_dir: Path, admin_id: int, journey: str) 
             _seed_turn(db, spend, sess, turn)
 
 
-def _catalogue_for(config: _ServeConfig) -> list[dict[str, Any]]:
+def _catalogue_for(journey: str, base_bytes: int) -> list[dict[str, Any]]:
     catalogue = copy.deepcopy(scripted.DEFAULT_CATALOGUE)
-    if config.journey not in ("continue", "continue-empty"):
+    if journey not in ("continue", "continue-empty"):
         return catalogue
-    base = _base_bytes(config.root, config.accounts_dir)
-    limit_bytes = base + len(chat.SUMMARY_PROMPT.encode("utf-8")) + _CONTINUE_SLACK_BYTES
+    limit_bytes = base_bytes + len(chat.SUMMARY_PROMPT.encode("utf-8")) + _CONTINUE_SLACK_BYTES
     luna = next(row for row in catalogue if row["id"] == "gpt-6-luna")
     luna["capabilities"]["limits"]["max_prompt_tokens"] = pricing.handoff_input_bound(
         holds.DEFAULT_MODEL, limit_bytes
@@ -236,7 +231,7 @@ def _catalogue_for(config: _ServeConfig) -> list[dict[str, Any]]:
     return catalogue
 
 
-def _script_selector(journey: str) -> Callable[[str], scripted.Script]:
+def _script_selector() -> Callable[[str], scripted.Script]:
     request_ids = count(1)
     lock = threading.Lock()
     presets: dict[str, tuple[list[scripted.Step], int]] = {
@@ -250,6 +245,7 @@ def _script_selector(journey: str) -> Callable[[str], scripted.Script]:
         ),
         "Summarize Example P": (
             [
+                scripted.TurnStart("t1"),
                 scripted.Call("c1", "run_findings", {"folder": "P2"}),
                 scripted.Delta("Example P findings reviewed."),
             ],
@@ -257,6 +253,7 @@ def _script_selector(journey: str) -> Callable[[str], scripted.Script]:
         ),
         "Summarize Example Q": (
             [
+                scripted.TurnStart("t1"),
                 scripted.Call("c1", "run_findings", {"folder": "Q1"}),
                 scripted.Delta("Example Q findings reviewed."),
             ],
@@ -276,13 +273,6 @@ def _script_selector(journey: str) -> Callable[[str], scripted.Script]:
         with lock:
             req_id = f"r-{next(request_ids)}"
         if text == chat.SUMMARY_PROMPT:
-            if journey == "continue-empty":
-                steps: list[scripted.Step] = [
-                    scripted.TurnStart("t1"),
-                    scripted.Charge(req_id, _NANO_PER_USD),
-                    scripted.Exit(),
-                ]
-                return scripted.Script(steps)
             return scripted.Script(
                 [
                     scripted.TurnStart("t1"),
@@ -336,18 +326,22 @@ def _watch_stdin(stdin: TextIO, release: Callable[[str], None]) -> None:
         _LOG.warning("IQ chat proof stdin reader stopped (%s).", type(error).__name__)
 
 
-def _prepare(root: Path, accounts: Path, journey: str) -> dict[str, str]:
+def _prepare(root: Path, accounts: Path, journey: str) -> tuple[dict[str, str], int]:
     (root / _MARKER).touch(mode=0o600, exist_ok=False)
     iq_seed.publish(Layout(root), "base")
     tokens, admin_id = _mint_accounts(accounts)
-    _seed_spending(root, accounts, admin_id, journey)
-    return tokens
+    base_bytes = (
+        _base_bytes(root, accounts) if journey in ("continue", "continue-empty", "attach") else 0
+    )
+    _seed_spending(accounts, admin_id, journey, base_bytes)
+    return tokens, base_bytes
 
 
 def _serve(config: _ServeConfig, stdin: TextIO) -> None:
     for key in _CLEAR_ENV_KEYS:
         os.environ.pop(key, None)
-    factory, release = _tracked_factory(_script_selector(config.journey), _catalogue_for(config))
+    catalogue = _catalogue_for(config.journey, config.base_bytes)
+    factory, release = _tracked_factory(_script_selector(), catalogue)
     previous_call = holds.worst_case_call
     original_check_live = iq_runtime.check_live
     holds.worst_case_call = _test_price
@@ -421,8 +415,8 @@ def main(argv: Sequence[str] | None = None, *, stdin: TextIO | None = None) -> N
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, _interrupt)
     try:
-        tokens = _prepare(root, accounts, args.journey)
-        config = _ServeConfig(root, accounts, args.web, args.port, args.journey, tokens)
+        tokens, base_bytes = _prepare(root, accounts, args.journey)
+        config = _ServeConfig(root, accounts, args.web, args.port, args.journey, tokens, base_bytes)
         _serve(config, sys.stdin if stdin is None else stdin)
     except KeyboardInterrupt:
         return

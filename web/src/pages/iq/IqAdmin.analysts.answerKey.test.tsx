@@ -35,8 +35,8 @@ const urlOf = (i: RequestInfo | URL) =>
   typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
 const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
 const mockFetch = (fn: typeof fetch) => vi.stubGlobal("fetch", vi.fn<typeof fetch>(fn));
-const bodyOf = <T,>(init?: RequestInit): T =>
-  JSON.parse(typeof init?.body === "string" ? init.body : "{}") as T;
+const bodyOf = (init?: RequestInit): unknown =>
+  JSON.parse(typeof init?.body === "string" ? init.body : "{}") as unknown;
 
 function deferred() {
   let resolve!: (r: Response | PromiseLike<Response>) => void;
@@ -76,7 +76,7 @@ describe("IqAdmin unknown holds, analysts, and settings (1a-16, 1a-12, R-10, R-1
         );
       }
       if (url === "/connected/iq/admin/holds/91/settle") {
-        const body = bodyOf<{ reason: string; percent: string }>(init);
+        const body = bodyOf(init) as { reason: string; percent: string };
         settledBodies.push(body);
         return body.percent === "6.24"
           ? json({ error: "invalid_amount", message: "Enter a valid decimal amount." }, 400)
@@ -206,7 +206,7 @@ describe("IqAdmin unknown holds, analysts, and settings (1a-16, 1a-12, R-10, R-1
         );
       }
       if (url === "/connected/iq/admin/budgets/7") {
-        const body = bodyOf<{ limitUsd: string; model?: string }>(init);
+        const body = bodyOf(init) as { limitUsd: string; model?: string };
         sentSaves.push(body);
         if (body.model) currentModel = body.model;
         return json({ ok: true });
@@ -254,7 +254,7 @@ describe("IqAdmin unknown holds, analysts, and settings (1a-16, 1a-12, R-10, R-1
         return json(payload({ analysts: [analyst(7, "Ada Lovelace", "copilot-luna-xhigh")] }));
       }
       if (url === "/connected/iq/admin/budgets/7") {
-        const body = bodyOf<{ limitUsd: string; model?: string }>(init);
+        const body = bodyOf(init) as { limitUsd: string; model?: string };
         return body.model === "copilot-opus-high"
           ? json(
               { error: "model_unavailable", message: "The selected model is not available." },
@@ -293,7 +293,7 @@ describe("IqAdmin unknown holds, analysts, and settings (1a-16, 1a-12, R-10, R-1
       const url = urlOf(input);
       if (url === "/connected/iq/admin/stops") return json(payload({ settings: savedSettings }));
       if (url === "/connected/iq/admin/settings") {
-        const body = bodyOf<{ cap: number; allowance: number }>(init);
+        const body = bodyOf(init) as { cap: number; allowance: number };
         calls.push(body);
         if (body.cap < 2 || body.allowance < 1) {
           return json(
