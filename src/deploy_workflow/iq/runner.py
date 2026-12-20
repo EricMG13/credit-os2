@@ -505,7 +505,6 @@ class Runner:
             if not await self._settle_idle_aborts(live, connected):
                 return
             break
-        live.session = connected.session
         live.fresh = connected if created else None
         if not (self._publish(live, connected) and self._begin(live)):
             _clear_slot(connected.resume_slot)
@@ -529,11 +528,13 @@ class Runner:
         while True:
             with self._lock:
                 needs_abort = live.needs_idle_abort
+                held = bool(self._idle_held.get(live.session_id))
+                active_abort = live.session_id in self._idle_abort
+                if not (needs_abort or held or active_abort):
+                    live.session = connected.session
+                    return True
                 if needs_abort:
                     live.needs_idle_abort = False
-            held = bool(self._idle_held.get(live.session_id))
-            if not (needs_abort or held or live.session_id in self._idle_abort):
-                return True
             if needs_abort or held:
                 self._start_idle_abort(live.session_id, connected.session)
             if not await self._wait_idle_abort(live):
@@ -592,7 +593,8 @@ class Runner:
                 live.model, tools, self._system_for(live), hooks, lambda _event: None
             )
             raw = await self._beside_terminated(live, client.create_session(**options))
-        holder[0] = raw
+        with self._lock:
+            holder[0] = raw
         connected = _Connected(raw, live.watch or set(), client, live.account_id, resume_slot=slot)
         live.fresh = connected
         return connected
@@ -704,6 +706,39 @@ class Runner:
                 raise
             _LOG.warning("IQ pre-tool stale idle abort reached a closed event loop.")
 
+    def _active_pre_tool_live(
+        self,
+        session_id: str,
+        holder: list[IqSession | None],
+        context: Any,
+        loop: asyncio.AbstractEventLoop,
+    ) -> _Live | None:
+        if not isinstance(context, Mapping):
+            return None
+        with self._lock:
+            bound = holder[0]
+            if bound is not None and context.get("session_id") != bound.session_id:
+                return None
+            live = self._latest.get(session_id)
+            if (
+                bound is not None
+                and live is not None
+                and not live.closed
+                and live.session is bound
+            ):
+                return live
+            if (
+                live is not None
+                and not live.closed
+                and live.session is None
+                and not live.end.done()
+            ):
+                live.needs_idle_abort = True
+            schedule_bound = bound
+        if schedule_bound is not None:
+            self._schedule_idle_abort(loop, session_id, schedule_bound)
+        return None
+
     def _hooks(self, session_id: str, holder: list[IqSession | None]) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
         deps = sdk_config.HookDeps(
@@ -715,21 +750,8 @@ class Runner:
 
         def pre_tool(data: Any, context: Any) -> dict[str, str] | None:
             try:
-                bound = holder[0]
-                live = self._latest_of(session_id)
-                if bound is None or live is None or live.closed or live.session is not bound:
-                    if bound is None:
-                        if live is not None and not live.end.done():
-                            with self._lock:
-                                live.needs_idle_abort = True
-                    else:
-                        self._schedule_idle_abort(loop, session_id, bound)
-                    return {"permissionDecision": "deny"}
-                if (
-                    live.early is not None
-                    or not isinstance(context, Mapping)
-                    or context.get("session_id") != bound.session_id
-                ):
+                live = self._active_pre_tool_live(session_id, holder, context, loop)
+                if live is None or live.early is not None:
                     return {"permissionDecision": "deny"}
                 state, stop_requested, host_requests = self._message_status(live)
                 if stop_requested or state not in ("sending", "streaming"):
@@ -895,7 +917,9 @@ class Runner:
 
     def _clear_idle_abort(self, session_id: str, task: asyncio.Task[bool] | None) -> None:
         if task is not None and self._idle_abort.get(session_id) is task:
-            del self._idle_abort[session_id]
+            with self._lock:
+                if self._idle_abort.get(session_id) is task:
+                    del self._idle_abort[session_id]
             self._idle_abort_acct.pop(session_id, None)
             self._idle_abort_client.pop(session_id, None)
             _cancel_all(self._idle_held.pop(session_id, None))
@@ -911,7 +935,11 @@ class Runner:
         if existing is not None and not existing.done():
             return
         task = asyncio.get_running_loop().create_task(self._abort_idle(session_id, connected))
-        self._idle_abort[session_id] = task
+        with self._lock:
+            self._idle_abort[session_id] = task
+            live = self._latest.get(session_id)
+            if live is not None and live.session is None:
+                live.needs_idle_abort = False
         self._idle_abort_acct[session_id] = connected.account_id
         self._idle_abort_client[session_id] = connected.client
         self._track(task, self._done)

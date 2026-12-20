@@ -39,11 +39,12 @@ def test_chat_install_succeeds_after_a_failed_install_and_a_later_input(tmp_path
 def _failed_then_other_installed(install, live, monkeypatch):
     from test_iq_install import _inject, other, probe
 
+    family, neighbour = probe(), other()
     armed = _inject(monkeypatch, "execute", "CREATE TABLE probe_items")
     with pytest.raises(StoreError):
-        install.ensure(live.parent, probe())
+        install.ensure(live.parent, family)
     armed["on"] = False
-    install.ensure(live.parent, other())
+    install.ensure(live.parent, neighbour)
 
 
 def test_a_failed_removal_of_a_stale_backup_is_a_path_free_store_error(tmp_path, monkeypatch):
