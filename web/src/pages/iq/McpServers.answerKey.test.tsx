@@ -89,20 +89,17 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
     const created = row(2, "research", "https://research.example.org/mcp", "private");
     let posted: { name: string; url: string; label: string } | undefined;
     mockFetch((input, init) => {
-      const [url, method] = [urlOf(input), init?.method ?? "GET"];
-      if (url === "/connected/iq/admin/mcp-servers" && method === "GET") {
-        return json({ servers: [existing] });
+      const method = init?.method ?? "GET";
+      if (urlOf(input) !== "/connected/iq/admin/mcp-servers") return json({}, 404);
+      if (method === "GET") return json({ servers: [existing] });
+      if (method !== "POST") return json({}, 404);
+      const raw = typeof init?.body === "string" ? init.body : "{}";
+      const body = JSON.parse(raw) as { name: string; url: string; label: string };
+      if (body.url === "http://bad.example.org") {
+        return json({ error: "bad_url", message: "Enter a public HTTPS URL." }, 400);
       }
-      if (url === "/connected/iq/admin/mcp-servers" && method === "POST") {
-        const raw = typeof init?.body === "string" ? init.body : "{}";
-        const body = JSON.parse(raw) as { name: string; url: string; label: string };
-        if (body.url === "http://bad.example.org") {
-          return json({ error: "bad_url", message: "Enter a public HTTPS URL." }, 400);
-        }
-        posted = body;
-        return json(created, 201);
-      }
-      return json({}, 404);
+      posted = body;
+      return json(created, 201);
     });
     const { container } = render(<McpServers />);
     expect(await screen.findByText("<b>filings</b>")).toBeVisible();
@@ -144,20 +141,15 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
       if (url === "/connected/iq/admin/mcp-servers" && (init?.method ?? "GET") === "GET") {
         return json({ servers: [s1, s2] });
       }
-      if (url === "/connected/iq/admin/mcp-servers/11/remove") {
-        bodies[11] = JSON.parse(raw) as { rev: number; reason: string };
-        return rem1.promise;
-      }
-      if (url === "/connected/iq/admin/mcp-servers/12/remove") {
-        bodies[12] = JSON.parse(raw) as { rev: number; reason: string };
-        return rem2.promise;
-      }
-      return json({}, 404);
+      const m = /^\/connected\/iq\/admin\/mcp-servers\/(11|12)\/remove$/.exec(url);
+      if (!m) return json({}, 404);
+      const id = Number(m[1]);
+      bodies[id] = JSON.parse(raw) as { rev: number; reason: string };
+      return (id === 11 ? rem1 : rem2).promise;
     });
     const { container } = render(<McpServers />);
     expect(await screen.findByText("alpha")).toBeVisible();
-    const rows = container.querySelectorAll<HTMLTableRowElement>("tbody tr");
-    const [first, second] = [rows[0], rows[1]];
+    const [first, second] = container.querySelectorAll<HTMLTableRowElement>("tbody tr");
     if (!first || !second) throw new Error("Expected two MCP server rows");
     const [in1, b1] = [within(first).getByRole("textbox"), within(first).getByRole("button")];
     const [in2, b2] = [within(second).getByRole("textbox"), within(second).getByRole("button")];
@@ -182,12 +174,8 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
       expect(screen.queryByText("alpha")).toBeNull();
     });
     expect(b2).toBeDisabled();
-    rem2.resolve(
-      Response.json(
-        { error: "revision_conflict", message: "Changed elsewhere." },
-        { status: 409 },
-      ),
-    );
+    const conflict = { error: "revision_conflict", message: "Changed elsewhere." };
+    rem2.resolve(Response.json(conflict, { status: 409 }));
     expect(await screen.findByText("Changed elsewhere.")).toBeVisible();
     expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
   });

@@ -15,10 +15,13 @@ const project = fileURLToPath(new URL("../../", import.meta.url));
 const pythonBin = process.platform === "win32" ? "Scripts/python.exe" : "bin/python";
 const python = path.join(project, ".venv", pythonBin);
 const SEED = path.join(project, "web", "scripts", "iq-proof-1b-seed.py");
-const PRIVATE_BANNER = "Private memory exists and is not loaded in a public chat";
 const NOT_CHECKED = "Figures below were computed by code in this chat and are not checked.";
 const has = (scope, text) => scope.getByText(text, { exact: true }).waitFor();
 const btn = (scope, name) => scope.getByRole("button", { name, exact: true });
+const goto = async (page, url) => {
+  await page.goto(url);
+  await park(page);
+};
 
 async function startSeedService(resources) {
   const ws = await mkdtemp(path.join(tmpdir(), "iq-1b-"));
@@ -30,12 +33,8 @@ async function startSeedService(resources) {
   const args = [SEED, "--root", path.join(ws, "root"), "--accounts-dir", path.join(ws, "acc")];
   const child = spawn(python, args, { cwd: project, env, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (c) => (stderr = (stderr + c).slice(-8000)));
-  const exited = new Promise((res, rej) => {
-    child.once("error", rej);
-    child.once("close", res);
-  });
+  child.stderr.setEncoding("utf8").on("data", (c) => (stderr = (stderr + c).slice(-8000)));
+  const exited = new Promise((res, rej) => child.once("error", rej).once("close", res));
   resources.defer(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     const t = setTimeout(() => child.kill("SIGKILL"), 5000);
@@ -53,7 +52,6 @@ async function startSeedService(resources) {
     try {
       parsed = JSON.parse(line);
     } catch {
-      // A JSON parser's error can quote the session token in a truncated announcement.
       throw new Error("Invalid JSON from the IQ 1b proof service");
     }
     assert.match(parsed?.endpoint ?? "", /^http:\/\/127\.0\.0\.1:\d+\/$/u);
@@ -81,16 +79,13 @@ async function prepareOutDir() {
 
 async function checkThemeContrast(page, route) {
   for (const theme of ["dark", "dim", "light"]) {
-    await page.evaluate(async (t) => {
-      localStorage.setItem("credit-os:theme", t);
-      document.documentElement.setAttribute("data-theme", t);
+    const problems = await page.evaluate(async (active) => {
+      localStorage.setItem("credit-os:theme", active);
+      document.documentElement.setAttribute("data-theme", active);
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      for (const a of document.getAnimations()) {
+      for (const a of document.getAnimations())
         if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish();
-      }
       await new Promise((r) => requestAnimationFrame(r));
-    }, theme);
-    const problems = await page.evaluate((active) => {
       const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
       const rgba = (v) => {
         ctx.clearRect(0, 0, 1, 1);
@@ -103,11 +98,9 @@ async function checkThemeContrast(page, route) {
         n
           ? over(rgba(getComputedStyle(n).backgroundColor), bg(n.parentElement))
           : [...rgba("Canvas").slice(0, 3)];
+      const ch = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
       const lum = (rgb) =>
-        [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => {
-          const v = rgb[i] / 255;
-          return sum + w * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-        }, 0);
+        0.2126 * ch(rgb[0] / 255) + 0.7152 * ch(rgb[1] / 255) + 0.0722 * ch(rgb[2] / 255);
       const fails = [];
       for (const el of (document.querySelector("main") ?? document.body).querySelectorAll("*")) {
         if (el.closest('[aria-hidden="true"], [aria-disabled="true"], :disabled')) continue;
@@ -115,16 +108,14 @@ async function checkThemeContrast(page, route) {
           .map((n) => (n.nodeType === 3 ? n.textContent.trim() : ""))
           .join("");
         const [rect, css] = [el.getBoundingClientRect(), getComputedStyle(el)];
-        const hidden = css.visibility === "hidden" || css.display === "none";
-        if (!txt || rect.width <= 1 || rect.height <= 1 || hidden) continue;
-        if (parseFloat(css.opacity) === 0) continue;
+        if (!txt || rect.width <= 1 || rect.height <= 1 || css.visibility === "hidden") continue;
+        if (css.display === "none" || parseFloat(css.opacity) === 0) continue;
         const fill = bg(el);
         const [x, y] = [lum(over(rgba(css.color), fill)), lum(fill)];
         const cr = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
         const sz = parseFloat(css.fontSize);
-        const bold = (parseInt(css.fontWeight, 10) || 400) >= 700;
-        const min = sz >= 24 || (sz >= 18.66 && bold) ? 3 : 4.5;
-        if (cr < min) fails.push({ theme: active, text: txt.slice(0, 50), ratio: cr, min });
+        const big = sz >= 24 || (sz >= 18.66 && (parseInt(css.fontWeight, 10) || 400) >= 700);
+        if (cr < (big ? 3 : 4.5)) fails.push({ theme: active, text: txt.slice(0, 50), ratio: cr });
       }
       return fails;
     }, theme);
@@ -132,20 +123,19 @@ async function checkThemeContrast(page, route) {
   }
 }
 
-async function openGuarded(context, url, errors, allowMcp409 = false) {
+async function withPage(context, errors, fn, allowMcp409 = false) {
   const page = await context.newPage();
   page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
-    if (m.type() !== "error") return;
-    const ok =
-      allowMcp409 && m.text().includes("409") && (m.location().url ?? "").includes("/mcp-servers");
-    if (!ok) errors.push(`console.error: ${m.text()}`);
+    const url = m.location().url ?? "";
+    const ok = allowMcp409 && m.text().includes("409") && url.includes("/mcp-servers");
+    if (m.type() === "error" && !ok) errors.push(`console.error: ${m.text()}`);
   });
-  if (url !== null) {
-    await page.goto(url);
-    await park(page);
+  try {
+    return await fn(page);
+  } finally {
+    await page.close();
   }
-  return page;
 }
 
 async function finishRoute(page, route, outDir, shot) {
@@ -154,27 +144,22 @@ async function finishRoute(page, route, outDir, shot) {
   await page.screenshot({ path: path.join(outDir, shot), animations: "disabled" });
 }
 
-const run = (page, fn) => fn(page).finally(() => page.close());
-
 async function verifyMemory(context, endpoint, outDir, errors) {
   const pub = "Example P covenants tighten above 4.5x net leverage.";
   const priv = "Internal desk threshold note on Example P.";
-  await run(await openGuarded(context, new URL("/iq/memory", endpoint).href, errors), async (p) => {
+  await withPage(context, errors, async (p) => {
+    await goto(p, new URL("/iq/memory", endpoint).href);
     await Promise.all([
       p.getByRole("heading", { level: 1, name: "Memory", exact: true }).waitFor(),
-      has(p, PRIVATE_BANNER),
+      has(p, "Private memory exists and is not loaded in a public chat"),
       has(p, pub),
       has(p, priv),
     ]);
     await finishRoute(p, "/iq/memory", outDir, "1b-memory.png");
-    const pubItem = p.getByRole("listitem").filter({ hasText: pub });
-    await btn(pubItem, "Edit").click();
-    const editingItem = p
-      .getByRole("listitem")
-      .filter({ has: p.getByRole("textbox", { name: "Memory text", exact: true }) });
+    await btn(p.getByRole("listitem").filter({ hasText: pub }), "Edit").click();
     const edited = "Example P covenants tighten above 4.25x net leverage.";
-    await editingItem.getByRole("textbox", { name: "Memory text", exact: true }).fill(edited);
-    await btn(editingItem, "Save").click();
+    await p.getByRole("textbox", { name: "Memory text", exact: true }).fill(edited);
+    await btn(p, "Save").click();
     await has(p, edited);
     await btn(p.getByRole("listitem").filter({ hasText: edited }), "Remove").click();
     await p.getByText(edited, { exact: true }).waitFor({ state: "detached" });
@@ -184,7 +169,8 @@ async function verifyMemory(context, endpoint, outDir, errors) {
 
 async function verifySession(context, endpoint, sid, outDir, errors) {
   const route = `/iq/s/${sid}`;
-  await run(await openGuarded(context, new URL(route, endpoint).href, errors), async (page) => {
+  await withPage(context, errors, async (page) => {
+    await goto(page, new URL(route, endpoint).href);
     const queries = page.getByRole("region", { name: "Outbound queries", exact: true });
     await has(queries, "Web search: Example P leverage guidance");
     const refused = queries.getByRole("listitem").filter({
@@ -201,18 +187,12 @@ async function verifySession(context, endpoint, sid, outDir, errors) {
 }
 
 async function verifyAdminNoMcp(context, endpoint, outDir, errors) {
-  await run(await openGuarded(context, null, errors, true), async (page) => {
+  await withPage(context, errors, async (page) => {
     const mcpReply = page
       .waitForResponse((res) => new URL(res.url()).pathname === "/connected/iq/admin/mcp-servers")
-      .then(
-        (res) => ({ ok: true, res }),
-        (error) => ({ ok: false, error }),
-      );
-    await page.goto(new URL("/iq/admin", endpoint).href);
-    await park(page);
-    const outcome = await mcpReply;
-    if (!outcome.ok) throw outcome.error;
-    assert.equal(outcome.res.status(), 409);
+      .catch(() => null);
+    await goto(page, new URL("/iq/admin", endpoint).href);
+    assert.equal((await mcpReply)?.status(), 409);
     await Promise.all([
       page.getByRole("heading", { level: 1, name: "IQ administration", exact: true }).waitFor(),
       has(page, "No active stops."),
@@ -220,7 +200,7 @@ async function verifyAdminNoMcp(context, endpoint, outDir, errors) {
     assert.equal(await page.getByRole("heading", { name: /mcp/i }).count(), 0);
     assert.equal(/\bmcp\b/i.test(await page.locator("body").innerText()), false);
     await finishRoute(page, "/iq/admin", outDir, "1b-admin-no-mcp.png");
-  });
+  }, true);
 }
 
 await using resources = new AsyncDisposableStack();
@@ -237,9 +217,8 @@ const context = await browser.newContext({
 });
 resources.defer(() => context.close());
 const guard = await installOfflineGuard(context);
-await context.addCookies([
-  { name: "credit_os_session", value: token, url: endpoint, httpOnly: true },
-]);
+const cookie = { name: "credit_os_session", value: token, url: endpoint, httpOnly: true };
+await context.addCookies([cookie]);
 const errors = [];
 await runGuarded(
   async () => {
@@ -247,18 +226,7 @@ await runGuarded(
     await verifySession(context, endpoint, sessionId, outDir, errors);
     await verifyAdminNoMcp(context, endpoint, outDir, errors);
   },
-  [
-    guard,
-    {
-      assertOffline() {
-        assert.equal(
-          proxy.attempts.length,
-          0,
-          `Non-loopback proxy requests attempted: ${JSON.stringify(proxy.attempts)}`,
-        );
-      },
-    },
-  ],
+  [guard, { assertOffline: () => assert.equal(proxy.attempts.length, 0, "proxy offline") }],
 );
 assert.deepEqual(errors, [], "Expected zero browser console or page errors");
 console.log(`PASS iq-proof-1b (${outDir})`);

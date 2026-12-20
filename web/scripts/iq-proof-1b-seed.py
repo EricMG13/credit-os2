@@ -47,41 +47,29 @@ def _seed_1b(accounts_dir: Path, admin_id: int, now: datetime) -> str:
     )
     refused_q = outbound.unknown_query("outside_tool", {})
     blobs = accounts_dir / "draft_blobs"
+    priv = "Internal desk threshold note on Example P."
+    t1, t2 = outbound.Turn(created.id, None, "q-1"), outbound.Turn(created.id, None, "q-2")
+    d1 = drafts.NewDraft("credit-memo.md", b"MODEL_DRAFT_SECRET_BYTES", "model")
+    d2 = drafts.NewDraft("leverage-table.csv", b"SANDBOX_DRAFT_SECRET_BYTES", "sandbox")
     with install.connect(accounts_dir / iq_store.FILE) as db:
         memory.add(db, writer, "Example P covenants tighten above 4.5x net leverage.", now=now)
-        memory.add(
-            db, writer, "Internal desk threshold note on Example P.", now=now, label="private"
-        )
-        outbound.authorise(
-            db, outbound.Turn(created.id, None, "q-1"), allowed_q, now=now, policy=policy
-        )
+        memory.add(db, writer, priv, now=now, label="private")
+        outbound.authorise(db, t1, allowed_q, now=now, policy=policy)
         with suppress(outbound.OutboundRefused):
             # Expected: outbound.authorise commits the refused row before raising.
-            outbound.authorise(
-                db, outbound.Turn(created.id, None, "q-2"), refused_q, now=now, policy=policy
-            )
+            outbound.authorise(db, t2, refused_q, now=now, policy=policy)
         place = drafts.Place(db, lambda sid: blobs / sid, outbound.Turn(created.id, None, "d-1"))
-        drafts.write(
-            place, drafts.NewDraft("credit-memo.md", b"MODEL_DRAFT_SECRET_BYTES", "model"), now=now
-        )
-        drafts.write(
-            place,
-            drafts.NewDraft("leverage-table.csv", b"SANDBOX_DRAFT_SECRET_BYTES", "sandbox"),
-            now=now,
-        )
+        drafts.write(place, d1, now=now)
+        drafts.write(place, d2, now=now)
     return created.id
 
 
 def _serve(root: Path, accounts: Path, web: Path | None, port: int, admin: tuple[int, str]) -> None:
     admin_id, token = admin
-    for key in (
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "OPENROUTER_API_KEY",
-        "COPILOT_USE_GH_LOGIN",
-        "COPILOT_GITHUB_TOKEN",
-    ):
-        os.environ.pop(key, None)
+    for prefix in ("OPENAI", "ANTHROPIC", "OPENROUTER"):
+        os.environ.pop(f"{prefix}_API_KEY", None)
+    for suffix in ("USE_GH_LOGIN", "GITHUB_TOKEN"):
+        os.environ.pop(f"COPILOT_{suffix}", None)
     factory = iq_scripted_runtime.factory(lambda _text: iq_scripted_runtime.Script([]))
     with make_server(
         root,
@@ -97,8 +85,8 @@ def _serve(root: Path, accounts: Path, web: Path | None, port: int, admin: tuple
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         try:
-            payload = {"endpoint": endpoint, "token": token, "sessionId": session_id}
-            print(json.dumps(payload), flush=True)
+            data = {"endpoint": endpoint, "token": token, "sessionId": session_id}
+            print(json.dumps(data), flush=True)
             service._loop(server.scheduler)
         finally:
             server.shutdown()

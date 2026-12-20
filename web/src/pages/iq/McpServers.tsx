@@ -16,7 +16,6 @@ const FIELD =
   "min-h-9 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] " +
   "bg-[var(--cs-surface)] px-3 py-1.5 text-small text-[var(--cs-ink)] " +
   "placeholder:text-[var(--cs-ink-muted)] focus:border-[var(--cs-accent)] focus:outline-none";
-const COLS = ["Name", "Host", "URL", "Label", "Action"];
 
 export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
   const [nonce, setNonce] = useState(0);
@@ -156,7 +155,7 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
           <table aria-labelledby="iq-mcp-title" className="w-full text-left text-small">
             <thead>
               <tr className={HEAD_ROW}>
-                {COLS.map((c) => (
+                {["Name", "Host", "URL", "Label", "Action"].map((c) => (
                   <th key={c} scope="col" className="px-3 py-2 font-medium first:pl-0 last:pr-0">
                     {c}
                   </th>
