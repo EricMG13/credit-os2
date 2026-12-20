@@ -265,7 +265,7 @@ async function verify1a10(browser, outDir, errors) {
 async function verify1a5(browser, outDir, errors) {
   await withJourney(browser, "1a-5", ["admin"], errors, async (server, { pageFor }) => {
     const chatPage = await pageFor("admin");
-    const adminPage = await pageFor("admin");
+    const adminPage = await pageFor("admin", allowStatus(409, "/mcp-servers"));
     await openIq(chatPage, server.endpoint);
     await send(chatPage, "over the hold");
     await waitTurnDone(chatPage, "This answer exceeded the hold.");
@@ -291,7 +291,7 @@ async function verify1a5(browser, outDir, errors) {
 
 async function verify1a16(browser, outDir, errors) {
   await withJourney(browser, "1a-16", ["admin"], errors, async (server, { pageFor }) => {
-    const page = await pageFor("admin");
+    const page = await pageFor("admin", allowStatus(409, "/mcp-servers"));
     await openAdmin(page, server.endpoint);
     await has(page, "Unknown holds", "Analysts", "Settings", "charges seen: 6.25% of the hold");
     assert.equal(await btn(page, "Settle").isDisabled(), true);
