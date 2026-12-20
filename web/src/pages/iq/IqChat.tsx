@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { useResource } from "../connected/useResource";
 import {
+  continueChat,
   createSession,
   getBudget,
+  getEvents,
   getSession,
   sendMessage,
   stopAnswer,
@@ -18,15 +21,21 @@ import { Composer } from "./Composer";
 import { MessageList } from "./MessageList";
 import {
   IQ_OFF_TITLE,
+  OPENING_EMPTY_NOTICE,
+  OPENING_SUMMARY_NOTICE,
   RELOAD_NOTICE,
+  SUMMARISING_NOTICE,
   T8_HEADLINE,
   T8_REMEDY,
+  continuedSessionId,
   immediateNotice,
   iqOffReason,
   isFailure,
   isPageMissingFailure,
+  openingKindFromNotice,
   stoppedNotice,
   type Notice,
+  type OpeningKind,
 } from "./refusals";
 
 type DeltaChunk = { seq: number; messageId: number; body: string };
@@ -110,7 +119,6 @@ function RefusalBanner({ notice }: { notice: Notice }) {
     return (
       <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
         <p className="text-body font-medium text-[var(--cs-ink)]">{notice.title}</p>
-        <p className="text-small text-[var(--cs-ink-secondary)]">Continue in a new chat</p>
       </div>
     );
   }
@@ -125,12 +133,14 @@ function SessionPoller(p: {
   sessionId: string;
   lastSeq: number;
   onDelta: (seq: number, messageId: number, body: string) => void;
+  onNotice: (body: string) => void;
   onReload: () => void;
   onError: (failure: Failure) => void;
 }) {
   useEvents(p.sessionId, p.lastSeq, {
     onEvent: (ev) => {
       if (ev.kind === "delta" && ev.messageId !== null) p.onDelta(ev.seq, ev.messageId, ev.body);
+      if (ev.kind === "notice") p.onNotice(ev.body);
     },
     onReload: p.onReload,
     onError: p.onError,
@@ -160,6 +170,10 @@ export function IqChat({
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [continuing, setContinuing] = useState(false);
+  const [summarisingState, setSummarisingState] = useState(false);
+  const [continueRefused, setContinueRefused] = useState(false);
+  const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
   const [composerText, setComposerText] = useState("");
   const [notFound, setNotFound] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
@@ -177,6 +191,10 @@ export function IqChat({
       setDeltas([]);
       setSending(false);
       setStopping(false);
+      setContinuing(false);
+      setSummarisingState(false);
+      setContinueRefused(false);
+      setOpeningNotice(null);
       setComposerText("");
       setNotFound(false);
       setIqOff(null);
@@ -202,6 +220,9 @@ export function IqChat({
       setSession(loaded.session);
       setDeltas((prev) => prev.filter((item) => item.seq > loaded.session.lastSeq));
       if (!loaded.session.messages.some((msg) => msg.draft)) setStopping(false);
+      if (!loaded.session.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
+        setSummarisingState(false);
+      }
     } else if (loaded.failure.error === "iq_unavailable") {
       setIqOff({ reason: loaded.failure.reason });
     } else {
@@ -210,7 +231,43 @@ export function IqChat({
   }
 
   const activeId = session?.id ?? sessionId;
-  const running = sending || (session?.messages.some((msg) => msg.draft) ?? false);
+  const hasOpeningMessage = session?.messages.some((msg) => msg.kind === "opening") ?? false;
+  const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
+  const summarising =
+    summarisingState ||
+    (session?.messages.some((msg) => msg.kind === "summary" && msg.draft) ?? false);
+  const running =
+    sending || (session?.messages.some((msg) => msg.kind !== "summary" && msg.draft) ?? false);
+  const canContinue =
+    session !== null &&
+    (session.state === "archived" || session.state === "closed" || continueRefused);
+  const checkOpeningForId =
+    session && !hasOpeningMessage && session.lastSeq > 0 && openingNotice === null
+      ? session.id
+      : null;
+
+  useEffect(() => {
+    if (!checkOpeningForId) return;
+    const controller = new AbortController();
+    void getEvents(checkOpeningForId, 0, 0, controller.signal)
+      .then((batch) => {
+        if (controller.signal.aborted) return;
+        for (const ev of batch.events) {
+          if (ev.kind !== "notice") continue;
+          const kind = openingKindFromNotice(ev.body);
+          if (kind !== null) {
+            setOpeningNotice(kind);
+            return;
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) console.warn("IQ opening notice check failed", error);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [checkOpeningForId]);
   const renderedMessages = useMemo(
     () =>
       (session?.messages ?? []).map((message) => {
@@ -230,6 +287,18 @@ export function IqChat({
       prev.some((i) => i.seq === seq) ? prev : [...prev, { seq, messageId, body }],
     );
   }, []);
+  const handleNotice = useCallback(
+    (body: string) => {
+      const destId = continuedSessionId(body);
+      if (destId !== null) {
+        navigate(`/iq/s/${encodeURIComponent(destId)}`);
+        return;
+      }
+      const opening = openingKindFromNotice(body);
+      if (opening !== null) setOpeningNotice(opening);
+    },
+    [navigate],
+  );
   const handleReload = useCallback(() => {
     if (activeId) setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
   }, [activeId]);
@@ -269,6 +338,9 @@ export function IqChat({
         setSession(current);
         setDeltas((prev) => prev.filter((item) => item.seq > current.lastSeq));
         if (!current.messages.some((msg) => msg.draft)) setStopping(false);
+        if (!current.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
+          setSummarisingState(false);
+        }
       } else {
         if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
         const reloadId = activeId ?? fallbackSession?.id;
@@ -309,6 +381,9 @@ export function IqChat({
       }
     }
     if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+    if (error.error === "will_not_fit" || error.error === "session_closed") {
+      setContinueRefused(true);
+    }
     setNotice(immediateNotice(error));
     return true;
   }
@@ -326,6 +401,7 @@ export function IqChat({
       if (!nextId || rev === undefined) return;
       const sent = await sendMessage(nextId, { rev, text });
       if (epochRef.current !== token) return;
+      setContinueRefused(false);
       if (created) setJustCreatedId(nextId);
       if (clearComposer) setComposerText((prev) => (prev.trim() === text ? "" : prev));
       setSession((prev) => {
@@ -386,6 +462,31 @@ export function IqChat({
     }
   }
 
+  async function handleContinue() {
+    if (!session || continuing || summarising || running || stopping) return;
+    const token = epochRef.current;
+    setContinuing(true);
+    setNotice(null);
+    try {
+      const reply = await continueChat(session.id, session.rev);
+      if (epochRef.current !== token) return;
+      if ("id" in reply) {
+        setContinueRefused(false);
+        navigate(`/iq/s/${encodeURIComponent(reply.id)}`);
+        return;
+      }
+      setSummarisingState(true);
+      setSession((prev) =>
+        prev ? { ...prev, rev: reply.rev, lastSeq: Math.max(prev.lastSeq, reply.lastSeq) } : prev,
+      );
+    } catch (error: unknown) {
+      if (epochRef.current !== token) return;
+      await applySendFailure(error, token);
+    } finally {
+      if (epochRef.current === token) setContinuing(false);
+    }
+  }
+
   if (notFound || resource.error) return <PageNotFound readOnly={readOnly} />;
   if (iqOff !== null) {
     const reasonSentence = iqOffReason(iqOff.reason);
@@ -428,19 +529,45 @@ export function IqChat({
           </div>
         )}
       </header>
+      {effectiveOpening !== null && (
+        <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
+          <p className="text-small text-[var(--cs-ink-secondary)]">
+            {effectiveOpening === "summary" ? OPENING_SUMMARY_NOTICE : OPENING_EMPTY_NOTICE}
+          </p>
+        </div>
+      )}
       {session && renderedMessages.length > 0 && (
         <MessageList
           messages={renderedMessages}
-          busy={running || stopping}
+          busy={running || stopping || continuing || summarising}
           onRetry={(prompt) => {
             void sendTurn(prompt, false);
           }}
         />
       )}
+      {summarising && (
+        <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
+          <p className="text-body font-medium text-[var(--cs-ink)]">{SUMMARISING_NOTICE}</p>
+        </div>
+      )}
       {notice !== null && <RefusalBanner notice={notice} />}
+      {canContinue && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            color="secondary"
+            isDisabled={continuing || summarising || running || stopping}
+            onPress={() => {
+              void handleContinue();
+            }}
+          >
+            Continue in a new chat
+          </Button>
+        </div>
+      )}
       <Composer
         running={running}
         stopping={stopping}
+        disabled={continuing || summarising}
         value={composerText}
         onChange={setComposerText}
         onSend={(text) => {
@@ -459,6 +586,7 @@ export function IqChat({
           sessionId={session.id}
           lastSeq={session.lastSeq}
           onDelta={handleDelta}
+          onNotice={handleNotice}
           onReload={handleReload}
           onError={handleEventError}
         />

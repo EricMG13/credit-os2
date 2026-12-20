@@ -8,6 +8,7 @@ export type Notice =
   | { kind: "stopped_dearer_model" }
   | { kind: "continue"; title: string }
   | { kind: "message"; text: string };
+export type OpeningKind = "summary" | "empty";
 
 const OFF = "Analyst inputs are off";
 // Exact Admin reason sentences from Slice 0 (UnmatchedInputs.tsx).
@@ -23,6 +24,22 @@ export const RELOAD_NOTICE = "This chat changed in another tab and has been relo
 export const T8_HEADLINE =
   "Stopped: this chat's model needs more than is left of this month's budget.";
 export const T8_REMEDY = "An Admin can raise the budget, or start a new chat.";
+export const SUMMARISING_NOTICE = "Summarising the earlier chat";
+export const OPENING_SUMMARY_NOTICE = "This chat starts from a summary of the earlier one";
+export const OPENING_EMPTY_NOTICE =
+  "The earlier chat could not be summarised. This chat starts empty";
+
+export function openingKindFromNotice(body: string): OpeningKind | null {
+  if (body === "opening:summary") return "summary";
+  if (body === "opening:empty") return "empty";
+  return null;
+}
+
+export function continuedSessionId(body: string): string | null {
+  if (!body.startsWith("continued:")) return null;
+  const id = body.slice("continued:".length).trim();
+  return id.length > 0 ? id : null;
+}
 
 export function iqOffReason(reason: string | undefined): string | null {
   if (!reason) return null;
