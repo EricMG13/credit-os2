@@ -236,4 +236,16 @@ describe("selected and latest run discovery", () => {
     };
     expect(ids(filterLibraryRows(rows, filters))).toEqual(["birch"]);
   });
+
+  it("scopes pathway, period and query words per run (B01-F03)", () => {
+    const runWith = (over: Partial<typeof NO_LIBRARY_FILTERS>) =>
+      ids(filterLibraryRows(rows, { ...NO_LIBRARY_FILTERS, ...over }));
+    expect(runWith({ pathway: "Full assessment", period: "FY25" })).toEqual([]);
+    expect(runWith({ pathway: "Earnings Update", period: "Q3 2025" })).toEqual([]);
+    expect(runWith({ pathway: "Full assessment", period: "Q3 2025" })).toEqual(["alder"]);
+    expect(runWith({ query: "full fy25" })).toEqual([]);
+    expect(runWith({ query: "full 2025-12-31" })).toEqual([]);
+    expect(runWith({ query: "alder earnings fy25" })).toEqual(["alder"]);
+    expect(runWith({ query: "alder full q3" })).toEqual(["alder"]);
+  });
 });

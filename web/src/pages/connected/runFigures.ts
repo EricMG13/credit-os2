@@ -174,7 +174,7 @@ function lastOpenStart(events: readonly RunEvent[], code: string) {
 function refusedModule(run: Run) {
   if (run.status !== "failed" || run.stopped_by !== "checker") return;
   const cause = run.stopped_module;
-  const modules = run.modules.filter(([code]) => code !== "Report" && !code.startsWith("CP-5Q"));
+  const modules = run.modules.filter(([code]) => code !== "Report" && !isAuditTask(code));
   if (cause !== undefined) {
     return cause !== null && modules.some(([code]) => code === cause) ? cause : undefined;
   }

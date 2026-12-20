@@ -1,12 +1,22 @@
 /**
- * A comma-separated field's list. The service stores a value holding a comma verbatim, so a field
- * whose text is still the seed's joined text posts the seed list unchanged; any other text is
- * split on commas.
+ * Structured list helpers for Signal issuer aliases and topic keywords. Each entry is kept verbatim
+ * (commas included) instead of joining and re-splitting on commas.
  */
-export function commaList(text: string, seed: readonly string[] | undefined): string[] {
-  if (seed !== undefined && text.trim() === seed.join(", ").trim()) return [...seed];
-  return text
-    .split(",")
-    .map((word) => word.trim())
-    .filter((word) => word !== "");
+export function cleanListEntry(draft: string): string | null {
+  const entry = draft.trim();
+  return /[\p{L}\p{N}]/u.test(entry) ? entry : null;
+}
+
+export function addListEntry(items: readonly string[], draft: string): string[] {
+  const entry = cleanListEntry(draft);
+  if (entry === null || items.includes(entry)) return [...items];
+  return [...items, entry];
+}
+
+export function removeListEntry(items: readonly string[], index: number): string[] {
+  return items.filter((_, at) => at !== index);
+}
+
+export function commitListDraft(items: readonly string[], draft: string): string[] {
+  return addListEntry(items, draft);
 }

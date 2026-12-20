@@ -1,4 +1,5 @@
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
+import { asOfDate } from "../runFigures";
 
 /** One figure of a row, as the reply writes it. `value` is decimal text; never a number. */
 export type FigureCell = {
@@ -277,40 +278,56 @@ export function sortLibraryRows(
   return sort ? copy.sort(comparatorFor(sort)) : copy;
 }
 
-function matchesQuery(row: LibraryTableRow, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const haystack = [
-    row.issuer,
-    row.sectorL1,
-    row.sectorL2,
-    row.pathway,
-    row.period,
-    row.latestRun?.pathway ?? null,
-    row.latestRun?.period ?? null,
-    row.rating,
-    ...(row.searchText ?? []),
-  ]
+function candidateRuns(row: LibraryTableRow): readonly ReportSummary[] {
+  return row.latestRun ? [row, row.latestRun] : [row];
+}
+
+function sharedQueryFields(row: LibraryTableRow): string[] {
+  return [row.issuer, row.sectorL1, row.sectorL2, row.rating, ...(row.searchText ?? [])]
     .filter((field): field is string => field !== null)
     .map((field) => field.toLowerCase());
+}
+
+function matchesRunQuery(
+  shared: readonly string[],
+  run: ReportSummary,
+  words: readonly string[],
+): boolean {
+  if (words.length === 0) return true;
+  const haystack = [
+    ...shared,
+    run.pathway.toLowerCase(),
+    run.period.toLowerCase(),
+    run.asOf.toLowerCase(),
+    asOfDate(run.asOf).toLowerCase(),
+  ];
   return words.every((word) => haystack.some((field) => field.includes(word)));
 }
 
-const isEqualOrUnset = (filter: string | null, value: string | null, alternate?: string) =>
-  filter === null || filter === value || filter === alternate;
+const isEqualOrUnset = (filter: string | null, value: string | null) =>
+  filter === null || filter === value;
 
 export function filterLibraryRows(
   rows: readonly LibraryTableRow[],
   filters: LibraryFilters,
 ): LibraryTableRow[] {
-  return rows.filter(
-    (row) =>
-      isEqualOrUnset(filters.sectorL1, row.sectorL1) &&
-      isEqualOrUnset(filters.sectorL2, row.sectorL2) &&
-      isEqualOrUnset(filters.pathway, row.pathway, row.latestRun?.pathway) &&
-      isEqualOrUnset(filters.rating, row.rating) &&
-      isEqualOrUnset(filters.period, row.period, row.latestRun?.period) &&
-      matchesQuery(row, filters.query),
-  );
+  const words = filters.query.toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter((row) => {
+    if (
+      !isEqualOrUnset(filters.sectorL1, row.sectorL1) ||
+      !isEqualOrUnset(filters.sectorL2, row.sectorL2) ||
+      !isEqualOrUnset(filters.rating, row.rating)
+    ) {
+      return false;
+    }
+    const shared = words.length === 0 ? [] : sharedQueryFields(row);
+    return candidateRuns(row).some(
+      (run) =>
+        isEqualOrUnset(filters.pathway, run.pathway) &&
+        isEqualOrUnset(filters.period, run.period) &&
+        matchesRunQuery(shared, run, words),
+    );
+  });
 }
 
 const NOT_KNOWN = "Sector not known";

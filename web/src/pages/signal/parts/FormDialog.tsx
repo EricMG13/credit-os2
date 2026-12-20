@@ -10,12 +10,14 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from "react";
+import { XClose } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Select } from "@/components/base/select/select";
 import { PHONE_TARGETS } from "./classes";
+import { addListEntry, cleanListEntry, commitListDraft, removeListEntry } from "./commaList";
 import { useOnGone } from "./focus";
 import { TextArea } from "./TextArea";
 import { Toggle } from "./Toggle";
@@ -36,6 +38,13 @@ export type FormField =
       missing?: string;
       list?: true;
       maxLength?: number;
+    })
+  | (Common & {
+      kind: "chips";
+      value: readonly string[];
+      missing?: string;
+      addLabel?: string;
+      placeholder?: string;
     })
   | (Common & { kind: "choice"; options: readonly (string | ChoiceOption)[]; value: string })
   | (Common & { kind: "switches"; options: readonly string[]; value: readonly string[] });
@@ -71,29 +80,211 @@ function isEmpty(text: string, list: boolean): boolean {
 function start(fields: readonly FormField[]): FormValues {
   const values: FormValues = { text: {}, chosen: {} };
   for (const field of fields) {
-    if (field.kind === "switches") values.chosen[field.key] = [...field.value];
-    else values.text[field.key] = field.value ?? "";
+    if (field.kind === "switches" || field.kind === "chips") {
+      values.chosen[field.key] = [...field.value];
+    }
+    if (field.kind !== "switches") {
+      values.text[field.key] = field.kind === "chips" ? "" : (field.value ?? "");
+    }
   }
   return values;
+}
+
+const INVALID_CHIP_MESSAGE = "Enter a letter or number, or clear this field.";
+
+function hasInvalidChipDraft(field: FormField, values: FormValues): boolean {
+  const draft = values.text[field.key] ?? "";
+  return field.kind === "chips" && draft.trim() !== "" && cleanListEntry(draft) === null;
+}
+
+function isFieldEmpty(field: FormField, values: FormValues): boolean {
+  if (field.kind === "switches" || field.kind === "choice") return false;
+  if (field.missing === undefined) return false;
+  if (field.kind === "chips") {
+    return (
+      commitListDraft(values.chosen[field.key] ?? [], values.text[field.key] ?? "").length === 0
+    );
+  }
+  return isEmpty(values.text[field.key] ?? "", field.list === true);
+}
+
+function committedValues(fields: readonly FormField[], values: FormValues): FormValues {
+  const chosen = { ...values.chosen };
+  const text = { ...values.text };
+  for (const field of fields) {
+    if (field.kind !== "chips") continue;
+    chosen[field.key] = commitListDraft(chosen[field.key] ?? [], text[field.key] ?? "");
+    text[field.key] = "";
+  }
+  return { text, chosen };
+}
+
+function ChipsField({
+  field,
+  items,
+  draft,
+  missing,
+  invalidDraft,
+  isDisabled,
+  onUpdate,
+  onInvalidDraft,
+}: {
+  field: Extract<FormField, { kind: "chips" }>;
+  items: readonly string[];
+  draft: string;
+  missing: boolean;
+  invalidDraft: boolean;
+  isDisabled: boolean;
+  onUpdate: (nextItems: string[], nextDraft: string) => void;
+  onInvalidDraft: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const canAdd = cleanListEntry(draft) !== null;
+  const error = missing ? field.missing : invalidDraft ? INVALID_CHIP_MESSAGE : undefined;
+  const counts = new Map<string, number>();
+  const keyedItems = items.map((item) => {
+    const count = counts.get(item) ?? 0;
+    counts.set(item, count + 1);
+    return { item, key: `${item}-${String(count)}` };
+  });
+  const add = () => {
+    if (!canAdd) return;
+    onUpdate(addListEntry(items, draft), "");
+  };
+  const remove = (index: number, button: HTMLButtonElement) => {
+    if (button.ownerDocument.activeElement === button) {
+      const buttons = Array.from(
+        listRef.current?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? [],
+      );
+      const at = buttons.indexOf(button);
+      const target = buttons[at + 1] ?? buttons[at - 1] ?? inputRef.current;
+      target?.focus();
+    }
+    onUpdate(removeListEntry(items, index), draft);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start gap-2">
+        <Input
+          ref={inputRef}
+          className="flex-1"
+          label={field.label}
+          placeholder={field.placeholder}
+          value={draft}
+          isInvalid={error !== undefined}
+          isDisabled={isDisabled}
+          name={field.key}
+          isRequired={field.missing !== undefined}
+          hint={
+            error !== undefined ? (
+              <>
+                <span>{error}</span>
+                {field.hint !== undefined ? <span> {field.hint}</span> : null}
+              </>
+            ) : (
+              field.hint
+            )
+          }
+          onChange={(next) => {
+            onUpdate([...items], next);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && draft.trim() !== "") {
+              event.preventDefault();
+              if (canAdd) {
+                add();
+              } else {
+                onInvalidDraft();
+                inputRef.current?.focus();
+              }
+              return;
+            }
+            event.continuePropagation();
+          }}
+        />
+        <Button
+          color="secondary"
+          size="md"
+          className="mt-6 shrink-0"
+          isDisabled={isDisabled || !canAdd}
+          aria-label={field.addLabel}
+          onPress={add}
+        >
+          Add
+        </Button>
+      </div>
+      {items.length > 0 ? (
+        <ul
+          ref={listRef}
+          aria-label={`${field.label} list`}
+          className="flex flex-wrap items-center gap-2"
+        >
+          {keyedItems.map(({ item, key }, index) => (
+            <li
+              key={key}
+              className="inline-flex items-center gap-1 rounded-ds-xs bg-surface-card px-2 py-1 text-caption text-text-secondary ring-1 ring-inset ring-border-hairline"
+            >
+              <span>{item}</span>
+              <button
+                type="button"
+                disabled={isDisabled}
+                aria-label={`Remove ${item}`}
+                onClick={(event) => {
+                  remove(index, event.currentTarget);
+                }}
+                className="inline-flex cursor-pointer items-center rounded-ds-xs text-text-tertiary outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:text-text-disabled disabled:hover:text-text-disabled"
+              >
+                <XClose aria-hidden="true" className="size-3.5" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
 }
 
 function FieldInput({
   field,
   values,
   missing,
+  invalidDraft,
   isDisabled,
   onChange,
+  onInvalidDraft,
 }: {
   field: FormField;
   values: FormValues;
   missing: boolean;
+  invalidDraft: boolean;
   isDisabled: boolean;
   onChange: (values: FormValues) => void;
+  onInvalidDraft: () => void;
 }) {
   const text = values.text[field.key] ?? "";
   const setText = (next: string) => {
     onChange({ ...values, text: { ...values.text, [field.key]: next } });
   };
+  if (field.kind === "chips") {
+    return (
+      <ChipsField
+        field={field}
+        items={values.chosen[field.key] ?? []}
+        draft={text}
+        missing={missing}
+        invalidDraft={invalidDraft}
+        isDisabled={isDisabled}
+        onUpdate={(nextItems, nextDraft) => {
+          onChange({
+            chosen: { ...values.chosen, [field.key]: nextItems },
+            text: { ...values.text, [field.key]: nextDraft },
+          });
+        }}
+        onInvalidDraft={onInvalidDraft}
+      />
+    );
+  }
   if (field.kind === "choice") {
     return (
       <Select
@@ -175,6 +366,7 @@ function Form({
   useOnGone(onGone);
   const [values, setValues] = useState(() => start(fields));
   const [missing, setMissing] = useState<string | null>(null);
+  const [invalidDraft, setInvalidDraft] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -185,6 +377,7 @@ function Form({
     if (open) {
       setValues(start(fields));
       setMissing(null);
+      setInvalidDraft(null);
       setBusy(false);
       setRefusal(null);
     }
@@ -205,20 +398,21 @@ function Form({
   };
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
-    const empty = fields.find(
-      (field) =>
-        field.kind !== "switches" &&
-        field.kind !== "choice" &&
-        field.missing !== undefined &&
-        isEmpty(values.text[field.key] ?? "", field.list === true),
-    );
+    const empty = fields.find((field) => isFieldEmpty(field, values));
+    const badChip =
+      empty === undefined ? fields.find((f) => hasInvalidChipDraft(f, values)) : undefined;
     setMissing(empty?.key ?? null);
-    // Focus the first empty field so its message is read and scrolled into view.
-    if (empty !== undefined) {
-      const control = formRef.current?.elements.namedItem(empty.key);
+    setInvalidDraft(badChip?.key ?? null);
+    // Focus the first invalid field so its message is read and scrolled into view.
+    const focusKey = empty?.key ?? badChip?.key;
+    if (focusKey !== undefined) {
+      const control = formRef.current?.elements.namedItem(focusKey);
       if (control instanceof HTMLElement) control.focus();
+      return;
     }
-    if (empty === undefined) run(() => onSend(values));
+    const next = committedValues(fields, values);
+    setValues(next);
+    run(() => onSend(next));
   };
   return (
     <form
@@ -239,10 +433,15 @@ function Form({
           field={field}
           values={values}
           missing={missing === field.key}
+          invalidDraft={invalidDraft === field.key}
           isDisabled={busy}
           onChange={(next) => {
             setValues(next);
             setMissing(null);
+            setInvalidDraft(null);
+          }}
+          onInvalidDraft={() => {
+            setInvalidDraft(field.key);
           }}
         />
       ))}

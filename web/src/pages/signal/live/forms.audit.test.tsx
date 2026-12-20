@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { currentWith, lookAgain, refusal, serve, showLive, type Snapshot } from "./test-helpers";
 
 const DIGESTS = "#/signal/main/settings/digests";
-const HINT = "Separate keywords with commas. A topic needs at least one.";
+const HINT = "Add each keyword with Enter or Add. A topic needs at least one.";
 const TOPICS = "#/signal/main/settings/topics";
 
 async function newTopic() {
@@ -21,6 +21,7 @@ async function newTopic() {
 describe("E-SG-09: a topic needs at least one keyword", () => {
   it.each([
     ["none", ""],
+    ["whitespace only", "   "],
     ["a comma alone", " , "],
   ])("with %s, saving shows the sentence and sends nothing", async (_case, keywords) => {
     const { service, dialog, fill } = await newTopic();
