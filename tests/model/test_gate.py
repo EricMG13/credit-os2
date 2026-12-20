@@ -148,6 +148,16 @@ _RUN_START = frozenset(
         "copilot-luna-xhigh",
     }
 )
+_IQ_MODELS = frozenset(
+    {
+        "copilot-luna-xhigh",
+        "copilot-sol-medium",
+        "copilot-sol-high",
+        "copilot-opus-medium",
+        "copilot-opus-high",
+    }
+)
+SCOPED = {"2026-12-18-iq-live-provider-pause.md": "iq"}
 LIFTING = {
     "2026-11-04-live-module-tests.md": _SOL_MEDIUM,
     "2026-11-05-cp2-reader-test.md": _SOL_MEDIUM,
@@ -178,7 +188,7 @@ LIFTING = {
     "2026-11-25-instruction-length-trial-pilot.md": _OPUS_HIGH,
     "2026-11-25-signal-ai-pass.md": frozenset({"copilot-luna-xhigh"}),
     "2026-11-25-tdg-all-modules-copilot-sol.md": _COPILOT_SOL_MEDIUM | {"test-assume-distress"},
-    "2026-12-18-iq-live-provider-pause.md": _RUN_START,
+    "2026-12-18-iq-live-provider-pause.md": _IQ_MODELS,
 }
 RULINGS = REPO / "docs" / "rulings"
 
@@ -191,6 +201,8 @@ def assert_rulings_match_pins(root: Path) -> None:
     pinned = set[str]().union(*LIFTING.values())
     lifted: dict[str, frozenset[str]] = {}
     for path in files:
+        rel = path.relative_to(root).as_posix()
+        expected_scope = SCOPED.get(rel)
         lines = re.findall(
             r"^[ \t]*configs:[ \t]*(.*?)[ \t]*$", path.read_text(encoding="utf-8"), re.MULTILINE
         )
@@ -199,9 +211,11 @@ def assert_rulings_match_pins(root: Path) -> None:
         for config_id in sorted({*CONFIG_MODELS, *pinned, *tokens}):
             try:
                 if config_id in CONFIG_MODELS:
-                    result = check_live_gate(spec_for(config_id), path, rulings_root=root)
+                    result = check_live_gate(
+                        spec_for(config_id), path, rulings_root=root, scope=expected_scope
+                    )
                 else:
-                    result = check_ruling(config_id, path, rulings_root=root)
+                    result = check_ruling(config_id, path, rulings_root=root, scope=expected_scope)
             except LivePauseInForce:  # a refusal: the config stays out of this file's set
                 continue
             assert result.path == path.resolve()
@@ -209,7 +223,7 @@ def assert_rulings_match_pins(root: Path) -> None:
             passed.add(config_id)
         if passed:
             assert len(tokens) == len(set(tokens)), f"{path.name}: a config is listed twice"
-            lifted[path.relative_to(root).as_posix()] = frozenset(passed)
+            lifted[rel] = frozenset(passed)
     assert lifted == LIFTING
 
 
@@ -434,3 +448,44 @@ def test_gate_refuses_a_swap_to_a_symlink_after_resolve(
     monkeypatch.setattr(os, "open", racing_open)
     with pytest.raises(LivePauseInForce):
         check_live_gate(spec_for("sol-medium"), path, rulings_root=root)
+
+
+def test_iq_ruling_refuses_non_iq_and_unscoped_callers() -> None:
+    iq_ruling = RULINGS / "2026-12-18-iq-live-provider-pause.md"
+    for config_id in sorted(_IQ_MODELS):
+        with pytest.raises(LivePauseInForce):
+            check_ruling(config_id, iq_ruling)
+        with pytest.raises(LivePauseInForce):
+            check_ruling(config_id, iq_ruling, scope="run")
+        with pytest.raises(LivePauseInForce):
+            check_live_gate(spec_for(config_id), iq_ruling)
+        with pytest.raises(LivePauseInForce):
+            check_live_gate(spec_for(config_id), iq_ruling, scope="run")
+        assert check_ruling(config_id, iq_ruling, scope="iq").path == iq_ruling.resolve()
+        gate = check_live_gate(spec_for(config_id), iq_ruling, scope="iq")
+        assert gate.path == iq_ruling.resolve()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "scope:\n",
+        "scope:   \n",
+        "scope: iq\nscope: iq\n",
+        "scope: iq\nscope: run\n",
+        "scope: run\n",
+    ],
+)
+def test_gate_refuses_invalid_or_mismatched_scope_headers(tmp_path: Path, extra: str) -> None:
+    root, path = ruling(tmp_path, GOOD + extra)
+    with pytest.raises(LivePauseInForce):
+        check_live_gate(spec_for("sol-medium"), path, rulings_root=root, scope="iq")
+
+
+def test_unscoped_ruling_passes_for_any_scope_and_ignores_prose_scope(tmp_path: Path) -> None:
+    root, path = ruling(tmp_path, GOOD + "\nScope: prose description only.\n")
+    for caller_scope in (None, "iq", "run"):
+        result = check_live_gate(
+            spec_for("sol-medium"), path, rulings_root=root, scope=caller_scope
+        )
+        assert result.path == path.resolve()
