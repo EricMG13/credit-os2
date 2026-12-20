@@ -155,8 +155,9 @@ def test_chains_warning_and_stop(
     c = v2_service(False, "150.00")
     q_item = {"name": "Priv", "kind": "issuers", "items": ["Example Q"]}
     wl_q = WatchlistStore(c.folder).create(c.sessions["admin"][0], q_item, now=NOW)["id"]
-    sc = scripted.Script([scripted.Delta("P"), scripted.Charge("r1", 10**11), scripted.Idle()])
-    c.serve(scripts={"/earnings-refresh id:xp": sc})
+    sc_s = [scripted.Delta("P"), scripted.Charge("r1", 10**11), scripted.Idle()]
+    ks = ("/earnings-refresh id:xp", "$1,250m term loan and USD 420m EBITDA", "Check 42.75")
+    c.serve(scripts={k: scripted.Script(sc_s) for k in ks})
     sa, (spub, rpub) = _new(c)[0], _new(c)
     s, req = f"/sessions/{sa}", {"skills": ["earnings-refresh"], "topics": [P, "id:xn"]}
     pb = _no_usd(_j(c, f"POST {s}/chains/plan", req | {"mode": "grill"}))
@@ -173,8 +174,7 @@ def test_chains_warning_and_stop(
     assert evf["missingPoints"] == ["direction", "what_would_change"]
     _j(c, f"POST {cont}", {"rev": 1}, 409)
     _j(c, f"POST {s}/view-first", {"point": "direction", "text": "OW", "chainId": c1["id"]}, 201)
-    vf_b = {"rev": evf["chain"]["rev"], "viewFirst": {"what_would_change": "L"}}
-    gb = _j(c, f"POST {cont}", vf_b)
+    gb = _j(c, f"POST {cont}", {"rev": c1["rev"], "viewFirst": {"what_would_change": "L"}})
     assert (gb["status"], gb["cause"]) == ("needs_you", "confirm")
     go = _no_usd(_j(c, f"POST {cont}", {"rev": gb["chain"]["rev"], "confirmStepIdx": 0}))
     assert (go["status"], go["holdId"] is not None) == ("running", True)
@@ -190,11 +190,11 @@ def test_chains_warning_and_stop(
     ep = f"/sessions/{spub}/messages"
     assert _j(c, f"POST {ep}", {"rev": 999, "text": "42.75"}, 409)["error"] == "revision_conflict"
     assert scans == []
-    st, wb, rw = c.call("POST", ep, {"rev": rpub + 1, "text": "Check 42.75"}, who="admin")
+    st, wb, rw = c.call("POST", ep, {"rev": rpub + 1, "text": ks[2]}, who="admin")
     assert (st, wb["error"], wb["matchedCount"]) == (409, "private_figure_warning", 1)
     assert not wb["scanIncomplete"] and len(scans) == 1 and "42.75" not in rw
     assert "secret-m" not in rw and sa not in rw
-    _j(c, f"POST {ep}", {"rev": rpub + 1, "text": "$1,250m term loan and USD 420m EBITDA"}, 202)
+    _j(c, f"POST {ep}", {"rev": rpub + 1, "text": ks[1]}, 202)
     rn = int(_poll(c, f"/sessions/{spub}", 2)["rev"])
-    _j(c, f"POST {ep}", {"rev": rn, "text": "Check 42.75", "acknowledgePrivateWarning": True}, 202)
+    _j(c, f"POST {ep}", {"rev": rn, "text": ks[2], "acknowledgePrivateWarning": True}, 202)
     assert "private_figure_warning" in _poll(c, f"/sessions/{spub}", 4)["messages"][-2]["flags"]
