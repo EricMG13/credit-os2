@@ -101,7 +101,9 @@ function MemoryRowCard(p: {
           </div>
         </form>
       ) : (
-        <p className="whitespace-pre-wrap text-body text-[var(--cs-ink)]">{row.text}</p>
+        <p className="whitespace-pre-wrap wrap-anywhere text-body text-[var(--cs-ink)]">
+          {row.text}
+        </p>
       )}
     </li>
   );

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "./iq1bApi";
 import { Memory } from "./Memory";
@@ -108,7 +108,7 @@ describe("Memory (1b-8b-1, PD-12, D1218, D1474)", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "My stale edit" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Fresh server text")).toBeVisible();
-    await waitFor(() => expect(gets).toBe(2));
+    expect(gets).toBe(2);
     expect(screen.getByRole("status")).toHaveTextContent(/changed elsewhere/i);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -121,5 +121,23 @@ describe("Memory (1b-8b-1, PD-12, D1218, D1474)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("No saved memory")).toBeVisible();
     expect(document.body.textContent).not.toMatch(/\$|\bUSD\b/);
+  });
+
+  it("edits a private row without Mark as private and omits label on save", async () => {
+    let body: Record<string, unknown> = {};
+    stubFetch((_, init) => {
+      if ((init?.method ?? "GET") === "GET")
+        return json({ rows: [row(7, "Secret", "private")], privatePartExists: true });
+      body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as typeof body;
+      return json(row(7, "Updated secret", "private", 2));
+    });
+    render(<Memory />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("checkbox", { name: "Mark as private" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Updated secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Updated secret")).toBeVisible();
+    expect(body).toEqual({ rev: 1, text: "Updated secret" });
+    expect("label" in body).toBe(false);
   });
 });

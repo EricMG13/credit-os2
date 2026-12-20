@@ -83,8 +83,7 @@ const get1b = <T>(p: string, signal?: AbortSignal) => call1b<T>(p, signal ? { si
 const send1b = <T>(p: string, v: unknown, method = "POST") =>
   call1b<T>(p, { method, headers: JSON_CT, body: JSON.stringify(v) });
 const mem = (id: number, s = "") => `/connected/iq/memory/${encodeURIComponent(String(id))}${s}`;
-const sess = (sid: string, s: string) =>
-  `/connected/iq/sessions/${encodeURIComponent(sid)}/${s}`;
+const sess = (sid: string, s: string) => `/connected/iq/sessions/${encodeURIComponent(sid)}/${s}`;
 
 export const listMemory = (signal?: AbortSignal) =>
   get1b<{ rows: MemoryRow[]; privatePartExists: boolean }>("/connected/iq/memory", signal);
