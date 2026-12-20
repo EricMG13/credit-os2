@@ -469,12 +469,12 @@ def test_every_ensure_returns_before_recover(
     recover_at = [i for i, (k, _) in enumerate(timeline) if k == "recover"]
     assert len(recover_at) == 1 and len(ensure_done) == len(ensure_start)
     assert [n for _, n in ensure_done][:2] == ["chat", "iq1b"]
-    assert all(done_idx < recover_at[0] for done_idx, _ in ensure_done)
+    assert all(idx < recover_at[0] for idx, _ in ensure_done)
     gaps = [
-        timeline[ensure_done[i][0] + 1 : ensure_start[i + 1][0]]
-        for i in range(len(ensure_done) - 1)
-    ] + [timeline[ensure_done[-1][0] + 1 : recover_at[0]]]
-    assert [item for gap in gaps for item in gap if item[0] == "sql_write"] == []
+        *((ensure_done[i][0] + 1, ensure_start[i + 1][0]) for i in range(len(ensure_done) - 1)),
+        (ensure_done[-1][0] + 1, recover_at[0]),
+    ]
+    assert all(item[0] != "sql_write" for start, end in gaps for item in timeline[start:end])
 
     _assert_partial_1b_starts_off(iq_service, monkeypatch)
     _assert_copy_failure_stops_startup(iq_service, monkeypatch)
