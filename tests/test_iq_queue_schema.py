@@ -24,7 +24,7 @@ from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
 from react_frontend import iq as iq_routes
 
-DIGEST = "212773f901e73fd126b47f253715dd1dc08274e41c5badbc55a13661efdcb498"
+DIGEST = "13ce3dcf11cb94abfeedd5304d0768770e2a37d732b24db7b68c02a2bbf3c264"
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
 _REAL_CONNECT = sqlite3.connect
 _WRITES = ("INSERT", "UPDATE", "CREATE", "REPLACE", "DELETE", "DROP", "ALTER", "BEGIN IMMEDIATE")
@@ -32,6 +32,7 @@ _WRITES = ("INSERT", "UPDATE", "CREATE", "REPLACE", "DELETE", "DROP", "ALTER", "
 _EXPECTED_NAMES = frozenset(
     {
         "queued_messages",
+        "queued_messages_by_message",
         "queued_messages_by_session_state",
         "queued_messages_guard_update",
         "queued_messages_no_delete",
@@ -177,9 +178,42 @@ def _assert_state_checks(db: sqlite3.Connection, sid: str, msg_id: int) -> None:
         (38, sid, 1, 18, "ok", "[]", 0, "cancelled", msg_id, None, at, at),
         (39, sid, 1, 19, "ok", "[]", 0, "cancelled", None, "err", at, at),
         (40, sid, 1, 20, "ok", "[]", 0, "other", None, None, at, at),
+        (41, sid, 1, 21, "ok", "[]", 0, "dispatched", msg_id, None, at, at),
+        (42, sid, 1, 22, "ok", "[]", 0, "refused", None, "monthly_budget", at, at),
+        (43, sid, 1, 23, "ok", "[]", 0, "refused", msg_id, "monthly_budget", at, at),
+        (44, sid, 1, 24, "ok", "[]", 0, "cancelled", None, None, at, at),
+        (45, sid, 2, 25, "ok", "[]", 0, "queued", None, None, at, at),
     )
     for params in bad_states:
         _refuses_integrity(db, _INSERT_SQL, params)
+
+
+def _assert_message_binding(
+    db: sqlite3.Connection, sid: str, msg_id: int, other_msg_id: int, second_msg_id: int
+) -> None:
+    for offset, state in enumerate(("dispatched", "refused")):
+        row_id = 110 + offset
+        extra = "" if state == "dispatched" else ", error_code = 'monthly_budget'"
+        _insert_queued(db, row_id, sid, row_id)
+        for bad_msg_id in (999_999, 0, -1, other_msg_id, msg_id):
+            for verb in ("UPDATE", "UPDATE OR REPLACE"):
+                sql = (
+                    f"{verb} queued_messages SET state = '{state}', "
+                    f"message_id = ?{extra} WHERE id = ?"
+                )
+                _refuses_integrity(db, sql, (bad_msg_id, row_id))
+
+    _insert_queued(db, 112, sid, 112)
+    with db:
+        db.execute(
+            "UPDATE queued_messages SET state = 'refused', message_id = ?, "
+            "error_code = 'monthly_budget' WHERE id = 112",
+            (second_msg_id,),
+        )
+    row = db.execute(
+        "SELECT state, message_id, error_code FROM queued_messages WHERE id = 112"
+    ).fetchone()
+    assert tuple(row) == ("refused", second_msg_id, "monthly_budget")
 
 
 def _assert_triggers(db: sqlite3.Connection, sid: str, other_sid: str, msg_id: int) -> None:
@@ -243,6 +277,15 @@ def _assert_triggers(db: sqlite3.Connection, sid: str, other_sid: str, msg_id: i
         "UPDATE queued_messages SET state = 'dispatched', message_id = ? WHERE id = 106",
         (msg_id,),
     )
+    ign = "INSERT OR IGNORE " + _INSERT_SQL.removeprefix("INSERT ")
+    _refuses_integrity(
+        db, ign, (101, sid, 1, 999, "Ign id", "[]", 0, "queued", None, None, at, at)
+    )
+    _refuses_integrity(
+        db,
+        _INSERT_SQL + " ON CONFLICT(id) DO UPDATE SET state = 'cancelled'",
+        (101, sid, 1, 999, "Upsert", "[]", 0, "queued", None, None, at, at),
+    )
 
 
 def _setup_server_dirs(tmp_path: Path, base: Path) -> tuple[Path, Path, Path]:
@@ -292,11 +335,11 @@ def _assert_partial_queue_starts_off(
 
 
 def test_iq1bqueue_family_pin_and_disjoint_names(tmp_path: Path) -> None:
-    assert len(queue_schema.DDL) == 6
+    assert len(queue_schema.DDL) == 7
     assert queue_schema.FAMILY.name == "iq1bqueue" and queue_schema.FAMILY.version == 1
     assert queue_schema.FAMILY.sha256 == DIGEST
     assert queue_schema.FAMILY.tables == frozenset({"queued_messages"})
-    assert len(queue_schema.FAMILY.names) == 7 and queue_schema.FAMILY.names == _EXPECTED_NAMES
+    assert len(queue_schema.FAMILY.names) == 8 and queue_schema.FAMILY.names == _EXPECTED_NAMES
     assert queue_schema.FAMILY.backup == "iq.db.before-iq1bqueue-1"
     assert queue_schema.FAMILY.version_key == "iq1bqueue_schema_version"
     assert queue_schema.FAMILY.hash_key == "iq1bqueue_schema_sha256"
@@ -324,7 +367,7 @@ def test_iq1bqueue_family_pin_and_disjoint_names(tmp_path: Path) -> None:
                 "SELECT name FROM main.sqlite_master WHERE tbl_name = 'queued_messages'"
             )
         }
-        assert len(names) == 7 and names == _EXPECTED_NAMES
+        assert len(names) == 8 and names == _EXPECTED_NAMES
 
 
 def test_queued_messages_triggers_and_checks(tmp_path: Path) -> None:
@@ -338,14 +381,32 @@ def test_queued_messages_triggers_and_checks(tmp_path: Path) -> None:
     with chats.write() as db:
         session = chat.new_session(db, 1, "copilot-luna-xhigh", context_bytes=0, now=NOW)
         other = chat.new_session(db, 1, "copilot-luna-xhigh", context_bytes=0, now=NOW)
-        analyst, _assistant = chat.add_turn(
+        analyst, assistant = chat.add_turn(
             db, session, text="Question", pins=(), raise_private=False, now=NOW
+        )
+        other_msg, _ = chat.add_turn(
+            db, other, text="Other", pins=(), raise_private=False, now=NOW
         )
 
     with install.connect(folder / iq_store.FILE) as db:
         _assert_column_checks(db, session.id)
         _assert_state_checks(db, session.id, analyst.id)
         _assert_triggers(db, session.id, other.id, analyst.id)
+        _assert_message_binding(db, session.id, analyst.id, other_msg.id, assistant.id)
+
+
+def _assert_startup_timeline(timeline: list[tuple[str, str]]) -> None:
+    ensure_done = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_done"]
+    ensure_start = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_start"]
+    recover_at = [i for i, (k, _) in enumerate(timeline) if k == "recover"]
+    assert [n for _, n in ensure_done][:4] == ["chat", "iq1b", "iq1bfork", "iq1bqueue"]
+    assert len(recover_at) == 1 and len(ensure_done) == len(ensure_start)
+    assert all(done_idx < recover_at[0] for done_idx, _ in ensure_done)
+    gaps = [
+        timeline[ensure_done[i][0] + 1 : ensure_start[i + 1][0]]
+        for i in range(len(ensure_done) - 1)
+    ] + [timeline[ensure_done[-1][0] + 1 : recover_at[0]]]
+    assert [item for gap in gaps for item in gap if item[0] == "sql_write"] == []
 
 
 def test_open_iq_installs_iq1bqueue_before_recover(
@@ -398,16 +459,5 @@ def test_open_iq_installs_iq1bqueue_before_recover(
             ):
                 pass
 
-    ensure_done = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_done"]
-    ensure_start = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_start"]
-    recover_at = [i for i, (k, _) in enumerate(timeline) if k == "recover"]
-    assert [n for _, n in ensure_done][:4] == ["chat", "iq1b", "iq1bfork", "iq1bqueue"]
-    assert len(recover_at) == 1 and len(ensure_done) == len(ensure_start)
-    assert all(done_idx < recover_at[0] for done_idx, _ in ensure_done)
-    gaps = [
-        timeline[ensure_done[i][0] + 1 : ensure_start[i + 1][0]]
-        for i in range(len(ensure_done) - 1)
-    ] + [timeline[ensure_done[-1][0] + 1 : recover_at[0]]]
-    assert [item for gap in gaps for item in gap if item[0] == "sql_write"] == []
-
+    _assert_startup_timeline(timeline)
     _assert_partial_queue_starts_off(tmp_path / "partial", monkeypatch, factory)

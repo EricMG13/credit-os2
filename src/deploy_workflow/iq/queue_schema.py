@@ -25,7 +25,9 @@ DDL: tuple[str, ...] = (
         typeof(accept_private) = 'integer' AND accept_private IN (0, 1)
     ),
     state TEXT NOT NULL CHECK (state IN ('queued', 'dispatched', 'refused', 'cancelled')),
-    message_id INTEGER CHECK (message_id IS NULL OR typeof(message_id) = 'integer'),
+    message_id INTEGER REFERENCES messages(id) CHECK (
+        message_id IS NULL OR (typeof(message_id) = 'integer' AND message_id > 0)
+    ),
     error_code TEXT CHECK (
         (state = 'refused' AND typeof(error_code) = 'text'
             AND length(error_code) BETWEEN 1 AND 64 AND instr(error_code, char(0)) = 0)
@@ -45,13 +47,22 @@ DDL: tuple[str, ...] = (
         "CREATE INDEX queued_messages_by_session_state"
         " ON queued_messages(session_id, state, position);"
     ),
+    (
+        "CREATE UNIQUE INDEX queued_messages_by_message"
+        " ON queued_messages(message_id) WHERE message_id IS NOT NULL;"
+    ),
     """CREATE TRIGGER queued_messages_no_replacement BEFORE INSERT ON queued_messages
-WHEN EXISTS (
-    SELECT 1 FROM queued_messages
-    WHERE id = NEW.id OR (session_id = NEW.session_id AND position = NEW.position)
-)
 BEGIN
-    SELECT RAISE(ABORT, 'row already exists');
+    SELECT RAISE(ABORT, 'new queued message must be queued') WHERE NEW.state <> 'queued';
+    SELECT RAISE(ABORT, 'session owner mismatch')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM sessions WHERE id = NEW.session_id AND owner_id = NEW.owner_id
+    );
+    SELECT RAISE(ABORT, 'row already exists')
+    WHERE EXISTS (
+        SELECT 1 FROM queued_messages
+        WHERE id = NEW.id OR (session_id = NEW.session_id AND position = NEW.position)
+    );
 END;""",
     """CREATE TRIGGER queued_messages_positive_rowid AFTER INSERT ON queued_messages
 WHEN NEW.rowid <= 0
@@ -70,6 +81,19 @@ WHEN NOT (
     AND OLD.created_at IS NEW.created_at
     AND OLD.state = 'queued'
     AND NEW.state IN ('dispatched', 'refused', 'cancelled')
+    AND (
+        NEW.message_id IS NULL
+        OR (
+            EXISTS (
+                SELECT 1 FROM messages
+                WHERE id = NEW.message_id AND session_id = NEW.session_id
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM queued_messages
+                WHERE message_id = NEW.message_id AND id <> NEW.id
+            )
+        )
+    )
 )
 BEGIN
     SELECT RAISE(ABORT, 'update refused');
