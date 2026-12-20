@@ -5,17 +5,21 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections import Counter
+import zipfile
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
+from xml.etree import ElementTree as ET
 
-from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow import docx_text, html_text, pptx_text
+from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.watchlists import Forbidden, WatchlistError, WatchlistStore
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import inputs, runner
+from deploy_workflow.iq import files, inputs, runner
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat import Cite, Label, Labelled, Pin
 from deploy_workflow.iq.chat_store import ChatStore
@@ -24,9 +28,42 @@ from deploy_workflow.iq.inputs import RunRef
 from . import admission, coverage
 
 NOT_PINNED = "That run is not pinned to this chat."
+NO_TEXT = "That file type cannot be read as text."
+FILE_NOT_FOUND = "That file is not attached to this chat."
+ALLOWED: Final[tuple[str, ...]] = (
+    "find_issuer",
+    "run_findings",
+    "run_figures",
+    "search_evidence",
+    "topic_inputs",
+    "my_watchlists",
+    "read_attached_file",
+)
 
 _LOG = logging.getLogger(__name__)
 _LIBRARY_UNAVAILABLE = "The library cannot be read right now."
+_TOPIC_UNAVAILABLE = "Topic inputs cannot be read right now."
+_WATCHLISTS_UNAVAILABLE = "Your account cannot read watchlists right now."
+_UTF8_TEXT_SUFFIXES = frozenset(
+    {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".log"}
+)
+_SUPPORTED_SUFFIXES = _UTF8_TEXT_SUFFIXES | frozenset({".docx", ".pptx", ".html", ".htm"})
+_UNREADABLE_FILE = (
+    files.DamagedFile,
+    OSError,
+    UnicodeDecodeError,
+    ValueError,
+    zipfile.BadZipFile,
+    ET.ParseError,
+)
+
+
+def _obj_schema(props: Mapping[str, Any], *required: str) -> dict[str, Any]:
+    req: dict[str, Any] = {"required": list(required)} if required else {}
+    return req | {"type": "object", "properties": dict(props), "additionalProperties": False}
+
+
+_NO_ARGS = _obj_schema({})
 _MAX_QUERY_LENGTH = 200
 _EVIDENCE_LIMIT = 200
 _EVIDENCE_SCAN_LIMIT = 1000
@@ -463,5 +500,194 @@ def run_tools(deps: ToolDeps) -> tuple[runner.Tool, ...]:
             ),
             inbound=True,
             run=lambda args, ctx: _search_evidence_run(deps.layout, args, ctx),
+        ),
+    )
+
+
+def _topic_entry(row: iq_store.InputRow) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "id": row.id,
+        "kind": row.kind,
+        "body": row.text,
+        "authorId": row.author_id,
+        "committedAt": row.committed_at,
+        "runId": row.run_id,
+        "runAsOf": row.run_as_of,
+        "rev": row.rev,
+    }
+    if (grade := getattr(row, "grade", None)) is not None:
+        entry["grade"] = grade
+    return entry
+
+
+def _topic_inputs_run(
+    store: iq_store.Store, args: Mapping[str, Any], _ctx: runner.ToolContext
+) -> Labelled:
+    if not isinstance(args, Mapping):
+        return Labelled("Invalid arguments.", "public")
+    raw_key = args.get("key")
+    if (
+        not isinstance(raw_key, str)
+        or not (key := raw_key.strip())
+        or len(raw_key) > _MAX_QUERY_LENGTH
+        or "\x00" in raw_key
+    ):
+        return Labelled("Topic key is invalid.", "public")
+    try:
+        snap = store.snapshot(frozenset())
+    except (iq_store.StoreRefused, sqlite3.Error) as error:
+        _LOG.warning("IQ topic inputs unavailable (%s).", type(error).__name__)
+        return Labelled(_TOPIC_UNAVAILABLE, "public")
+    topic = inputs.topic_for(key, snap)
+    if topic is None:
+        return Labelled(json.dumps({"key": key, "inputs": []}, ensure_ascii=True), "public")
+    pub = [
+        r
+        for r in snap.inputs
+        if r.topic_id == topic.id and r.label == "public" and r.state == "published"
+    ]
+    pub.sort(key=lambda row: (row.committed_at, row.id), reverse=True)
+    body = {"key": topic.key, "inputs": [_topic_entry(row) for row in pub]}
+    return Labelled(json.dumps(body, ensure_ascii=True), "public")
+
+
+def _watchlist_index(
+    refs: tuple[RunRef, ...], *, include_private: bool
+) -> tuple[dict[str, list[tuple[inputs.Issuer, RunRef]]], dict[str, list[inputs.Issuer]]]:
+    pub_map: dict[str, list[tuple[inputs.Issuer, RunRef]]] = defaultdict(list)
+    priv_map: dict[str, list[inputs.Issuer]] = defaultdict(list)
+    for all_issuer in inputs.issuers(refs).values():
+        ref = all_issuer.runs[0]
+        if include_private or ref.label == "public":
+            shown = all_issuer if include_private else _public_projection(all_issuer)
+            for token in {shown.key, shown.name}:
+                pub_map[token].append((shown, ref))
+        else:
+            for token in {all_issuer.key, all_issuer.name}:
+                priv_map[token].append(all_issuer)
+    return pub_map, priv_map
+
+
+def _match_watchlist_item(
+    raw_item: str,
+    pub_map: Mapping[str, list[tuple[inputs.Issuer, RunRef]]],
+    priv_map: Mapping[str, list[inputs.Issuer]],
+) -> tuple[dict[str, Any] | None, bool]:
+    pub_hits = pub_map.get(raw_item) or []
+    priv_hits = priv_map.get(raw_item) or []
+    if not pub_hits and priv_hits:
+        return None, True
+    if len(pub_hits) == 1 and not priv_hits:
+        issuer, ref = pub_hits[0]
+        is_private = any(run.label != "public" for run in issuer.runs)
+        info = {"key": issuer.key, "name": issuer.name, "folder": ref.folder, "asOf": ref.as_of}
+        return {"text": raw_item, "issuer": info}, is_private
+    return {"text": raw_item, "issuer": None}, False
+
+
+def _active_watchlists(deps: ToolDeps, account_id: int) -> list[dict[str, Any]] | None:
+    try:
+        with closing(account_store.open_db(deps.accounts, create=False)) as db:
+            account = account_store.account_by_id(db, account_id)
+        if account is None or account.disabled:
+            return None
+        return deps.watchlists.list_for(account)
+    except (account_store.StoreError, Forbidden, WatchlistError, sqlite3.Error) as error:
+        _LOG.warning("IQ watchlists unavailable (%s).", type(error).__name__)
+        return None
+
+
+def _my_watchlists_run(
+    deps: ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
+) -> Labelled:
+    if not isinstance(args, Mapping):
+        return Labelled("Invalid arguments.", "public")
+    raw_lists = _active_watchlists(deps, ctx.account_id)
+    if raw_lists is None:
+        return Labelled(_WATCHLISTS_UNAVAILABLE, "public")
+    refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
+    if refs is None:
+        return Labelled(_LIBRARY_UNAVAILABLE, "public")
+    pub_map, priv_map = _watchlist_index(refs, include_private=ctx.label == "private")
+    result_label: Label = "public"
+    total_omitted = 0
+    projected: list[dict[str, Any]] = []
+    for w in raw_lists:
+        items: list[dict[str, Any]] = []
+        omitted = 0
+        for raw_item in w["items"]:
+            entry, flag = _match_watchlist_item(raw_item, pub_map, priv_map)
+            if entry is None:
+                omitted += 1
+            else:
+                result_label = "private" if flag else result_label
+                items.append(entry)
+        total_omitted += omitted
+        row = {"id": w["id"], "name": w["name"], "kind": w["kind"], "shared": bool(w["shared"])}
+        projected.append({**row, "items": items, "omittedPrivate": omitted})
+    payload = {"watchlists": projected, "omittedPrivate": total_omitted}
+    return Labelled(json.dumps(payload, ensure_ascii=True), result_label)
+
+
+def _extract_attached_text(suffix: str, raw: bytes) -> str:
+    if suffix == ".docx":
+        return docx_text.docx_text(raw)
+    if suffix == ".pptx":
+        return pptx_text.pptx_text(raw)
+    if suffix in {".html", ".htm"}:
+        return html_text.convert_html(raw).text
+    return raw.decode("utf-8")
+
+
+def _read_attached_file_run(
+    deps: ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
+) -> Labelled:
+    if not isinstance(args, Mapping):
+        return Labelled("Invalid arguments.", "public")
+    raw_id = args.get("file_id")
+    stored: files.StoredFile | None = None
+    if type(raw_id) is int and raw_id >= 1:
+        with deps.chats.read() as db:
+            attached = files.files_of(db, ctx.session_id)
+        stored = next((e for e in attached if e.id == raw_id and e.state == "attached"), None)
+    if stored is None:
+        return Labelled(FILE_NOT_FOUND, "public")
+    suffix = Path(stored.name).suffix.lower()
+    if suffix not in _SUPPORTED_SUFFIXES:
+        return Labelled(NO_TEXT, stored.mark)
+    try:
+        text = _extract_attached_text(suffix, files.stored_bytes(deps.files, stored))
+    except _UNREADABLE_FILE as error:
+        _LOG.warning("IQ attached file unreadable (%s).", type(error).__name__)
+        return Labelled(NO_TEXT, stored.mark)
+    return Labelled(text, stored.mark, (Cite(stored.name, None, None, stored.id),))
+
+
+def tools(deps: ToolDeps) -> tuple[runner.Tool, ...]:
+    """Return all seven read-only IQ tools in ALLOWED order."""
+    key_prop = {"type": "string", "description": "Issuer topic key."}
+    file_prop = {"type": "integer", "minimum": 1, "description": "Attached file ID."}
+    return (
+        *run_tools(deps),
+        runner.Tool(
+            name="topic_inputs",
+            description="Read published public analyst inputs for one issuer topic key.",
+            parameters=_obj_schema({"key": key_prop}, "key"),
+            inbound=True,
+            run=lambda args, ctx: _topic_inputs_run(deps.inputs, args, ctx),
+        ),
+        runner.Tool(
+            name="my_watchlists",
+            description="Read the caller's own and shared watchlists against admitted issuers.",
+            parameters=_NO_ARGS,
+            inbound=True,
+            run=lambda args, ctx: _my_watchlists_run(deps, args, ctx),
+        ),
+        runner.Tool(
+            name="read_attached_file",
+            description="Read extracted text from a supported file attached to this chat.",
+            parameters=_obj_schema({"file_id": file_prop}, "file_id"),
+            inbound=True,
+            run=lambda args, ctx: _read_attached_file_run(deps, args, ctx),
         ),
     )
