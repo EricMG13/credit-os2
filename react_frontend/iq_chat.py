@@ -14,12 +14,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Literal
-from urllib.parse import SplitResult
+from urllib.parse import SplitResult, parse_qs
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import chat, files, holds
+from deploy_workflow.iq import chat, files, holds, inputs
 from deploy_workflow.iq.chat import Session, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runner import Runner
@@ -43,10 +43,12 @@ SYSTEM: Final[str] = (
 )
 _LOG = logging.getLogger(__name__)
 _SEAT_CHECK_S = 10.0
+_PICKER_LIMIT = 20
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
 _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
 _SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
 _SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
+_SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
@@ -454,22 +456,67 @@ def _post_session_messages(
     return http_base.Reply(202, out)
 
 
+def _post_session_stop(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    if raw:
+        _parse_json_object(raw)
+    return http_base.Reply(200, {"stopped": deps.runner.stop(session_id)})
+
+
+def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    values = parse_qs(url.query, keep_blank_values=True).get("q", [])
+    query = (values[0] if values else "").strip().casefold()
+    library = iq._library(deps.tools.layout)
+    if library.status != "ready":
+        raise _error("library_unavailable")
+    groups = inputs.issuers(library.runs)
+    latest = inputs.latest_runs(library.runs)
+    by_folder = {run.folder: run for run in library.runs}
+    matched = [
+        {"key": issuer.key, "name": issuer.name, "asOf": by_folder[latest[key]].as_of}
+        for key, issuer in sorted(
+            groups.items(), key=lambda item: (item[1].name.casefold(), item[0])
+        )
+        if not query or query in issuer.name.casefold()
+    ]
+    return http_base.Reply(200, {"issuers": matched[:_PICKER_LIMIT]})
+
+
+def _dispatch_session_post(
+    path: str, deps: Deps, account: Account, raw: bytes | None
+) -> http_base.Reply | None:
+    if match := _SESSION_READ_ROUTE.fullmatch(path):
+        return _post_session_read(deps, account, match[1], raw)
+    if match := _SESSION_MESSAGES_ROUTE.fullmatch(path):
+        return _post_session_messages(deps, account, match[1], raw)
+    if match := _SESSION_STOP_ROUTE.fullmatch(path):
+        return _post_session_stop(deps, account, match[1], raw)
+    return None
+
+
 def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
     raw = _read_write_body(handler)
     path = url.path.removeprefix(iq.PREFIX)
+    method = handler.command
     if path == "/sessions":
-        if handler.command == "GET":
+        if method == "GET":
             return _get_sessions(deps, account)
-        if handler.command == "POST":
+        if method == "POST":
             return _post_sessions(deps, account, raw)
-    elif (match := _SESSION_ROUTE.fullmatch(path)) and handler.command == "GET":
+    elif path == "/picker" and method == "GET":
+        return _get_picker(url, deps, account)
+    elif method == "GET" and (match := _SESSION_ROUTE.fullmatch(path)):
         return _get_session(deps, account, match[1])
-    elif (match := _SESSION_READ_ROUTE.fullmatch(path)) and handler.command == "POST":
-        return _post_session_read(deps, account, match[1], raw)
-    elif (match := _SESSION_MESSAGES_ROUTE.fullmatch(path)) and handler.command == "POST":
-        return _post_session_messages(deps, account, match[1], raw)
+    elif method == "POST":
+        if (out := _dispatch_session_post(path, deps, account, raw)) is not None:
+            return out
     raise _error("not_found")
 
 
