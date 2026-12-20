@@ -168,15 +168,15 @@ def test_chains_warning_and_stop(
     assert _j(c, f"GET {s}/chains")["chains"] == []
     c1 = _j(c, f"POST {s}/chains", req | {"mode": "grill"}, 201)
     assert c1["id"] == _j(c, f"POST {s}/chains", req | {"mode": "grill"})["id"]
-    cont = f"{s}/chains/{c1['id']}/continue"
-    evf = _j(c, f"POST {cont}", {"rev": c1["rev"]}, 409)
+    ct = f"{s}/chains/{c1['id']}/continue"
+    evf = _j(c, f"POST {ct}", {"rev": c1["rev"]}, 409)
     assert evf["error"] == "view_first_required"
     assert evf["missingPoints"] == ["direction", "what_would_change"]
-    _j(c, f"POST {cont}", {"rev": 1}, 409)
+    _j(c, f"POST {ct}", {"rev": 1}, 409)
     _j(c, f"POST {s}/view-first", {"point": "direction", "text": "OW", "chainId": c1["id"]}, 201)
-    gb = _j(c, f"POST {cont}", {"rev": c1["rev"], "viewFirst": {"what_would_change": "L"}})
+    gb = _j(c, f"POST {ct}", {"rev": evf["chain"]["rev"], "viewFirst": {"what_would_change": "L"}})
     assert (gb["status"], gb["cause"]) == ("needs_you", "confirm")
-    go = _no_usd(_j(c, f"POST {cont}", {"rev": gb["chain"]["rev"], "confirmStepIdx": 0}))
+    go = _no_usd(_j(c, f"POST {ct}", {"rev": gb["chain"]["rev"], "confirmStepIdx": 0}))
     assert (go["status"], go["holdId"] is not None) == ("running", True)
     assert _poll(c, f"{s}/chains")["chains"][0]["steps"][0]["state"] == "ready"
     cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
