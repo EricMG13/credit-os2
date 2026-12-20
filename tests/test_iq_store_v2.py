@@ -59,7 +59,11 @@ _V1_MASTER_EXPECTED = (
     | {("index", "one_run_mark", "run_marks", _V1_STMTS[7])}
     | {("index", f"sqlite_autoindex_{t}_1", t, None) for t in ("meta", "run_marks", "topics")}
 )
-_SLICE_0 = frozenset(tbl for kind, tbl in iq_store._V2_OBJECTS if kind == "table")
+_SLICE_0 = frozenset(
+    {"meta", "topics", "topic_moves", "inputs", "run_marks", "theme_claims", "theme_drawn"}
+)
+_V2_THEME_OBJECTS: tuple[str, ...] = ()
+_EW_META = "INSERT INTO meta VALUES ('elsewhere_schema_version','9')"
 _R1 = (1, 1, "note", 1, "First note", None, None, "P1", "2025-06-30", "d1", "public", "public")
 _R2 = (2, 1, "note", 2, "Second note", None, None, "P1", "2025-06-30", "d1", "public", "public")
 _R3 = (3, 2, "reviewed", 1, None, None, None, "P2", "2025-07-31", "d2", "private", "private")
@@ -137,10 +141,9 @@ def _make_v1(folder: Path, *, with_wal=False, extra=(), seed="full", base=_V1_ST
                 db.executemany(f"INSERT INTO inputs VALUES ({','.join('?' * 18)})", _V1_INPUT_ROWS)
         db.execute("PRAGMA journal_mode = WAL")
     if with_wal:
-        with closing(_REAL_CONNECT(live)) as db:
+        with closing(_REAL_CONNECT(live)) as db, db:
             db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
             db.execute("INSERT INTO meta VALUES ('wal_note', 'z')")
-            db.commit()
     return live
 
 
@@ -168,7 +171,7 @@ def _seed_extras(live: Path) -> None:
     t = "elsewhere_touch_inputs AFTER INSERT ON elsewhere"
     stmts = (
         "INSERT INTO meta VALUES ('chat_unkeyed_unattributed','1'),('probe_unkeyed','x')",
-        "INSERT INTO meta VALUES ('elsewhere_schema_version','9')",
+        _EW_META,
         "INSERT INTO iq_settings VALUES (2, 1, 1, '2025-10-02T09:00:00Z')",
         "INSERT INTO probe_items (id, code) VALUES (1, 'P1')",
         "CREATE TABLE elsewhere (id INTEGER PRIMARY KEY, val TEXT)",
@@ -261,7 +264,8 @@ def test_r12_s3c23_tripwire_no_theme_indexes_or_triggers(folder):
     w = "lower(tbl_name) IN ('theme_claims','theme_drawn')"
     rows = _ro_all(folder / FILE, f"SELECT type, name, sql FROM sqlite_master WHERE {w}")
     assert {n.lower() for k, n, _ in rows if k == "table"} == {"theme_claims", "theme_drawn"}
-    assert tuple(sorted(n for k, n, s in rows if k in ("index", "trigger") and s)) == ()
+    explicit = tuple(sorted(n for k, n, s in rows if k in ("index", "trigger") and s))
+    assert explicit == _V2_THEME_OBJECTS
 
 
 @pytest.mark.parametrize("field", ["run_id", "run_digest"])
@@ -334,16 +338,19 @@ def _inject_fault(monkeypatch, mode: str):
     armed = {"on": True}
     if mode == "d":
         real_td = install.table_digests
+
         def wrapped_td(db):
             res = real_td(db)
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='theme_claims'").fetchone():
                 res["inputs"] = "tampered"
             return res
+
         monkeypatch.setattr(install, "table_digests", wrapped_td)
         return armed
     f1 = _KEEP_TRIG.replace("kept", "tampered")
     f2 = ("UPDATE main.meta SET value='99' WHERE key='elsewhere_schema_version'",)
     edits = {"f1": ("DROP TRIGGER elsewhere_keep", f1), "f2": f2}
+
     class Faulty(sqlite3.Connection):
         def execute(self, statement, *args):
             if armed["on"] and statement.startswith("CREATE TABLE theme_claims"):
@@ -352,11 +359,13 @@ def _inject_fault(monkeypatch, mode: str):
                 for sql in edits.get(mode, ()):
                     super().execute(sql)
             return super().execute(statement, *args)
+
         def executemany(self, statement, *args):
             res = super().executemany(statement, *args)
             if mode == "c" and armed["on"] and "meta" in statement:
                 raise sqlite3.OperationalError("injected")
             return res
+
     rc = _REAL_CONNECT
     monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: rc(*a, factory=Faulty, **kw))
     return armed
@@ -400,12 +409,8 @@ def test_r47_case_a_stale_backup(folder, with_wal, caplog):
 @pytest.mark.parametrize("with_wal", [False, True])
 @pytest.mark.parametrize("case", ["b", "c", "d", "f1", "f2"])
 def test_r47_cases_b_to_f(folder, monkeypatch, caplog, with_wal, case):
-    extra = (
-        "CREATE TABLE elsewhere (id INTEGER PRIMARY KEY)",
-        _KEEP_TRIG,
-        "INSERT INTO meta VALUES ('elsewhere_schema_version', '9')",
-    )
-    live = _make_v1(folder, with_wal=with_wal, extra=extra if case in ("f1", "f2") else ())
+    extra = (_EW, _KEEP_TRIG, _EW_META) if case in ("f1", "f2") else ()
+    live = _make_v1(folder, with_wal=with_wal, extra=extra)
     before, live_digests, armed = _snap(live), _digests(live), _inject_fault(monkeypatch, case)
     terms = ("store", "OperationalError", "None") if case in ("b", "c") else ("store", "check")
     _assert_migration_failed(folder, live, before, caplog, *terms)
@@ -546,11 +551,9 @@ def test_r79_copy_order_and_concurrent_openers(folder, monkeypatch):
         calls.append((path, backup_name))
         writes = [s for s in seen if s.lstrip().upper().startswith(_WRITES)]
         assert "BEGIN IMMEDIATE" in list(seen) and writes == ["DELETE FROM main.meta WHERE 0"]
-        with (
-            closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as second,
-            pytest.raises(sqlite3.OperationalError, match="database is locked"),
-        ):
-            second.execute("BEGIN IMMEDIATE")
+        with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as second:
+            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+                second.execute("BEGIN IMMEDIATE")
         return real_copy(path, backup_name)
 
     def _open(target: Path, gate: Barrier) -> Store:

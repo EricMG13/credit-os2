@@ -239,8 +239,8 @@ def _has_v1_core(
         entry = objects.get(("index", index))
         if entry is None or entry[0] != table:
             return False
-    meta_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_info(meta)"))
-    input_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_info(inputs)"))
+    meta_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_xinfo(meta)"))
+    input_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_xinfo(inputs)"))
     return meta_cols == ("key", "value") and input_cols == tuple(_INPUT_COLS.split(", "))
 
 
@@ -316,10 +316,12 @@ def _check_migrated(
         return False
     meta_q = "SELECT key, value FROM main.meta WHERE key IN ('schema_version', 'schema_hash')"
     expected_meta = {"schema_version": str(SCHEMA_VERSION), "schema_hash": _SCHEMA_HASH}
-    if dict(db.execute(meta_q)) != expected_meta:
+    meta_rows = db.execute(meta_q).fetchall()
+    if len(meta_rows) != len(expected_meta) or dict(meta_rows) != expected_meta:
         return False
     no_rows = (
-        *(f"SELECT 1 FROM main.{t} LIMIT 1" for t in ("theme_claims", "theme_drawn")),
+        "SELECT 1 FROM main.theme_claims LIMIT 1",
+        "SELECT 1 FROM main.theme_drawn LIMIT 1",
         *(f"PRAGMA main.foreign_key_check({t})" for t in ("inputs", "theme_claims", "theme_drawn")),
     )
     return all(db.execute(query).fetchone() is None for query in no_rows)
