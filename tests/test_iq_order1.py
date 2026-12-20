@@ -11,10 +11,24 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-import test_iq_inputs as ti
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from test_iq_inputs import A, B, BLANK, P1, P2, Q1, snapshot
+from test_iq_inputs import (
+    BLANK,
+    DIGEST,
+    EARLY,
+    LATE,
+    P1,
+    P2,
+    Q1,
+    SEPT,
+    A,
+    B,
+    P,
+    input_row,
+    private_mark,
+    snapshot,
+)
 
 from deploy_workflow.credit_os.source import parse_source
 from deploy_workflow.iq import direction, inputs
@@ -23,19 +37,19 @@ from deploy_workflow.iq.inputs import IssuerMark, Mark, RunRef
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot, Store, Topic
 
 C = 3
-Q_PUB = RunRef("Q2", "XQ", "Example Q", ti.SEPT, ti.LATE, ti.DIGEST, "public", "public")
+Q_PUB = RunRef("Q2", "XQ", "Example Q", SEPT, LATE, DIGEST, "public", "public")
 Q_TOPIC = Topic(2, "id:xq", 3)
 MISSING = replace(P1, folder="P0")
 M2 = replace(Q1, folder="M2", issuer_id="XP", name="Example P")
-PROP_TOPICS = (ti.P, Q_TOPIC)
+PROP_TOPICS = (P, Q_TOPIC)
 HOLD = ModelCall(ACTION_BIAS_LABEL, "Core Hold")
 
 
 def _rec(
-    run: RunRef, grade: str | None = "MW", *, id: int = 1, topic: Topic = ti.P, author: int = A
+    run: RunRef, grade: str | None = "MW", *, id: int = 1, topic: Topic = P, author: int = A
 ) -> InputRow:
     head = (id, topic.id, "recommendation", author, None, run.folder, run.as_of, run.digest)
-    tail = (run.case_kind, "public", "published", ti.EARLY, 1, None, None, None, grade)
+    tail = (run.case_kind, "public", "published", EARLY, 1, None, None, None, grade)
     return InputRow(*head, *tail)
 
 
@@ -49,7 +63,7 @@ def test_store_snapshot_retains_grade_column(tmp_path: Path) -> None:
             " run_digest, run_case_kind, label, state, committed_at, rev)"
             " VALUES (1, 'recommendation', 1, 'Modest UW', 'P2', ?, ?, 'public',"
             " 'public', 'published', ?, 1)",
-            (ti.SEPT, ti.DIGEST, ti.EARLY),
+            (SEPT, DIGEST, EARLY),
         )
     snap = Store(tmp_path).snapshot(frozenset())
     assert len(snap.inputs) == 1 and snap.inputs[0].grade == "Modest UW"
@@ -134,9 +148,9 @@ def test_5e_replacement_withdrawal_disabled_and_missing_run() -> None:
 def test_5e_order1_beats_later_note_and_reviewed_and_counts_distinct_others() -> None:
     snap = snapshot(
         _rec(P2, "MW", id=1, author=A),
-        replace(ti.input_row(P2, id=2, author=B, kind="note"), committed_at=ti.LATE),
-        replace(ti.input_row(P2, id=3, author=B, kind="reviewed"), committed_at=ti.LATE),
-        replace(ti.input_row(P2, id=4, author=C, kind="reviewed"), committed_at=ti.LATE),
+        replace(input_row(P2, id=2, author=B, kind="note"), committed_at=LATE),
+        replace(input_row(P2, id=3, author=B, kind="reviewed"), committed_at=LATE),
+        replace(input_row(P2, id=4, author=C, kind="reviewed"), committed_at=LATE),
     )
     calls = {"P2": ModelCall(ACTION_BIAS_LABEL, "Avoid")}
     expected = Mark("recommendation", A, False, 2, True)
@@ -147,8 +161,8 @@ def test_5e_order1_beats_later_note_and_reviewed_and_counts_distinct_others() ->
 def test_5e_no_recommendation_falls_through_to_order_2_3_4() -> None:
     calls = {"P2": HOLD}
     gone = replace(_rec(P2, "Modest UW", id=1, author=A), state="withdrawn")
-    note_snap = snapshot(gone, ti.input_row(P2, id=2, author=B, kind="note"))
-    rev_snap = snapshot(gone, ti.input_row(P2, id=3, author=B, kind="reviewed"))
+    note_snap = snapshot(gone, input_row(P2, id=2, author=B, kind="note"))
+    rev_snap = snapshot(gone, input_row(P2, id=3, author=B, kind="reviewed"))
     assert inputs.issuer_marks([P1, P2], note_snap, model_calls=calls)["id:xp"].mark == Mark(
         "note", B, False, 0, False
     )
@@ -182,9 +196,9 @@ def test_5g_row_5_2_case_b() -> None:
 
 def test_5h_mixed_topics_never_cross_contaminate_or_raise() -> None:
     snap = snapshot(
-        _rec(P2, "Modest UW", id=1, topic=ti.P, author=A),
+        _rec(P2, "Modest UW", id=1, topic=P, author=A),
         _rec(Q_PUB, "Strong OW", id=2, topic=Q_TOPIC, author=B),
-        topics=(ti.P, Q_TOPIC),
+        topics=(P, Q_TOPIC),
     )
     calls = {"P2": HOLD, "Q2": ModelCall(ACTION_BIAS_LABEL, "Add / Increase")}
     marks = inputs.issuer_marks([P1, P2, Q_PUB], snap, model_calls=calls)
@@ -288,7 +302,7 @@ def _order1_cases(draw: st.DrawFn):
     ]
     model_calls = {r.folder: draw(st.sampled_from(call_choices)) for r in (P1, P2)}
     revs = draw(st.lists(st.tuples(st.sampled_from((Q1, M2)), st.integers(1, 3)), unique=True))
-    marks = tuple(ti.private_mark(run, auth, idx) for idx, (run, auth) in enumerate(revs, 1))
+    marks = tuple(private_mark(run, auth, idx) for idx, (run, auth) in enumerate(revs, 1))
     return library, snapshot(*rows, topics=PROP_TOPICS, marks=marks), model_calls
 
 
@@ -348,6 +362,6 @@ def test_5i_precedence_and_projection_properties(case, priv_run: RunRef, priv_to
 
 
 def test_l3_duplicate_synthetic_id_skips_non_recommendation_rows() -> None:
-    snap = snapshot(_rec(P2, "Strong OW", id=1, author=A), ti.input_row(P2, id=1, author=B))
+    snap = snapshot(_rec(P2, "Strong OW", id=1, author=A), input_row(P2, id=1, author=B))
     got = inputs.run_marks([P1, P2], snap, model_calls={"P2": HOLD})["P2"]
     assert got == Mark("recommendation", A, False, 1, True)
