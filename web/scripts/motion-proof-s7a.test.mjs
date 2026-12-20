@@ -186,9 +186,11 @@ function setupMidExitCase({
   throwOnScreenshot = false,
   throwOnSlowdown = false,
   throwOnRestore = false,
+  dropOnPrint = false,
 } = {}) {
   const events = [];
   const state = { media: "screen", exiting: false, disposed: false };
+  const handles = new WeakMap();
   const overlay = {
     matches: () => false,
     querySelectorAll: () => [],
@@ -242,15 +244,20 @@ function setupMidExitCase({
       },
     },
     async waitForFunction(fn, arg) {
-      if (!fn(arg) && animation.playbackRate === 1) {
+      const target = handles.get(arg) ?? arg;
+      if (!fn(target) && animation.playbackRate === 1) {
         node.isConnected = false;
       }
-      assert.ok(fn(arg), "waitForFunction condition did not become true");
+      assert.ok(fn(target), "waitForFunction condition did not become true");
       return { async dispose() {} };
     },
     async emulateMedia({ media: next }) {
       state.media = next;
       events.push(["media", next]);
+      if (dropOnPrint && next === "print") {
+        node.isConnected = false;
+        animation.playState = "idle";
+      }
     },
     async screenshot({ path: capturePath }) {
       events.push(["screenshot", capturePath]);
@@ -264,7 +271,7 @@ function setupMidExitCase({
       return fn(node);
     },
     async elementHandle() {
-      return {
+      const handle = {
         async evaluate(fn) {
           return fn(node);
         },
@@ -272,6 +279,8 @@ function setupMidExitCase({
           state.disposed = true;
         },
       };
+      handles.set(handle, node);
+      return handle;
     },
   };
   return {
@@ -324,6 +333,19 @@ test("checkDrawerPrintMidExit restores playbackRate to 1 and installs before Esc
     ]);
     assert.equal(slowdownFailing.animation.playbackRate, 1);
     assert.equal(slowdownFailing.state.disposed, true);
+
+    const droppedOnPrint = setupMidExitCase({ dropOnPrint: true });
+    await droppedOnPrint.run();
+    assert.deepEqual(droppedOnPrint.events, [
+      "install",
+      ["key", "Escape"],
+      ["rate", 0.1, "screen"],
+      ["media", "print"],
+      ["screenshot", "mid-exit.png"],
+      ["media", "screen"],
+    ]);
+    assert.equal(droppedOnPrint.state.disposed, true);
+    assert.equal(droppedOnPrint.state.media, "screen");
 
     const warnings = [];
     const previousWarn = console.warn;

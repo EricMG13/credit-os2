@@ -295,14 +295,14 @@ export async function checkDrawerPrintMidExit(page, dialog, artifact) {
       assert.ok(count > 0, "Expected running exit animations on the leaving overlay");
       await page.emulateMedia({ media: "print" });
       try {
-        // Undrawn: still mounted (mid-exit) with display: none.
+        // Undrawn: either still mounted with display: none, or already dropped when print
+        // cancelled its exit animation (useExitCancelled).
         const undrawn = await original.evaluate((node) => {
+          if (!node.isConnected) return true;
           const overlay = node.closest('[data-motion="leaving"]');
-          return (
-            node.isConnected && overlay !== null && getComputedStyle(overlay).display === "none"
-          );
+          return overlay !== null && getComputedStyle(overlay).display === "none";
         });
-        assert.equal(undrawn, true, "A leaving drawer must be mounted and undrawn in print");
+        assert.equal(undrawn, true, "A leaving drawer must not be drawn in print");
         if (artifact) await page.screenshot({ path: artifact });
       } finally {
         if (!page.isClosed()) await page.emulateMedia({ media: "screen" });
