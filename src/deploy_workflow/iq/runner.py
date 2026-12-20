@@ -269,6 +269,7 @@ class Runner:
     _tasks: set[Any] = field(init=False, default_factory=set)
     _running: set[int] = field(init=False, default_factory=set)
     _terminated: dict[int, asyncio.Event] = field(init=False, default_factory=dict)
+    _terminating: dict[int, set[asyncio.Task[Any]]] = field(init=False, default_factory=dict)
     _idle_abort: dict[str, asyncio.Task[bool]] = field(init=False, default_factory=dict)
     _idle_abort_acct: dict[str, int] = field(init=False, default_factory=dict)
     _idle_held: dict[str, set[asyncio.Future[None]]] = field(init=False, default_factory=dict)
@@ -741,6 +742,12 @@ class Runner:
             raise asyncio.CancelledError
         return await self._await_held(live.held)
 
+    def _clear_idle_abort(self, session_id: str, task: asyncio.Task[bool] | None) -> None:
+        if task is not None and self._idle_abort.get(session_id) is task:
+            del self._idle_abort[session_id]
+            self._idle_abort_acct.pop(session_id, None)
+            _cancel_all(self._idle_held.pop(session_id, None))
+
     def _start_idle_abort(self, session_id: str, bound: IqSession) -> None:
         connected = self._connected.get(session_id)
         if connected is None:
@@ -756,6 +763,7 @@ class Runner:
         self._idle_abort_acct[session_id] = connected.account_id
         self._tasks.add(task)
         task.add_done_callback(self._done)
+        task.add_done_callback(lambda done, sid=session_id: self._clear_idle_abort(sid, done))
 
     async def _abort_idle(self, session_id: str, connected: _Connected) -> bool:
         ack = asyncio.Event()
@@ -783,21 +791,19 @@ class Runner:
                 await self._terminate_idle(session_id, connected)
             return ok
         finally:
-            if self._idle_abort.get(session_id) is asyncio.current_task():
-                del self._idle_abort[session_id]
-                self._idle_abort_acct.pop(session_id, None)
-            _cancel_all(self._idle_held.pop(session_id, None))
+            self._clear_idle_abort(session_id, asyncio.current_task())
+            if session_id not in self._idle_abort:
+                _cancel_all(self._idle_held.pop(session_id, None))
 
     async def _terminate_idle(self, session_id: str, connected: _Connected) -> None:
         if self._connected.get(session_id) is connected:
             del self._connected[session_id]
         current = asyncio.current_task()
         for each in tuple(connected.watch):
+            _track_wait(each, self._idle_abort.get(each.session_id))
             _track_termination(each, current)
             each.latch(each.death())
-        gone = self._terminated.get(connected.account_id)
-        if gone is None or not gone.is_set():
-            await self._terminate(connected.account_id)
+        await self._terminate(connected.account_id)
 
     async def _send_idle_abort(self, connected: _Connected, ack: asyncio.Event) -> bool:
         loop = asyncio.get_running_loop()
@@ -843,9 +849,7 @@ class Runner:
         waiter.cancel()
         if not task.done():
             return False
-        if self._idle_abort.get(live.session_id) is task:
-            del self._idle_abort[live.session_id]
-            self._idle_abort_acct.pop(live.session_id, None)
+        self._clear_idle_abort(live.session_id, task)
         if live.end.done():
             return False
         if live.early is not None:
@@ -1068,15 +1072,27 @@ class Runner:
         gone = self._terminated.setdefault(account, asyncio.Event())
         gone.set()
         current = asyncio.current_task()
+        active = self._terminating.setdefault(account, set())
+        if current is not None:
+            active.add(current)
         for sid, task in list(self._idle_abort.items()):
-            if self._idle_abort_acct.get(sid) == account and task is not current:
+            if (
+                self._idle_abort_acct.get(sid) == account
+                and task is not current
+                and task not in active
+            ):
+                self._clear_idle_abort(sid, task)
                 task.cancel()
         try:
             await self.runtime.terminate(account)
             _LOG.warning("IQ runtime terminated (unacknowledged end).")
         finally:
-            if self._terminated.get(account) is gone:
-                del self._terminated[account]
+            if current is not None:
+                active.discard(current)
+            if not active:
+                self._terminating.pop(account, None)
+                if self._terminated.get(account) is gone:
+                    del self._terminated[account]
 
     async def _beside_terminated[T](self, live: _Live, call: Coroutine[Any, Any, T]) -> T:
         """Await an SDK call beside the account's terminated event (V-2); a woken runner waits
