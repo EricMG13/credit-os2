@@ -628,6 +628,15 @@ def request_stop(db: sqlite3.Connection, session_id: str) -> Message | None:
     return None if row is None else _message(row)
 
 
+def archive(db: sqlite3.Connection, session_id: str) -> None:
+    """Mark the chat archived."""
+    row = db.execute(
+        "UPDATE sessions SET state = 'archived' WHERE id = ? RETURNING id", (session_id,)
+    ).fetchone()
+    if row is None:
+        raise Missing("The chat does not exist.")
+
+
 def recover(db: sqlite3.Connection, *, now: datetime) -> Recovered:
     """End unfinished messages at start-up, retaining their bodies and hold ids."""
     at = utc_text(now)
