@@ -36,7 +36,7 @@ from react_frontend import iq_chat, iq_tools
 
 IQ = "/connected/iq"
 UNKNOWN_HEX = "0" * 32
-ACTIVE: set[str] = {"1a-31", "1a-32", "1a-33", "1a-34", "1a-35"}
+ACTIVE: set[str] = {"1a-31", "1a-32", "1a-33", "1a-34", "1a-35", "1a-36", "1a-37"}
 
 type Outcome = tuple[int, str | None] | None
 
