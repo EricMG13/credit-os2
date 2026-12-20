@@ -218,7 +218,9 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     expect(screen.getByText("Other tab answer.")).toBeVisible();
     expect(screen.getByRole("textbox")).toHaveValue("Follow-up question");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(sentRevs).toEqual([1, 3]));
+    await waitFor(() => {
+      expect(sentRevs).toEqual([1, 3]);
+    });
   });
 
   it("marks an interrupted answer and resends its preceding prompt on Retry", async () => {
@@ -243,7 +245,9 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     render(<IqChat sessionId={SID} />);
     expect(await screen.findByText("Interrupted")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(sentBody).toEqual({ rev: 5, text: "What is leverage?" }));
+    await waitFor(() => {
+      expect(sentBody).toEqual({ rev: 5, text: "What is leverage?" });
+    });
   });
 
   it.each([
@@ -373,7 +377,9 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     expect(within(budgetGroup).getByText("Stopped")).toBeVisible();
     expect(navigate).toHaveBeenCalledWith(`/iq/s/${SID}`);
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(sendCalls).toBe(2));
+    await waitFor(() => {
+      expect(sendCalls).toBe(2);
+    });
     expect(createCalls).toBe(1);
   });
 
