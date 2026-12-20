@@ -1,9 +1,11 @@
-"""HTTP routes for IQ slice 1b memory management and slice 1b HTTP core."""
+"""HTTP routes for IQ slice 1b memory, session logs, drafts, and MCP admin registry."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+import sqlite3
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -13,7 +15,7 @@ from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import install, memory, session_locks
+from deploy_workflow.iq import chat, gates, install, mcp_servers, memory, session_locks
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.outbound import Label
@@ -23,14 +25,22 @@ from . import iq
 MAX_BODY = 64 * 1024
 _MAX_SQLITE_INT = 2**63 - 1
 _MEMORY_PREFIX = f"{iq.PREFIX}/memory"
+_MCP_PREFIX = f"{iq.PREFIX}/admin/mcp-servers"
 _MEMORY_ID = re.compile(r"/memory/([^/]+)")
 _MEMORY_REMOVE = re.compile(r"/memory/([^/]+)/remove")
+_SESSION_ROUTE = re.compile(r"/sessions/([^/]+)/(queries|drafts)")
+_MCP_REMOVE = re.compile(r"/admin/mcp-servers/([^/]+)/remove")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
         "invalid_request": (400, "Invalid request."),
         "invalid_text": (400, "Enter a plain-text memory between 1 and 2,000 characters."),
         "label_lowered": (400, "A private memory cannot be lowered to public."),
+        "bad_url": (400, "Enter a public HTTPS URL on port 443 with no query or fragment."),
+        "bad_name": (400, "Enter a plain-text server name."),
+        "bad_label": (400, "Choose a public or private label."),
+        "name_taken": (400, "A server with that name already exists."),
+        "reason_required": (400, "Enter a plain-text reason."),
         "unauthorized": (401, "Sign in first."),
         "forbidden": (403, "You do not have permission to do this."),
         "not_found": (404, "Not found."),
@@ -54,9 +64,17 @@ class Deps:
     clock: Callable[[], datetime]
 
 
+def _is_mcp_path(path: str) -> bool:
+    return path == _MCP_PREFIX or path.startswith(f"{_MCP_PREFIX}/")
+
+
 def is_1b_path(path: str) -> bool:
     """Whether ``path`` targets an IQ slice 1b endpoint."""
-    return path == _MEMORY_PREFIX or path.startswith(f"{_MEMORY_PREFIX}/")
+    if path == _MEMORY_PREFIX or path.startswith(f"{_MEMORY_PREFIX}/") or _is_mcp_path(path):
+        return True
+    if path.startswith(f"{iq.PREFIX}/"):
+        return _SESSION_ROUTE.fullmatch(path.removeprefix(iq.PREFIX)) is not None
+    return False
 
 
 def _error(code: str) -> http_base.Reply:
@@ -71,12 +89,14 @@ def _method_not_allowed(allow: str) -> http_base.Reply:
     )
 
 
-def _conflict_reply(error: memory.RevisionConflict) -> http_base.Reply:
-    current = {"id": error.memory_id, "rev": error.rev, "state": error.state}
+def _conflict_reply(item_id: int, rev: int, state: str) -> http_base.Reply:
     status, message = CODES["revision_conflict"]
-    return http_base.Reply(
-        status, {"error": "revision_conflict", "message": message, "current": current}
-    )
+    body = {
+        "error": "revision_conflict",
+        "message": message,
+        "current": {"id": item_id, "rev": rev, "state": state},
+    }
+    return http_base.Reply(status, body)
 
 
 def _read_json(handler: http_base.Handler) -> dict[str, object]:
@@ -96,8 +116,13 @@ def _revision_field(value: object) -> int:
     return value
 
 
-def _memory_id(raw_id: str) -> int:
-    if 1 <= len(raw_id) <= 19 and raw_id.isascii() and raw_id.isdecimal():
+def _positive_id(raw_id: str) -> int:
+    if (
+        1 <= len(raw_id) <= 19
+        and not raw_id.startswith("0")
+        and raw_id.isascii()
+        and raw_id.isdecimal()
+    ):
         number = int(raw_id)
         if 1 <= number <= _MAX_SQLITE_INT:
             return number
@@ -115,6 +140,26 @@ def _parse_label(body: dict[str, object]) -> Label | None:
     raise _error("invalid_request")
 
 
+@contextmanager
+def _readonly_db(deps: Deps) -> Iterator[sqlite3.Connection]:
+    with install.connect(deps.accounts / iq_store.FILE, "ro") as db:
+        db.execute("BEGIN")
+        try:
+            yield db
+        finally:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+
+
+def _owned_session(db: sqlite3.Connection, account: Account, sid: str) -> None:
+    try:
+        session = chat.session(db, sid)
+    except chat.Missing:
+        raise _error("not_found") from None
+    if session.owner_id != account.id:
+        raise _error("not_found")
+
+
 def _memory_row(row: memory.MemoryRow) -> dict[str, object]:
     return {
         "id": row.id,
@@ -128,14 +173,21 @@ def _memory_row(row: memory.MemoryRow) -> dict[str, object]:
     }
 
 
+def _server_row(server: mcp_servers.Server) -> dict[str, object]:
+    return {
+        "id": server.id,
+        "name": server.name,
+        "url": server.url,
+        "host": server.host,
+        "label": server.label,
+        "state": server.state,
+        "rev": server.rev,
+    }
+
+
 def _list_memory(deps: Deps, account: Account) -> http_base.Reply:
-    with install.connect(deps.accounts / iq_store.FILE, "ro") as db:
-        db.execute("BEGIN")
-        try:
-            rows = memory.listing(db, account.id)
-        finally:
-            if db.in_transaction:
-                db.execute("ROLLBACK")
+    with _readonly_db(deps) as db:
+        rows = memory.listing(db, account.id)
     return http_base.Reply(
         200,
         {
@@ -156,7 +208,7 @@ def _edit_memory(
     if not isinstance(raw_text, str):
         raise _error("invalid_text")
     label = _parse_label(body)
-    memory_id = _memory_id(raw_id)
+    memory_id = _positive_id(raw_id)
     writer = memory.PageWriter(account.id)
     change = memory.Edit(rev=rev, text=raw_text, label=label)
     try:
@@ -169,7 +221,7 @@ def _edit_memory(
     except memory.LabelLowered:
         raise _error("label_lowered") from None
     except memory.RevisionConflict as error:
-        raise _conflict_reply(error) from None
+        raise _conflict_reply(error.memory_id, error.rev, error.state) from None
     return http_base.Reply(200, _memory_row(updated))
 
 
@@ -178,7 +230,7 @@ def _remove_memory(
 ) -> http_base.Reply:
     body = _read_json(handler)
     rev = _revision_field(body.get("rev"))
-    memory_id = _memory_id(raw_id)
+    memory_id = _positive_id(raw_id)
     writer = memory.PageWriter(account.id)
     try:
         with install.connect(deps.accounts / iq_store.FILE) as db:
@@ -186,14 +238,119 @@ def _remove_memory(
     except memory.Missing:
         raise _error("not_found") from None
     except memory.RevisionConflict as error:
-        raise _conflict_reply(error) from None
+        raise _conflict_reply(error.memory_id, error.rev, error.state) from None
     return http_base.Reply(200, _memory_row(removed))
 
 
-def _dispatch(
-    handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
+def _list_queries(deps: Deps, account: Account, sid: str) -> http_base.Reply:
+    with _readonly_db(deps) as db:
+        _owned_session(db, account, sid)
+        rows = db.execute(
+            "SELECT id, tool, tool_name, label, outcome, notice_kind, shown, at "
+            "FROM outbound_log WHERE session_id = ? ORDER BY id",
+            (sid,),
+        ).fetchall()
+    queries = [
+        {
+            "id": r["id"],
+            "tool": r["tool"],
+            "toolName": r["tool_name"],
+            "label": r["label"],
+            "outcome": r["outcome"],
+            "noticeKind": r["notice_kind"],
+            "shown": r["shown"],
+            "at": r["at"],
+        }
+        for r in rows
+    ]
+    return http_base.Reply(200, {"queries": queries})
+
+
+def _list_drafts(deps: Deps, account: Account, sid: str) -> http_base.Reply:
+    with _readonly_db(deps) as db:
+        _owned_session(db, account, sid)
+        rows = db.execute(
+            "SELECT id, name, sha256, label, origin, replaces, made_at "
+            "FROM drafts WHERE session_id = ? ORDER BY id",
+            (sid,),
+        ).fetchall()
+    drafts = [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "sha256": r["sha256"],
+            "label": r["label"],
+            "origin": r["origin"],
+            "replaces": r["replaces"],
+            "madeAt": r["made_at"],
+        }
+        for r in rows
+    ]
+    return http_base.Reply(200, {"drafts": drafts})
+
+
+def _list_mcp_servers(deps: Deps) -> http_base.Reply:
+    with _readonly_db(deps) as db:
+        servers = mcp_servers.approved(db)
+    return http_base.Reply(200, {"servers": [_server_row(server) for server in servers]})
+
+
+def _new_server(body: dict[str, object]) -> mcp_servers.NewServer:
+    if body.keys() != {"name", "url", "label"}:
+        raise _error("invalid_request")
+    name, url, label = body["name"], body["url"], body["label"]
+    if not isinstance(name, str):
+        raise _error("bad_name")
+    if not isinstance(url, str):
+        raise _error("bad_url")
+    if not isinstance(label, str):
+        raise _error("bad_label")
+    return mcp_servers.NewServer(name=name, url=url, label=label)
+
+
+def _approve_mcp_server(
+    handler: http_base.Handler, deps: Deps, account: Account
 ) -> http_base.Reply:
-    path = url.path.removeprefix(iq.PREFIX)
+    new = _new_server(_read_json(handler))
+    try:
+        with install.connect(deps.accounts / iq_store.FILE) as db:
+            created = mcp_servers.approve(db, account, new, now=deps.clock())
+    except mcp_servers.Forbidden:
+        raise _error("forbidden") from None
+    except mcp_servers.Refused as error:
+        raise _error(error.code) from None
+    return http_base.Reply(201, _server_row(created))
+
+
+def _remove_mcp_server(
+    handler: http_base.Handler, deps: Deps, account: Account, raw_id: str
+) -> http_base.Reply:
+    body = _read_json(handler)
+    if set(body) - {"rev", "reason"}:
+        raise _error("invalid_request")
+    rev = _revision_field(body.get("rev"))
+    raw_reason = body.get("reason")
+    if not isinstance(raw_reason, str):
+        raise _error("reason_required")
+    server_id = _positive_id(raw_id)
+    change = mcp_servers.Removal(rev=rev, reason=raw_reason)
+    try:
+        with install.connect(deps.accounts / iq_store.FILE) as db:
+            removed = mcp_servers.remove(db, server_id, account, change, now=deps.clock())
+    except mcp_servers.Forbidden:
+        raise _error("forbidden") from None
+    except mcp_servers.Missing:
+        raise _error("not_found") from None
+    except mcp_servers.Refused as error:
+        raise _error(error.code) from None
+    except mcp_servers.RevisionConflict as error:
+        raise _conflict_reply(error.server_id, error.rev, error.state) from None
+    return http_base.Reply(200, _server_row(removed))
+
+
+def _dispatch_memory(
+    handler: http_base.Handler, path: str, deps: Deps, account: Account
+) -> http_base.Reply:
     if path == "/memory":
         if handler.command != "GET":
             raise _method_not_allowed("GET")
@@ -211,6 +368,41 @@ def _dispatch(
     raise _error("not_found")
 
 
+def _dispatch_mcp(
+    handler: http_base.Handler, path: str, deps: Deps, account: Account
+) -> http_base.Reply:
+    if path == "/admin/mcp-servers":
+        if handler.command == "GET":
+            return _list_mcp_servers(deps)
+        if handler.command == "POST":
+            return _approve_mcp_server(handler, deps, account)
+        raise _method_not_allowed("GET, POST")
+    if match := _MCP_REMOVE.fullmatch(path):
+        if handler.command != "POST":
+            raise _method_not_allowed("POST")
+        return _remove_mcp_server(handler, deps, account, match[1])
+    raise _error("not_found")
+
+
+def _dispatch(
+    handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
+) -> http_base.Reply:
+    path = url.path.removeprefix(iq.PREFIX)
+    if url.path == _MEMORY_PREFIX or url.path.startswith(f"{_MEMORY_PREFIX}/"):
+        return _dispatch_memory(handler, path, deps, account)
+    if match := _SESSION_ROUTE.fullmatch(path):
+        if handler.command != "GET":
+            raise _method_not_allowed("GET")
+        return (
+            _list_queries(deps, account, match[1])
+            if match[2] == "queries"
+            else _list_drafts(deps, account, match[1])
+        )
+    if _is_mcp_path(url.path):
+        return _dispatch_mcp(handler, path, deps, account)
+    raise _error("not_found")
+
+
 def reply(
     handler: http_base.Handler,
     url: SplitResult,
@@ -222,6 +414,11 @@ def reply(
         return None
     if account is None or account.disabled:
         raise _error("unauthorized")
+    if _is_mcp_path(url.path):
+        try:
+            gates.require("outside_mcp")
+        except gates.Off:
+            raise _error("feature_off") from None
     if isinstance(deps, iq.Off):
         body = iq._refusal("iq_unavailable")
         if account.profile_type == "admin":
