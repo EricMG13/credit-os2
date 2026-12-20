@@ -656,7 +656,7 @@ function formatMeasure(measure: string, cell: string, context: "table" | "inline
   return displayNumber(readDecimal(written) ? written : String(value), unit, context);
 }
 
-const NULL_WORD = /^(?:not meaningful\b|n\.m\.?$)/iu;
+const NULL_WORD = /^(?:not meaningful\b|n\.m\.?(?:\s|[\u2014\u2013:;,(]|$))/iu;
 
 /** A dash; when the module wrote a null word with its reason, those words stay beside it. */
 function MissingNote({ written }: { written: string }) {

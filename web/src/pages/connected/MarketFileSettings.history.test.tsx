@@ -147,3 +147,13 @@ it("shows a compaction that keeps failing as an alert", async () => {
   expect(alert).toHaveTextContent(note);
   expect(screen.queryByText(/waiting to be compacted/)).not.toBeInTheDocument();
 });
+
+it("B07-F15 places RV history Feedback on its own row below the flex control row", async () => {
+  stubFetch(() => ({ body: status() }));
+  render(<MarketFileSettings />);
+  const section = within(await screen.findByRole("region", { name: "RV history" }));
+  const feedback = section.getByRole("status");
+  const controlRow = section.getByRole("button", { name: "Purge stored RV history" }).parentElement;
+  expect(controlRow).not.toBeNull();
+  expect(controlRow?.contains(feedback)).toBe(false);
+});

@@ -1,6 +1,6 @@
 import { moduleName } from "../api";
 import { forecastCaseNames, gridOf, type Grid } from "../visuals/legacyForecastGrid";
-import { readDecimal } from "@/utils/decimalText";
+import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { orderPeriods } from "@/utils/periodOrder";
 import { periodLabel } from "@/utils/periodLabel";
 import {
@@ -312,6 +312,12 @@ export type WrittenLiquidityCell = {
   unit: string;
 };
 
+function decimalsEqual(a: string, b: string): boolean {
+  const left = readDecimal(a);
+  const right = readDecimal(b);
+  return left !== null && right !== null ? compareDecimal(left, right) === 0 : a === b;
+}
+
 /**
  * CP-2G's own written roll-forward table (`T2H.5` or any table carrying `Period`, `Case`, and
  * `Accessible liquidity`), keyed by `${period}\0${scenarioMatchKey}`. Strictly enforces currency &
@@ -349,10 +355,10 @@ export function writtenLiquidityFromForward(
       const key = `${period}\0${scenarioMatchKey(caseName)}`;
       const first = out.get(key);
       if (!first) out.set(key, { period, exact, line: row.line, entry: cp2g, unit: rowUnit });
-      else if (first.exact !== exact) conflicted.add(key);
+      else if (!decimalsEqual(first.exact, exact)) conflicted.add(key);
     }
     for (const key of conflicted) out.delete(key);
-    if (out.size > 0) break;
+    if (out.size > 0 || conflicted.size > 0) break;
   }
   return out;
 }

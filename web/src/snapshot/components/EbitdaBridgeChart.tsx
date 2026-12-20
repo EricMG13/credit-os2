@@ -121,6 +121,44 @@ function Memo({ bridge }: { bridge: SnapshotPayload["ebitdaBridge"] }) {
   );
 }
 
+function finiteProp(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function bridgeLabel(
+  step: Step | undefined,
+  props: { x?: unknown; y?: unknown; width?: unknown; height?: unknown },
+) {
+  if (step === undefined) return null;
+  const x = finiteProp(props.x);
+  const y = finiteProp(props.y);
+  const width = finiteProp(props.width);
+  if (x === null || y === null || width === null) return null;
+  const negative = step.amount < 0;
+  let labelY = y - 4;
+  if (negative) {
+    const height = finiteProp(props.height);
+    if (height === null) return null;
+    labelY = y + height + 14;
+  }
+  return (
+    <text
+      x={x + width / 2}
+      y={labelY}
+      textAnchor="middle"
+      fontSize={12}
+      fill="var(--color-text-primary)"
+    >
+      {barLabel(step)}
+    </text>
+  );
+}
+
 export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaBridge"] }) {
   const { mode } = useContext(TraceContext);
   const data = bars(bridge);
@@ -140,7 +178,7 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
             <Legend />
             <div className={CHART_HEIGHT}>
               <ResponsiveContainer width="100%" height="100%" minWidth={240} minHeight={220}>
-                <BarChart data={data} margin={{ top: 20, right: 12, bottom: 8, left: 4 }}>
+                <BarChart data={data} margin={{ top: 24, right: 12, bottom: 20, left: 4 }}>
                   <CartesianGrid stroke={GRID} vertical={false} />
                   <XAxis
                     dataKey="label"
@@ -159,21 +197,7 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
                   >
                     <LabelList
                       dataKey="amount"
-                      content={(props) => {
-                        const step = data[props.index ?? -1];
-                        if (step === undefined) return null;
-                        return (
-                          <text
-                            x={Number(props.x) + Number(props.width) / 2}
-                            y={Number(props.y) - 4}
-                            textAnchor="middle"
-                            fontSize={12}
-                            fill="var(--color-text-primary)"
-                          >
-                            {barLabel(step)}
-                          </text>
-                        );
-                      }}
+                      content={(props) => bridgeLabel(data[props.index ?? -1], props)}
                     />
                   </Bar>
                 </BarChart>
@@ -189,7 +213,7 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
           <DataTable
             caption="EBITDA bridge"
             head={["Step", "Amount"]}
-            rows={data.map((d) => [d.label, fmtNum(d.amount)])}
+            rows={data.map((d) => [d.label, barLabel(d)])}
           />
         ) : (
           gap

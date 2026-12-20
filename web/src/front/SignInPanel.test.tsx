@@ -439,3 +439,87 @@ describe("after the account is confirmed", () => {
     expect(screen.getByRole("button", { name: copy.signIn.waiting })).toBeDisabled();
   });
 });
+
+const describedBy = (input: HTMLElement) =>
+  (input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+
+describe("M2 invalid state coverage (B07-F13)", () => {
+  it.each([
+    ["passcode too short", copy.messages.passcodeShort],
+    ["passcode too long", copy.messages.passcodeLong],
+  ])("invite 422 (%s) marks New passcode invalid and focuses it", async (error, words) => {
+    stubFetch(() => reply(422, { error }));
+    openInvite();
+    fill(EMAIL, address());
+    fill(INVITE_CODE, "ABCD-EFGH-JKLM");
+    fill(NEW_PASSCODE, generated(16));
+    press(copy.invite.button);
+    await expectMessage(words);
+    const passcode = field(NEW_PASSCODE);
+    expect(passcode).toHaveFocus();
+    expect(passcode).toHaveAttribute("aria-invalid", "true");
+    expect(describedBy(passcode)).toEqual(expect.arrayContaining(["front-hint", "front-alert"]));
+    for (const label of [EMAIL, INVITE_CODE]) {
+      expect(field(label)).not.toHaveAttribute("aria-invalid");
+      expect(describedBy(field(label))).not.toContain("front-alert");
+    }
+  });
+
+  it(
+    "invite 422 with unrecognised error shows unreachable without marking any field invalid",
+    async () => {
+    stubFetch(() => reply(422, { error: "other" }));
+    openInvite();
+    fill(EMAIL, address());
+    fill(INVITE_CODE, "ABCD-EFGH-JKLM");
+    fill(NEW_PASSCODE, generated(16));
+    press(copy.invite.button);
+    await expectMessage(copy.messages.unreachable);
+    for (const label of [EMAIL, INVITE_CODE, NEW_PASSCODE]) {
+      expect(field(label)).not.toHaveAttribute("aria-invalid");
+      expect(describedBy(field(label))).not.toContain("front-alert");
+    }
+  });
+
+  it("403 refusal sets no aria-invalid and links no input to the alert", async () => {
+    stubFetch(() => reply(403, { error: "forbidden" }));
+    render(<SignInPanel onSignedIn={vi.fn()} />);
+    fillSignIn();
+    press(copy.signIn.button);
+    await expectMessage(copy.messages.forbidden403);
+    expect(field(PASSCODE)).toHaveFocus();
+    for (const label of [EMAIL, PASSCODE]) {
+      expect(field(label)).not.toHaveAttribute("aria-invalid");
+      expect(describedBy(field(label))).not.toContain("front-alert");
+    }
+  });
+
+  it("no-reply sets no aria-invalid and focuses the submit button", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("network"))),
+    );
+    render(<SignInPanel onSignedIn={vi.fn()} />);
+    fillSignIn();
+    press(copy.signIn.button);
+    await expectMessage(copy.messages.unreachable);
+    expect(screen.getByRole("button", { name: copy.signIn.button })).toHaveFocus();
+    for (const label of [EMAIL, PASSCODE]) {
+      expect(field(label)).not.toHaveAttribute("aria-invalid");
+      expect(describedBy(field(label))).not.toContain("front-alert");
+    }
+  });
+
+  it("cookieNotKept sets no aria-invalid and focuses Passcode", async () => {
+    stubFetch((call) => (call.path === "/auth/me" ? me(null) : signedIn()));
+    render(<SignInPanel onSignedIn={vi.fn()} />);
+    fillSignIn();
+    press(copy.signIn.button);
+    await expectMessage(copy.messages.cookieNotKept);
+    expect(field(PASSCODE)).toHaveFocus();
+    for (const label of [EMAIL, PASSCODE]) {
+      expect(field(label)).not.toHaveAttribute("aria-invalid");
+      expect(describedBy(field(label))).not.toContain("front-alert");
+    }
+  });
+});

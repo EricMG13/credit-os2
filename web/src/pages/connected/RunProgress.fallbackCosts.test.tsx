@@ -1,5 +1,5 @@
 // The loading fallback omits "Spend, loading" and a failed read omits "Spend is not known".
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { RunProgress } from "./RunProgress";
 
@@ -35,4 +35,47 @@ it("U20-07 reports an unreadable first response without mounting empty progress 
   expect(screen.queryByLabelText("Pipeline, loading")).toBeNull();
   expect(screen.queryByLabelText("Activity, loading")).toBeNull();
   expect(screen.queryByText("Spend is not known.")).toBeNull();
+});
+
+it("B07-F14 keeps a named empty role=log mounted before the first event arrives", async () => {
+  const baseRun = {
+    id: "r-log",
+    status: "running",
+    issuer_name: "Northbridge",
+    pathway: "credit_snapshot",
+    modules: [],
+    cap: "20",
+    spent: "1",
+    events: [] as unknown[],
+  };
+  let answer = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => {
+      answer += 1;
+      const body =
+        answer === 1
+          ? baseRun
+          : {
+              ...baseRun,
+              events: [{ kind: "module_started", at: "2026-11-24T21:03:00Z", module: "CP-1" }],
+            };
+      return Promise.resolve(Response.json(body));
+    }),
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    render(<RunProgress id="r-log" mode="live" />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const log = screen.getByRole("log", { name: "Recent run activity" });
+    expect(log).toBeEmptyDOMElement();
+    expect(screen.getByText("No activity recorded yet.")).toBeVisible();
+
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("log", { name: "Recent run activity" })).toBe(log);
+    expect(within(log).getByText("Financial foundation")).toBeVisible();
+    expect(screen.queryByText("No activity recorded yet.")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

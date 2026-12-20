@@ -44,8 +44,12 @@ function entry(event: string): OutputEntry {
 // REPORTS-Q-017: the whole reference goes, not only its file-name token.
 it.each([
   ["Event at 10.5% (see: sec/filings/a.html)", "Event at 10.5%"],
+  ["Event (ref: sec/filings/a.html)", "Event"],
+  ["Event [ref: filing.pdf]", "Event"],
   ["Results ref data/issuer_2026.xlsx, page 3", "Results"],
+  ["Results ref: data/issuer_2026.xlsx", "Results"],
   ["Event (see: filing.html)", "Event"],
+  ["Event per news_pack:np-002.", "Event."],
 ])("removes the whole reference from %s", (event, expected) => {
   const calendar = buildCalendar([entry(event)], "nb-run");
   expect(calendar.rows[0]?.cells[3]).toBe(expected);

@@ -58,17 +58,20 @@ const EVENT_INLINE_PORTAL_HOSTS =
   "(?<![A-Za-z0-9.-])(?:[a-z0-9-]+\\.)*(?:creditsights\\.com|levfininsights\\.com|spglobal\\.com|moodys\\.com|fitchratings\\.com|fitchsolutions\\.com|bloomberg\\.com|rbccm\\.com|ny\\.matrix\\.ms\\.com|morganstanley\\.com|ubs\\.com|bnpparibas\\.com|marquee\\.gs\\.com|safelinks\\.protection\\.outlook\\.com)";
 const EVENT_INLINE_BALANCED = String.raw`[^\s()>\]]*(?:\([^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)[^\s()>\]]*)*`;
 const EVENT_INLINE_URI = String.raw`(?:(?:https?:\/\/|www\.|mailto:\s*|blob:\s*)${EVENT_INLINE_BALANCED}|${EVENT_INLINE_PORTAL_HOSTS}(?::\d+)?(?:[/?#]${EVENT_INLINE_BALANCED})?(?![A-Za-z0-9-]))`;
+const CITATION_LEAD_IN = "per|from|in|see|ref";
 const EVENT_INLINE_CITATION = new RegExp(
-  String.raw`(?<![A-Za-z0-9])(?:[a-z0-9]+_)?(?:news_pack:(?:\s*[^\s,;|)\]]+)?|web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI})`,
+  String.raw`(?<![A-Za-z0-9])(?:[a-z0-9]+_)?(?:news_pack:(?:\s*[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)?|web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI})`,
   "i",
 );
 const EVENT_INLINE_REFERENCE = new RegExp(
-  String.raw`(?:(?<!\s)\s+(?:per|from|in|see|ref)\s+)?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
+  String.raw`(?:(?<!\s)\s+(?:${CITATION_LEAD_IN})(?::\s*|\s+))?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
   "gi",
 );
 const UNSAFE_INLINE_SCHEME = /(?<![A-Za-z0-9])(?:javascript|vbscript|data):/i;
-const EMPTY_BRACKET_RE =
-  /\((?:(?:per|from|in|see)\b|[;,:\s])*\)|\[(?:(?:per|from|in|see)\b|[;,:\s])*\]/gi;
+const EMPTY_BRACKET_RE = new RegExp(
+  String.raw`\((?:(?:${CITATION_LEAD_IN})\b|[;,:\s])*\)|\[(?:(?:${CITATION_LEAD_IN})\b|[;,:\s])*\]`,
+  "gi",
+);
 
 function hasBalancedDelimiters(text: string) {
   let parens = 0;

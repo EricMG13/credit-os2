@@ -60,9 +60,12 @@ function entry(stressedInterestCover: string): OutputEntry {
 }
 
 // REPORTS-Q-015: a null word the module wrote keeps its reason on the page.
-it.each(["Not meaningful (negative EBITDA)", "n.m."])(
-  "keeps the written words of %s",
-  (written) => {
+it.each([
+  "Not meaningful (negative EBITDA)",
+  "n.m.",
+  "n.m. (negative EBITDA)",
+  "n.m. — negative EBITDA",
+])("keeps the written words of %s", (written) => {
     const data = downsideView(entry(written));
     if (!data) throw new Error("scenario matrix rejected");
     render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
