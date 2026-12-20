@@ -114,8 +114,7 @@ def test_send_fails_closed_for_non_public_pin_labels(
         s = chat.new_session(db, 1, LUNA, context_bytes=0, now=NOW)
         with pytest.raises(LabelWouldRise):
             spend.send(db, s, rev=s.rev, pins=(pin,), accept_private=False, **_SEND_KW)
-        assert chat.session(db, s.id).label == "public"
-        assert chat.transcript(db, s.id) == ()
+        assert chat.session(db, s.id).label == "public" and chat.transcript(db, s.id) == ()
 
 
 def test_send_and_add_turn_normalize_or_reject_unrecognised_pins(
@@ -128,7 +127,6 @@ def test_send_and_add_turn_normalize_or_reject_unrecognised_pins(
         with pytest.raises(ValueError, match="non-public pin"):
             chat.add_turn(db, s, text="Q", pins=(pin,), raise_private=False, now=NOW)
         assert chat.session(db, s.id).rev == 1
-
         sent = spend.send(db, s, rev=s.rev, pins=(pin,), accept_private=True, **_SEND_KW)
         assert chat.session(db, s.id).label == "private"
         assert sent.answer.pins == (Pin("id:xp", "P2", "digest-1", "private"),)
@@ -154,7 +152,6 @@ def test_budget_and_id_bounds_enforced(store: ChatStore, spend: Spend) -> None:
         assert time.perf_counter() - started < 1.0
         with pytest.raises(ValueError, match="too large"):
             spend.set_budget(db, 1, Decimal("1E+201"), LUNA, actor_id=7, now=NOW)
-
         for bad_type in (True, False, "1", 1.5):
             bad_val: Any = bad_type
             with pytest.raises(TypeError):
@@ -163,7 +160,6 @@ def test_budget_and_id_bounds_enforced(store: ChatStore, spend: Spend) -> None:
                 spend.set_budget(db, 1, Decimal("100.00"), LUNA, actor_id=bad_val, now=NOW)
             with pytest.raises(TypeError):
                 spend.set_settings(db, 8, 2, actor_id=bad_val, now=NOW)
-
         for bad_id in (0, -1, MAX_INT64 + 1):
             with pytest.raises(ValueError):
                 spend.set_budget(db, bad_id, Decimal("100.00"), LUNA, actor_id=7, now=NOW)
@@ -176,9 +172,9 @@ def test_budget_and_id_bounds_enforced(store: ChatStore, spend: Spend) -> None:
             with pytest.raises(ValueError):
                 spend.clear_stop(db, 1, actor_id=bad_id, reason="Example", now=NOW)
             with pytest.raises(ValueError):
-                spend.admin_settle(db, bad_id, Decimal("10"), actor_id=9, reason="Ok", now=NOW)
+                spend.admin_settle(db, bad_id, Decimal(10), actor_id=9, reason="Ok", now=NOW)
             with pytest.raises(ValueError):
-                spend.admin_settle(db, 1, Decimal("10"), actor_id=bad_id, reason="Ok", now=NOW)
+                spend.admin_settle(db, 1, Decimal(10), actor_id=bad_id, reason="Ok", now=NOW)
 
 
 def test_clear_stop_requires_transaction(store: ChatStore, spend: Spend) -> None:
@@ -187,7 +183,6 @@ def test_clear_stop_requires_transaction(store: ChatStore, spend: Spend) -> None
         with pytest.raises(sqlite3.ProgrammingError):
             spend.clear_stop(db, 1, actor_id=9, reason="Example", now=NOW)
         assert db.total_changes == 0
-
     with store.read() as db, pytest.raises(sqlite3.OperationalError):
         spend.clear_stop(db, 1, actor_id=9, reason="Example", now=NOW)
 
@@ -212,23 +207,16 @@ def test_batched_queries_in_month_total_unknown_holds_and_highest_ratio(
     with store.write() as db:
         for idx in range(10):
             _seed_unknown_hold(db, 1, idx)
-
     with store.read() as db:
         queries: list[str] = []
         db.set_trace_callback(queries.append)
-        total = spend.month_total(db, 1, "2026-01")
-        total_queries = len(queries)
+        assert spend.month_total(db, 1, "2026-01") == Decimal("192.00") and len(queries) <= 3
         queries.clear()
         unknowns = spend.unknown_holds(db)
-        unknown_queries = len(queries)
-        queries.clear()
-        ratio = spend.highest_ratio(db)
-        ratio_queries = len(queries)
-
-        assert total == Decimal("192.00")
         assert len(unknowns) == 10 and all(item.seen_percent == "6.25" for item in unknowns)
-        assert ratio == "1.20"
-        assert total_queries <= 3 and unknown_queries == 1 and ratio_queries <= 2
+        assert len(queries) == 1
+        queries.clear()
+        assert spend.highest_ratio(db) == "1.20" and len(queries) <= 2
 
 
 def test_state_avoids_duplicate_budget_total_and_blocking_queries(
@@ -236,15 +224,12 @@ def test_state_avoids_duplicate_budget_total_and_blocking_queries(
 ) -> None:
     with store.write() as db:
         spend.set_budget(db, 1, Decimal("100.00"), LUNA, actor_id=7, now=NOW)
-
     with store.read() as db:
         queries: list[str] = []
         db.set_trace_callback(queries.append)
         assert spend.state(db, 1, now=NOW) == BudgetState(0, "OK", None, None, None)
-        assert sum("FROM budgets" in q for q in queries) == 1
-        assert sum("FROM stops" in q for q in queries) == 1
-        assert sum("FROM holds" in q for q in queries) == 1
-
+        counts = [sum(f"FROM {t}" in q for q in queries) for t in ("budgets", "stops", "holds")]
+        assert counts == [1, 1, 1]
     with store.write() as db:
         db.execute(
             """INSERT INTO budgets (account_id, month, limit_usd, model, actor_id, at)
@@ -294,7 +279,6 @@ def test_log_admin_read_and_usage_reject_blank_or_nul_strings(store: ChatStore) 
             with pytest.raises(ValueError, match="reason"):
                 chat.log_admin_read(db, 7, s.id, bad_reason, now=NOW)
         assert chat.admin_reads(db, s.id) == ()
-
     for bad_id in ("", "   ", "\t", "a\x00b"):
         assert usage_of({"apiCallId": bad_id}).request_id is None
         assert usage_of({"providerCallId": bad_id}).request_id is None
@@ -320,7 +304,6 @@ def test_waiters_forget_and_safe_leave(monkeypatch: pytest.MonkeyPatch) -> None:
     waiters.bump("s1")
     assert waiters.generation("s1") == 1 and waiters.forget("s1") is True
     assert waiters.generation("s1") == 2 and "s1" not in waiters._generations
-
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(waiters.wait, "s2", 2, 0.5)
         assert entered.wait(timeout=0.5) and waiters.forget("s2") is False
@@ -338,7 +321,6 @@ def test_waiters_forget_and_cap_do_not_drop_wakeups() -> None:
     waiters.bump("s1")
     started = time.perf_counter()
     assert waiters.wait("s1", seen, 0.5) > seen and time.perf_counter() - started < 0.25
-
     waiters.bump("s2")
     seen_s2 = waiters.generation("s2")
     waiters.bump("s3")
@@ -370,7 +352,6 @@ def test_labels_defense_in_depth_checks(store: ChatStore) -> None:
         assert pub_id == 1
         bool_cite = Labelled("ok", "public", (Cite("pub.txt", None, None, cast(Any, True)),))
         assert release(db, sid, mid, bool_cite, hold) == Released(FILE_REPLACED, 2)
-
         (priv_id,) = db.execute(
             """INSERT INTO files (session_id, name, sha256, size, mark, state)
                VALUES (?, 'secret.txt', 'h1', 10, 'private', 'attached') RETURNING id""",
@@ -380,7 +361,6 @@ def test_labels_defense_in_depth_checks(store: ChatStore) -> None:
         assert release(db, sid, mid, priv_cite, hold) == Released(FILE_REPLACED, 3)
         assert chat.transcript(db, sid)[-1].cites == ()
         assert not labels._files_are_current(db, sid, priv_cite.cites, session_label="unknown")
-
         p_sid, p_mid, p_hold = _started(db, label="private")
         (p_file,) = db.execute(
             """INSERT INTO files (session_id, name, sha256, size, mark, state)
@@ -389,7 +369,6 @@ def test_labels_defense_in_depth_checks(store: ChatStore) -> None:
         ).fetchone()
         ok_priv = Labelled("private body", "private", (Cite("priv.txt", None, None, p_file),))
         assert release(db, p_sid, p_mid, ok_priv, p_hold) == Released("private body", 2)
-
         writes: list[str] = []
         db.set_trace_callback(writes.append)
         plain = Labelled("plain", "public")
@@ -402,7 +381,6 @@ def test_labels_rejects_forged_hold_model_ceiling_and_none_id(store: ChatStore) 
         sid, mid, hold = _started(db, model=OPUS, context=395_900, ceiling=400_000)
         forged = replace(hold, model=LUNA, context_tokens=1_050_000)
         assert release(db, sid, mid, Labelled("12345", "public"), forged) == Held(TOO_LONG)
-
         db.execute("UPDATE messages SET hold_id = NULL WHERE id = ?", (mid,))
         forged_none = replace(hold, id=cast(Any, None))
         with pytest.raises(chat.Missing, match=r"^The hold does not belong to the message\.$"):

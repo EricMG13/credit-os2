@@ -882,7 +882,8 @@ class Spend:
             )
         peak: Fraction | None = None
         for _, group in groupby(rows, key=lambda row: row["id"]):
-            ratio = _hold_ratio(next(group), group, floors)
+            items = list(group)
+            ratio = _hold_ratio(items[0], items[1:], floors)
             if peak is None or ratio > peak:
                 peak = ratio
         if peak is None:
