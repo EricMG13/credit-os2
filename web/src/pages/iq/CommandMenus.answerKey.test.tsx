@@ -101,9 +101,8 @@ describe("CommandMenus (2-7d)", () => {
     expect(box).toHaveAttribute("aria-controls", tList.id);
     const id0 = box.getAttribute("aria-activedescendant") ?? "";
     expect(actEl(box)).toHaveTextContent(/Example P/);
-    kd(box, "Enter", { isComposing: true });
+    for (const k of ["Enter", "Escape"]) kd(box, k, { isComposing: true });
     kd(box, "Tab", { keyCode: 229 });
-    kd(box, "Escape", { isComposing: true });
     expect(screen.getByRole("listbox")).toBeVisible();
     kd(box, "ArrowDown");
     expect(actEl(box)).toHaveTextContent(/Example Q/);
@@ -144,8 +143,7 @@ describe("CommandMenus (2-7d)", () => {
       return H.jsonReply(tp(k === "a" ? {} : { issuers: [XQ] }));
     };
     const box = await openChat(onMenu2, sent, sess);
-    ch(box, "@E");
-    ch(box, "@Ex");
+    for (const v of ["@E", "@Ex"]) ch(box, v);
     second.resolve(Response.json(tp({ issuers: [XQ] })));
     expect(await screen.findByRole("option", { name: /Example Q/ })).toBeVisible();
     first.resolve(Response.json(tp({ issuers: [{ ...XQ, key: "old", name: "Stale" }] })));
@@ -154,13 +152,13 @@ describe("CommandMenus (2-7d)", () => {
     fireEvent.click(opt(/Example Q/, await openMenu(box, "Draft @Ready")));
     ch(box, "Draft @Lib");
     expect(within(await screen.findByRole("alert")).getByText("Lib off")).toBeVisible();
+    ch(box, "@a");
+    expect(await screen.findByText("No matching options")).toBeVisible();
     ch(box, "Draft ");
     clickBtn("Retry");
     await waitSent(sent, [{ rev: 1, text: "Prior" }]);
     expect(rm("Example Q")).toBeVisible();
     expect(box).toHaveValue("Draft ");
-    ch(box, "@a");
-    expect(await screen.findByText("No matching options")).toBeVisible();
     cleanup();
     ch(await openChat(() => err("iq_unavailable", "IQ off"), sent), "Draft @Iq");
     expect(await screen.findByText("IQ is switched off on this service")).toBeVisible();
