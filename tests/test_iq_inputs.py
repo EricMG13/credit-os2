@@ -305,6 +305,18 @@ def test_issuer_topic_counts_published_inputs_only():
     assert inputs.unmatched([P1], snapshot(rows[2])).issuers == {"id:xp": IssuerTopic(1, 2, 0)}
 
 
+def test_private_only_issuer_topic_is_hidden_from_unmatched():
+    q_topic = Topic(3, "id:xq", 1)
+    rows = (
+        input_row(P1, state="withdrawn", topic=P),
+        input_row(Q1, id=2, label="private", topic=q_topic),
+    )
+    snap = snapshot(*rows, topics=(P, q_topic))
+    assert inputs.unmatched([P1, Q1], snap) == Unmatched(
+        (), {"id:xp": IssuerTopic(1, 2, 0), "id:xq": None}
+    )
+
+
 def test_topic_with_no_current_issuer_is_listed():
     assert inputs.unmatched([Q1], snapshot(input_row(P1))) == Unmatched((1,), {"id:xq": None})
 

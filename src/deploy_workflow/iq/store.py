@@ -389,7 +389,9 @@ class Store:
         try:
             if not self._open_verified(journal):
                 self._initialize()
-            with self._db() as db:
+            from deploy_workflow.iq import install
+
+            with install.connect(self._path, preserve_wal=True) as db:
                 accounts._enable_wal(db)
         except sqlite3.DatabaseError as error:
             if (getattr(error, "sqlite_errorcode", 0) & 0xFF) not in _OPEN_ERRORS:
