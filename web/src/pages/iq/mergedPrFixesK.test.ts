@@ -152,7 +152,8 @@ it("polls immediately without backoff when an empty poll returns after 24.9 s", 
   await flush(0);
   await flush(24_900);
   await setImmediate();
-  await flush(0);
+  // sinonjs fake-timers clamps setTimeout(poll, 0) to +1 ms while duringTick is true.
+  await flush(1);
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
