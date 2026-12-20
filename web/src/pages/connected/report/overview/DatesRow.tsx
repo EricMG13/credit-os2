@@ -2,7 +2,7 @@ import { ArrowRight, Calendar as CalendarIcon } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import type { PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
-import { buildCalendar, upcomingCalendarRows } from "../Calendar";
+import { buildCalendar, upcomingCalendarRows } from "../calendarData";
 import { foldRows, recordingModules } from "../calendarRows";
 import { asOfDate } from "../../runFigures";
 import { cx } from "@/utils/cx";

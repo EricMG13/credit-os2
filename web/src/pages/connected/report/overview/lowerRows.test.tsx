@@ -17,7 +17,7 @@ vi.mock("../../reportView", () => ({
   runLimitations: () => mocks.limitations,
   moduleState: () => "Delivered",
 }));
-vi.mock("../Calendar", () => ({
+vi.mock("../calendarData", () => ({
   buildCalendar: () => ({ rows: mocks.calendar, gaps: mocks.gaps }),
   upcomingCalendarRows: () => mocks.upcoming,
 }));
