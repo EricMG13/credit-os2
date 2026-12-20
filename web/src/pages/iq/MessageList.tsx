@@ -6,12 +6,13 @@ import type { SessionReply } from "./api";
 type ChatMessage = SessionReply["messages"][number];
 
 const REPLACED_FLAG = "file replaced";
-const roleLabel = (message: ChatMessage) => {
+
+function roleLabel(message: ChatMessage) {
   if (message.role === "analyst") return "You";
   if (message.role === "assistant") return "IQ";
   if (message.kind === "opening") return "Summary";
   return "Note";
-};
+}
 
 function precedingPrompt(messages: readonly ChatMessage[], index: number): string | null {
   for (let pos = index - 1; pos >= 0; pos -= 1) {

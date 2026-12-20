@@ -242,7 +242,7 @@ export function IqChat({
     session !== null &&
     (session.state === "archived" || session.state === "closed" || continueRefused);
   const checkOpeningForId =
-    session && !hasOpeningMessage && session.lastSeq > 0 && openingNotice === null
+    session && session.messages.length === 0 && session.lastSeq > 0 && openingNotice === null
       ? session.id
       : null;
 

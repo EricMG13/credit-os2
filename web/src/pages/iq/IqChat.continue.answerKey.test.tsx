@@ -149,7 +149,7 @@ describe("IqChat continuation (1a-45)", () => {
         }
         if (url.startsWith(`/connected/iq/sessions/${SOURCE_ID}/events`)) {
           pollQueries.push(url);
-          if (url.includes("after=8")) return pollGate.promise;
+          if (url.includes("after=7&wait=25")) return pollGate.promise;
           return waitForever();
         }
         return waitForever();
@@ -169,7 +169,7 @@ describe("IqChat continuation (1a-45)", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(screen.getByRole("textbox")).toBeDisabled();
     await waitFor(() => {
-      expect(pollQueries.some((q) => q.includes("after=8"))).toBe(true);
+      expect(pollQueries.some((q) => q.includes("after=7&wait=25"))).toBe(true);
     });
     const ev: ChatEvent = {
       seq: 9,
