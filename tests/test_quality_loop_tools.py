@@ -391,7 +391,7 @@ def test_dispatched_respects_polarity_preceding_guards_and_path_bindings(
         "http:POST /yoda",
         "http:PUT /pos",
     ]
-    assert [a for a in found if a != "http:ANY /api/h"] == expected
+    assert [a for a in found if not a.endswith(" /api/h")] == expected
 
 
 DISPATCH_GUARDS = """PREFIX = "/api/g"

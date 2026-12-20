@@ -10,13 +10,22 @@ const BOX_CLS =
 type Props = {
   running: boolean;
   stopping?: boolean;
+  disabled?: boolean;
   value?: string;
   onChange?: (text: string) => void;
   onSend: (text: string) => void;
   onStop?: () => void;
 };
 
-export function Composer({ running, stopping = false, value, onChange, onSend, onStop }: Props) {
+export function Composer({
+  running,
+  stopping = false,
+  disabled = false,
+  value,
+  onChange,
+  onSend,
+  onStop,
+}: Props) {
   const [draft, setDraft] = useState("");
   const noticeId = useId();
   const text = value ?? draft;
@@ -28,7 +37,7 @@ export function Composer({ running, stopping = false, value, onChange, onSend, o
   }
 
   function submit() {
-    if (busy) return;
+    if (busy || disabled) return;
     const trimmed = text.trim();
     if (!trimmed) return;
     if (value === undefined) setDraft("");
@@ -43,7 +52,12 @@ export function Composer({ running, stopping = false, value, onChange, onSend, o
         submit();
       }}
     >
-      <TextField value={text} onChange={update} className="flex flex-col gap-1.5">
+      <TextField
+        value={text}
+        onChange={update}
+        isDisabled={disabled}
+        className="flex flex-col gap-1.5"
+      >
         <Label className="text-sm font-medium text-[var(--cs-ink-secondary)]">Question</Label>
         <TextArea
           rows={3}
@@ -68,7 +82,11 @@ export function Composer({ running, stopping = false, value, onChange, onSend, o
             Stop
           </Button>
         )}
-        <Button type="submit" isDisabled={busy} aria-describedby={busy ? noticeId : undefined}>
+        <Button
+          type="submit"
+          isDisabled={busy || disabled}
+          aria-describedby={busy ? noticeId : undefined}
+        >
           Send
         </Button>
       </div>

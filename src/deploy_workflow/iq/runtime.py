@@ -95,6 +95,9 @@ class IqClient(Protocol):
     async def list_models(self) -> list[dict[str, Any]]: ...
     async def create_session(self, **options: Any) -> IqSession: ...
     async def resume_session(self, session_id: str, **options: Any) -> IqSession: ...
+    async def fork_session(
+        self, session_id: str, to_event_id: str, **options: Any
+    ) -> IqSession: ...
     async def stop(self) -> None: ...
     async def force_stop(self) -> None: ...
     def on_close(self, handler: Callable[[], None]) -> None: ...
@@ -269,6 +272,23 @@ class _SdkSession:
             await self._raw.disconnect()
 
 
+def _check_forked_id(value: Any) -> str:
+    try:
+        if isinstance(value, str) and value and value == value.strip() and "\x00" not in value:
+            value.encode("utf-8")
+            return value
+    except UnicodeEncodeError:
+        pass
+    raise ValueError("Invalid forked SDK session id.")
+
+
+async def _best_effort_disconnect(raw: Any) -> None:
+    try:
+        await raw.disconnect()
+    except Exception as error:  # noqa: BLE001 -- best-effort cleanup before raising
+        log.warning("IQ fork session cleanup failed (%s).", type(error).__name__)
+
+
 class _SdkIqClient:
     def __init__(
         self, sdk: _SdkClient, request: ClientRequest, process_exited: type[Exception]
@@ -419,6 +439,38 @@ class _SdkIqClient:
         with transport.classify():
             raw: IqSession = await self._raw.resume_session(session_id, **sdk_options)
         self._require_active()
+        return _SdkSession(raw, transport)
+
+    async def fork_session(self, session_id: str, to_event_id: str, **options: Any) -> IqSession:
+        from copilot.generated.rpc import SessionsForkRequest
+
+        self._require_active()
+        guarded = self._guarded_options(options, resume=True)
+        self._check_session(guarded)
+        if self._raw._client is None:
+            await self.start()
+            self._check_session(guarded)
+        rpc, transport = self._rpc, self._transport
+        if rpc is None or self._raw._client is not rpc or transport.closed:
+            raise RuntimeDied("The IQ runtime connection closed.")
+        req = SessionsForkRequest(session_id=session_id, to_event_id=to_event_id)
+        with transport.classify():
+            forked = await self._raw.rpc.sessions.fork(req)
+            forked_id = _check_forked_id(forked.session_id)
+        self._require_active()
+        if self._raw._client is not rpc or transport.closed:
+            raise RuntimeDied("The IQ runtime connection closed.")
+        self._check_session(guarded)
+        restricted = sdk_config.apply_restrictions(
+            guarded, sdk_config.empty_config_dir(self._request.home)
+        )
+        sdk_options = self._sdk._session_options(restricted)
+        with transport.classify():
+            raw: IqSession = await self._raw.resume_session(forked_id, **sdk_options)
+        if self._retired or raw.session_id != forked_id:
+            await _best_effort_disconnect(raw)
+            self._require_active()
+            raise ValueError("Mismatched forked SDK session id.")
         return _SdkSession(raw, transport)
 
     async def _teardown(
@@ -580,6 +632,12 @@ class _HostedClient:
         with self.operation():
             return self._opened(
                 await self.client.resume_session(session_id, **self._touched(options))
+            )
+
+    async def fork_session(self, session_id: str, to_event_id: str, **options: Any) -> IqSession:
+        with self.operation():
+            return self._opened(
+                await self.client.fork_session(session_id, to_event_id, **self._touched(options))
             )
 
     def _opened(self, raw: IqSession) -> _HostedSession:

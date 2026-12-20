@@ -326,6 +326,7 @@ def test_transport_loss_after_authorisation_on_a_resumed_session(make_rig):
     ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
     s2 = (scripted.TurnStart("t2"), scripted.Charge("r2", base.ONE, "stop"), scripted.Dies())
     r2 = _recovered(make_rig, {"Second": base.script(*s2)})
+    before_total = r2.total()
     ans2 = r2.go("Second", ans1.session_id)
     done = r2.wait(ans2)
     r2.until(lambda: r2.clients[0]._closed)
@@ -335,7 +336,7 @@ def test_transport_loss_after_authorisation_on_a_resumed_session(make_rig):
     assert r2.states(ans2) == ["saved", "sending", "interrupted"]
     assert r2.hold(ans2)[1:] == ("unknown", None, 1)
     assert base._charge(r2, "r2") == (r2.hold(ans2)[0], 0, Decimal("1.00"))
-    assert r2.total() == Decimal("16.00")
+    assert r2.total() == before_total + Decimal("16.00")
 
 
 def test_a_send_after_a_stop_during_resume_gets_its_usage(make_rig, monkeypatch):
@@ -603,3 +604,40 @@ def test_stale_idle_abort_unwind_keeps_next_send_waiter(make_rig, monkeypatch):
         return kept, late.cancelled(), sid not in r2.runner._idle_held
 
     assert r2.host.run(scenario()).result(base.WAIT) == (True, True, True)
+
+
+def test_stray_pre_tool_before_live_session_settles_abort_before_send(make_rig, monkeypatch):
+    order = _trace_session_calls(monkeypatch)
+    first = base.script(scripted.TurnStart("t1"), scripted.Idle())
+    second = base.script(scripted.TurnStart("t2"), scripted.Delta("Done."), scripted.Idle())
+    r = make_rig({"First": first, "Second": second}, tools=(_tool(),))
+    a1 = r.go("First")
+    assert r.wait(a1).state == "complete"
+    session = r.clients[0].sessions[0]
+    hook = session.options["hooks"]["on_pre_tool_use"]
+    data = {"toolName": "find_issuer", "toolArgs": {"n": 1}}
+
+    assert hook(data, {"session_id": "wrong-session"}) == {"permissionDecision": "deny"}
+    assert hook(data, "not-a-mapping") == {"permissionDecision": "deny"}
+    r.on_loop(lambda: None)
+    assert session.aborted == 0
+    assert r.on_loop(lambda: a1.session_id not in r.runner._idle_abort)
+
+    real_settle = runner.Runner._settle_idle_aborts
+    fired = False
+
+    async def stray_before_settle(self, live, connected):
+        nonlocal fired
+        if live.session_id == a1.session_id and not fired:
+            fired = True
+            decision = hook(data, {"session_id": session.session_id})
+            assert decision == {"permissionDecision": "deny"}
+        return await real_settle(self, live, connected)
+
+    monkeypatch.setattr(runner.Runner, "_settle_idle_aborts", stray_before_settle)
+    a2 = r.go("Second", a1.session_id)
+    done2 = r.wait(a2)
+    assert (done2.state, done2.body, session.aborted) == ("complete", "Done.", 1)
+    assert fired is True
+    calls = [item[0] for item in order if item[0] in ("abort", "send")]
+    assert calls == ["send", "abort", "send"]

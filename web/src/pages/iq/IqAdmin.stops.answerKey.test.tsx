@@ -1,91 +1,72 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../connected/ConnectedApp";
+import type { AdminStopsReply } from "./api";
 import { IqAdmin } from "./IqAdmin";
+import {
+  installIqTestCleanup,
+  jsonReply,
+  makeAdminStops,
+  makeDeferred,
+  mockFetch,
+  NO_SPEND_MONEY,
+  parseRequestBody,
+  urlOf,
+} from "./iqTestHelpers";
 
-type StopRow = {
-  id: number;
-  account: { id: number; name: string };
-  cause: string;
-  month: string | null;
-  at: string;
-  action: "clear";
-};
+type StopRow = AdminStopsReply["stops"][number];
 
-type StopsPayload = {
-  stops: StopRow[];
-  unknown: {
-    holdId: number;
-    account: { id: number; name: string };
-    at: string;
-    seenPercent: string;
-  }[];
-  unattributed: number;
-  analysts: {
-    account: { id: number; name: string };
-    percent: number | null;
-    state: string;
-    cause: string | null;
-    model: string;
-  }[];
-  settings: { cap: number; allowance: number };
-  highestRatio: string | null;
-};
+const stopsPayload = (stops: StopRow[] = []) => makeAdminStops({ stops });
 
-const NO_SPEND_MONEY = /[$£€]|\bUSD\b/i;
-
-const emptyPayload = (stops: StopRow[] = []): StopsPayload => ({
-  stops,
-  unknown: [],
-  unattributed: 0,
-  analysts: [],
-  settings: { cap: 20, allowance: 5 },
-  highestRatio: null,
+const makeStopRow = (over: Partial<StopRow> = {}): StopRow => ({
+  id: 41,
+  account: { id: 3, name: "Alice Chen" },
+  cause: "charge above its hold",
+  month: null,
+  at: "2026-12-20T10:00:00Z",
+  action: "clear",
+  ...over,
 });
 
-const urlOf = (i: RequestInfo | URL) =>
-  typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
-const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
-const mockFetch = (fn: typeof fetch) => vi.stubGlobal("fetch", vi.fn<typeof fetch>(fn));
-
-function deferred() {
-  let resolve!: (r: Response | PromiseLike<Response>) => void;
-  const promise = new Promise<Response>((res) => {
-    resolve = res;
+function renderConnectedAdmin(
+  account: { id: number; display_name: string; profile_type: string },
+  onMe?: () => void,
+  onStops?: () => void,
+) {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  mockFetch((input) => {
+    const url = urlOf(input);
+    if (url === "/auth/me") {
+      onMe?.();
+      return jsonReply({ account });
+    }
+    if (url === "/connected/iq/admin/stops") {
+      onStops?.();
+      return jsonReply(stopsPayload());
+    }
+    return jsonReply({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] });
   });
-  return { promise, resolve };
+  render(<ConnectedApp path="/iq/admin" mode="live" signIn />);
 }
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+installIqTestCleanup();
 
 describe("IqAdmin stops (1a-5, Q-7, R-24, P15)", () => {
   it("1a-5 lists one stop row, requires a reason for Clear, clears, and reloads", async () => {
-    const row: StopRow = {
-      id: 41,
-      account: { id: 3, name: "Alice Chen" },
-      cause: "charge above its hold",
-      month: null,
-      at: "2026-12-20T10:00:00Z",
-      action: "clear",
-    };
+    const row = makeStopRow();
     let gets = 0;
     let clearedBody: { reason: string } | undefined;
     mockFetch((input, init) => {
       const url = urlOf(input);
       if (url === "/connected/iq/admin/stops") {
         gets += 1;
-        return json(emptyPayload(gets === 1 ? [row] : []));
+        return jsonReply(stopsPayload(gets === 1 ? [row] : []));
       }
       if (url === "/connected/iq/admin/stops/41/clear") {
-        const raw = typeof init?.body === "string" ? init.body : "{}";
-        clearedBody = JSON.parse(raw) as { reason: string };
-        return json({ cleared: true });
+        clearedBody = parseRequestBody(init) as { reason: string };
+        return jsonReply({ cleared: true });
       }
-      return json({ error: "not_found", message: "Not found." }, 404);
+      return jsonReply({ error: "not_found", message: "Not found." }, 404);
     });
 
     const { container } = render(<IqAdmin />);
@@ -124,25 +105,23 @@ describe("IqAdmin stops (1a-5, Q-7, R-24, P15)", () => {
 
   it("Q-7 renders two monthly stops for the same analyst with each month", async () => {
     const stops: StopRow[] = [
-      {
+      makeStopRow({
         id: 11,
-        account: { id: 3, name: "Alice Chen" },
         cause: "monthly budget",
         month: "2026-11",
         at: "2026-11-30T23:00:00Z",
-        action: "clear",
-      },
-      {
+      }),
+      makeStopRow({
         id: 12,
-        account: { id: 3, name: "Alice Chen" },
         cause: "monthly budget",
         month: "2026-12",
         at: "2026-12-20T08:00:00Z",
-        action: "clear",
-      },
+      }),
     ];
     mockFetch((input) =>
-      urlOf(input) === "/connected/iq/admin/stops" ? json(emptyPayload(stops)) : json({}, 404),
+      urlOf(input) === "/connected/iq/admin/stops"
+        ? jsonReply(stopsPayload(stops))
+        : jsonReply({}, 404),
     );
 
     const { container } = render(<IqAdmin />);
@@ -169,7 +148,7 @@ describe("IqAdmin stops (1a-5, Q-7, R-24, P15)", () => {
     ["cannot_open", "The analyst inputs store could not be opened. Analyst inputs are off"],
   ])("R-24 draws IQ-off title and Slice 0 sentence for %s", async (reason, sentence) => {
     mockFetch(() =>
-      json(
+      jsonReply(
         {
           error: "iq_unavailable",
           message: "Analyst inputs are switched off on this service.",
@@ -184,21 +163,14 @@ describe("IqAdmin stops (1a-5, Q-7, R-24, P15)", () => {
   });
 
   it("shows server refusal alert when Clear fails and keeps the row", async () => {
-    const row: StopRow = {
-      id: 41,
-      account: { id: 3, name: "Alice Chen" },
-      cause: "charge above its hold",
-      month: null,
-      at: "2026-12-20T10:00:00Z",
-      action: "clear",
-    };
+    const row = makeStopRow();
     mockFetch((input) => {
       const url = urlOf(input);
-      if (url === "/connected/iq/admin/stops") return json(emptyPayload([row]));
+      if (url === "/connected/iq/admin/stops") return jsonReply(stopsPayload([row]));
       if (url === "/connected/iq/admin/stops/41/clear") {
-        return json({ error: "clear_failed", message: "Stop could not be cleared." }, 409);
+        return jsonReply({ error: "clear_failed", message: "Stop could not be cleared." }, 409);
       }
-      return json({}, 404);
+      return jsonReply({}, 404);
     });
     render(<IqAdmin />);
     const input = await screen.findByRole("textbox");
@@ -210,23 +182,17 @@ describe("IqAdmin stops (1a-5, Q-7, R-24, P15)", () => {
   });
 
   it("draws PageNotFound for an analyst on /iq/admin without requesting stops", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     let meCalls = 0;
     let stopsCalls = 0;
-    mockFetch((input) => {
-      const url = urlOf(input);
-      if (url === "/auth/me") {
+    renderConnectedAdmin(
+      { id: 7, display_name: "Ada", profile_type: "analyst" },
+      () => {
         meCalls += 1;
-        return json({ account: { id: 7, display_name: "Ada", profile_type: "analyst" } });
-      }
-      if (url === "/connected/iq/admin/stops") {
+      },
+      () => {
         stopsCalls += 1;
-        return json(emptyPayload());
-      }
-      return json({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] });
-    });
-
-    render(<ConnectedApp path="/iq/admin" mode="live" signIn />);
+      },
+    );
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
     await waitFor(() => {
       expect(meCalls).toBe(1);
@@ -240,58 +206,37 @@ describe("IqAdmin stops (1a-5, Q-7, R-24, P15)", () => {
   });
 
   it("renders IqAdmin on /iq/admin for Admin and PageNotFound on 403", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    mockFetch((input) => {
-      const url = urlOf(input);
-      if (url === "/auth/me") {
-        return json({ account: { id: 1, display_name: "Admin", profile_type: "admin" } });
-      }
-      if (url === "/connected/iq/admin/stops") {
-        return json(emptyPayload());
-      }
-      return json({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] });
-    });
-
-    render(<ConnectedApp path="/iq/admin" mode="live" signIn />);
+    renderConnectedAdmin({ id: 1, display_name: "Admin", profile_type: "admin" });
     expect(
       await screen.findByRole("heading", { level: 1, name: "IQ administration" }),
     ).toBeVisible();
     expect(await screen.findByText("No active stops.")).toBeVisible();
 
     cleanup();
-    mockFetch(() => json({ error: "forbidden", message: "Admin access required." }, 403));
+    mockFetch(() => jsonReply({ error: "forbidden", message: "Admin access required." }, 403));
     render(<IqAdmin />);
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   });
 
   it("tracks concurrent Clear requests per row without re-enabling either", async () => {
-    const row1: StopRow = {
-      id: 11,
-      account: { id: 3, name: "Alice Chen" },
-      cause: "charge above its hold",
-      month: null,
-      at: "2026-12-20T09:00:00Z",
-      action: "clear",
-    };
-    const row2: StopRow = {
+    const row1 = makeStopRow({ id: 11, at: "2026-12-20T09:00:00Z" });
+    const row2 = makeStopRow({
       id: 12,
       account: { id: 4, name: "Bob Patel" },
       cause: "monthly budget",
       month: "2026-12",
-      at: "2026-12-20T10:00:00Z",
-      action: "clear",
-    };
-    const clear1 = deferred();
-    const clear2 = deferred();
+    });
+    const clear1 = makeDeferred();
+    const clear2 = makeDeferred();
     const cleared = new Set<number>();
     mockFetch((input) => {
       const url = urlOf(input);
       if (url === "/connected/iq/admin/stops") {
-        return json(emptyPayload([row1, row2].filter((r) => !cleared.has(r.id))));
+        return jsonReply(stopsPayload([row1, row2].filter((r) => !cleared.has(r.id))));
       }
       if (url === "/connected/iq/admin/stops/11/clear") return clear1.promise;
       if (url === "/connected/iq/admin/stops/12/clear") return clear2.promise;
-      return json({}, 404);
+      return jsonReply({}, 404);
     });
 
     const { container } = render(<IqAdmin />);

@@ -405,7 +405,7 @@ def test_no_slice_0_store_is_refused(install, tmp_path, monkeypatch):
     path.unlink()
 
     slice_0 = make_slice_0(tmp_path)
-    sql(slice_0, "UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+    sql(slice_0, "UPDATE meta SET value = '3' WHERE key = 'schema_version'")
     before = slice_0.read_bytes()
     with pytest.raises(StoreRefused) as unknown:
         _check(install, slice_0, probe())

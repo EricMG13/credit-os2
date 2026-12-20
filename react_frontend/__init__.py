@@ -1688,6 +1688,7 @@ def _iq_chat_deps(
         files=iq_deps.accounts,
     )
     runner.recover()
+    iq_forks.fail_pending(chat_store, now=iq_chat._now())
     return iq_chat.Deps(
         store=chat_store,
         spend=spend,

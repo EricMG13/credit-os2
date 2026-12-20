@@ -3,7 +3,16 @@ import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { useResource } from "../connected/useResource";
-import { clearStop, getStops, type AdminStopsReply, type Failure } from "./api";
+import {
+  clearStop,
+  getStops,
+  putBudget,
+  putSettings,
+  settleHold,
+  type AdminStopsReply,
+  type Failure,
+} from "./api";
+import { AnalystsSection, SettingsSection, UnknownHoldsSection } from "./IqAdminPanels";
 import { McpServers } from "./McpServers";
 import { IQ_OFF_TITLE, iqOffReason, isFailure, isPageMissingFailure } from "./refusals";
 
@@ -59,7 +68,7 @@ function LoadErrorState({ message, onRetry }: { message: string; onRetry: () => 
 
 export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
   const [reasons, setReasons] = useState<Partial<Record<number, string>>>({});
-  const [submittingIds, setSubmittingIds] = useState<ReadonlySet<number>>(() => new Set<number>());
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [actionError, setActionError] = useState<string | null>(null);
   const [iqOffOverride, setIqOffOverride] = useState<{ reason?: string } | null>(null);
   const [notFoundOverride, setNotFoundOverride] = useState(false);
@@ -76,37 +85,54 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
   const resource = useResource(loadStops);
   const loaded = resource.value;
 
-  async function handleClear(id: number) {
-    const reason = (reasons[id] ?? "").trim();
-    if (!reason || submittingIds.has(id)) return;
-    setSubmittingIds((prev) => new Set(prev).add(id));
+  async function runAction(
+    key: string,
+    action: () => Promise<unknown>,
+    fallback: string,
+    logLabel: string,
+  ): Promise<boolean> {
+    if (busyKeys.has(key)) return false;
+    setBusyKeys((prev) => new Set(prev).add(key));
     setActionError(null);
     try {
-      await clearStop(id, reason);
-      setReasons((prev) => ({ ...prev, [id]: "" }));
+      await action();
       resource.retry();
+      return true;
     } catch (error: unknown) {
       if (isFailure(error)) {
         if (error.error === "iq_unavailable") {
           setIqOffOverride({ reason: error.reason });
-          return;
+          return false;
         }
         if (isPageMissingFailure(error)) {
           setNotFoundOverride(true);
-          return;
+          return false;
         }
         setActionError(error.message);
       } else {
-        console.warn("Failed to clear IQ stop", error);
-        setActionError("Could not clear the stop.");
+        console.warn(logLabel, error);
+        setActionError(fallback);
       }
+      return false;
     } finally {
-      setSubmittingIds((prev) => {
+      setBusyKeys((prev) => {
         const next = new Set(prev);
-        next.delete(id);
+        next.delete(key);
         return next;
       });
     }
+  }
+
+  async function handleClear(id: number) {
+    const reason = (reasons[id] ?? "").trim();
+    if (!reason) return;
+    const ok = await runAction(
+      `stop:${String(id)}`,
+      () => clearStop(id, reason),
+      "Could not clear the stop.",
+      "Failed to clear IQ stop",
+    );
+    if (ok) setReasons((prev) => ({ ...prev, [id]: "" }));
   }
 
   if (readOnly || notFoundOverride) return <PageNotFound readOnly={readOnly} />;
@@ -175,6 +201,8 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
                   const reason = reasons[row.id] ?? "";
                   const period = row.month ?? row.at;
                   const label = `Reason to clear stop for ${row.account.name} (${period})`;
+                  const stopDisabled =
+                    reason.trim() === "" || busyKeys.has(`stop:${String(row.id)}`);
                   return (
                     <tr key={row.id} className="align-middle">
                       <td className="py-2.5 pr-3 font-medium text-[var(--cs-ink)]">
@@ -204,7 +232,7 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
                             type="button"
                             size="sm"
                             color="secondary"
-                            isDisabled={reason.trim() === "" || submittingIds.has(row.id)}
+                            isDisabled={stopDisabled}
                             onPress={() => {
                               void handleClear(row.id);
                             }}
@@ -221,6 +249,44 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
           </div>
         )}
       </section>
+      <UnknownHoldsSection
+        rows={loaded.data.unknown}
+        isBusy={(id) => busyKeys.has(`hold:${String(id)}`)}
+        onSettle={(holdId, reason, percent) =>
+          runAction(
+            `hold:${String(holdId)}`,
+            () => settleHold(holdId, reason, percent),
+            "Could not settle the hold.",
+            "Failed to settle IQ hold",
+          )
+        }
+      />
+      <AnalystsSection
+        rows={loaded.data.analysts}
+        highestRatio={loaded.data.highestRatio}
+        unattributed={loaded.data.unattributed}
+        isBusy={(id) => busyKeys.has(`analyst:${String(id)}`)}
+        onSave={(accountId, limit, model) =>
+          runAction(
+            `analyst:${String(accountId)}`,
+            () => putBudget(accountId, limit, model),
+            "Could not save analyst budget.",
+            "Failed to save IQ analyst budget",
+          )
+        }
+      />
+      <SettingsSection
+        settings={loaded.data.settings}
+        saving={busyKeys.has("settings")}
+        onSave={(cap, allowance) =>
+          runAction(
+            "settings",
+            () => putSettings(cap, allowance),
+            "Could not save settings.",
+            "Failed to save IQ settings",
+          )
+        }
+      />
       <McpServers readOnly={readOnly} />
     </AdminFrame>
   );
