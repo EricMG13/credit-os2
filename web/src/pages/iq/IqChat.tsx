@@ -187,15 +187,18 @@ export function IqChat({
     }
   }
 
-  const loadSession = useCallback(async (): Promise<SessionLoad | null> => {
-    if (!reloadReq) return null;
-    try {
-      return { ok: true, id: reloadReq.id, session: await getSession(reloadReq.id) };
-    } catch (error: unknown) {
-      if (isFailure(error)) return { ok: false, id: reloadReq.id, failure: error };
-      throw error;
-    }
-  }, [reloadReq]);
+  const loadSession = useCallback(
+    async (): Promise<SessionLoad | null> => {
+      if (!reloadReq) return null;
+      try {
+        return { ok: true, id: reloadReq.id, session: await getSession(reloadReq.id) };
+      } catch (error: unknown) {
+        if (isFailure(error)) return { ok: false, id: reloadReq.id, failure: error };
+        throw error;
+      }
+    },
+    [reloadReq],
+  );
   const resource = useResource(loadSession, { keepPreviousValue: true });
   const loaded = resource.value;
   if (reloadReq !== null && loaded && loaded.id === reloadReq.id && loaded !== syncedValue) {

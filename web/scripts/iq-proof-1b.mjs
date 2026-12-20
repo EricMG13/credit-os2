@@ -187,20 +187,25 @@ async function verifySession(context, endpoint, sid, outDir, errors) {
 }
 
 async function verifyAdminNoMcp(context, endpoint, outDir, errors) {
-  await withPage(context, errors, async (page) => {
-    const mcpReply = page
-      .waitForResponse((res) => new URL(res.url()).pathname === "/connected/iq/admin/mcp-servers")
-      .catch(() => null);
-    await goto(page, new URL("/iq/admin", endpoint).href);
-    assert.equal((await mcpReply)?.status(), 409);
-    await Promise.all([
-      page.getByRole("heading", { level: 1, name: "IQ administration", exact: true }).waitFor(),
-      has(page, "No active stops."),
-    ]);
-    assert.equal(await page.getByRole("heading", { name: /mcp/i }).count(), 0);
-    assert.equal(/\bmcp\b/i.test(await page.locator("body").innerText()), false);
-    await finishRoute(page, "/iq/admin", outDir, "1b-admin-no-mcp.png");
-  }, true);
+  await withPage(
+    context,
+    errors,
+    async (page) => {
+      const mcpReply = page
+        .waitForResponse((res) => new URL(res.url()).pathname === "/connected/iq/admin/mcp-servers")
+        .catch(() => null);
+      await goto(page, new URL("/iq/admin", endpoint).href);
+      assert.equal((await mcpReply)?.status(), 409);
+      await Promise.all([
+        page.getByRole("heading", { level: 1, name: "IQ administration", exact: true }).waitFor(),
+        has(page, "No active stops."),
+      ]);
+      assert.equal(await page.getByRole("heading", { name: /mcp/i }).count(), 0);
+      assert.equal(/\bmcp\b/i.test(await page.locator("body").innerText()), false);
+      await finishRoute(page, "/iq/admin", outDir, "1b-admin-no-mcp.png");
+    },
+    true,
+  );
 }
 
 await using resources = new AsyncDisposableStack();
