@@ -113,9 +113,15 @@ def test_run_handoff_validation_and_privacy(tmp_path):
         assert da.created is True and da.draft.label == "private" and da.draft.continue_url is None
         re = _dr(db, sa, file_ids=(fp_pub,), issuer_run_label="public")
         assert re.created is False and re.draft.id == da.draft.id and re.draft.label == "private"
-        pub = _dr(db, sa, purpose="liquidity", file_ids=(fp_pub,), issuer_run_label="public")
+        pub = _dr(
+            db,
+            sa,
+            purpose="covenant_refinancing",
+            file_ids=(fp_pub,),
+            issuer_run_label="public",
+        )
         assert pub.created is True and pub.draft.label == "public" and pub.draft.rev == 1
-        upg = _dr(db, sa, purpose="liquidity", file_ids=(fp_priv,))
+        upg = _dr(db, sa, purpose="covenant_refinancing", file_ids=(fp_priv,))
         assert not upg.created and upg.draft.id == pub.draft.id
         assert upg.draft.label == "private" and upg.draft.rev == 2
         priv_run = _dr(db, sa, purpose="relative_value", issuer_run_label="private").draft
@@ -143,7 +149,7 @@ def test_run_handoff_reverse_order_binding(tmp_path):
         ra = _rec(db, da.id, sa, "runA", DIG_A)
         assert (rb.state, ra.state) == ("ready", "ready")
         assert (rb.returned_run_id, rb.delivery_digest) == ("runB", DIG_B)
-        assert ra.delivery_digest == DIG_A
+        assert (ra.returned_run_id, ra.delivery_digest) == ("runA", DIG_A)
         rep = _rec(db, da.id, sa, "runA", DIG_A)
         assert rep.returned_run_id == "runA" and rep.rev == ra.rev
         with pytest.raises(ValueError):
