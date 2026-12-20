@@ -314,6 +314,7 @@ def test_b14_f1_f2_f3_cover_store_docstrings_normalization_and_subject_validatio
     tmp_path: Path,
 ) -> None:
     module_doc = cover_store.__doc__ or ""
+    assert "every cover row is read again" in module_doc
     assert "accounts.db" in module_doc and "end_cover" in module_doc
     for fn in (
         cover_store.add_cover,
@@ -377,6 +378,8 @@ def test_b14_f1_f2_f3_cover_store_docstrings_normalization_and_subject_validatio
             "a\x7fb",
             "a\u0085b",
             "a\u009bb",
+            "a\u2028b",
+            "a\u2029b",
             "a\u202eb",
             "a\ud800b",
             _LiarStr("thesis"),

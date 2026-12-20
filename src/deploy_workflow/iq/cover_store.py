@@ -1,6 +1,6 @@
 """Name, end and use covers inside the caller's transaction (S5-D7 to S5-D9).
 
-Writers require the caller's BEGIN IMMEDIATE and every permission is read again inside it, so
+Writers require the caller's BEGIN IMMEDIATE and every cover row is read again inside it, so
 a cover ended on another connection is refused. This module does not read `accounts.db`:
 callers of `add_cover`, `end_cover`, `cover_inbox`, `cover_mark_seen` and `log_access` MUST load
 `actor` (and `people` in `add_cover`) fresh from `accounts.db` immediately before opening the
@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text
+from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import values
 from deploy_workflow.iq.alerts import (
     Alert,
@@ -46,6 +46,8 @@ from deploy_workflow.iq.covers import (
 
 PROMPT = "does_this_change_your_view"
 _ACTIONS = ("list_alerts", "mark_seen", "view_thesis", "view_questions", "open_session", "own_view")
+# Reject control, format, surrogate, and line/paragraph separators in log_access subjects.
+_SUBJECT_DISALLOWED_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
 
 
 @dataclass(frozen=True)
@@ -350,7 +352,7 @@ def log_access(  # noqa: PLR0913 - plan Task 7 signature (six arguments)
     if (
         type(subject) is not str
         or not subject.strip()
-        or any(unicodedata.category(ch) in _UNPRINTABLE for ch in subject)
+        or any(unicodedata.category(ch) in _SUBJECT_DISALLOWED_CATEGORIES for ch in subject)
     ):
         raise values.InvalidValue("subject")
     now = values.aware_utc(now, "now")
