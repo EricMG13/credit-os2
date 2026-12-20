@@ -148,8 +148,7 @@ function CurrentPage({
   admin: boolean;
   adminPending: boolean;
 }) {
-  const isAdminRoute =
-    route.kind === "admin" || route.kind === "iq" || route.kind === "iq-session";
+  const isAdminRoute = route.kind === "admin" || route.kind === "iq" || route.kind === "iq-session";
   if (isAdminRoute && adminPending) return <LoadingPage />;
   if (route.kind === "settings")
     return (
