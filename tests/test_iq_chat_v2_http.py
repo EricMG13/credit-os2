@@ -134,7 +134,7 @@ def test_catalog_authz_and_drafts(v2_service: Callable[..., Case], tmp_path: Any
         acct_store.disable_account(adb, c.sessions["admin2"][0].id)
     _j(c, "GET /skills", want=401, who="admin2")
     with ExitStack() as st_x:
-        np = Case(Layout(tmp_path / "np_in"), tmp_path / "np_ac", c.web, st_x)
+        np = Case(Layout(tmp_path), tmp_path / "np_ac", c.web, st_x)
         iq_store.Store(np.folder)
         _j(np.serve(), "GET /topics", want=409)
     sc_u = scripted.Script([scripted.Charge("r2", 10**11), scripted.Idle()])
@@ -155,13 +155,12 @@ def test_chains_warning_and_stop(
     wl_q = WatchlistStore(c.folder).create(c.sessions["admin"][0], q_item, now=NOW)["id"]
     sc = scripted.Script([scripted.Delta("P"), scripted.Charge("r1", 10**11), scripted.Idle()])
     c.serve(scripts={"/earnings-refresh id:xp": sc})
-    (sa, ra), (spub, rpub) = _new(c), _new(c)
+    sa, (spub, rpub) = _new(c)[0], _new(c)
     s, req = f"/sessions/{sa}", {"skills": ["earnings-refresh"], "topics": [P, "id:xn"]}
     pb = _j(c, f"POST {s}/chains/plan", req | {"mode": "grill"})
     assert (pb["holdPercent"], pb["fitsBudget"], len(pb["steps"])) == ("21.4%", True, 2)
     _no_usd(pb)
-    bad_c = {"skills": ["compare-issuers"], "topics": [P], "mode": "auto"}
-    _j(c, f"POST {s}/chains/plan", bad_c, 400)
+    _j(c, f"POST {s}/chains/plan", {"skills": ["compare-issuers"], "topics": [P]}, 400)
     tnt = {"skills": ["earnings-refresh"], "topics": [f"watchlist:{wl_q}"], "mode": "auto"}
     assert _j(c, f"POST {s}/chains", tnt, 409)["error"] == "label_would_rise"
     assert _j(c, f"GET {s}/chains")["chains"] == []
@@ -180,6 +179,7 @@ def test_chains_warning_and_stop(
     assert (go["status"], go["holdId"] is not None) == ("running", True) and _no_usd(go) is None
     assert _poll(c, f"{s}/chains")["chains"][0]["steps"][0]["state"] == "ready"
     cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
+    ra = int(_j(c, f"GET {s}")["rev"])
     files.attach(cs, c.folder, sa, rev=ra, name="secret-m.txt", data=b"42.75", mark="private", **kw)
     files.attach(cs, c.folder, spub, rev=rpub, name="p.txt", data=b"7.77", mark="public", **kw)
     scans, orig = [], private_warning.scan
