@@ -207,7 +207,10 @@ async function verify1a1(browser, outDir, errors) {
     await Promise.all([has(header, "Public", "OK", "1%"), waitTurnDone(page, COVENANT_ANSWER)]);
     await questionBox(page).fill("@Ex");
     const box = page.getByRole("listbox", { name: "Matching companies", exact: true });
-    await box.getByRole("option", { name: /Example P/u }).first().click();
+    await box
+      .getByRole("option", { name: /Example P/u })
+      .first()
+      .click();
     await has(page.getByRole("list", { name: "Selected topics", exact: true }), "Example P");
     await send(page, "Summarize Example P");
     const cites = page.getByRole("list", { name: "Sources cited", exact: true });
@@ -391,9 +394,18 @@ async function verify1a7(browser, outDir, errors) {
     const box = page.getByRole("listbox", { name: "Matching companies", exact: true });
     assert.equal(await box.count(), 0);
     await questionBox(page).fill("@Ex");
-    await box.getByRole("option", { name: /Example P/u }).first().waitFor();
-    await box.getByRole("option", { name: /Example Q/u }).first().waitFor();
-    await box.getByRole("option", { name: /Example Q/u }).first().click();
+    await box
+      .getByRole("option", { name: /Example P/u })
+      .first()
+      .waitFor();
+    await box
+      .getByRole("option", { name: /Example Q/u })
+      .first()
+      .waitFor();
+    await box
+      .getByRole("option", { name: /Example Q/u })
+      .first()
+      .click();
     await has(page.getByRole("list", { name: "Selected topics", exact: true }), "Example Q");
 
     await send(page, "Summarize Example Q");

@@ -307,15 +307,18 @@ export function IqChat({
       prev.some((i) => i.seq === seq) ? prev : [...prev, { seq, messageId, body }],
     );
   }, []);
-  const handleNotice = useCallback((body: string) => {
-    const destId = continuedSessionId(body);
-    if (destId !== null) {
-      navigate(`/iq/s/${encodeURIComponent(destId)}`);
-      return;
-    }
-    const opening = openingKindFromNotice(body);
-    if (opening !== null) setOpeningNotice(opening);
-  }, [navigate]);
+  const handleNotice = useCallback(
+    (body: string) => {
+      const destId = continuedSessionId(body);
+      if (destId !== null) {
+        navigate(`/iq/s/${encodeURIComponent(destId)}`);
+        return;
+      }
+      const opening = openingKindFromNotice(body);
+      if (opening !== null) setOpeningNotice(opening);
+    },
+    [navigate],
+  );
   const handleReload = useCallback(() => {
     if (activeId) setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
   }, [activeId]);
