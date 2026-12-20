@@ -574,3 +574,23 @@ it("clears phaseAdded on single-step external module replacements (B05-02)", () 
   expect(box("Security selection")).toBeChecked();
   expect(box("Security selection")).toBeEnabled();
 });
+
+it("preserves phaseAdded when chooseModules normalizes module order (B05-02)", () => {
+  function Harness() {
+    const [modules, setModules] = useState<string[]>(["CP-6"]);
+    const chooseModules = (next: string[]) => {
+      setModules([...next].sort());
+    };
+    return <CustomPicker view={{ modules, chooseModules }} />;
+  }
+  render(<Harness />);
+  const phaseBox = () =>
+    within(box("Security selection").closest("li") as HTMLElement).getByRole("checkbox", {
+      name: "Instrument priority and recovery",
+    });
+  fireEvent.click(phaseBox());
+  expect(box("Security selection")).toBeDisabled();
+  fireEvent.click(phaseBox());
+  expect(box("Security selection")).not.toBeChecked();
+  expect(box("Security selection")).toBeEnabled();
+});

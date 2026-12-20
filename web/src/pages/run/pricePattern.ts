@@ -3,7 +3,7 @@ export const PRICE_CURRENCY_SOURCE = "\\p{Sc}\\s*\\d|\\b(?:USD|EUR|GBP|CAD|AUD|J
 
 /** Shared price, spend, cap, fee and charge keywords (used in run prose, record tables, and testkit). */
 export const PRICE_CORE_WORDS_SOURCE =
-  "cap(?:s|ped)?|budget|spend(?:s|ing)?|costs?|paid|fees?|charges?";
+  "cap(?:s|ped)?|budget|spend(?:s|ing)?|costs?|paid|fees?|charg(?:es?|ed)";
 
 /** Full price-word pattern for record tables and the no-price testkit (includes unrestricted prices/pricing). */
 export const PRICE_PATTERN = new RegExp(

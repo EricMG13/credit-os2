@@ -36,7 +36,9 @@ async function sent(write: ReturnType<typeof actionsOf>["write"]) {
     .body;
 }
 
-async function issuerEdit(change: (alias: HTMLInputElement) => void) {
+async function issuerEdit(
+  change: (alias: HTMLInputElement, write: ReturnType<typeof actionsOf>["write"]) => void,
+) {
   const { write, actions } = actionsOf();
   render(
     <SignalActionsContext.Provider value={actions}>
@@ -44,12 +46,14 @@ async function issuerEdit(change: (alias: HTMLInputElement) => void) {
     </SignalActionsContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit: Gamma Corp" }));
-  change(await screen.findByRole("textbox", { name: /Aliases/ }));
+  change(await screen.findByRole("textbox", { name: /Aliases/ }), write);
   fireEvent.click(screen.getByRole("button", { name: "Save issuer" }));
   return sent(write);
 }
 
-async function topicEdit(change: (keywords: HTMLInputElement) => void) {
+async function topicEdit(
+  change: (keywords: HTMLInputElement, write: ReturnType<typeof actionsOf>["write"]) => void,
+) {
   const { write, actions } = actionsOf();
   render(
     <SignalActionsContext.Provider value={actions}>
@@ -57,9 +61,41 @@ async function topicEdit(change: (keywords: HTMLInputElement) => void) {
     </SignalActionsContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Edit: Law firms" }));
-  change(await screen.findByRole("textbox", { name: /Keywords/ }));
+  change(await screen.findByRole("textbox", { name: /Keywords/ }), write);
   fireEvent.click(screen.getByRole("button", { name: "Save topic" }));
   return sent(write);
+}
+
+function expectBlockedDraft(
+  box: HTMLInputElement,
+  saveLabel: string,
+  write: ReturnType<typeof actionsOf>["write"],
+  drafts: readonly string[],
+) {
+  const form = box.closest("form");
+  if (form === null) throw new Error("expected form");
+  const onSubmit = vi.fn();
+  form.addEventListener("submit", onSubmit);
+  try {
+    for (const bad of drafts) {
+      box.focus();
+      fireEvent.change(box, { target: { value: bad } });
+      const allowed = fireEvent.keyDown(box, { key: "Enter", code: "Enter" });
+      if (allowed) fireEvent.submit(form);
+      expect(allowed).toBe(false);
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(box).toHaveValue(bad);
+      expect(box).toHaveFocus();
+      expect(screen.getByText("Enter a letter or number, or clear this field.")).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole("button", { name: saveLabel }));
+    expect(write).not.toHaveBeenCalled();
+    expect(box).toHaveFocus();
+    fireEvent.change(box, { target: { value: "" } });
+  } finally {
+    form.removeEventListener("submit", onSubmit);
+  }
 }
 
 describe("comma values survive sibling edits verbatim (B05-09, SIGNAL-Q-020)", () => {
@@ -141,13 +177,26 @@ describe("comma values survive sibling edits verbatim (B05-09, SIGNAL-Q-020)", (
     }
   });
 
-  it("rejects bare comma or punctuation drafts client-side", async () => {
-    const body = await issuerEdit((box) => {
+  it("blocks Enter submit and Save on invalid alias drafts (disabled ink token)", async () => {
+    const body = await issuerEdit((box, write) => {
+      const removeButton = screen.getByRole("button", { name: "Remove ACME" });
+      expect(removeButton).toHaveClass("disabled:text-text-disabled");
+      expect(removeButton).not.toHaveClass("disabled:opacity-50");
       fireEvent.change(box, { target: { value: " , " } });
       expect(screen.getByRole("button", { name: "Add alias" })).toBeDisabled();
-      fireEvent.keyDown(box, { key: "Enter" });
-      expect(box).toHaveValue(" , ");
+      fireEvent.change(screen.getByRole("textbox", { name: /Name/ }), {
+        target: { value: "Gamma 2" },
+      });
+      expectBlockedDraft(box, "Save issuer", write, [" , ", "---", "&"]);
     });
+    expect(body["name"]).toBe("Gamma 2");
     expect(body["aliases"]).toEqual(["Acme, Inc.", "ACME"]);
+  });
+
+  it("blocks Enter submit and Save on invalid topic keyword draft", async () => {
+    const body = await topicEdit((box, write) => {
+      expectBlockedDraft(box, "Save topic", write, ["---"]);
+    });
+    expect(body["keywords"]).toEqual(["Smith, Jones & Co"]);
   });
 });

@@ -21,15 +21,22 @@ function nameSentence(names: readonly string[]) {
   return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
 }
 
-/** Whether two module arrays carry the same ids in the same order. */
+/** Whether two module arrays carry the same ids, regardless of order. */
 function sameModules(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((id, at) => id === b[at]);
+  if (a.length !== b.length) return false;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.every((id, at) => id === right[at]);
 }
 
 /**
  * The modules of a custom selection: every module the analyst may choose, by reader name, with what
  * it answers and what it needs first. The rules add what a chosen module needs, say why, and hold
  * the two every run opens with. Three presets set the choice.
+ *
+ * `view.chooseModules` must update `view.modules` with the emitted ids (order may be normalized):
+ * external replacements to a different module set clear `phaseAdded`, while an ignored call or an
+ * external reset to the identical module set cannot be distinguished without a reset revision.
  */
 export function CustomPicker({ view }: { view: Pick<IntakeView, "modules" | "chooseModules"> }) {
   const prefix = useId();

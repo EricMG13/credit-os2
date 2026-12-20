@@ -90,6 +90,13 @@ function start(fields: readonly FormField[]): FormValues {
   return values;
 }
 
+const INVALID_CHIP_MESSAGE = "Enter a letter or number, or clear this field.";
+
+function hasInvalidChipDraft(field: FormField, values: FormValues): boolean {
+  const draft = values.text[field.key] ?? "";
+  return field.kind === "chips" && draft.trim() !== "" && cleanListEntry(draft) === null;
+}
+
 function isFieldEmpty(field: FormField, values: FormValues): boolean {
   if (field.kind === "switches" || field.kind === "choice") return false;
   if (field.missing === undefined) return false;
@@ -117,19 +124,24 @@ function ChipsField({
   items,
   draft,
   missing,
+  invalidDraft,
   isDisabled,
   onUpdate,
+  onInvalidDraft,
 }: {
   field: Extract<FormField, { kind: "chips" }>;
   items: readonly string[];
   draft: string;
   missing: boolean;
+  invalidDraft: boolean;
   isDisabled: boolean;
   onUpdate: (nextItems: string[], nextDraft: string) => void;
+  onInvalidDraft: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const canAdd = cleanListEntry(draft) !== null;
+  const error = missing ? field.missing : invalidDraft ? INVALID_CHIP_MESSAGE : undefined;
   const counts = new Map<string, number>();
   const keyedItems = items.map((item) => {
     const count = counts.get(item) ?? 0;
@@ -160,14 +172,14 @@ function ChipsField({
           label={field.label}
           placeholder={field.placeholder}
           value={draft}
-          isInvalid={missing}
+          isInvalid={error !== undefined}
           isDisabled={isDisabled}
           name={field.key}
           isRequired={field.missing !== undefined}
           hint={
-            missing ? (
+            error !== undefined ? (
               <>
-                <span>{field.missing}</span>
+                <span>{error}</span>
                 {field.hint !== undefined ? <span> {field.hint}</span> : null}
               </>
             ) : (
@@ -178,12 +190,17 @@ function ChipsField({
             onUpdate([...items], next);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && canAdd) {
+            if (event.key === "Enter" && draft.trim() !== "") {
               event.preventDefault();
-              add();
-            } else {
-              event.continuePropagation();
+              if (canAdd) {
+                add();
+              } else {
+                onInvalidDraft();
+                inputRef.current?.focus();
+              }
+              return;
             }
+            event.continuePropagation();
           }}
         />
         <Button
@@ -216,7 +233,7 @@ function ChipsField({
                 onClick={(event) => {
                   remove(index, event.currentTarget);
                 }}
-                className="inline-flex cursor-pointer items-center rounded-ds-xs text-text-tertiary outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center rounded-ds-xs text-text-tertiary outline-focus-ring hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:text-text-disabled disabled:hover:text-text-disabled"
               >
                 <XClose aria-hidden="true" className="size-3.5" />
               </button>
@@ -232,14 +249,18 @@ function FieldInput({
   field,
   values,
   missing,
+  invalidDraft,
   isDisabled,
   onChange,
+  onInvalidDraft,
 }: {
   field: FormField;
   values: FormValues;
   missing: boolean;
+  invalidDraft: boolean;
   isDisabled: boolean;
   onChange: (values: FormValues) => void;
+  onInvalidDraft: () => void;
 }) {
   const text = values.text[field.key] ?? "";
   const setText = (next: string) => {
@@ -252,6 +273,7 @@ function FieldInput({
         items={values.chosen[field.key] ?? []}
         draft={text}
         missing={missing}
+        invalidDraft={invalidDraft}
         isDisabled={isDisabled}
         onUpdate={(nextItems, nextDraft) => {
           onChange({
@@ -259,6 +281,7 @@ function FieldInput({
             text: { ...values.text, [field.key]: nextDraft },
           });
         }}
+        onInvalidDraft={onInvalidDraft}
       />
     );
   }
@@ -343,6 +366,7 @@ function Form({
   useOnGone(onGone);
   const [values, setValues] = useState(() => start(fields));
   const [missing, setMissing] = useState<string | null>(null);
+  const [invalidDraft, setInvalidDraft] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -353,6 +377,7 @@ function Form({
     if (open) {
       setValues(start(fields));
       setMissing(null);
+      setInvalidDraft(null);
       setBusy(false);
       setRefusal(null);
     }
@@ -374,10 +399,14 @@ function Form({
   const submit = (event: SyntheticEvent) => {
     event.preventDefault();
     const empty = fields.find((field) => isFieldEmpty(field, values));
+    const badChip =
+      empty === undefined ? fields.find((f) => hasInvalidChipDraft(f, values)) : undefined;
     setMissing(empty?.key ?? null);
-    // Focus the first empty field so its message is read and scrolled into view.
-    if (empty !== undefined) {
-      const control = formRef.current?.elements.namedItem(empty.key);
+    setInvalidDraft(badChip?.key ?? null);
+    // Focus the first invalid field so its message is read and scrolled into view.
+    const focusKey = empty?.key ?? badChip?.key;
+    if (focusKey !== undefined) {
+      const control = formRef.current?.elements.namedItem(focusKey);
       if (control instanceof HTMLElement) control.focus();
       return;
     }
@@ -404,10 +433,15 @@ function Form({
           field={field}
           values={values}
           missing={missing === field.key}
+          invalidDraft={invalidDraft === field.key}
           isDisabled={busy}
           onChange={(next) => {
             setValues(next);
             setMissing(null);
+            setInvalidDraft(null);
+          }}
+          onInvalidDraft={() => {
+            setInvalidDraft(field.key);
           }}
         />
       ))}

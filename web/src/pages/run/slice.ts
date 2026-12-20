@@ -9,10 +9,16 @@ import { type StartDraft, draft } from "./slice-start";
 export type { Readiness, Row, StartDraft } from "./slice-start";
 export type RunSlice = { drafts: StartDraft[]; runs: ActivityRecord[]; current: string | null };
 
-const PROVIDER_PRICE =
-  /\b(?:provider|run|model)(?:['\u2019]s)?(?: call)?(?:['\u2019]s)?\s+pric(?:es?|ing)\b/iu;
-const ISSUER_PRICE =
-  /(?<!\b(?:provider|run)(?:['\u2019]s)?\s+)\b(?:bond|share|equity|loan|note|debt|market|issue|oil|gas|commodity|spot|sale)\s+pric(?:es?|ing)\b/giu;
+const PROVIDER_MODIFIER =
+  "(?:(?:call(?:['\\u2019]s)?|current|live|estimated|actual|total|final)\\s+)*";
+const PROVIDER_PRICE = new RegExp(
+  `\\b(?:provider|run|model)(?:['\\u2019]s)?\\s+${PROVIDER_MODIFIER}pric(?:es?|ing)\\b`,
+  "iu",
+);
+const ISSUER_PRICE = new RegExp(
+  `(?<!\\b(?:provider|run)(?:['\\u2019]s)?\\s+${PROVIDER_MODIFIER})\\b(?:bond|share|equity|loan|note|debt|market|issue|oil|gas|commodity|spot|sale)\\s+pric(?:es?|ing)\\b`,
+  "giu",
+);
 const PRICE = new RegExp(
   `\\b(?:${PRICE_CORE_WORDS_SOURCE}|spent(?! waiting\\b)|pric(?:es?|ing))\\b|${PRICE_CURRENCY_SOURCE}`,
   "iu",

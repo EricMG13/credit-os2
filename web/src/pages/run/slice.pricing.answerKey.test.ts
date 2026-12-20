@@ -22,8 +22,11 @@ it.each([
   ["Finished in 3 min 02 s, $1.00; 2 retries.", "Finished in 3 min 02 s; 2 retries."],
   ["Provider's price changed.", ""],
   ["Provider's market pricing rose.", ""],
+  ["Provider's call market pricing rose.", ""],
+  ["Provider's current market pricing rose.", ""],
   ["Provider's issue price changed.", ""],
   ["Run's market pricing changed.", ""],
+  ["Run's call issue price changed.", ""],
   ["Provider\u2019s call\u2019s pricing rose.", ""],
   ["Run's call price exceeded.", ""],
   ["Model's pricing changed.", ""],
@@ -32,6 +35,7 @@ it.each([
   ["Call price exceeded.", ""],
   ["Pricing unavailable.", ""],
   ["Provider fees and extra charges apply.", ""],
+  ["The run charged extra for retries.", ""],
   ["Paid USD 2.00 for extra costs.", ""],
 ])("hides provider pricing and mid-clause amounts: %s", (saved, shown) => {
   expect(withoutRunPricing(saved)).toBe(shown);
@@ -49,6 +53,7 @@ it.each([
   "Commodity prices stabilized while spot prices jumped.",
   "The sale price was disclosed in the filing.",
   "The model's bond prices were updated.",
+  "The run stopped because the filing lists no bond prices.",
 ])("keeps issuer-domain price sentence: %s", (text) => {
   expect(withoutRunPricing(text)).toBe(text);
 });
