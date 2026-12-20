@@ -31,7 +31,9 @@ function badgeState(state: string): "Success" | "Warning" | "Error" {
 function Panel({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <section aria-labelledby={id} className="cs-ops-card">
-      <h2 id={id} className="mb-3 text-h4 font-semibold text-[var(--cs-ink)]">{title}</h2>
+      <h2 id={id} className="mb-3 text-h4 font-semibold text-[var(--cs-ink)]">
+        {title}
+      </h2>
       {children}
     </section>
   );
@@ -54,7 +56,11 @@ function AdminTable({
             {columns.map((col, idx) => {
               const pad =
                 idx === 0 ? "py-2 pr-3" : idx === columns.length - 1 ? "py-2 pl-3" : "px-3 py-2";
-              return <th key={col} scope="col" className={`${pad} font-medium`}>{col}</th>;
+              return (
+                <th key={col} scope="col" className={`${pad} font-medium`}>
+                  {col}
+                </th>
+              );
             })}
           </tr>
         </thead>
@@ -255,7 +261,9 @@ export function AnalystsSection({
                     className={`${FIELD} w-40`}
                   >
                     {IQ_MODELS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
                     ))}
                   </select>
                 </td>
@@ -313,7 +321,9 @@ export function SettingsSection({
       <div className="flex flex-wrap items-end gap-4">
         {fields.map(([id, label, value, update]) => (
           <div key={id} className="flex flex-col gap-1">
-            <label htmlFor={id} className="text-caption text-text-small-strong">{label}</label>
+            <label htmlFor={id} className="text-caption text-text-small-strong">
+              {label}
+            </label>
             <input
               id={id}
               type="number"

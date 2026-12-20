@@ -45,8 +45,16 @@ export function MessageList({
               <span className="text-xs font-semibold tracking-wide text-[var(--cs-ink-secondary)]">
                 {roleLabel(message)}
               </span>
-              {message.draft && <Badge size="sm" color="sky">Draft</Badge>}
-              {interrupted && <Badge size="sm" color="warning">Interrupted</Badge>}
+              {message.draft && (
+                <Badge size="sm" color="sky">
+                  Draft
+                </Badge>
+              )}
+              {interrupted && (
+                <Badge size="sm" color="warning">
+                  Interrupted
+                </Badge>
+              )}
             </div>
             <p className="whitespace-pre-wrap text-body text-[var(--cs-ink)]">{message.body}</p>
             {retryPrompt !== null && onRetry && (
