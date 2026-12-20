@@ -89,16 +89,12 @@ def test_stale_backup_replacement_computes_digests_three_times_and_swaps_atomica
     name = chat_backup.BACKUP if use_chat_store else fx.PROBE_BACKUP
     backup = _make_stale_backup(live, name)
     prior, calls, real_replace, saw = backup.read_bytes(), _spy_digests(monkeypatch), os.replace, []
-    monkeypatch.setattr(
-        os,
-        "replace",
-        lambda s, d: (
+    def spy_replace(s: str | os.PathLike[str], d: str | os.PathLike[str]) -> None:
+        if Path(d) == backup:
             saw.append(backup.exists(follow_symlinks=False) and backup.read_bytes() == prior)
-            if Path(d) == backup
-            else None
-        )
-        or real_replace(s, d),
-    )
+        real_replace(s, d)
+
+    monkeypatch.setattr(os, "replace", spy_replace)
     ChatStore(live.parent) if use_chat_store else _ensure(live)
     assert calls == [3] and saw == [True] and backup.read_bytes() != prior
     assert not _stales(live, name)
