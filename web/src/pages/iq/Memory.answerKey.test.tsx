@@ -115,7 +115,7 @@ describe("Memory (1b-8b-1, PD-12, D1218, D1474)", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Updated private fact" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Mark as private" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Updated private fact")).toBeVisible();
+    expect(await screen.findByText("Updated private fact", { selector: "p" })).toBeVisible();
     expect(screen.getByText("Private")).toBeVisible();
     expect(screen.getByText(PRIVATE_BANNER)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
@@ -136,7 +136,7 @@ describe("Memory (1b-8b-1, PD-12, D1218, D1474)", () => {
     expect(screen.queryByRole("checkbox", { name: "Mark as private" })).toBeNull();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Updated secret" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Updated secret")).toBeVisible();
+    expect(await screen.findByText("Updated secret", { selector: "p" })).toBeVisible();
     expect(body).toEqual({ rev: 1, text: "Updated secret" });
     expect("label" in body).toBe(false);
   });
