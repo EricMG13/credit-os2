@@ -56,7 +56,10 @@ export function Composer({
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.nativeEvent.isComposing || e.keyCode === 229 || composingRef.current) {
+    const ev: { readonly keyCode?: number } = e;
+    const ime =
+      e.nativeEvent.isComposing || e.key === "Process" || ev.keyCode === 229 || composingRef.current;
+    if (ime) {
       const blockMenuKey = menuOpen && (e.key === "Tab" || e.key === "Escape");
       if ((e.key === "Enter" && !e.shiftKey) || blockMenuKey) e.preventDefault();
       return;

@@ -39,8 +39,9 @@ export function listSkills(o: {
   query?: string;
   signal?: AbortSignal;
 }): Promise<{ skills: readonly SkillItem[] }> {
-  const q = new URLSearchParams({ q: o.query ?? "" });
+  const q = new URLSearchParams();
   if (o.stage !== undefined) q.set("stage", String(o.stage));
+  q.set("q", o.query ?? "");
   return call(`/connected/iq/skills?${q.toString()}`, { signal: o.signal });
 }
 

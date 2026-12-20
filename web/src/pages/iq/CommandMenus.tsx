@@ -79,9 +79,8 @@ function buildSecs(tr: Trigger, cur: Lookup): { secs: Sec[]; empty: boolean } {
     ["m", "Markets", t.markets.items, t.markets.available ? "ready" : "off"],
   ] as const;
   const mq = tr.q.toLowerCase();
-  if (tr.q && !t.issuers.length && gs.every((g) => !g[2].length) && !"markets".includes(mq)) {
+  if (tr.q && !t.issuers.length && gs.every((g) => !g[2].length) && !"markets".includes(mq))
     return { secs: [], empty: true };
-  }
   const secs: Sec[] = [
     ...sec(
       "Issuers",

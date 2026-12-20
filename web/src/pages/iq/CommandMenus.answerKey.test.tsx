@@ -26,7 +26,7 @@ const sk = (id: string, stage: number, name: string, o?: Partial<SkillItem>): Sk
 const ch = (b: HTMLElement, value: string) => fireEvent.change(b, { target: { value } });
 const kd = (b: HTMLElement, key: string, o?: object) => fireEvent.keyDown(b, { key, ...o });
 const opt = (r: RegExp, c: HTMLElement) => within(c).getByRole("option", { name: r });
-const btn = (n: string) => screen.getByRole("button", { name: n });
+const clickBtn = (n: string) => fireEvent.click(screen.getByRole("button", { name: n }));
 const rm = (n: string) => screen.queryByRole("button", { name: `Remove ${n}` });
 const actEl = (b: HTMLElement) =>
   document.getElementById(b.getAttribute("aria-activedescendant") ?? "");
@@ -160,7 +160,9 @@ describe("CommandMenus (2-7d)", () => {
     expect(within(await screen.findByRole("alert")).getByText("Lib off")).toBeVisible();
     ch(box, "Draft ");
     clickBtn("Retry");
-    await waitFor(() => expect(sent).toEqual([{ rev: 1, text: "Prior" }]));
+    await waitFor(() => {
+      expect(sent).toEqual([{ rev: 1, text: "Prior" }]);
+    });
     expect(rm("Example Q")).toBeVisible();
     expect(box).toHaveValue("Draft ");
     ch(box, "Draft @Iq");
