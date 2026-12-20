@@ -5,13 +5,16 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
+from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import inputs
 from deploy_workflow.iq.inputs import IssuerMark, IssuerTopic, Mark, RunRef, Unmatched
-from deploy_workflow.iq.store import FILE, NewInput, Store
+from deploy_workflow.iq.store import FILE, InputRow, NewInput, Store
 from deploy_workflow.iq.topic_keys import TopicRefused
+from react_frontend import iq as iq_http
 
 NOW = datetime(2025, 10, 2, 9, tzinfo=UTC)
 
@@ -212,3 +215,146 @@ def test_r16_sector_and_industry_absent_from_unmatched_and_refused_in_move(folde
 
     assert store.snapshot(frozenset()) == snap
     assert _ro_all(folder / FILE, "SELECT * FROM topic_moves") == []
+
+
+@pytest.mark.parametrize("key", ["id:p", "name:Example P", "run:P0"])
+@pytest.mark.parametrize(
+    ("run_id", "run_digest"),
+    [
+        ("", "d1"),
+        ("   ", "d1"),
+        (cast(Any, 123), "d1"),
+        ("P1", ""),
+        ("P1", "   "),
+        ("P1", cast(Any, 123)),
+    ],
+)
+def test_r14_refuses_blank_or_non_string_run_id_or_digest_on_issuer(
+    folder: Path, key: str, run_id: str, run_digest: str
+) -> None:
+    store = Store(folder)
+    new = NewInput("note", 1, "Text", run_id, None, run_digest, None, "public")
+    with pytest.raises(ValueError) as caught:
+        store.add(key, new, now=NOW)
+    assert type(caught.value) is ValueError
+    assert _counts(folder) == [(0, 0)]
+
+
+def test_r16_unmatched_handles_legacy_and_market_keys(folder: Path) -> None:
+    store = Store(folder)
+    xp_new = NewInput("note", 1, "P1", "P1", None, "d1", "public", "public")
+    sec_new = NewInput("note", 1, "S1", None, None, None, None, "public")
+    ind_new = NewInput("note", 1, "I1", None, None, None, None, "public")
+    store.add("id:xp", xp_new, now=NOW)
+    store.add("sector:Sector A1", sec_new, now=NOW)
+    store.add("industry:Industry A", ind_new, now=NOW)
+    with closing(sqlite3.connect(folder / FILE)) as db, db:
+        legacy_id = db.execute(
+            "INSERT INTO topics (key, rev, kind) VALUES ('bad_legacy', 1, 'issuer') RETURNING id"
+        ).fetchone()[0]
+        market_id = db.execute(
+            "INSERT INTO topics (key, rev, kind) VALUES ('market:IDX1', 1, 'market') RETURNING id"
+        ).fetchone()[0]
+        db.execute(
+            "INSERT INTO inputs (topic_id, kind, author_id, text, run_id, run_digest,"
+            " label, state, committed_at, rev) VALUES"
+            " (?, 'note', 1, 'Legacy', 'P0', 'd0', 'public', 'published', ?, 1),"
+            " (?, 'note', 1, 'Market', NULL, NULL, 'public', 'published', ?, 1)",
+            (legacy_id, NOW.isoformat(), market_id, NOW.isoformat()),
+        )
+
+    p1 = RunRef(
+        "P1", "XP", "Example P", "2025-06-30", "2025-10-02T09:00:00Z", "d1", "public", "public"
+    )
+    snap = store.snapshot(frozenset())
+    xp_topic = snap.topics["id:xp"]
+    assert inputs.unmatched([p1], snap) == Unmatched(
+        (legacy_id,), {"id:xp": IssuerTopic(xp_topic.id, xp_topic.rev, 1)}
+    )
+
+
+def test_sector_and_industry_absent_from_marks_and_mismatched_kind_refused(folder: Path) -> None:
+    store = Store(folder)
+    sec_new = NewInput("note", 1, "S1", None, None, None, None, "public")
+    ind_new = NewInput("recommendation", 1, "I1", None, None, None, None, "public")
+    store.add("sector:Sector A1", sec_new, now=NOW)
+    store.add("industry:Industry A", ind_new, now=NOW)
+    p1 = RunRef(
+        "P1", "XP", "Example P", "2025-06-30", "2025-10-02T09:00:00Z", "d1", "public", "public"
+    )
+    snap = store.snapshot(frozenset())
+    assert inputs.issuer_marks([p1], snap) == {
+        "id:xp": IssuerMark("P1", Mark(None, None, False, 0), False, True)
+    }
+    assert inputs.run_marks([p1], snap) == {"P1": Mark(None, None, False, 0)}
+
+    old_new = NewInput("note", 1, "Old", "P0", None, "d0", "public", "public")
+    store.add("name:Old P", old_new, now=NOW)
+    with closing(sqlite3.connect(folder / FILE)) as db, db:
+        bad_issuer_id = db.execute(
+            "INSERT INTO topics (key, rev, kind) VALUES ('id:bad', 0, 'sector') RETURNING id"
+        ).fetchone()[0]
+        bad_sector_id = db.execute(
+            "INSERT INTO topics (key, rev, kind) VALUES ('sector:Bad', 0, 'issuer') RETURNING id"
+        ).fetchone()[0]
+        runless_origin_id = db.execute(
+            "INSERT INTO topics (key, rev, kind) VALUES ('id:runless', 1, 'issuer') RETURNING id"
+        ).fetchone()[0]
+        db.execute(
+            "INSERT INTO inputs (topic_id, kind, author_id, text, run_id, run_digest,"
+            " label, state, committed_at, rev) VALUES"
+            " (?, 'note', 1, 'Bad origin', 'P0', 'd0', 'public', 'published', ?, 1),"
+            " (?, 'note', 1, 'Runless', NULL, NULL, 'public', 'published', ?, 1)",
+            (bad_issuer_id, NOW.isoformat(), runless_origin_id, NOW.isoformat()),
+        )
+
+    before = store.snapshot(frozenset())
+    old_topic = before.topics["name:Old P"]
+    with pytest.raises(ValueError):
+        store.add("id:bad", NewInput("note", 1, "X", "P1", None, "d1", "public", "public"), now=NOW)
+    with pytest.raises(ValueError):
+        store.add("sector:Bad", sec_new, now=NOW)
+    for src_id, src_rev, tgt_key, tgt in (
+        (bad_issuer_id, 0, "id:xp", None),
+        (old_topic.id, old_topic.rev, "id:bad", (bad_issuer_id, 0)),
+        (old_topic.id, old_topic.rev, "sector:Bad", (bad_sector_id, 0)),
+        (runless_origin_id, 1, "id:xp", None),
+    ):
+        with pytest.raises(ValueError):
+            store.move_inputs(
+                src_id,
+                tgt_key,
+                source_rev=src_rev,
+                target=tgt,
+                actor_id=3,
+                reason="Mismatch",
+                now=NOW,
+            )
+    assert store.snapshot(frozenset()) == before
+    assert _ro_all(folder / FILE, "SELECT * FROM topic_moves") == []
+
+
+def test_on_this_run_is_false_when_viewer_folder_is_none() -> None:
+    account = Account(1, "t:o", "Analyst A", "a@example.com", None, None, "analyst", NOW, False)
+    viewer = iq_http._View(account, {1: "Analyst A"}, frozenset(), None)
+    row = InputRow(
+        1,
+        1,
+        "note",
+        1,
+        "Text",
+        None,
+        None,
+        None,
+        None,
+        "public",
+        "published",
+        "2025-10-02",
+        1,
+        None,
+        None,
+        None,
+        "OW",
+    )
+    assert iq_http._published(row, viewer)["onThisRun"] is False
+    assert iq_http._published_rec(row, viewer)["onThisRun"] is False

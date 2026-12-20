@@ -347,9 +347,13 @@ def _require_revision(row: sqlite3.Row | None, input_id: int | str, rev: int) ->
         raise RevisionConflict(input_id, row["rev"], row["state"])
 
 
-def _topic_for(db: sqlite3.Connection, key: str) -> Topic | None:
-    row = db.execute("SELECT id, key, rev FROM topics WHERE key = ?", (key,)).fetchone()
-    return None if row is None else Topic(*row)
+def _topic_for(db: sqlite3.Connection, key: str, expected_kind: str) -> Topic | None:
+    row = db.execute("SELECT id, key, rev, kind FROM topics WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return None
+    if row["kind"] != expected_kind:
+        raise ValueError("Topic kind does not match topic key.")
+    return Topic(row["id"], row["key"], row["rev"])
 
 
 def _make_topic(db: sqlite3.Connection, key: str) -> Topic:
@@ -365,10 +369,14 @@ def _require_issuer_key(key: str) -> None:
         raise ValueError("Only issuer topics can be moved.")
 
 
-def _validate_add(key: str, new: NewInput) -> None:
+def _has_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _validate_add(key: str, new: NewInput) -> str:
     topic_kind = topic_keys.kind_of(key)
     if topic_kind == "issuer":
-        if new.run_id is None or new.run_digest is None:
+        if not _has_text(new.run_id) or not _has_text(new.run_digest):
             raise ValueError("The run reference and digest are required.")
     elif topic_kind in ("sector", "industry"):
         run_fields = (new.run_id, new.run_as_of, new.run_digest, new.run_case_kind)
@@ -379,6 +387,7 @@ def _validate_add(key: str, new: NewInput) -> None:
     else:
         raise ValueError("Unknown topic kind.")
     _checked_text(new.text)
+    return topic_kind
 
 
 class Store:
@@ -482,7 +491,7 @@ class Store:
             return Snapshot(topics, inputs, tuple(RunMark(**dict(row)) for row in marks))
 
     def add(self, key: str, new: NewInput, *, now: datetime) -> tuple[InputRow, bool]:
-        _validate_add(key, new)
+        topic_kind = _validate_add(key, new)
         with self._write() as db:
             if new.kind == "reviewed":
                 existing = db.execute(
@@ -492,7 +501,7 @@ class Store:
                 ).fetchone()
                 if existing is not None:
                     return _input(existing), False
-            topic = _topic_for(db, key) or _make_topic(db, key)
+            topic = _topic_for(db, key, topic_kind) or _make_topic(db, key)
             fields = asdict(new) | {"topic_id": topic.id, "committed_at": accounts.utc_text(now)}
             row = db.execute(
                 "INSERT INTO inputs (topic_id, kind, author_id, text, run_id, run_as_of,"
@@ -531,19 +540,28 @@ class Store:
     ) -> Topic:
         _require_issuer_key(target_key)
         with self._write() as db:
-            found = db.execute("SELECT id, key, rev FROM topics WHERE id = ?", (source,)).fetchone()
+            found = db.execute(
+                "SELECT id, key, rev, kind FROM topics WHERE id = ?", (source,)
+            ).fetchone()
             if found is None:
                 raise Missing("The source topic does not exist.")
-            origin = Topic(*found)
+            if found["kind"] != "issuer":
+                raise ValueError("Only issuer topics can be moved.")
+            origin = Topic(found["id"], found["key"], found["rev"])
             _require_issuer_key(origin.key)
-            dest = _topic_for(db, target_key)
+            dest = _topic_for(db, target_key, "issuer")
             current = None if dest is None else (dest.id, dest.rev)
             if origin.rev != source_rev or target != current:
                 raise TopicConflict((origin.id, origin.rev), current)
-            rows = db.execute("SELECT id FROM inputs WHERE topic_id = ? ORDER BY id", (source,))
-            ids = [row[0] for row in rows]
-            if not ids:
+            rows = db.execute(
+                "SELECT id, run_id, run_digest FROM inputs WHERE topic_id = ? ORDER BY id",
+                (source,),
+            ).fetchall()
+            if not rows:
                 raise Missing("The source topic holds no input.")
+            if any(row["run_id"] is None or row["run_digest"] is None for row in rows):
+                raise ValueError("Only issuer topics can be moved.")
+            ids = [row["id"] for row in rows]
             if dest == origin:
                 raise ValueError("The source and target are the same topic.")
             dest = dest or _make_topic(db, target_key)

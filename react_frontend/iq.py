@@ -237,7 +237,7 @@ def _published(row: InputRow, viewer: _View) -> ReplyBody:
     return _reviewed(row, viewer) | {
         "runAsOf": row.run_as_of,
         "runAvailable": row.run_id in viewer.folders,
-        "onThisRun": row.run_id == viewer.folder,
+        "onThisRun": row.run_id is not None and row.run_id == viewer.folder,
         "text": row.text,
         "figuresUnchecked": inputs.has_figures(row.text or ""),
     }
@@ -327,7 +327,7 @@ def _published_rec(row: InputRow, viewer: _View) -> ReplyBody:
     return _reviewed(row, viewer) | {
         "runAsOf": row.run_as_of,
         "runAvailable": row.run_id in viewer.folders,
-        "onThisRun": row.run_id == viewer.folder,
+        "onThisRun": row.run_id is not None and row.run_id == viewer.folder,
         "grade": row.grade,
     }
 

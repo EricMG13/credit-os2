@@ -1,5 +1,6 @@
 """Issuer identity and analyst mark projections for the admitted library."""
 
+import logging
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from deploy_workflow.iq.direction import Differs, ModelCall
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot, Topic
 
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -218,6 +220,17 @@ def run_marks(
     return result
 
 
+def _is_unmatched_issuer_key(key: str) -> bool:
+    try:
+        return topic_keys.kind_of(key) == "issuer"
+    except topic_keys.TopicRefused:
+        _LOG.warning("Skipping refused topic kind in unmatched topics")
+        return False
+    except ValueError:
+        _LOG.warning("Keeping non-conforming legacy topic key in unmatched topics")
+        return True
+
+
 def unmatched(library: Sequence[RunRef], snap: Snapshot) -> Unmatched:
     groups = issuers(library)
     # A topic holding only withdrawn inputs is still held, with a published count of zero.
@@ -228,7 +241,7 @@ def unmatched(library: Sequence[RunRef], snap: Snapshot) -> Unmatched:
     unassigned = sorted(
         topic.id
         for key, topic in snap.topics.items()
-        if key not in groups and topic.id in counts and topic_keys.kind_of(key) == "issuer"
+        if key not in groups and topic.id in counts and _is_unmatched_issuer_key(key)
     )
     matched: dict[str, IssuerTopic | None] = {}
     for key in groups:
