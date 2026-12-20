@@ -17,6 +17,7 @@ from typing import Final, Literal
 from urllib.parse import SplitResult, parse_qs
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import chat, files, holds, inputs
@@ -32,7 +33,7 @@ from deploy_workflow.iq.runtime import (
 )
 from deploy_workflow.iq.spend import LabelWouldRise, Refused, Sent, Spend, month_of
 
-from . import iq
+from . import auth_gate, iq
 from .iq_tools import ToolDeps, pins_for
 
 MAX_BODY = 64 * 1024
@@ -44,10 +45,15 @@ SYSTEM: Final[str] = (
 _LOG = logging.getLogger(__name__)
 _SEAT_CHECK_S = 10.0
 _PICKER_LIMIT = 20
+_EVENTS_LIMIT = 500
+_MAX_EVENT_WAIT_S = 25
+_MAX_EVENT_AFTER = (1 << 63) - 1
+_DIGITS = re.compile(r"[0-9]+")
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
 _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
 _SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
 _SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
+_SESSION_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/events")
 _SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
@@ -457,6 +463,95 @@ def _post_session_messages(
     return http_base.Reply(202, out)
 
 
+def _parse_query(query: str) -> dict[str, list[str]]:
+    try:
+        return parse_qs(query, keep_blank_values=True, max_num_fields=16)
+    except ValueError:
+        raise _error("invalid_request") from None
+
+
+def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> int:
+    values = params.get(key)
+    if values is None:
+        return 0
+    if len(values) != 1 or not _DIGITS.fullmatch(values[0]) or len(values[0]) > len(str(ceiling)):
+        raise _error("invalid_request")
+    value = int(values[0])
+    if value > ceiling:
+        raise _error("invalid_request")
+    return value
+
+
+def _read_events(deps: Deps, session_id: str, after: int) -> chat.Batch:
+    with deps.store.read() as db:
+        return chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+
+
+def _events_reply(batch: chat.Batch) -> http_base.Reply:
+    return http_base.Reply(
+        200,
+        {
+            "events": [
+                {
+                    "seq": event.seq,
+                    "messageId": event.message_id,
+                    "kind": event.kind,
+                    "body": event.body,
+                }
+                for event in batch.events
+            ],
+            "lastSeq": batch.last_seq,
+            "more": batch.more,
+        },
+    )
+
+
+def _live_account(handler: http_base.Handler, deps: Deps, account: Account) -> Account:
+    local_user_id = getattr(handler, "local_user_id", None)
+    token: str | None = None
+    if local_user_id is None:
+        cookie_name = auth_gate.session_cookie_name(handler)
+        token = auth_gate.session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
+        if token is None:
+            raise _error("unauthorized")
+    with closing(account_store.open_db(deps.tools.accounts, create=False)) as adb:
+        fresh = (
+            sessions.session_account(adb, token, now=deps.clock())
+            if token is not None
+            else account_store.account_by_id(adb, account.id)
+        )
+    if fresh is None or fresh.disabled:
+        raise _error("unauthorized")
+    return fresh
+
+
+def _get_session_events(
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    url: SplitResult,
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    params = _parse_query(url.query)
+    after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
+    wait = _parse_query_int(params, "wait", _MAX_EVENT_WAIT_S)
+    seen = deps.waiters.generation(session_id)
+    batch = _read_events(deps, session_id, after)
+    if batch.events or wait == 0 or not deps.waiters.enter(account.id):
+        return _events_reply(batch)
+    try:
+        deps.waiters.wait(session_id, seen, wait)
+    finally:
+        deps.waiters.leave(account.id)
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        _access(db, fresh, session_id, "write")
+        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+    return _events_reply(batch)
+
+
 def _post_session_stop(
     deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
@@ -488,6 +583,20 @@ def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Rep
     return http_base.Reply(200, {"issuers": matched[:_PICKER_LIMIT]})
 
 
+def _dispatch_session_get(
+    handler: http_base.Handler,
+    path: str,
+    url: SplitResult,
+    deps: Deps,
+    account: Account,
+) -> http_base.Reply | None:
+    if match := _SESSION_ROUTE.fullmatch(path):
+        return _get_session(deps, account, match[1])
+    if match := _SESSION_EVENTS_ROUTE.fullmatch(path):
+        return _get_session_events(handler, deps, account, match[1], url)
+    return None
+
+
 def _dispatch_session_post(
     path: str, deps: Deps, account: Account, raw: bytes | None
 ) -> http_base.Reply | None:
@@ -513,8 +622,9 @@ def _dispatch(
             return _post_sessions(deps, account, raw)
     elif path == "/picker" and method == "GET":
         return _get_picker(url, deps, account)
-    elif method == "GET" and (match := _SESSION_ROUTE.fullmatch(path)):
-        return _get_session(deps, account, match[1])
+    elif method == "GET":
+        if (out := _dispatch_session_get(handler, path, url, deps, account)) is not None:
+            return out
     elif method == "POST":
         if (out := _dispatch_session_post(path, deps, account, raw)) is not None:
             return out

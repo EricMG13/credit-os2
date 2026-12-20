@@ -221,6 +221,16 @@ def test_a_fifth_waiter_is_not_admitted():
     assert waiters.enter(7) is False
 
 
+def test_global_waiter_ceiling_rejects_beyond_limit():
+    waiters = chat.Waiters()
+    admitted = [waiters.enter(account_id) for account_id in range(1, 4) for _ in range(4)]
+    assert admitted == [True] * 12
+    assert waiters.enter(99) is False
+    waiters.leave(1)
+    assert waiters.enter(99) is True
+    assert waiters.enter(100) is False
+
+
 def test_admin_read_is_logged_and_listed(store):
     later = datetime(2026, 12, 17, 10, tzinfo=UTC)
     with store.write() as db:
