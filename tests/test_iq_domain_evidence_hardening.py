@@ -465,7 +465,7 @@ def test_b14_f2_cover_store_read_ops_validate_actor_once(tmp_path: Path) -> None
 
 def test_b14_f13_decimal_overflow_returns_not_computable() -> None:
     def overflow(_values: object) -> Decimal:
-        return Decimal(f"1e{decimal.getcontext().Emax}") * Decimal("10")
+        return Decimal(f"1e{decimal.getcontext().Emax}") * Decimal(10)
 
     def same_output(operands: object) -> claims.Output:
         first = operands[0]
