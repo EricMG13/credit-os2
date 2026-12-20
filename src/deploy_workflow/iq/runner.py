@@ -4,19 +4,17 @@ a second terminal input finds the outcome latched. Logs carry types, never conte
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import re
 import sqlite3
 import threading
-import weakref
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from weakref import WeakKeyDictionary, WeakSet
+from weakref import WeakKeyDictionary
 
 from deploy_workflow.iq import chat, runtime
 from deploy_workflow.iq.chat import Waiters
@@ -31,7 +29,7 @@ NOT_SENT = "not sent"
 _FLUSH_CHARS = 512
 _FLUSH_S = 0.2
 _MAX_IDENTITIES = 1024
-_CAUSE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_CAUSE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 _LOG = logging.getLogger(__name__)
 
 
@@ -60,17 +58,10 @@ def _category(error: Exception) -> str:
 
 def _safe_cause(type_name: str) -> str:
     """Normalize an exception type name to satisfy `messages.cause` CHECK constraint."""
-    if _CAUSE_RE.match(type_name):
+    if _CAUSE_RE.fullmatch(type_name):
         return type_name
     stripped = re.sub(r"[^A-Za-z0-9_]", "", type_name).lstrip("_0123456789")[:64]
-    return stripped if _CAUSE_RE.match(stripped) else "SdkError"
-
-
-def _accepts_client(terminate: Callable[..., Any]) -> bool:
-    try:
-        return "client" in inspect.signature(terminate).parameters
-    except (TypeError, ValueError):
-        return False
+    return stripped if _CAUSE_RE.fullmatch(stripped) else "SdkError"
 
 
 def _abort_late(live: _Live) -> Callable[[asyncio.Future[None]], None]:
@@ -202,7 +193,6 @@ class Runner:
     _watched: WeakKeyDictionary[Any, set[_Live]] = field(
         init=False, default_factory=WeakKeyDictionary
     )
-    _closed_clients: WeakSet[Any] = field(init=False, default_factory=WeakSet)
     _latest: dict[str, _Live] = field(init=False, default_factory=dict)
     _identities: OrderedDict[str, Identity] = field(init=False, default_factory=OrderedDict)
     _tasks: set[Any] = field(init=False, default_factory=set)
@@ -397,14 +387,11 @@ class Runner:
         lives = self._watched.get(client)
         if lives is None:
             lives = self._watched[client] = set()
-            client_ref = weakref.ref(client)
-            client.on_close(lambda: self._closed(client_ref(), lives))
+            client.on_close(lambda: self._closed(lives))
         live.watch = lives
         lives.add(live)
 
-    def _closed(self, client: Any | None, lives: set[_Live]) -> None:
-        if client is not None:
-            self._closed_clients.add(client)
+    def _closed(self, lives: set[_Live]) -> None:
         for live in tuple(lives):
             live.latch(live.death())
         for session_id, connected in tuple(self._connected.items()):
@@ -615,8 +602,12 @@ class Runner:
         termination = live.termination = asyncio.ensure_future(
             self._terminate(live.account_id, live.client)
         )
+        self._track(termination, self._termination_done)
         await asyncio.wait({termination})
-        if not termination.cancelled() and (error := termination.exception()) is not None:
+
+    def _termination_done(self, done: asyncio.Future[None]) -> None:
+        self._discard(done)
+        if not done.cancelled() and (error := done.exception()) is not None:
             error_frames(_LOG, "IQ termination failed", error)
 
     async def _abort(self, live: _Live, session: IqSession) -> None:
@@ -645,29 +636,27 @@ class Runner:
 
     async def _terminate(self, account: int, client: Any) -> None:
         """Mark the client terminated, which wakes every runner with SDK calls on its client,
-        then terminate the runtime if the client is still open. Each runner ends its own
+        then terminate the runtime if the client is still hosted. Each runner ends its own
         message (V-2)."""
         gone: asyncio.Event | None = None
         if client is not None:
             gone = self._terminated.setdefault(client, asyncio.Event())
             gone.set()
         try:
-            ok = await self._terminate_runtime(account, client)
-            if ok:
+            target = client if client is not None else self.runtime.pending_client(account)
+            if target is None:
+                _LOG.warning("IQ runtime already closed (unacknowledged end).")
+                return
+            was_hosted = self.runtime.has_client(account, target)
+            if not await self.runtime.terminate(account, client=target):
+                _LOG.warning("IQ runtime termination failed (unacknowledged end).")
+            elif was_hosted:
                 _LOG.warning("IQ runtime terminated (unacknowledged end).")
             else:
-                _LOG.warning("IQ runtime termination failed (unacknowledged end).")
+                _LOG.warning("IQ runtime already closed (unacknowledged end).")
         finally:
             if gone is not None and self._terminated.get(client) is gone:
                 del self._terminated[client]
-
-    async def _terminate_runtime(self, account: int, client: Any) -> bool:
-        terminate: Callable[..., Awaitable[bool]] = self.runtime.terminate
-        if client is not None and _accepts_client(terminate):
-            return await terminate(account, client=client)
-        if client is not None and client in self._closed_clients:
-            return True
-        return await terminate(account)
 
     async def _beside_terminated[T](self, live: _Live, call: Coroutine[Any, Any, T]) -> T:
         """Await an SDK call beside the client's terminated event (V-2); a woken runner waits
@@ -687,7 +676,9 @@ class Runner:
             if not abandoned or drained:
                 return
             drained = True
-            if not done.cancelled() and (error := done.exception()) is not None:
+            error = None if done.cancelled() else done.exception()
+            ours = isinstance(error, RuntimeDied) and live.terminating
+            if isinstance(error, Exception) and not ours:
                 _LOG.warning("IQ SDK call failed late (%s).", _category(error))
 
         self._track(task, drain)

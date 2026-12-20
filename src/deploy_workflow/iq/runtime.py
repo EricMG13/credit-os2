@@ -744,11 +744,22 @@ class Runtime:
         finally:
             task.cancel()
 
-    async def terminate(self, account_id: int) -> bool:
+    def pending_client(self, account_id: int) -> IqClient | None:
+        """Return the account's client only when it is still starting or retiring."""
+        hosted = self._clients.get(account_id)
+        if hosted is not None and (not hosted.starting.done() or hosted.retirement is not None):
+            return hosted
+        return None
+
+    def has_client(self, account_id: int, client: IqClient) -> bool:
+        """Report whether `client` is currently hosted for `account_id`."""
+        return self._clients.get(account_id) is client
+
+    async def terminate(self, account_id: int, *, client: IqClient | None = None) -> bool:
         if self.unusable(account_id):
             return False
         hosted = self._clients.get(account_id)
-        if hosted is None:
+        if hosted is None or (client is not None and hosted is not client):
             return True
         return await asyncio.shield(self._retire(account_id, hosted, force=True))
 

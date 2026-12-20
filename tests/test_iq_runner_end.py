@@ -749,9 +749,9 @@ def test_the_last_act_follows_a_slow_termination(rig, monkeypatch):  # R23-26
         await real_abort(self)
         await asyncio.Future()
 
-    async def slow(self, account_id):
+    async def slow(self, account_id, *, client=None):
         await asyncio.sleep(0.3)
-        await real_end(self, account_id)
+        await real_end(self, account_id, client=client)
         calls.append("terminated")
 
     monkeypatch.setattr(scripted.ScriptedSession, "abort", abort)
