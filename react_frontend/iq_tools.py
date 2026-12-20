@@ -29,11 +29,16 @@ _LOG = logging.getLogger(__name__)
 _LIBRARY_UNAVAILABLE = "The library cannot be read right now."
 _MAX_QUERY_LENGTH = 200
 _EVIDENCE_LIMIT = 200
+_EVIDENCE_SCAN_LIMIT = 1000
 _EVIDENCE_FIELDS = (
     ("date", "documentName", "documentType", "runAsOf", "runFolder")
     + ("source", "usage", "readBy", "evidenceUrl", "sha256")
 )
-_OPTIONAL_FACT_FIELDS = ("period", "row", "unit", "impact", "confidence")
+_EVIDENCE_SEARCH_FIELDS = ("documentName", "documentType", "source", "runFolder")
+_OPTIONAL_FACT_FIELDS = (
+    ("period", "row", "unit", "heading", "direction")
+    + ("quoteDate", "impact", "confidence", "mappedFrom")
+)
 _FIND_ISSUER_PARAMETERS: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -194,6 +199,8 @@ def _parse_query(args: Mapping[str, Any]) -> str | Labelled:
         return Labelled("Query must be a string.", "public")
     if len(raw_query) > _MAX_QUERY_LENGTH:
         return Labelled("Query is too long.", "public")
+    if "\x00" in raw_query:
+        return Labelled("Query is invalid.", "public")
     return raw_query.strip().casefold()
 
 
@@ -283,6 +290,8 @@ def _optional_filter(args: Mapping[str, Any], key: str) -> str | Labelled:
         return Labelled(f"{key} must be a string.", "public")
     if len(raw) > _MAX_QUERY_LENGTH:
         return Labelled(f"{key} is too long.", "public")
+    if "\x00" in raw:
+        return Labelled(f"{key} is invalid.", "public")
     return raw.strip()
 
 
@@ -369,6 +378,13 @@ def _run_facts_tool(
     return _with_pinned_run(layout, args, ctx, read_facts)
 
 
+def _evidence_matches(doc: Mapping[str, Any], query_cf: str) -> bool:
+    return not query_cf or any(
+        isinstance(value := doc.get(key), str) and query_cf in value.casefold()
+        for key in _EVIDENCE_SEARCH_FIELDS
+    )
+
+
 def _search_evidence_run(
     layout: Layout, args: Mapping[str, Any], ctx: runner.ToolContext
 ) -> Labelled:
@@ -387,18 +403,19 @@ def _search_evidence_run(
         found = library_store.query_evidence(
             db,
             run_folder=matched.folder,
-            q=filters["query"],
+            q="",
             document_type=filters["document_type"],
             source=filters["source"],
-            limit=_EVIDENCE_LIMIT,
+            limit=_EVIDENCE_SCAN_LIMIT,
             exclude_folders=admitted.unfinished,
             exclude_unreadable_stems=admitted.unreadable_stems,
         )
+        q_cf = filters["query"].casefold()
         documents = [
             {k: doc[k] for k in _EVIDENCE_FIELDS if k in doc}
             for doc in found["documents"]
-            if doc.get("runFolder") == matched.folder
-        ]
+            if doc.get("runFolder") == matched.folder and _evidence_matches(doc, q_cf)
+        ][:_EVIDENCE_LIMIT]
         cites = [
             Cite(source=name, run=matched.folder, as_of=matched.as_of)
             for doc in documents

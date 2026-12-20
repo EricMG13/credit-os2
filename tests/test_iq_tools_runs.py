@@ -40,6 +40,8 @@ MODEL = "copilot-luna-xhigh"
 SYSTEM = "Answer from the pinned run evidence."
 FIGURE_VALUE = "4.250"
 FIGURE_SOURCE = "Q3 2025 10-Q p. 12"
+
+
 def _coverage_table(value: str, basis: str, period: str = "LTM 2025-09-30") -> str:
     return (
         "\n### Coverage data\n\n| Field | Period | Value | Unit | Basis |\n"
@@ -99,15 +101,10 @@ def _build_run_write(
     *,
     latest: bool,
 ) -> library_store.RunWrite:
-    base = iq_seed._write(
-        iq_seed._Run(
-            spec.folder, spec.issuer_id, spec.name, spec.as_of, spec.published_at, spec.case_kind
-        ),
-        key,
-        heading,
-        real,
-        latest=latest,
+    run = iq_seed._Run(
+        spec.folder, spec.issuer_id, spec.name, spec.as_of, spec.published_at, spec.case_kind
     )
+    base = iq_seed._write(run, key, heading, real, latest=latest)
     stamp = json.dumps(
         [spec.folder, spec.case_kind, spec.cp1_finding, spec.cp1_findings, *spec.supplied]
     )
@@ -115,9 +112,8 @@ def _build_run_write(
         library_store.RunRow,
         {**base.row, "delivery_sha256": hashlib.sha256(stamp.encode()).hexdigest()},
     )
-    return library_store.RunWrite(
-        row, base.payload, update_library._evidence_documents(real[1]["run"])
-    )
+    docs = update_library._evidence_documents(real[1]["run"])
+    return library_store.RunWrite(row, base.payload, docs)
 
 
 def _publish_specs(layout: Layout, specs: tuple[_RunSpec, ...]) -> dict[str, str]:
@@ -240,18 +236,17 @@ class _RunnerRig:
                 now=NOW,
             )
         assert isinstance(sent, Sent)
-        self.runner.start(sent.answer.session_id, sent.answer.id)
+        sid, mid = sent.answer.session_id, sent.answer.id
+        self.runner.start(sid, mid)
         deadline = time.monotonic() + 10.0
         while True:
-            seen = self.waiters.generation(sent.answer.session_id)
+            seen = self.waiters.generation(sid)
             with self.store.read() as db:
-                (found,) = [
-                    m for m in chat.transcript(db, sent.answer.session_id) if m.id == sent.answer.id
-                ]
+                (found,) = [m for m in chat.transcript(db, sid) if m.id == mid]
             if found.state not in chat.RUNNING:
                 return found
             assert time.monotonic() < deadline, "the message did not end"
-            self.waiters.wait(sent.answer.session_id, seen, 0.05)
+            self.waiters.wait(sid, seen, 0.05)
 
 
 def _run_p2_script(
@@ -300,20 +295,15 @@ def test_1a_11_the_figure_is_the_runs_character_for_character(
         FIGURE_SOURCE,
         "CP-1",
     )
-    assert (figure["group"], figure["label"], figure["period"], figure["unit"]) == (
-        "Coverage data",
-        "gross leverage",
-        "LTM 2025-09-30",
-        "x",
-    )
+    assert (figure["group"], figure["label"]) == ("Coverage data", "gross leverage")
+    assert (figure["period"], figure["unit"]) == ("LTM 2025-09-30", "x")
     assert "at" not in figure
     assert fig_res.cites == (Cite(FIGURE_SOURCE, "P2", iq_seed.SEPTEMBER),)
 
     ev_res = tools["search_evidence"].run({"folder": "P2"}, ctx)
     assert ev_res.label == "public"
-    assert [d["documentName"] for d in json.loads(ev_res.text)["documents"]] == [
-        "p2_q3_2025_10q.pdf"
-    ]
+    docs = json.loads(ev_res.text)["documents"]
+    assert [d["documentName"] for d in docs] == ["p2_q3_2025_10q.pdf"]
     assert ev_res.cites == (Cite("p2_q3_2025_10q.pdf", "P2", iq_seed.SEPTEMBER),)
 
     base_deps = _make_deps(tmp_path / "base_only", monkeypatch)
@@ -364,13 +354,8 @@ def test_a_private_runs_result_is_labelled_private(
     deps = _make_deps(tmp_path, monkeypatch)
     digests = _publish_specs(deps.layout, _base_specs())
     tools = _tools(deps)
-    ctx = _pin_ctx(
-        (
-            Pin("id:xq", "Q1", digests["Q1"], "private"),
-            Pin("id:xu", "U1", digests["U1"], "private"),
-        ),
-        label="private",
-    )
+    pins = tuple(Pin(f"id:{f.lower()}", f, digests[f], "private") for f in ("Q1", "U1"))
+    ctx = _pin_ctx(pins, label="private")
     for folder in ("Q1", "U1"):
         for name in ("run_findings", "run_figures", "search_evidence"):
             assert tools[name].run({"folder": folder}, ctx).label == "private"
@@ -389,9 +374,7 @@ def test_a_republish_between_pinning_and_release(
         res = tools[name].run({"folder": "P2"}, _pin_ctx((old_pin,)))
         assert res.label == "private" and json.loads(res.text)["digest"] == new_digest
 
-    done, session, scripted_session = _run_p2_script(
-        deps, old_pin, "Check P2 leverage", "Should never stream"
-    )
+    done, session, scripted_session = _run_p2_script(deps, old_pin, "Check P2", "Never")
     assert (done.state, done.cause, session.label) == ("stopped", labels.LABEL_CAUSE, "public")
     assert "c1" not in scripted_session.answered
 
@@ -410,9 +393,7 @@ def test_a_same_folder_replacement_that_stays_public_is_released_with_the_new_di
         res = tools[name].run({"folder": "P2"}, _pin_ctx((old_pin,)))
         assert res.label == "public" and json.loads(res.text)["digest"] == new_digest
 
-    done, _session, scripted_session = _run_p2_script(
-        deps, old_pin, "Check updated P2 leverage", "Updated gross leverage is 5.100."
-    )
+    done, _session, scripted_session = _run_p2_script(deps, old_pin, "Check P2", "Updated 5.100.")
     assert done.state == "complete"
     answered = json.loads(scripted_session.answered["c1"])
     assert (answered["digest"], answered["figures"][0]["text"]) == (new_digest, "5.100")
@@ -463,23 +444,22 @@ def test_one_read_transaction_per_tool_call(
 def _doc_spec(
     folder: str, issuer_id: str, name: str, doc: str, *, case_kind: str = "public"
 ) -> _RunSpec:
-    as_of = iq_seed.JUNE if folder == "P1" else iq_seed.SEPTEMBER
-    pub_at = iq_seed.JULY if folder == "P1" else iq_seed.OCTOBER
+    p1 = folder == "P1"
     return _RunSpec(
         folder,
         issuer_id,
         name,
-        as_of=as_of,
+        as_of=iq_seed.JUNE if p1 else iq_seed.SEPTEMBER,
         case_kind=case_kind,
         cp1_finding=f"| MARKER_{folder}_FINDING. | None assessed. | Low |",
         cp1_findings=_coverage_table(
             {"P1": "9.991", "P2": FIGURE_VALUE, "Q1": "8.882"}[folder],
             {"P1": "P1_BASIS", "P2": FIGURE_SOURCE, "Q1": "Q1_BASIS"}[folder],
-            period="LTM 2025-06-30" if folder == "P1" else "LTM 2025-09-30",
+            period="LTM 2025-06-30" if p1 else "LTM 2025-09-30",
         ),
         cp1_extra=f"- {doc}\n",
         supplied=(doc,),
-        published_at=pub_at,
+        published_at=iq_seed.JULY if p1 else iq_seed.OCTOBER,
     )
 
 
@@ -493,9 +473,8 @@ def test_evidence_holds_no_facet_related_run_or_issuer_key(
         _doc_spec("Q1", "XQ", "Example Q", "q1_filing.pdf", case_kind="private"),
     )
     digests = _publish_specs(deps.layout, specs)
-    res = _tools(deps)["search_evidence"].run(
-        {"folder": "P2"}, _pin_ctx((Pin("id:xp", "P2", digests["P2"], "public"),))
-    )
+    ctx = _pin_ctx((Pin("id:xp", "P2", digests["P2"], "public"),))
+    res = _tools(deps)["search_evidence"].run({"folder": "P2"}, ctx)
     assert res.label == "public"
     body = json.loads(res.text)
     assert set(body) == {"folder", "asOf", "digest", "documents"}
@@ -544,3 +523,43 @@ def test_no_tool_opens_a_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert tools["run_findings"].run({"folder": "P2"}, ctx).label == "public"
     assert FIGURE_VALUE in tools["run_figures"].run({"folder": "P2"}, ctx).text
     assert "p2_q3_2025_10q.pdf" in tools["search_evidence"].run({"folder": "P2"}, ctx).text
+
+
+def test_search_evidence_query_never_matches_issuer_key_or_private_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deps = _make_deps(tmp_path, monkeypatch)
+    p1 = _RunSpec("P1", "SECRET42", "Alpha Confidential", as_of=iq_seed.JUNE, case_kind="private")
+    p2_doc = "p2_q3_2025_10q.pdf"
+    p2 = _RunSpec("P2", "SECRET42", "Example P", cp1_extra=f"- {p2_doc}\n", supplied=(p2_doc,))
+    digests = _publish_specs(deps.layout, (p1, p2))
+    tool = _tools(deps)["search_evidence"]
+    ctx = _pin_ctx((Pin("id:secret42", "P2", digests["P2"], "public"),))
+    for hidden in ("secret42", "alpha confidential"):
+        res = tool.run({"folder": "P2", "query": hidden}, ctx)
+        assert (res.label, json.loads(res.text)["documents"], res.cites) == ("public", [], ())
+    bad = tool.run({"folder": "P2", "query": "a\x00b"}, ctx)
+    assert bad.label == "public" and bad.cites == () and "invalid" in bad.text.casefold()
+    hit = tool.run({"folder": "P2", "query": "p2_q3_2025"}, ctx)
+    docs = json.loads(hit.text)["documents"]
+    assert [d["documentName"] for d in docs] == [p2_doc]
+
+
+def test_run_figures_preserves_adjusted_heading_direction_and_quote_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deps = _make_deps(tmp_path, monkeypatch)
+    digests = _publish_specs(deps.layout, _base_specs())
+    field = {"module": "CP-1", "group": "Lev", "label": "Total debt / EBITDA", "kind": "number"}
+    expected = {
+        "heading": "Total debt / adjusted EBITDA",
+        "direction": "Passes below",
+        "quoteDate": "2025-09-30",
+        "mappedFrom": "cp-1/leverage/total-debt-ebitda",
+    }
+    fact = {"period": "LTM 2025-09-30", "text": FIGURE_VALUE, "at": 4.25, "basis": FIGURE_SOURCE}
+    fact |= {"line": 12, "output": "out-1", "sha256": "a" * 64, **expected}
+    monkeypatch.setattr(iq_tools, "_extract_run_facts", lambda _row, _payload: [(field, fact)])
+    ctx = _pin_ctx((Pin("id:xp", "P2", digests["P2"], "public"),))
+    figure = json.loads(_tools(deps)["run_figures"].run({"folder": "P2"}, ctx).text)["figures"][0]
+    assert {k: figure[k] for k in expected} == expected and "at" not in figure
