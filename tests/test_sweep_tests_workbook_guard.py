@@ -48,3 +48,11 @@ def test_tests_synthetic_tools_and_clean_modules_are_not_reported(tmp_path):
 def test_a_non_synthetic_tools_writer_is_caught(tmp_path):
     root = _repo(tmp_path, {"tools/other.py": _WRITER, "tools/synthetic_x.py": _WRITER})
     assert unlisted_workbook_writers(root) == {"tools/other.py": [2]}
+
+
+def test_nested_tools_synthetic_subdirectory_writer_is_caught(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path,
+        {"tools/synthetic_sub/writer.py": _WRITER, "tools/synthetic_x.py": _WRITER},
+    )
+    assert unlisted_workbook_writers(root) == {"tools/synthetic_sub/writer.py": [2]}

@@ -29,7 +29,7 @@ def test_prune_leaves_symlinked_pack_alone_and_removes_real_expired(tmp_path: Pa
     assert link.is_symlink()
     assert (victim / "keep.txt").exists()
     assert newest.exists()
-    assert any(line.startswith("left alone") and link.name in line for line in report)
+    assert f"left alone (symlink): {link.name}" in report
 
 
 def test_commit_utc_date_converts_offset() -> None:
@@ -59,4 +59,13 @@ def test_cp1_check_proof_missing_path_is_one_line_error(tmp_path: Path) -> None:
     assert done.returncode != 0
     assert "Traceback" not in done.stderr
     assert done.stderr.strip().startswith(f"{missing}:")
+    assert len(done.stderr.strip().splitlines()) == 1
+
+
+def test_cp1_check_proof_instructions_file_path_is_one_line_error(tmp_path: Path) -> None:
+    not_a_dir = tmp_path / "file.txt"
+    not_a_dir.write_text("x", encoding="utf-8")
+    done = _run_proof("--instructions", str(not_a_dir))
+    assert done.returncode == 2
+    assert "Traceback" not in done.stderr
     assert len(done.stderr.strip().splitlines()) == 1

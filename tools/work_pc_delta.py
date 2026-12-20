@@ -326,6 +326,10 @@ def expired(named: list[tuple[int, date, Path]], keep_days: int, today: date) ->
     ]
 
 
+def _left_alone_reason(entry: Path) -> str:
+    return "symlink" if entry.is_symlink() else "not NNN_YYYY-MM-DD_..."
+
+
 def prune(root: Path, keep_days: int, today: date, dry_run: bool) -> list[str]:
     """Remove packs dated more than keep_days before today; never the newest pack."""
     if keep_days < 0:
@@ -333,7 +337,7 @@ def prune(root: Path, keep_days: int, today: date, dry_run: bool) -> list[str]:
     named, other = packs(root / PACK_DIR / "syncs")
     to_remove = expired(named, keep_days, today)
     report = [f"{'would remove' if dry_run else 'removed'} {folder.name}" for folder in to_remove]
-    report += [f"left alone (not NNN_YYYY-MM-DD_...): {entry.name}" for entry in other]
+    report += [f"left alone ({_left_alone_reason(entry)}): {entry.name}" for entry in other]
     if not dry_run:
         for folder in to_remove:
             shutil.rmtree(folder)

@@ -120,7 +120,7 @@ def test_design_system_tokens_match_theme_css() -> None:
     assert "**No dark mode.**" not in text
     assert "Light, Dark and Dim" in text
     gap_row = next(line for line in text.splitlines() if line.startswith("| Gap | "))
-    assert "violet text `#52525B`" in gap_row
+    assert "neutral text `#52525B`" in gap_row
     assert "`#FAFAFA` hatch" in gap_row
 
 
@@ -143,4 +143,5 @@ def test_border_gap_row_names_no_violet_step() -> None:
     text = _read("docs", "design", "design-system.md")
     row = next(line for line in text.splitlines() if line.startswith("| `border-gap` | `#8E8E96`"))
     assert "Violet D2" not in row
-    assert "| Reef D8 |" in row
+    assert "Reef D8" not in row
+    assert "| Neutral gray |" in row

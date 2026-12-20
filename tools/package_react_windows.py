@@ -63,14 +63,18 @@ RESERVED_BUNDLE_PATHS = frozenset(
 
 
 # Mirrors is_credential_file in tests/test_repo_rules.py (not imported from tests/).
-CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12")
+CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks")
 CREDENTIAL_DIRS = frozenset({"private", ".copilot-home"})
+CREDENTIAL_SSH_KEYS = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+CREDENTIAL_NAMES = frozenset({".netrc", ".npmrc", ".pypirc", "credentials.json"})
 
 
 def _is_credential_name(low: str) -> bool:
-    if low == "id_rsa" or low.startswith("id_rsa."):
+    if low in CREDENTIAL_NAMES:
         return True
-    return low == "credentials.json" or (low.startswith("credentials.") and low.endswith(".json"))
+    if any(low == prefix or low.startswith(f"{prefix}.") for prefix in CREDENTIAL_SSH_KEYS):
+        return True
+    return low.startswith("credentials.") and low.endswith(".json")
 
 
 def _is_unsafe_segment(part: str) -> bool:
