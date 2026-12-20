@@ -159,7 +159,7 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
         except _UNREADABLE as exc:
             _LOG.warning("IQ private warning skipped unreadable file (%s).", type(exc).__name__)
             incomplete = True
-            if isinstance(exc, (ValueError, EOFError, zipfile.BadZipFile, zlib.error)):
+            if isinstance(exc, _PARSE_ERR + (ValueError, EOFError)):
                 total_bytes += limit
             continue
         total_bytes += used_bytes
