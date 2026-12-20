@@ -601,7 +601,14 @@ def _move_aside(backup: Path) -> Path:
 def _finish_aside(aside: Path, expected: Path, *, replaced: bool) -> None:
     if not replaced:
         try:
-            _require_no_sidecars(expected)
+            try:
+                _require_no_sidecars(expected)
+            except CopyFailed:
+                _LOG.warning(
+                    "IQ stale backup restore aborted by sidecar; "
+                    "prior backup retained in .stale-*.tmp"
+                )
+                raise
             os.replace(aside, expected)
             _require_no_sidecars(expected)
             platform_io.fsync_directory(expected.parent)
@@ -632,23 +639,25 @@ def _copy_replacing_stale(live: Path, family: Family, copy: Callable[[Path], Pat
 
 
 def _acquire_backup(live: Path, family: Family, copy: Callable[[Path], Path] | None) -> None:
-    expected = live.with_name(family.backup)
-    if copy is None or _use_default_copy(copy, family.backup):
-        try:
-            has_backup = expected.exists(follow_symlinks=False)
-        except OSError as error:
-            _LOG.warning("IQ backup check failed (%s, %s)", type(error).__name__, error.errno)
-            raise CopyFailed("The IQ backup could not be made or verified.") from None
-        if has_backup:
-            _verified_copy(live, family.backup, replace_stale=True)
-            backup = expected
-        else:
-            backup = verified_copy(live, family.backup)
-    elif _is_stale_backup(live, expected):
+    use_default = (
+        verified_copy is _DEFAULT_VERIFIED_COPY
+        if copy is None
+        else _use_default_copy(copy, family.backup)
+    )
+    if use_default:
+        backup = _verified_copy(live, family.backup, replace_stale=True)
+        _check_backup_path(backup, live, family.backup)
+        return
+    if copy is None:
+
+        def copy_fn(path: Path) -> Path:
+            return verified_copy(path, family.backup)
+
+        copy = copy_fn
+    if _is_stale_backup(live, live.with_name(family.backup)):
         _copy_replacing_stale(live, family, copy)
         return
-    else:
-        backup = copy(live)
+    backup = copy(live)
     _check_backup_path(backup, live, family.backup)
 
 
