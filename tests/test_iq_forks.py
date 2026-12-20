@@ -2,25 +2,46 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import copilot
 import pytest
 
 import react_frontend
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.store import Account
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chat, chat_schema, forks, gates, install, schema_1b
+from deploy_workflow.iq import (
+    chat,
+    chat_schema,
+    drafts,
+    forks,
+    gates,
+    install,
+    runtime,
+    schema_1b,
+    session_locks,
+    signal_carry,
+    spend,
+)
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.iq.outbound import Turn
+from deploy_workflow.iq.signal_carry import Carried, Holder
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
 from react_frontend import iq as iq_routes
@@ -359,7 +380,11 @@ def test_set_fork_sdk_session_sets_once_on_fresh_session(tmp_path: Path) -> None
 def _setup_server_dirs(tmp_path: Path, base: Path) -> tuple[Path, Path, Path]:
     web = tmp_path / "web"
     (web / "assets").mkdir(parents=True)
-    (web / "index.html").write_text("<html><body></body></html>", encoding="utf-8")
+    (web / "index.html").write_text(
+        '<html><head><meta http-equiv="Content-Security-Policy" '
+        "content=\"connect-src 'none'\"></head><body></body></html>",
+        encoding="utf-8",
+    )
     folder = tmp_path / f"accounts-{base.name}"
     with closing(account_store.open_db(folder)):
         pass
@@ -465,3 +490,417 @@ def test_open_iq_installs_iq1bfork_before_recover(
     assert [item for gap in gaps for item in gap if item[0] == "sql_write"] == []
 
     _assert_partial_fork_starts_off(tmp_path / "partial", monkeypatch, factory)
+
+
+_MODEL = "copilot-luna-xhigh"
+
+
+def _account(aid: int = 1, *, role: str = "analyst", off: bool = False) -> Account:
+    return Account(
+        aid, f'["local","u{aid}"]', f"U{aid}", f"u{aid}@e.com", None, None, role, NOW, off
+    )
+
+
+def _raise(exc: BaseException) -> Any:
+    raise exc
+
+
+class _Rig:
+    def __init__(self, tmp_path: Path) -> None:
+        self.folder = _private_folder(tmp_path / "accounts")
+        iq_store.Store(self.folder)
+        self.chats = ChatStore(self.folder)
+        install.ensure(self.folder, schema_1b.FAMILY)
+        install.ensure(self.folder, forks.FAMILY)
+        self.clients: list[Any] = []
+        scr = scripted.Script([scripted.Delta("Ans."), scripted.Idle()])
+        base = scripted.factory(lambda _t: scr)
+        self.host = runtime.Runtime(
+            lambda r: (self.clients.append(c := base(r)), c)[1], self.folder, {}
+        )
+        self.spend = spend.Spend(call=lambda _m: Decimal("1.00"))
+        self.waiters = chat.Waiters()
+        self.runner = iq_runner.Runner(
+            self.chats, self.host, self.spend, self.waiters, system="Sys.", clock=lambda: NOW
+        )
+        locks = session_locks.SessionLocks()
+        self.deps = forks.ForkDeps(self.chats, self.host, locks, "Sys.", self.folder)
+        with self.chats.write() as db:
+            self.spend.set_budget(db, 1, Decimal("100.00"), _MODEL, actor_id=7, now=NOW)
+
+    def send_turn(
+        self, sid: str | None = None, text: str = "Q"
+    ) -> tuple[chat.Session, chat.Message, chat.Message]:
+        with self.chats.write() as db:
+            new_s = chat.new_session
+            s = chat.session(db, sid) if sid else new_s(db, 1, _MODEL, context_bytes=0, now=NOW)
+            kw: dict[str, Any] = {
+                "rev": s.rev, "text": text, "pins": (), "private_pick": False,
+                "accept_private": False, "seat_tokens": None, "now": NOW,
+            }
+            sent = self.spend.send(db, s, **kw)
+        assert isinstance(sent, spend.Sent)
+        self.runner.start(sent.answer.session_id, sent.answer.id)
+        dl = time.monotonic() + 5.0
+        while time.monotonic() < dl:
+            seen = self.waiters.generation(sent.answer.session_id)
+            with self.chats.read() as db:
+                msgs = chat.transcript(db, sent.answer.session_id)
+                if (m := next(x for x in msgs if x.id == sent.answer.id)).state not in chat.RUNNING:
+                    return chat.session(db, sent.answer.session_id), sent.analyst, m
+            self.waiters.wait(sent.answer.session_id, seen, 0.05)
+        raise AssertionError("timeout")
+
+    def two_turns(self) -> tuple[chat.Session, chat.Message, chat.Message, chat.Message]:
+        s, a1, ans1 = self.send_turn(text="Turn 1")
+        s, a2, _ = self.send_turn(s.id, text="Turn 2")
+        return s, a1, ans1, a2
+
+    def fork(
+        self, src_id: str, kind: Any = "edit", *, msg_id: int | None = None,
+        after: str | None = None, actor: Account | None = None,
+    ) -> forks.ForkRecord:
+        req = forks.ForkRequest(src_id, kind, source_message_id=msg_id, after_event_id=after)
+        return forks.fork(self.deps, actor or _account(), req, now=NOW)
+
+    def counts(self) -> tuple[int, ...]:
+        with self.chats.read() as db:
+            sql = "SELECT COUNT(*) FROM "
+            return tuple(db.execute(sql + t).fetchone()[0] for t in (
+                "sessions", "forks", "signal_carry", "drafts"
+            ))
+
+
+@pytest.fixture
+def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Rig]:
+    monkeypatch.setattr(gates, "ON", frozenset({"fork"}))
+    r = _Rig(tmp_path)
+    try:
+        yield r
+    finally:
+        r.host.close()
+
+
+def _carried(source_id: int = 1) -> Carried:
+    return Carried(source_id, "doc", f"https://signal.example/{source_id}", True, 1, 1, "a" * 16)
+
+
+def test_fork_is_off_by_default(tmp_path: Path) -> None:
+    assert gates.ON == frozenset() and not gates.enabled("fork")
+    r = _Rig(tmp_path)
+    try:
+        src, analyst, _ = r.send_turn()
+        before = r.counts()
+        with pytest.raises(gates.Off) as caught:
+            r.fork(src.id, msg_id=analyst.id)
+        assert caught.value.part == "fork" and r.counts() == before
+        assert r.clients[-1].forked == []
+    finally:
+        r.host.close()
+
+
+def _write_draft(rig: _Rig, sid: str, name: str, body: bytes) -> drafts.Draft:
+    with install.connect(rig.folder / iq_store.FILE) as db:
+        return drafts.write(
+            drafts.Place(db, lambda s: rig.folder / s, Turn(sid, None, "d1")),
+            drafts.NewDraft(name, body, "model"), now=NOW,
+        )
+
+
+def test_edit_forks_before_the_edited_message(rig: _Rig) -> None:
+    src, _, _, analyst2 = rig.two_turns()
+    with rig.chats.read() as db:
+        src_transcript = chat.transcript(db, src.id)
+    rec = rig.fork(src.id, "edit", msg_id=analyst2.id)
+    assert (rec.kind, rec.state, rec.error_code) == ("edit", "ready", None)
+    assert rec.source_session_id == src.id and rec.target_session_id != src.id
+    assert rig.clients[-1].forked == [(src.sdk_session_id, "u2")]
+    assert rig.clients[-1].sessions[-1].disconnected is True
+    with rig.chats.read() as db:
+        tgt = chat.session(db, rec.target_session_id)
+        assert (tgt.source_id, tgt.rev, tgt.generation) == (src.id, 1, 0)
+        assert tgt.sdk_session_id == rig.clients[-1].sessions[-1].session_id
+        assert tgt.context_bytes == src.context_bytes
+        assert forks.is_offered(db, tgt.id) and tgt in forks.offered_sessions(db, 1)
+        assert chat.transcript(db, src.id) == src_transcript
+
+
+def test_regenerate_forks_before_the_same_message(rig: _Rig) -> None:
+    src, a1, _, a2 = rig.two_turns()
+    rec2 = rig.fork(src.id, "regenerate", msg_id=a2.id)
+    rec1 = rig.fork(src.id, "regenerate", msg_id=a1.id)
+    assert (rec2.kind, rec2.state, rec1.kind, rec1.state) == (
+        "regenerate", "ready", "regenerate", "ready"
+    )
+    assert rig.clients[-1].forked == [(src.sdk_session_id, "u2"), (src.sdk_session_id, "u1")]
+
+
+def test_branch_forks_through_the_chosen_event(rig: _Rig) -> None:
+    src, _, answer1, _ = rig.two_turns()
+    r_skip = rig.fork(src.id, "branch", after="u1")
+    with rig.chats.write() as db:
+        forks.record_message_event(db, answer1.id, "a1")
+    r_asst = rig.fork(src.id, "branch", after="u1")
+    r_after = rig.fork(src.id, "branch", after="a1")
+    assert r_skip.state == r_asst.state == r_after.state == "ready"
+    assert rig.clients[-1].forked == [
+        (src.sdk_session_id, "u2"), (src.sdk_session_id, "a1"), (src.sdk_session_id, "u2")
+    ]
+
+
+def test_a_bad_kind_or_event_makes_no_call(rig: _Rig) -> None:
+    src, analyst1, answer1 = rig.send_turn(text="Turn 1")
+    other, other_analyst, _ = rig.send_turn(text="Other")
+    with rig.chats.write() as db:
+        fresh = chat.new_session(db, 1, _MODEL, context_bytes=0, now=NOW)
+    before, calls_before = rig.counts(), len(rig.clients[-1].forked)
+    bad_reqs: tuple[tuple[str, Any, int | None, str | None], ...] = (
+        (src.id, "merge", analyst1.id, None), (src.id, "edit", None, None),
+        (src.id, "regenerate", None, None), (src.id, "edit", answer1.id, None),
+        (src.id, "edit", other_analyst.id, None), (src.id, "branch", None, None),
+        (src.id, "branch", None, ""), (src.id, "branch", None, "missing-evt"),
+        (src.id, "branch", None, "u1"), (other.id, "branch", None, "u1"),
+        (fresh.id, "edit", analyst1.id, None),
+    )
+    for sid, kind, mid, after in bad_reqs:
+        with pytest.raises(forks.ForkError) as caught:
+            rig.fork(sid, kind, msg_id=mid, after=after)
+        assert caught.value.code == "bad_ask" and str(caught.value) == "bad_ask"
+    assert rig.counts() == before and len(rig.clients[-1].forked) == calls_before
+
+
+def test_a_failed_sdk_fork_offers_nothing(rig: _Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    src, analyst, _ = rig.send_turn()
+    monkeypatch.setattr(
+        scripted.ScriptedClient, "fork_session", AsyncMock(side_effect=RuntimeError("secret"))
+    )
+    with pytest.raises(forks.ForkError) as caught:
+        rig.fork(src.id, msg_id=analyst.id)
+    assert caught.value.code == "fork_failed" and str(caught.value) == "fork_failed"
+    with rig.chats.read() as db:
+        row = db.execute("SELECT target_session_id, state, error_code FROM forks").fetchone()
+        tid = row[0]
+        assert (row[1], row[2]) == ("failed", "fork_failed")
+        assert chat.session(db, tid).sdk_session_id is None and not forks.is_offered(db, tid)
+        assert tid not in {s.id for s in forks.offered_sessions(db, 1)}
+    bad: list[Any] = []
+    orig = scripted.ScriptedClient.fork_session
+
+    async def bad_fork(self: Any, sid: str, evt: str, **opts: Any) -> Any:
+        s = await orig(self, sid, evt, **opts)
+        s.session_id = ""
+        bad.append(s)
+        return s
+
+    monkeypatch.setattr(scripted.ScriptedClient, "fork_session", bad_fork)
+    with pytest.raises(forks.ForkError, match="fork_failed"):
+        rig.fork(src.id, msg_id=analyst.id)
+    assert bad[0].disconnected is True
+    with rig.chats.read() as db:
+        assert not forks.is_offered(
+            db, db.execute("SELECT target_session_id FROM forks ORDER BY id").fetchall()[-1][0]
+        )
+
+
+def test_a_pending_fork_is_failed_at_start_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert gates.ON == frozenset() and not gates.enabled("fork")
+    factory = scripted.factory(lambda _t: scripted.Script([]))
+    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as base_name:
+        root, web, folder = _setup_server_dirs(tmp_path / "srv", Path(base_name))
+        iq_store.Store(folder)
+        chats = ChatStore(folder)
+        install.ensure(folder, schema_1b.FAMILY)
+        install.ensure(folder, forks.FAMILY)
+        with chats.write() as db:
+            src = chat.new_session(db, 1, _MODEL, context_bytes=0, now=NOW)
+            tgt = chat.new_session(db, 1, _MODEL, context_bytes=0, source_id=src.id, now=NOW)
+            analyst, ans = chat.add_turn(db, src, text="Q", pins=(), raise_private=False, now=NOW)
+            chat.set_state(db, ans.id, "failed", cause="not sent", now=NOW)
+            _insert_fork(db, 1, (src.id, tgt.id), "edit", analyst.id)
+        ev: list[str] = []
+        oe, orc, of = install.ensure, iq_runner.Runner.recover, forks.fail_pending
+        srv_kw: dict[str, Any] = {
+            "web": web, "environ": {}, "sign_in": True,
+            "accounts_dir": folder, "iq_client_factory": factory,
+        }
+        with monkeypatch.context() as p:
+            p.setattr(install, "ensure", lambda d, f, **k: (ev.append(f.name), oe(d, f, **k))[1])
+            p.setattr(iq_runner.Runner, "recover", lambda s: (ev.append("recover"), orc(s))[1])
+            p.setattr(
+                forks, "fail_pending", lambda s, *, now: (ev.append("fp"), of(s, now=now))[1]
+            )
+            with react_frontend.make_server(root, **srv_kw):
+                pass
+        assert ev == ["chat", "iq1b", "iq1bfork", "recover", "fp"]
+        with chats.read() as db:
+            row = db.execute("SELECT state, error_code FROM forks WHERE id = 1").fetchone()
+            assert tuple(row) == ("failed", "start_up_interrupted")
+            assert not forks.is_offered(db, tgt.id)
+            assert tgt.id not in {s.id for s in forks.offered_sessions(db, 1)}
+        writes: list[str] = []
+        def _trace(s: str) -> None:
+            if s.lstrip().upper().startswith(_WRITES):
+                writes.append(s)
+
+        with monkeypatch.context() as p:
+            p.setattr(
+                sqlite3, "connect",
+                lambda *a, **k: (
+                    c := _REAL_CONNECT(*a, **k),
+                    c.set_trace_callback(_trace if iq_store.FILE in str(a[0]) else None),
+                )[0],
+            )
+            assert forks.fail_pending(chats, now=NOW) == 0
+        assert writes == []
+        monkeypatch.setattr(forks, "fail_pending", lambda *_a, **_kw: _raise(AssertionError("hit")))
+        _assert_partial_fork_starts_off(tmp_path / "refused", monkeypatch, factory)
+        err = iq_store.StoreError("bad")
+        monkeypatch.setattr(react_frontend, "_open_iq", lambda *_a: _raise(err))
+        with pytest.raises(iq_store.StoreError):
+            react_frontend.make_server(root, **srv_kw)
+
+
+def test_the_label_and_drafts_are_copied(rig: _Rig) -> None:
+    src, analyst, _ = rig.send_turn()
+    d1 = _write_draft(rig, src.id, "note.md", b"v1")
+    d2 = _write_draft(rig, src.id, "note.md", b"v2")
+    rec = rig.fork(src.id, msg_id=analyst.id)
+    with install.connect(rig.folder / iq_store.FILE) as db:
+        rows = db.execute(
+            "SELECT id, stored_in, replaces FROM drafts WHERE session_id = ? ORDER BY id",
+            (rec.target_session_id,),
+        ).fetchall()
+        assert len(rows) == 2 and rows[0]["stored_in"] == src.id and rows[0]["replaces"] is None
+        assert rows[1]["stored_in"] == src.id and rows[1]["replaces"] == rows[0]["id"]
+        assert rows[0]["id"] not in (d1.id, d2.id)
+        tp = drafts.Place(db, lambda s: rig.folder / s, Turn(rec.target_session_id, None, "d2"))
+        assert drafts.read(tp, rows[1]["id"])[1] == b"v2"
+
+
+def test_a_private_source_fork_is_private(rig: _Rig) -> None:
+    src, analyst, _ = rig.send_turn()
+    with rig.chats.write() as db:
+        assert chat.raise_label(db, src.id, now=NOW) is True
+    rec = rig.fork(src.id, msg_id=analyst.id)
+    assert rec.source_label == "private"
+    with rig.chats.read() as db:
+        assert chat.session(db, rec.target_session_id).label == "private"
+
+
+def test_the_fork_holds_nothing_until_its_first_send(rig: _Rig) -> None:
+    src, analyst, _ = rig.send_turn()
+    with rig.chats.read() as db:
+        before_total = rig.spend.month_total(db, 1, "2026-12")
+        before_holds = db.execute("SELECT COUNT(*) FROM holds").fetchone()[0]
+    rec = rig.fork(src.id, msg_id=analyst.id)
+    with rig.chats.read() as db:
+        assert db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == before_holds
+        assert rig.spend.month_total(db, 1, "2026-12") == before_total
+    fork_sess, _, fork_ans = rig.send_turn(rec.target_session_id, text="Edited Q")
+    assert fork_ans.state == "complete" and fork_sess.sdk_session_id is not None
+    with rig.chats.read() as db:
+        assert db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == before_holds + 1
+        assert rig.spend.month_total(db, 1, "2026-12") > before_total
+    assert rig.clients[-1].resumed == 1
+
+
+def test_forks_rows_change_state_only_forwards(rig: _Rig) -> None:
+    src, analyst, _ = rig.send_turn()
+    rec = rig.fork(src.id, msg_id=analyst.id)
+    with install.connect(rig.folder / iq_store.FILE) as db:
+        _refuses_integrity(db, "UPDATE forks SET state = 'pending' WHERE id = ?", (rec.id,))
+        _refuses_integrity(
+            db, "UPDATE forks SET state='failed', error_code='fork_failed' WHERE id=?", (rec.id,)
+        )
+        _refuses_integrity(db, "DELETE FROM forks WHERE id = ?", (rec.id,))
+
+
+def test_another_owners_session_cannot_be_forked(rig: _Rig) -> None:
+    src, analyst, _ = rig.send_turn()
+    with rig.chats.write() as db:
+        signal_carry.carry(db, Holder("session", src.id), (_carried(1),), now=NOW)
+        chat.log_admin_read(db, 99, src.id, "audit", now=NOW)
+    before, calls_before = rig.counts(), len(rig.clients[-1].forked)
+    for bad_actor in (_account(2), _account(1, off=True), _account(99, role="admin")):
+        with pytest.raises(chat.Missing):
+            rig.fork(src.id, msg_id=analyst.id, actor=bad_actor)
+    assert rig.counts() == before and len(rig.clients[-1].forked) == calls_before
+
+
+def test_a_failed_copy_rolls_the_fork_back(rig: _Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    src, analyst, _ = rig.send_turn()
+    with rig.chats.write() as db:
+        signal_carry.carry(db, Holder("session", src.id), (_carried(1),), now=NOW)
+    before = rig.counts()
+    monkeypatch.setattr(drafts, "copy_rows", lambda *_a, **_kw: _raise(drafts.DraftRefused("bad")))
+    with pytest.raises(drafts.DraftRefused):
+        rig.fork(src.id, msg_id=analyst.id)
+    assert rig.counts() == before and rig.clients[-1].forked == []
+
+
+def test_1b_6_the_fork_carries_every_record(rig: _Rig) -> None:
+    src, analyst1, _, _ = rig.two_turns()
+    c1, c2 = _carried(1), _carried(2)
+    with rig.chats.write() as db:
+        signal_carry.carry(db, Holder("session", src.id), (c1, c2), now=NOW)
+    d1 = _write_draft(rig, src.id, "a.md", b"txt")
+    rec = rig.fork(src.id, msg_id=analyst1.id)
+    with rig.chats.read() as db:
+        assert signal_carry.carried(db, (Holder("session", rec.target_session_id),)) == (c1, c2)
+        q = "SELECT id FROM drafts WHERE session_id = ?"
+        new_d = db.execute(q, (rec.target_session_id,)).fetchone()[0]
+        assert new_d != d1.id and signal_carry.carried(db, (Holder("draft", new_d),)) == (c1, c2)
+
+
+def test_a_closed_chat_cannot_be_forked(rig: _Rig) -> None:
+    src, analyst, _ = rig.send_turn()
+    archived, arch_analyst, _ = rig.send_turn()
+    with rig.chats.write() as db:
+        signal_carry.close(db, src.id, analyst.id, now=NOW)
+        chat.archive(db, archived.id)
+    before = rig.counts()
+    for sid, mid in ((src.id, analyst.id), (archived.id, arch_analyst.id)):
+        with pytest.raises(forks.ForkError) as caught:
+            rig.fork(sid, msg_id=mid)
+        assert caught.value.code == "closed"
+    assert rig.counts() == before and rig.clients[-1].forked == []
+
+
+def test_runtime_fork_session_checks_and_wraps_sdk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ruling = tmp_path / "iq.md"
+    ruling.write_text(
+        f"lifts: live-provider-pause\nby: user\ndate: 2026-12-18\nconfigs: {_MODEL}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runtime, "IQ_RULING", ruling)
+    (exe := tmp_path / "copilot-runtime").touch()
+    fork_rpc = AsyncMock(return_value=SimpleNamespace(session_id="forked-1"))
+    raw_forked = SimpleNamespace(session_id="forked-1", disconnect=AsyncMock())
+    sdk = SimpleNamespace(
+        _client=SimpleNamespace(on_close=Mock()), start=AsyncMock(), stop=AsyncMock(),
+        rpc=SimpleNamespace(sessions=SimpleNamespace(fork=fork_rpc)),
+        resume_session=AsyncMock(return_value=raw_forked),
+    )
+    monkeypatch.setattr(copilot, "CopilotClient", Mock(return_value=sdk))
+    env = {"COPILOT_GITHUB_TOKEN": "t", "COPILOT_CLI_PATH": str(exe)}
+    client = runtime.real_client(runtime.ClientRequest(7, _MODEL, tmp_path, env))
+    opts = runtime.session_options(_MODEL, (), "S", {}, lambda _e: None)
+
+    async def probe() -> None:
+        await client.start()
+        sess = await client.fork_session("src-sdk", "u2", **opts)
+        arg = fork_rpc.call_args.args[0]
+        assert sess.session_id == "forked-1"
+        assert (arg.session_id, arg.to_event_id) == ("src-sdk", "u2")
+        sdk.resume_session.assert_awaited_once()
+        with pytest.raises(runtime.RuntimeUnavailable):
+            await client.fork_session("src-sdk", "u2", **{**opts, "model": "other"})
+        await client.stop()
+        with pytest.raises(runtime.RuntimeDied):
+            await client.fork_session("src-sdk", "u2", **opts)
+
+    asyncio.run(probe())
