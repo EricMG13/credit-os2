@@ -9,7 +9,6 @@ from test_qa_s8a_status_posture import OTHER, _delivery, _report, _writes
 
 from deploy_workflow.credit_os.source import parse_source
 from deploy_workflow.iq.direction import (
-    ACTION_BIAS_DIRECTIONS,
     ACTION_BIAS_LABEL,
     SIZING_LABEL,
     ModelCall,
@@ -29,11 +28,12 @@ def _md(line: str, heading: str = "Action bias") -> str:
     return f"## Findings\n\n### {heading}\n\n{line}\n"
 
 
-@pytest.mark.parametrize("value", list(ACTION_BIAS_DIRECTIONS))
 @pytest.mark.parametrize("portfolio", [False, True])
-def test_5a_all_nine_action_biases_are_read(read_call, value: str, portfolio: bool) -> None:
-    sections = parse_source(_md(f"Final Action Bias: {value}."))
-    assert read_call(sections, portfolio=portfolio) == ModelCall(ACTION_BIAS_LABEL, value)
+def test_5a_all_nine_action_biases_are_read(read_call, portfolio: bool) -> None:
+    ow_mw = ("Add / Increase", "Overweight", "Starter Position", "Core Hold", "Neutral")
+    for value in (*ow_mw, "Reduce / Trim", "Exit", "Avoid", "Underweight"):
+        sections = parse_source(_md(f"Final Action Bias: {value}."))
+        assert read_call(sections, portfolio=portfolio) == ModelCall(ACTION_BIAS_LABEL, value)
 
 
 @pytest.mark.parametrize("word", ["Overweight", "Neutral", "Underweight"])
@@ -133,5 +133,25 @@ def test_5c_sizing_outside_posture_heading_and_table_blocks_ignored(read_call) -
         "| K | V |\n| - | - |\n| C | Final Action Bias: Core Hold. |\n"
     )
     assert read_call(parse_source(table), portfolio=False) is None
-    h4 = "## Findings\n\n### Summary\n\n#### Detail\n\nFinal Action Bias: Core Hold.\n"
-    assert read_call(parse_source(h4), portfolio=False) is None
+
+
+def test_m1_unicode_and_form_feed_separators_do_not_split(read_call) -> None:
+    for sep in ("\u2028", "\x0c"):
+        md = _md(f"Committee note.{sep}Final Action Bias: Core Hold.")
+        assert read_call(parse_source(md), portfolio=False) is None
+
+
+def test_m2_unclosed_fence_spanning_blank_or_h3_is_ignored(read_call) -> None:
+    blank = _md("```markdown\n\nFinal Action Bias: Core Hold.")
+    h3 = _md("```markdown\n\n### Action bias\n\nFinal Action Bias: Core Hold.", "Summary")
+    for md in (blank, h3):
+        assert read_call(parse_source(md), portfolio=False) is None
+
+
+def test_m3_h4_subsections_orphan_and_heading_whitespace(read_call) -> None:
+    conflict = _md("Final Action Bias: Core Hold.\n\n#### Dissent\n\nFinal Action Bias: Avoid.")
+    assert read_call(parse_source(conflict), portfolio=False) is None
+    orphan = "## Findings\n\n#### Orphan\n\nFinal Action Bias: Core Hold.\n"
+    assert read_call(parse_source(orphan), portfolio=False) is None
+    ws = "## Findings \n\n### Portfolio posture \n\nFinal Sizing Posture: Include.\n"
+    assert read_call(parse_source(ws), portfolio=True) == ModelCall(SIZING_LABEL, "Include")

@@ -11,34 +11,31 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+import test_iq_inputs as ti
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from test_iq_inputs import (
-    BLANK, A, B, DIGEST, EARLY, LATE, P, P1, P2, Q1, SEPT, input_row, private_mark, snapshot
-)
+from test_iq_inputs import A, B, BLANK, P1, P2, Q1, snapshot
 
 from deploy_workflow.credit_os.source import parse_source
-from deploy_workflow.iq import inputs
-from deploy_workflow.iq.direction import (
-    ACTION_BIAS_DIRECTIONS, ACTION_BIAS_LABEL, GRADE_DIRECTIONS, Differs, ModelCall, compare
-)
+from deploy_workflow.iq import direction, inputs
+from deploy_workflow.iq.direction import ACTION_BIAS_LABEL, Differs, ModelCall, compare
 from deploy_workflow.iq.inputs import IssuerMark, Mark, RunRef
-from deploy_workflow.iq.store import InputRow, RunMark, Store, Topic
+from deploy_workflow.iq.store import InputRow, RunMark, Snapshot, Store, Topic
 
 C = 3
-Q_PUB = RunRef("Q2", "XQ", "Example Q", SEPT, LATE, DIGEST, "public", "public")
+Q_PUB = RunRef("Q2", "XQ", "Example Q", ti.SEPT, ti.LATE, ti.DIGEST, "public", "public")
 Q_TOPIC = Topic(2, "id:xq", 3)
 MISSING = replace(P1, folder="P0")
 M2 = replace(Q1, folder="M2", issuer_id="XP", name="Example P")
-PROP_TOPICS = (P, Q_TOPIC)
+PROP_TOPICS = (ti.P, Q_TOPIC)
 HOLD = ModelCall(ACTION_BIAS_LABEL, "Core Hold")
 
 
 def _rec(
-    run: RunRef, grade: str | None = "MW", *, id: int = 1, topic: Topic = P, author: int = A
+    run: RunRef, grade: str | None = "MW", *, id: int = 1, topic: Topic = ti.P, author: int = A
 ) -> InputRow:
     head = (id, topic.id, "recommendation", author, None, run.folder, run.as_of, run.digest)
-    tail = (run.case_kind, "public", "published", EARLY, 1, None, None, None, grade)
+    tail = (run.case_kind, "public", "published", ti.EARLY, 1, None, None, None, grade)
     return InputRow(*head, *tail)
 
 
@@ -52,7 +49,7 @@ def test_store_snapshot_retains_grade_column(tmp_path: Path) -> None:
             " run_digest, run_case_kind, label, state, committed_at, rev)"
             " VALUES (1, 'recommendation', 1, 'Modest UW', 'P2', ?, ?, 'public',"
             " 'public', 'published', ?, 1)",
-            (SEPT, DIGEST, EARLY),
+            (ti.SEPT, ti.DIGEST, ti.EARLY),
         )
     snap = Store(tmp_path).snapshot(frozenset())
     assert len(snap.inputs) == 1 and snap.inputs[0].grade == "Modest UW"
@@ -79,15 +76,22 @@ def test_5d_section_6_2_worked_examples(
     assert inputs.run_marks([P1, P2], snap, model_calls=calls) == {"P1": BLANK, "P2": expected}
 
 
-@pytest.mark.parametrize("bias", list(ACTION_BIAS_DIRECTIONS))
-def test_5a_all_nine_action_biases_against_mw_leader(bias: str) -> None:
+_MW = ("Starter Position", "Core Hold", "Neutral")
+_DIFF = ("Add / Increase", "Overweight", "Reduce / Trim", "Exit", "Avoid", "Underweight")
+
+
+@pytest.mark.parametrize(
+    ("bias", "expected_differs"),
+    [*((b, False) for b in _MW), *((b, True) for b in _DIFF)],
+)
+def test_5a_all_nine_action_biases_against_mw_leader(bias: str, expected_differs: bool) -> None:
     from deploy_workflow.iq.model_call import read_call
 
     sections = parse_source(f"## Findings\n\n### Action bias\n\nFinal Action Bias: {bias}.\n")
     call = read_call(sections, portfolio=False)
     assert call == ModelCall(ACTION_BIAS_LABEL, bias)
     snap = snapshot(_rec(P2, "MW"))
-    expected = Mark("recommendation", A, False, 0, ACTION_BIAS_DIRECTIONS[bias] != "MW")
+    expected = Mark("recommendation", A, False, 0, expected_differs)
     assert inputs.issuer_marks([P1, P2], snap, model_calls={"P2": call})["id:xp"].mark == expected
     assert inputs.run_marks([P1, P2], snap, model_calls={"P2": call})["P2"] == expected
 
@@ -130,9 +134,9 @@ def test_5e_replacement_withdrawal_disabled_and_missing_run() -> None:
 def test_5e_order1_beats_later_note_and_reviewed_and_counts_distinct_others() -> None:
     snap = snapshot(
         _rec(P2, "MW", id=1, author=A),
-        replace(input_row(P2, id=2, author=B, kind="note"), committed_at=LATE),
-        replace(input_row(P2, id=3, author=B, kind="reviewed"), committed_at=LATE),
-        replace(input_row(P2, id=4, author=C, kind="reviewed"), committed_at=LATE),
+        replace(ti.input_row(P2, id=2, author=B, kind="note"), committed_at=ti.LATE),
+        replace(ti.input_row(P2, id=3, author=B, kind="reviewed"), committed_at=ti.LATE),
+        replace(ti.input_row(P2, id=4, author=C, kind="reviewed"), committed_at=ti.LATE),
     )
     calls = {"P2": ModelCall(ACTION_BIAS_LABEL, "Avoid")}
     expected = Mark("recommendation", A, False, 2, True)
@@ -143,8 +147,8 @@ def test_5e_order1_beats_later_note_and_reviewed_and_counts_distinct_others() ->
 def test_5e_no_recommendation_falls_through_to_order_2_3_4() -> None:
     calls = {"P2": HOLD}
     gone = replace(_rec(P2, "Modest UW", id=1, author=A), state="withdrawn")
-    note_snap = snapshot(gone, input_row(P2, id=2, author=B, kind="note"))
-    rev_snap = snapshot(gone, input_row(P2, id=3, author=B, kind="reviewed"))
+    note_snap = snapshot(gone, ti.input_row(P2, id=2, author=B, kind="note"))
+    rev_snap = snapshot(gone, ti.input_row(P2, id=3, author=B, kind="reviewed"))
     assert inputs.issuer_marks([P1, P2], note_snap, model_calls=calls)["id:xp"].mark == Mark(
         "note", B, False, 0, False
     )
@@ -178,9 +182,9 @@ def test_5g_row_5_2_case_b() -> None:
 
 def test_5h_mixed_topics_never_cross_contaminate_or_raise() -> None:
     snap = snapshot(
-        _rec(P2, "Modest UW", id=1, topic=P, author=A),
+        _rec(P2, "Modest UW", id=1, topic=ti.P, author=A),
         _rec(Q_PUB, "Strong OW", id=2, topic=Q_TOPIC, author=B),
-        topics=(P, Q_TOPIC),
+        topics=(ti.P, Q_TOPIC),
     )
     calls = {"P2": HOLD, "Q2": ModelCall(ACTION_BIAS_LABEL, "Add / Increase")}
     marks = inputs.issuer_marks([P1, P2, Q_PUB], snap, model_calls=calls)
@@ -258,27 +262,33 @@ def _order1_cases(draw: st.DrawFn):
     library = draw(st.lists(runs, unique_by=lambda r: r.folder))
     stamps = tuple(f"2025-10-02T{hour:02}:00:00Z" for hour in range(9, 13))
     row_spec = st.tuples(
-        runs, st.sampled_from(PROP_TOPICS), st.integers(1, 4),
+        runs,
+        st.sampled_from(PROP_TOPICS),
+        st.integers(1, 4),
         st.sampled_from(("recommendation", "research", "note", "reviewed")),
         st.sampled_from(("published", "withdrawn", "replaced")),
-        st.sampled_from(("public", "private")), st.sampled_from(tuple(GRADE_DIRECTIONS)),
+        st.sampled_from(("public", "private")),
+        st.sampled_from(tuple(direction.GRADE_DIRECTIONS)),
         st.sampled_from(stamps),
     )
+    specs = draw(st.lists(row_spec, max_size=14))
     rows = tuple(
         replace(
             _rec(run, grade if kind == "recommendation" else None, id=i, topic=topic, author=auth),
-            kind=kind, text="note" if kind in ("note", "research") else None,
-            label=label, state=state, committed_at=stamp,
+            kind=kind,
+            text="note" if kind in ("note", "research") else None,
+            label=label,
+            state=state,
+            committed_at=stamp,
         )
-        for i, (run, topic, auth, kind, state, label, grade, stamp)
-        in enumerate(draw(st.lists(row_spec, max_size=14)), 1)
+        for i, (run, topic, auth, kind, state, label, grade, stamp) in enumerate(specs, 1)
     )
     call_choices = [None, ModelCall("Portfolio posture", "Include")] + [
-        ModelCall(ACTION_BIAS_LABEL, b) for b in (*ACTION_BIAS_DIRECTIONS, "Watchlist")
+        ModelCall(ACTION_BIAS_LABEL, b) for b in (*direction.ACTION_BIAS_DIRECTIONS, "Watchlist")
     ]
     model_calls = {r.folder: draw(st.sampled_from(call_choices)) for r in (P1, P2)}
     revs = draw(st.lists(st.tuples(st.sampled_from((Q1, M2)), st.integers(1, 3)), unique=True))
-    marks = tuple(private_mark(run, auth, idx) for idx, (run, auth) in enumerate(revs, 1))
+    marks = tuple(ti.private_mark(run, auth, idx) for idx, (run, auth) in enumerate(revs, 1))
     return library, snapshot(*rows, topics=PROP_TOPICS, marks=marks), model_calls
 
 
@@ -335,3 +345,9 @@ def test_5i_precedence_and_projection_properties(case, priv_run: RunRef, priv_to
     changed = replace(snap, inputs=(*snap.inputs, extra))
     assert inputs.issuer_marks(library, changed, model_calls=model_calls) == issuer_out
     assert inputs.run_marks(library, changed, model_calls=model_calls) == run_out
+
+
+def test_l3_duplicate_synthetic_id_skips_non_recommendation_rows() -> None:
+    snap = snapshot(_rec(P2, "Strong OW", id=1, author=A), ti.input_row(P2, id=1, author=B))
+    got = inputs.run_marks([P1, P2], snap, model_calls={"P2": HOLD})["P2"]
+    assert got == Mark("recommendation", A, False, 1, True)

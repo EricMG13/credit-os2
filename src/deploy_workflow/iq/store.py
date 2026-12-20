@@ -135,7 +135,6 @@ class RunMark:
     withdrawn_by: int | None
     withdrawn_at: str | None
     withdrawn_reason: str | None
-    grade: str | None = None
 
 
 @dataclass(frozen=True)

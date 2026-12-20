@@ -121,7 +121,11 @@ def _mark(
 ) -> Mark:
     lead = leading.leading(views)
     if lead is not None:
-        by_id = {row.id: row for row in views}
+        by_id = {
+            row.id: row
+            for row in views
+            if row.kind == "recommendation" and row.state == "published"
+        }
         chosen = by_id[lead.leader.id]
         grade = chosen.grade or ""
         differs = isinstance(direction.compare(grade, model_call), Differs)

@@ -15,29 +15,46 @@ from deploy_workflow.iq.direction import (
 )
 
 
+def _strip_fenced(
+    lines: list[tuple[int, str]], fenced: bool
+) -> tuple[list[tuple[int, str]], bool]:
+    """Drop fence markers and fenced lines, carrying `fenced` across blocks."""
+    kept: list[tuple[int, str]] = []
+    for number, line in lines:
+        if line.lstrip().startswith(prose_checks.FENCE):
+            fenced = not fenced
+            continue
+        if not fenced:
+            kept.append((number, line))
+    return kept, fenced
+
+
 def _findings_lines(sections: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
     """Return `(heading, line)` pairs for sentence lines inside `## Findings` H3 blocks."""
     out: list[tuple[str, str]] = []
-    parent = ""
+    parent = h3_heading = ""
+    fenced = False
     for section in sections:
         level = int(section["level"])
-        heading = str(section["heading"])
+        heading = str(section["heading"]).strip()
         if level <= 2:
             parent = heading if level == 2 else ""
-            continue
-        if parent != "Findings" or level != 3:
-            continue
+            h3_heading = ""
+        elif level == 3:
+            h3_heading = heading if parent == "Findings" else ""
         for block in section.get("blocks", ()):
             if block.get("type") != "text":
                 continue
-            text = str(block["text"])
-            if text.startswith("```"):
-                continue
             start = int(block["line"])
-            numbered = [(start + index, line) for index, line in enumerate(text.splitlines())]
-            for item in prose_checks._sentence_lines(numbered):
+            lines = str(block["text"]).split("\n")
+            kept, fenced = _strip_fenced(
+                [(start + index, line) for index, line in enumerate(lines)], fenced
+            )
+            if not h3_heading or not kept:
+                continue
+            for item in prose_checks._sentence_lines(kept):
                 if item.text.strip():
-                    out.append((heading, item.text))
+                    out.append((h3_heading, item.text))
     return out
 
 
