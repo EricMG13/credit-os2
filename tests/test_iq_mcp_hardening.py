@@ -134,7 +134,7 @@ def test_removed_or_non_server_is_refused_before_request():
         assert (net.resolved, net.targets, net.sent, id_calls) == ([], [], [], [])
 
 
-@pytest.mark.parametrize("exc_type", [KeyboardInterrupt, asyncio.CancelledError])
+@pytest.mark.parametrize("exc_type", [KeyboardInterrupt, SystemExit, asyncio.CancelledError])
 def test_notify_propagates_base_exception_and_rolls_back(tmp_path, exc_type):
     assert SEARCH_QUERY is not None
     db_path = tmp_path / "iq.db"
