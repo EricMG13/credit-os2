@@ -45,7 +45,7 @@ def _files_are_current(
         ).fetchone()
         if row is None or row["session_id"] != session_id or row["state"] != "attached":
             return False
-        if session_label == "public" and row["mark"] != "public":
+        if session_label != "private" and row["mark"] != "public":
             return False
     return True
 

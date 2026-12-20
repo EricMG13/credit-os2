@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from deploy_workflow.iq import chat
+from deploy_workflow.iq import chat, labels
 from deploy_workflow.iq.chat import Cite, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.labels import FILE_REPLACED, Held, Released, release
@@ -33,6 +33,7 @@ NOW = datetime(2026, 1, 20, 9, tzinfo=UTC)
 LUNA = "copilot-luna-xhigh"
 OPUS = "copilot-opus-high"
 MAX_INT64 = (1 << 63) - 1
+_SEND_KW: dict[str, Any] = {"text": "Q", "private_pick": False, "seat_tokens": None, "now": NOW}
 
 
 @pytest.fixture
@@ -112,17 +113,7 @@ def test_send_fails_closed_for_non_public_pin_labels(
         spend.set_budget(db, 1, Decimal("100.00"), LUNA, actor_id=7, now=NOW)
         s = chat.new_session(db, 1, LUNA, context_bytes=0, now=NOW)
         with pytest.raises(LabelWouldRise):
-            spend.send(
-                db,
-                s,
-                rev=s.rev,
-                text="Check pin",
-                pins=(pin,),
-                private_pick=False,
-                accept_private=False,
-                seat_tokens=None,
-                now=NOW,
-            )
+            spend.send(db, s, rev=s.rev, pins=(pin,), accept_private=False, **_SEND_KW)
         assert chat.session(db, s.id).label == "public"
         assert chat.transcript(db, s.id) == ()
 
@@ -138,17 +129,7 @@ def test_send_and_add_turn_normalize_or_reject_unrecognised_pins(
             chat.add_turn(db, s, text="Q", pins=(pin,), raise_private=False, now=NOW)
         assert chat.session(db, s.id).rev == 1
 
-        sent = spend.send(
-            db,
-            s,
-            rev=s.rev,
-            text="Accept pin",
-            pins=(pin,),
-            private_pick=False,
-            accept_private=True,
-            seat_tokens=None,
-            now=NOW,
-        )
+        sent = spend.send(db, s, rev=s.rev, pins=(pin,), accept_private=True, **_SEND_KW)
         assert chat.session(db, s.id).label == "private"
         assert sent.answer.pins == (Pin("id:xp", "P2", "digest-1", "private"),)
 
@@ -201,8 +182,28 @@ def test_budget_and_id_bounds_enforced(store: ChatStore, spend: Spend) -> None:
 
 
 def test_clear_stop_requires_transaction(store: ChatStore, spend: Spend) -> None:
-    with store.read() as db, pytest.raises(sqlite3.ProgrammingError):
+    with store._db() as db:
+        assert not db.in_transaction
+        with pytest.raises(sqlite3.ProgrammingError):
+            spend.clear_stop(db, 1, actor_id=9, reason="Example", now=NOW)
+        assert db.total_changes == 0
+
+    with store.read() as db, pytest.raises(sqlite3.OperationalError):
         spend.clear_stop(db, 1, actor_id=9, reason="Example", now=NOW)
+
+
+def test_send_and_add_turn_reject_non_sequence_pins(store: ChatStore, spend: Spend) -> None:
+    priv = Pin("id:xp", "P2", "digest-1", "private")
+    with store.write() as db:
+        spend.set_budget(db, 1, Decimal("100.00"), LUNA, actor_id=7, now=NOW)
+        s = chat.new_session(db, 1, LUNA, context_bytes=0, now=NOW)
+        for bad in ((p for p in (priv,)), "not-a-pin-seq"):
+            bad_pins = cast(Any, bad)
+            with pytest.raises(TypeError, match="sequence of Pin"):
+                spend.send(db, s, rev=s.rev, pins=bad_pins, accept_private=False, **_SEND_KW)
+            with pytest.raises(TypeError, match="sequence of Pin"):
+                chat.add_turn(db, s, text="Q", pins=bad_pins, raise_private=False, now=NOW)
+        assert chat.session(db, s.id).rev == 1 and chat.transcript(db, s.id) == ()
 
 
 def test_batched_queries_in_month_total_unknown_holds_and_highest_ratio(
@@ -255,14 +256,24 @@ def test_state_avoids_duplicate_budget_total_and_blocking_queries(
 
 def test_context_bytes_and_events_after_limit_guards(store: ChatStore) -> None:
     with store.write() as db:
-        for bad in (-1, True, False):
+        for bad in (-1, MAX_INT64 + 1, True, False):
             with pytest.raises(TypeError if isinstance(bad, bool) else ValueError):
                 chat.new_session(db, 1, LUNA, context_bytes=bad, now=NOW)
         s = chat.new_session(db, 1, LUNA, context_bytes=0, now=NOW)
-        for bad in (-5, True, False):
+        for bad in (-5, MAX_INT64 + 1, True, False):
             with pytest.raises(TypeError if isinstance(bad, bool) else ValueError):
                 chat.add_context(db, s.id, bad)
         assert chat.session(db, s.id).context_bytes == 0
+        near_max = chat.new_session(db, 1, LUNA, context_bytes=MAX_INT64 - 2, now=NOW)
+        with pytest.raises(ValueError, match="64-bit integer"):
+            chat.add_context(db, near_max.id, 3)
+        with pytest.raises(ValueError, match="64-bit integer"):
+            chat.add_turn(db, near_max, text="abc", pins=(), raise_private=False, now=NOW)
+        row = db.execute(
+            "SELECT rev, context_bytes, typeof(context_bytes) FROM sessions WHERE id = ?",
+            (near_max.id,),
+        ).fetchone()
+        assert tuple(row) == (1, MAX_INT64 - 2, "integer")
         for bad_limit in (True, False, 1.5, 0, -1):
             with pytest.raises(ValueError, match="positive integer"):
                 chat.events_after(db, s.id, 0, cast(Any, bad_limit))
@@ -292,20 +303,40 @@ def test_waiters_forget_and_safe_leave(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(chat, "Condition", ObservedCondition)
     waiters = Waiters()
-    waiters.leave(42)
+    with pytest.raises(KeyError):
+        waiters.leave(42)
     assert [waiters.enter(42) for _ in range(4)] == [True, True, True, True]
     assert waiters.enter(42) is False
+    waiters.leave(42)
+    assert waiters.enter(42) is True
     waiters.bump("s1")
     assert waiters.generation("s1") == 1 and waiters.forget("s1") is True
-    assert waiters.generation("s1") == 0
+    assert waiters.generation("s1") == 2 and "s1" not in waiters._generations
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        pending = pool.submit(waiters.wait, "s2", 0, 0.5)
-        assert entered.wait(timeout=0.5)
-        assert waiters.forget("s2") is False
+        pending = pool.submit(waiters.wait, "s2", 2, 0.5)
+        assert entered.wait(timeout=0.5) and waiters.forget("s2") is False
         waiters.bump("s2")
-        assert pending.result(timeout=0.5) == 1
+        assert pending.result(timeout=0.5) == 3
     assert waiters.forget("s2") is True
+
+
+def test_waiters_forget_and_cap_do_not_drop_wakeups() -> None:
+    waiters = Waiters(max_sessions=2)
+    for _ in range(3):
+        waiters.bump("s1")
+    seen = waiters.generation("s1")
+    assert seen == 3 and waiters.forget("s1") is True
+    waiters.bump("s1")
+    started = time.perf_counter()
+    assert waiters.wait("s1", seen, 0.5) > seen and time.perf_counter() - started < 0.25
+
+    waiters.bump("s2")
+    seen_s2 = waiters.generation("s2")
+    waiters.bump("s3")
+    waiters.bump("s4")
+    assert "s2" not in waiters._generations and len(waiters._generations) == 2
+    assert waiters.wait("s2", seen_s2, 0.5) > seen_s2
 
 
 def test_dead_sending_transition_removed_from_table(store: ChatStore) -> None:
@@ -337,6 +368,7 @@ def test_labels_defense_in_depth_checks(store: ChatStore) -> None:
         priv_cite = Labelled("secret", "public", (Cite("secret.txt", None, None, priv_id),))
         assert release(db, sid, mid, priv_cite, hold) == Released(FILE_REPLACED, 3)
         assert chat.transcript(db, sid)[-1].cites == ()
+        assert not labels._files_are_current(db, sid, priv_cite.cites, session_label="unknown")
 
         p_sid, p_mid, p_hold = _started(db, label="private")
         (p_file,) = db.execute(

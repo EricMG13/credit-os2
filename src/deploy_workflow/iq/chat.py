@@ -17,6 +17,8 @@ RUNNING = ("saved", "sending", "streaming")
 _SAVEPOINT = "iq_chat_write"
 _MAX_EVENTS = 500
 _MAX_WAITERS = 4
+_MAX_GENERATIONS = 1024
+_MAX_SQLITE_INTEGER = (1 << 63) - 1
 _ANSWER_ENDS = ("complete", "stopped", "capped", "failed", "interrupted")
 _TRANSITIONS = {
     "saved": ("failed", "stopped"),
@@ -181,8 +183,8 @@ def _message(row: sqlite3.Row) -> Message:
 def _check_non_negative_int(value: int, name: str) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"The {name} must be an integer.")
-    if value < 0:
-        raise ValueError(f"The {name} must be non-negative.")
+    if value < 0 or value > _MAX_SQLITE_INTEGER:
+        raise ValueError(f"The {name} must be a non-negative 64-bit integer.")
 
 
 def new_session(  # noqa: PLR0913 - signature fixed by plan Task 10
@@ -304,20 +306,39 @@ def admin_reads(db: sqlite3.Connection, session_id: str) -> tuple[AdminRead, ...
 class Waiters:
     """Coordinate event polling between commits without holding a database handle."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, max_sessions: int = _MAX_GENERATIONS) -> None:
+        if type(max_sessions) is not int or max_sessions < 1:
+            raise ValueError("The waiter session cap must be a positive integer.")
         self._condition = Condition()
         self._generations: dict[str, int] = {}
+        self._floor = 0
+        self._max_sessions = max_sessions
         self._accounts: dict[int, int] = {}
         self._waiting: dict[str, int] = {}
 
     def generation(self, session_id: str) -> int:
         with self._condition:
-            return self._generations.get(session_id, 0)
+            return self._generations.get(session_id, self._floor)
+
+    def _evict_session(self, session_id: str) -> None:
+        val = self._generations.pop(session_id, None)
+        if val is not None:
+            self._floor = max(self._floor, val + 1)
+
+    def _evict_idle(self) -> None:
+        excess = len(self._generations) - self._max_sessions
+        if excess <= 0:
+            return
+        idle = [sid for sid in self._generations if self._waiting.get(sid, 0) == 0]
+        for sid in idle[:excess]:
+            self._evict_session(sid)
 
     def bump(self, session_id: str) -> None:
         """Notify pollers after the transaction that added an event commits."""
         with self._condition:
-            self._generations[session_id] = self._generations.get(session_id, 0) + 1
+            current = max(self._generations.pop(session_id, self._floor), self._floor)
+            self._generations[session_id] = current + 1
+            self._evict_idle()
             self._condition.notify_all()
 
     def wait(self, session_id: str, seen: int, seconds: float) -> int:
@@ -325,13 +346,15 @@ class Waiters:
             self._waiting[session_id] = self._waiting.get(session_id, 0) + 1
             try:
                 self._condition.wait_for(
-                    lambda: self._generations.get(session_id, 0) > seen, timeout=seconds
+                    lambda: self._generations.get(session_id, self._floor) > seen,
+                    timeout=seconds,
                 )
-                return self._generations.get(session_id, 0)
+                return self._generations.get(session_id, self._floor)
             finally:
                 count = self._waiting[session_id]
                 if count <= 1:
                     del self._waiting[session_id]
+                    self._evict_idle()
                 else:
                     self._waiting[session_id] = count - 1
 
@@ -340,7 +363,7 @@ class Waiters:
         with self._condition:
             if self._waiting.get(session_id, 0) > 0:
                 return False
-            self._generations.pop(session_id, None)
+            self._evict_session(session_id)
             return True
 
     def enter(self, account_id: int) -> bool:
@@ -354,9 +377,9 @@ class Waiters:
     def leave(self, account_id: int) -> None:
         """Release a slot acquired by a successful enter."""
         with self._condition:
-            count = self._accounts.get(account_id, 0)
-            if count <= 1:
-                self._accounts.pop(account_id, None)
+            count = self._accounts[account_id]
+            if count == 1:
+                del self._accounts[account_id]
             else:
                 self._accounts[account_id] = count - 1
 
@@ -371,34 +394,47 @@ def _state_event(db: sqlite3.Connection, answer: Message, rev: int, at: str) -> 
 
 
 def _advance_turn(db: sqlite3.Connection, s: Session, n: int) -> int:
+    _check_non_negative_int(n, "context byte count")
     row = db.execute(
         "UPDATE sessions SET rev = rev + 1, context_bytes = context_bytes + ? "
-        "WHERE id = ? AND rev = ? RETURNING rev",
-        (n, s.id, s.rev),
+        "WHERE id = ? AND rev = ? AND typeof(context_bytes) = 'integer' AND context_bytes <= ? "
+        "RETURNING rev",
+        (n, s.id, s.rev, _MAX_SQLITE_INTEGER - n),
     ).fetchone()
     if row is None:
-        raise RevConflict(session(db, s.id).rev)
+        current = session(db, s.id)
+        if current.rev != s.rev:
+            raise RevConflict(current.rev)
+        raise ValueError("The context byte count exceeds the 64-bit integer limit.")
     rev: int = row[0]
     return rev
+
+
+def _checked_pins(pins: Sequence[Pin]) -> tuple[Pin, ...]:
+    if isinstance(pins, (str, bytes)) or not isinstance(pins, Sequence):
+        raise TypeError("Turn pins must be a sequence of Pin records.")
+    checked = tuple(pins)
+    if any(not isinstance(pin, Pin) for pin in checked):
+        raise TypeError("Turn pins must be Pin records.")
+    return checked
 
 
 def _store_turn(
     db: sqlite3.Connection, s: Session, turn: _Turn, now: datetime
 ) -> tuple[Message, Message]:
     at = utc_text(now)
-    if any(not isinstance(pin, Pin) for pin in turn.pins):
-        raise TypeError("Turn pins must be Pin records.")
+    turn_pins = _checked_pins(turn.pins)
     refused = turn.state == "refused"
     rev = _advance_turn(db, s, 0 if refused else len(turn.text.encode("utf-8")))
     if turn.raise_private:
         raise_label(db, s.id, now=now)
     # Fail closed if a non-public pin reaches storage while the session is still public.
-    if any(pin.label != "public" for pin in turn.pins) and session(db, s.id).label == "public":
+    if any(pin.label != "public" for pin in turn_pins) and session(db, s.id).label == "public":
         raise ValueError("A non-public pin cannot be stored in a public session.")
     pins_json = json.dumps(
         [
             asdict(replace(pin, label="public" if pin.label == "public" else "private"))
-            for pin in turn.pins
+            for pin in turn_pins
         ]
     )
     seq = db.execute(
@@ -490,9 +526,14 @@ def raise_label(db: sqlite3.Connection, session_id: str, *, now: datetime) -> bo
 
 def add_context(db: sqlite3.Connection, session_id: str, n: int) -> None:
     _check_non_negative_int(n, "context byte count")
-    db.execute(
-        "UPDATE sessions SET context_bytes = context_bytes + ? WHERE id = ?", (n, session_id)
-    )
+    row = db.execute(
+        "UPDATE sessions SET context_bytes = context_bytes + ? "
+        "WHERE id = ? AND typeof(context_bytes) = 'integer' AND context_bytes <= ? "
+        "RETURNING context_bytes",
+        (n, session_id, _MAX_SQLITE_INTEGER - n),
+    ).fetchone()
+    if row is None and db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone():
+        raise ValueError("The context byte count exceeds the 64-bit integer limit.")
 
 
 def pins(db: sqlite3.Connection, session_id: str) -> tuple[Pin, ...]:

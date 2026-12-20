@@ -68,13 +68,8 @@ def _usage(data: Mapping[str, Any], raw_nano: object) -> Usage:
     )
     nano = int(raw_nano) if usd is not None and isinstance(raw_nano, int | Decimal) else None
     finish = data.get("finishReason")
-    request_id = _valid_request_id(
-        copilot._request_id(
-            {
-                "apiCallId": _valid_request_id(data.get("apiCallId")),
-                "providerCallId": _valid_request_id(data.get("providerCallId")),
-            }
-        )
+    request_id = _valid_request_id(data.get("apiCallId")) or _valid_request_id(
+        data.get("providerCallId")
     )
     return Usage(
         request_id,
@@ -841,7 +836,7 @@ class Spend:
         """Show the month's budget state for one analyst (PD-1a-39, PD-1a-31)."""
         month = month_of(now)
         budget = self.budget(db, account_id, month)
-        total: Decimal | None = None
+        total = Decimal(0)
         percent: int | None = None
         if budget is not None:
             total = self.month_total(db, account_id, month)
@@ -857,7 +852,7 @@ class Spend:
         except holds.ModelUnavailable:
             # Keep the already-computed percent even when the budget's model is no longer held.
             return BudgetState(percent, "Stopped", BUDGET, None, "raise")
-        if self._refusal_from_snapshot(stop, budget, total, one_hold) is not None:
+        if _add_money(total, one_hold) > budget[0]:
             return BudgetState(percent, "Stopped", BUDGET, None, "raise")
         if percent is not None and percent >= _WARNING_PERCENT:
             return BudgetState(percent, "Warning", None, None, None)
@@ -894,21 +889,6 @@ class Spend:
             return None
         return _percent_text(math.ceil(peak * 100))
 
-    @staticmethod
-    def _refusal_from_snapshot(
-        stop: Stop | None,
-        budget: tuple[Decimal, str] | None,
-        total: Decimal | None,
-        amount: Decimal,
-    ) -> str | None:
-        if stop is not None:
-            return stop.cause
-        if budget is None or total is None:
-            return BUDGET
-        if _add_money(total, amount) > budget[0]:
-            return BUDGET
-        return None
-
     def _budget_refusal(
         self, db: sqlite3.Connection, account_id: int, month: str, amount: Decimal
     ) -> str | None:
@@ -919,7 +899,7 @@ class Spend:
         if budget is None:
             return BUDGET
         total = self.month_total(db, account_id, month)
-        return self._refusal_from_snapshot(stop, budget, total, amount)
+        return BUDGET if _add_money(total, amount) > budget[0] else None
 
     def send(  # noqa: PLR0913 - signature fixed by plan Task 14
         self,
@@ -938,12 +918,11 @@ class Spend:
         chat.check_turn(db, s, rev=rev)
         if not isinstance(private_pick, bool) or not isinstance(accept_private, bool):
             raise TypeError("The private pick and acceptance flags must be booleans.")
-        if any(not isinstance(pin, chat.Pin) for pin in pins):
-            raise TypeError("Turn pins must be Pin records.")
+        checked_pins = chat._checked_pins(pins)
         # The label and context can change without a revision change.
         current = chat.session(db, s.id)
         # Any pin label other than "public" is treated as private (D1197, D1198).
-        private = private_pick or any(pin.label != "public" for pin in pins)
+        private = private_pick or any(pin.label != "public" for pin in checked_pins)
         raise_private = private and current.label == "public"
         if raise_private and not accept_private:
             raise LabelWouldRise("Reading this would turn the chat private.")
@@ -964,7 +943,7 @@ class Spend:
 
         with chat._savepoint(db):
             analyst, answer = chat.add_turn(
-                db, current, text=text, pins=pins, raise_private=raise_private, now=now
+                db, current, text=text, pins=checked_pins, raise_private=raise_private, now=now
             )
             (hold_id,) = db.execute(
                 """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
