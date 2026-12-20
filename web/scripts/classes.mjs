@@ -153,7 +153,7 @@ function sourceFiles(dir) {
 }
 
 export function readFolderCss(folder) {
-  const found = readdirSync(folder).filter((name) => name.endsWith(".css"));
+  const found = readdirSync(folder).filter((name) => name.endsWith(".css")).sort();
   if (found.length === 0) {
     throw new Error(`no .css file in ${folder}: run \`npm run build\``);
   }

@@ -231,15 +231,27 @@ export function assertTravel({ probe, frames, start }, reduced, name, rate = 1) 
       travel.every(({ cssSlide }) => cssSlide),
       name + " slowed exit must be the CSS slide",
     );
+    // updatePlaybackRate() is asynchronous, so frame 0 can still report rate 1 before the
+    // compositor commits the slowed rate. Require the slowed phase to cover at least half of
+    // travel so an exit cannot travel mostly at 1x and drop to `rate` only near the end.
     const firstSlowed = frames.findIndex(({ rate: applied }) => applied === rate);
     assert.ok(firstSlowed >= 0, name + " exit was not slowed");
     const afterSlowed = frames.slice(firstSlowed);
     const lastSlowed = afterSlowed.findLastIndex(({ rate: applied }) => applied === rate);
+    // Heuristic rather than an exact per-frame invariant: at most one trailing connected frame may
+    // report `rate: null` while React unmounts after the CSS animation reaches `finished`.
     assert.ok(
       afterSlowed.slice(0, lastSlowed + 1).every(({ rate: applied }) => applied === rate) &&
         afterSlowed.slice(lastSlowed + 1).every(({ rate: applied }) => applied === null) &&
         afterSlowed.slice(lastSlowed + 1).filter(({ x }) => x !== null).length <= 1,
       name + " exit rate did not stay at " + rate,
+    );
+    const slowedTravel = afterSlowed
+      .slice(0, lastSlowed + 1)
+      .filter(({ x }) => x !== null && Math.abs(x - start) > 1);
+    assert.ok(
+      slowedTravel.length * 2 >= travel.length,
+      name + " exit slowed too late (" + slowedTravel.length + "/" + travel.length + " frames)",
     );
   }
   const limit =
@@ -265,6 +277,7 @@ async function printClosed(page, artifact) {
  */
 export async function checkDrawerPrintMidExit(page, dialog, artifact) {
   await settled(page, dialog);
+  await ensureOverlayPlaybackRate(page);
   const original = await dialog.elementHandle();
   try {
     await page.keyboard.press("Escape");
@@ -272,7 +285,6 @@ export async function checkDrawerPrintMidExit(page, dialog, artifact) {
       (node) => node.isConnected && node.closest("[data-exiting]") !== null,
       original,
     );
-    await ensureOverlayPlaybackRate(page);
     // Slowed in the page, as armExit does: CDP Animation.setPlaybackRate does not reach these
     // CSS animations. At 0.1 the exit outlasts the print check below.
     const count = await original.evaluate((node) => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseProofShard } from "./connected-proof.mjs";
+import { parseProofShard } from "./proof-shard.mjs";
 
 test("parseProofShard accepts valid i/n shards and defaults unset to 1/1", () => {
   assert.deepEqual(parseProofShard(undefined), [1, 1]);
