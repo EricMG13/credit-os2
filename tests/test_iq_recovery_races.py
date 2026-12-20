@@ -207,7 +207,7 @@ def test_an_unacknowledged_abort_at_resume_sends_nothing(make_rig, caplog, hangs
     done = r2.wait(ans2)
     session = r2.clients[0].sessions[0]
     assert (r2.clients[0].resumed, session.session_id, session.sent) == (1, sdk_id, [])
-    assert "c1" not in session.answered
+    assert session.aborted == 1 and "c1" not in session.answered
     assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
     assert (r2.hold(ans2)[1], r2.total()) == ("released", before_total)
     assert r2.host.unusable(1) is hangs
@@ -229,7 +229,7 @@ def test_an_unacknowledged_abort_at_resume_sends_nothing(make_rig, caplog, hangs
 
 def test_transport_loss_during_resume_fails_unsent(make_rig, monkeypatch, caplog):
     caplog.set_level(logging.DEBUG)
-    ans1, _ = _completed_chat(
+    ans1, sdk_id = _completed_chat(
         make_rig,
         "First",
         scripted.TurnStart("t1"),
@@ -251,24 +251,28 @@ def test_transport_loss_during_resume_fails_unsent(make_rig, monkeypatch, caplog
     assert sum(len(c.sessions) for c in r2.clients) == 0
     assert _terminal(r2, ans2) == ["failed"]
     with r2.store.read() as db:
-        assert chat.session(db, ans1.session_id).state == "open"
+        current = chat.session(db, ans1.session_id)
+        assert (current.state, current.sdk_session_id) == ("open", sdk_id)
     assert SECRET not in caplog.text + r2.dump()
 
 
 def test_a_setup_refusal_leaves_the_chat_open(make_rig, monkeypatch):
     ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
+    monkeypatch.setattr(runner, "_RESUME_S", 0.05)
     real_resume = scripted.ScriptedClient.resume_session
     failures = iter(
         [
             runtime.RuntimeUnavailable("pause_in_force"),
             runtime.SeatUnavailable("not_listed"),
-            asyncio.TimeoutError("timed out"),
+            "hang",
         ]
     )
 
     async def flaky_resume(self, session_id, **options):
-        if (err := next(failures, None)) is not None:
-            raise err
+        if (step := next(failures, None)) == "hang":
+            await asyncio.Future()
+        if step is not None:
+            raise step
         return await real_resume(self, session_id, **options)
 
     monkeypatch.setattr(scripted.ScriptedClient, "resume_session", flaky_resume)
@@ -280,11 +284,12 @@ def test_a_setup_refusal_leaves_the_chat_open(make_rig, monkeypatch):
     )
     r2 = make_rig({"Fifth": fifth}, fresh=False)
     r2.runner.recover()
+    before_total = r2.total()
     for text in ("Second", "Third", "Fourth"):
         ans = r2.go(text, ans1.session_id)
         done = r2.wait(ans)
         assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
-        assert r2.hold(ans)[1] == "released"
+        assert (r2.hold(ans)[1], r2.total()) == ("released", before_total)
         with r2.store.read() as db:
             current = chat.session(db, ans1.session_id)
             assert (current.state, current.sdk_session_id) == ("open", sdk_id)
@@ -352,13 +357,15 @@ def test_transport_loss_after_authorisation_on_a_resumed_session(make_rig):
     r2.until(lambda: r2.clients[0]._closed)
     r2.on_loop(lambda: None)
     assert (r2.clients[0].resumed, r2.clients[0].sessions[0].session_id) == (1, sdk_id)
-    assert (done.state, done.cause) == ("interrupted", None)
+    assert (done.state, done.cause, done.usage_events) == ("interrupted", None, 1)
     assert r2.states(ans2) == ["saved", "sending", "interrupted"]
     assert r2.hold(ans2)[1:] == ("unknown", None, 1)
+    assert base._charge(r2, "r2") == (r2.hold(ans2)[0], 0, Decimal("1.00"))
     assert r2.total() == Decimal("16.00")
 
 
 def test_a_send_after_a_stop_during_resume_gets_its_usage(make_rig, monkeypatch):
+    monkeypatch.setattr(runner, "_ABORT_S", 5.0)
     ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
     calls, order = base._finish_spy(monkeypatch), _trace_session_calls(monkeypatch)
     scripts = {
@@ -398,3 +405,75 @@ def test_a_send_after_a_stop_during_resume_gets_its_usage(make_rig, monkeypatch)
     assert ("disconnect", sdk_id, id(session_b)) not in after_a
     assert ("send", sdk_id, id(session_a)) not in order
     assert [x for x in calls if x in (a.id, b.id)] == [a.id, b.id]
+
+
+def test_idle_abort_termination_waits_for_sibling_inflight_abort(make_rig, monkeypatch):
+    ans1, sdk_id = _interrupted_with_call(make_rig)
+    real_abort = scripted.ScriptedSession.abort
+
+    async def traced_abort(self):
+        if self.session_id != sdk_id:
+            try:
+                await asyncio.Future()
+            finally:
+                for _ in range(10):
+                    await asyncio.sleep(0)
+                order.append(("abort_end", self.session_id))
+        return await real_abort(self)
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", traced_abort)
+    order = _trace_session_calls(monkeypatch)
+    on_resume = [scripted.Call("c1", "find_issuer", {"n": 1}, turn="t-old")]
+    scripts = {
+        "": base.script(ack="never", on_resume=on_resume),
+        "c": base.script(scripted.TurnStart("tc"), scripted.Delta("x"), scripted.Barrier("c")),
+        "b": base.script(scripted.TurnStart("tb"), scripted.Idle()),
+    }
+    r2 = make_rig(scripts, tools=(_tool(),), fresh=False)
+    r2.runner.recover()
+    c = r2.go("c")
+    r2.until(lambda: r2.message(c).state == "streaming")
+    b = r2.go("b", ans1.session_id)
+    r2.until(lambda: b.session_id in r2.runner._idle_abort)
+    assert r2.runner.stop(c.session_id) is True
+    _inside_bound(r2, _running_ended(r2, b, c))
+    done_b, done_c = r2.wait(b), r2.wait(c)
+    assert (done_b.state, done_b.cause, r2.hold(b)[1]) == ("failed", "not sent", "released")
+    assert (done_c.state, done_c.cause) == ("interrupted", None)
+    assert r2.hold(c)[1:] == ("unknown", None, 1)
+    s_c = next(s.session_id for s in r2.clients[0].sessions if s.session_id != sdk_id)
+    assert order.index(("abort_end", s_c)) < order.index(("finish", c.id))
+
+
+def test_stop_terminating_during_resume_idle_abort_does_not_fail_next_send(make_rig, monkeypatch):
+    monkeypatch.setattr(runner, "_ABORT_S", 0.5)
+    ans1, sdk_id = _interrupted_with_call(make_rig)
+    on_resume = [scripted.Call("c1", "find_issuer", {"n": 1}, turn="t-old")]
+    scripts = {
+        "": base.script(ack="never", on_resume=on_resume),
+        "B": base.script(
+            scripted.TurnStart("tb"),
+            scripted.Delta("After."),
+            scripted.Charge("rb", base.ONE),
+            scripted.Idle(),
+        ),
+    }
+    r2 = make_rig(scripts, tools=(_tool(),), fresh=False, create_barrier={sdk_id: "resuming"})
+    r2.runner.recover()
+    a = r2.go("A", ans1.session_id)
+    r2.until(lambda: r2.clients and r2.clients[0].resumed == 1)
+    assert r2.runner.stop(a.session_id) is True
+    r2.until(lambda: any(t.get_coro().__name__ == "_enforce" for t in r2.runner._tasks))
+    r2.host.run(asyncio.sleep(0.2)).result(base.WAIT)
+    r2.clients[0].release("resuming")
+    r2.until(lambda: a.session_id in r2.runner._idle_abort)
+    idle_task = r2.on_loop(lambda: r2.runner._idle_abort[a.session_id])
+    done_a = r2.wait(a)
+    assert (done_a.state, r2.hold(a)[1]) == ("stopped", "released")
+    assert idle_task.cancelled()
+    assert r2.on_loop(lambda: a.session_id not in r2.runner._idle_abort)
+    on_resume.clear()
+    b = r2.go("B", a.session_id)
+    done_b = r2.wait(b)
+    assert (done_b.state, done_b.body, done_b.host_requests) == ("complete", "After.", 1)
+    assert r2.settled(b) == ("settled", Decimal("1.00"))

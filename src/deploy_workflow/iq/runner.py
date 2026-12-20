@@ -38,6 +38,7 @@ LAST_STEP = "last step: answer now"
 TOOL_FAILED = "That tool failed."
 _FLUSH_CHARS = 512
 _FLUSH_S = 0.2
+_RESUME_S = 30.0
 _LOG = logging.getLogger(__name__)
 
 
@@ -106,6 +107,16 @@ def _cancel_all(waiters: set[asyncio.Future[None]] | None) -> None:
     if waiters:
         for waiter in tuple(waiters):
             waiter.cancel()
+
+
+def _track_wait(live: _Live, task: asyncio.Future[Any] | None) -> None:
+    if task is not None and task not in live.waits:
+        live.waits.append(task)
+
+
+def _track_termination(live: _Live, task: asyncio.Future[Any] | None) -> None:
+    live.termination = task
+    _track_wait(live, task)
 
 
 def _idle_abort_late(task: asyncio.Future[None]) -> None:
@@ -177,6 +188,7 @@ class _Live:
     session: IqSession | None = None
     early: _End | None = None  # the end asked for by Stop or the cap (PD-1a-41)
     termination: asyncio.Future[Any] | None = None
+    waits: list[asyncio.Future[Any]] = field(default_factory=list)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     sent: bool = False
     lost: bool = False
@@ -258,6 +270,7 @@ class Runner:
     _running: set[int] = field(init=False, default_factory=set)
     _terminated: dict[int, asyncio.Event] = field(init=False, default_factory=dict)
     _idle_abort: dict[str, asyncio.Task[bool]] = field(init=False, default_factory=dict)
+    _idle_abort_acct: dict[str, int] = field(init=False, default_factory=dict)
     _idle_held: dict[str, set[asyncio.Future[None]]] = field(init=False, default_factory=dict)
     _lock: threading.Lock = field(init=False, default_factory=threading.Lock)
 
@@ -384,14 +397,15 @@ class Runner:
                 _cancel_all(self._idle_held.pop(live.session_id, None))
                 live.finished.set()
                 # a retired client is collectable
+                live.waits.clear()
                 live.session = live.fresh = live.watch = live.resume_slot = None
 
     @staticmethod
     async def _enforced(live: _Live) -> None:
         """Let the abort or termination in progress finish before the last act (PD-1a-42)."""
         live.latch(live.death())  # nothing latched: the end is death (R22-17)
-        while (task := live.termination) is not None and not task.done():
-            await asyncio.wait({task})  # a termination started meanwhile is awaited too
+        while pending := {wait for wait in live.waits if not wait.done()}:
+            await asyncio.wait(pending)  # a termination started meanwhile is awaited too
 
     async def _attempt(self, live: _Live) -> None:
         while True:
@@ -497,9 +511,10 @@ class Runner:
 
         options = resume_options(live.model, tools, self.system, hooks, on_resume)
         try:
-            raw = await self._beside_terminated(
-                live, client.resume_session(sdk_session_id, **options)
+            call = asyncio.wait_for(
+                client.resume_session(sdk_session_id, **options), timeout=_RESUME_S
             )
+            raw = await self._beside_terminated(live, call)
         except SdkFailure as failure:
             _clear_slot(slot)
             if isinstance(failure.__cause__, runtime.SessionNotFound):
@@ -738,6 +753,7 @@ class Runner:
             return
         task = asyncio.get_running_loop().create_task(self._abort_idle(session_id, connected))
         self._idle_abort[session_id] = task
+        self._idle_abort_acct[session_id] = connected.account_id
         self._tasks.add(task)
         task.add_done_callback(self._done)
 
@@ -754,7 +770,7 @@ class Runner:
             try:
                 with _sdk():
                     unsubscribe = connected.session.on(on_event)
-                ok = await self._send_idle_abort(connected.session, ack)
+                ok = await self._send_idle_abort(connected, ack)
             except (RuntimeDied, SdkFailure) as error:
                 _LOG.warning("IQ idle abort failed (%s).", _category(error))
             finally:
@@ -764,39 +780,58 @@ class Runner:
                 and any(each.fresh is connected and not each.end.done() for each in connected.watch)
             )
             if not ok and active:
-                if self._connected.get(session_id) is connected:
-                    del self._connected[session_id]
-                current = asyncio.current_task()
-                for each in tuple(connected.watch):
-                    each.termination = current
-                    each.latch(each.death())
-                await self._terminate(connected.account_id)
+                await self._terminate_idle(session_id, connected)
             return ok
         finally:
             if self._idle_abort.get(session_id) is asyncio.current_task():
                 del self._idle_abort[session_id]
+                self._idle_abort_acct.pop(session_id, None)
             _cancel_all(self._idle_held.pop(session_id, None))
 
-    async def _send_idle_abort(self, session: IqSession, ack: asyncio.Event) -> bool:
+    async def _terminate_idle(self, session_id: str, connected: _Connected) -> None:
+        if self._connected.get(session_id) is connected:
+            del self._connected[session_id]
+        current = asyncio.current_task()
+        for each in tuple(connected.watch):
+            _track_termination(each, current)
+            each.latch(each.death())
+        gone = self._terminated.get(connected.account_id)
+        if gone is None or not gone.is_set():
+            await self._terminate(connected.account_id)
+
+    async def _send_idle_abort(self, connected: _Connected, ack: asyncio.Event) -> bool:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _ABORT_S
-        with _sdk():
-            abort_task = asyncio.ensure_future(session.abort())
-        await asyncio.wait({abort_task}, timeout=_ABORT_S)
-        if not abort_task.done():
-            abort_task.add_done_callback(_idle_abort_late)
-            abort_task.cancel()
+        gone = self._terminated.setdefault(connected.account_id, asyncio.Event())
+        if gone.is_set():
             return False
-        if abort_task.cancelled():
-            return False
-        with _sdk():
-            abort_task.result()
-        remaining = max(0.0, deadline - loop.time())
-        if not ack.is_set() and remaining > 0:
-            waiter = asyncio.ensure_future(ack.wait())
-            await asyncio.wait({waiter}, timeout=remaining)
-            waiter.cancel()
-        return ack.is_set()
+        waiting: asyncio.Future[Any] = asyncio.ensure_future(gone.wait())
+        abort_task: asyncio.Future[Any] | None = None
+        waiter: asyncio.Future[Any] | None = None
+        try:
+            with _sdk():
+                abort_task = asyncio.ensure_future(connected.session.abort())
+            await asyncio.wait(
+                {abort_task, waiting}, timeout=_ABORT_S, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not abort_task.done() or abort_task.cancelled():
+                return False
+            with _sdk():
+                abort_task.result()
+            remaining = max(0.0, deadline - loop.time())
+            if not ack.is_set() and not gone.is_set() and remaining > 0:
+                waiter = asyncio.ensure_future(ack.wait())
+                await asyncio.wait(
+                    {waiter, waiting}, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+                )
+            return ack.is_set()
+        finally:
+            waiting.cancel()
+            if waiter is not None:
+                waiter.cancel()
+            if abort_task is not None and not abort_task.done():
+                abort_task.add_done_callback(_idle_abort_late)
+                abort_task.cancel()
 
     async def _wait_idle_abort(self, live: _Live) -> bool:
         task = self._idle_abort.get(live.session_id)
@@ -810,6 +845,7 @@ class Runner:
             return False
         if self._idle_abort.get(live.session_id) is task:
             del self._idle_abort[live.session_id]
+            self._idle_abort_acct.pop(live.session_id, None)
         if live.end.done():
             return False
         if live.early is not None:
@@ -1002,7 +1038,8 @@ class Runner:
         deadline = loop.time() + _ABORT_S
         if live.sent and live.session is not None and not live.end.done():
             call = self._beside_terminated(live, live.session.abort())
-            abort = live.termination = asyncio.ensure_future(call)  # the last act waits (PD-1a-42)
+            abort = asyncio.ensure_future(call)  # the last act waits (PD-1a-42)
+            _track_termination(live, abort)
             try:
                 await asyncio.wait({abort}, timeout=_ABORT_S)  # a pending abort is not cancelled
                 if not abort.done():
@@ -1018,16 +1055,22 @@ class Runner:
             finished.cancel()
         if live.finished.is_set():
             return
+        term = asyncio.ensure_future(self._terminate(live.account_id))
         for each in {live, *(live.watch or ())}:  # the runners on its client (V-2, R23-18)
+            _track_termination(each, term)
+            _track_wait(each, self._idle_abort.get(each.session_id))
             each.latch(each.death())
-        live.termination = asyncio.ensure_future(self._terminate(live.account_id))
-        await asyncio.wait({live.termination})
+        await asyncio.wait({term})
 
     async def _terminate(self, account: int) -> None:
         """Mark the account terminated, which wakes every runner with SDK calls on its client,
         then terminate the runtime. Each runner ends its own message (V-2)."""
         gone = self._terminated.setdefault(account, asyncio.Event())
         gone.set()
+        current = asyncio.current_task()
+        for sid, task in list(self._idle_abort.items()):
+            if self._idle_abort_acct.get(sid) == account and task is not current:
+                task.cancel()
         try:
             await self.runtime.terminate(account)
             _LOG.warning("IQ runtime terminated (unacknowledged end).")
