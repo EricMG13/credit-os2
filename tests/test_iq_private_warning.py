@@ -126,13 +126,13 @@ def test_file_cap_zip_bomb_unreadable_and_zero_leak_logs(
     with e1.cs.read() as db:
         assert scan(db, e1.fd, 1, "12.34") == wr(0, True)
     monkeypatch.setattr(private_warning, "MAX_TOTAL_BYTES", 4096)
-    z, m9 = bytearray(_shared_pptx(1, 500)), bytearray(_shared_pptx(1, 500))
+    z, m9, rep = bytearray(_shared_pptx(1, 500)), bytearray(_shared_pptx(1, 500)), None
     z[z.rfind(b"PK\x03\x04") + 62] ^= 0xFF
     m9[m9.rfind(b"PK\x03\x04") + 8] = m9[m9.rfind(b"PK\x01\x02") + 10] = 9
     for nm, b, ex in (("bad.pptx", z, "(error)"), ("m9.pptx", m9, "NotImplementedError")):
-        p = e1.put(e1.p1, nm, bytes(b), replaces=None if nm == "bad.pptx" else p.id)
+        rep = e1.put(e1.p1, nm, bytes(b), replaces=rep).id
         with e1.cs.read() as db:
-            assert scan(db, e1.fd, 1, "12.34") == wr(0, True) and ex in caplog.text
+            assert rep and scan(db, e1.fd, 1, "12.34") == wr(0, True) and ex in caplog.text
 
 
 def test_spend_hold_and_atomic_flags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
