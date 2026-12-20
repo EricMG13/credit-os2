@@ -8,39 +8,21 @@ import logging
 import os
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from deploy_workflow import library_index
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.handoff_contract import AdmittedSignalSet
-from deploy_workflow.iq import chat, install, labels, schema_1b, session_locks, signal_carry
-from deploy_workflow.iq.chat import Cite
+from deploy_workflow.iq import chat, install, labels, release, safelog, schema_1b, signal_carry
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.release import (
-    WITHHELD,
-    ReleaseDeps,
-    ReleaseOutcome,
-    RunWithheld,
-    SessionLocks,
-    WithheldOutcome,
-    can_resume,
-    check_first_send,
-    release_result,
-    run_sources,
-)
-from deploy_workflow.iq.signal_carry import (
-    CAUSE,
-    Carried,
-    Holder,
-    NoLongerPermitted,
-    Release,
-    ToolResult,
-    Withhold,
-)
+from deploy_workflow.iq.release import ReleaseOutcome, RunWithheld, WithheldOutcome, release_result
+from deploy_workflow.iq.session_locks import SessionLocks as ExpectedLocks
+from deploy_workflow.iq.signal_carry import CAUSE, Carried, Holder, ToolResult
 from deploy_workflow.iq.spend import TOO_LONG, Hold
 from deploy_workflow.iq.store import Store
 from deploy_workflow.owners import cpos_history
@@ -76,7 +58,7 @@ def _revoke_in(sig_dir: Path, source: Carried) -> None:
 
 def _setup_iq(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[ChatStore, Path, ReleaseDeps]:
+) -> tuple[ChatStore, Path, release.ReleaseDeps]:
     iq_dir, sig_dir = tmp_path / "iq", tmp_path / "sig"
     iq_dir.mkdir()
     sig_dir.mkdir()
@@ -86,7 +68,7 @@ def _setup_iq(
     Store(iq_dir)
     cs = ChatStore(iq_dir)
     install.ensure(iq_dir, schema_1b.FAMILY)
-    return cs, sig_dir, ReleaseDeps(cs, sig_dir, lambda: LATER)
+    return cs, sig_dir, release.ReleaseDeps(cs, sig_dir, lambda: LATER)
 
 
 def _started(
@@ -110,11 +92,8 @@ def _started(
     gen = chat.acquire_generation(db, answer.id)
     assert gen is not None and chat.begin_send(db, answer.id, gen, 8, now=NOW)
     db.execute("UPDATE sessions SET context_bytes = ? WHERE id = ?", (context, session.id))
-    hold_args: tuple[Any, ...] = (
-        hold_id, 1, answer.id, "2026-12", model, 8, 2, 1_050_000, Decimal(16),
-        None, None, "held", False,
-    )
-    return session.id, answer.id, Hold(*hold_args)
+    h = (hold_id, 1, answer.id, "2026-12", model, 8, 2, 1_050_000, Decimal(16))
+    return session.id, answer.id, Hold(*h, None, None, "held", False)
 
 
 def _rows(db: sqlite3.Connection) -> list[list[tuple[Any, ...]]]:
@@ -131,10 +110,7 @@ def _sandbox(text: str, *sources: Carried) -> ToolResult:
 
 
 def _forbid_signal_open(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail_open(_root: Path) -> sqlite3.Connection:
-        pytest.fail("closed session must not read Signal")
-
-    monkeypatch.setattr(signal_carry, "open_signal_ro", fail_open)
+    monkeypatch.setattr(signal_carry, "open_signal_ro", lambda _r: pytest.fail("must not read"))
 
 
 def _run(tmp_path: Path) -> Path:
@@ -169,7 +145,7 @@ def _sealed(items: list[dict[str, Any]], *, store_id: str | None = STORE_ID) -> 
 
 
 def test_session_locks_is_reexported() -> None:
-    assert SessionLocks is session_locks.SessionLocks
+    assert release.SessionLocks is ExpectedLocks and "SessionLocks" in release.__all__
 
 
 def test_first_send_check_is_the_last_statement_before_the_hold(
@@ -180,23 +156,19 @@ def test_first_send_check_is_the_last_statement_before_the_hold(
     with cs.write() as db:
         s = chat.new_session(db, 1, LUNA, context_bytes=0, now=NOW)
         _, answer = chat.add_turn(db, s, text="Q", pins=(), raise_private=False, now=NOW)
+        _, other_ans_id, _ = _started(db)
         signal_carry.carry(db, Holder("session", s.id), (source,), now=NOW)
     order: list[str] = []
-    real_copy, real_before_send = signal_carry.copy, signal_carry.before_send
-
-    def spy_copy(db: sqlite3.Connection, src: Holder, dst: Holder, *, now: datetime) -> int:
-        order.append("copy")
-        return real_copy(db, src, dst, now=now)
-
-    def spy_before_send(root: Path, sources: tuple[Carried, ...]) -> None:
-        order.append("before_send")
-        real_before_send(root, sources)
-
-    monkeypatch.setattr(signal_carry, "copy", spy_copy)
-    monkeypatch.setattr(signal_carry, "before_send", spy_before_send)
+    rc, rb = signal_carry.copy, signal_carry.before_send
+    monkeypatch.setattr(signal_carry, "copy", lambda *a, **k: order.append("copy") or rc(*a, **k))
+    monkeypatch.setattr(signal_carry, "before_send", lambda *a: order.append("send") or rb(*a))
     with cs.write() as db:
-        check_first_send(db, sig_dir, s.id, answer.id, now=NOW)
-        assert order == ["copy", "before_send"]
+        for bad_mid in (other_ans_id, 999_999):
+            with pytest.raises(ValueError, match="does not belong to session"):
+                release.check_first_send(db, sig_dir, s.id, bad_mid, now=NOW)
+        assert signal_carry.carried(db, (Holder("message", other_ans_id),)) == ()
+        release.check_first_send(db, sig_dir, s.id, answer.id, now=NOW)
+        assert order == ["copy", "send"]
         assert signal_carry.carried(db, (Holder("message", answer.id),)) == (source,)
         chat.set_state(db, answer.id, "stopped", now=NOW)
     _revoke_in(sig_dir, source)
@@ -204,17 +176,15 @@ def test_first_send_check_is_the_last_statement_before_the_hold(
         _, a2 = chat.add_turn(
             db, chat.session(db, s.id), text="Q2", pins=(), raise_private=False, now=LATER
         )
-        with pytest.raises(NoLongerPermitted) as refused:
-            with chat._savepoint(db):
-                check_first_send(db, sig_dir, s.id, a2.id, now=LATER)
+        with pytest.raises(signal_carry.NoLongerPermitted) as refused, chat._savepoint(db):
+            release.check_first_send(db, sig_dir, s.id, a2.id, now=LATER)
         assert refused.value.confirmed is True
         assert signal_carry.carried(db, (Holder("message", a2.id),)) == ()
         signal_carry.close(db, s.id, a2.id, now=LATER)
     _forbid_signal_open(monkeypatch)
-    with cs.write() as db:
-        with pytest.raises(NoLongerPermitted) as closed_refused:
-            check_first_send(db, sig_dir, s.id, a2.id, now=LATER)
-        assert closed_refused.value.confirmed is True
+    with cs.write() as db, pytest.raises(signal_carry.NoLongerPermitted) as closed_refused:
+        release.check_first_send(db, sig_dir, s.id, a2.id, now=LATER)
+    assert closed_refused.value.confirmed is True
 
 
 def test_record_is_committed_before_release_returns(
@@ -228,20 +198,17 @@ def test_record_is_committed_before_release_returns(
     after: list[str] = []
     real_br, real_write = signal_carry.before_release, cs.write
 
-    def tracked_write() -> Any:
-        after.append("write")
-        return real_write()
-
-    def spy_br(root: Path, sources: tuple[Carried, ...]) -> Release | Withhold:
+    def spy_br(root: Path, sources: tuple[Carried, ...]) -> Any:
         with cs.read() as ro:
-            seen.append((
+            row = (
                 signal_carry.carried(ro, (Holder("session", sid),)),
                 signal_carry.carried(ro, (Holder("message", mid),)),
                 chat.session(ro, sid).context_bytes,
                 chat.transcript(ro, sid)[-1].host_requests,
-            ))
+            )
+            seen.append(row)
         res = real_br(root, sources)
-        monkeypatch.setattr(cs, "write", tracked_write)
+        monkeypatch.setattr(cs, "write", lambda: after.append("write") or real_write())
         return res
 
     monkeypatch.setattr(signal_carry, "before_release", spy_br)
@@ -261,7 +228,7 @@ def test_release_checks_last_before_the_handoff(
         sid, mid, hold = _started(db)
     assert release_result(deps, sid, mid, _host("R", source), hold) == WithheldOutcome(CAUSE, True)
     with cs.read() as db:
-        assert signal_carry.closed(db, sid) is True and can_resume(db, sid) is False
+        assert signal_carry.closed(db, sid) is True and release.can_resume(db, sid) is False
 
 
 def test_a_permitted_release_then_a_revocation_withholds_the_next(
@@ -309,7 +276,7 @@ def test_a_later_message_inherits_the_sessions_records(
     with cs.write() as db:
         chat.set_state(db, m1, "complete", now=LATER)
         _, m2, h2 = _started(db, session=chat.session(db, s1))
-        check_first_send(db, sig_dir, s1, m2, now=LATER)
+        release.check_first_send(db, sig_dir, s1, m2, now=LATER)
         assert signal_carry.carried(db, (Holder("message", m2),)) == (source_a,)
     assert release_result(deps, s1, m2, _host("Two", source_b), h2) == ReleaseOutcome("Two", 2)
     with cs.read() as db:
@@ -322,18 +289,19 @@ def test_a_run_with_signal_authority_is_withheld(tmp_path: Path) -> None:
     run_dir = _run(tmp_path)
     digest = _write_manifest(run_dir, _sealed([_item()]))
     with pytest.raises(RunWithheld) as exc:
-        run_sources(run_dir, digest)
-    assert exc.value.code == WITHHELD == "signal_run_withheld" and str(exc.value) == WITHHELD
+        release.run_sources(run_dir, digest)
+    assert exc.value.code == release.WITHHELD == "signal_run_withheld"
+    assert str(exc.value) == release.WITHHELD and exc.value.__cause__ is None
 
 
 def test_a_run_read_names_its_published_delivery(tmp_path: Path) -> None:
     run_dir = _run(tmp_path)
     empty_sha = _write_manifest(run_dir, _sealed([]))
     _write_manifest(run_dir, _sealed([_item()]))
-    assert run_sources(run_dir, empty_sha) == ()
+    assert release.run_sources(run_dir, empty_sha) == ()
     (run_dir / f"delivery-{empty_sha}.json").write_text('{"tampered": true}', encoding="utf-8")
     with pytest.raises(RunWithheld):
-        run_sources(run_dir, empty_sha)
+        release.run_sources(run_dir, empty_sha)
 
 
 def test_an_unsealed_delivery_is_withheld(tmp_path: Path) -> None:
@@ -341,13 +309,14 @@ def test_an_unsealed_delivery_is_withheld(tmp_path: Path) -> None:
     digest = _write_manifest(run_dir, {"files": {}})
     assert cpos_history.run_signal_authority(run_dir, digest) == AdmittedSignalSet()
     with pytest.raises(RunWithheld) as exc:
-        run_sources(run_dir, digest)
-    assert exc.value.code == WITHHELD
+        release.run_sources(run_dir, digest)
+    assert exc.value.code == release.WITHHELD
+    assert exc.value.__cause__ is None and exc.value.__context__ is None
 
 
 def test_a_sealed_empty_authority_is_admitted(tmp_path: Path) -> None:
     run_dir = _run(tmp_path)
-    assert run_sources(run_dir, _write_manifest(run_dir, _sealed([]))) == ()
+    assert release.run_sources(run_dir, _write_manifest(run_dir, _sealed([]))) == ()
 
 
 def test_after_the_witness_a_run_read_carries_its_authority(
@@ -357,9 +326,9 @@ def test_after_the_witness_a_run_read_carries_its_authority(
     item = _item(7, used_excerpt=True, ai_epoch=2, excerpt_epoch=3)
     digest = _write_manifest(run_dir, _sealed([item]))
     monkeypatch.setattr(signal_carry, "SG3_WITNESSED", True)
-    assert run_sources(run_dir, digest) == (Carried(7, "news", URL, True, 2, 3, STORE_ID),)
+    assert release.run_sources(run_dir, digest) == (Carried(7, "news", URL, True, 2, 3, STORE_ID),)
     with pytest.raises(RunWithheld):
-        run_sources(run_dir, _write_manifest(run_dir, _sealed([item], store_id="bad")))
+        release.run_sources(run_dir, _write_manifest(run_dir, _sealed([item], store_id="bad")))
 
 
 def test_a_refused_chat_stays_closed_when_the_source_is_permitted_again(
@@ -369,10 +338,10 @@ def test_a_refused_chat_stays_closed_when_the_source_is_permitted_again(
     source = _admit_in(sig_dir)
     with cs.write() as db:
         sid, mid, hold = _started(db)
-        assert can_resume(db, sid) is True
+        assert release.can_resume(db, sid) is True
     assert release_result(deps, sid, mid, _host("Ok", source), hold) == ReleaseOutcome("Ok", 2)
     with cs.read() as db:
-        assert can_resume(db, sid) is False
+        assert release.can_resume(db, sid) is False
     _revoke_in(sig_dir, source)
     assert release_result(deps, sid, mid, _host("No"), hold) == WithheldOutcome(CAUSE, True)
     with closing(sig_store.open_db(sig_dir)) as signal_db:
@@ -382,7 +351,7 @@ def test_a_refused_chat_stays_closed_when_the_source_is_permitted_again(
     _forbid_signal_open(monkeypatch)
     assert release_result(deps, sid, mid, _host("Retry"), hold) == WithheldOutcome(CAUSE, True)
     with cs.read() as db:
-        assert can_resume(db, sid) is False
+        assert release.can_resume(db, sid) is False
 
 
 def test_a_read_failure_closes_the_chat(
@@ -393,24 +362,32 @@ def test_a_read_failure_closes_the_chat(
     with cs.write() as db:
         s1, m1, h1 = _started(db)
         s2, m2, h2 = _started(db)
+        s3, m3, h3 = _started(db)
+        s4, m4, h4 = _started(db)
+        s5, m5, h5 = _started(db)
     (sig_dir / "signal" / "signal.db").write_bytes(b"corrupt")
     assert release_result(deps, s1, m1, _host("Fail", source), h1) == WithheldOutcome(CAUSE, False)
     with cs.read() as db:
-        assert signal_carry.closed(db, s1) is True and can_resume(db, s1) is False
+        assert signal_carry.closed(db, s1) is True and release.can_resume(db, s1) is False
     secret = f"{sig_dir}/secret-token"
-
-    def boom(_root: Path, _sources: tuple[Carried, ...]) -> Release:
-        raise RuntimeError(secret)
-
-    monkeypatch.setattr(signal_carry, "before_release", boom)
+    monkeypatch.setattr(
+        signal_carry, "before_release", lambda *_a: (_ for _ in ()).throw(RuntimeError(secret))
+    )
     with caplog.at_level(logging.ERROR):
-        assert release_result(deps, s2, m2, _host("Boom", source), h2) == WithheldOutcome(
-            CAUSE, False
-        )
+        got = release_result(deps, s2, m2, _host("Boom", source), h2)
+    assert got == WithheldOutcome(CAUSE, False) and secret not in caplog.text
     assert any(r.levelno == logging.ERROR and "RuntimeError" in r.message for r in caplog.records)
-    assert secret not in caplog.text
+    with monkeypatch.context() as mp:
+        mp.setattr(safelog, "error_frames", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+        assert release_result(deps, s3, m3, _host("L"), h3) == WithheldOutcome(CAUSE, False)
+    withhold = signal_carry.Withhold("x", True)
+    monkeypatch.setattr(signal_carry, "before_release", lambda *_a: withhold)
+    assert release_result(deps, s4, m4, _host("W", source), h4) == WithheldOutcome(CAUSE, True)
+    monkeypatch.setattr(signal_carry, "before_release", lambda *_a: "unexpected")
+    assert release_result(deps, s5, m5, _host("U", source), h5) == WithheldOutcome(CAUSE, False)
     with cs.read() as db:
-        assert signal_carry.closed(db, s2) is True and can_resume(db, s2) is False
+        assert all(signal_carry.closed(db, sid) for sid in (s2, s3, s4, s5))
+        assert release.can_resume(db, s2) is False
 
 
 def test_replaced_file_does_not_carry_sources_or_sandbox_notice(
@@ -427,7 +404,7 @@ def test_replaced_file_does_not_carry_sources_or_sandbox_notice(
             (sid,),
         ).fetchone()[0]
     cited = _sandbox("Secret", new_source)
-    object.__setattr__(cited, "cites", (Cite("P", None, None, file_id),))
+    object.__setattr__(cited, "cites", (chat.Cite("P", None, None, file_id),))
     assert release_result(deps, sid, mid, cited, hold) == ReleaseOutcome(labels.FILE_REPLACED, 2)
     with cs.read() as db:
         assert chat.session(db, sid).label == "public"
@@ -448,14 +425,20 @@ def test_private_tool_result_on_public_session_is_held_and_writes_nothing(
         s1, m1, h1 = _started(db)
         s2, m2, h2 = _started(db, model=OPUS, context=1_045_900)
         before = _rows(db)
-    monkeypatch.setattr(
-        signal_carry, "before_release", lambda *_a: pytest.fail("must not call before_release")
-    )
+    monkeypatch.setattr(signal_carry, "before_release", lambda *_a: pytest.fail("no"))
     pub_long = ToolResult("public", "12345", (source,), "sandbox")
     assert release_result(deps, s1, m1, _sandbox("Secret", source), h1) == labels.Held(
         labels.LABEL_CAUSE
     )
     assert release_result(deps, s2, m2, pub_long, h2) == labels.Held(TOO_LONG)
+    for bad_raw in ([chat.Cite("P", None, None)], (chat.Cite("P", None, None), "bad")):
+        bad_cites: Any = _host("Bad", source)
+        object.__setattr__(bad_cites, "cites", bad_raw)
+        with pytest.raises(TypeError):
+            release_result(deps, s1, m1, bad_cites, h1)
+    bad_origin: Any = ToolResult("public", "Bad", (source,), "remote")
+    with pytest.raises(ValueError, match="origin"):
+        release_result(deps, s1, m1, bad_origin, h1)
     with cs.read() as db:
         assert _rows(db) == before
 
@@ -463,7 +446,8 @@ def test_private_tool_result_on_public_session_is_held_and_writes_nothing(
 def test_sandbox_origin_emits_single_not_checked_notice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cs, _, deps = _setup_iq(tmp_path, monkeypatch)
+    cs, sig_dir, _ = _setup_iq(tmp_path, monkeypatch)
+    deps = release.ReleaseDeps(cs, sig_dir, lambda: LATER.astimezone(timezone(timedelta(hours=2))))
     with cs.write() as db:
         sid, mid, hold = _started(db, private=True)
     assert release_result(deps, sid, mid, _sandbox("Draft"), hold) == ReleaseOutcome("Draft", 2)
@@ -481,40 +465,55 @@ def test_legacy_signal_origins_are_withheld(tmp_path: Path) -> None:
     run_dir, fp = _run(tmp_path), "a" * 64
     attempt_dir = run_dir / "requests" / "CP-0" / fp
     attempt_dir.mkdir(parents=True)
-    req_bytes, resp_bytes = b'{"prompt": "p"}', b"# Handoff"
-    rev_bytes = json.dumps({"issues": [], "response_sha256": _sha(resp_bytes)}).encode("utf-8")
-    (attempt_dir / "1.request.json").write_bytes(req_bytes)
-    (attempt_dir / "1.response.md").write_bytes(resp_bytes)
-    (attempt_dir / "1.review.json").write_bytes(rev_bytes)
+    req, resp = b'{"prompt": "p"}', b"# Handoff"
+    rev = json.dumps({"issues": [], "response_sha256": _sha(resp)}).encode("utf-8")
+    for name, data in (("1.request.json", req), ("1.response.md", resp), ("1.review.json", rev)):
+        (attempt_dir / name).write_bytes(data)
     payload = _sealed([])
     resp_rel = f"requests/CP-0/{fp}/1.response.md"
-    payload["handoffs"] = {"CP-0": {"path": resp_rel, "sha256": _sha(resp_bytes)}}
+    payload["handoffs"] = {"CP-0": {"path": resp_rel, "sha256": _sha(resp)}}
     legacy_keys = ("run_id", "fingerprint", "request_sha256", "response_sha256", "review_sha256")
-    legacy_vals = ("run-old", fp, _sha(req_bytes), _sha(resp_bytes), _sha(rev_bytes))
+    legacy_vals = ("run-old", fp, _sha(req), _sha(resp), _sha(rev))
     payload["legacy_signal_origins"] = {"CP-0": dict(zip(legacy_keys, legacy_vals))}
     digest = _write_manifest(run_dir, payload)
     assert cpos_history.run_signal_authority(run_dir, digest).items == ()
     with pytest.raises(RunWithheld) as exc:
-        run_sources(run_dir, digest)
-    assert exc.value.code == WITHHELD
+        release.run_sources(run_dir, digest)
+    assert exc.value.code == release.WITHHELD and exc.value.__cause__ is None
+    for bad_legacy in (None, [], False, "", 0):
+        bad_payload = {**_sealed([]), "legacy_signal_origins": bad_legacy}
+        with pytest.raises(RunWithheld):
+            release.run_sources(run_dir, _write_manifest(run_dir, bad_payload))
+    empty_legacy = _write_manifest(run_dir, {**_sealed([]), "legacy_signal_origins": {}})
+    assert release.run_sources(run_dir, empty_legacy) == ()
 
 
 def test_invalid_manifest_sha256_and_symlink_folder_rejected_before_path_construction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     run_dir, link_dir = _run(tmp_path), tmp_path / "link"
     link_dir.symlink_to(run_dir)
+    digest = _write_manifest(run_dir, _sealed([]))
 
     def fail_read(*_a: object, **_kw: object) -> Any:
         pytest.fail("must not read")
 
-    monkeypatch.setattr(cpos_history, "run_signal_authority", fail_read)
-    monkeypatch.setattr(cpos_history, "read_pinned", fail_read)
-    for bad in ("", "a" * 63, "A" * 64, "a" * 64 + "\n", "../" + "a" * 61, None, 123):
-        bad_arg: Any = bad
-        with pytest.raises(RunWithheld):
-            run_sources(run_dir, bad_arg)
-    with pytest.raises(RunWithheld):
-        run_sources(link_dir, "a" * 64)
-    with pytest.raises(RunWithheld):
-        run_sources(tmp_path / "missing", "a" * 64)
+    with monkeypatch.context() as mp:
+        mp.setattr(cpos_history, "run_signal_authority", fail_read)
+        mp.setattr(library_index, "read_pinned", fail_read)
+        mp.setattr(release, "read_pinned", fail_read)
+        for bad in ("", "a" * 63, "A" * 64, "a" * 64 + "\n", "../" + "a" * 61, None, 123):
+            bad_arg: Any = bad
+            with pytest.raises(RunWithheld):
+                release.run_sources(run_dir, bad_arg)
+        for folder in (link_dir, tmp_path / "missing"):
+            with pytest.raises(RunWithheld):
+                release.run_sources(folder, "a" * 64)
+    sec = f"{run_dir}/secret.json"
+    monkeypatch.setattr(
+        cpos_history, "run_signal_authority", lambda *_a: (_ for _ in ()).throw(OSError(sec))
+    )
+    with caplog.at_level(logging.ERROR), pytest.raises(RunWithheld) as exc:
+        release.run_sources(run_dir, digest)
+    assert exc.value.__cause__ is None and exc.value.__context__ is None
+    assert sec not in caplog.text and "OSError" in caplog.text
