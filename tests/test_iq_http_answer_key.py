@@ -1274,7 +1274,7 @@ def test_s0_32_refused_store_starts_with_iq_off(service, caplog):
     case.serve()
     assert case.context()["iq_inputs"] is True
     assert case.marks()["issuers"]["P2"] == _badge(has=False, needs=True)
-    assert case.rows("meta") and dict(case.rows("meta"))["schema_version"] == "1"
+    assert case.rows("meta") and dict(case.rows("meta"))["schema_version"] == "2"
 
 
 @pytest.mark.parametrize("reason", ["unknown_version", "not_private", "cannot_open"])
@@ -1291,7 +1291,7 @@ def test_iq_off_reason_codes(service, reason):
             case.iq_path.chmod(0o644)
         else:
             with closing(sqlite3.connect(case.iq_path)) as db, db:
-                db.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
+                db.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
     original, mode = case.iq_path.read_bytes(), case.iq_path.stat().st_mode
     case.serve()
     _check_routes(case, 409, "iq_unavailable", who="admin", reason=reason)

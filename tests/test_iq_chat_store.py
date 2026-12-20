@@ -135,7 +135,7 @@ def test_first_open_copies_then_installs(folder, store):
     meta = _meta(live)
     assert meta["chat_schema_version"] == "1"
     assert meta["chat_schema_sha256"] == DDL_SHA256
-    assert meta["schema_version"] == "1"
+    assert meta["schema_version"] == "2"
     assert meta["schema_hash"] == original_meta["schema_hash"]
     assert store.snapshot(frozenset({"Q1"})) == prior
 
