@@ -79,11 +79,13 @@ function preparationStatus(context: RuntimeContext, signIn: boolean, readOnly: b
   return name ? `Allowed (${name})` : "Analyst name required";
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isModelMap(value: unknown): value is Record<string, string[]> {
   return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
+    isRecord(value) &&
     Object.values(value).every(
       (efforts) => Array.isArray(efforts) && efforts.every((effort) => typeof effort === "string"),
     )

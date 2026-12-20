@@ -249,13 +249,18 @@ def test_a_matching_leftover_copy_is_accepted(tmp_path: Path) -> None:
     assert _version(path) == "4"
 
 
-def _copy_v3_backup(path: Path, backup: Path) -> None:
+def _v3_with_backup(tmp_path: Path) -> tuple[Path, Path, Path]:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    backup = folder / "accounts.db.before-v4"
     live = sqlite3.connect(path)
     with sqlite3.connect(backup) as dest:
         live.backup(dest)
     dest.close()
     live.close()
     backup.chmod(0o600)
+    return folder, path, backup
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX links and modes")
@@ -273,11 +278,7 @@ def test_a_hard_link_to_the_live_store_at_the_backup_path_is_refused(tmp_path: P
 def test_linux_acl_on_an_existing_backup_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
-    backup = folder / "accounts.db.before-v4"
-    _copy_v3_backup(path, backup)
+    folder, path, backup = _v3_with_backup(tmp_path)
 
     def fake_listxattr(target: object = None, *, follow_symlinks: bool = True) -> list[str]:
         return ["system.posix_acl_access"] if str(target) == str(backup) else []
@@ -292,11 +293,7 @@ def test_linux_acl_on_an_existing_backup_is_refused(
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 @pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
 def test_an_existing_backup_with_sidecar_file_is_refused(tmp_path: Path, suffix: str) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
-    backup = folder / "accounts.db.before-v4"
-    _copy_v3_backup(path, backup)
+    folder, path, backup = _v3_with_backup(tmp_path)
     backup.with_name(backup.name + suffix).write_bytes(b"")
     with pytest.raises(store.StoreError, match="move that old copy aside"):
         store.open_db(folder)
@@ -305,41 +302,46 @@ def test_an_existing_backup_with_sidecar_file_is_refused(tmp_path: Path, suffix:
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 def test_a_wal_mode_existing_backup_is_refused(tmp_path: Path) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
-    backup = folder / "accounts.db.before-v4"
-    _copy_v3_backup(path, backup)
+    folder, path, backup = _v3_with_backup(tmp_path)
     wal_backup = sqlite3.connect(backup)
     wal_backup.execute("PRAGMA journal_mode=WAL")
     wal_backup.close()
     backup.chmod(0o600)
-    for suffix in ("-wal", "-shm", "-journal"):
-        assert not backup.with_name(backup.name + suffix).exists()
+    sidecars = ("-wal", "-shm", "-journal")
+    assert not any(backup.with_name(backup.name + s).exists() for s in sidecars)
     with pytest.raises(store.StoreError, match="move that old copy aside"):
         store.open_db(folder)
-    for suffix in ("-wal", "-shm", "-journal"):
-        assert not backup.with_name(backup.name + suffix).exists()
+    assert not any(backup.with_name(backup.name + s).exists() for s in sidecars)
     assert _version(path) == "3"
 
 
 @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="requires O_NOFOLLOW")
-def test_fsync_path_uses_o_nofollow_on_posix(
+def test_fsync_and_backup_copy_use_o_nofollow_and_private_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    target = tmp_path / "file.db"
-    target.write_bytes(b"ok")
-    seen_flags: list[int] = []
-    real_open = os.open
+    folder, path, backup = _v3_with_backup(tmp_path)
+    opened: list[int] = []
+    seen_uris: list[object] = []
+    real_open, real_connect = os.open, sqlite3.connect
 
     def recording_open(file: object, flags: int, *args: int) -> int:
-        seen_flags.append(flags)
+        if file == backup:
+            opened.append(flags)
         return real_open(file, flags, *args)  # type: ignore[arg-type]
+
+    def recording_connect(dst: object, *args: object, **kwargs: object) -> sqlite3.Connection:
+        seen_uris.append(dst)
+        return real_connect(dst, *args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(store, "_IS_WINDOWS", False)
     monkeypatch.setattr(store.os, "open", recording_open)
-    store._fsync_path(target)
-    assert seen_flags and seen_flags[0] & os.O_NOFOLLOW == os.O_NOFOLLOW
+    monkeypatch.setattr(store.sqlite3, "connect", recording_connect)
+    store._fsync_path(backup)
+    store.open_db(folder).close()
+    assert _version(path) == "4"
+    assert len(opened) == 3 and all(flags & os.O_NOFOLLOW == os.O_NOFOLLOW for flags in opened)
+    assert any(isinstance(u, str) and u.endswith("backup.db?mode=ro") for u in seen_uris)
+    assert not any(backup.as_uri() in str(u) for u in seen_uris)
 
 
 def test_unbuilt_front_page_error_names_the_env_var(tmp_path: Path) -> None:

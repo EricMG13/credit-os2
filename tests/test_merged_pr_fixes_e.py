@@ -87,16 +87,6 @@ def test_period_label_header_sets_two_columns_so_note_ref_is_exempt(header: str)
         "Year ended 31 December 2023 2022",
         "Year ended December 31, 2025 2024",
         "In millions, except note per share 2023 2022",
-    ],
-)
-def test_note_ref_not_exempt_without_notes_column_in_header(header: str) -> None:
-    with pytest.raises(ToolError, match=r"line:2 of s1"):
-        line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
-
-
-@pytest.mark.parametrize(
-    "header",
-    [
         "12,5 2023 2022",
         "12,5 Notes 2023 2022",
         "(note 5) 2023 2022",
@@ -110,7 +100,7 @@ def test_note_ref_not_exempt_without_notes_column_in_header(header: str) -> None
         "(foo) (bar) 2023 2022",
     ],
 )
-def test_non_alphabetic_and_parenthesized_non_period_headers_set_no_columns(header: str) -> None:
+def test_non_notes_or_invalid_period_headers_do_not_exempt_note_ref(header: str) -> None:
     with pytest.raises(ToolError, match=r"line:2 of s1"):
         line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
 
@@ -126,17 +116,15 @@ def test_non_alphabetic_and_parenthesized_non_period_headers_set_no_columns(head
     ],
 )
 def test_unreadable_cells_with_double_spaces_or_pipes_are_refused(row: str) -> None:
-    header = "Year ended 31 December 2023 2022"
     with pytest.raises(ToolError, match=r"line:2 of s1"):
-        line_table(_spans([header, row]), "line:1-2", "s1")
+        line_table(_spans(["Year ended 31 December 2023 2022", row]), "line:1-2", "s1")
 
 
 def test_is_period_label_is_public_on_statement_extract() -> None:
     from deploy_vii.statement_extract import _is_period_label, is_period_label
 
     assert is_period_label is _is_period_label
-    assert is_period_label("")
-    assert is_period_label("Year ended December 31,")
+    assert is_period_label("") and is_period_label("Year ended December 31,")
     assert not is_period_label("Senior Notes")
 
 

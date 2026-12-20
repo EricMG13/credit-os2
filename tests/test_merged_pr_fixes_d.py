@@ -38,44 +38,21 @@ def test_carry_rolls_back_a_file_whose_identity_read_fails(layout, tmp_path, mon
     assert _held(layout, sid) == {}
 
 
-def test_carry_rolls_back_newly_placed_file_when_touch_raises_oserror(
-    layout, tmp_path, monkeypatch
-):
+@pytest.mark.parametrize("exc", [OSError("disk read-only"), KeyboardInterrupt("stop")])
+def test_carry_rolls_back_newly_placed_file_when_touch_fails(layout, tmp_path, monkeypatch, exc):
     src = _source(tmp_path, **{"a.txt": b"one", "b.txt": b"two"})
     sid = new(layout)
-    real_touch = submissions._touch
-    touches = 0
+    real_touch, touches = submissions._touch, 0
 
     def failing_touch(folder):
         nonlocal touches
         touches += 1
         if touches >= 2:
-            raise OSError("disk read-only")
+            raise exc
         real_touch(folder)
 
     monkeypatch.setattr(submissions, "_touch", failing_touch)
-    with pytest.raises(OSError, match="disk read-only"):
-        submissions.carry(layout, sid, src)
-    assert _held(layout, sid) == {}
-
-
-def test_carry_rolls_back_newly_placed_file_on_interrupt_after_place(
-    layout, tmp_path, monkeypatch
-):
-    src = _source(tmp_path, **{"a.txt": b"one", "b.txt": b"two"})
-    sid = new(layout)
-    real_touch = submissions._touch
-    touches = 0
-
-    def interrupted_touch(folder):
-        nonlocal touches
-        touches += 1
-        if touches == 2:
-            raise KeyboardInterrupt("stop")
-        real_touch(folder)
-
-    monkeypatch.setattr(submissions, "_touch", interrupted_touch)
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(type(exc)):
         submissions.carry(layout, sid, src)
     assert _held(layout, sid) == {}
 
@@ -83,55 +60,54 @@ def test_carry_rolls_back_newly_placed_file_on_interrupt_after_place(
 @dataclass(eq=False)
 class _FakeChild:
     pid: int
+    kill_error: OSError | None = None
+    events: list[tuple[str, int, int]] | None = None
     returncode: int | None = None
     killed: int = 0
-    kill_error: OSError | None = None
-    events: list[tuple[str, int]] | None = None
 
     def kill(self) -> None:
         self.killed += 1
         if self.events is not None:
-            self.events.append(("kill", self.pid))
+            self.events.append(("kill", self.pid, 0))
         if self.kill_error is not None:
             raise self.kill_error
 
 
-def test_interrupt_kills_the_codex_childs_own_group_never_the_drivers(monkeypatch):
-    # #18: Codex leads its own session; an interrupt must reach its descendants too.
+def _interrupt_children(
+    monkeypatch, events: list[tuple[str, int, int]], *children: _FakeChild
+) -> None:
     from tools import host_codex_driver as driver
 
-    events: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        driver.os,
+        "killpg",
+        lambda pgid, sig: events.append(("killpg", pgid, sig)),
+    )
+    state = driver.Driver.__new__(driver.Driver)
+    state._lock, state._children = driver.Lock(), set(children)
+    state._interrupt()
+
+
+def test_interrupt_kills_the_codex_childs_own_group_never_the_drivers(monkeypatch):
+    # #18: Codex leads its own session; an interrupt must reach its descendants too.
+    events: list[tuple[str, int, int]] = []
     child = _FakeChild(pid=os.getpid() + 100000, events=events)
     shell = _FakeChild(pid=os.getpgrp(), events=events)
-    groups: list[tuple[int, int]] = []
-
-    def fake_killpg(pgid: int, sig: int) -> None:
-        events.append(("killpg", pgid))
-        groups.append((pgid, sig))
-
-    monkeypatch.setattr(driver.os, "killpg", fake_killpg)
-    state = driver.Driver.__new__(driver.Driver)
-    state._lock = driver.Lock()
-    state._children = {child, shell}
-    state._interrupt()
-    assert groups == [(child.pid, signal.SIGKILL)]
-    assert child.killed == 1
-    assert shell.killed == 1
-    assert events.index(("killpg", child.pid)) < events.index(("kill", child.pid))
+    _interrupt_children(monkeypatch, events, child, shell)
+    assert [(p, s) for k, p, s in events if k == "killpg"] == [(child.pid, signal.SIGKILL)]
+    assert child.killed == 1 and shell.killed == 1
+    killpg_idx = events.index(("killpg", child.pid, signal.SIGKILL))
+    assert killpg_idx < events.index(("kill", child.pid, 0))
 
 
 def test_interrupt_continues_killing_remaining_children_on_oserror(monkeypatch, capsys):
-    from tools import host_codex_driver as driver
-
     failing = _FakeChild(pid=os.getpid() + 100001, kill_error=OSError("already exited"))
     survivor = _FakeChild(pid=os.getpid() + 100002)
-    groups: list[tuple[int, int]] = []
-    monkeypatch.setattr(driver.os, "killpg", lambda pgid, sig: groups.append((pgid, sig)))
-    state = driver.Driver.__new__(driver.Driver)
-    state._lock = driver.Lock()
-    state._children = {failing, survivor}
-    state._interrupt()
-    assert failing.killed == 1
-    assert survivor.killed == 1
-    assert set(groups) == {(failing.pid, signal.SIGKILL), (survivor.pid, signal.SIGKILL)}
+    events: list[tuple[str, int, int]] = []
+    _interrupt_children(monkeypatch, events, failing, survivor)
+    assert failing.killed == 1 and survivor.killed == 1
+    assert set(events) == {
+        ("killpg", failing.pid, signal.SIGKILL),
+        ("killpg", survivor.pid, signal.SIGKILL),
+    }
     assert "already exited" in capsys.readouterr().err

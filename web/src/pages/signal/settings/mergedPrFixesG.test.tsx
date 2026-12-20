@@ -64,12 +64,10 @@ it.each(["", "   "])("falls back safely when invite_expires_at is %j", async (ex
   expect(screen.queryByText(/^Invited · until\b/u)).toBeNull();
 });
 
-it("keeps the invite dialog open on Escape and backdrop click, closes on Done", async () => {
-  const expires = "2026-12-21T12:00:00+00:00";
-  const issued = invitedRow(expires);
+async function openInviteDialog(expires: string, code: string, pickProfile = false) {
   stub([adminRow], () =>
     Response.json(
-      { account: issued, invite: { code: "CODE-ONCE-1234", expires_at: expires } },
+      { account: invitedRow(expires), invite: { code, expires_at: expires } },
       { status: 201 },
     ),
   );
@@ -82,21 +80,23 @@ it("keeps the invite dialog open on Escape and backdrop click, closes on Done", 
   fireEvent.change(form.getByRole("textbox", { name: /^Work email(?:\s*\*)?$/u }), {
     target: { value: "ben@example.org" },
   });
-  fireEvent.click(form.getByRole("button", { name: /\bProfile\b/u }));
-  fireEvent.click(await screen.findByRole("option", { name: "Analyst" }));
+  if (pickProfile) {
+    fireEvent.click(form.getByRole("button", { name: /\bProfile\b/u }));
+    fireEvent.click(await screen.findByRole("option", { name: "Analyst" }));
+  }
   fireEvent.click(form.getByRole("button", { name: "Create invite" }));
-  const dialog = await screen.findByRole("dialog", { name: "Invite code for Ben Example" });
+  return screen.findByRole("dialog", { name: "Invite code for Ben Example" });
+}
+
+it("keeps the invite dialog open on Escape and backdrop click, closes on Done", async () => {
+  const dialog = await openInviteDialog("2026-12-21T12:00:00+00:00", "CODE-ONCE-1234", true);
   fireEvent.keyDown(dialog, { key: "Escape" });
   fireEvent.keyUp(dialog, { key: "Escape" });
   const overlay = dialog.closest("[class*='bg-overlay']");
-  expect(overlay).not.toBeNull();
   expect(overlay).toHaveClass("fixed", "inset-0");
   if (!overlay) throw new Error("Expected modal overlay");
-  fireEvent.pointerDown(overlay);
-  fireEvent.mouseDown(overlay);
-  fireEvent.pointerUp(overlay);
-  fireEvent.mouseUp(overlay);
-  fireEvent.click(overlay);
+  for (const ev of ["pointerDown", "mouseDown", "pointerUp", "mouseUp", "click"] as const)
+    fireEvent[ev](overlay);
   await waitFor(() => {
     expect(screen.getByText("CODE-ONCE-1234")).toBeVisible();
   });
@@ -107,24 +107,7 @@ it("keeps the invite dialog open on Escape and backdrop click, closes on Done", 
 });
 
 it("shows Invite expiry unavailable in the invite dialog for whitespace", async () => {
-  const issued = invitedRow("   ");
-  stub([adminRow], () =>
-    Response.json(
-      { account: issued, invite: { code: "CODE-ONCE-9999", expires_at: "   " } },
-      { status: 201 },
-    ),
-  );
-  render(<AccountsSection profileType="admin" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Invite someone" }));
-  const form = within(await screen.findByRole("dialog"));
-  fireEvent.change(form.getByRole("textbox", { name: /^Full name(?:\s*\*)?$/u }), {
-    target: { value: "Ben Example" },
-  });
-  fireEvent.change(form.getByRole("textbox", { name: /^Work email(?:\s*\*)?$/u }), {
-    target: { value: "ben@example.org" },
-  });
-  fireEvent.click(form.getByRole("button", { name: "Create invite" }));
-  const dialog = await screen.findByRole("dialog", { name: "Invite code for Ben Example" });
+  const dialog = await openInviteDialog("   ", "CODE-ONCE-9999");
   expect(within(dialog).getByText(/Invite expiry unavailable\./u)).toBeVisible();
   expect(within(dialog).queryByText(/Valid until\b/u)).toBeNull();
 });
