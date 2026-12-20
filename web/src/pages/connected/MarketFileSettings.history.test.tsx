@@ -71,7 +71,7 @@ it("U11-M02 keeps the retention label stable and sends an immediate write beside
   ]);
 });
 
-it("shows the compaction note after a purge whose compaction is pending", async () => {
+async function purgeHeldHistory(compaction: Record<string, unknown> = {}) {
   const held = {
     retain: true,
     revision: 0,
@@ -80,69 +80,38 @@ it("shows the compaction note after a purge whose compaction is pending", async 
     latest_date: "2026-12-05",
   };
   const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
-  const note = "The market store file is waiting to be compacted.";
-  const replies = [
-    status({ rv_history: held }),
-    status({ rv_history: empty, compactionPending: true, compactionNote: note }),
-  ];
+  const replies = [status({ rv_history: held }), status({ rv_history: empty, ...compaction })];
   stubFetch((_, i) => ({ body: replies[i] }));
   render(<MarketFileSettings />);
   press(await screen.findByRole("button", { name: "Purge stored RV history" }));
   const dialog = await screen.findByRole("alertdialog");
   press(within(dialog).getByRole("button", { name: "Confirm purge" }));
   expect(await screen.findByText("RV history purged.")).toBeInTheDocument();
+}
+
+it("shows the compaction note after a purge whose compaction is pending", async () => {
+  const note = "The market store file is waiting to be compacted.";
+  await purgeHeldHistory({ compactionPending: true, compactionNote: note });
   expect(screen.getByText(note)).toBeInTheDocument();
 });
 
 it("shows no compaction note when the purge compacted", async () => {
-  const held = {
-    retain: true,
-    revision: 0,
-    snapshot_count: 2,
-    earliest_date: "2026-12-04",
-    latest_date: "2026-12-05",
-  };
-  const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
-  const replies = [status({ rv_history: held }), status({ rv_history: empty })];
-  stubFetch((_, i) => ({ body: replies[i] }));
-  render(<MarketFileSettings />);
-  press(await screen.findByRole("button", { name: "Purge stored RV history" }));
-  const dialog = await screen.findByRole("alertdialog");
-  press(within(dialog).getByRole("button", { name: "Confirm purge" }));
-  expect(await screen.findByText("RV history purged.")).toBeInTheDocument();
+  await purgeHeldHistory();
   expect(screen.queryByText(/waiting to be compacted/)).not.toBeInTheDocument();
   expect(screen.queryByText(/could not be compacted/)).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("shows a compaction that keeps failing as an alert", async () => {
-  const held = {
-    retain: true,
-    revision: 0,
-    snapshot_count: 2,
-    earliest_date: "2026-12-04",
-    latest_date: "2026-12-05",
-  };
-  const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
   const note =
     "The market store file could not be compacted after 3 attempts (OperationalError: disk I/O error)." +
     " Check that the disk has free space and the store file is writable; the desk keeps retrying every 15 minutes.";
-  const replies = [
-    status({ rv_history: held }),
-    status({
-      rv_history: empty,
-      compactionPending: true,
-      compactionFailed: true,
-      compactionFailures: 3,
-      compactionNote: note,
-    }),
-  ];
-  stubFetch((_, i) => ({ body: replies[i] }));
-  render(<MarketFileSettings />);
-  press(await screen.findByRole("button", { name: "Purge stored RV history" }));
-  const dialog = await screen.findByRole("alertdialog");
-  press(within(dialog).getByRole("button", { name: "Confirm purge" }));
-  expect(await screen.findByText("RV history purged.")).toBeInTheDocument();
+  await purgeHeldHistory({
+    compactionPending: true,
+    compactionFailed: true,
+    compactionFailures: 3,
+    compactionNote: note,
+  });
   const alert = screen.getByRole("alert");
   expect(alert).toHaveTextContent(note);
   expect(screen.queryByText(/waiting to be compacted/)).not.toBeInTheDocument();
