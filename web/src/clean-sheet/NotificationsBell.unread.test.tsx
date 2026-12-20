@@ -2,7 +2,7 @@
 // activity without opening: read on mount, on window focus and visibility, and every 60 s. The
 // counts below are written by hand from the replies the tests serve.
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationsBell } from "./NotificationsDrawer";
 
 const ACTIVITY = {
@@ -47,6 +47,10 @@ function serve(state: { notes: ReturnType<typeof note>[]; status?: number }) {
 
 const bell = () => screen.getByRole("button", { name: /^Notifications/ });
 const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
+
+beforeAll(async () => {
+  await import("./NotificationsPanel");
+});
 
 beforeEach(() => {
   vi.useFakeTimers();

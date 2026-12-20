@@ -1,20 +1,17 @@
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bell01, CheckDone01, PlayCircle } from "@untitledui/icons";
-import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
-import { Badge } from "@/components/base/badges/badges";
-import { Button } from "@/components/base/buttons/button";
-import { StatusBadge } from "@/components/status/StatusBadge";
 import {
-  getActivity,
-  pathwayName,
-  serviceText,
-  type Activity,
-  type EndedRun,
-} from "../pages/connected/api";
+  Component,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Bell01 } from "@untitledui/icons";
+import { Badge } from "@/components/base/badges/badges";
+import { getActivity, type Activity, type EndedRun } from "../pages/connected/api";
+import { retryableLazy } from "../pages/connected/retryableLazy";
 import { readCompletedReports, type CompletedReport } from "../pages/connected/runActivityParts";
-import { stamp } from "../pages/connected/runFigures";
-import { TextLink } from "../pages/run/TextLink";
-import { CleanEmptyState, CleanErrorState } from "./Limitations";
 import {
   getScreenNotifications,
   markScreenNotificationReadOnLeave,
@@ -99,12 +96,28 @@ const UNREAD_POLL_MS = 60_000;
 const READ_FAILED = "Could not load screen notifications.";
 const MARK_FAILED = "Could not mark screen notifications read.";
 
-const ENDED_LABELS: Record<EndedRun["status"], "Failed" | "Capped" | "Rejected" | "Interrupted"> = {
-  failed: "Failed",
-  capped: "Capped",
-  rejected: "Rejected",
-  interrupted: "Interrupted",
-};
+const NotificationsPanelChunk = retryableLazy(() => import("./NotificationsPanel"));
+const NotificationsPanel = NotificationsPanelChunk.Loaded;
+
+type PanelBoundaryProps = { children: ReactNode; onLoadError: () => void };
+
+class NotificationsPanelBoundary extends Component<PanelBoundaryProps, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error): void {
+    console.warn("NotificationsPanel failed to load", error);
+    NotificationsPanelChunk.reset();
+    this.props.onLoadError();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 function readStoredReadAt(): string | null {
   try {
@@ -134,143 +147,8 @@ function isAfterMarker(iso: string | undefined, readAt: string | null): boolean 
   return Date.parse(iso) > Date.parse(readAt);
 }
 
-type NotificationRunItem = {
-  id: string;
-  issuerName: string;
-  pathway: string;
-  state: "Running" | "Queued" | "Failed" | "Capped" | "Rejected" | "Interrupted";
-  live?: boolean;
-  timestampLabel: string;
-  unread: boolean;
-  reason?: string;
-};
-
-type RowProps = {
-  href: string;
-  title: string;
-  onClick?: () => void;
-  trailing: ReactNode;
-  children?: ReactNode;
-};
-
-function NotificationRow({ href, title, onClick, trailing, children }: RowProps) {
-  return (
-    <li className="cs-ops-row flex-col items-stretch gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <a
-          href={href}
-          onClick={onClick}
-          className="inline-flex min-h-8 min-w-8 items-center text-small font-semibold text-text-primary no-underline hover:text-text-link"
-        >
-          {title}
-        </a>
-        {trailing}
-      </div>
-      {children}
-    </li>
-  );
-}
-
-function NotificationRunSection({
-  label,
-  title,
-  items,
-}: {
-  label: string;
-  title: string;
-  items: readonly NotificationRunItem[];
-}) {
-  if (items.length === 0) return null;
-  return (
-    <section aria-label={label} className="flex flex-col gap-2">
-      <h3 className="text-caption font-medium text-text-small-strong">
-        {title} ({String(items.length)})
-      </h3>
-      <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
-        {items.map((item) => (
-          <NotificationRow
-            key={item.id}
-            href={`/run/${encodeURIComponent(item.id)}`}
-            title={item.issuerName || "Issuer not named"}
-            trailing={
-              <div className="flex items-center gap-2">
-                {item.unread && (
-                  <>
-                    <span className="sr-only">Unread</span>
-                    <span aria-hidden="true" className="cs-ops-bell-dot shrink-0" />
-                  </>
-                )}
-                <StatusBadge set="Run states" state={item.state} live={item.live} />
-              </div>
-            }
-          >
-            <p className="text-caption text-text-small-strong">
-              {pathwayName(item.pathway)}
-              {item.timestampLabel ? ` · ${item.timestampLabel}` : ""}
-            </p>
-            {item.reason && (
-              <p className="text-small text-text-small-strong">
-                {serviceText(item.reason, item.pathway)}
-              </p>
-            )}
-          </NotificationRow>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** The issuer's coverage page, where a screen notification's issuer is read in full. */
-const coverageHref = (issuer: string) => `/coverage?issuer=${encodeURIComponent(issuer)}`;
-
-/** A level crossing's message names the figure and the level but not the issuer; the others do. */
-function screenTitle(item: ScreenNotification): string {
-  return item.kind === "level" ? `${item.issuerName}: ${item.message}` : item.message;
-}
-
-function ScreenNotificationSection({
-  items,
-  onFollow,
-}: {
-  items: readonly ScreenNotification[];
-  onFollow: (item: ScreenNotification) => void;
-}) {
-  if (items.length === 0) return null;
-  return (
-    <section aria-label="Screen notifications" className="flex flex-col gap-2">
-      <h3 className="text-caption font-medium text-text-small-strong">
-        Saved screens ({String(items.length)})
-      </h3>
-      <ul className="cs-ops-card flex flex-col divide-y divide-[var(--cs-border)] p-4">
-        {items.map((item) => (
-          <NotificationRow
-            key={item.id}
-            href={coverageHref(item.issuer)}
-            title={screenTitle(item)}
-            onClick={() => {
-              onFollow(item);
-            }}
-            trailing={
-              !item.read && (
-                <>
-                  <span className="sr-only">Unread</span>
-                  <span aria-hidden="true" className="cs-ops-bell-dot shrink-0" />
-                </>
-              )
-            }
-          >
-            {item.at ? (
-              <p className="text-caption text-text-small-strong">{stamp(item.at)}</p>
-            ) : null}
-          </NotificationRow>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 /**
- * Clean-sheet top-bar notifications trigger and SlideoutMenu drawer aggregating live run
+ * Clean-sheet top-bar notifications trigger and lazy-loaded SlideoutMenu panel aggregating live run
  * activity, the account's screen notifications and an optional Signal feed jump. With `watch`
  * the closed bell shows the unread count: read on mount, on window focus and visibility, and
  * every 60 s (R17-32). Without it (synthetic mode, no sign-in) it fetches only when opened, so
@@ -286,8 +164,8 @@ export function NotificationsBell({
   /** A signed-in account on a live service: the closed bell reads its unread count (R17-32). */
   watch?: boolean;
 }) {
-  const headingId = useId();
   const [open, setOpen] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
   const [activity, setActivity] = useState<Activity | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -389,9 +267,11 @@ export function NotificationsBell({
   );
   const screenItems = screens ?? [];
   const screenUnread = screenItems.filter((item) => !item.read).length;
+  const liveItems = liveRuns.map((run) => ({ run, unread: isAfterMarker(run.started_at, readAt) }));
+  const endedItems = endedRuns.map((run) => ({ run, unread: isAfterMarker(run.ended_at, readAt) }));
   const runUnread = activity
-    ? liveRuns.filter((run) => isAfterMarker(run.started_at, readAt)).length +
-      endedRuns.filter((run) => isAfterMarker(run.ended_at, readAt)).length
+    ? liveItems.filter((item) => item.unread).length +
+      endedItems.filter((item) => item.unread).length
     : 0;
   const unreadCount = runUnread + screenUnread;
 
@@ -454,6 +334,7 @@ export function NotificationsBell({
       <button
         type="button"
         onClick={() => {
+          setHasOpened(true);
           setOpen(true);
           void refresh();
         }}
@@ -475,146 +356,36 @@ export function NotificationsBell({
         )}
       </button>
 
-      <SlideoutMenu
-        isOpen={open}
-        onOpenChange={setOpen}
-        isDismissable
-        aria-labelledby={headingId}
-        className="z-50"
-      >
-        {({ close }) => (
-          <>
-            <SlideoutMenu.Header
-              onClose={close}
-              className="border-b border-[var(--cs-border)] pb-4"
-            >
-              <div className="flex flex-col gap-1 pr-8">
-                <h2 id={headingId} className="text-h3 font-semibold text-[var(--cs-ink)]">
-                  Notifications
-                </h2>
-                <p className="text-small text-[var(--cs-ink-secondary)]">
-                  {activity?.updated
-                    ? `Saved-screen alerts and run activity as of ${stamp(activity.updated)}`
-                    : "Saved-screen alerts and run activity"}
-                </p>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  color="secondary"
-                  iconLeading={CheckDone01}
-                  isDisabled={unreadCount === 0}
-                  onPress={markAllRead}
-                >
-                  Mark all read
-                </Button>
-                <Button
-                  size="sm"
-                  color="tertiary"
-                  isDisabled={endedRuns.length === 0}
-                  onPress={clearResolved}
-                >
-                  Clear resolved
-                </Button>
-                <Button
-                  size="sm"
-                  color="tertiary"
-                  isDisabled={loading}
-                  onPress={() => {
-                    void refresh();
-                  }}
-                >
-                  {loading ? "Refreshing…" : "Refresh"}
-                </Button>
-              </div>
-            </SlideoutMenu.Header>
-
-            <SlideoutMenu.Content className="py-4">
-              {error && (
-                <CleanErrorState
-                  title="Could not load run notifications"
-                  description="Check that the Credit OS service is running, then try again."
-                  onRetry={() => refresh()}
-                  isRetrying={loading}
-                />
-              )}
-
-              {!error && loading && !activity && (
-                <p role="status" className="text-small text-[var(--cs-ink-secondary)]">
-                  Loading run notifications…
-                </p>
-              )}
-
-              {screensError !== null && (
-                <p role="alert" className="text-small text-[var(--color-error-text)]">
-                  {screensError}
-                </p>
-              )}
-
-              <ScreenNotificationSection items={screenItems} onFollow={follow} />
-
-              {!error &&
-                !loading &&
-                screensError === null &&
-                screensRead === "done" &&
-                activity &&
-                liveRuns.length === 0 &&
-                endedRuns.length === 0 &&
-                screenItems.length === 0 && (
-                  <CleanEmptyState
-                    icon={PlayCircle}
-                    title="All caught up"
-                    description="No saved-screen alerts, and no active or recently ended runs, are listed right now."
-                  />
-                )}
-
-              <NotificationRunSection
-                label="In-flight runs"
-                title="In flight"
-                items={liveRuns.map((run) => ({
-                  id: run.id,
-                  issuerName: run.issuer_name,
-                  pathway: run.pathway,
-                  state: run.status === "running" ? "Running" : "Queued",
-                  live: run.status === "running",
-                  timestampLabel: run.started_at ? `Started ${stamp(run.started_at)}` : "",
-                  unread: isAfterMarker(run.started_at, readAt),
-                }))}
-              />
-
-              <NotificationRunSection
-                label="Stopped runs"
-                title="Ended without a report"
-                items={endedRuns.map((run) => ({
-                  id: run.id,
-                  issuerName: run.issuer_name,
-                  pathway: run.pathway,
-                  state: ENDED_LABELS[run.status],
-                  timestampLabel: run.ended_at ? `Ended ${stamp(run.ended_at)}` : "",
-                  unread: isAfterMarker(run.ended_at, readAt),
-                  reason: run.reason,
-                }))}
-              />
-            </SlideoutMenu.Content>
-
-            <SlideoutMenu.Footer className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <TextLink href="/runs" className="min-h-8">
-                  Open Run activity
-                </TextLink>
-                {signal && (
-                  <TextLink href="/signal" className="min-h-8">
-                    Open Signal
-                  </TextLink>
-                )}
-              </div>
-              <Button size="sm" color="secondary" onPress={close}>
-                Close
-              </Button>
-            </SlideoutMenu.Footer>
-          </>
-        )}
-      </SlideoutMenu>
+      {hasOpened && (
+        <NotificationsPanelBoundary
+          onLoadError={() => {
+            setOpen(false);
+            setHasOpened(false);
+          }}
+        >
+          <Suspense fallback={null}>
+            <NotificationsPanel
+              open={open}
+              onOpenChange={setOpen}
+              signal={signal}
+              updated={activity?.updated}
+              hasActivity={activity !== null}
+              loading={loading}
+              error={error}
+              screensError={screensError}
+              screensRead={screensRead}
+              screenItems={screenItems}
+              liveItems={liveItems}
+              endedItems={endedItems}
+              unreadCount={unreadCount}
+              onMarkAllRead={markAllRead}
+              onClearResolved={clearResolved}
+              onRefresh={refresh}
+              onFollow={follow}
+            />
+          </Suspense>
+        </NotificationsPanelBoundary>
+      )}
     </>
   );
 }
