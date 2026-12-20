@@ -5,6 +5,7 @@ from __future__ import annotations
 import decimal
 import logging
 import math
+import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -27,6 +28,9 @@ BUDGET = "monthly budget"
 ABOVE_HOLD = "charge above its hold"
 TOO_LONG = "too long for its model"
 _MAX_SQLITE_INTEGER = (1 << 63) - 1
+# Technical bound so money_text(limit) stays small while admitting large exact-math test budgets.
+_MAX_BUDGET_ADJUSTED = 200
+_MONTH_RE = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 _UNKEYED_UNATTRIBUTED = "chat_unkeyed_unattributed"
 _LOG = logging.getLogger(__name__)
 
@@ -48,6 +52,10 @@ def _reported_nano(data: Mapping[str, Any]) -> object:
     return usage.get("totalNanoAiu") if isinstance(usage, Mapping) else None
 
 
+def _valid_request_id(value: object) -> str | None:
+    return value if isinstance(value, str) and value.strip() and "\x00" not in value else None
+
+
 def _usage(data: Mapping[str, Any], raw_nano: object) -> Usage:
     # Bound exact integers before the shared parser converts them to digit strings.
     if isinstance(raw_nano, int) and not 0 <= raw_nano < 10**copilot._MAX_NANO_DIGITS:
@@ -60,8 +68,11 @@ def _usage(data: Mapping[str, Any], raw_nano: object) -> Usage:
     )
     nano = int(raw_nano) if usd is not None and isinstance(raw_nano, int | Decimal) else None
     finish = data.get("finishReason")
+    request_id = _valid_request_id(data.get("apiCallId")) or _valid_request_id(
+        data.get("providerCallId")
+    )
     return Usage(
-        copilot._request_id(data) or None,
+        request_id,
         usd,
         nano,
         _token_count(data.get("inputTokens")),
@@ -150,6 +161,23 @@ class Refused:
 
 
 @dataclass(frozen=True)
+class Summary:
+    prompt: chat.Message
+    answer: chat.Message
+    hold: Hold
+
+
+@dataclass(frozen=True)
+class NoSummary:
+    reason: Literal["no_copy", "too_long"]
+
+
+@dataclass(frozen=True)
+class SummaryRefused:
+    cause: str
+
+
+@dataclass(frozen=True)
 class Stop:
     id: int
     account_id: int
@@ -212,6 +240,55 @@ def _sum_money(amounts: Iterable[Decimal]) -> Decimal:
     return reduce(_add_money, amounts, Decimal(0))
 
 
+def _check_month(month: str) -> str:
+    if not isinstance(month, str) or _MONTH_RE.fullmatch(month) is None:
+        raise ValueError("The month must be YYYY-MM with calendar month 01-12.")
+    return month
+
+
+def _check_ids(*values: int, message: str) -> None:
+    for number in values:
+        if isinstance(number, bool) or not isinstance(number, int):
+            raise TypeError(message)
+        if not 1 <= number <= _MAX_SQLITE_INTEGER:
+            raise ValueError(message)
+
+
+def _max_admin_floors(rows: Iterable[sqlite3.Row]) -> dict[int, Decimal]:
+    """Return the largest Admin settlement figure per hold_id, compared exactly (D1558)."""
+    floors: dict[int, Decimal] = {}
+    for row in rows:
+        hold_id = int(row["hold_id"])
+        amount = Decimal(row["usd"])
+        current = floors.get(hold_id)
+        if current is None or amount > current:
+            floors[hold_id] = amount
+    return floors
+
+
+def _hundredths_seen(charged: Decimal, hold_usd: str | Decimal) -> int:
+    """Round the share of a hold seen in non-late readable charges up to 0.01 percent."""
+    return math.ceil((Fraction(charged) / Fraction(hold_usd)) * 10000)
+
+
+def _hold_ratio(
+    first: sqlite3.Row, rest: Iterable[sqlite3.Row], floors: Mapping[int, Decimal]
+) -> Fraction:
+    settled_raw = first["settled_usd"]
+    if settled_raw is not None:
+        settled = Decimal(settled_raw)
+    else:
+        settled = floors.get(int(first["id"]), Decimal(0))
+    early: list[Decimal] = []
+    late: list[Decimal] = []
+    for row in chain((first,), rest):
+        charge_usd = row["charge_usd"]
+        if charge_usd is not None:
+            (late if row["late"] else early).append(Decimal(charge_usd))
+    total = _add_money(max(settled, _sum_money(early)), _sum_money(late))
+    return Fraction(total) / Fraction(first["usd"])
+
+
 def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterator[Decimal]:
     rows = db.execute(
         """SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd
@@ -221,7 +298,20 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
            WHERE h.account_id = ? AND h.month = ? AND h.state <> 'released'
            ORDER BY h.id""",
         (account_id, month),
-    )
+    ).fetchall()
+    has_unsettled = any(row["settled_usd"] is None for row in rows)
+    floors: dict[int, Decimal] = {}
+    if has_unsettled:
+        floors = _max_admin_floors(
+            db.execute(
+                """SELECT a.hold_id, a.usd
+                   FROM admin_settlements AS a
+                   JOIN holds AS h ON h.id = a.hold_id
+                   WHERE h.account_id = ? AND h.month = ?
+                       AND h.state <> 'released' AND h.settled_usd IS NULL""",
+                (account_id, month),
+            )
+        )
     for _, group in groupby(rows, key=lambda row: row["id"]):
         first = next(group)
         settled = first["settled_usd"]
@@ -231,8 +321,7 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
         amounts = (row["charge_usd"] for row in chain((first,), group))
         charged = _sum_money(Decimal(amount) for amount in amounts if amount is not None)
         # The Admin's largest figure for the hold is its floor (X-17(f); owner D1558).
-        admin = _admin_floor(db, first["id"])
-        floor = admin if admin is not None else Decimal(0)
+        floor = floors.get(int(first["id"]), Decimal(0))
         yield max(Decimal(first["usd"]), charged, floor)
 
 
@@ -327,9 +416,7 @@ def _settle_hold(
 def _check_settlement(hold_id: int, percent: Decimal, actor_id: int, reason: str) -> None:
     if not isinstance(percent, Decimal):
         raise TypeError("The percent must be a Decimal.")
-    for number in (hold_id, actor_id):
-        if isinstance(number, bool) or not isinstance(number, int):
-            raise TypeError("The hold and actor ids must be integers.")
+    _check_ids(hold_id, actor_id, message="The hold and actor ids must be integers.")
     if not isinstance(reason, str) or not reason.strip() or "\x00" in reason:
         raise ValueError("A reason is required to settle a hold.")
     if not percent.is_finite() or percent <= 0:
@@ -468,6 +555,47 @@ def _open_stop(
     )
 
 
+def _insert_hold(
+    db: sqlite3.Connection,
+    current: chat.Session,
+    message_id: int,
+    settings: Settings,
+    sizing: tuple[str, int, Decimal],
+) -> Hold:
+    month, context_tokens, amount = sizing
+    (hold_id,) = db.execute(
+        """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
+                              context_tokens, usd, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'held') RETURNING id""",
+        (
+            current.owner_id,
+            message_id,
+            month,
+            current.model,
+            settings.cap,
+            settings.allowance,
+            context_tokens,
+            money_text(amount),
+        ),
+    ).fetchone()
+    db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, message_id))
+    return Hold(
+        id=hold_id,
+        account_id=current.owner_id,
+        message_id=message_id,
+        month=month,
+        model=current.model,
+        cap=settings.cap,
+        allowance=settings.allowance,
+        context_tokens=context_tokens,
+        usd=amount,
+        settled_usd=None,
+        first_settled_at=None,
+        state="held",
+        forced=False,
+    )
+
+
 class Spend:
     """Read and write spend records within the caller's chat-store transaction."""
 
@@ -494,6 +622,7 @@ class Spend:
             or not 1 <= allowance <= _MAX_SQLITE_INTEGER
         ):
             raise ValueError("The cap and allowance must be integers in the supported range.")
+        _check_ids(actor_id, message="The actor id must be an integer.")
         db.execute(
             "INSERT INTO iq_settings (cap, allowance, actor_id, at) VALUES (?, ?, ?, ?)",
             (cap, allowance, actor_id, utc_text(now)),
@@ -503,6 +632,7 @@ class Spend:
     def budget(
         self, db: sqlite3.Connection, account_id: int, month: str
     ) -> tuple[Decimal, str] | None:
+        _check_month(month)
         row = db.execute(
             """SELECT limit_usd, model FROM budgets WHERE account_id = ? AND month <= ?
                ORDER BY id DESC LIMIT 1""",
@@ -522,11 +652,14 @@ class Spend:
         actor_id: int,
         now: datetime,
     ) -> None:
+        _check_ids(account_id, actor_id, message="The account and actor ids must be integers.")
         if not isinstance(limit, Decimal):
             raise TypeError("The budget must be a Decimal.")
         exponent = limit.as_tuple().exponent
         if not isinstance(exponent, int) or exponent < -2 or limit <= 0:
             raise ValueError("The budget must be positive with at most two decimal places.")
+        if limit.adjusted() > _MAX_BUDGET_ADJUSTED:
+            raise ValueError("The budget is too large.")
         settings = self.settings(db)
         if limit < holds.hold(model, settings.cap, settings.allowance, call=self._call):
             raise BudgetTooLow("The budget is below one hold.")
@@ -539,6 +672,7 @@ class Spend:
 
     def month_total(self, db: sqlite3.Connection, account_id: int, month: str) -> Decimal:
         """Count each hold against its own month and late postings on arrival."""
+        _check_month(month)
         late = db.execute(
             """SELECT c.usd FROM charges AS c JOIN holds AS h ON h.id = c.hold_id
                WHERE h.account_id = ? AND h.state <> 'released' AND c.late = 1 AND c.month = ?""",
@@ -644,25 +778,34 @@ class Spend:
     def unknown_holds(self, db: sqlite3.Connection) -> tuple[UnknownHold, ...]:
         """List unknown holds with the percent of each hold its readable charges show."""
         rows = db.execute(
-            """SELECT h.id, h.account_id, m.created_at FROM holds AS h
+            """SELECT h.id, h.account_id, h.usd, m.created_at, c.usd AS charge_usd
+               FROM holds AS h
                JOIN messages AS m ON m.id = h.message_id
-               WHERE h.state = 'unknown' ORDER BY h.id"""
-        ).fetchall()
-        return tuple(
-            UnknownHold(
-                row["id"],
-                row["account_id"],
-                row["created_at"],
-                _percent_text(self._seen_hundredths(db, row["id"])),
-            )
-            for row in rows
+               LEFT JOIN charges AS c ON c.hold_id = h.id
+                   AND c.late = 0 AND c.usd IS NOT NULL
+               WHERE h.state = 'unknown'
+               ORDER BY h.id"""
         )
+        result: list[UnknownHold] = []
+        for _, group in groupby(rows, key=lambda row: row["id"]):
+            first = next(group)
+            amounts = (row["charge_usd"] for row in chain((first,), group))
+            charged = _sum_money(Decimal(amount) for amount in amounts if amount is not None)
+            hundredths = _hundredths_seen(charged, first["usd"])
+            result.append(
+                UnknownHold(
+                    first["id"],
+                    first["account_id"],
+                    first["created_at"],
+                    _percent_text(hundredths),
+                )
+            )
+        return tuple(result)
 
     def _seen_hundredths(self, db: sqlite3.Connection, hold_id: int) -> int:
         """Round the share of the hold seen in non-late readable charges up to 0.01 percent."""
         (usd,) = db.execute("SELECT usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
-        seen = Fraction(_charge_amount(db, hold_id, late=False)) / Fraction(usd)
-        return math.ceil(seen * 10000)
+        return _hundredths_seen(_charge_amount(db, hold_id, late=False), usd)
 
     def admin_settle(  # noqa: PLR0913 - signature fixed by plan Task 19
         self,
@@ -674,7 +817,12 @@ class Spend:
         reason: str,
         now: datetime,
     ) -> Hold:
-        """Settle an unknown hold at a percent of the hold, inside the caller's transaction."""
+        """Settle an unknown hold at a percent of the hold, inside the caller's transaction.
+
+        Each call appends an audit row to ``admin_settlements`` with this call's percent and
+        computed amount, while ``holds.settled_usd`` intentionally retains the maximum across all
+        Admin settlements for the hold (D1558).
+        """
         _check_settlement(hold_id, percent, actor_id, reason)
         with chat._savepoint(db):
             row = db.execute("SELECT * FROM holds WHERE id = ?", (hold_id,)).fetchone()
@@ -714,6 +862,7 @@ class Spend:
         return tuple(_stop(row) for row in rows)
 
     def blocking(self, db: sqlite3.Connection, account_id: int, month: str) -> Stop | None:
+        _check_month(month)
         row = db.execute(
             """SELECT * FROM stops WHERE account_id = ? AND state = 'open'
                AND (cause = ? OR (cause = ? AND month = ?))
@@ -726,27 +875,27 @@ class Spend:
         self, db: sqlite3.Connection, stop_id: int, *, actor_id: int, reason: str, now: datetime
     ) -> Stop:
         """Clear one open stop, keeping its row with who, why and when."""
-        for number in (stop_id, actor_id):
-            if isinstance(number, bool) or not isinstance(number, int):
-                raise TypeError("The stop and actor ids must be integers.")
+        _check_ids(stop_id, actor_id, message="The stop and actor ids must be integers.")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A reason is required to clear a stop.")
         if "\x00" in reason:
             raise ValueError("The reason may not contain a NUL character.")
-        row = db.execute(
-            """UPDATE stops SET state = 'cleared', cleared_by = ?, cleared_at = ?, reason = ?
-               WHERE id = ? AND state = 'open' RETURNING *""",
-            (actor_id, utc_text(now), reason, stop_id),
-        ).fetchone()
-        if row is None:
-            raise ValueError("No open stop with that id.")
-        return _stop(row)
+        with chat._savepoint(db):
+            row = db.execute(
+                """UPDATE stops SET state = 'cleared', cleared_by = ?, cleared_at = ?, reason = ?
+                   WHERE id = ? AND state = 'open' RETURNING *""",
+                (actor_id, utc_text(now), reason, stop_id),
+            ).fetchone()
+            if row is None:
+                raise ValueError("No open stop with that id.")
+            return _stop(row)
 
     def state(self, db: sqlite3.Connection, account_id: int, *, now: datetime) -> BudgetState:
         """Show the month's budget state for one analyst (PD-1a-39, PD-1a-31)."""
         month = month_of(now)
         budget = self.budget(db, account_id, month)
-        percent = None
+        total = Decimal(0)
+        percent: int | None = None
         if budget is not None:
             total = self.month_total(db, account_id, month)
             percent = int(Fraction(total) * 100 // Fraction(budget[0]))
@@ -759,9 +908,9 @@ class Spend:
         try:
             one_hold = holds.hold(budget[1], settings.cap, settings.allowance, call=self._call)
         except holds.ModelUnavailable:
-            # The budget's model is no longer an IQ hold model: no hold can be reserved.
+            # Keep the already-computed percent even when the budget's model is no longer held.
             return BudgetState(percent, "Stopped", BUDGET, None, "raise")
-        if self._budget_refusal(db, account_id, month, one_hold) is not None:
+        if _add_money(total, one_hold) > budget[0]:
             return BudgetState(percent, "Stopped", BUDGET, None, "raise")
         if percent is not None and percent >= _WARNING_PERCENT:
             return BudgetState(percent, "Warning", None, None, None)
@@ -769,12 +918,35 @@ class Spend:
 
     def highest_ratio(self, db: sqlite3.Connection) -> str | None:
         """Return the largest cumulative charge over its hold, rounded up to two decimals."""
-        rows = db.execute("SELECT id, usd FROM holds WHERE state IN ('settled', 'unknown')")
-        ratios = [Fraction(self.cumulative(db, row["id"])) / Fraction(row["usd"]) for row in rows]
-        if not ratios:
+        rows = db.execute(
+            """SELECT h.id, h.usd, h.settled_usd, c.late, c.usd AS charge_usd
+               FROM holds AS h
+               LEFT JOIN charges AS c ON c.hold_id = h.id AND c.usd IS NOT NULL
+               WHERE h.state IN ('settled', 'unknown')
+               ORDER BY h.id"""
+        ).fetchall()
+        if not rows:
             return None
-        hundredths = math.ceil(max(ratios) * 100)
-        return f"{hundredths // 100}.{hundredths % 100:02d}"
+        has_unsettled = any(row["settled_usd"] is None for row in rows)
+        floors: dict[int, Decimal] = {}
+        if has_unsettled:
+            floors = _max_admin_floors(
+                db.execute(
+                    """SELECT a.hold_id, a.usd
+                       FROM admin_settlements AS a
+                       JOIN holds AS h ON h.id = a.hold_id
+                       WHERE h.state IN ('settled', 'unknown') AND h.settled_usd IS NULL"""
+                )
+            )
+        peak: Fraction | None = None
+        for _, group in groupby(rows, key=lambda row: row["id"]):
+            items = list(group)
+            ratio = _hold_ratio(items[0], items[1:], floors)
+            if peak is None or ratio > peak:
+                peak = ratio
+        if peak is None:
+            return None
+        return _percent_text(math.ceil(peak * 100))
 
     def _budget_refusal(
         self, db: sqlite3.Connection, account_id: int, month: str, amount: Decimal
@@ -786,9 +958,7 @@ class Spend:
         if budget is None:
             return BUDGET
         total = self.month_total(db, account_id, month)
-        if _add_money(total, amount) > budget[0]:
-            return BUDGET
-        return None
+        return BUDGET if _add_money(total, amount) > budget[0] else None
 
     def send(  # noqa: PLR0913 - signature fixed by plan Task 14
         self,
@@ -807,9 +977,11 @@ class Spend:
         chat.check_turn(db, s, rev=rev)
         if not isinstance(private_pick, bool) or not isinstance(accept_private, bool):
             raise TypeError("The private pick and acceptance flags must be booleans.")
+        checked_pins = chat._checked_pins(pins)
         # The label and context can change without a revision change.
         current = chat.session(db, s.id)
-        private = private_pick or any(pin.label == "private" for pin in pins)
+        # Any pin label other than "public" is treated as private (D1197, D1198).
+        private = private_pick or any(pin.label != "public" for pin in checked_pins)
         raise_private = private and current.label == "public"
         if raise_private and not accept_private:
             raise LabelWouldRise("Reading this would turn the chat private.")
@@ -830,40 +1002,57 @@ class Spend:
 
         with chat._savepoint(db):
             analyst, answer = chat.add_turn(
-                db, current, text=text, pins=pins, raise_private=raise_private, now=now
+                db, current, text=text, pins=checked_pins, raise_private=raise_private, now=now
             )
-            (hold_id,) = db.execute(
-                """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
-                                      context_tokens, usd, state)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'held') RETURNING id""",
-                (
-                    current.owner_id,
-                    answer.id,
-                    month,
-                    current.model,
-                    settings.cap,
-                    settings.allowance,
-                    context_tokens,
-                    money_text(amount),
-                ),
-            ).fetchone()
-            db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, answer.id))
-            hold = Hold(
-                id=hold_id,
-                account_id=current.owner_id,
-                message_id=answer.id,
-                month=month,
-                model=current.model,
-                cap=settings.cap,
-                allowance=settings.allowance,
-                context_tokens=context_tokens,
-                usd=amount,
-                settled_usd=None,
-                first_settled_at=None,
-                state="held",
-                forced=False,
+            hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
+            return Sent(analyst, replace(answer, hold_id=hold.id), hold)
+
+    def reserve_summary(
+        self,
+        db: sqlite3.Connection,
+        s: chat.Session,
+        *,
+        rev: int,
+        seat_tokens: int | None,
+        now: datetime,
+    ) -> Summary | NoSummary | SummaryRefused:
+        """Reserve a continuation summary inside the caller's BEGIN IMMEDIATE transaction."""
+        current = chat.session(db, s.id)
+        if rev != current.rev:
+            raise chat.RevConflict(current.rev)
+        running = db.execute(
+            "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
+            (s.id, *chat.RUNNING),
+        ).fetchone()
+        if running is not None:
+            raise chat.Running("An answer is running.")
+        if not current.sdk_session_id:
+            return NoSummary("no_copy")
+
+        context_tokens = holds.ceiling(seat_tokens)
+        context_bytes = current.context_bytes + len(chat.SUMMARY_PROMPT.encode("utf-8"))
+        if not holds.fits(current.model, context_bytes, context_tokens):
+            return NoSummary("too_long")
+
+        settings = self.settings(db)
+        amount = holds.hold(current.model, settings.cap, settings.allowance, call=self._call)
+        month = month_of(now)
+        cause = self._budget_refusal(db, current.owner_id, month, amount)
+        if cause is not None:
+            return SummaryRefused(cause)
+
+        with chat._savepoint(db):
+            prompt, answer = chat.add_turn(
+                db,
+                current,
+                text=chat.SUMMARY_PROMPT,
+                pins=(),
+                raise_private=False,
+                kind="summary",
+                now=now,
             )
-            return Sent(analyst, replace(answer, hold_id=hold_id), hold)
+            hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
+            return Summary(prompt, replace(answer, hold_id=hold.id), hold)
 
     def finish(  # noqa: PLR0913 - signature fixed by plan Task 17
         self,

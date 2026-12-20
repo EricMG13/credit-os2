@@ -26,6 +26,7 @@ import {
   item,
   mark,
   park,
+  runGuarded,
   submitPath,
   summaryPath,
 } from "./iq-proof-steps.mjs";
@@ -181,9 +182,7 @@ export async function checkIqSlice0(browser, service, { artifacts }) {
   }
   const steps = [];
   const done = (step) => steps.push(step);
-  let journeyError;
-  let journeyFailed = false;
-  try {
+  await runGuarded(async () => {
     // S0-1: nothing written. The Overview says so (a reader sees no controls) and the Library
     // draws no mark: P is among those that need an analyst view and not among those that have one.
     const asReader = await openOverview(contexts.reader, endpoint, "P2");
@@ -335,28 +334,7 @@ export async function checkIqSlice0(browser, service, { artifacts }) {
     // S0-20: signed in, the flag is true and a Start run summary is prepared and accepted.
     await startRun(contexts.a, endpoint, artifacts, "s0-20-summary");
     done("s0-20");
-  } catch (error) {
-    journeyError = error;
-    journeyFailed = true;
-  }
-  // The guards are always checked; a journey error is never replaced by a guard error.
-  const guardErrors = [];
-  for (const guard of guards) {
-    try {
-      guard.assertOffline();
-    } catch (error) {
-      guardErrors.push(error);
-    }
-  }
-  if (journeyFailed) {
-    if (guardErrors.length === 0) throw journeyError;
-    throw new AggregateError(
-      [journeyError, ...guardErrors],
-      "The journey failed and a non-loopback request was also made",
-    );
-  }
-  if (guardErrors.length === 1) throw guardErrors[0];
-  if (guardErrors.length > 1) throw new AggregateError(guardErrors, "Non-loopback requests made");
+  }, guards);
   return { scenario: "base", steps };
 }
 

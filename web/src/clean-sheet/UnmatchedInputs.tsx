@@ -7,12 +7,17 @@ import {
   assignTopic,
   FIGURES_NOT_CHECKED,
   getUnmatched,
+  IqRequestError,
   useIqInputs,
   type Refusal,
   type UnmatchedReply,
   type WriteFailure,
 } from "../pages/connected/iq/api";
-import { badCharacterSentence, checkText } from "../pages/connected/report/overview/analystView";
+import {
+  badCharacterSentence,
+  checkText,
+  SIGN_IN,
+} from "../pages/connected/report/overview/analystView";
 import { useResource } from "../pages/connected/useResource";
 
 type Topic = UnmatchedReply["topics"][number];
@@ -56,8 +61,12 @@ const FIELD =
 
 const isFailure = (reply: Reply): reply is WriteFailure<never> => "error" in reply;
 
-function offSentence(reason: string | undefined) {
-  return (reason !== undefined ? OFF_SENTENCES[reason] : undefined) ?? OFF;
+function offSentence(reason: string | undefined): string {
+  return (
+    (reason !== undefined && Object.hasOwn(OFF_SENTENCES, reason)
+      ? OFF_SENTENCES[reason]
+      : undefined) ?? OFF
+  );
 }
 
 function pickerState(issuer: Issuer | undefined) {
@@ -88,7 +97,7 @@ function InputLine({ input }: { input: Topic["inputs"][number] }) {
       <span className="font-medium text-text-primary">{input.author.name}</span>
       <span className="text-text-small-strong">{dated(input.committedAt)}</span>
       <span className="wrap-anywhere">{input.kind === "reviewed" ? "Reviewed" : input.text}</span>
-      {input.figuresUnchecked ? (
+      {input.kind !== "reviewed" && input.figuresUnchecked ? (
         <span className="text-caption text-text-small-strong">{FIGURES_NOT_CHECKED}</span>
       ) : null}
     </li>
@@ -136,12 +145,18 @@ function MoveRow({
       onMoved(MOVE_FAILURES[reply.error], false);
     } catch (failure) {
       console.warn("Moving analyst inputs failed", failure);
-      // A 4xx reply is a server refusal: nothing moved. Anything else (a network failure or a
-      // 5xx) leaves the outcome unknown, so the list is reloaded.
+      const status = failure instanceof RequestError ? failure.status : undefined;
+      if (status === 401 || status === 403) {
+        onMoved(SIGN_IN, false);
+        return;
+      }
+      // Confirmed JSON 4xx replies (other than 408) are application refusals; 408, non-JSON,
+      // network failures and 5xx leave the outcome unknown, so the list is reloaded.
       // A 404 is the one refusal that also reloads: the run left the library or the source was
       // already emptied, so the list drawn is stale.
-      const status = failure instanceof RequestError ? failure.status : undefined;
-      const refused = status !== undefined && status >= 400 && status < 500;
+      const confirmedJson = failure instanceof IqRequestError && failure.hasJsonError;
+      const refused =
+        confirmedJson && status !== undefined && status >= 400 && status < 500 && status !== 408;
       onMoved(refused ? MOVE_REFUSED : MOVE_UNCONFIRMED, !refused || status === 404);
     } finally {
       setPending(false);
@@ -343,6 +358,11 @@ function Unmatched({ enabled }: { enabled: boolean }) {
   if (loaded.state === "failed")
     return (
       <Frame>
+        {notice !== null && (
+          <p role="alert" className="mb-3 text-small text-error-text">
+            {notice}
+          </p>
+        )}
         <p role="alert" className="mb-3 text-small text-error-text">
           The unmatched analyst inputs could not be loaded
         </p>
