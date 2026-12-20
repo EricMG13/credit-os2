@@ -6,7 +6,7 @@ import logging
 import re
 import sqlite3
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import closing
 from dataclasses import dataclass
@@ -14,14 +14,16 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, Literal
+from typing import Any, Final, Literal, cast
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import chat, files, holds, inputs
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import chat, files, holds, inputs, private_warning, topic_keys
 from deploy_workflow.iq.chat import Session, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runner import Runner
@@ -44,8 +46,8 @@ from deploy_workflow.iq.spend import (
     month_of,
 )
 
-from . import auth_gate, iq
-from .iq_tools import ToolDeps, pins_for
+from . import admission, auth_gate, iq, iq_tools, iq_topics, market, sources
+from .iq_tools import ToolDeps
 
 MAX_BODY = 64 * 1024
 MAX_TEXT = 32_000
@@ -144,6 +146,8 @@ class Deps:
     tools: ToolDeps
     files: Path
     clock: Callable[[], datetime]
+    desk: market.Desk | None = None
+    signal_root: Path | None = None
 
 
 def _now() -> datetime:
@@ -389,33 +393,94 @@ _SEND_ERRORS: Final[Mapping[type[Exception], str]] = MappingProxyType(
 )
 
 
-def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], bool]:
+def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], bool, bool]:
     body = _parse_json_object(raw)
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
     accept_private = body.get("acceptPrivate", False)
+    ack_warn = body.get("acknowledgePrivateWarning", False)
     if (
         isinstance(rev, bool)
         or not isinstance(rev, int)
         or text is None
         or not isinstance(accept_private, bool)
+        or not isinstance(ack_warn, bool)
     ):
         raise _error("invalid_request")
-    if "topicIds" not in body:
-        return rev, text, (), accept_private
-    raw_topics = body["topicIds"]
+    raw_topics = body.get("topicIds", [])
     if isinstance(raw_topics, list) and all(isinstance(t, str) for t in raw_topics):
-        return rev, text, tuple(t for t in raw_topics if isinstance(t, str)), accept_private
+        return rev, text, tuple(raw_topics), accept_private, ack_warn
     raise _error("invalid_request")
 
 
-def _resolve_pins(deps: Deps, topic_ids: tuple[str, ...]) -> tuple[chat.Pin, ...]:
-    if not topic_ids:
-        return ()
-    if (resolved := pins_for(deps.tools.layout, topic_ids)) is not None:
-        return resolved
-    if iq._library(deps.tools.layout).status != "ready":
+def read_publication(layout: Layout) -> dict[str, Any]:
+    """Read the admitted library publication snapshot read-only."""
+    if not admission.has_library_db(layout):
         raise _error("library_unavailable")
-    raise _error("unknown_topic")
+    try:
+        with closing(library_store.open_db(layout.engine / "library", read_only=True)) as db:
+            return sources.db_publication(db, admission.admitted_filter(layout))
+    except (library_store.LibraryStoreError, sqlite3.Error, OSError) as err:
+        _LOG.warning("IQ publication unavailable (%s).", type(err).__name__)
+        raise _error("library_unavailable") from None
+
+
+def _bb_pick(
+    tid: str, lay: Layout, groups: Mapping[str, inputs.Issuer], env: tuple[Any, Path | None]
+) -> tuple[str, ...]:
+    try:
+        kind, text = topic_keys.parse(tid)
+    except (ValueError, topic_keys.TopicRefused):
+        raise _error("unknown_topic") from None
+    pub = cast("iq_topics.Publication", read_publication(lay))
+    mem = iq_topics.members(groups, env[0], pub, env[1])
+    cat = mem.catalogue.sectors if kind == "sector" else mem.catalogue.industries
+    if mem.status != "ready" or (tid not in mem.by_topic and text not in cat):
+        raise _error("unknown_topic")
+    return mem.by_topic.get(tid, ())
+
+
+def _watchlist_pick(
+    tid: str, tools: ToolDeps, acct_id: int, runs: tuple[inputs.Run, ...]
+) -> tuple[str, ...]:
+    wls = iq_tools._active_watchlists(tools, acct_id) or ()
+    wl = next((w for w in wls if w.get("id") == tid.removeprefix("watchlist:")), None)
+    if wl is None:
+        raise _error("unknown_topic")
+    pmap = iq_tools._watchlist_index(runs, include_private=True)[0]
+    hits = [h[0][0].key for i in wl["items"] if len(h := pmap.get(i) or ()) == 1]
+    return tuple(dict.fromkeys(hits))
+
+
+def resolve_topic_picks(
+    tools: ToolDeps, acct: Account, desk: market.Desk | None, sr: Path | None, tids: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
+    """Expand issuer and non-issuer ``@`` picks into issuer keys, pins, and private taint."""
+    if not tids:
+        return (), (), False
+    if (lib := iq._library(tools.layout)).status != "ready":
+        raise _error("library_unavailable")
+    groups, latest = inputs.issuers(lib.runs), inputs.latest_runs(lib.runs)
+    bf = {r.folder: r for r in lib.runs}
+    labels: dict[str, topic_keys.Label] = {k: bf[latest[k]].label for k in groups}
+    picks, mmap = [], {}
+    for tid in dict.fromkeys(tids):
+        if tid == "market" or tid.startswith("market:"):
+            raise _error("unknown_topic")
+        if tid.startswith("watchlist:"):
+            kind, mmap[tid] = "watchlist", _watchlist_pick(tid, tools, acct.id, lib.runs)
+        elif tid.startswith(("sector:", "industry:")):
+            kind = "sector" if tid.startswith("sector:") else "industry"
+            mmap[tid] = _bb_pick(tid, tools.layout, groups, (desk, sr))
+        elif tid in groups:
+            picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
+            continue
+        else:
+            raise _error("unknown_topic")
+        is_priv = any(labels[k] != "public" for k in mmap[tid])
+        picks.append(topic_keys.Pick(kind, tid, "private" if is_priv else "public"))
+    exp = topic_keys.expand(picks, mmap, labels)
+    pins = tuple(chat.Pin(k, (r := bf[latest[k]]).folder, r.digest, r.label) for k in exp.issuers)
+    return exp.issuers, pins, exp.label != "public"
 
 
 def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
@@ -452,9 +517,9 @@ def _reserve_message(
     deps: Deps,
     account: Account,
     session_id: str,
-    send_args: tuple[int, str, tuple[chat.Pin, ...], bool, int | None],
+    send_args: tuple[int, str, tuple[chat.Pin, ...], bool, bool, int | None, tuple[str, ...]],
 ) -> tuple[Sent | Refused, int, int]:
-    rev, text, pins, accept_private, seat_tokens = send_args
+    rev, text, pins, private_pick, accept_private, seat_tokens, flags = send_args
     now = deps.clock()
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
@@ -465,9 +530,10 @@ def _reserve_message(
                 rev=rev,
                 text=text,
                 pins=pins,
-                private_pick=False,
+                private_pick=private_pick,
                 accept_private=accept_private,
                 seat_tokens=seat_tokens,
+                flags=flags,
                 now=now,
             )
         except chat.RevConflict:
@@ -477,16 +543,44 @@ def _reserve_message(
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
 
 
+def _preflight_message(
+    deps: Deps, account: Account, session_id: str, pre: tuple[int, str, bool, bool]
+) -> tuple[Session, tuple[str, ...]]:
+    rev, text, label_rise, ack_warn = pre
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "write")
+        try:
+            chat.check_turn(db, found, rev=rev)
+        except chat.RevConflict:
+            raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
+        except (chat.Closed, chat.Running) as error:
+            raise _error(_SEND_ERRORS[type(error)]) from None
+        if label_rise and found.label == "public":
+            raise _error("label_would_rise")
+        if found.label != "public":
+            return found, ()
+        warn = private_warning.scan(db, deps.files, account.id, text)
+    if warn.matched_count > 0 and not ack_warn:
+        msg = "This message contains a figure that also appears in your private files."
+        ex = {"matchedCount": warn.matched_count, "scanIncomplete": warn.scan_incomplete}
+        raise http_base.Reply(409, {"error": "private_figure_warning", "message": msg} | ex)
+    return found, (private_warning.FLAG,) if warn.matched_count > 0 else ()
+
+
 def _post_session_messages(
     deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
     with deps.store.read() as db:
-        found = _access(db, account, session_id, "write")
-    rev, text, topic_ids, accept_private = _parse_message_body(raw)
-    pins = _resolve_pins(deps, topic_ids)
+        _access(db, account, session_id, "write")
+    rev, text, topic_ids, accept_private, ack_warn = _parse_message_body(raw)
+    _, pins, priv_pick = resolve_topic_picks(
+        deps.tools, account, deps.desk, deps.signal_root, topic_ids
+    )
+    rise = (priv_pick or any(p.label != "public" for p in pins)) and not accept_private
+    found, flags = _preflight_message(deps, account, session_id, (rev, text, rise, ack_warn))
     seat_tokens = _check_seat(deps, account.id, found.model)
-    send_args = (rev, text, pins, accept_private, seat_tokens)
-    result, new_rev, last_seq = _reserve_message(deps, account, session_id, send_args)
+    args = (rev, text, pins, priv_pick, accept_private, seat_tokens, flags)
+    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args)
     deps.waiters.bump(session_id)
     if isinstance(result, Refused):
         if result.status == 413:
