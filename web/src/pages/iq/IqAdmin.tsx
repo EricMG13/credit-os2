@@ -221,6 +221,7 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
           </div>
         )}
       </section>
+      <McpServers readOnly={readOnly} />
     </AdminFrame>
   );
 }
