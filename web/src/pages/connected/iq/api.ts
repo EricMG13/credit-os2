@@ -306,7 +306,7 @@ export function resetIqCapabilityForTests() {
 function readCapability() {
   if (capabilityRead === undefined) {
     clearCapabilityRetry();
-    const pending = getContext(new AbortController().signal)
+    const pending: Promise<boolean | undefined> = getContext(new AbortController().signal)
       .then(({ iqInputs }) => {
         if (capabilityRead !== pending) return iqInputs;
         capability = iqInputs;
@@ -332,15 +332,7 @@ function readCapability() {
   return capabilityRead;
 }
 
-/** Retries loading the analyst-inputs capability after a transient `/connected/context` failure. */
-export function retryIqCapability(): Promise<boolean | undefined> {
-  if (capability !== undefined) return Promise.resolve(capability);
-  capabilityRetries = 0;
-  clearCapabilityRetry();
-  return readCapability();
-}
-
-export function useIqInputs(retryTrigger?: unknown): boolean | undefined {
+export function useIqInputs(): boolean | undefined {
   const [enabled, setEnabled] = useState(capability);
   useEffect(() => {
     let mounted = true;
@@ -363,6 +355,6 @@ export function useIqInputs(retryTrigger?: unknown): boolean | undefined {
       capabilityListeners.delete(listener);
       syncCapabilitySubscriptions();
     };
-  }, [retryTrigger]);
+  }, []);
   return enabled;
 }

@@ -32,6 +32,7 @@ function WriteDialog({
   const titleId = useId();
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const busyRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -40,9 +41,12 @@ function WriteDialog({
     };
   }, []);
   const submit = () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setRefusal(null);
     void settle(send).then((outcome) => {
+      busyRef.current = false;
       if (!mountedRef.current) return;
       setBusy(false);
       if (outcome.kind === "refused") setRefusal(outcome.text);
@@ -65,7 +69,7 @@ function WriteDialog({
             className="flex flex-col gap-5 p-5 sm:p-6"
             onSubmit={(event) => {
               event.preventDefault();
-              if (valid && !busy) submit();
+              if (valid && !busy && !busyRef.current) submit();
             }}
           >
             <h2 id={titleId} className="font-display text-h3 text-text-primary">

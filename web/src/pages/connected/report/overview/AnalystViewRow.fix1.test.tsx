@@ -1,7 +1,7 @@
 // Analyst view writes (Task 6, pre-merge fixes): a refused write draws a fixed client sentence by
 // error code (never the service's raw code or text), a 401 or 403 says to sign in again, and the
 // note and reason boxes mirror the service's length and character rules.
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type * as IqApi from "../../iq/api";
 import type { InputsReply } from "../../iq/api";
@@ -288,6 +288,25 @@ describe("in-flight guards and deterministic note ordering", () => {
       setTimeout(done, 0);
     });
     expect(fetchMock.mock.calls.filter(([u]) => u.includes("/inputs?"))).toHaveLength(1);
+  });
+
+  it("guards WriteDialog against two synchronous submit events before re-render", async () => {
+    const { fetchMock, resolve } = serveDeferred();
+    render(<AnalystViewRow folder="P2" />);
+    const { dialog, box } = await openNote();
+    fireEvent.change(box, { target: { value: "Spoke to management" } });
+    fireEvent.click(dialog.getByLabelText("This note holds only public information"));
+    const form = box.closest("form");
+    if (!form) throw new Error("Expected dialog form");
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    resolve(noteItem(2, "Spoke to management"));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 
   it("breaks equal committedAt ties by descending id instead of localeCompare", async () => {

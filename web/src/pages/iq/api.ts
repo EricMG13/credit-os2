@@ -322,7 +322,7 @@ export function useEvents(
           poll();
           return;
         }
-      } else if (batch.events.length > 0) {
+      } else if (progressed) {
         idleMs = 0;
         timer = setTimeout(poll, 0);
         return;

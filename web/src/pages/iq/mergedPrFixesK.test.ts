@@ -95,7 +95,32 @@ it("backs off 1 s, 2 s, 4 s when batch.more is true with no cursor progress", as
   vi.stubGlobal("fetch", fetchMock);
   renderHook(() => useEvents("s1", 1));
   await flush(0);
-  for (const [step, expected] of [[999, 1], [1, 2], [1999, 2], [1, 3], [4000, 4]] as const) {
+  for (const [step, expected] of [
+    [999, 1],
+    [1, 2],
+    [1999, 2],
+    [1, 3],
+    [4000, 4],
+  ] as const) {
+    await flush(step);
+    expect(fetchMock).toHaveBeenCalledTimes(expected);
+  }
+});
+
+it("backs off 1 s, 2 s, 4 s when batch.more is false with only stale events", async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(batch([delta(1, 1)], 1));
+  vi.stubGlobal("fetch", fetchMock);
+  renderHook(() => useEvents("s1", 1));
+  await flush(0);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  for (const [step, expected] of [
+    [999, 1],
+    [1, 2],
+    [1999, 2],
+    [1, 3],
+    [4000, 4],
+  ] as const) {
     await flush(step);
     expect(fetchMock).toHaveBeenCalledTimes(expected);
   }

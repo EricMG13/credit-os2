@@ -108,6 +108,7 @@ function compareInputsDesc(a: PublishedInput, b: PublishedInput): number {
   if (typeof a.id === "number" && typeof b.id === "number") {
     return b.id - a.id;
   }
+  // reply.notes only contains integer InputRow.id values (`react_frontend/iq.py:290-292`).
   const aId = String(a.id);
   const bId = String(b.id);
   return aId === bId ? 0 : aId < bId ? 1 : -1;
