@@ -22,6 +22,7 @@ describe("E-SG-09: a topic needs at least one keyword", () => {
   it.each([
     ["none", ""],
     ["whitespace only", "   "],
+    ["a comma alone", " , "],
   ])("with %s, saving shows the sentence and sends nothing", async (_case, keywords) => {
     const { service, dialog, fill } = await newTopic();
     expect(dialog.getByText(HINT)).toBeVisible();

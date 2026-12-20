@@ -12,13 +12,13 @@ export type RunSlice = { drafts: StartDraft[]; runs: ActivityRecord[]; current: 
 const PROVIDER_PRICE =
   /\b(?:provider|run|model)(?:['\u2019]s)?(?: call)?(?:['\u2019]s)?\s+pric(?:es?|ing)\b/iu;
 const ISSUER_PRICE =
-  /\b(?:bond|share|equity|loan|note|debt|market|issue|oil|gas|commodity|spot|sale)\s+pric(?:es?|ing)\b/giu;
+  /(?<!\b(?:provider|run)(?:['\u2019]s)?\s+)\b(?:bond|share|equity|loan|note|debt|market|issue|oil|gas|commodity|spot|sale)\s+pric(?:es?|ing)\b/giu;
 const PRICE = new RegExp(
   `\\b(?:${PRICE_CORE_WORDS_SOURCE}|spent(?! waiting\\b)|pric(?:es?|ing))\\b|${PRICE_CURRENCY_SOURCE}`,
   "iu",
 );
 const PRICE_SUFFIX =
-  /, (?:cap )?(?:[A-Z]{3}\s+|\p{Sc}\s*)\d[\d,]*(?:\.\d+)?(?: spent)?(?=[,.;]?\s|\.?$)/gu;
+  /, (?:cap )?(?:[A-Z]{3}\s+|\p{Sc}\s*)\d(?:[\d,]*\d)?(?:\.\d+)?(?: spent)?(?=[,.;]?\s|\.?$)/gu;
 const PRICE_CLAUSE =
   / when the run reached its cap| at the cap| and nothing was spent|, not in the spend| or change what it spends; the cap still applies/gu;
 /** Hide pricing in legacy saved prose while retaining module timings. */

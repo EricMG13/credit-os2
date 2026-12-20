@@ -109,4 +109,45 @@ describe("comma values survive sibling edits verbatim (B05-09, SIGNAL-Q-020)", (
     });
     expect(body["aliases"]).toEqual(["ACME"]);
   });
+
+  it("renders duplicate server aliases without key warnings and removes by index", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { write, actions } = actionsOf();
+      render(
+        <SignalActionsContext.Provider value={actions}>
+          <IssuersSection
+            issuers={[{ ...ISSUER, aliases: ["ACME", "ACME"] }]}
+            filings={null}
+            admin={false}
+          />
+        </SignalActionsContext.Provider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Edit: Gamma Corp" }));
+      const removeButtons = await screen.findAllByRole("button", { name: "Remove ACME" });
+      expect(removeButtons).toHaveLength(2);
+      const [first] = removeButtons;
+      if (first === undefined) throw new Error("expected remove button");
+      fireEvent.click(first);
+      fireEvent.click(screen.getByRole("button", { name: "Save issuer" }));
+      const body = await sent(write);
+      expect(body["aliases"]).toEqual(["ACME"]);
+      const keyErrors = errorSpy.mock.calls.filter((call) =>
+        call.some((arg) => String(arg).includes("same key")),
+      );
+      expect(keyErrors).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it("rejects bare comma or punctuation drafts client-side", async () => {
+    const body = await issuerEdit((box) => {
+      fireEvent.change(box, { target: { value: " , " } });
+      expect(screen.getByRole("button", { name: "Add alias" })).toBeDisabled();
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(box).toHaveValue(" , ");
+    });
+    expect(body["aliases"]).toEqual(["Acme, Inc.", "ACME"]);
+  });
 });

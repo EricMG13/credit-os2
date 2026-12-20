@@ -210,6 +210,7 @@ function Calls({
   const displayRows = chosen === null && total !== null ? [...held, total] : held;
   if (displayRows.length === 0) return null;
   const partial = chosen === null && rows.length < modules;
+  const totalNote = total === null ? "" : " The Total row is the delivered total for the run.";
   const title = hasPriceText(calls.title) ? "Model calls" : calls.title;
   const count = chosen === null && !hasPriceText(calls.count) ? calls.count : null;
   const note = hasPriceText(calls.note) ? null : calls.note;
@@ -226,7 +227,7 @@ function Calls({
       footnotes={
         partial
           ? [
-              `Call rows cover ${String(rows.length)} of ${String(modules)} modules in the run. The Total row is the delivered total for the run.`,
+              `Call rows cover ${String(rows.length)} of ${String(modules)} modules in the run.${totalNote}`,
             ]
           : []
       }

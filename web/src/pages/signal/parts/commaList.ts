@@ -2,9 +2,14 @@
  * Structured list helpers for Signal issuer aliases and topic keywords. Each entry is kept verbatim
  * (commas included) instead of joining and re-splitting on commas.
  */
-export function addListEntry(items: readonly string[], draft: string): string[] {
+export function cleanListEntry(draft: string): string | null {
   const entry = draft.trim();
-  if (entry === "" || items.includes(entry)) return [...items];
+  return /[\p{L}\p{N}]/u.test(entry) ? entry : null;
+}
+
+export function addListEntry(items: readonly string[], draft: string): string[] {
+  const entry = cleanListEntry(draft);
+  if (entry === null || items.includes(entry)) return [...items];
   return [...items, entry];
 }
 

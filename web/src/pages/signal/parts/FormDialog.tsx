@@ -17,7 +17,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Select } from "@/components/base/select/select";
 import { PHONE_TARGETS } from "./classes";
-import { addListEntry, commitListDraft, removeListEntry } from "./commaList";
+import { addListEntry, cleanListEntry, commitListDraft, removeListEntry } from "./commaList";
 import { useOnGone } from "./focus";
 import { TextArea } from "./TextArea";
 import { Toggle } from "./Toggle";
@@ -129,8 +129,15 @@ function ChipsField({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const canAdd = cleanListEntry(draft) !== null;
+  const counts = new Map<string, number>();
+  const keyedItems = items.map((item) => {
+    const count = counts.get(item) ?? 0;
+    counts.set(item, count + 1);
+    return { item, key: `${item}-${String(count)}` };
+  });
   const add = () => {
-    if (draft.trim() === "") return;
+    if (!canAdd) return;
     onUpdate(addListEntry(items, draft), "");
   };
   const remove = (index: number, button: HTMLButtonElement) => {
@@ -171,7 +178,7 @@ function ChipsField({
             onUpdate([...items], next);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && draft.trim() !== "") {
+            if (event.key === "Enter" && canAdd) {
               event.preventDefault();
               add();
             } else {
@@ -183,7 +190,7 @@ function ChipsField({
           color="secondary"
           size="md"
           className="mt-6 shrink-0"
-          isDisabled={isDisabled || draft.trim() === ""}
+          isDisabled={isDisabled || !canAdd}
           aria-label={field.addLabel}
           onPress={add}
         >
@@ -196,9 +203,9 @@ function ChipsField({
           aria-label={`${field.label} list`}
           className="flex flex-wrap items-center gap-2"
         >
-          {items.map((item, index) => (
+          {keyedItems.map(({ item, key }, index) => (
             <li
-              key={item}
+              key={key}
               className="inline-flex items-center gap-1 rounded-ds-xs bg-surface-card px-2 py-1 text-caption text-text-secondary ring-1 ring-inset ring-border-hairline"
             >
               <span>{item}</span>

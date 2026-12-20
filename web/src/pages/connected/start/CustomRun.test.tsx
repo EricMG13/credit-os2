@@ -304,7 +304,7 @@ describe("the picker", () => {
       }),
     );
     const security = box("Security selection").closest("li") as HTMLElement;
-    expect(security).toHaveTextContent("Added: Needed by Portfolio posture.");
+    expect(security).toHaveTextContent("Added: Needed by Committee decision.");
     const phase = within(security).getByRole("checkbox", {
       name: "Instrument priority and recovery",
     });
@@ -315,8 +315,8 @@ describe("the picker", () => {
     expect(box("Rates, FX & hedging")).toBeChecked();
     fireEvent.click(phase);
     expect(phase).not.toBeChecked();
-    expect(security).toHaveTextContent("Added: Needed by Portfolio posture.");
-    fireEvent.click(box("Portfolio posture"));
+    expect(security).toHaveTextContent("Added: Needed by Committee decision.");
+    fireEvent.click(box("Committee decision"));
     expect(box("Security selection")).not.toBeChecked();
     expect(box("Security selection")).toBeEnabled();
   });
@@ -513,6 +513,64 @@ it("prunes phaseAdded when modules resets externally (B05-02)", () => {
   fireEvent.click(screen.getByRole("button", { name: "External clear" }));
   fireEvent.click(screen.getByRole("button", { name: "External restore" }));
   fireEvent.click(phaseBox());
+  expect(box("Security selection")).toBeChecked();
+  expect(box("Security selection")).toBeEnabled();
+});
+
+it("clears phaseAdded on single-step external module replacements (B05-02)", () => {
+  function Harness() {
+    const [modules, setModules] = useState<string[]>(["CP-6"]);
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            setModules(["CP-3", "CP-3A"]);
+          }}
+        >
+          Replace with CP-3 and phase
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setModules(["CP-3"]);
+          }}
+        >
+          Replace with CP-3 only
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setModules(["CP-6"]);
+          }}
+        >
+          Reset to CP-6
+        </button>
+        <CustomPicker view={{ modules, chooseModules: setModules }} />
+      </>
+    );
+  }
+  render(<Harness />);
+  const phaseBox = () => {
+    const row = box("Security selection").closest("li") as HTMLElement;
+    return within(row).getByRole("checkbox", { name: "Instrument priority and recovery" });
+  };
+  fireEvent.click(phaseBox());
+  fireEvent.click(screen.getByRole("button", { name: "Replace with CP-3 and phase" }));
+  fireEvent.click(phaseBox());
+  expect(phaseBox()).not.toBeChecked();
+  expect(box("Security selection")).toBeChecked();
+  expect(box("Security selection")).toBeEnabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reset to CP-6" }));
+  fireEvent.click(phaseBox());
+  fireEvent.click(screen.getByRole("button", { name: "Replace with CP-3 only" }));
+  expect(box("Security selection")).toBeChecked();
+  expect(box("Security selection")).toBeEnabled();
+  fireEvent.click(phaseBox());
+  expect(phaseBox()).toBeChecked();
+  fireEvent.click(phaseBox());
+  expect(phaseBox()).not.toBeChecked();
   expect(box("Security selection")).toBeChecked();
   expect(box("Security selection")).toBeEnabled();
 });

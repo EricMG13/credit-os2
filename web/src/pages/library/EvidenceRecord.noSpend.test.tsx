@@ -47,6 +47,18 @@ const drawn = (cell: Element) => {
 
 afterEach(cleanup);
 
+type CallsData = {
+  title: string;
+  count: string;
+  note: string;
+  columns: string[];
+  rows: { label: string; cells: (string | null)[] }[];
+  total: { label: string; cells: (string | null)[] };
+};
+type CallsSlice = {
+  issuers: { runs: { evidence: { record: { calls: CallsData } } }[] }[];
+};
+
 describe("Evidence, Record draws no spend or cost (coverage/F-5)", () => {
   it("visits every fixture run that carries a spend", () => {
     expect(visits.length).toBeGreaterThan(8);
@@ -93,24 +105,7 @@ describe("Evidence, Record draws no spend or cost (coverage/F-5)", () => {
   });
 
   it("redacts price headers, cell amounts, count and title on Model calls", () => {
-    const slice = structuredClone(fixture.slice) as {
-      issuers: {
-        runs: {
-          evidence: {
-            record: {
-              calls: {
-                title: string;
-                count: string;
-                note: string;
-                columns: string[];
-                rows: { label: string; cells: (string | null)[] }[];
-                total: { label: string; cells: (string | null)[] };
-              };
-            };
-          };
-        }[];
-      }[];
-    };
+    const slice = structuredClone(fixture.slice) as CallsSlice;
     const calls = slice.issuers[0]?.runs[0]?.evidence.record.calls;
     if (calls === undefined) throw new Error("no calls");
     calls.title = "Model calls ($4.20)";
@@ -128,6 +123,22 @@ describe("Evidence, Record draws no spend or cost (coverage/F-5)", () => {
         .map((h) => h.textContent),
     ).toEqual(["Module", "Calls"]);
     expect(screen.getByRole("heading", { name: "Model calls" })).toBeVisible();
+    expect(pricesDrawn()).toEqual([]);
+  });
+
+  it("omits the Total row sentence from the partial footnote when Total is redacted", () => {
+    const slice = structuredClone(fixture.slice) as CallsSlice;
+    const calls = slice.issuers[0]?.runs[0]?.evidence.record.calls;
+    if (calls === undefined) throw new Error("no calls");
+    calls.columns = ["Module", "Calls", "Cost, USD"];
+    calls.rows = [{ label: "Business profile", cells: ["3", "0.50"] }];
+    calls.total = { label: "Total spend ($4.20)", cells: ["3", "$4.20"] };
+
+    renderRecord("halden-aerostructures", "2026-09-30", slice);
+    const table = screen.getByRole("table", { name: "Model calls" });
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(screen.getByText("Call rows cover 1 of 13 modules in the run.")).toBeVisible();
+    expect(screen.queryByText(/The Total row is the delivered total/)).toBeNull();
     expect(pricesDrawn()).toEqual([]);
   });
 });

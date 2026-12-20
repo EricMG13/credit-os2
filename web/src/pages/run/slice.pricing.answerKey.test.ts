@@ -18,8 +18,12 @@ it("keeps issuer bond prices", () => {
 
 it.each([
   ["Finished in 3 min 02 s, USD 1.00, 2 retries.", "Finished in 3 min 02 s, 2 retries."],
+  ["Finished in 3 min 02 s, USD 1,234, 2 retries.", "Finished in 3 min 02 s, 2 retries."],
   ["Finished in 3 min 02 s, $1.00; 2 retries.", "Finished in 3 min 02 s; 2 retries."],
   ["Provider's price changed.", ""],
+  ["Provider's market pricing rose.", ""],
+  ["Provider's issue price changed.", ""],
+  ["Run's market pricing changed.", ""],
   ["Provider\u2019s call\u2019s pricing rose.", ""],
   ["Run's call price exceeded.", ""],
   ["Model's pricing changed.", ""],
@@ -44,6 +48,7 @@ it.each([
   "Oil prices and gas prices rose.",
   "Commodity prices stabilized while spot prices jumped.",
   "The sale price was disclosed in the filing.",
+  "The model's bond prices were updated.",
 ])("keeps issuer-domain price sentence: %s", (text) => {
   expect(withoutRunPricing(text)).toBe(text);
 });
