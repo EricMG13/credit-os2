@@ -13,12 +13,10 @@ from typing import Any, Final
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import evidence, files, inputs, run_handoff, runner
+from deploy_workflow.iq import chat, chat_store, evidence, files, inputs, run_handoff, runner
 from deploy_workflow.iq.chat import Label, Labelled
-from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.run_handoff import DraftRequest
 
-from . import admission, iq_tools
+from . import iq_tools
 
 SLICE2_ALLOWED: Final[tuple[str, ...]] = ("check_evidence", "propose_run_draft")
 _LOG = logging.getLogger(__name__)
@@ -30,7 +28,7 @@ class Slice2ToolDeps:
     """Dependencies handed to IQ Slice 2 tools."""
 
     layout: Layout
-    chats: ChatStore
+    chats: chat_store.ChatStore
     clock: Callable[[], datetime]
 
 
@@ -51,7 +49,9 @@ def _req(args: Mapping[str, Any], key: str, limit: int = 200) -> str:
 def _fids(args: Mapping[str, Any]) -> tuple[int, ...]:
     if (raw := args.get("file_ids")) is None:
         return ()
-    if not isinstance(raw, list) or any(type(x) is not int or x < 1 for x in raw):
+    if not isinstance(raw, list) or len(raw) > 50:
+        raise ValueError("Invalid file_ids.")
+    if any(type(x) is not int or not 1 <= x < 2**63 for x in raw):
         raise ValueError("Invalid file_ids.")
     return tuple(raw)
 
@@ -67,14 +67,11 @@ def _latest_run(
         return None
     ref = issuer.runs[0]
     payload = library_store.get_run_payload(db, ref.folder)
-    rec = payload.get("run") if isinstance(payload, Mapping) else None
-    if not isinstance(rec, Mapping):
-        return evidence.EvidenceRun(
-            ref.folder, ref.digest, ref.as_of or "", None, None, None, ref.label
-        )
-    ri, inst = rec.get("instruments"), None
-    if isinstance(ri, Sequence) and not isinstance(ri, (str, bytes)):
-        inst = tuple(x for x in ri if _txt(x)) or None
+    raw_rec = payload.get("run") if isinstance(payload, Mapping) else None
+    rec: Mapping[str, Any] = raw_rec if isinstance(raw_rec, Mapping) else {}
+    ri = rec.get("instruments")
+    is_seq = isinstance(ri, Sequence) and not isinstance(ri, (str, bytes))
+    inst = (tuple(x for x in ri if _txt(x)) or None) if is_seq else None
     tv = _txt(rec.get("terms_version")) or _txt(rec.get("termsVersion"))
     return evidence.EvidenceRun(
         ref.folder, ref.digest, ref.as_of or "", _txt(rec.get("period")), inst, tv, ref.label
@@ -108,36 +105,49 @@ def _check_ev(deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolCon
     body |= {"gaps": gaps, "runFolder": res.run_folder, "runDigest": res.run_digest}
     body["privateInput"] = res.private_input
     lbl: Label = "private" if res.private_input else "public"
-    return Labelled(json.dumps(body), lbl)
+    return Labelled(json.dumps(body, ensure_ascii=True), lbl)
 
 
 def _issuer_run_label(layout: Layout, issuer_key: str) -> tuple[bool, str | None]:
-    if not admission.has_library_db(layout):
-        return True, None
     refs = iq_tools._read_snapshot_admitted(layout, lambda _db, admitted, _adm: admitted)
     if refs is None:
         return False, None
     issuer = inputs.issuers(refs).get(issuer_key)
-    return True, None if issuer is None else issuer.runs[0].label
+    if issuer is None:
+        return True, None
+    return True, "private" if any(r.label != "public" for r in issuer.runs) else "public"
 
 
 def _propose_draft(
     deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
 ) -> Labelled:
-    if not isinstance(args, Mapping):
-        return Labelled("Invalid arguments.", "public")
     try:
+        if not isinstance(args, Mapping):
+            raise ValueError("Invalid arguments.")
         key, name = _req(args, "issuer_key"), _req(args, "issuer_name")
         purpose, fids = _req(args, "purpose", 80), _fids(args)
         reason = _s(args, "queue_reason", 400)
+        if purpose not in run_handoff.ACTIVE_PURPOSES:
+            raise ValueError("Invalid purpose.")
     except ValueError:
         return Labelled("Invalid arguments.", "public")
     ok, run_lbl = _issuer_run_label(deps.layout, key)
     if not ok:
         return Labelled(iq_tools._LIBRARY_UNAVAILABLE, "public")
-    req = DraftRequest(ctx.session_id, ctx.account_id, key, name, purpose, fids, run_lbl, reason)
+    req = run_handoff.DraftRequest(
+        ctx.session_id, ctx.account_id, key, name, purpose, fids, run_lbl, reason
+    )
+    priv_q = (
+        "SELECT 1 FROM files WHERE id=? AND session_id=? AND state='attached' AND mark!='public'"
+    )
     try:
         with deps.chats.write() as db:
+            sess = chat.session(db, ctx.session_id)
+            if sess.owner_id != ctx.account_id:
+                raise LookupError("Not found.")
+            has_p = any(db.execute(priv_q, (fid, ctx.session_id)).fetchone() for fid in fids)
+            if sess.label == "public" and (run_lbl not in (None, "public") or has_p):
+                return Labelled("Reading this would turn the chat private.", "private")
             res = run_handoff.create_or_reopen_draft(db, req, now=deps.clock())
     except (LookupError, TypeError, ValueError) as err:
         _LOG.warning("IQ run draft request rejected (%s).", type(err).__name__)

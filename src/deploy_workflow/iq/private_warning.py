@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import posixpath
 import re
 import sqlite3
 import zipfile
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 from deploy_workflow import docx_text, html_text, pptx_text
-from deploy_workflow.iq import files
+from deploy_workflow.iq import files, view_first
 
 MAX_FILES: Final = 50
 MAX_EXTRACTED_BYTES: Final = 2 * 1024 * 1024
@@ -25,11 +26,15 @@ _IO_ERR = (files.DamagedFile, EOFError, OSError, UnicodeDecodeError, ValueError)
 _PARSE_ERR = (RecursionError, RuntimeError, SyntaxError, zipfile.BadZipFile, zlib.error)
 _UNREADABLE = _IO_ERR + _PARSE_ERR
 _NUM_RE = re.compile(
-    r"(?<![0-9A-Za-z.])(?P<cur>[$€£])?"
+    r"(?<![0-9A-Za-z.])(?<![0-9],)(?P<cur>[$€£])?"
     r"(?P<num>(?:[0-9]{1,3}(?:,[0-9]{3}){1,4}|[0-9]{1,15})(?:\.[0-9]{1,12})?)"
-    r"(?P<unit>%|bps|mm|bn|[xmb])?(?![0-9A-Za-z]|\.[0-9])",
+    r"(?P<unit>%|bps|bp|mn|mm|bn|[xmbk])?(?![0-9A-Za-z]|\.[0-9]|,[0-9])",
     re.ASCII | re.IGNORECASE,
 )
+_SLIDE_REL_RE = re.compile(r"^ppt/slides/_rels/[^/]+\.xml\.rels$", re.IGNORECASE)
+_REL_TAG_RE = re.compile(r"<[^>]*\bRelationship\b[^>]*>", re.IGNORECASE)
+_REL_TARGET_RE = re.compile(r"""\bTarget\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_REL_TYPE_RE = re.compile(r"""\bType\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 
 
 class WarningResult(NamedTuple):
@@ -48,29 +53,66 @@ def _figures(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
-def _check_zip(raw: bytes, limit: int) -> None:
+def _pptx_ref_bytes(
+    rels: list[tuple[str, bytes]], sizes: dict[str, int], expanded: int, limit: int
+) -> int:
+    shared = 0
+    for rels_path, raw_rels in rels:
+        base_dir = posixpath.dirname(posixpath.dirname(rels_path))
+        for tag_m in _REL_TAG_RE.finditer(raw_rels.decode("utf-8", errors="ignore")):
+            tag = tag_m.group(0)
+            if (tm := _REL_TARGET_RE.search(tag)) is None:
+                continue
+            if (ym := _REL_TYPE_RE.search(tag)) is not None and not ym.group(1).lower().endswith(
+                ("/notesslide", "/chart")
+            ):
+                continue
+            tgt = tm.group(1)
+            joined = tgt.lstrip("/") if tgt.startswith("/") else posixpath.join(base_dir, tgt)
+            shared += sizes.get(posixpath.normpath(joined).lower(), 0)
+            if expanded + shared > limit:
+                raise ValueError("PPTX expanded reference size exceeds limit.")
+    return shared
+
+
+def _check_zip(raw: bytes, limit: int, *, is_pptx: bool = False) -> int:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         infos = zf.infolist()
         if len(infos) > 10_000 or sum(max(0, i.file_size) for i in infos) > limit:
             raise ValueError("ZIP expanded size exceeds limit.")
-        total = 0
+        expanded = 0
+        sizes: dict[str, int] = {}
+        rels: list[tuple[str, bytes]] = []
         for info in infos:
+            member = 0
+            slide_rel = is_pptx and _SLIDE_REL_RE.fullmatch(info.filename)
+            chunks: list[bytes] | None = [] if slide_rel else None
             with zf.open(info) as stream:
                 while chunk := stream.read(65_536):
-                    if (total := total + len(chunk)) > limit:
+                    member += len(chunk)
+                    if (expanded := expanded + len(chunk)) > limit:
                         raise ValueError("ZIP expanded size exceeds limit.")
+                    if chunks is not None:
+                        chunks.append(chunk)
+            sizes[info.filename.lower()] = member
+            if chunks is not None:
+                rels.append((info.filename, b"".join(chunks)))
+    return expanded + (_pptx_ref_bytes(rels, sizes, expanded, limit) if is_pptx else 0)
 
 
-def _extract(suffix: str, raw: bytes, limit: int) -> str:
+def _extract(suffix: str, raw: bytes, limit: int) -> tuple[str, int]:
     if suffix in (".docx", ".pptx"):
-        _check_zip(raw, limit)
+        checked = _check_zip(raw, limit, is_pptx=suffix == ".pptx")
         text = docx_text.docx_text(raw) if suffix == ".docx" else pptx_text.pptx_text(raw)
     else:
-        html = suffix in (".html", ".htm")
+        if len(raw) > limit:
+            raise ValueError("File exceeds extracted byte limit.")
+        checked, html = len(raw), suffix in (".html", ".htm")
         text = html_text.convert_html(raw).text if html else raw.decode("utf-8")
-    if len(text.encode("utf-8")) > limit:
+    body_bytes = len(text.encode("utf-8"))
+    if body_bytes > limit:
         raise ValueError("Extracted text exceeds size limit.")
-    return text
+    return text, max(body_bytes, checked)
 
 
 def _read_verified(root: Path, stored: files.StoredFile) -> bytes:
@@ -89,8 +131,7 @@ def _read_verified(root: Path, stored: files.StoredFile) -> bytes:
 
 def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> WarningResult:
     """Scan up to 50 latest attached private files of ``owner_id`` for numeric matches."""
-    if type(owner_id) is not int or owner_id < 1:
-        raise ValueError("owner_id must be a positive integer.")
+    view_first._pint(owner_id, "owner_id")
     if type(text) is not str:
         raise TypeError("text must be a string.")
     if not (targets := _figures(text)):
@@ -105,19 +146,23 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
     incomplete, total_bytes = len(rows) > MAX_FILES, 0
     matched: set[str] = set()
     for row in rows[:MAX_FILES]:
-        stored = files._stored(row)
-        if (suffix := Path(stored.name).suffix.lower()) not in _SUPPORTED:
-            continue
         if total_bytes >= MAX_TOTAL_BYTES:
             incomplete = True
             break
+        stored = files._stored(row)
+        if (suffix := Path(stored.name).suffix.lower()) not in _SUPPORTED:
+            incomplete = True
+            continue
+        limit = min(MAX_EXTRACTED_BYTES, MAX_TOTAL_BYTES - total_bytes)
         try:
             raw = _read_verified(files_root, stored)
-            body = _extract(suffix, raw, min(MAX_EXTRACTED_BYTES, MAX_TOTAL_BYTES - total_bytes))
+            body, used_bytes = _extract(suffix, raw, limit)
         except _UNREADABLE as exc:
             _LOG.warning("IQ private warning skipped unreadable file (%s).", type(exc).__name__)
             incomplete = True
+            if isinstance(exc, ValueError):
+                total_bytes += limit
             continue
-        total_bytes += len(body.encode("utf-8"))
+        total_bytes += used_bytes
         matched.update(targets & _figures(body))
     return WarningResult(len(matched), incomplete)

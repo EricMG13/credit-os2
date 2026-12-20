@@ -15,7 +15,7 @@ from decimal import Decimal
 from fractions import Fraction
 from functools import reduce
 from itertools import chain, groupby
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
@@ -597,14 +597,19 @@ def _insert_hold(
     )
 
 
+_ALLOWED_SEND_FLAGS: Final = frozenset({"private_figure_warning"})
+
+
 def _checked_flags(flags: Sequence[str]) -> tuple[str, ...]:
     if isinstance(flags, (str, bytes, bytearray, memoryview)) or not isinstance(flags, Sequence):
         raise TypeError("Message flags must be a sequence of strings.")
+    if len(flags) > 16:
+        raise ValueError("Too many message flags.")
     checked = tuple(flags)
     if any(type(flag) is not str for flag in checked):
         raise TypeError("Each message flag must be a string.")
-    if any(not flag.strip() or "\x00" in flag for flag in checked):
-        raise ValueError("Each message flag must be a non-empty string.")
+    if any(flag not in _ALLOWED_SEND_FLAGS for flag in checked):
+        raise ValueError("Unsupported message flag.")
     return tuple(dict.fromkeys(checked))
 
 
