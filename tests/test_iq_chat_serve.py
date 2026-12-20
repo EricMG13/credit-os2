@@ -1,0 +1,287 @@
+"""Acceptance tests for the signed-in scripted IQ chat proof server (Task 38)."""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import os
+import subprocess  # nosec B404
+import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from http.client import HTTPConnection
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from deploy_workflow.accounts import sessions, store
+from deploy_workflow.iq import holds
+from deploy_workflow.iq.runtime import ClientRequest
+from proof import iq_scripted_runtime as scripted
+
+ROOT = Path(__file__).resolve().parents[1]
+IQ = "/connected/iq"
+
+
+def _make_web(tmp_path: Path) -> Path:
+    web = tmp_path / "web"
+    (web / "assets").mkdir(parents=True, exist_ok=True)
+    (web / "index.html").write_text(
+        '<html><head><meta http-equiv="Content-Security-Policy" '
+        "content=\"connect-src 'none'\"></head><body></body></html>",
+        encoding="utf-8",
+    )
+    return web
+
+
+def _request(
+    port: int, method: str, path: str, token: str, body: Any = None
+) -> tuple[int, dict[str, Any], str]:
+    raw_in = None if body is None else json.dumps(body).encode("utf-8")
+    host = f"127.0.0.1:{port}"
+    with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as conn:
+        conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+        conn.putheader("Host", host)
+        conn.putheader("Origin", f"http://{host}")
+        payload = raw_in or b""
+        if raw_in is not None or method not in ("GET", "HEAD"):
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", str(len(payload)))
+        conn.putheader("Cookie", f"credit_os_session={token}")
+        conn.endheaders(payload if payload else None)
+        reply = conn.getresponse()
+        text = reply.read().decode("utf-8")
+        return reply.status, (json.loads(text) if text else {}), text
+
+
+def _read_first_line(proc: subprocess.Popen[str]) -> str:
+    lines: list[str] = []
+
+    def pull() -> None:
+        if proc.stdout is not None:
+            lines.append(proc.stdout.readline())
+
+    reader = threading.Thread(target=pull, daemon=True)
+    reader.start()
+    reader.join(timeout=20)
+    if reader.is_alive() or not lines or not lines[0]:
+        stderr = proc.stderr.read() if proc.stderr is not None else ""
+        raise AssertionError(f"Proof server did not announce on stdout. stderr={stderr!r}")
+    return lines[0].strip()
+
+
+def _wait_message_state(port: int, sid: str, token: str, state: str) -> dict[str, Any]:
+    for _ in range(250):
+        status, payload, raw = _request(port, "GET", f"{IQ}/sessions/{sid}", token)
+        assert status == 200, raw
+        msgs = payload["messages"]
+        if len(msgs) >= 2 and msgs[1]["state"] == state:
+            return dict(msgs[1])
+        time.sleep(0.02)
+    raise AssertionError(f"Answer did not reach state {state!r} in time")
+
+
+@contextmanager
+def _run_proof_server(
+    tmp_path: Path, journey: str
+) -> Iterator[tuple[subprocess.Popen[str], dict[str, Any], int]]:
+    web = _make_web(tmp_path)
+    root, accounts = tmp_path / f"root-{journey}", tmp_path / f"accounts-{journey}"
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join((str(ROOT), str(ROOT / "src"))),
+        "PYTHONUNBUFFERED": "1",
+    }
+    cmd = [
+        sys.executable,
+        "-m",
+        "proof.iq_chat_serve",
+        "--root",
+        str(root),
+        "--accounts-dir",
+        str(accounts),
+        "--port",
+        "0",
+        "--web",
+        str(web),
+        "--journey",
+        journey,
+    ]
+    pipe = subprocess.PIPE
+    proc = subprocess.Popen(  # nosec B603
+        cmd, cwd=ROOT, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True
+    )
+    try:
+        announcement = json.loads(_read_first_line(proc))
+        port = int(announcement["endpoint"].rstrip("/").rsplit(":", 1)[1])
+        yield proc, announcement, port
+    finally:
+        if proc.stdin is not None and not proc.stdin.closed:
+            proc.stdin.close()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+
+def _argv(root: Path, accounts: Path, journey: str = "1a-1") -> list[str]:
+    base = ["--root", str(root), "--accounts-dir", str(accounts), "--port", "0"]
+    return [*base, "--journey", journey]
+
+
+def test_it_refuses_a_non_empty_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from proof import iq_chat_serve
+
+    root = tmp_path / "non-empty-root"
+    root.mkdir()
+    stray = root / "stray.txt"
+    stray.write_text("keep", encoding="utf-8")
+    accounts = tmp_path / "accounts"
+
+    with pytest.raises(SystemExit) as exc:
+        iq_chat_serve.main(_argv(root, accounts), stdin=io.StringIO(""))
+
+    assert exc.value.code != 0
+    assert "empty" in capsys.readouterr().err.lower()
+    assert stray.read_text(encoding="utf-8") == "keep"
+    assert not accounts.exists()
+
+
+def test_it_binds_loopback_and_passes_an_empty_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from proof import iq_chat_serve
+
+    recorded: dict[str, Any] = {}
+
+    class _FakeServer:
+        server_address = ("127.0.0.1", 43210)
+
+        def serve_forever(self) -> None:
+            return None
+
+        def shutdown(self) -> None:
+            return None
+
+    @contextmanager
+    def _record_make_server(*args: Any, **kwargs: Any) -> Iterator[_FakeServer]:
+        recorded["args"], recorded["kwargs"] = args, kwargs
+        yield _FakeServer()
+
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "should-be-cleared")
+    monkeypatch.setenv("OPENAI_API_KEY", "should-be-cleared")
+    monkeypatch.setattr(iq_chat_serve, "make_server", _record_make_server)
+    original_call = holds.worst_case_call
+
+    root, accounts = tmp_path / "root", tmp_path / "accounts"
+    iq_chat_serve.main(_argv(root, accounts), stdin=io.StringIO(""))
+
+    assert holds.worst_case_call is original_call
+    kwargs = recorded["kwargs"]
+    assert kwargs["environ"] == {} and kwargs["sign_in"] is True and kwargs["port"] == 0
+    assert kwargs["accounts_dir"] == accounts.resolve()
+
+    factory = kwargs["iq_client_factory"]
+    client = factory(ClientRequest(1, "copilot-luna-xhigh", accounts / "iq-sdk" / "1", {}))
+    assert isinstance(client, scripted.ScriptedClient)
+
+    announcement = json.loads(capsys.readouterr().out.strip())
+    assert announcement["endpoint"] == "http://127.0.0.1:43210/"
+    assert announcement["testPrice"] == "1.00" and announcement["journey"] == "1a-1"
+    tokens = announcement["tokens"]
+    assert set(tokens) == {"admin", "admin2", "a"}
+    with closing(store.open_db(accounts, create=False)) as db:
+        for role, expected in (("admin", "admin"), ("admin2", "admin"), ("a", "analyst")):
+            assert sessions.TOKEN.fullmatch(tokens[role])
+            acct = sessions.session_account(db, tokens[role], now=datetime.now(UTC))
+            assert acct is not None and acct.profile_type == expected
+
+
+def test_each_journey_has_its_own_spending_state(tmp_path: Path) -> None:
+    with _run_proof_server(tmp_path / "j2", "1a-2") as (_, ann2, port2):
+        assert ann2["journey"] == "1a-2" and ann2["testPrice"] == "1.00"
+        token2 = ann2["tokens"]["admin"]
+        st2, budget2, raw2 = _request(port2, "GET", f"{IQ}/budget", token2)
+        assert st2 == 200, raw2
+        assert budget2 == {
+            "percent": 90,
+            "state": "Stopped",
+            "cause": "monthly budget",
+            "since": None,
+            "remedy": "raise",
+        }
+        st_s, created, raw_s = _request(port2, "POST", f"{IQ}/sessions", token2, {})
+        assert st_s == 201, raw_s
+        msg_ep = f"{IQ}/sessions/{created['id']}/messages"
+        st_m, refused, raw_m = _request(
+            port2, "POST", msg_ep, token2, {"rev": 1, "text": "What is a covenant?"}
+        )
+        assert st_m == 402 and refused["error"] == "stopped", raw_m
+        assert refused["cause"] == "monthly budget"
+
+    with _run_proof_server(tmp_path / "j1", "1a-1") as (_, ann1, port1):
+        assert ann1["journey"] == "1a-1" and ann1["testPrice"] == "1.00"
+        st1, budget1, raw1 = _request(port1, "GET", f"{IQ}/budget", ann1["tokens"]["admin"])
+        assert st1 == 200, raw1
+        assert budget1 == {
+            "percent": 0,
+            "state": "OK",
+            "cause": None,
+            "since": None,
+            "remedy": None,
+        }
+
+
+def test_a_barrier_is_released_from_standard_input(tmp_path: Path) -> None:
+    with _run_proof_server(tmp_path / "slow", "1a-10") as (proc, ann, port):
+        token = ann["tokens"]["admin"]
+        st_s, created, raw_s = _request(port, "POST", f"{IQ}/sessions", token, {})
+        assert st_s == 201, raw_s
+        sid = created["id"]
+        st_m, _, raw_m = _request(
+            port, "POST", f"{IQ}/sessions/{sid}/messages", token, {"rev": 1, "text": "slow"}
+        )
+        assert st_m == 202, raw_m
+
+        streaming = _wait_message_state(port, sid, token, "streaming")
+        assert streaming["state"] == "streaming"
+
+        assert proc.stdin is not None
+        proc.stdin.write("release slow\n")
+        proc.stdin.flush()
+
+        finished = _wait_message_state(port, sid, token, "complete")
+        assert finished["body"] == "Partial answer."
+
+
+def test_it_is_imported_by_nothing_in_the_app() -> None:
+    offenders: list[str] = []
+    for folder in ("src", "react_frontend"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import) and any(
+                    a.name == "iq_chat_serve" or a.name.startswith("proof.iq_chat_serve")
+                    for a in node.names
+                ):
+                    offenders.append(path.relative_to(ROOT).as_posix())
+                elif isinstance(node, ast.ImportFrom) and (
+                    (node.module or "") in ("proof.iq_chat_serve", "iq_chat_serve")
+                    or (
+                        node.module == "proof"
+                        and any(a.name == "iq_chat_serve" for a in node.names)
+                    )
+                ):
+                    offenders.append(path.relative_to(ROOT).as_posix())
+            if "iq_chat_serve" in source:
+                offenders.append(path.relative_to(ROOT).as_posix())
+    assert offenders == []
