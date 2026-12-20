@@ -179,6 +179,135 @@ def _literal(node: ast.AST) -> str | None:
     )
 
 
+_METHOD_NAMES = frozenset({"method", "command"})
+
+
+def _is_method_expr(node: ast.expr) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in _METHOD_NAMES
+    return isinstance(node, ast.Attribute) and node.attr in _METHOD_NAMES
+
+
+def _literal_methods(node: ast.expr) -> set[str]:
+    elts = node.elts if isinstance(node, ast.Tuple | ast.List | ast.Set) else (node,)
+    return {_literal(elt) or "" for elt in elts} & set(METHODS)
+
+
+def _method_compare(part: ast.Compare) -> tuple[bool, set[str]] | None:
+    if len(part.ops) != 1 or len(part.comparators) != 1:
+        return None
+    op, left, right = part.ops[0], part.left, part.comparators[0]
+    if isinstance(op, ast.Eq | ast.NotEq) and (_is_method_expr(left) or _is_method_expr(right)):
+        expr = right if _is_method_expr(left) else left
+        return isinstance(op, ast.Eq), _literal_methods(expr)
+    if isinstance(op, ast.In | ast.NotIn) and _is_method_expr(left):
+        return isinstance(op, ast.In), _literal_methods(right)
+    return None
+
+
+def _is_405_return(stmt: ast.stmt) -> bool:
+    if not isinstance(stmt, ast.Return) or not isinstance(stmt.value, ast.Call):
+        return False
+    values = [*stmt.value.args, *(kw.value for kw in stmt.value.keywords if kw.arg == "status")]
+    return any(isinstance(value, ast.Constant) and value.value == 405 for value in values)
+
+
+def _exits(stmts: list[ast.stmt], *, refusal: bool = False) -> bool:
+    if not stmts:
+        return False
+    last = stmts[-1]
+    direct = _is_405_return(last) if refusal else isinstance(last, ast.Return)
+    if isinstance(last, ast.Raise) or direct:
+        return True
+    return (
+        isinstance(last, ast.If)
+        and _exits(last.body, refusal=refusal)
+        and _exits(last.orelse, refusal=refusal)
+    )
+
+
+def _unwrap_not(expr: ast.expr) -> tuple[bool, ast.expr]:
+    negated = False
+    while isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        negated = not negated
+        expr = expr.operand
+    return negated, expr
+
+
+def _guard_methods(stmt: ast.If) -> set[str]:
+    """Methods allowed through by a pure refusal guard on `method`/`command`."""
+    if not _exits(stmt.body, refusal=True):
+        return set()
+    test = stmt.test
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        parts = test.values
+    else:
+        parts = [test]
+    found: set[str] = set()
+    for part in parts:
+        negated, inner = _unwrap_not(part)
+        if not isinstance(inner, ast.Compare):
+            return set()
+        parsed = _method_compare(inner)
+        if parsed is None or not parsed[1]:
+            return set()
+        positive = not parsed[0] if negated else parsed[0]
+        if positive:
+            return set()
+        found |= parsed[1]
+    return found
+
+
+def _positive_methods(expr: ast.expr, *, negated: bool = False) -> set[str]:
+    """Methods required when `expr` holds (or fails when `negated` is true)."""
+    inner_neg, inner = _unwrap_not(expr)
+    neg = negated ^ inner_neg
+    if isinstance(inner, ast.Compare):
+        parsed = _method_compare(inner)
+        if parsed is None:
+            return set()
+        positive = not parsed[0] if neg else parsed[0]
+        return parsed[1] if positive else set()
+    if isinstance(inner, ast.BoolOp):
+        is_and = isinstance(inner.op, ast.And) ^ neg
+        parts = [_positive_methods(value, negated=neg) for value in inner.values]
+        if is_and or (parts and all(parts)):
+            return {method for part in parts for method in part}
+    return set()
+
+
+def _enclosing_suite(parent: ast.AST, child: ast.AST) -> list[ast.stmt] | None:
+    suites: tuple[list[ast.stmt], ...] = ()
+    if isinstance(parent, ast.If | ast.For | ast.AsyncFor | ast.While):
+        suites = (parent.body, parent.orelse)
+    elif isinstance(parent, ast.Try | ast.TryStar):
+        suites = (parent.body, parent.orelse, parent.finalbody)
+    elif isinstance(parent, ast.With | ast.AsyncWith | ast.ExceptHandler | ast.match_case):
+        suites = (parent.body,)
+    return next((suite for suite in suites if any(stmt is child for stmt in suite)), None)
+
+
+def _suite_guards(
+    suite: list[ast.stmt], target: ast.stmt, falls_through: bool
+) -> tuple[set[str], bool]:
+    """Refusal guards in `suite` governing `target`, and whether control can fall past `suite`."""
+    idx = next((i for i, stmt in enumerate(suite) if stmt is target), None)
+    if idx is None:
+        return set(), falls_through
+    found: set[str] = set()
+    for stmt in suite[:idx]:
+        if isinstance(stmt, ast.If):
+            found |= _guard_methods(stmt)
+    if not falls_through:
+        return found, False
+    for stmt in suite[idx + 1 :]:
+        if isinstance(stmt, ast.If):
+            found |= _guard_methods(stmt)
+        if _exits([stmt]):
+            return found, False
+    return found, True
+
+
 class Module:
     """One Python file with parent links, for finding the HTTP method a route literal serves."""
 
@@ -231,26 +360,49 @@ class Module:
                 return found or self.dispatched(node, parent)
         return set()
 
+    def _compare_polarity(self, part: ast.Compare) -> tuple[bool, ast.If | None]:
+        """Whether `part` is negated and the enclosing `If` whose test holds it."""
+        negated = False
+        for child, parent in self.up(part):
+            if isinstance(parent, ast.UnaryOp) and isinstance(parent.op, ast.Not):
+                negated = not negated
+            elif isinstance(parent, ast.If) and parent.test is child:
+                return negated, parent
+            elif not isinstance(parent, ast.BoolOp):
+                break
+        return negated, None
+
     def compared(self, scope: ast.AST) -> set[str]:
-        """The methods `scope` compares something with (`command != "POST"`, `method in {…}`)."""
+        """Methods served according to comparisons on `method`/`command` in `scope`."""
         found: set[str] = set()
         for part in ast.walk(scope):
-            if isinstance(part, ast.Compare):
-                found |= {_literal(c) or "" for c in ast.walk(part)} & set(METHODS)
+            if not isinstance(part, ast.Compare):
+                continue
+            parsed = _method_compare(part)
+            if parsed is None or not parsed[1]:
+                continue
+            positive, methods = parsed
+            negated, if_node = self._compare_polarity(part)
+            positive = not positive if negated else positive
+            refusal = if_node is not None and _exits(if_node.body, refusal=True)
+            if (positive and not refusal) or (not positive and refusal):
+                found |= methods
         return found
 
     @staticmethod
     def strips_path(function: ast.FunctionDef) -> bool:
         """Does it call `removeprefix` on a request path: `x.path`, a parameter named `path`, or
         a name bound from `x.path`?"""
-        paths = {a.arg for a in function.args.args if a.arg == "path"}
+        params = (*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs)
+        paths = {a.arg for a in params if a.arg == "path"}
         for n in ast.walk(function):
             if (
-                isinstance(n, ast.Assign)
+                isinstance(n, ast.Assign | ast.AnnAssign)
                 and isinstance(n.value, ast.Attribute)
                 and n.value.attr == "path"
             ):
-                paths |= {ast.unparse(t) for t in n.targets}
+                targets = n.targets if isinstance(n, ast.Assign) else (n.target,)
+                paths |= {ast.unparse(t) for t in targets}
         return any(
             isinstance(n, ast.Call)
             and isinstance(n.func, ast.Attribute)
@@ -263,20 +415,47 @@ class Module:
             for n in ast.walk(function)
         )
 
+    def _preceding_guards(self, branch: ast.If, function: ast.FunctionDef) -> set[str]:
+        """Method guards in `function` that govern `branch`."""
+        found: set[str] = set()
+        falls_through = not _exits(branch.body)
+        for child, parent in self.up(branch):
+            if parent is function:
+                if isinstance(child, ast.stmt):
+                    guards, _ = _suite_guards(function.body, child, falls_through)
+                    found |= guards
+                break
+            if isinstance(parent, ast.If):
+                if any(stmt is child for stmt in parent.body):
+                    found |= _positive_methods(parent.test)
+                elif any(stmt is child for stmt in parent.orelse):
+                    found |= _positive_methods(parent.test, negated=True)
+            suite = _enclosing_suite(parent, child)
+            if suite is not None and isinstance(child, ast.stmt):
+                guards, falls_through = _suite_guards(suite, child, falls_through)
+                found |= guards
+        return found
+
     def dispatched(self, node: ast.AST, function: ast.FunctionDef) -> set[str]:
         """A path compared in an `if` of a function that strips a prefix off the request path
         (`path = url.path.removeprefix(P)`) and dispatches on the rest: the methods compared
-        by the functions of this file that the `if` calls, else those the function itself
-        compares (so a path checked before a method test shared by the whole function gets that
-        method test, even from a branch other than its own)."""
+        by the branch or the functions of this file that the `if` calls, else the guards
+        that govern the branch."""
         if not self.strips_path(function):
             return set()
         branch = next((p for c, p in self.up(node) if isinstance(p, ast.If) and c is p.test), None)
-        if isinstance(parent := self.parents.get(node), ast.Compare) and parent.left is node:
+        parent = self.parents.get(node)
+        if (
+            isinstance(parent, ast.Compare)
+            and parent.left is node
+            and any(isinstance(op, ast.In | ast.NotIn) for op in parent.ops)
+        ):
             return set()  # `"/" in segment` searches the text; it is not the path compared
+        if branch is None:
+            return set()
         called = {
             n.func.id
-            for part in (branch.body if branch else [])
+            for part in branch.body
             for n in ast.walk(part)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
         }
@@ -284,7 +463,9 @@ class Module:
         for other in self.nodes:
             if isinstance(other, ast.FunctionDef) and other.name in called:
                 found |= self.compared(other)
-        return found or (self.compared(function) if branch else set())
+        for part in (branch.test, *branch.body):
+            found |= self.compared(part)
+        return found or self._preceding_guards(branch, function)
 
     def uses(self, name: str, module: str = "self") -> list[ast.AST]:
         """Reads of `name` here (a bare name, or `module.name`)."""

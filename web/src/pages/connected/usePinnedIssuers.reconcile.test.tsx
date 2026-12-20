@@ -7,7 +7,8 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resetIqCapabilityForTests } from "./iq/api";
 import { ReportLibrary } from "./LibraryIndex";
 import type { LibraryReply } from "./libraryTable/adapter";
 import { usePinnedIssuers } from "./usePinnedIssuers";
@@ -25,16 +26,21 @@ function list(id: string, items: string[], revision?: number): Watchlist {
 
 function serve(...replies: (Response | Promise<Response> | Error)[]) {
   const queued = [...replies];
+  let contextServed = false;
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    // The Library also reads the analyst-inputs capability (IQ off here), outside the queue.
-    if (url === "/connected/context") return Response.json({ iq_inputs: false });
+    // The Library reads the analyst-inputs capability (IQ off here) once per test: it
+    // is cached by the module (reset before each test), so a second read in a test is unexpected.
+    if (url === "/connected/context" && !contextServed) {
+      contextServed = true;
+      return Response.json({ iq_inputs: false });
+    }
     const reply = queued.shift();
     if (!reply) throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
     if (reply instanceof Error) throw reply;
     return reply;
   });
   vi.stubGlobal("fetch", fetcher);
-  return () =>
+  const calls = () =>
     fetcher.mock.calls
       .filter(([url]) => url !== "/connected/context")
       .map(([url, init]) => [
@@ -42,6 +48,9 @@ function serve(...replies: (Response | Promise<Response> | Error)[]) {
         url,
         ...(typeof init?.body === "string" ? [JSON.parse(init.body) as unknown] : []),
       ]);
+  calls.contextCount = () =>
+    fetcher.mock.calls.filter(([url]) => url === "/connected/context").length;
+  return calls;
 }
 
 const collection = (...watchlists: Watchlist[]) => Response.json({ watchlists });
@@ -70,6 +79,8 @@ function deferredReply() {
   });
   return { promise, resolve };
 }
+
+beforeEach(resetIqCapabilityForTests);
 
 afterEach(() => {
   cleanup();
@@ -266,6 +277,7 @@ it("preserves confirmed Library filter membership while an unpin is pending and 
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(pending);
   expect(calls()).toEqual([["GET", "/connected/library"], put("primary", ["alpha", "common"], 3)]);
+  expect(calls.contextCount()).toBe(1);
 
   await act(async () => {
     write.resolve(problem(500, "internal_error", "The watchlist store could not write."));
@@ -282,6 +294,7 @@ it("preserves confirmed Library filter membership while an unpin is pending and 
   expect(screen.getByRole("rowheader", { name: /Beta Rail/ })).toBeVisible();
   expect(screen.queryByRole("rowheader", { name: /Gamma Oil/ })).toBeNull();
   expect(calls()).toEqual([["GET", "/connected/library"], put("primary", ["alpha", "common"], 3)]);
+  expect(calls.contextCount()).toBe(1);
 });
 
 it("F1: re-reads before creating so two empty tabs create one list without a second POST", async () => {
