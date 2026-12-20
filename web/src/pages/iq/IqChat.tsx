@@ -16,6 +16,8 @@ import {
   type Failure,
   type SessionReply,
 } from "./api";
+import { AdminRead } from "./AdminRead";
+import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
 import { Composer } from "./Composer";
 import { MessageList } from "./MessageList";
@@ -176,6 +178,7 @@ export function IqChat({
   const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
   const [composerText, setComposerText] = useState("");
   const [notFound, setNotFound] = useState(false);
+  const [adminReadNeeded, setAdminReadNeeded] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [reloadReq, setReloadReq] = useState<{ id: string; nonce: number } | null>(() =>
@@ -197,6 +200,7 @@ export function IqChat({
       setOpeningNotice(null);
       setComposerText("");
       setNotFound(false);
+      setAdminReadNeeded(false);
       setIqOff(null);
       setNotice(null);
       setReloadReq(sessionId ? { id: sessionId, nonce: 0 } : null);
@@ -225,6 +229,8 @@ export function IqChat({
       }
     } else if (loaded.failure.error === "iq_unavailable") {
       setIqOff({ reason: loaded.failure.reason });
+    } else if (loaded.failure.status === 403 && loaded.failure.error === "read_not_logged") {
+      setAdminReadNeeded(true);
     } else {
       setNotFound(true);
     }
@@ -487,6 +493,30 @@ export function IqChat({
     }
   }
 
+  function handleFileUploaded(
+    r: SessionReply["files"][number] & { rev: number; replaces?: number },
+  ) {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const files = prev.files.map((row) =>
+        row.id === r.replaces ? { ...row, state: "replaced" } : row,
+      );
+      files.push({ id: r.id, name: r.name, mark: r.mark, state: r.state });
+      return { ...prev, rev: r.rev, label: r.mark === "private" ? "private" : prev.label, files };
+    });
+    handleReload();
+  }
+
+  function handleAttachError(failure: Failure): boolean {
+    const pageError =
+      failure.error === "iq_unavailable" ||
+      isPageMissingFailure(failure) ||
+      failure.error === "revision_conflict";
+    if (!pageError) return false;
+    void applySendFailure(failure, epochRef.current);
+    return true;
+  }
+
   if (notFound || resource.error) return <PageNotFound readOnly={readOnly} />;
   if (iqOff !== null) {
     const reasonSentence = iqOffReason(iqOff.reason);
@@ -507,6 +537,9 @@ export function IqChat({
         </section>
       </div>
     );
+  }
+  if (adminReadNeeded && sessionId) {
+    return <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
   }
   if (sessionId && !session && !sending) {
     return (
@@ -581,6 +614,39 @@ export function IqChat({
             : undefined
         }
       />
+      {session && (
+        <AttachFile
+          key={session.id}
+          sessionId={session.id}
+          rev={session.rev}
+          files={session.files}
+          disabled={continuing || summarising}
+          onUploaded={handleFileUploaded}
+          onSessionError={handleAttachError}
+          onNavigate={navigate}
+        />
+      )}
+      {session && session.adminReads.length > 0 && (
+        <section aria-labelledby="iq-admin-reads-title" className="cs-ops-card flex flex-col gap-3">
+          <h2 id="iq-admin-reads-title" className="text-h4 font-semibold text-[var(--cs-ink)]">
+            Admin reads
+          </h2>
+          <ul className="flex flex-col gap-2">
+            {session.adminReads.map((entry, idx) => (
+              <li
+                key={`${entry.name}-${entry.at}-${String(idx)}`}
+                className="flex flex-wrap items-baseline justify-between gap-4 text-small"
+              >
+                <span className="font-medium text-[var(--cs-ink)]">{entry.name}</span>
+                <span className="text-[var(--cs-ink-secondary)]">{entry.reason}</span>
+                <time dateTime={entry.at} className="text-xs text-[var(--cs-ink-secondary)]">
+                  {entry.at}
+                </time>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {session && (
         <SessionPoller
           sessionId={session.id}

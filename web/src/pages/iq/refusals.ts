@@ -28,6 +28,9 @@ export const SUMMARISING_NOTICE = "Summarising the earlier chat";
 export const OPENING_SUMMARY_NOTICE = "This chat starts from a summary of the earlier one";
 export const OPENING_EMPTY_NOTICE =
   "The earlier chat could not be summarised. This chat starts empty";
+export const LABEL_WOULD_RISE_NOTICE =
+  "Reading this will turn the chat private, and it cannot be made public again. " +
+  "You can start a separate chat instead.";
 
 export function openingKindFromNotice(body: string): OpeningKind | null {
   if (body === "opening:summary") return "summary";
