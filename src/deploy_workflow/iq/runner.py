@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from deploy_workflow.iq import chat, files, labels, outbound, runtime, sdk_config
+from deploy_workflow.iq import chat, files, forks, labels, outbound, runtime, sdk_config
 from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import (
@@ -463,7 +463,9 @@ class Runner:
                     try:
                         self._record_identity(live)
                     finally:
-                        self._last_act(live.message_id, live.session_id, live.outcome())
+                        self._last_act(
+                            live.message_id, live.session_id, live.outcome(), live.send_id
+                        )
                 finally:
                     _cancel_all(live.held)
                     _cancel_all(self._idle_held.pop(live.session_id, None))
@@ -1170,7 +1172,31 @@ class Runner:
         )
         return dest.id
 
-    def _last_act(self, message_id: int, session_id: str, end: _End) -> None:
+    @staticmethod
+    def _record_send_event(
+        db: sqlite3.Connection, message_id: int, session_id: str, send_id: str | None
+    ) -> None:
+        if type(send_id) is not str or not send_id or "\x00" in send_id:
+            return
+        try:
+            send_id.encode("utf-8")
+        except UnicodeEncodeError:
+            return
+        t_q = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fork_message_events'"
+        if db.execute(t_q).fetchone() is None:
+            return
+        m_q = (
+            "SELECT id FROM messages WHERE session_id = ? AND role = 'analyst' "
+            "AND seq = (SELECT seq - 1 FROM messages WHERE id = ? AND session_id = ?)"
+        )
+        row: sqlite3.Row | None = db.execute(m_q, (session_id, message_id, session_id)).fetchone()
+        e_q = "SELECT 1 FROM fork_message_events WHERE message_id = ? LIMIT 1"
+        if row is not None and db.execute(e_q, (aid := int(row[0]),)).fetchone() is None:
+            forks.record_message_event(db, aid, send_id)
+
+    def _last_act(
+        self, message_id: int, session_id: str, end: _End, send_id: str | None = None
+    ) -> None:
         """The only writer of a terminal state: one `Spend.finish`, after the SDK calls returned."""
         dest_id: str | None = None
         try:
@@ -1192,6 +1218,7 @@ class Runner:
                     chat.archive(db, session_id)
                 if was_running is not None:
                     dest_id = self._finish_summary(db, message_id, end.state, now=now)
+                self._record_send_event(db, message_id, session_id, send_id)
         except (sqlite3.Error, ValueError, TypeError, LookupError) as error:
             # The transaction rolled back; start-up recovery ends the message.
             error_frames(_LOG, "IQ last act failed", error)

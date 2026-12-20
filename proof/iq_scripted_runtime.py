@@ -170,6 +170,8 @@ class ScriptedSession:
     def __init__(self, client: ScriptedClient, session_id: str, options: dict[str, Any]) -> None:
         self.session_id, self.options = session_id, options
         self.resumed = False
+        self.disconnected = False
+        self.forked_from: tuple[str, str] | None = None
         self.requests = self.aborted = self._pending_acks = 0
         self.sent: list[str] = []
         self.answered: dict[str, str] = {}
@@ -252,6 +254,7 @@ class ScriptedSession:
                 task.cancel()
 
     async def disconnect(self) -> None:
+        self.disconnected = True
         self._pending_acks = 0
         self._cancel()
         self._handlers.clear()
@@ -435,6 +438,7 @@ class ScriptedClient:
         ids: Iterator[int],
     ) -> None:
         self.started = self.stopped = self.force_stopped = self.created = self.resumed = 0
+        self.forked: list[tuple[str, str]] = []
         self.sessions: list[ScriptedSession] = []
         self._opening: set[ScriptedSession] = set()
         self._history, self._ids = history, ids
@@ -464,6 +468,17 @@ class ScriptedClient:
         if (script := session._script) is not None and script.on_resume:
             session._start(script.on_resume)
             await asyncio.sleep(0)
+        return session
+
+    async def fork_session(
+        self, session_id: str, to_event_id: str, **options: Any
+    ) -> ScriptedSession:
+        new_id = f"s{next(self._ids)}"
+        while new_id in self._history:
+            new_id = f"s{next(self._ids)}"
+        session = await self._open(new_id, options)
+        session.forked_from = (session_id, to_event_id)
+        self.forked.append((session_id, to_event_id))
         return session
 
     async def _open(
