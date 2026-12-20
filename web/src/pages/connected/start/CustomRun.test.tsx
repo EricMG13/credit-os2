@@ -588,9 +588,13 @@ it("preserves phaseAdded when chooseModules normalizes module order (B05-02)", (
     within(box("Security selection").closest("li") as HTMLElement).getByRole("checkbox", {
       name: "Instrument priority and recovery",
     });
-  fireEvent.click(phaseBox());
+  expect(box("Security selection")).toBeChecked();
   expect(box("Security selection")).toBeDisabled();
   fireEvent.click(phaseBox());
-  expect(box("Security selection")).not.toBeChecked();
+  expect(phaseBox()).toBeChecked();
   expect(box("Security selection")).toBeEnabled();
+  fireEvent.click(phaseBox());
+  expect(phaseBox()).not.toBeChecked();
+  expect(box("Security selection")).toBeChecked();
+  expect(box("Security selection")).toBeDisabled();
 });
