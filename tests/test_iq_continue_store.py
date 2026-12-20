@@ -38,15 +38,17 @@ def _budget(spend, db, account=1, limit="100.00"):
     spend.set_budget(db, account, Decimal(limit), LUNA, actor_id=7, now=NOW)
 
 
-def _session(db, account=1, *, model=LUNA, context=0, sdk=None, state="open"):
+def _session(db, account=1, *, model=LUNA, context=0, sdk=None):
     created = chat.new_session(db, account, model, context_bytes=context, now=NOW)
-    if sdk is not None or state != "open":
-        db.execute(
-            "UPDATE sessions SET sdk_session_id = ?, state = ? WHERE id = ?",
-            (sdk, state, created.id),
-        )
+    if sdk is not None:
+        db.execute("UPDATE sessions SET sdk_session_id = ? WHERE id = ?", (sdk, created.id))
         return chat.session(db, created.id)
     return created
+
+
+def _archive(db, s):
+    db.execute("UPDATE sessions SET state = 'archived' WHERE id = ?", (s.id,))
+    return chat.session(db, s.id)
 
 
 def _seed_spent(db, account, amount):
@@ -90,9 +92,7 @@ def test_the_exact_ceiling(store):
     with store.write() as db:
         _budget(real_spend, db, limit="1000.00")
         opus_ok = _session(db, model=OPUS, context=1_045_904 - prompt_bytes, sdk="sdk-opus-ok")
-        opus_over = _session(
-            db, model=OPUS, context=1_045_905 - prompt_bytes, sdk="sdk-opus-over"
-        )
+        opus_over = _session(db, model=OPUS, context=1_045_905 - prompt_bytes, sdk="sdk-opus-over")
         ok = real_spend.reserve_summary(db, opus_ok, rev=1, seat_tokens=None, now=NOW)
         over = real_spend.reserve_summary(db, opus_over, rev=1, seat_tokens=None, now=NOW)
         assert isinstance(ok, Summary)
@@ -120,7 +120,7 @@ def test_the_exact_ceiling(store):
 def test_an_archived_source_is_summarised(store, spend):
     with store.write() as db:
         _budget(spend, db)
-        source = _session(db, context=120, sdk="sdk-archived", state="archived")
+        source = _archive(db, _session(db, context=120, sdk="sdk-archived"))
         result = spend.reserve_summary(db, source, rev=1, seat_tokens=None, now=NOW)
 
     assert isinstance(result, Summary)
@@ -165,7 +165,7 @@ def test_a_stale_rev_is_refused_first_on_every_path(store, spend):
         _seed_stop(db, 2, "charge above its hold", None)
         cases = [
             _session(db, sdk="sdk-open"),
-            _session(db, sdk="sdk-arch", state="archived"),
+            _archive(db, _session(db, sdk="sdk-arch")),
             _session(db, sdk=None),
             _session(db, context=3_137_713, sdk="sdk-long"),
             _session(db, account=2, sdk="sdk-stopped"),
