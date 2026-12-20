@@ -17,7 +17,7 @@ from types import MappingProxyType
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from deploy_workflow.iq import chat, files, labels, runtime
+from deploy_workflow.iq import chat, files, labels, outbound, runtime, sdk_config
 from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import (
@@ -261,6 +261,9 @@ class Runner:
     clock: Callable[[], datetime] = field(kw_only=True)
     tools: Sequence[Tool] = field(kw_only=True, default=())
     files: Path | None = field(kw_only=True, default=None)
+    hook_policy_for: Callable[[sqlite3.Connection, str], outbound.Policy] | None = field(
+        kw_only=True, default=None
+    )
     _connected: dict[str, _Connected] = field(init=False, default_factory=dict)
     _watched: WeakKeyDictionary[Any, set[_Live]] = field(
         init=False, default_factory=WeakKeyDictionary
@@ -582,7 +585,15 @@ class Runner:
         )
 
     def _hooks(self, session_id: str, holder: list[IqSession | None]) -> dict[str, Any]:
-        def pre_tool(_data: Any, context: Any) -> dict[str, str] | None:
+        loop = asyncio.get_running_loop()
+        deps = sdk_config.HookDeps(
+            db_path=self.store._path,
+            registered=frozenset(tool.name for tool in self.tools),
+            policy_for=self.hook_policy_for,
+            clock=self.clock,
+        )
+
+        def pre_tool(data: Any, context: Any) -> dict[str, str] | None:
             try:
                 bound = holder[0]
                 live = self._latest.get(session_id)
@@ -603,15 +614,28 @@ class Runner:
                 if host_requests >= live.cap:
                     self._early(live, _End("capped"))
                     return {"permissionDecision": "deny"}
-                return None
+                return sdk_config.pre_tool_guard(deps, session_id, live.message_id, data)
             except Exception as error:  # noqa: BLE001 -- PD-1a-57: pre-tool fails closed
                 _LOG.warning("IQ pre-tool hook failed (%s).", type(error).__name__)
                 return {"permissionDecision": "deny"}
 
-        def pre_mcp(_data: Mapping[str, Any], _context: Mapping[str, str]) -> None:
-            return None
+        def _breach() -> None:
+            target = self._latest.get(session_id)
+            if target is not None:
+                self._early(target, _End("stopped", None))
 
-        return {"on_pre_tool_use": pre_tool, "on_pre_mcp_tool_call": pre_mcp}
+        def on_breach() -> None:
+            try:
+                loop.call_soon_threadsafe(_breach)
+            except RuntimeError:
+                if not loop.is_closed():
+                    raise
+                _LOG.warning("IQ pre-MCP breach notification reached a closed event loop.")
+
+        return {
+            "on_pre_tool_use": pre_tool,
+            "on_pre_mcp_tool_call": sdk_config.pre_mcp_breach(on_breach),
+        }
 
     def _tool_handler(
         self, tool: Tool, session_id: str, holder: list[IqSession | None]
