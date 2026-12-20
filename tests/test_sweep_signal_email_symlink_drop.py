@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_signal_email_watch import _WinErr, _load_win32_watch
+from test_signal_email_watch import _load_win32_watch, _WinErr
 
 from deploy_workflow.signal import email_watch, ingest, store
 

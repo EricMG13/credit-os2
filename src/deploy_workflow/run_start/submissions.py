@@ -759,8 +759,9 @@ def stage_file(
     temp_path = folder / tmp
     try:
         _write(body, temp_path, length)
-        yield stored, lambda: _place(
-            folder, parts, temp_path, replace=not isinstance(body, _Carried)
+        yield (
+            stored,
+            lambda: _place(folder, parts, temp_path, replace=not isinstance(body, _Carried)),
         )
     finally:
         # The reservation is released first: a failed unlink must not hold it for the life of the

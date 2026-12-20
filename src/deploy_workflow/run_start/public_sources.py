@@ -776,11 +776,7 @@ def _drop_failed(
                 for held in _read_manifest(files.parent)
             )
             kept_earlier = earlier
-            if (
-                ours is not None
-                and not earlier
-                and current == ours  # not stored since
-            ):
+            if ours is not None and not earlier and current == ours:  # not stored since
                 target.unlink()
                 for parent in target.parents:  # no empty folder is left where a file was
                     if parent == files or any(parent.iterdir()):
