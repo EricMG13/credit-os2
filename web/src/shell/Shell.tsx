@@ -1,12 +1,28 @@
 import { useRef, type ReactNode } from "react";
-import { BarChartSquare02, BookOpen01, Cube01, PlayCircle, Signal01 } from "@untitledui/icons";
+import {
+  BarChartSquare02,
+  BookOpen01,
+  Cube01,
+  MessageChatSquare,
+  PlayCircle,
+  Signal01,
+} from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 
 import { UTILITY_AREAS } from "./utilityAreas";
 
 /** `kit` is a page of the shell with no bar item: #/kit is reached by its address only. */
 export type Area =
-  "library" | "coverage" | "model" | "run" | "signal" | "kit" | "settings" | "help" | "admin";
+  | "library"
+  | "coverage"
+  | "model"
+  | "run"
+  | "signal"
+  | "iq"
+  | "kit"
+  | "settings"
+  | "help"
+  | "admin";
 
 const ITEMS = [
   { area: "library", label: "Library", href: "#/", icon: BookOpen01 },
@@ -22,6 +38,7 @@ const COVERAGE = {
   icon: BarChartSquare02,
 } as const;
 const SIGNAL = { area: "signal", label: "Signal", href: "/signal", icon: Signal01 } as const;
+const IQ = { area: "iq", label: "IQ", href: "/iq", icon: MessageChatSquare } as const;
 const [LIBRARY, ...AFTER_LIBRARY] = ITEMS;
 
 /**
@@ -50,7 +67,7 @@ export function Shell({
   const items =
     sections === undefined
       ? ITEMS
-      : [LIBRARY, COVERAGE, ...AFTER_LIBRARY, SIGNAL, ...UTILITY_AREAS].flatMap((item) => {
+      : [LIBRARY, COVERAGE, ...AFTER_LIBRARY, SIGNAL, IQ, ...UTILITY_AREAS].flatMap((item) => {
           const section = sections.find((entry) => entry.area === item.area);
           return section
             ? [{ ...item, href: section.href, label: section.label ?? item.label }]
