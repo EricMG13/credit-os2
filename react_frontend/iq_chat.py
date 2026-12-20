@@ -418,30 +418,29 @@ def read_publication(layout: Layout) -> dict[str, Any]:
         raise _error("library_unavailable")
     try:
         with closing(library_store.open_db(layout.engine / "library", read_only=True)) as db:
+            db.execute("BEGIN")
             return sources.db_publication(db, admission.admitted_filter(layout))
     except (library_store.LibraryStoreError, sqlite3.Error, OSError) as err:
         _LOG.warning("IQ publication unavailable (%s).", type(err).__name__)
         raise _error("library_unavailable") from None
 
 
-def _bb_pick(
-    tid: str, lay: Layout, groups: Mapping[str, inputs.Issuer], env: tuple[Any, Path | None]
-) -> tuple[str, ...]:
+def _bb_pick(tid: str, ctx: Any, cache: list[iq_topics.Membership]) -> tuple[str, ...]:
     try:
         kind, text = topic_keys.parse(tid)
     except (ValueError, topic_keys.TopicRefused):
         raise _error("unknown_topic") from None
-    pub = cast("iq_topics.Publication", read_publication(lay))
-    mem = iq_topics.members(groups, env[0], pub, env[1])
+    if not cache:
+        pub = cast("iq_topics.Publication", read_publication(ctx[0]))
+        cache.append(iq_topics.members(ctx[1], ctx[2], pub, ctx[3]))
+    mem = cache[0]
     cat = mem.catalogue.sectors if kind == "sector" else mem.catalogue.industries
     if mem.status != "ready" or (tid not in mem.by_topic and text not in cat):
         raise _error("unknown_topic")
     return mem.by_topic.get(tid, ())
 
 
-def _watchlist_pick(
-    tid: str, tools: ToolDeps, acct_id: int, runs: tuple[inputs.RunRef, ...]
-) -> tuple[str, ...]:
+def _watchlist_pick(tid: str, tools: ToolDeps, acct_id: int, runs: Any) -> tuple[str, ...]:
     wls = iq_tools._active_watchlists(tools, acct_id) or ()
     wl = next((w for w in wls if w.get("id") == tid.removeprefix("watchlist:")), None)
     if wl is None:
@@ -463,15 +462,14 @@ def resolve_topic_picks(
     bf = {r.folder: r for r in lib.runs}
     labels: dict[str, topic_keys.Label] = {k: bf[latest[k]].label for k in groups}
     picks, mmap = [], {}
+    mem_box: list[iq_topics.Membership] = []
     for tid in dict.fromkeys(tids):
-        if tid == "market" or tid.startswith("market:"):
-            raise _error("unknown_topic")
         if tid.startswith("watchlist:"):
             kind, mmap[tid] = "watchlist", _watchlist_pick(tid, tools, acct.id, lib.runs)
         elif tid.startswith(("sector:", "industry:")):
             kind = "sector" if tid.startswith("sector:") else "industry"
-            mmap[tid] = _bb_pick(tid, tools.layout, groups, (desk, sr))
-        elif tid in groups:
+            mmap[tid] = _bb_pick(tid, (tools.layout, groups, desk, sr), mem_box)
+        elif tid in groups and tid != "market" and not tid.startswith("market:"):
             picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
             continue
         else:
