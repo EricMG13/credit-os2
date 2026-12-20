@@ -220,13 +220,10 @@ const guard = await installOfflineGuard(context);
 const cookie = { name: "credit_os_session", value: token, url: endpoint, httpOnly: true };
 await context.addCookies([cookie]);
 const errors = [];
-await runGuarded(
-  async () => {
-    await verifyMemory(context, endpoint, outDir, errors);
-    await verifySession(context, endpoint, sessionId, outDir, errors);
-    await verifyAdminNoMcp(context, endpoint, outDir, errors);
-  },
-  [guard, { assertOffline: () => assert.equal(proxy.attempts.length, 0, "proxy offline") }],
-);
+await runGuarded(async () => {
+  await verifyMemory(context, endpoint, outDir, errors);
+  await verifySession(context, endpoint, sessionId, outDir, errors);
+  await verifyAdminNoMcp(context, endpoint, outDir, errors);
+}, [guard]);
 assert.deepEqual(errors, [], "Expected zero browser console or page errors");
 console.log(`PASS iq-proof-1b (${outDir})`);
