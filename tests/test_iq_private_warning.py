@@ -18,71 +18,72 @@ from deploy_workflow.iq import chat, files, holds, private_warning, spend, store
 from deploy_workflow.iq.chat_store import ChatStore
 
 NOW, MODEL = datetime(2026, 12, 20, 12, tzinfo=UTC), holds.DEFAULT_MODEL
+_PF = ("private_figure_warning",)
+_SND: dict[str, Any] = dict(
+    pins=(), private_pick=False, accept_private=False, seat_tokens=None, now=NOW
+)
 
 
-def _setup(root: Path) -> tuple[ChatStore, spend.Spend, Path, str, str]:
-    root.mkdir(mode=0o700, exist_ok=True)
-    root.chmod(0o700)
-    store.Store(root)
-    cs, sp, fd = ChatStore(root), spend.Spend(call=lambda _m: Decimal(1)), root / "files"
-    fd.mkdir(exist_ok=True)
-    fd.chmod(0o700)
-    with cs.write() as db:
-        for oid in (1, 2):
-            sp.set_budget(db, oid, Decimal("100.00"), MODEL, actor_id=oid, now=NOW)
-        s1 = chat.new_session(db, 1, MODEL, context_bytes=0, label="public", now=NOW).id
-        s2 = chat.new_session(db, 2, MODEL, context_bytes=0, label="private", now=NOW).id
-    return cs, sp, fd, s1, s2
+class _Env:
+    def __init__(self, root: Path) -> None:
+        root.mkdir(mode=0o700, exist_ok=True)
+        root.chmod(0o700)
+        store.Store(root)
+        self.cs, self.sp, self.fd = (
+            ChatStore(root),
+            spend.Spend(call=lambda _m: Decimal(1)),
+            root / "files",
+        )
+        self.fd.mkdir(mode=0o700, exist_ok=True)
+        self.fd.chmod(0o700)
+        with self.cs.write() as db:
+            for oid in (1, 2):
+                self.sp.set_budget(db, oid, Decimal("100.00"), MODEL, actor_id=oid, now=NOW)
+            self.s1 = chat.new_session(db, 1, MODEL, context_bytes=0, label="public", now=NOW).id
+            self.s2 = chat.new_session(db, 2, MODEL, context_bytes=0, label="private", now=NOW).id
+            self.p1 = chat.new_session(db, 1, MODEL, context_bytes=0, label="private", now=NOW).id
 
+    def put(self, sid: str, name: str, data: bytes, **kw: Any) -> files.StoredFile:
+        with self.cs.read() as db:
+            rev = chat.session(db, sid).rev
+        kw.setdefault("mark", "private")
+        kw.setdefault("replaces", None)
+        return files.attach(
+            self.cs, self.fd, sid, rev=rev, name=name, data=data, accept_private=True, now=NOW, **kw
+        )
 
-def _put(cs: ChatStore, fd: Path, sid: str, name: str, data: bytes, **kw: Any) -> files.StoredFile:
-    mark = kw.pop("mark", "private")
-    with cs.read() as db:
-        rev = chat.session(db, sid).rev
-    return files.attach(
-        cs, fd, sid, rev=rev, name=name, data=data, mark=mark, accept_private=True, now=NOW, **kw
-    )
+    def snd(self, db: Any, sid: str, text: str, **kw: Any) -> spend.Sent | spend.Refused:
+        s = chat.session(db, sid)
+        return self.sp.send(db, s, rev=s.rev, text=text, **(_SND | kw))
 
 
 def _docx(text: str) -> bytes:
     buf, ns = io.BytesIO(), 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    xml = f"<w:document {ns}><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", "<Types/>")
-        body = f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body>"
-        zf.writestr("word/document.xml", f"<w:document {ns}>{body}</w:document>")
+        zf.writestr("word/document.xml", xml)
     return buf.getvalue()
 
 
-def _priv(cs: ChatStore) -> str:
-    with cs.write() as db:
-        return chat.new_session(db, 1, MODEL, context_bytes=0, label="private", now=NOW).id
-
-
 def test_matching_normalization_exclusions_and_row_7_1c(tmp_path: Path) -> None:
-    cs, sp, fd, s1_pub, s2_other = _setup(tmp_path)
-    s1_priv = _priv(cs)
-    with cs.write() as db:
-        s1_other = chat.new_session(db, 1, MODEL, context_bytes=0, label="public", now=NOW).id
-    old = _put(cs, fd, s1_priv, "old.txt", b"Replaced 88.88", replaces=None)
+    e = _Env(tmp_path)
+    old = e.put(e.p1, "old.txt", b"Replaced 88.88")
     memo = b"Leverage 4.2x, EBITDA $1,250.50m, spread 150bps, debt $42.75m, margin 5%"
-    _put(cs, fd, s1_priv, "memo.txt", memo, replaces=old.id)
-    _put(cs, fd, s1_priv, "deck.docx", _docx("Capex 310.25 and 1"), replaces=None)
-    _put(cs, fd, s1_other, "pub.txt", b"Public 77.77", mark="public", replaces=None)
-    _put(cs, fd, s2_other, "other.txt", b"Other 99.99", replaces=None)
+    e.put(e.p1, "memo.txt", memo, replaces=old.id)
+    e.put(e.p1, "deck.docx", _docx("Capex 310.25 and 1"))
+    e.put(e.s1, "pub.txt", b"Public 77.77", mark="public")
+    e.put(e.s2, "other.txt", b"Other 99.99")
     wr, scan = private_warning.WarningResult, private_warning.scan
-    with cs.read() as db:
-        assert scan(db, fd, 1, "4.20x, 1250.5 EBITDA, 42.75 debt, 310.25 capex") == wr(4, False)
-        assert scan(db, fd, 1, "Margin 5% and 150bps") == wr(2, False)
-        assert scan(db, fd, 1, "Section 1 and step 2 and 5") == wr(0, False)
-        assert scan(db, fd, 1, "Check 77.77 and 88.88 and 99.99") == wr(0, False)
-        iss = "$1,250m term loan and USD 420m EBITDA"
-        assert scan(db, fd, 1, iss) == wr(0, False)
-    with cs.write() as db:
-        sess = chat.session(db, s1_pub)
-        sent = sp.send(
-            db, sess, rev=sess.rev, text=iss, pins=(), private_pick=False,
-            accept_private=False, seat_tokens=None, now=NOW,
-        )
+    iss = "$1,250m term loan and USD 420m EBITDA"
+    with e.cs.read() as db:
+        assert scan(db, e.fd, 1, "4.20x, 1250.5 EBITDA, 42.75 debt, 310.25 capex") == wr(4, False)
+        assert scan(db, e.fd, 1, "Margin 5% and 150bps") == wr(2, False)
+        assert scan(db, e.fd, 1, "Section 1 and step 2 and 5") == wr(0, False)
+        assert scan(db, e.fd, 1, "Check 77.77 and 88.88 and 99.99") == wr(0, False)
+        assert scan(db, e.fd, 1, iss) == wr(0, False)
+    with e.cs.write() as db:
+        sent = e.snd(db, e.s1, iss)
         assert isinstance(sent, spend.Sent) and sent.analyst.body == iss
 
 
@@ -90,65 +91,51 @@ def test_file_cap_zip_bomb_unreadable_and_zero_leak_logs(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     wr, scan = private_warning.WarningResult, private_warning.scan
-    cs, _sp, fd, _s1, _s2 = _setup(tmp_path / "cap")
-    priv = _priv(cs)
+    e1, e2 = _Env(tmp_path / "cap"), _Env(tmp_path / "bomb")
     for i in range(52):
-        _put(cs, fd, priv, f"f{i:02d}.txt", b"Old 55.55" if i < 2 else b"New 11.11", replaces=None)
-    with cs.read() as db:
-        assert (scan(db, fd, 1, "55.55"), scan(db, fd, 1, "11.11")) == (wr(0, True), wr(1, True))
-    cs2, _sp2, fd2, _sa, _sb = _setup(tmp_path / "bomb")
-    p2 = _priv(cs2)
-    _put(cs2, fd2, p2, "secret-bad.docx", b"not-a-zip-42.75", replaces=None)
-    _put(cs2, fd2, p2, "secret-bomb.docx", _docx("42.75 " * 400_000), replaces=None)
+        e1.put(e1.p1, f"f{i:02d}.txt", b"Old 55.55" if i < 2 else b"New 11.11")
+    with e1.cs.read() as db:
+        assert scan(db, e1.fd, 1, "55.55") == wr(0, True)
+        assert scan(db, e1.fd, 1, "11.11") == wr(1, True)
+    e2.put(e2.p1, "secret-bad.docx", b"not-a-zip-42.75")
+    e2.put(e2.p1, "secret-bomb.docx", _docx("42.75 " * 400_000))
     if os.name != "nt":
-        sym = _put(cs2, fd2, p2, "secret-link.txt", b"99.99", replaces=None)
-        rp = fd2 / files.FILES / p2 / sym.sha256
-        rp.unlink()
-        rp.symlink_to(fd2)
+        sym = e2.put(e2.p1, "secret-link.txt", b"99.99")
+        (rp := e2.fd / files.FILES / e2.p1 / sym.sha256).unlink()
+        rp.symlink_to(e2.fd)
     caplog.set_level(logging.WARNING, logger=private_warning.__name__)
-    with cs2.read() as db:
-        assert scan(db, fd2, 1, "Check 42.75 and 99.99") == wr(0, True)
-    for bad in ("secret-bad.docx", "secret-bomb.docx", "secret-link.txt", "42.75", "99.99", p2):
+    with e2.cs.read() as db:
+        assert scan(db, e2.fd, 1, "Check 42.75 and 99.99") == wr(0, True)
+    for bad in ("secret-bad.docx", "secret-bomb.docx", "secret-link.txt", "42.75", "99.99", e2.p1):
         assert bad not in caplog.text
     assert "BadZipFile" in caplog.text and "ValueError" in caplog.text
     monkeypatch.setattr(private_warning, "MAX_TOTAL_BYTES", 32)
-    cs3, _sp3, fd3, _sc, _sd = _setup(tmp_path / "tot")
-    _put(cs3, fd3, _priv(cs3), "a.txt", b"12.34 " * 10, replaces=None)
-    with cs3.read() as db:
-        assert scan(db, fd3, 1, "12.34") == wr(0, True)
+    e1.put(e1.p1, "tot.txt", b"12.34 " * 10)
+    with e1.cs.read() as db:
+        assert scan(db, e1.fd, 1, "12.34") == wr(0, True)
 
 
 def test_spend_hold_amount_and_atomic_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cs, sp, _fd, s1_pub, _s2 = _setup(tmp_path)
-    kw: dict[str, Any] = {
-        "text": "Hi", "pins": (), "private_pick": False, "accept_private": False,
-        "seat_tokens": None, "now": NOW,
-    }
-    with cs.write() as db:
-        assert sp.hold_amount(db, MODEL) == Decimal("16.00")
-        sp.set_settings(db, 4, 3, actor_id=1, now=NOW)
-        assert sp.hold_amount(db, MODEL) == Decimal("12.00")
-        sess = chat.session(db, s1_pub)
+    e = _Env(tmp_path)
+    with e.cs.write() as db:
+        assert e.sp.hold_amount(db, MODEL) == Decimal("16.00")
+        e.sp.set_settings(db, 4, 3, actor_id=1, now=NOW)
+        assert e.sp.hold_amount(db, MODEL) == Decimal("12.00")
         for bad in ("private_figure_warning", b"flag", (123,)):
-            bad_f: Any = bad
             with pytest.raises(TypeError):
-                sp.send(db, sess, rev=sess.rev, flags=bad_f, **kw)
+                e.snd(db, e.s1, "Hi", flags=bad)
         with pytest.raises(ValueError):
-            sp.send(db, sess, rev=sess.rev, flags=("",), **kw)
-        sent = sp.send(db, sess, rev=sess.rev, flags=("private_figure_warning",), **kw)
-        assert isinstance(sent, spend.Sent) and sent.answer.flags == ()
-        assert sent.analyst.flags == ("private_figure_warning",)
+            e.snd(db, e.s1, "Hi", flags=("",))
+        sent = e.snd(db, e.s1, "Hi", flags=_PF)
+        assert isinstance(sent, spend.Sent) and (sent.answer.flags, sent.analyst.flags) == ((), _PF)
         row = db.execute("SELECT flags FROM messages WHERE id = ?", (sent.analyst.id,)).fetchone()
-        assert json.loads(row[0]) == ["private_figure_warning"]
+        assert json.loads(row[0]) == list(_PF)
         n_before = db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-
-        def _boom(*_a: object, **_kw: object) -> object:
-            raise RuntimeError("boom")
-
-        monkeypatch.setattr(spend, "_insert_hold", _boom)
-        s_now = chat.session(db, s1_pub)
+        monkeypatch.setattr(
+            spend, "_insert_hold", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom"))
+        )
         with pytest.raises(RuntimeError, match="boom"):
-            sp.send(db, s_now, rev=s_now.rev, flags=("private_figure_warning",), **kw)
+            e.snd(db, e.s1, "Hi", flags=_PF)
         assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == n_before

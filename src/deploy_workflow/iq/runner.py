@@ -20,7 +20,7 @@ from types import MappingProxyType
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from deploy_workflow.iq import chat, files, forks, labels, outbound, runtime, sdk_config
+from deploy_workflow.iq import chains, chat, files, forks, labels, outbound, runtime, sdk_config
 from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import (
@@ -278,6 +278,11 @@ class _Connected:
     resume_slot: list[_Live | None] | None = None
 
 
+def _has_iq_chains(db: sqlite3.Connection) -> bool:
+    q = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'iq_chains'"
+    return db.execute(q).fetchone() is not None
+
+
 @dataclass(eq=False)
 class Runner:
     store: ChatStore
@@ -332,6 +337,9 @@ class Runner:
                 )
             for message in recovered.interrupted:
                 self.spend.finish(db, message.id, "interrupted", forced_unknown=True, now=now)
+            if _has_iq_chains(db):
+                mids = (*(m.id for m in recovered.not_sent), *(m.id for m in recovered.interrupted))
+                chains.recover_interrupted(db, mids, now=now)
         for session_id in dict.fromkeys(
             msg.session_id for msg in (*recovered.not_sent, *recovered.interrupted)
         ):
@@ -1270,6 +1278,8 @@ class Runner:
                 if was_running is not None:
                     dest_id = self._finish_summary(db, message_id, end.state, now=now)
                 self._record_send_event(db, message_id, session_id, send_id)
+                if _has_iq_chains(db):
+                    chains.on_step_finished(db, message_id, end.state, now=now)
         except (sqlite3.Error, ValueError, TypeError, LookupError) as error:
             # The transaction rolled back; start-up recovery ends the message.
             error_frames(_LOG, "IQ last act failed", error)
