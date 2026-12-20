@@ -49,6 +49,7 @@ _EVENTS_LIMIT = 500
 _MAX_EVENT_WAIT_S = 25
 _MAX_EVENT_AFTER = (1 << 63) - 1
 _MAX_ENCODED_NAME = 4096
+_FILE_CHUNK = 64 * 1024
 _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _DIGITS = re.compile(r"[0-9]+")
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
@@ -558,18 +559,34 @@ def _get_session_events(
 @dataclass(frozen=True)
 class _FileMeta:
     name: str
-    mark: str | None
+    mark: chat.Label
     rev: int
     replaces: int | None
     accept_private: bool
 
 
-def _read_file_body(handler: http_base.Handler) -> bytes:
+def _file_content_length(handler: http_base.Handler) -> int:
     try:
-        return handler.sized_body(files.MAX_BYTES)
+        length = handler.content_length()
     except http_base.Reply as error:
-        codes = {411: "body_length_required", 413: "file_too_large"}
-        raise _error(codes.get(error.status, "invalid_request")) from None
+        code = "body_length_required" if error.status == 411 else "invalid_request"
+        raise _error(code) from None
+    if length > files.MAX_BYTES:
+        raise _error("file_too_large")
+    return length
+
+
+def _read_file_body(handler: http_base.Handler, length: int) -> bytes:
+    body = http_base.Body(handler.rfile)
+    buf = bytearray()
+    remaining = length
+    while remaining > 0:
+        chunk = body.read(min(_FILE_CHUNK, remaining))
+        if not chunk:
+            raise _error("invalid_request")
+        buf.extend(chunk)
+        remaining -= len(chunk)
+    return bytes(buf)
 
 
 def _parse_file_name(handler: http_base.Handler) -> str:
@@ -580,23 +597,31 @@ def _parse_file_name(handler: http_base.Handler) -> str:
     if len(raw_name) > _MAX_ENCODED_NAME or _BAD_PERCENT.search(raw_name):
         raise _error("invalid_request")
     try:
-        return unquote(raw_name, encoding="utf-8", errors="strict")
+        name = unquote(raw_name, encoding="utf-8", errors="strict")
     except UnicodeDecodeError:
         raise _error("invalid_request") from None
+    try:
+        files._check_name(name)
+    except ValueError:
+        raise _error("invalid_request") from None
+    return name
 
 
-def _parse_file_mark(handler: http_base.Handler) -> str | None:
+def _parse_file_mark(handler: http_base.Handler) -> chat.Label:
     values = handler.headers.get_all("X-IQ-File-Mark") or []
     if len(values) > 1:
         raise _error("invalid_request")
-    return values[0] if values else None
+    try:
+        return files._check_mark(values[0] if values else None)
+    except files.Unmarked:
+        raise _error("unmarked") from None
 
 
 def _parse_header_int(handler: http_base.Handler, header: str) -> int:
     values = handler.headers.get_all(header) or []
     if len(values) != 1:
         raise _error("invalid_request")
-    text = values[0].strip()
+    text = values[0].strip(" \t")
     if not _DIGITS.fullmatch(text) or len(text) > len(str(_MAX_EVENT_AFTER)):
         raise _error("invalid_request")
     value = int(text)
@@ -615,7 +640,7 @@ def _parse_header_bool(handler: http_base.Handler, header: str) -> bool:
     values = handler.headers.get_all(header) or []
     if not values:
         return False
-    if len(values) == 1 and (text := values[0].strip()) in ("true", "false"):
+    if len(values) == 1 and (text := values[0].strip(" \t")) in ("true", "false"):
         return text == "true"
     raise _error("invalid_request")
 
@@ -630,7 +655,25 @@ def _parse_file_headers(handler: http_base.Handler) -> _FileMeta:
     )
 
 
-def _attach_file(deps: Deps, session_id: str, meta: _FileMeta, data: bytes) -> files.StoredFile:
+def _preflight_attach(db: sqlite3.Connection, found: Session, meta: _FileMeta) -> None:
+    if found.rev != meta.rev:
+        return
+    if meta.replaces is not None:
+        try:
+            files._check_replacement(db, found.id, meta.replaces, meta.mark)
+        except chat.Missing:
+            raise _error("not_found") from None
+        except files.StaleReplacement:
+            raise _error("invalid_request") from None
+        except files.MarkLowered:
+            raise _error("mark_lowered") from None
+    if found.label == "public" and meta.mark == "private" and not meta.accept_private:
+        raise _error("label_would_rise")
+
+
+def _attach_file(
+    deps: Deps, account: Account, session_id: str, meta: _FileMeta, data: bytes
+) -> files.StoredFile:
     now = deps.clock()
     try:
         return files.attach(
@@ -655,7 +698,7 @@ def _attach_file(deps: Deps, session_id: str, meta: _FileMeta, data: bytes) -> f
         raise _error("not_found") from None
     except chat.RevConflict:
         with deps.store.read() as db:
-            current_session = chat.session(db, session_id)
+            current_session = _access(db, account, session_id, "write")
             cur = _session_reply(
                 db, current_session, deps.spend, deps.tools.accounts, now, owner=True
             )
@@ -671,9 +714,14 @@ def _post_session_files(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
-    data = _read_file_body(handler)
+    length = _file_content_length(handler)
     meta = _parse_file_headers(handler)
-    stored = _attach_file(deps, session_id, meta, data)
+    data = _read_file_body(handler, length)
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        found = _access(db, fresh, session_id, "write")
+        _preflight_attach(db, found, meta)
+    stored = _attach_file(deps, fresh, session_id, meta, data)
     deps.waiters.bump(session_id)
     return http_base.Reply(
         201,

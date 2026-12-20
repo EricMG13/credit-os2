@@ -2,23 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import logging
 import os
+import socket
 import time
+import tracemalloc
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from datetime import UTC, datetime
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from test_iq_chat_http_wiring import Case
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import sessions
+from deploy_workflow.accounts import store as account_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, files, holds
 from deploy_workflow.iq import runtime as iq_runtime
@@ -44,6 +50,7 @@ def _make_factory(
     def make(request: iq_runtime.ClientRequest) -> iq_runtime.IqClient:
         client = inner(request)
         if clients is not None:
+            assert isinstance(client, scripted.ScriptedClient)
             clients.append(client)
         return client
 
@@ -51,9 +58,7 @@ def _make_factory(
 
 
 @pytest.fixture
-def files_service(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Callable[..., Case]]:
+def files_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Case]]:
     web = tmp_path / "web"
     (web / "assets").mkdir(parents=True)
     (web / "index.html").write_text(
@@ -90,9 +95,7 @@ def _seed_budget(case: Case, limit: Decimal = Decimal("100.00")) -> None:
 
 
 def _boot(
-    files_service: Callable[..., Case],
-    *,
-    factory: iq_runtime.ClientFactory | None = None,
+    files_service: Callable[..., Case], *, factory: iq_runtime.ClientFactory | None = None
 ) -> tuple[Case, str]:
     case = files_service(listen=False)
     _seed_budget(case)
@@ -103,11 +106,8 @@ def _boot(
 
 
 def _std_headers(overrides: Mapping[str, str | None] | None = None) -> dict[str, str]:
-    base: dict[str, str | None] = {
-        "X-IQ-File-Name": "note.txt",
-        "X-IQ-File-Mark": "public",
-        "X-IQ-Rev": "1",
-    }
+    base: dict[str, str | None] = {"X-IQ-File-Name": "note.txt", "X-IQ-File-Mark": "public"}
+    base["X-IQ-Rev"] = "1"
     if overrides is not None:
         base.update(overrides)
     return {k: v for k, v in base.items() if v is not None}
@@ -185,9 +185,7 @@ def test_1a_8_a_file_with_no_mark_is_400(files_service: Callable[..., Case]) -> 
         st, payload, raw = _upload(client, sid, b"Example P", hdrs)
         assert st == 400, raw
         assert payload == {"error": "unmarked", "message": iq_chat.CODES["unmarked"][1]}
-    assert _file_rows(case, sid) == ()
-    assert _disk_files(case) == []
-    assert _session_rev(case, sid) == 1
+    assert _file_rows(case, sid) == () and _disk_files(case) == [] and _session_rev(case, sid) == 1
 
 
 def test_a_private_file_on_a_public_session(files_service: Callable[..., Case]) -> None:
@@ -201,8 +199,7 @@ def test_a_private_file_on_a_public_session(files_service: Callable[..., Case]) 
         "error": "label_would_rise",
         "message": iq_chat.CODES["label_would_rise"][1],
     }
-    assert _file_rows(case, sid) == ()
-    assert _session_rev(case, sid) == 1
+    assert _file_rows(case, sid) == () and _disk_files(case) == [] and _session_rev(case, sid) == 1
     assert case.call("GET", f"/sessions/{sid}", who="admin")[1]["label"] == "public"
 
     for bad_accept in ("yes", "1", "True", ""):
@@ -210,7 +207,7 @@ def test_a_private_file_on_a_public_session(files_service: Callable[..., Case]) 
         bad_st, bad_payload, bad_raw = _upload(client, sid, b"Secret text", hdrs)
         assert bad_st == 400 and bad_payload is not None, bad_raw
         assert bad_payload["error"] == "invalid_request"
-        assert _file_rows(case, sid) == ()
+        assert _file_rows(case, sid) == () and _disk_files(case) == []
 
     ok_hdrs = _std_headers({"X-IQ-File-Mark": "private", "X-IQ-Accept-Private": "true"})
     ok_st, ok_payload, ok_raw = _upload(client, sid, b"Secret text", ok_hdrs)
@@ -296,19 +293,31 @@ def test_a_replacement_over_http(files_service: Callable[..., Case]) -> None:
     assert any(e["kind"] == "notice" and e["body"] == files.REPLACED_NOTICE for e in ev["events"])
 
     cur_rev = sess["rev"]
+    disk_before = _disk_files(case)
     stale_rep = _std_headers({"X-IQ-Rev": str(cur_rev), "X-IQ-Replaces": "1"})
     st_stale, p_stale, _ = _upload(client, sid, b"Again", stale_rep)
     assert st_stale == 400 and p_stale is not None and p_stale["error"] == "invalid_request"
+    assert _disk_files(case) == disk_before
 
     miss_rep = _std_headers({"X-IQ-Rev": str(cur_rev), "X-IQ-Replaces": "999999"})
     st_miss, p_miss, _ = _upload(client, sid, b"Missing", miss_rep)
     assert st_miss == 404 and p_miss is not None and p_miss["error"] == "not_found"
+    assert _disk_files(case) == disk_before
+
+    st_s2, p_s2, raw_s2 = case.call("POST", "/sessions", {}, who="admin")
+    assert st_s2 == 201, raw_s2
+    sid2 = str(p_s2["id"])
+    cross_rep = _std_headers({"X-IQ-Rev": "1", "X-IQ-Replaces": "1"})
+    st_cross, p_cross, _ = _upload(client, sid2, b"Cross-session", cross_rep)
+    assert st_cross == 404 and p_cross is not None and p_cross["error"] == "not_found"
+    assert _disk_files(case) == disk_before
 
     priv_hdrs = _std_headers(
         {"X-IQ-File-Mark": "private", "X-IQ-Rev": str(cur_rev), "X-IQ-Accept-Private": "true"}
     )
     st_priv, p_priv, _ = _upload(client, sid, b"Priv", priv_hdrs)
     assert st_priv == 201 and p_priv is not None
+    disk_priv = _disk_files(case)
     low_hdrs = _std_headers(
         {
             "X-IQ-File-Mark": "public",
@@ -318,6 +327,9 @@ def test_a_replacement_over_http(files_service: Callable[..., Case]) -> None:
     )
     st_low, p_low, _ = _upload(client, sid, b"Pub", low_hdrs)
     assert st_low == 400 and p_low is not None and p_low["error"] == "mark_lowered"
+    pub_hash = hashlib.sha256(b"Pub").hexdigest()
+    assert _disk_files(case) == disk_priv
+    assert not (case.folder / files.FILES / sid / pub_hash).exists()
 
 
 def test_a_file_over_10_mib_is_413(files_service: Callable[..., Case]) -> None:
@@ -346,32 +358,16 @@ def test_a_file_over_10_mib_is_413(files_service: Callable[..., Case]) -> None:
 def test_a_file_name_that_leaves_the_folder_is_400(files_service: Callable[..., Case]) -> None:
     case, sid = _boot(files_service)
     client = case.clients["admin"]
-    bad_names = (
-        None,
-        "",
-        "..%2Fx",
-        "a%2Fb",
-        "a%5Cb",
-        "a%00b",
-        "a%0Ab",
-        "%2e%2e",
-        "%ff",
-        "bad%ZZ.txt",
-        "CON.txt",
-    )
-    for bad_name in bad_names:
+    bad_names = (None, "", "..%2Fx", "a%2Fb", "a%5Cb", "a%00b", "a%0Ab", "%2e%2e")
+    for bad_name in (*bad_names, "%ff", "bad%ZZ.txt", "CON.txt"):
         hdrs = _std_headers({"X-IQ-File-Name": bad_name})
         st, payload, raw = _upload(client, sid, b"Example P", hdrs)
         assert st == 400 and payload is not None, (bad_name, raw)
         assert payload["error"] == "invalid_request"
     assert _file_rows(case, sid) == () and _disk_files(case) == []
 
-    lower_hdrs = {
-        "x-iq-file-name": "memo%20one%20%28v2%29.txt",
-        "x-iq-file-mark": "public",
-        "x-iq-rev": "1",
-    }
-    ok_st, ok_p, ok_raw = _upload(client, sid, b"Encoded", lower_hdrs)
+    lower_hdrs = {"x-iq-file-name": "memo%20one%20%28v2%29.txt", "x-iq-file-mark": "public"}
+    ok_st, ok_p, ok_raw = _upload(client, sid, b"Encoded", {**lower_hdrs, "x-iq-rev": "1"})
     assert ok_st == 201 and ok_p is not None, ok_raw
     assert ok_p["name"] == "memo one (v2).txt"
 
@@ -430,3 +426,143 @@ def test_an_attached_file_is_readable_at_once(files_service: Callable[..., Case]
     assert done["messages"][-1]["cites"] == [
         {"source": "covenant.txt", "run": None, "asOf": None, "fileId": attached["id"]}
     ]
+
+
+def _raw_http(
+    client: Any, sid: str, extra: str, body: bytes = b"", *, shutdown_wr: bool = False
+) -> bytes:
+    with socket.create_connection(("127.0.0.1", client.port), timeout=5) as sock:
+        req = (
+            f"POST /connected/iq/sessions/{sid}/files HTTP/1.1\r\n"
+            f"Host: {client.host}\r\nOrigin: http://{client.host}\r\n"
+            f"Cookie: credit_os_session={client.token}\r\n{extra}\r\n"
+        ).encode("ascii") + body
+        sock.sendall(req)
+        if not shutdown_wr:
+            return sock.recv(4096)
+        sock.shutdown(socket.SHUT_WR)
+        return b"".join(iter(lambda: sock.recv(4096), b""))
+
+
+def test_bad_headers_rejected_before_reading_body(
+    files_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case, sid = _boot(files_service)
+    client = case.clients["admin"]
+    body_reads, real_read = 0, iq_chat._read_file_body
+
+    def spy_read(handler: Any, length: int) -> bytes:
+        nonlocal body_reads
+        body_reads += 1
+        return real_read(handler, length)
+
+    monkeypatch.setattr(iq_chat, "_read_file_body", spy_read)
+    for overrides in (
+        {"X-IQ-File-Name": None},
+        {"X-IQ-File-Name": "CON.txt"},
+        {"X-IQ-File-Mark": "secret"},
+        {"X-IQ-Rev": None},
+        {"X-IQ-Rev": "1\xa0"},
+        {"X-IQ-Rev": "\x0b1"},
+        {"X-IQ-Accept-Private": "true\xa0"},
+        {"X-IQ-Accept-Private": "\x0btrue"},
+    ):
+        st, payload, raw = _upload(client, sid, b"Payload", _std_headers(overrides))
+        assert st == 400 and payload is not None, (overrides, raw)
+    hdrs = (
+        "Content-Length: 100\r\nX-IQ-File-Name: CON.txt\r\n"
+        "X-IQ-File-Mark: public\r\nX-IQ-Rev: 1\r\n"
+    )
+    dup = (
+        "Content-Length: 9\r\nX-IQ-File-Name: a.txt\r\n"
+        "X-IQ-File-Mark: public\r\nX-IQ-Rev: 1\r\nX-IQ-Rev: 1\r\n"
+    )
+    assert b"400 Bad Request" in _raw_http(client, sid, hdrs)
+    assert b"400 Bad Request" in _raw_http(client, sid, dup)
+    assert body_reads == 0 and _file_rows(case, sid) == () and _disk_files(case) == []
+
+
+def test_truncated_10_mib_body_fails_400_without_full_allocation(
+    files_service: Callable[..., Case],
+) -> None:
+    case, sid = _boot(files_service)
+    hdrs = (
+        f"Content-Length: {files.MAX_BYTES}\r\nX-IQ-File-Name: big.bin\r\n"
+        "X-IQ-File-Mark: public\r\nX-IQ-Rev: 1\r\n"
+    )
+    reply = _raw_http(case.clients["admin"], sid, hdrs, b"12345", shutdown_wr=True)
+    assert b"400 Bad Request" in reply and b"invalid_request" in reply
+    assert _file_rows(case, sid) == () and _disk_files(case) == []
+
+    class _FakeHandler:
+        rfile = io.BytesIO(b"12345")
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(http_base.Reply) as exc_info:
+            iq_chat._read_file_body(cast(http_base.Handler, _FakeHandler()), files.MAX_BYTES)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert exc_info.value.status == 400 and peak < 256 * 1024
+
+
+def test_mid_upload_account_changes_and_stale_rev_refusals(
+    files_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case, sid = _boot(files_service)
+    client = case.clients["admin"]
+    admin_acct, token = case.sessions["admin"]
+    admin_id, admin2_id = admin_acct.id, case.sessions["admin2"][0].id
+    assert case.call("POST", f"/sessions/{sid}/read", {"reason": "audit"}, who="admin2")[0] == 200
+    real_read = iq_chat._read_file_body
+    pending: list[Callable[[], None]] = []
+
+    def mutate_read(handler: Any, length: int) -> bytes:
+        data = real_read(handler, length)
+        if pending:
+            pending.pop(0)()
+        return data
+
+    def adb_do(fn: Callable[[Any], Any]) -> Any:
+        with closing(account_store.open_db(case.folder, create=False)) as adb:
+            return fn(adb)
+
+    monkeypatch.setattr(iq_chat, "_read_file_body", mutate_read)
+    pending.append(lambda: adb_do(lambda a: account_store.set_profile_type(a, admin_id, "analyst")))
+    st, p, _ = _upload(client, sid, b"Demoted")
+    assert st == 404 and p is not None and p["error"] == "not_found"
+    adb_do(lambda a: account_store.set_profile_type(a, admin_id, "admin"))
+    pending.append(lambda: adb_do(lambda a: sessions.end_session(a, token)))
+    st, p, _ = _upload(client, sid, b"SignedOut")
+    assert st == 401 and p is not None and p["error"] == "unauthorized"
+    client.token = adb_do(lambda a: sessions.mint_session(a, admin_id, now=datetime.now(UTC)))
+    pending.append(lambda: adb_do(lambda a: account_store.disable_account(a, admin_id)))
+    st, p, _ = _upload(client, sid, b"Disabled")
+    assert st == 401 and p is not None and p["error"] == "unauthorized"
+    assert _file_rows(case, sid) == () and _disk_files(case) == []
+    adb_do(lambda a: account_store.enable_account(a, admin_id))
+    client.token = adb_do(lambda a: sessions.mint_session(a, admin_id, now=datetime.now(UTC)))
+
+    real_attach = files.attach
+
+    def reassign(*args: Any, **kwargs: Any) -> files.StoredFile:
+        with ChatStore(case.folder).write() as db:
+            db.execute("UPDATE sessions SET owner_id = ?, rev = 2 WHERE id = ?", (admin2_id, sid))
+        return real_attach(*args, **kwargs)
+
+    monkeypatch.setattr(files, "attach", reassign)
+    st_own, p_own, raw_own = _upload(client, sid, b"Reassigned")
+    assert st_own == 403 and p_own is not None and p_own["error"] == "forbidden"
+    assert b"adminReads" not in raw_own and b"audit" not in raw_own
+
+    def drop_session(*_args: Any, **_kwargs: Any) -> files.StoredFile:
+        with ChatStore(case.folder).write() as db:
+            db.execute("DELETE FROM admin_reads WHERE session_id = ?", (sid,))
+            db.execute("DELETE FROM events WHERE session_id = ?", (sid,))
+            db.execute("DELETE FROM sessions WHERE id = ?", (sid,))
+        raise chat.RevConflict(2)
+
+    monkeypatch.setattr(files, "attach", drop_session)
+    st_del, p_del, _ = _upload(client, sid, b"Deleted")
+    assert st_del == 404 and p_del is not None and p_del["error"] == "not_found"
