@@ -563,6 +563,21 @@ def publish_sdk_session(
     return updated.rowcount == 1
 
 
+def set_fork_sdk_session(db: sqlite3.Connection, session_id: str, sdk_session_id: str) -> None:
+    """Save a fork's initial SDK session id once on a fresh, unstarted session."""
+    if not session_id or "\x00" in session_id:
+        raise Missing("The chat does not exist.")
+    if not sdk_session_id.strip() or "\x00" in sdk_session_id:
+        raise ValueError("Invalid SDK session id.")
+    updated = db.execute(
+        """UPDATE sessions SET sdk_session_id = ?
+            WHERE id = ? AND sdk_session_id IS NULL AND generation = 0 AND rev = 1""",
+        (sdk_session_id, session_id),
+    )
+    if updated.rowcount != 1:
+        raise Missing("The chat does not exist.")
+
+
 def _record_authorisation(db: sqlite3.Connection, row: sqlite3.Row) -> int:
     count: int = row["host_requests"]
     db.execute(
