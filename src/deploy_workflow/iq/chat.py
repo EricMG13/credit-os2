@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from threading import Condition
 from typing import Literal
@@ -19,7 +19,7 @@ _MAX_EVENTS = 500
 _MAX_WAITERS = 4
 _ANSWER_ENDS = ("complete", "stopped", "capped", "failed", "interrupted")
 _TRANSITIONS = {
-    "saved": ("sending", "failed", "stopped"),
+    "saved": ("failed", "stopped"),
     "sending": ("streaming", *_ANSWER_ENDS),
     "streaming": _ANSWER_ENDS,
 }
@@ -178,6 +178,13 @@ def _message(row: sqlite3.Row) -> Message:
     )
 
 
+def _check_non_negative_int(value: int, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"The {name} must be an integer.")
+    if value < 0:
+        raise ValueError(f"The {name} must be non-negative.")
+
+
 def new_session(  # noqa: PLR0913 - signature fixed by plan Task 10
     db: sqlite3.Connection,
     owner_id: int,
@@ -188,6 +195,7 @@ def new_session(  # noqa: PLR0913 - signature fixed by plan Task 10
     source_id: str | None = None,
     now: datetime,
 ) -> Session:
+    _check_non_negative_int(context_bytes, "context byte count")
     row = db.execute(
         """INSERT INTO sessions
             (id, owner_id, label, model, state, rev, generation,
@@ -252,8 +260,8 @@ def events_after(
     db: sqlite3.Connection, session_id: str, after: int, limit: int = _MAX_EVENTS
 ) -> Batch:
     """Read one page after the exclusive cursor, preserving the stored bodies."""
-    if limit < 1:
-        raise ValueError("The event page limit must be positive.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError("The event page limit must be a positive integer.")
     page_size = min(limit, _MAX_EVENTS)
     rows = db.execute(
         """SELECT seq, message_id, kind, body FROM events
@@ -275,6 +283,10 @@ def log_admin_read(
     db: sqlite3.Connection, admin_id: int, session_id: str, reason: str, *, now: datetime
 ) -> None:
     """Record one authorised read in the caller's transaction."""
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("A reason is required to log an admin read.")
+    if "\x00" in reason:
+        raise ValueError("The reason may not contain a NUL character.")
     db.execute(
         "INSERT INTO admin_reads (admin_id, session_id, reason, at) VALUES (?, ?, ?, ?)",
         (admin_id, session_id, reason, utc_text(now)),
@@ -296,6 +308,7 @@ class Waiters:
         self._condition = Condition()
         self._generations: dict[str, int] = {}
         self._accounts: dict[int, int] = {}
+        self._waiting: dict[str, int] = {}
 
     def generation(self, session_id: str) -> int:
         with self._condition:
@@ -309,10 +322,26 @@ class Waiters:
 
     def wait(self, session_id: str, seen: int, seconds: float) -> int:
         with self._condition:
-            self._condition.wait_for(
-                lambda: self._generations.get(session_id, 0) > seen, timeout=seconds
-            )
-            return self._generations.get(session_id, 0)
+            self._waiting[session_id] = self._waiting.get(session_id, 0) + 1
+            try:
+                self._condition.wait_for(
+                    lambda: self._generations.get(session_id, 0) > seen, timeout=seconds
+                )
+                return self._generations.get(session_id, 0)
+            finally:
+                count = self._waiting[session_id]
+                if count <= 1:
+                    del self._waiting[session_id]
+                else:
+                    self._waiting[session_id] = count - 1
+
+    def forget(self, session_id: str) -> bool:
+        """Evict an idle session's generation counter; return False while a poller waits."""
+        with self._condition:
+            if self._waiting.get(session_id, 0) > 0:
+                return False
+            self._generations.pop(session_id, None)
+            return True
 
     def enter(self, account_id: int) -> bool:
         with self._condition:
@@ -325,9 +354,9 @@ class Waiters:
     def leave(self, account_id: int) -> None:
         """Release a slot acquired by a successful enter."""
         with self._condition:
-            count = self._accounts[account_id]
-            if count == 1:
-                del self._accounts[account_id]
+            count = self._accounts.get(account_id, 0)
+            if count <= 1:
+                self._accounts.pop(account_id, None)
             else:
                 self._accounts[account_id] = count - 1
 
@@ -359,11 +388,19 @@ def _store_turn(
     at = utc_text(now)
     if any(not isinstance(pin, Pin) for pin in turn.pins):
         raise TypeError("Turn pins must be Pin records.")
-    pins_json = json.dumps([asdict(pin) for pin in turn.pins])
     refused = turn.state == "refused"
     rev = _advance_turn(db, s, 0 if refused else len(turn.text.encode("utf-8")))
     if turn.raise_private:
         raise_label(db, s.id, now=now)
+    # Fail closed if a non-public pin reaches storage while the session is still public.
+    if any(pin.label != "public" for pin in turn.pins) and session(db, s.id).label == "public":
+        raise ValueError("A non-public pin cannot be stored in a public session.")
+    pins_json = json.dumps(
+        [
+            asdict(replace(pin, label="public" if pin.label == "public" else "private"))
+            for pin in turn.pins
+        ]
+    )
     seq = db.execute(
         "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = ?", (s.id,)
     ).fetchone()[0]
@@ -452,6 +489,7 @@ def raise_label(db: sqlite3.Connection, session_id: str, *, now: datetime) -> bo
 
 
 def add_context(db: sqlite3.Connection, session_id: str, n: int) -> None:
+    _check_non_negative_int(n, "context byte count")
     db.execute(
         "UPDATE sessions SET context_bytes = context_bytes + ? WHERE id = ?", (n, session_id)
     )
@@ -471,13 +509,9 @@ def _store_state(
     if state not in _TRANSITIONS.get(current["state"], ()):
         raise ValueError("Invalid message state transition.")
     row = db.execute(
-        """UPDATE messages SET state = :state, cause = :cause
-            WHERE id = :id AND (:state <> 'sending' OR stop_requested = 0)
-            RETURNING *""",
-        {"state": state, "cause": cause, "id": current["id"]},
+        "UPDATE messages SET state = ?, cause = ? WHERE id = ? RETURNING *",
+        (state, cause, current["id"]),
     ).fetchone()
-    if row is None:
-        raise ValueError("The message cannot enter sending after Stop.")
     message = _message(row)
     if state in _ANSWER_ENDS:
         rev = db.execute(
