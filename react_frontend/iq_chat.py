@@ -36,9 +36,11 @@ from deploy_workflow.iq.spend import (
     BudgetState,
     BudgetTooLow,
     LabelWouldRise,
+    NoSummary,
     Refused,
     Sent,
     Spend,
+    SummaryRefused,
     month_of,
 )
 
@@ -71,6 +73,7 @@ _SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
 _SESSION_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/events")
 _SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
 _SESSION_FILES_ROUTE = re.compile(r"/sessions/([^/]+)/files")
+_SESSION_CONTINUE_ROUTE = re.compile(r"/sessions/([^/]+)/continue")
 _ADMIN_STOP_CLEAR_ROUTE = re.compile(r"/admin/stops/([^/]+)/clear")
 _ADMIN_BUDGET_ROUTE = re.compile(r"/admin/budgets/([^/]+)")
 _ADMIN_HOLD_SETTLE_ROUTE = re.compile(r"/admin/holds/([^/]+)/settle")
@@ -436,6 +439,15 @@ def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
         raise _error("runtime_unavailable") from None
 
 
+def _conflict_reply(
+    db: sqlite3.Connection, deps: Deps, account: Account, session_id: str, now: datetime
+) -> http_base.Reply:
+    current = _access(db, account, session_id, "write")
+    cur = _session_reply(db, current, deps.spend, deps.tools.accounts, now, owner=True)
+    msg = CODES["revision_conflict"][1]
+    return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
+
+
 def _reserve_message(
     deps: Deps,
     account: Account,
@@ -459,12 +471,7 @@ def _reserve_message(
                 now=now,
             )
         except chat.RevConflict:
-            cur = _session_reply(
-                db, chat.session(db, found.id), deps.spend, deps.tools.accounts, now, owner=True
-            )
-            msg = CODES["revision_conflict"][1]
-            conflict = {"error": "revision_conflict", "message": msg, "current": cur}
-            raise http_base.Reply(409, conflict) from None
+            raise _conflict_reply(db, deps, account, found.id, now) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
@@ -723,13 +730,7 @@ def _attach_file(
         raise _error("not_found") from None
     except chat.RevConflict:
         with deps.store.read() as db:
-            current_session = _access(db, account, session_id, "write")
-            cur = _session_reply(
-                db, current_session, deps.spend, deps.tools.accounts, now, owner=True
-            )
-        msg = CODES["revision_conflict"][1]
-        conflict = {"error": "revision_conflict", "message": msg, "current": cur}
-        raise http_base.Reply(409, conflict) from None
+            raise _conflict_reply(db, deps, account, session_id, now) from None
     except (files.StaleReplacement, ValueError, TypeError):
         raise _error("invalid_request") from None
 
@@ -805,8 +806,107 @@ def _dispatch_session_get(
     return None
 
 
+def _parse_continue_body(raw: bytes | None) -> int:
+    body = _parse_strict_json(raw, frozenset({"rev"}))
+    rev = body.get("rev")
+    if isinstance(rev, bool) or not isinstance(rev, int):
+        raise _error("invalid_request")
+    return rev
+
+
+def _reserve_continue(
+    deps: Deps, account: Account, session_id: str, attempt: tuple[int, int | None, bool]
+) -> tuple[http_base.Reply | None, int | None, str, str]:
+    rev, seat_tokens, seat_checked = attempt
+    now = deps.clock()
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        current = chat.session(db, found.id)
+        if not seat_checked and current.sdk_session_id and current.rev == rev:
+            running = db.execute(
+                "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
+                (found.id, *chat.RUNNING),
+            ).fetchone()
+            if running is None:
+                return None, None, "", current.model
+        try:
+            result = deps.spend.reserve_summary(
+                db, found, rev=rev, seat_tokens=seat_tokens, now=now
+            )
+        except chat.RevConflict:
+            raise _conflict_reply(db, deps, account, found.id, now) from None
+        except chat.Running:
+            raise _error("answer_running") from None
+        except holds.ModelUnavailable:
+            raise _error("model_unavailable") from None
+        if isinstance(result, SummaryRefused):
+            body = {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+            return http_base.Reply(402, body), None, "", ""
+        if isinstance(result, NoSummary):
+            budget = deps.spend.budget(db, found.owner_id, month_of(now))
+            model = budget[1] if budget is not None else found.model
+            dest = chat.continue_into(
+                db,
+                found.id,
+                model=model,
+                base_bytes=deps.runner.base_bytes,
+                opening=None,
+                now=now,
+            )
+            dest_body = {"id": dest.id, "label": dest.label, "rev": dest.rev}
+            return http_base.Reply(201, dest_body), None, dest.id, ""
+        new_rev = chat.session(db, found.id).rev
+        last_seq = chat.last_seq(db, found.id)
+        reply = http_base.Reply(
+            202, {"messageId": result.answer.id, "rev": new_rev, "lastSeq": last_seq}
+        )
+        return reply, result.answer.id, "", ""
+
+
+def _post_session_continue(
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    raw: bytes | None,
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    rev = _parse_continue_body(raw)
+    now = deps.clock()
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "write")
+        if found.rev != rev:
+            raise _conflict_reply(db, deps, account, found.id, now)
+    live, seat_tokens, seat_checked = account, None, False
+    model: str | None = found.model if found.sdk_session_id else None
+    for _ in range(2):
+        if model is not None:
+            seat_tokens = _check_seat(deps, live.id, model)
+            live = _live_account(handler, deps, live)
+            seat_checked = True
+        reply, message_id, dest_id, model = _reserve_continue(
+            deps, live, session_id, (rev, seat_tokens, seat_checked)
+        )
+        if reply is not None:
+            break
+    if reply is None:
+        raise RuntimeError("continue retry exhausted")
+    if reply.status != 402:
+        deps.waiters.bump(session_id)
+    if dest_id:
+        deps.waiters.bump(dest_id)
+    if message_id is not None:
+        deps.runner.start(session_id, message_id)
+    return reply
+
+
 def _dispatch_session_post(
-    path: str, deps: Deps, account: Account, raw: bytes | None
+    handler: http_base.Handler,
+    path: str,
+    deps: Deps,
+    account: Account,
+    raw: bytes | None,
 ) -> http_base.Reply | None:
     if match := _SESSION_READ_ROUTE.fullmatch(path):
         return _post_session_read(deps, account, match[1], raw)
@@ -814,6 +914,8 @@ def _dispatch_session_post(
         return _post_session_messages(deps, account, match[1], raw)
     if match := _SESSION_STOP_ROUTE.fullmatch(path):
         return _post_session_stop(deps, account, match[1], raw)
+    if match := _SESSION_CONTINUE_ROUTE.fullmatch(path):
+        return _post_session_continue(handler, deps, account, match[1], raw)
     return None
 
 
@@ -1064,7 +1166,7 @@ def _dispatch(
     elif method == "GET":
         out = _dispatch_session_get(handler, path, url, deps, account)
     elif method == "POST":
-        out = _dispatch_session_post(path, deps, account, raw)
+        out = _dispatch_session_post(handler, path, deps, account, raw)
     if out is None:
         out = _dispatch_admin(path, method, deps, account, raw)
     if out is not None:
