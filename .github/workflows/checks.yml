@@ -61,8 +61,21 @@ jobs:
         if: steps.scope.outputs.web != 'false'
       - run: npm --prefix web run lint
         if: steps.scope.outputs.web != 'false'
-      - run: npm --prefix web run format:check
+      - name: check web formatting (prettier)
         if: steps.scope.outputs.web != 'false'
+        shell: bash
+        run: |
+          if ! npm --prefix web run format:check; then
+            (
+              cd web
+              while IFS= read -r file; do
+                [[ -n "$file" ]] || continue
+                echo "=== prettier diff: web/$file ==="
+                diff -u -- "$file" <(npx --no-install prettier -- "$file") || true
+              done < <(npx --no-install prettier --list-different . || true)
+            )
+            exit 1
+          fi
       - run: npm --prefix web run typecheck
         if: steps.scope.outputs.web != 'false'
       - run: npm --prefix web run unused
