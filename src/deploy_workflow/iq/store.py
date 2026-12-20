@@ -67,19 +67,28 @@ CREATE TABLE theme_drawn (version_id INTEGER PRIMARY KEY, draft TEXT NOT NULL, b
 """
 _SCHEMA_HASH = hashlib.sha256(_SCHEMA.encode()).hexdigest()
 _STATEMENTS = tuple(statement.strip() for statement in _SCHEMA.strip().rstrip(";").split(";"))
-_INPUT_OBJS = {("table", "inputs"), ("index", "inputs_by_topic"), ("index", "one_review")}
+_INPUT_OBJS = frozenset(
+    {("table", "inputs"), ("index", "inputs_by_topic"), ("index", "one_review")}
+)
 _V1_TABLES = frozenset({"meta", "topics", "topic_moves", "inputs", "run_marks"})
 _V1_INDEXES = {"inputs_by_topic": "inputs", "one_review": "inputs", "one_run_mark": "run_marks"}
 _INPUT_COLS = (
     "id, topic_id, kind, author_id, text, grade, thesis_version_id, run_id, run_as_of, run_digest,"
     " run_case_kind, label, state, committed_at, rev, withdrawn_by, withdrawn_at, withdrawn_reason"
 )
+_COPY_INPUTS = (
+    "INSERT INTO main.inputs (id, topic_id, kind, author_id, text, grade, thesis_version_id,"
+    " run_id, run_as_of, run_digest, run_case_kind, label, state, committed_at, rev,"
+    " withdrawn_by, withdrawn_at, withdrawn_reason) SELECT id, topic_id, kind, author_id, text,"
+    " grade, thesis_version_id, run_id, run_as_of, run_digest, run_case_kind, label, state,"
+    " committed_at, rev, withdrawn_by, withdrawn_at, withdrawn_reason FROM temp.inputs_holding"
+)
 _THEME_TABLES = frozenset({"theme_claims", "theme_drawn"})
 _PreservedState = tuple[list[tuple[object, ...]], list[tuple[object, ...]]]
 with closing(sqlite3.connect(":memory:")) as _mem:
     _mem.executescript(_SCHEMA)
     _rows = _mem.execute("SELECT type, name FROM sqlite_master")
-    _V2_OBJECTS = frozenset((str(k).lower(), str(n).lower()) for k, n in _rows)
+    _V2_OBJS = frozenset((str(k).lower(), str(n).lower()) for k, n in _rows)
 RefusalReason = Literal["not_this_build", "unknown_version", "not_private", "cannot_open"]
 _OPEN_ERRORS = {sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
 _OPEN_ERRORS |= {sqlite3.SQLITE_READONLY}  # also a journal or WAL a reader cannot replay
@@ -219,10 +228,8 @@ def _has_v1_core(
         entry = objects.get(("table", table))
         if entry is None or entry[0] != table or " ".join(entry[1].split()[:2]) != "CREATE TABLE":
             return False
-    for index, table in _V1_INDEXES.items():
-        entry = objects.get(("index", index))
-        if entry is None or entry[0] != table:
-            return False
+    if any(objects.get(("index", i), ("", ""))[0] != t for i, t in _V1_INDEXES.items()):
+        return False
     meta_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_xinfo(meta)"))
     input_cols = tuple(str(row["name"]) for row in db.execute("PRAGMA main.table_xinfo(inputs)"))
     return meta_cols == ("key", "value") and input_cols == tuple(_INPUT_COLS.split(", "))
@@ -260,16 +267,12 @@ def _check_v1_migratable(db: sqlite3.Connection, path: Path) -> bool:
 
 
 def _preserved_state(db: sqlite3.Connection) -> _PreservedState:
-    master_q = "SELECT type, name, tbl_name, sql FROM main.sqlite_master ORDER BY type, name"
+    rows = db.execute("SELECT type, name, tbl_name, sql FROM main.sqlite_master ORDER BY 1, 2")
+    master = [tuple(r) for r in rows if (str(r[0]).lower(), str(r[1]).lower()) not in _V2_OBJS]
     meta_q = (
         "SELECT key, value FROM main.meta"
         " WHERE key NOT IN ('schema_version', 'schema_hash') ORDER BY key"
     )
-    master = [
-        tuple(r)
-        for r in db.execute(master_q)
-        if (str(r["type"]).lower(), str(r["name"]).lower()) not in _V2_OBJECTS
-    ]
     return master, [tuple(r) for r in db.execute(meta_q)]
 
 
@@ -278,17 +281,12 @@ def _apply_v2_schema(db: sqlite3.Connection) -> None:
     db.execute("DROP TABLE main.inputs")
     db.execute(_STATEMENTS[3])
     if db.execute("SELECT 1 FROM temp.inputs_holding LIMIT 1").fetchone() is not None:
-        db.execute(
-            f"INSERT INTO main.inputs ({_INPUT_COLS}) SELECT {_INPUT_COLS}"
-            " FROM temp.inputs_holding"
-        )
+        db.execute(_COPY_INPUTS)
     db.execute("DROP TABLE temp.inputs_holding")
     for idx in (4, 5, 8, 9):
         db.execute(_STATEMENTS[idx])
-    db.executemany(
-        "UPDATE main.meta SET value = ? WHERE key = ?",
-        ((str(SCHEMA_VERSION), "schema_version"), (_SCHEMA_HASH, "schema_hash")),
-    )
+    meta = ((str(SCHEMA_VERSION), "schema_version"), (_SCHEMA_HASH, "schema_hash"))
+    db.executemany("UPDATE main.meta SET value = ? WHERE key = ?", meta)
 
 
 def _check_migrated(
@@ -300,10 +298,8 @@ def _check_migrated(
     before_keys, after_keys = set(before_digests), set(after_digests)
     if after_keys - before_keys != _THEME_TABLES or before_keys - after_keys:
         return False
-    skip = {"sqlite_master", "meta"}
-    if any(after_digests[k] != v for k, v in before_digests.items() if k not in skip):
-        return False
-    if _preserved_state(db) != before_state:
+    changed = {k for k, v in before_digests.items() if after_digests[k] != v}
+    if changed - {"sqlite_master", "meta"} or _preserved_state(db) != before_state:
         return False
     meta_q = "SELECT key, value FROM main.meta WHERE key IN ('schema_version', 'schema_hash')"
     expected_meta = {"schema_version": str(SCHEMA_VERSION), "schema_hash": _SCHEMA_HASH}
@@ -311,7 +307,8 @@ def _check_migrated(
     if len(meta_rows) != len(expected_meta) or dict(meta_rows) != expected_meta:
         return False
     no_rows = (
-        *(f"SELECT 1 FROM main.{t} LIMIT 1" for t in _THEME_TABLES),
+        "SELECT 1 FROM main.theme_claims LIMIT 1",
+        "SELECT 1 FROM main.theme_drawn LIMIT 1",
         *(f"PRAGMA main.foreign_key_check({t})" for t in ("inputs", *_THEME_TABLES)),
     )
     return all(db.execute(query).fetchone() is None for query in no_rows)
