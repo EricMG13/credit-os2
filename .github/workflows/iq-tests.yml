@@ -47,24 +47,29 @@ jobs:
           add_test() {
             local p="$1" x
             [[ "$p" =~ ^tests/test_iq_[a-z0-9_]+\.py$ ]] || return 0
-            [[ ! -L "$p" && -f "$p" ]] || return 0
-            [[ "$(realpath -e -- "$p")" == "$WORKSPACE_REAL/$p" ]] || return 0
+            [[ ! -L "$p" && -f "$p" ]] || { echo "missing or symlinked IQ test file: $p" >&2; exit 1; }
+            [[ "$(realpath -e -- "$p")" == "$WORKSPACE_REAL/$p" ]] || { echo "IQ test file escapes workspace: $p" >&2; exit 1; }
             for x in ${selected[@]+"${selected[@]}"}; do [[ "$x" == "$p" ]] && return 0; done
             selected+=("$p")
           }
+          tmp_diff=$(mktemp)
+          trap 'rm -f "$tmp_diff"' EXIT
+          git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- tests > "$tmp_diff"
           changed_tests=false
           while IFS= read -r -d '' rel; do
             [[ -n "$rel" ]] || continue
             before=${#selected[@]}
             add_test "$rel"
             (( ${#selected[@]} > before )) && changed_tests=true
-          done < <(git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- tests)
-          if [[ -n "$(git diff --name-only "$BASE...$HEAD" -- src/deploy_workflow/iq/store.py src/deploy_workflow/iq/thesis.py src/deploy_workflow/iq/workflows_schema.py src/deploy_workflow/iq/install.py)" ]]; then
+          done < "$tmp_diff"
+          core_diff=$(git diff --name-only "$BASE...$HEAD" -- src/deploy_workflow/iq/store.py src/deploy_workflow/iq/thesis.py src/deploy_workflow/iq/workflows_schema.py src/deploy_workflow/iq/install.py)
+          if [[ -n "$core_diff" ]]; then
             for core_test in tests/test_iq_store_v2.py tests/test_iq_thesis.py tests/test_iq_install_family.py; do
               add_test "$core_test"
             done
           fi
-          if [[ "$changed_tests" == false ]] && [[ -n "$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" -- .github/workflows/iq-tests.yml)" ]]; then
+          wf_diff=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" -- .github/workflows/iq-tests.yml)
+          if [[ "$changed_tests" == false ]] && [[ -n "$wf_diff" ]]; then
             add_test "tests/test_iq_install_family.py"
           fi
           if (( ${#selected[@]} == 0 )); then
