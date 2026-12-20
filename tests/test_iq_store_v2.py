@@ -551,9 +551,11 @@ def test_r79_copy_order_and_concurrent_openers(folder, monkeypatch):
         calls.append((path, backup_name))
         writes = [s for s in seen if s.lstrip().upper().startswith(_WRITES)]
         assert "BEGIN IMMEDIATE" in list(seen) and writes == ["DELETE FROM main.meta WHERE 0"]
-        with closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as second:
-            with pytest.raises(sqlite3.OperationalError, match="database is locked"):
-                second.execute("BEGIN IMMEDIATE")
+        with (
+            closing(_REAL_CONNECT(live, timeout=0, isolation_level=None)) as second,
+            pytest.raises(sqlite3.OperationalError, match="database is locked"),
+        ):
+            second.execute("BEGIN IMMEDIATE")
         return real_copy(path, backup_name)
 
     def _open(target: Path, gate: Barrier) -> Store:
