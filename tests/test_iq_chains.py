@@ -60,10 +60,23 @@ def _step(ctx, ch, end, cause=None, idx=None):
 def test_reexports_and_chains_ast_hygiene() -> None:
     cp = importlib.import_module("deploy_workflow.iq.chains_plan")
     names = (
-        "AdvanceRequest AdvanceResult Chain ChainMode ChainRevisionConflict ChainSpec ChainStep "
-        "PlannedChain PlannedStep StartResult ThesisDrift advance_to_dict chain_to_dict "
-        "hold_percent_text plan_chain plan_to_dict"
-    ).split()
+        "AdvanceRequest",
+        "AdvanceResult",
+        "Chain",
+        "ChainMode",
+        "ChainRevisionConflict",
+        "ChainSpec",
+        "ChainStep",
+        "PlannedChain",
+        "PlannedStep",
+        "StartResult",
+        "ThesisDrift",
+        "advance_to_dict",
+        "chain_to_dict",
+        "hold_percent_text",
+        "plan_chain",
+        "plan_to_dict",
+    )
     assert all(getattr(chains, n) is getattr(cp, n) for n in names)
     tree = ast.parse((_ROOT / "src" / "deploy_workflow" / "iq" / "chains.py").read_text())
     assert not any(isinstance(n, ast.Assert) for n in ast.walk(tree))
