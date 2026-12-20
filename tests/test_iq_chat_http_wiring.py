@@ -6,8 +6,9 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack, closing
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from http.client import HTTPConnection
@@ -17,7 +18,7 @@ from typing import Any
 
 import pytest
 from account_fixtures import make_account
-from test_coverage_idor_http_answer_key import _Client, _mint_accounts, _serving
+from test_coverage_idor_http_answer_key import _Client, _mint_accounts
 
 from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as accounts
@@ -30,7 +31,7 @@ from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.spend import Sent, Spend
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import iq, iq_chat
+from react_frontend import Server, iq, iq_chat, make_server
 
 IQ = "/connected/iq"
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
@@ -69,6 +70,20 @@ def _mint_second_admin(accounts_dir: Path) -> tuple[accounts.Account, str]:
         return acct, sessions.mint_session(db, acct.id, now=now)
 
 
+@contextmanager
+def _serve(
+    root: Path, web: Path, *, environ: Mapping[str, str], **options: Any
+) -> Iterator[Server]:
+    with make_server(root, web=web, environ=environ, **options) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 class Case:
     def __init__(self, layout: Layout, folder: Path, web: Path, stack: ExitStack) -> None:
         self.layout = layout
@@ -84,14 +99,29 @@ class Case:
         *,
         sign_in: bool = True,
         scripts: dict[str, scripted.Script] | None = None,
+        environ: Mapping[str, str] | None = None,
+        iq_client_factory: iq_runtime.ClientFactory | None = None,
     ) -> Case:
         self.stack.close()
         chosen = scripts or {}
-        factory = scripted.factory(lambda text: chosen.get(text, scripted.Script([])))
+        factory = iq_client_factory or scripted.factory(
+            lambda text: chosen.get(text, scripted.Script([]))
+        )
+        if environ is None:
+            cli = self.web.parent / "copilot-runtime"
+            cli.touch()
+            env: Mapping[str, str] = {
+                "COPILOT_GITHUB_TOKEN": "fixture-credential",
+                "COPILOT_CLI_PATH": str(cli),
+            }
+        else:
+            env = environ
         options: dict[str, Any] = {"iq_client_factory": factory}
         if sign_in:
             options.update(sign_in=True, accounts_dir=self.folder)
-        self.server = self.stack.enter_context(_serving(self.layout.root, self.web, **options))
+        self.server = self.stack.enter_context(
+            _serve(self.layout.root, self.web, environ=env, **options)
+        )
         self.clients = {
             key: _Client(self.server, token if sign_in else None)
             for key, (_, token) in self.sessions.items()

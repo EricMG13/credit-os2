@@ -36,7 +36,7 @@ from react_frontend import iq_chat, iq_tools
 
 IQ = "/connected/iq"
 UNKNOWN_HEX = "0" * 32
-ACTIVE: set[str] = {"1a-31"}
+ACTIVE: set[str] = {"1a-31", "1a-32"}
 
 type Outcome = tuple[int, str | None] | None
 
@@ -457,7 +457,7 @@ def _check_404_bytes(row: MatrixRow, raw_by_caller: dict[str, bytes]) -> None:
 
 
 def test_the_matrix_rows_switched_on(session_service: Callable[..., Case]) -> None:
-    scripts = {"What is a covenant?": scripted.Script([scripted.Text("Answer.")])}
+    scripts = {"What is a covenant?": scripted.Script([scripted.Delta("Answer."), scripted.Idle()])}
     iq_off_case = session_service(listen=False)
     with closing(sqlite3.connect(iq_off_case.iq_path)) as db, db:
         db.execute("CREATE TABLE x (id INTEGER)")
