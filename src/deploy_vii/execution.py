@@ -12,9 +12,11 @@ import logging
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -547,8 +549,86 @@ def _require_hash(value: str, what: str) -> str:
     return value
 
 
+_CREATE_DIR_FD: ContextVar[tuple[Path, int, dict[str, int]] | None] = ContextVar(
+    "_CREATE_DIR_FD", default=None
+)
+
+
+@contextmanager
+def _open_write_folder(
+    root: Path, root_fd: int, folder: Path, child_fds: Mapping[str, int] | None = None
+) -> Iterator[int]:
+    if folder == root:
+        yield root_fd
+        return
+    if folder.parent != root:
+        raise ValueError(f"unexpected folder during create: {folder}")
+    if child_fds is not None and folder.name in child_fds:
+        yield child_fds[folder.name]
+        return
+    folder_fd = os.open(folder.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+    try:
+        yield folder_fd
+    finally:
+        os.close(folder_fd)
+
+
+def _write_dir_fd(dir_fd: int, name: str, raw: bytes) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    for _ in range(8):
+        temporary = f".tmp-{uuid4().hex}"
+        try:
+            descriptor = os.open(temporary, flags, 0o600, dir_fd=dir_fd)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError("could not allocate temporary file")
+    replaced = False
+    try:
+        try:
+            stream = os.fdopen(descriptor, "wb")
+        except BaseException:
+            with suppress(OSError):
+                os.close(descriptor)
+            raise
+        with stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        replaced = True
+    finally:
+        if not replaced:
+            with suppress(FileNotFoundError):
+                os.unlink(temporary, dir_fd=dir_fd)
+
+
+def _read_existing_fd(folder_fd: int, name: str) -> bytes | None:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        read_fd = os.open(name, flags, dir_fd=folder_fd)
+    except FileNotFoundError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(read_fd).st_mode):
+            raise OSError(f"Existing {name} is not a regular file")
+        stream = os.fdopen(read_fd, "rb")
+    except BaseException:
+        with suppress(OSError):
+            os.close(read_fd)
+        raise
+    with stream:
+        return stream.read()
+
+
 def _atomic_write(path: Path, raw: bytes) -> None:
     """Write temp file, fsync, rename: readers see the old file or the whole new one."""
+    active = _CREATE_DIR_FD.get()
+    if active is not None and (path.parent == active[0] or path.parent.parent == active[0]):
+        with _open_write_folder(active[0], active[1], path.parent, active[2]) as folder_fd:
+            _write_dir_fd(folder_fd, path.name, raw)
+        return
     descriptor, temporary = tempfile.mkstemp(prefix=".tmp-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as stream:
@@ -566,6 +646,15 @@ def _put_once(folder: Path, name: str, raw: bytes, what: str) -> None:
     Different bytes already at the path are corruption and are never overwritten.
     """
     path = folder / name
+    active = _CREATE_DIR_FD.get()
+    if active is not None and (folder == active[0] or folder.parent == active[0]):
+        with _open_write_folder(active[0], active[1], folder, active[2]) as folder_fd:
+            existing = _read_existing_fd(folder_fd, name)
+        if existing is None:
+            _atomic_write(path, raw)
+        elif existing != raw:
+            raise ValueError(f"Existing {what} is corrupt")
+        return
     if not path.exists():
         _atomic_write(path, raw)
     elif path.read_bytes() != raw:
@@ -592,21 +681,125 @@ def _log_failed_cleanup(_function: object, path: str, error: BaseException) -> N
 
 
 def _open_child_dir(parent_fd: int, name: str) -> int:
-    """Open the directory just made and create its subdirectories through that descriptor."""
-    dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    """Open the directory just made through the parent descriptor without following symlinks."""
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+
+
+def _same_inode(left: os.stat_result, right: os.stat_result) -> bool:
+    return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
+
+
+def _require_same_directory(dir_fd: int, parent_fd: int, directory: Path) -> None:
+    made = os.fstat(dir_fd)
     try:
-        os.mkdir("snapshots", dir_fd=dir_fd)
-        os.mkdir("blobs", dir_fd=dir_fd)
-    except BaseException:
-        os.close(dir_fd)
-        raise
-    return dir_fd
-
-
-def _require_same_directory(dir_fd: int, directory: Path) -> None:
-    made, now = os.fstat(dir_fd), os.stat(directory)
-    if (made.st_dev, made.st_ino) != (now.st_dev, now.st_ino):
+        by_parent = os.stat(directory.name, dir_fd=parent_fd, follow_symlinks=False)
+        by_path = os.stat(directory, follow_symlinks=False)
+    except FileNotFoundError as error:
+        raise OSError("execution directory changed during create") from error
+    if not (_same_inode(made, by_parent) and _same_inode(made, by_path)):
         raise OSError("execution directory changed during create")
+
+
+def _is_same_dir_entry(dir_fd: int, parent_fd: int, directory: Path) -> bool:
+    try:
+        made = os.fstat(dir_fd)
+        current = os.stat(directory.name, dir_fd=parent_fd, follow_symlinks=False)
+    except OSError as error:
+        LOGGER.warning("skipping cleanup of %s: %s", directory, error)
+        return False
+    if not _same_inode(made, current):
+        LOGGER.warning("skipping cleanup of %s: directory was replaced during create", directory)
+        return False
+    return True
+
+
+def _unlink_known_entries(dir_fd: int, folder: Path, names: Iterable[str]) -> None:
+    for entry in names:
+        try:
+            os.unlink(entry, dir_fd=dir_fd)
+        except OSError as error:
+            _log_failed_cleanup(os.unlink, str(folder / entry), error)
+
+
+def _cleanup_subdir(dir_fd: int, child: str, captured_fd: int | None, directory: Path) -> None:
+    sub_fd = captured_fd
+    opened = False
+    if sub_fd is None:
+        try:
+            sub_fd = _open_child_dir(dir_fd, child)
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            _log_failed_cleanup(os.open, str(directory / child), error)
+            return
+        opened = True
+    try:
+        current = os.stat(child, dir_fd=dir_fd, follow_symlinks=False)
+        if not _same_inode(os.fstat(sub_fd), current):
+            _log_failed_cleanup(os.stat, str(directory / child), OSError("subdirectory replaced"))
+            return
+        _unlink_known_entries(sub_fd, directory / child, os.listdir(sub_fd))
+    except OSError as error:
+        _log_failed_cleanup(os.listdir, str(directory / child), error)
+        return
+    finally:
+        if opened:
+            os.close(sub_fd)
+    try:
+        os.rmdir(child, dir_fd=dir_fd)
+    except OSError as error:
+        _log_failed_cleanup(os.rmdir, str(directory / child), error)
+
+
+def _cleanup_created(
+    directory: Path,
+    parent_fd: int | None,
+    dir_fd: int | None,
+    child_fds: Mapping[str, int] | None = None,
+) -> None:
+    if parent_fd is None:
+        shutil.rmtree(directory, onexc=_log_failed_cleanup)
+        return
+    if dir_fd is None:
+        LOGGER.warning("skipping cleanup of %s: directory descriptor unavailable", directory)
+        return
+    if not _is_same_dir_entry(dir_fd, parent_fd, directory):
+        return
+    known = child_fds or {}
+    for child in ("snapshots", "blobs"):
+        _cleanup_subdir(dir_fd, child, known.get(child), directory)
+    try:
+        top_entries = [
+            name for name in os.listdir(dir_fd) if name == "current" or name.startswith(".tmp-")
+        ]
+    except OSError as error:
+        _log_failed_cleanup(os.listdir, str(directory), error)
+        top_entries = []
+    _unlink_known_entries(dir_fd, directory, top_entries)
+    if not _is_same_dir_entry(dir_fd, parent_fd, directory):
+        return
+    try:
+        os.rmdir(directory.name, dir_fd=parent_fd)
+    except OSError as error:
+        _log_failed_cleanup(os.rmdir, str(directory), error)
+
+
+def _write_initial(
+    store: "Execution",
+    pack: PreparedPack,
+    directory: Path,
+    dir_fd: int | None,
+    child_fds: dict[str, int] | None = None,
+) -> None:
+    state = (directory, dir_fd, child_fds or {}) if dir_fd is not None else None
+    token = _CREATE_DIR_FD.set(state) if state is not None else None
+    try:
+        store._write(
+            ExecutionSnapshot(run=pack.run, pack_sha256=store._store(pack.model_dump_json()))
+        )
+    finally:
+        if token is not None:
+            _CREATE_DIR_FD.reset(token)
 
 
 class Execution:
@@ -617,9 +810,18 @@ class Execution:
     def create(cls, directory: Path, pack: PreparedPack) -> "Execution":
         pack = PreparedPack.model_validate_json(pack.model_dump_json())
         plan(pack.run.requested_modules)
-        by_fd = os.mkdir in os.supports_dir_fd and shutil.rmtree.avoids_symlink_attacks
+        by_fd = (
+            os.mkdir in os.supports_dir_fd
+            and os.open in os.supports_dir_fd
+            and os.replace in os.supports_dir_fd
+            and os.unlink in os.supports_dir_fd
+            and os.stat in os.supports_dir_fd
+            and os.rmdir in os.supports_dir_fd
+            and os.listdir in os.supports_fd
+        )
         parent_fd: int | None = None
         dir_fd: int | None = None
+        child_fds: dict[str, int] = {}
         if by_fd:
             directory.parent.mkdir(parents=True, exist_ok=True)
             parent_fd = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -634,31 +836,21 @@ class Execution:
                     (directory / "blobs").mkdir()
                 else:
                     dir_fd = _open_child_dir(parent_fd, directory.name)
+                    for child in ("snapshots", "blobs"):
+                        os.mkdir(child, dir_fd=dir_fd)
+                        child_fds[child] = _open_child_dir(dir_fd, child)
                 store = cls(directory)
-                store._write(
-                    ExecutionSnapshot(
-                        run=pack.run, pack_sha256=store._store(pack.model_dump_json())
-                    )
-                )
-                if dir_fd is not None:
-                    _require_same_directory(dir_fd, directory)
+                _write_initial(store, pack, directory, dir_fd, child_fds)
+                if dir_fd is not None and parent_fd is not None:
+                    _require_same_directory(dir_fd, parent_fd, directory)
             except BaseException:
                 # best-effort cleanup: a failed removal is logged; the original error is
                 # re-raised. Through the parent fd, a parent swapped for a symlink since the
                 # mkdir cannot redirect the removal outside the tree this call built.
-                if parent_fd is None:
-                    shutil.rmtree(directory, onexc=_log_failed_cleanup)
-                else:
-                    shutil.rmtree(
-                        directory.name,
-                        dir_fd=parent_fd,
-                        onexc=lambda function, path, error: _log_failed_cleanup(
-                            function, str(directory.parent / path), error
-                        ),
-                    )
+                _cleanup_created(directory, parent_fd, dir_fd, child_fds)
                 raise
         finally:
-            for descriptor in (dir_fd, parent_fd):
+            for descriptor in (*child_fds.values(), dir_fd, parent_fd):
                 if descriptor is not None:
                     os.close(descriptor)
         return store

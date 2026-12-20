@@ -180,4 +180,84 @@ def test_a_directory_swapped_during_the_store_write_fails_the_create(
     with pytest.raises(OSError, match="execution directory changed during create"):
         Execution.create(tmp_path / "runs" / "exec", _pack())
     assert swapped
+    assert not list((tmp_path / "decoy" / "exec" / "blobs").iterdir())
+    assert not list((tmp_path / "decoy" / "exec" / "snapshots").iterdir())
+    assert not (tmp_path / "decoy" / "exec" / "current").exists()
     assert not (tmp_path / "runs-moved" / "exec").exists()
+
+
+@_FD_ONLY
+def test_swapped_child_directory_is_not_deleted_by_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    directory = runs / "exec"
+    real = execution._atomic_write
+    swapped: list[bool] = []
+
+    def swap_child_then_write(path: Path, raw: bytes) -> None:
+        if not swapped:
+            directory.rename(runs / "exec-moved")
+            directory.mkdir()
+            (directory / "keep.txt").write_text("mine", encoding="utf-8")
+            swapped.append(True)
+        real(path, raw)
+
+    monkeypatch.setattr(execution, "_atomic_write", swap_child_then_write)
+    with (
+        caplog.at_level(logging.WARNING, logger="deploy_vii.execution"),
+        pytest.raises(OSError, match="execution directory changed during create"),
+    ):
+        Execution.create(directory, _pack())
+    assert swapped
+    assert (directory / "keep.txt").read_text(encoding="utf-8") == "mine"
+    assert any("replaced during create" in r.getMessage() for r in caplog.records)
+
+
+@_FD_ONLY
+def test_swapped_child_between_cleanup_stat_and_rmdir_is_not_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    directory = runs / "exec"
+    real_subdir = execution._cleanup_subdir
+    swapped: list[bool] = []
+
+    def full_disk(_path: Path, _raw: bytes) -> None:
+        raise OSError("disk full")
+
+    def swap_after_first_stat(
+        dir_fd: int, child: str, captured_fd: int | None, target: Path
+    ) -> None:
+        if not swapped:
+            swapped.append(True)
+            directory.rename(runs / "exec-moved")
+            directory.mkdir()
+            (directory / "keep.txt").write_text("mine", encoding="utf-8")
+        real_subdir(dir_fd, child, captured_fd, target)
+
+    monkeypatch.setattr(execution, "_atomic_write", full_disk)
+    monkeypatch.setattr(execution, "_cleanup_subdir", swap_after_first_stat)
+    with (
+        caplog.at_level(logging.WARNING, logger="deploy_vii.execution"),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        Execution.create(directory, _pack())
+    assert swapped
+    assert (directory / "keep.txt").read_text(encoding="utf-8") == "mine"
+    assert (runs / "exec-moved").is_dir()
+    assert not list((runs / "exec-moved").iterdir())
+    assert any("replaced during create" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="platform has no mkfifo")
+def test_read_existing_fd_refuses_fifo_without_blocking(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "pipe")
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(OSError, match="not a regular file"):
+            execution._read_existing_fd(fd, "pipe")
+    finally:
+        os.close(fd)

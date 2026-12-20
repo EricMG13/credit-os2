@@ -42,7 +42,7 @@ def test_timeout_kills_the_grandchild(tmp_path: Path, monkeypatch: pytest.Monkey
     request = d.Request("CP-1", 1, answer_dir.resolve() / "1.response.md", [], [], {})
     driver = d.Driver(d.CodexRoute("m", "medium", "default", 1), logs.resolve(), set())
     try:
-        with pytest.raises(Exception):  # noqa: B017 - any failure; the timeout type is not the point
+        with pytest.raises(subprocess.TimeoutExpired):
             driver.call(request, retry=False, started=Event())
         time.sleep(0.3)
         assert not _alive()
