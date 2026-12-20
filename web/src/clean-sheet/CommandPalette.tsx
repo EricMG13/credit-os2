@@ -1,4 +1,13 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { KeyboardEvent, RefObject } from "react";
 import { SearchLg, XClose } from "@untitledui/icons";
 import { motion, useReducedMotionConfig } from "motion/react";
@@ -128,6 +137,7 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
   const wasOpen = useRef(false);
   const [prevOpen, setPrevOpen] = useState(open);
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [activeIndex, setActiveIndex] = useState(0);
   if (open !== prevOpen) {
     setPrevOpen(open);
@@ -136,9 +146,9 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
   }
 
   const filtered = useMemo(() => {
-    const found = items.filter((item) => matches(item, query));
+    const found = items.filter((item) => matches(item, deferredQuery));
     return PALETTE_GROUPS.flatMap((group) => found.filter((item) => item.group === group));
-  }, [items, query]);
+  }, [items, deferredQuery]);
   const searchTypes = useMemo(() => {
     const groups = new Set(items.map((item) => item.group));
     const types = PALETTE_GROUPS.filter((group) => groups.has(group)).map(
@@ -205,9 +215,15 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : count - 1;
       setActiveIndex((index) => (Math.min(index, count - 1) + step) % count);
-    } else if (event.key === "Enter" && activeItem) {
-      event.preventDefault();
-      linkRefs.current.get(activeItem.id)?.click();
+    } else if (event.key === "Enter") {
+      if (deferredQuery !== query) {
+        event.preventDefault();
+        return;
+      }
+      if (activeItem) {
+        event.preventDefault();
+        linkRefs.current.get(activeItem.id)?.click();
+      }
     }
   };
 

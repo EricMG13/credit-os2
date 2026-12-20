@@ -6,6 +6,7 @@ import {
   createContext,
   isValidElement,
   useContext,
+  useMemo,
 } from "react";
 import {
   ToggleButton as AriaToggleButton,
@@ -108,8 +109,9 @@ export const ButtonGroup = ({
   className,
   ...otherProps
 }: ButtonGroupProps) => {
+  const contextValue = useMemo(() => ({ size }), [size]);
   return (
-    <ButtonGroupContext.Provider value={{ size }}>
+    <ButtonGroupContext.Provider value={contextValue}>
       <AriaToggleButtonGroup
         selectionMode="single"
         className={cx("relative z-0 inline-flex w-max -space-x-px rounded-lg", className)}

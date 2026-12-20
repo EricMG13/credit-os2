@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-aria-components";
 import { Badge } from "@/components/base/badges/badges";
 import { StatusBadge } from "@/components/status/StatusBadge";
@@ -327,19 +327,15 @@ function RunScope({
     key: null,
     open: false,
   });
+  const { traces } = run;
+  const open = useCallback((key: string) => {
+    setDrawer({ key, open: true });
+  }, []);
+  const runContextValue = useMemo(() => ({ traces, open }), [traces, open]);
   const trace =
-    drawer.key !== null && Object.hasOwn(run.traces, drawer.key)
-      ? run.traces[drawer.key]
-      : undefined;
+    drawer.key !== null && Object.hasOwn(traces, drawer.key) ? traces[drawer.key] : undefined;
   return (
-    <RunContext.Provider
-      value={{
-        traces: run.traces,
-        open: (key) => {
-          setDrawer({ key, open: true });
-        },
-      }}
-    >
+    <RunContext.Provider value={runContextValue}>
       <div data-sources={sources ? "on" : "off"} className="flex flex-col gap-8">
         <div className="flex flex-col gap-5">
           <RunHeader

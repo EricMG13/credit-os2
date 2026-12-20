@@ -195,35 +195,35 @@ function ButtonContents({
 
 function LoadingIcon() {
   return (
-    <svg
-      fill="none"
+    <span
       data-icon="loading"
-      viewBox="0 0 20 20"
       aria-hidden="true"
       className={cx(
         styles.common.icon,
-        "absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2",
+        "absolute top-1/2 left-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 animate-spin",
       )}
     >
-      <circle
-        className="stroke-current opacity-30"
-        cx="10"
-        cy="10"
-        r="8"
-        fill="none"
-        strokeWidth="2"
-      />
-      <circle
-        className="origin-center animate-spin stroke-current"
-        cx="10"
-        cy="10"
-        r="8"
-        fill="none"
-        strokeWidth="2"
-        strokeDasharray="12.5 50"
-        strokeLinecap="round"
-      />
-    </svg>
+      <svg fill="none" viewBox="0 0 20 20" aria-hidden="true" className="size-full">
+        <circle
+          className="stroke-current opacity-30"
+          cx="10"
+          cy="10"
+          r="8"
+          fill="none"
+          strokeWidth="2"
+        />
+        <circle
+          className="stroke-current"
+          cx="10"
+          cy="10"
+          r="8"
+          fill="none"
+          strokeWidth="2"
+          strokeDasharray="12.5 50"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
   );
 }
 

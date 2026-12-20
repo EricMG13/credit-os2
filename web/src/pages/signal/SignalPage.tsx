@@ -411,7 +411,8 @@ export function SignalPage({
   kind: SignalPageKind;
   params: Record<string, string>;
 }) {
-  const slice = readSlice(useSource().signal);
+  const { signal } = useSource();
+  const slice = useMemo(() => readSlice(signal), [signal]);
   if (slice.kind !== "ok") {
     return (
       <div className="p-4 sm:p-8">

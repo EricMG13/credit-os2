@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { useContext, useEffect } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { LibraryData } from "@/data";
 import { SourceContext } from "../source";
+import { RunContext } from "./parts/RunContext";
 import { RunFrame } from "./parts/RunFrame";
 import { TRACE_HOST, TraceControl } from "./parts/TraceControl";
 
@@ -229,7 +231,52 @@ describe("Trace drawer, keyboard", () => {
   });
 });
 
+function RunContextObserver({ onValue }: { onValue: (value: unknown) => void }) {
+  const value = useContext(RunContext);
+  useEffect(() => {
+    onValue(value);
+  }, [value, onValue]);
+  return null;
+}
+
 describe("Trace drawer", () => {
+  it("keeps the RunContext value stable when opening and closing the drawer", async () => {
+    const observed: unknown[] = [];
+    const onValue = (value: unknown) => {
+      observed.push(value);
+    };
+    const data: LibraryData = {
+      schema: "credit-os-data/1",
+      issuers: fixture.issuers,
+      library: fixture.slice,
+    };
+    render(
+      <SourceContext.Provider value={data}>
+        <RunFrame issuer={HALDEN} run="2026-09-30" tab="overview">
+          <RunContextObserver onValue={onValue} />
+          <div className={TRACE_HOST}>
+            <TraceControl trace="net-leverage" label="Show sources for this figure" />
+          </div>
+        </RunFrame>
+      </SourceContext.Provider>,
+    );
+    expect(observed).toHaveLength(1);
+    const initial = observed[0];
+    expect(initial).not.toBeNull();
+    openDrawer();
+    await waitFor(() => {
+      expect(screen.getByRole("dialog", { name: "Sources for net leverage" })).toBeVisible();
+    });
+    expect(observed).toHaveLength(1);
+    expect(observed[0]).toBe(initial);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(observed).toHaveLength(1);
+    expect(observed[0]).toBe(initial);
+  });
+
   it("is closed at rest and holds no audit text in the page", () => {
     const { container } = renderFrame();
     expect(screen.queryByRole("dialog")).toBeNull();

@@ -3,7 +3,15 @@ import { ArrowRight, ChevronDown } from "@untitledui/icons";
 import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { moduleName, type Mode } from "../api";
 import { retryableLazy, TabLoadBoundary } from "../retryableLazy";
 import { card, field, heading } from "../layout";
@@ -846,18 +854,20 @@ function FindFigure({
   module,
 }: Pick<EvidenceProps, "entries" | "run" | "snapshot"> & { module?: string }) {
   const [query, setQuery] = useState("");
-  const found = searchEvidence(
-    query,
-    module ? entries.filter(({ output }) => output.module === module) : entries,
-    run,
-    snapshot,
-    module,
+  const deferredQuery = useDeferredValue(query);
+  const scopedEntries = useMemo(
+    () => (module ? entries.filter(({ output }) => output.module === module) : entries),
+    [entries, module],
+  );
+  const found = useMemo(
+    () => searchEvidence(deferredQuery, scopedEntries, run, snapshot, module),
+    [deferredQuery, scopedEntries, run, snapshot, module],
   );
   return (
     <div className="grid min-w-0 gap-3 lg:col-span-12">
       <EvidenceSearchField value={query} onChange={setQuery} />
-      <EvidenceSearchStatus query={query} found={found} />
-      {query.trim() && <EvidenceSearchResults found={found} />}
+      <EvidenceSearchStatus query={deferredQuery} found={found} />
+      {deferredQuery.trim() && <EvidenceSearchResults found={found} />}
     </div>
   );
 }

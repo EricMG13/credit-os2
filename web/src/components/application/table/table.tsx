@@ -1,5 +1,5 @@
 import type { ComponentPropsWithRef, Ref, TdHTMLAttributes, ThHTMLAttributes } from "react";
-import { createContext, useContext, useId } from "react";
+import { createContext, useContext, useId, useMemo } from "react";
 import { ArrowDown, ChevronSelectorVertical } from "@untitledui/icons";
 import type {
   CellProps as AriaCellProps,
@@ -31,8 +31,9 @@ interface TableRootProps
 }
 
 const TableRoot = ({ className, size = "md", ...props }: TableRootProps) => {
+  const contextValue = useMemo(() => ({ size }), [size]);
   return (
-    <TableContext.Provider value={{ size }}>
+    <TableContext.Provider value={contextValue}>
       {/* DataTable cancels this wrapper's scroll with `[&>div]:overflow-visible`; keep it a direct child div. */}
       <div className="overflow-x-auto">
         <AriaTable

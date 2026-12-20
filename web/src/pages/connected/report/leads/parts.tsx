@@ -663,7 +663,8 @@ function useMeasuredWidth<T extends HTMLElement>() {
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const measured = entries[0]?.contentRect.width ?? node.clientWidth;
-      if (measured > 0) setWidth(measured);
+      const rounded = Math.round(measured);
+      if (rounded > 0) setWidth(rounded);
     });
     observer.observe(node);
     return () => {
