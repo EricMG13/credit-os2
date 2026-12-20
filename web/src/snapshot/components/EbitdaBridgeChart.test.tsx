@@ -82,10 +82,18 @@ describe("EbitdaBridgeChart negative labels, guards, and table sign parity (B07-
     const negY = Number(negTotal?.getAttribute("y"));
     const xAxis = region.querySelector(".recharts-xAxis");
     const axisY = Number(xAxis?.querySelector(".recharts-cartesian-axis-line")?.getAttribute("y1"));
-    const tick = xAxis?.querySelector(".recharts-cartesian-axis-tick-value");
+    // Recharts 3 portals tick labels into .recharts-xAxis-tick-labels outside .recharts-xAxis.
+    const tick = region.querySelector(
+      ".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value",
+    );
+    expect(tick).not.toBeNull();
+    const tickYAttr = tick?.getAttribute("y") ?? "";
+    expect(tickYAttr).not.toBe("");
+    const tickY = Number(tickYAttr);
+    expect(Number.isFinite(tickY)).toBe(true);
     expect(negY).toBeGreaterThan(Number(posAddBack?.getAttribute("y")));
     expect(negY).toBeLessThan(axisY);
-    expect(negY).toBeLessThan(Number(tick?.getAttribute("y")) - 12);
+    expect(negY).toBeLessThan(tickY - 12);
 
     const content = seen.labelContent;
     expect(content).not.toBeNull();
