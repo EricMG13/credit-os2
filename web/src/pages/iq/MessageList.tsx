@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import type { SessionReply } from "./api";
 
@@ -42,8 +43,14 @@ export function MessageList({
                     }
                   >
                     <span className="font-medium text-[var(--cs-ink)]">{cite.source}</span>
-                    {cite.run && <><span aria-hidden="true">·</span><span>{cite.run}</span></>}
-                    {cite.asOf && <><span aria-hidden="true">·</span><span>{cite.asOf}</span></>}
+                    {[cite.run, cite.asOf].map((part, index) =>
+                      part ? (
+                        <Fragment key={`${String(index)}-${part}`}>
+                          <span aria-hidden="true">·</span>
+                          <span>{part}</span>
+                        </Fragment>
+                      ) : null,
+                    )}
                   </li>
                 ))}
               </ul>

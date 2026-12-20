@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
@@ -64,7 +64,13 @@ export function IqChat({
   readOnly?: boolean;
   navigate?: (path: string) => void;
 }) {
-  const createdIdRef = useRef<string | null>(null);
+  const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
+  const epochRef = useRef(0);
+  useEffect(() => {
+    return () => {
+      epochRef.current += 1;
+    };
+  }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
   const [session, setSession] = useState<SessionReply | null>(null);
   const [syncedValue, setSyncedValue] = useState<SessionReply | null>(null);
@@ -79,13 +85,14 @@ export function IqChat({
 
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
-    if (!sessionId || sessionId !== createdIdRef.current) {
-      createdIdRef.current = null;
+    setJustCreatedId(null);
+    if (!sessionId || sessionId !== justCreatedId) {
       setSession(null);
       setSyncedValue(null);
       setDeltas([]);
       setSending(false);
       setStopping(false);
+      setComposerText("");
       setActionFailed(false);
       setReloadReq(sessionId ? { id: sessionId, nonce: 0 } : null);
     }
@@ -97,7 +104,7 @@ export function IqChat({
   );
   const resource = useResource(loadSession, { keepPreviousValue: true });
   const loaded = resource.value;
-  if (loaded && loaded !== syncedValue) {
+  if (reloadReq !== null && loaded && loaded.id === reloadReq.id && loaded !== syncedValue) {
     setSyncedValue(loaded);
     setSession(loaded);
     setDeltas((prev) => prev.filter((item) => item.seq > loaded.lastSeq));
@@ -133,51 +140,54 @@ export function IqChat({
   }, []);
 
   async function sendTurn(text: string) {
+    const token = epochRef.current;
     setSending(true);
     try {
-      let targetId = session?.id;
-      let rev = session?.rev;
-      let label = session?.label ?? "public";
-      const existing = session?.messages ?? [];
-      if (!targetId || rev === undefined) {
-        const created = await createSession();
-        targetId = created.id;
-        rev = created.rev;
-        label = created.label;
-        createdIdRef.current = created.id;
-        navigate(`/iq/s/${encodeURIComponent(created.id)}`);
-      }
-      const sent = await sendMessage(targetId, { rev, text });
-      setComposerText("");
-      setSession({
-        id: targetId,
-        label,
-        state: "open",
-        rev: sent.rev,
-        lastSeq: Math.max(session?.lastSeq ?? 0, sent.lastSeq),
-        messages: [
-          ...existing,
-          makeTurn(-sent.messageId, existing.length + 1, "analyst", text, false),
-          makeTurn(sent.messageId, existing.length + 2, "assistant", "", true),
-        ],
-        files: session?.files ?? [],
-        budget: session?.budget ?? EMPTY_BUDGET,
-        adminReads: session?.adminReads ?? [],
+      const created = !session?.id || session.rev === undefined ? await createSession() : null;
+      if (epochRef.current !== token) return;
+      const nextId = created?.id ?? session?.id;
+      const rev = created?.rev ?? session?.rev;
+      if (!nextId || rev === undefined) return;
+      const sent = await sendMessage(nextId, { rev, text });
+      if (epochRef.current !== token) return;
+      if (created) setJustCreatedId(nextId);
+      setComposerText((prev) => (prev.trim() === text ? "" : prev));
+      setSession((prev) => {
+        const msgs = prev?.messages ?? [];
+        return {
+          id: nextId,
+          label: prev?.label ?? created?.label ?? "public",
+          state: "open",
+          rev: sent.rev,
+          lastSeq: Math.max(prev?.lastSeq ?? 0, sent.lastSeq),
+          messages: [
+            ...msgs,
+            makeTurn(-sent.messageId, msgs.length + 1, "analyst", text, false),
+            makeTurn(sent.messageId, msgs.length + 2, "assistant", "", true),
+          ],
+          files: prev?.files ?? [],
+          budget: prev?.budget ?? EMPTY_BUDGET,
+          adminReads: prev?.adminReads ?? [],
+        };
       });
+      if (created) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
     } catch (error: unknown) {
+      if (epochRef.current !== token) return;
       console.warn("IQ chat request failed", error);
       setActionFailed(true);
     } finally {
-      setSending(false);
+      if (epochRef.current === token) setSending(false);
     }
   }
 
   async function stopTurn() {
     if (!activeId || stopping) return;
+    const token = epochRef.current;
     setStopping(true);
     try {
       await stopAnswer(activeId);
     } catch (error: unknown) {
+      if (epochRef.current !== token) return;
       console.warn("IQ stop failed", error);
       setStopping(false);
       setActionFailed(true);
@@ -185,7 +195,7 @@ export function IqChat({
   }
 
   if (actionFailed || resource.error) return <PageNotFound readOnly={readOnly} />;
-  if (sessionId && !session) {
+  if (sessionId && !session && !sending) {
     return (
       <div role="status" aria-label="Loading chat" className="cs-ops-page mx-auto w-full max-w-4xl">
         <Skeleton lines={3} />

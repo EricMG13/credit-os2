@@ -39,6 +39,9 @@ const urlOf = (i: RequestInfo | URL) =>
   typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
 const pending = () => new Promise<Response>(() => undefined);
 const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
+const mockFetch = (fn: typeof fetch) => vi.stubGlobal("fetch", vi.fn<typeof fetch>(fn));
+const serveSession = (data: SessionReply) =>
+  mockFetch((i) => (urlOf(i) === `/connected/iq/sessions/${SID}` ? json(data) : pending()));
 const ev = (events: Ev[], lastSeq: number) => json({ events, lastSeq, more: false });
 const delta = (seq: number, messageId: number, body: string): Ev => ({
   seq,
@@ -68,23 +71,18 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
     const navigate = vi.fn<(path: string) => void>();
     const hold = deferred();
     let polls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>((input) => {
-        const url = urlOf(input);
-        if (url === "/connected/iq/sessions")
-          return json({ id: SID, label: "public", rev: 1 }, 201);
-        if (url === `/connected/iq/sessions/${SID}/messages`)
-          return json({ rev: 2, messageId: 10, lastSeq: 1 }, 202);
-        if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
-          polls += 1;
-          if (polls === 1)
-            return ev([delta(2, 10, "A covenant "), delta(3, 10, "protects lenders.")], 3);
-          return polls === 2 ? hold.promise : pending();
-        }
-        return pending();
-      }),
-    );
+    mockFetch((input) => {
+      const url = urlOf(input);
+      if (url === "/connected/iq/sessions")
+        return json({ id: SID, label: "public", rev: 1 }, 201);
+      if (url === `/connected/iq/sessions/${SID}/messages`)
+        return json({ rev: 2, messageId: 10, lastSeq: 1 }, 202);
+      if (!url.startsWith(`/connected/iq/sessions/${SID}/events`)) return pending();
+      polls += 1;
+      if (polls === 1)
+        return ev([delta(2, 10, "A covenant "), delta(3, 10, "protects lenders.")], 3);
+      return polls === 2 ? hold.promise : pending();
+    });
     render(<IqChat navigate={navigate} />);
     const textbox = screen.getByRole("textbox");
     for (const role of ["button", "link", "textbox", "checkbox", "radio", "combobox"] as const) {
@@ -119,7 +117,7 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
         }),
       ],
     });
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => json(data)));
+    serveSession(data);
     render(<IqChat sessionId={SID} />);
     const answer = await screen.findByText("Net leverage is 4.2x.");
     const source = screen.getByText("Q3 Credit Package");
@@ -147,26 +145,24 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
     let gets = 0;
     let polls = 0;
     let sentRev: number | undefined;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>((input, init) => {
-        const url = urlOf(input);
-        if (url === `/connected/iq/sessions/${SID}`) {
-          gets += 1;
-          return json(gets === 1 ? initial : reloaded);
-        }
-        if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
-          polls += 1;
-          if (polls === 1) return ev([delta(2, 2, "second."), delta(2, 2, "second.")], 2);
-          return polls === 2 ? secondPoll.promise : pending();
-        }
-        if (url === `/connected/iq/sessions/${SID}/messages`) {
-          sentRev = (JSON.parse(String(init?.body)) as { rev: number }).rev;
-          return json({ rev: 4, messageId: 3, lastSeq: 4 }, 202);
-        }
-        return pending();
-      }),
-    );
+    mockFetch((input, init) => {
+      const url = urlOf(input);
+      if (url === `/connected/iq/sessions/${SID}`) {
+        gets += 1;
+        return json(gets === 1 ? initial : reloaded);
+      }
+      if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
+        polls += 1;
+        if (polls === 1) return ev([delta(2, 2, "second."), delta(2, 2, "second.")], 2);
+        return polls === 2 ? secondPoll.promise : pending();
+      }
+      if (url === `/connected/iq/sessions/${SID}/messages`) {
+        const raw = typeof init?.body === "string" ? init.body : "{}";
+        sentRev = (JSON.parse(raw) as { rev: number }).rev;
+        return json({ rev: 4, messageId: 3, lastSeq: 4 }, 202);
+      }
+      return pending();
+    });
     render(<IqChat sessionId={SID} />);
     expect(await screen.findByText("First second.")).toBeVisible();
     expect(screen.getAllByText("First second.")).toHaveLength(1);
@@ -182,26 +178,24 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   it("D1200 / U-1 keeps Send disabled after Stop until terminal state reload draws", async () => {
     const draft = msg({ seq: 2, body: "Working…", state: "streaming", draft: true });
     const running = sess({ rev: 2, lastSeq: 1, messages: [draft] });
-    const stopped = sess({ rev: 3, lastSeq: 2, messages: [{ ...draft, state: "stopped" }] });
+    const end = { ...draft, state: "stopped", draft: false };
+    const stopped = sess({ rev: 3, lastSeq: 2, messages: [end] });
     const gate = deferred();
     let gets = 0;
     let polls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>((input) => {
-        const url = urlOf(input);
-        if (url === `/connected/iq/sessions/${SID}`) {
-          gets += 1;
-          return json(gets === 1 ? running : stopped);
-        }
-        if (url === `/connected/iq/sessions/${SID}/stop`) return json({ stopped: true });
-        if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
-          polls += 1;
-          return polls === 1 ? gate.promise : pending();
-        }
-        return pending();
-      }),
-    );
+    mockFetch((input) => {
+      const url = urlOf(input);
+      if (url === `/connected/iq/sessions/${SID}`) {
+        gets += 1;
+        return json(gets === 1 ? running : stopped);
+      }
+      if (url === `/connected/iq/sessions/${SID}/stop`) return json({ stopped: true });
+      if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
+        polls += 1;
+        return polls === 1 ? gate.promise : pending();
+      }
+      return pending();
+    });
     render(<IqChat sessionId={SID} />);
     const stop = await screen.findByRole("button", { name: "Stop" });
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -214,17 +208,25 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
 
   it("renders <b>x</b> literally as seven characters with no HTML element", async () => {
     const data = sess({ messages: [msg({ body: "<b>x</b>" })] });
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>(() => json(data)));
+    serveSession(data);
     const { container } = render(<IqChat sessionId={SID} />);
     expect(await screen.findByText("<b>x</b>")).toBeVisible();
     expect(container.querySelector("b")).toBeNull();
   });
 
+  it("clears previous session and badge when switching from a session back to /iq", async () => {
+    const data = sess({ label: "private", messages: [msg({ body: "Loaded once." })] });
+    serveSession(data);
+    const { rerender } = render(<IqChat sessionId={SID} />);
+    expect(await screen.findByText("Loaded once.")).toBeVisible();
+    expect(screen.getByText("Private")).toBeVisible();
+    rerender(<IqChat sessionId={undefined} />);
+    expect(screen.queryByText("Loaded once.")).toBeNull();
+    expect(screen.queryByText("Private")).toBeNull();
+  });
+
   it("draws the page-not-found state on a 404", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(() => json({ error: "not_found", message: "Not found." }, 404)),
-    );
+    mockFetch(() => json({ error: "not_found", message: "Not found." }, 404));
     render(<IqChat sessionId={SID} />);
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   });
@@ -232,18 +234,18 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   it.each(["admin", "analyst"] as const)(
     "shows the IQ rail link for Admin only (profile=%s)",
     async (profile) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn<typeof fetch>((i) =>
-          json(
-            urlOf(i) === "/auth/me"
-              ? { account: { id: 7, display_name: "Ada", profile_type: profile } }
-              : { catalogue: { real: [] }, workspace: { runs: {} }, runs: [] },
-          ),
-        ),
-      );
+      let meCalled = false;
+      mockFetch((i) => {
+        if (urlOf(i) !== "/auth/me") {
+          return json({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] });
+        }
+        meCalled = true;
+        return json({ account: { id: 7, display_name: "Ada", profile_type: profile } });
+      });
       render(<ConnectedApp path="/" mode="live" signIn />);
       await screen.findByText("No reports yet");
+      await waitFor(() => expect(meCalled).toBe(true));
+      await screen.findByRole("button", { name: /^Ada · / });
       const rail = within(screen.getByRole("navigation", { name: "Areas" }));
       if (profile === "admin") {
         expect(await rail.findByRole("link", { name: "IQ" })).toHaveAttribute("href", "/iq");
