@@ -54,7 +54,7 @@ const afterFullWait = (r: () => Response) => () =>
   });
 
 it("keeps polling after message 1 ends and a full-length wait comes back empty", async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(batch([state(2, 1, "complete")], 2))
@@ -69,7 +69,7 @@ it("keeps polling after message 1 ends and a full-length wait comes back empty",
 });
 
 it("keeps polling message 2 through a 25 s tool silence after message 1 ended", async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(batch([state(2, 1, "complete")], 2))
@@ -87,11 +87,12 @@ it("keeps polling message 2 through a 25 s tool silence after message 1 ended", 
 
 it("backs off 1 s, 2 s, 4 s when batch.more is true with no cursor progress", async () => {
   vi.useFakeTimers();
+  const more = () => Response.json({ events: [], lastSeq: 1, more: true });
   const fetchMock = vi
     .fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({ events: [], lastSeq: 1, more: true }))
+    .mockResolvedValueOnce(more())
     .mockResolvedValueOnce(Response.json({ events: [delta(1, 1)], lastSeq: 1, more: true }))
-    .mockResolvedValue(Response.json({ events: [], lastSeq: 1, more: true }));
+    .mockImplementation(() => Promise.resolve(more()));
   vi.stubGlobal("fetch", fetchMock);
   renderHook(() => useEvents("s1", 1));
   await flush(0);
@@ -109,7 +110,9 @@ it("backs off 1 s, 2 s, 4 s when batch.more is true with no cursor progress", as
 
 it("backs off 1 s, 2 s, 4 s when batch.more is false with only stale events", async () => {
   vi.useFakeTimers();
-  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(batch([delta(1, 1)], 1));
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(() => Promise.resolve(batch([delta(1, 1)], 1)));
   vi.stubGlobal("fetch", fetchMock);
   renderHook(() => useEvents("s1", 1));
   await flush(0);
@@ -127,7 +130,7 @@ it("backs off 1 s, 2 s, 4 s when batch.more is false with only stale events", as
 });
 
 it("polls immediately without backoff when an empty poll returns after 24.9 s", async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockImplementationOnce(
@@ -143,6 +146,7 @@ it("polls immediately without backoff when an empty poll returns after 24.9 s", 
   renderHook(() => useEvents("s1", 1));
   await flush(0);
   await flush(24_900);
+  await flush(0);
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
