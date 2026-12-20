@@ -10,6 +10,7 @@ import {
   focusOutlineProblems,
   hiddenFocusOutline,
   NOT_CLASSES,
+  readFolderCss,
   utilityTokens,
 } from "./classes.mjs";
 
@@ -193,4 +194,12 @@ test("every class in src has a rule in the built stylesheets", () => {
   );
   assert.deepEqual(classProblems(path.join(web, "src", "snapshot"), snapshot, NOT_CLASSES), []);
   assert.deepEqual(classProblems(path.join(web, "src", "front"), front, NOT_CLASSES), []);
+});
+
+test("readFolderCss fails immediately when a built CSS folder contains no .css files", () => {
+  const empty = src({ "front.js": "console.log(1);" });
+  assert.throws(() => readFolderCss(empty), /no \.css file in /u);
+
+  const valid = src({ "a.css": ".a{}", "b.css": ".b{}", "ignored.js": "x" });
+  assert.equal(readFolderCss(valid), ".a{}\n.b{}");
 });

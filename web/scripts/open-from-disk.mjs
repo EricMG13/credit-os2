@@ -2,15 +2,7 @@
 // Usage: node scripts/open-from-disk.mjs [distDir]
 // Exit 0: every page check passed. 1: a check failed. 77: no browser found and CI is unset.
 import { spawnSync } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { readConnectedAsset } from "./connected-static.mjs";
 import { assetProblems, fontProblems, referencedAssets } from "./assets.mjs";
-import { classProblems, focusOutlineProblems, NOT_CLASSES } from "./classes.mjs";
+import { classProblems, focusOutlineProblems, NOT_CLASSES, readFolderCss } from "./classes.mjs";
 import { checkKitInChrome } from "./kit-chrome.mjs";
 import { checkRoutes, defaultAddressProblems, libraryDeclaresHome } from "./route-visits.mjs";
 
@@ -126,11 +118,7 @@ function checkClasses(folder) {
   // The standalone snapshot and the signed-out front page are each checked against their own
   // stylesheet and nothing else; no other page loads either.
   const snapshotCss = readFileSync(path.join(folder, "snapshot-assets", "snapshot.css"), "utf8");
-  const frontDir = path.join(folder, "front-assets");
-  const frontCss = readdirSync(frontDir)
-    .filter((name) => name.endsWith(".css"))
-    .map((name) => readFileSync(path.join(frontDir, name), "utf8"))
-    .join("\n");
+  const frontCss = readFolderCss(path.join(folder, "front-assets"));
   const own = [`snapshot${path.sep}`, `front${path.sep}`];
   const problems = [
     ...classProblems(srcDir, css, NOT_CLASSES).filter(
