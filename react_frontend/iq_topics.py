@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from types import MappingProxyType
+from typing import Literal, NotRequired, ReadOnly, TypedDict
 
 from deploy_workflow import rv_matching as rvm
 from deploy_workflow.credit_os import store
@@ -20,12 +22,66 @@ from deploy_workflow.rv_book import (
     RvRow,
 )
 from deploy_workflow.sector_taxonomy import classify_row
+from deploy_workflow.signal import issuers as signal_issuers
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
 
 from . import market
 
 _LOG = logging.getLogger(__name__)
 _ELIGIBLE = (TAB_KIND_LOANS, TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
+_ISSUERS_SCHEMA_VERSION = 7  # _MIGRATION_7 adds the `issuers` table.
+
+
+class _CatalogueEntry(TypedDict):
+    id: ReadOnly[str]
+    name: ReadOnly[NotRequired[str | None]]
+    cik: ReadOnly[NotRequired[str | None]]
+    ticker: ReadOnly[NotRequired[str | None]]
+
+
+class _InputRunRecord(TypedDict):
+    folder: ReadOnly[str]
+    issuer: ReadOnly[NotRequired[object]]
+    issuerKey: ReadOnly[NotRequired[str | None]]
+    issuerTerms: ReadOnly[NotRequired[Sequence[str]]]
+
+
+class _InputWorkspace(TypedDict):
+    runs: ReadOnly[Mapping[str, _InputRunRecord]]
+
+
+class _InputCatalogue(TypedDict):
+    real: ReadOnly[Sequence[_CatalogueEntry]]
+
+
+class Publication(TypedDict):
+    """Library publication projection consumed by IQ membership."""
+
+    workspace: ReadOnly[_InputWorkspace]
+    catalogue: ReadOnly[_InputCatalogue]
+
+
+class _AdmittedRunRecord(TypedDict):
+    folder: str
+    issuer: NotRequired[object]
+    issuerKey: str | None
+    issuerTerms: list[str]
+
+
+class _AdmittedWorkspace(TypedDict):
+    runs: dict[str, _AdmittedRunRecord]
+
+
+class _AdmittedCatalogue(TypedDict):
+    real: list[_CatalogueEntry]
+
+
+class AdmittedPublication(TypedDict):
+    """Admitted-only projection of a Library publication passed to identity resolution."""
+
+    workspace: _AdmittedWorkspace
+    catalogue: _AdmittedCatalogue
 
 
 @dataclass(frozen=True)
@@ -53,7 +109,9 @@ class NamesRefused(Exception):
         self.keys = keys
 
 
-_UNAVAILABLE = Membership({}, (), topic_keys.Catalogue((), ()), "unavailable", False)
+_UNAVAILABLE = Membership(
+    MappingProxyType({}), (), topic_keys.Catalogue((), ()), "unavailable", False
+)
 
 
 def _snapshot(desk: market.Desk | None) -> market.Snapshot | None:
@@ -102,44 +160,74 @@ def _topics(rows: Sequence[RvRow]) -> tuple[str, ...] | None:
     return tuple(keys)
 
 
+def _valid_topic_texts(kind: str, texts: tuple[str, ...]) -> tuple[str, ...]:
+    kept: list[str] = []
+    for text in texts:
+        try:
+            topic_keys.key_for(kind, text)
+        except ValueError:
+            # S3C-3: drop desk-book text with control characters or empty text; never log it.
+            continue
+        kept.append(text)
+    return tuple(kept)
+
+
+def _safe_catalogue(rows: Sequence[RvRow]) -> topic_keys.Catalogue:
+    raw = topic_keys.catalogue(rows)
+    return topic_keys.Catalogue(
+        _valid_topic_texts("industry", raw.industries),
+        _valid_topic_texts("sector", raw.sectors),
+    )
+
+
 def _admitted_publication(
-    publication: Mapping[str, Any], issuers: Mapping[str, inputs.Issuer]
-) -> dict[str, Any]:
+    publication: Publication, issuers: Mapping[str, inputs.Issuer]
+) -> AdmittedPublication:
     """PD-26 step 0: a new mapping holding only the admitted runs' records and entries, with the
     Library's key and terms built again over the admitted runs alone (S3C-10). Writes nothing."""
     recorded = {
         run.folder: (run.name, run.issuer_id) for one in issuers.values() for run in one.runs
     }
     groups, _ = store.issuer_groups(recorded)
-    runs: dict[str, dict[str, Any]] = {}
+    runs: dict[str, _AdmittedRunRecord] = {}
     for run_key, record in publication["workspace"]["runs"].items():
         folder = record["folder"]
         if folder not in groups:
             continue
-        kept: dict[str, Any] = {"folder": folder}
+        group = groups[folder]
+        kept: _AdmittedRunRecord = {
+            "folder": folder,
+            "issuerKey": group["issuerKey"],
+            "issuerTerms": group["issuerTerms"],
+        }
         if "issuer" in record:
             kept["issuer"] = record["issuer"]
-        kept["issuerKey"] = groups[folder]["issuerKey"]
-        kept["issuerTerms"] = groups[folder]["issuerTerms"]
         runs[run_key] = kept
-    real = [entry for entry in publication["catalogue"]["real"] if entry["id"] in groups]
+    # Shallow aliasing of catalogue['real'] entries is intentional per PD-26/R-72.
+    real: list[_CatalogueEntry] = [
+        entry for entry in publication["catalogue"]["real"] if entry["id"] in groups
+    ]
     return {"workspace": {"runs": runs}, "catalogue": {"real": real}}
 
 
-def _folder_keys(admitted: Mapping[str, Any]) -> dict[str, str]:
-    """The key `market.issuer_identities` gives each folder that holds an entry and a record."""
+def _folder_keys(admitted: AdmittedPublication) -> dict[str, str]:
+    """The key `market.issuer_identities` gives each folder that holds an entry and a record.
+
+    Assumes each run folder appears at most once in `admitted["workspace"]["runs"]`.
+    """
     by_folder = {record["folder"]: record for record in admitted["workspace"]["runs"].values()}
     keys: dict[str, str] = {}
     for entry in admitted["catalogue"]["real"]:
-        record = by_folder.get(entry["id"])
+        entry_id = entry["id"]
+        record = by_folder.get(entry_id)
         if record is not None:
-            keys.setdefault(entry["id"], record.get("issuerKey") or record["folder"])
+            keys.setdefault(entry_id, record.get("issuerKey") or record["folder"])
     return keys
 
 
 def _place(
     issuers: Mapping[str, inputs.Issuer],
-    admitted: Mapping[str, Any],
+    admitted: AdmittedPublication,
     snap: market.Snapshot,
     kept: Mapping[str, frozenset[str]],
 ) -> tuple[dict[str, frozenset[str]], frozenset[str]]:
@@ -149,7 +237,7 @@ def _place(
     stored: dict[str, frozenset[str]] = {}
     unplaceable: set[str] = set()
     for key, one in issuers.items():
-        if any(run.folder not in folder_keys for run in one.runs):
+        if not one.runs or any(run.folder not in folder_keys for run in one.runs):
             unplaceable.add(key)
             continue
         held: set[str] = set()
@@ -162,33 +250,48 @@ def _place(
     return stored, frozenset(unplaceable)
 
 
-def members(
-    issuers: Mapping[str, inputs.Issuer],
-    desk: market.Desk | None,
-    publication: Mapping[str, Any] | None,
-    signal_root: Path | None,
-) -> Membership:
-    """Read at request time, never stored: all admitted issuers go through one match call.
+def _pinned_signal_identities(signal_root: Path) -> tuple[MarketIssuer, ...]:
+    """Read explicit Signal links strictly read-only without mkdir, WAL switch, or migrations.
 
-    A stored FIGI binding comes first, read admitted-only (PD-26, D1504): the identities are
-    built from a publication filtered to the admitted runs, and a binding counts only while they
-    reproduce its stored name inputs. `stale` is the snapshot's flag, or a kept (earlier-read) tab
-    among the tabs that hold a matched row, the rule `market_match` applies to a matched tab."""
-    snap = _snapshot(desk)
-    if snap is None or snap.book is None or publication is None:
-        return _UNAVAILABLE
-    book = snap.book
-    admitted = _admitted_publication(publication, issuers)
+    Pre-v7 stores predate the ``issuers`` table (added in ``_MIGRATION_7``) and hold zero links.
+    """
+    with closing(signal_store.open_db(signal_root, read_only=True)) as db:
+        row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+        if row is not None and int(row[0]) < _ISSUERS_SCHEMA_VERSION:
+            return ()
+        return tuple(
+            MarketIssuer(
+                linked.library_key,
+                linked.name,
+                linked.cik or "",
+                aliases=linked.aliases,
+            )
+            for linked in signal_issuers.every(db)
+            if linked.library_key is not None and linked.library_key != signal_issuers.UNLINKED
+        )
+
+
+def _read_identities(
+    admitted: AdmittedPublication, signal_root: Path | None
+) -> tuple[MarketIssuer, ...] | None:
+    """Resolve admitted identities; read Signal links strictly read-only when present."""
     try:
-        identities = market.issuer_identities(admitted, signal_root)
+        pinned = (
+            _pinned_signal_identities(signal_root)
+            if signal_root is not None and (signal_root / "signal" / "signal.db").is_file()
+            else ()
+        )
+        return market.issuer_identities(admitted, None, pinned=pinned)
     except (sqlite3.Error, OSError, StoreError) as error:
         _LOG.warning("Market identities unavailable for IQ membership: %s", type(error).__name__)
-        return _UNAVAILABLE
-    stored, unplaceable = _place(issuers, admitted, snap, market.bound_figis(snap, identities))
-    rows = tuple(r for tab in book.tabs if tab.tab_kind in _ELIGIBLE for r in tab.rows)
-    found = rvm.match_issuers(
-        rows, _rv_issuers(issuers), snap.aliases, snap.mapping, stored
-    ).issuers
+        return None
+
+
+def _collect_membership(
+    issuers: Mapping[str, inputs.Issuer],
+    found: Mapping[str, rvm.IssuerMatch],
+    unplaceable: frozenset[str],
+) -> tuple[MappingProxyType[str, tuple[str, ...]], tuple[str, ...], set[str]]:
     by_topic: dict[str, list[str]] = {}
     unclassified: list[str] = []
     matched_tabs: set[str] = set()
@@ -200,16 +303,43 @@ def members(
         topics = _topics(match.rows)
         if topics is None:
             unclassified.append(key)
-        for topic in topics or ():
+            continue
+        for topic in topics:
             by_topic.setdefault(topic, []).append(key)
+    frozen = MappingProxyType({topic: tuple(keys) for topic, keys in by_topic.items()})
+    return frozen, tuple(unclassified), matched_tabs
+
+
+def members(
+    issuers: Mapping[str, inputs.Issuer],
+    desk: market.Desk | None,
+    publication: Publication | None,
+    signal_root: Path | None,
+) -> Membership:
+    """Read at request time, never stored: all admitted issuers go through one match call.
+
+    A stored FIGI binding comes first, read admitted-only (PD-26, D1504): the identities are
+    built from a publication filtered to the admitted runs, and a binding counts only while they
+    reproduce its stored name inputs. When `signal_root` holds `signal/signal.db`, links are read
+    strictly read-only (no mkdir, WAL switch, or migrations). `stale` is the snapshot's flag, or a
+    kept (earlier-read) tab among the tabs that hold a matched row, the rule `market_match`
+    applies to a matched tab."""
+    snap = _snapshot(desk)
+    if snap is None or snap.book is None or publication is None:
+        return _UNAVAILABLE
+    book = snap.book
+    admitted = _admitted_publication(publication, issuers)
+    identities = _read_identities(admitted, signal_root)
+    if identities is None:
+        return _UNAVAILABLE
+    stored, unplaceable = _place(issuers, admitted, snap, market.bound_figis(snap, identities))
+    rows = tuple(r for tab in book.tabs if tab.tab_kind in _ELIGIBLE for r in tab.rows)
+    found = rvm.match_issuers(
+        rows, _rv_issuers(issuers), snap.aliases, snap.mapping, stored
+    ).issuers
+    by_topic, unclassified, matched_tabs = _collect_membership(issuers, found, unplaceable)
     stale = snap.stale or any(tab.kept and tab.tab in matched_tabs for tab in book.tabs)
-    return Membership(
-        {topic: tuple(keys) for topic, keys in by_topic.items()},
-        tuple(unclassified),
-        topic_keys.catalogue(rows),
-        "ready",
-        stale,
-    )
+    return Membership(by_topic, unclassified, _safe_catalogue(rows), "ready", stale)
 
 
 def resolve_names(

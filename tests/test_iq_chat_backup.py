@@ -12,7 +12,7 @@ from stat import S_IMODE
 import pytest
 
 from deploy_workflow.accounts.store import StoreError
-from deploy_workflow.iq import chat_backup
+from deploy_workflow.iq import chat_backup, install
 from deploy_workflow.iq.chat_backup import BACKUP, CopyFailed, table_digests, verified_copy
 from deploy_workflow.iq.store import FILE, NewInput, Store, StoreRefused
 
@@ -353,11 +353,11 @@ def _open_read_only(path):
 def test_a_copy_opened_read_only_is_refused(live, monkeypatch):
     backup = verified_copy(live)
     _break_check(live, backup)
-    monkeypatch.setattr(chat_backup, "_read_write", _open_read_only)
+    monkeypatch.setattr(install, "_read_write", _open_read_only)
 
     _assert_refused_and_unchanged(live, backup)
     expected = _digests(live)
-    with pytest.raises(CopyFailed):
+    with pytest.raises(CopyFailed, match="for writing"):
         chat_backup._verify(backup, live, expected)
     assert not list(live.parent.glob(f"{BACKUP}-*"))
 

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createIqArtifacts, startIqService, startSyntheticService } from "./iq-proof-harness.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
-import { filing as source, submitPath, summaryPath } from "./iq-proof-steps.mjs";
+import { filing as source, runGuarded, submitPath, summaryPath } from "./iq-proof-steps.mjs";
 
 const matchesSubmit = (url) => submitPath.test(url.pathname);
 
@@ -92,13 +92,16 @@ resources.defer(() => browser.close());
 const signedIn = await startIqService(resources);
 const analyst = await signedIn.context(browser, "a");
 const analystGuard = await installOfflineGuard(analyst);
-await checkOverview(analyst, signedIn.endpoint, artifacts);
-await checkSummary(analyst, signedIn.endpoint, true, artifacts);
-analystGuard.assertOffline();
+await runGuarded(async () => {
+  await checkOverview(analyst, signedIn.endpoint, artifacts);
+  await checkSummary(analyst, signedIn.endpoint, true, artifacts);
+}, [analystGuard]);
 
 const synthetic = await startSyntheticService(resources);
 const anonymous = await browser.newContext({ serviceWorkers: "block" });
 resources.defer(() => anonymous.close());
 const anonymousGuard = await installOfflineGuard(anonymous);
-await checkSummary(anonymous, synthetic.endpoint, false, artifacts);
-anonymousGuard.assertOffline();
+await runGuarded(
+  () => checkSummary(anonymous, synthetic.endpoint, false, artifacts),
+  [anonymousGuard],
+);

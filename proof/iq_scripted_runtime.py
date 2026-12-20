@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -16,7 +16,7 @@ from inspect import isawaitable
 from itertools import count
 from threading import Lock
 from types import SimpleNamespace
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, cast
 from uuid import uuid4
 
 from copilot.generated.session_events import SessionEvent
@@ -122,6 +122,7 @@ class Script:
     ack: Literal["before_return", "after_return", "never"] = "before_return"
     force_stop_hangs: bool = False
     on_resume: list[Step] = field(default_factory=list)
+    enforce_hook_deny: bool = True
 
     def __post_init__(self) -> None:
         if any(
@@ -169,6 +170,8 @@ class ScriptedSession:
     def __init__(self, client: ScriptedClient, session_id: str, options: dict[str, Any]) -> None:
         self.session_id, self.options = session_id, options
         self.resumed = False
+        self.disconnected = False
+        self.forked_from: tuple[str, str] | None = None
         self.requests = self.aborted = self._pending_acks = 0
         self.sent: list[str] = []
         self.answered: dict[str, str] = {}
@@ -251,6 +254,7 @@ class ScriptedSession:
                 task.cancel()
 
     async def disconnect(self) -> None:
+        self.disconnected = True
         self._pending_acks = 0
         self._cancel()
         self._handlers.clear()
@@ -281,6 +285,53 @@ class ScriptedSession:
             except Exception as error:  # noqa: BLE001 -- fail closed: playback failure path
                 self._playback_failure(error)
 
+    def _enforce_hook_deny(self) -> bool:
+        return True if self._script is None else self._script.enforce_hook_deny
+
+    async def _run_pre_tool_hook(self, step: Call) -> Any:
+        hook = self.options.get("hooks", {}).get("on_pre_tool_use")
+        if hook is None:
+            return None
+        data = {
+            "sessionId": self.session_id,
+            "timestamp": TIMESTAMP,
+            "workingDirectory": "/scripted",
+            "toolName": step.name,
+            "toolArgs": step.arguments,
+        }
+        try:
+            result = hook(data, {"session_id": self.session_id})
+            decision = await result if isawaitable(result) else result
+        except Exception as error:  # noqa: BLE001 -- recorded as no decision, logs type name only
+            LOG.warning("Scripted pre-tool hook failed (%s).", type(error).__name__)
+            decision = None
+        self.hook_outputs.append(decision)
+        return decision
+
+    async def _invoke_tool(self, step: Call, details: dict[str, Any], args: dict[str, Any]) -> str:
+        tools = {tool.name: tool for tool in self.options.get("tools", ())}
+        tool = tools.get(step.name)
+        if tool is None:
+            raise KeyError(f"Unknown scripted tool {step.name!r}.")
+        request_id = f"q-{step.call_id}"
+        external: dict[str, Any] = {
+            "requestId": request_id,
+            "sessionId": self.session_id,
+            **details,
+            **args,
+        }
+        self._emit("external_tool.requested", **external)
+        invocation = SimpleNamespace(
+            session_id=self.session_id,
+            tool_call_id=step.call_id,
+            tool_name=step.name,
+            arguments=step.arguments,
+            available_tools=None,
+            agent_id=None,
+            request_id=request_id,
+        )
+        return cast(str, await tool.handler(invocation))
+
     async def _call(self, step: ToolStep, turn: str | None) -> None:
         if isinstance(step, Calls):
             async with asyncio.TaskGroup() as group:
@@ -295,43 +346,16 @@ class ScriptedSession:
         if isinstance(step, Announce):
             return
         aborts = self.aborted
-        hook = self.options.get("hooks", {}).get("on_pre_tool_use")
-        if hook is not None:
-            data = {
-                "sessionId": self.session_id,
-                "timestamp": TIMESTAMP,
-                "workingDirectory": "/scripted",
-                "toolName": step.name,
-                "toolArgs": step.arguments,
-            }
-            try:
-                result = hook(data, {"session_id": self.session_id})
-                decision = await result if isawaitable(result) else result
-            except Exception as error:  # noqa: BLE001 -- recorded as no decision, logs type name only
-                LOG.warning("Scripted pre-tool hook failed (%s).", type(error).__name__)
-                decision = None
-            self.hook_outputs.append(decision)
+        decision = await self._run_pre_tool_hook(step)
         if self.aborted != aborts or self._client._closed:
             return
-        request_id = f"q-{step.call_id}"
-        external: dict[str, Any] = {
-            "requestId": request_id,
-            "sessionId": self.session_id,
-            **details,
-            **args,
-        }
-        self._emit("external_tool.requested", **external)
-        tools = {tool.name: tool for tool in self.options.get("tools", ())}
-        invocation = SimpleNamespace(
-            session_id=self.session_id,
-            tool_call_id=step.call_id,
-            tool_name=step.name,
-            arguments=step.arguments,
-            available_tools=None,
-            agent_id=None,
-            request_id=request_id,
-        )
-        reply = await tools[step.name].handler(invocation)
+        if (
+            self._enforce_hook_deny()
+            and isinstance(decision, Mapping)
+            and decision.get("permissionDecision") == "deny"
+        ):
+            return
+        reply = await self._invoke_tool(step, details, args)
         if self.aborted == aborts and not self._client._closed:
             self.answered[step.call_id] = reply
             self.requests += 1
@@ -414,6 +438,7 @@ class ScriptedClient:
         ids: Iterator[int],
     ) -> None:
         self.started = self.stopped = self.force_stopped = self.created = self.resumed = 0
+        self.forked: list[tuple[str, str]] = []
         self.sessions: list[ScriptedSession] = []
         self._opening: set[ScriptedSession] = set()
         self._history, self._ids = history, ids
@@ -443,6 +468,17 @@ class ScriptedClient:
         if (script := session._script) is not None and script.on_resume:
             session._start(script.on_resume)
             await asyncio.sleep(0)
+        return session
+
+    async def fork_session(
+        self, session_id: str, to_event_id: str, **options: Any
+    ) -> ScriptedSession:
+        new_id = f"s{next(self._ids)}"
+        while new_id in self._history:
+            new_id = f"s{next(self._ids)}"
+        session = await self._open(new_id, options)
+        session.forked_from = (session_id, to_event_id)
+        self.forked.append((session_id, to_event_id))
         return session
 
     async def _open(

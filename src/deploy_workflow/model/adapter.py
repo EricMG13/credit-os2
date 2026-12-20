@@ -73,7 +73,7 @@ _REFLECTED_RAW = b'"[redacted]"'
 _UNPARSABLE_RAW = b'"[withheld: UnparsableReply]"'
 _PAUSE_LIFT = "live-provider-pause"
 _RULING_KEYS = ("lifts", "by", "date", "configs")
-_RULING_LINE = re.compile(r"^[ \t]*(lifts|by|date|configs):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+_RULING_LINE = re.compile(r"^[ \t]*(lifts|by|date|configs|scope):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -155,10 +155,14 @@ class GateResult:
 
 
 def check_live_gate(
-    model: ModelSpec, ruling: Path, *, rulings_root: Path | None = None
+    model: ModelSpec,
+    ruling: Path,
+    *,
+    rulings_root: Path | None = None,
+    scope: str | None = None,
 ) -> GateResult:
     """The ruling check for a model's live config: ``check_ruling(model.config_id, ...)``."""
-    return check_ruling(model.config_id, ruling, rulings_root=rulings_root)
+    return check_ruling(model.config_id, ruling, rulings_root=rulings_root, scope=scope)
 
 
 def _ruling_date(raw_date: str) -> Date:
@@ -170,11 +174,7 @@ def _ruling_date(raw_date: str) -> Date:
         raise LivePauseInForce("the ruling date is not a valid date") from None
 
 
-def check_ruling(config_id: str, ruling: Path, *, rulings_root: Path | None = None) -> GateResult:
-    """Refuse unless ``ruling`` resolves (symlinks and ``..`` followed) inside the rulings root
-    and has the lines ``lifts: live-provider-pause``, ``by: user``, ``date: YYYY-MM-DD`` and a
-    ``configs:`` line naming ``config_id`` as a whole whitespace/comma-separated token.
-    A tripwire, not an authenticator."""
+def _read_ruling_bytes(ruling: Path, rulings_root: Path | None) -> tuple[Path, bytes]:
     root = (LIVE_RULINGS_ROOT if rulings_root is None else rulings_root).resolve()
     try:
         path = Path(ruling).resolve(strict=True)
@@ -189,11 +189,25 @@ def check_ruling(config_id: str, ruling: Path, *, rulings_root: Path | None = No
         with os.fdopen(fd, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise LivePauseInForce("the ruling is not a regular file")
-            data = handle.read()
-        text = data.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as error:
+            return path, handle.read()
+    except OSError as error:
         raise LivePauseInForce(f"ruling unreadable: {type(error).__name__}") from None
-    found: dict[str, list[str]] = {key: [] for key in _RULING_KEYS}
+
+
+def _check_ruling_scope(scopes: list[str], scope: str | None) -> None:
+    if not scopes:
+        return
+    if len(scopes) > 1:
+        raise LivePauseInForce("the ruling needs at most one scope: line")
+    ruling_scope = scopes[0]
+    if not ruling_scope:
+        raise LivePauseInForce("the ruling scope: line is empty")
+    if scope != ruling_scope:
+        raise LivePauseInForce(f"the ruling is scoped to {ruling_scope!r}")
+
+
+def _check_ruling_headers(text: str, config_id: str, scope: str | None) -> Date:
+    found: dict[str, list[str]] = {key: [] for key in (*_RULING_KEYS, "scope")}
     for match in _RULING_LINE.finditer(text):
         found[match.group(1)].append(match.group(2).rstrip("\r"))
     for key in _RULING_KEYS:
@@ -206,6 +220,27 @@ def check_ruling(config_id: str, ruling: Path, *, rulings_root: Path | None = No
     day = _ruling_date(found["date"][0])
     if config_id not in [t for t in re.split(r"[\s,]+", found["configs"][0]) if t]:
         raise LivePauseInForce(f"the ruling does not list {config_id!r}")
+    _check_ruling_scope(found["scope"], scope)
+    return day
+
+
+def check_ruling(
+    config_id: str,
+    ruling: Path,
+    *,
+    rulings_root: Path | None = None,
+    scope: str | None = None,
+) -> GateResult:
+    """Refuse unless ``ruling`` resolves (symlinks and ``..`` followed) inside the rulings root
+    and has the lines ``lifts: live-provider-pause``, ``by: user``, ``date: YYYY-MM-DD``, a
+    ``configs:`` line naming ``config_id`` as a whole whitespace/comma-separated token, and if a
+    ``scope:`` line is present, matching ``scope``. A tripwire, not an authenticator."""
+    path, data = _read_ruling_bytes(ruling, rulings_root)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise LivePauseInForce(f"ruling unreadable: {type(error).__name__}") from None
+    day = _check_ruling_headers(text, config_id, scope)
     return GateResult(path, hashlib.sha256(data).hexdigest(), day)
 
 
