@@ -303,6 +303,7 @@ def test_find_issuer_reverse_mixed_never_leaks_private_identity(
     assert json.loads(tool.run({"query": "secret42"}, public_ctx).text)["issuers"] == []
     zebra_rows = json.loads(tool.run({"query": "zebra"}, public_ctx).text)["issuers"]
     assert [r["name"] for r in zebra_rows] == ["Zebra Public"]
+    assert iq_tools.pins_for(deps.layout, ("name:Shared Public",)) is None
 
 
 def test_find_issuer_deduplicates_projected_public_issuer(
@@ -330,7 +331,10 @@ def test_find_issuer_deduplicates_projected_public_issuer(
     pub = tool.run({}, public_ctx)
     assert pub.label == "public"
     rows = [(r["key"], r["name"], r["folder"], r["as_of"]) for r in json.loads(pub.text)["issuers"]]
-    assert rows == [("id:x1", "Alpha", "P2", "2025-09-30")]
+    assert rows == [
+        ("id:x1", "Alpha", "P2", "2025-09-30"),
+        ("name:Alpha", "Alpha", "P1", "2025-06-30"),
+    ]
 
     private_ctx = ToolContext(account_id=1, session_id="s2", label="private", pinned=())
     with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
@@ -338,3 +342,70 @@ def test_find_issuer_deduplicates_projected_public_issuer(
     priv = tool.run({"query": "id:x1"}, private_ctx)
     assert priv.label == "private"
     assert [(r["key"], r["folder"]) for r in json.loads(priv.text)["issuers"]] == [("id:x1", "P2")]
+
+
+def test_find_issuer_never_emits_private_latest_key_from_public_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import iq_tools
+
+    deps = _make_deps(tmp_path, monkeypatch)
+    iq_seed.publish(deps.layout, "same-day")
+    iq_seed.hide(deps.layout, "N1")
+    iq_seed.hide(deps.layout, "U1")
+    updates = (
+        ("public", None, "Alpha", "Alpha", "2025-09-30", "P1"),
+        ("public", "X1", "Alpha", "Alpha", "2025-06-30", "P2"),
+        ("private", "X1", "Alpha", "Alpha", "2025-12-31", "P3"),
+        ("private", "X2", "Alpha", "Alpha", "2025-06-30", "Q1"),
+    )
+    with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
+        db.executemany(
+            "UPDATE runs SET case_kind=?, issuer_id=?, issuer_name=?, recorded_name=?, as_of=? "
+            "WHERE folder=?",
+            updates,
+        )
+    tool = iq_tools.lookup_tools(deps)[0]
+    public_ctx = ToolContext(account_id=1, session_id="s1", label="public", pinned=())
+    pub = tool.run({"query": "Alpha"}, public_ctx)
+    assert pub.label == "public"
+    rows = [(r["key"], r["name"], r["folder"], r["as_of"]) for r in json.loads(pub.text)["issuers"]]
+    assert rows == [("name:Alpha", "Alpha", "P1", "2025-09-30")]
+    assert "id:x1" not in pub.text.casefold()
+    assert "id:x2" not in pub.text.casefold()
+
+    pub_pins = iq_tools.pins_for(deps.layout, ("name:Alpha",))
+    assert pub_pins is not None
+    assert [(pin.run, pin.label) for pin in pub_pins] == [("P1", "public")]
+    priv_pins = iq_tools.pins_for(deps.layout, ("id:x1",))
+    assert priv_pins is not None
+    assert [(pin.run, pin.label) for pin in priv_pins] == [("P3", "private")]
+
+
+def test_find_issuer_private_name_count_does_not_skew_public_tie_break(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import iq_tools
+
+    deps = _make_deps(tmp_path, monkeypatch)
+    iq_seed.publish(deps.layout, "same-day")
+    iq_seed.hide(deps.layout, "Q1")
+    iq_seed.hide(deps.layout, "N1")
+    iq_seed.hide(deps.layout, "U1")
+    updates = (
+        ("private", "XM", "Gamma", "Gamma", "2025-03-31", "P1"),
+        ("public", "XM", "Beta", "Beta", "2025-06-30", "P2"),
+        ("public", "XM", "Gamma", "Gamma", "2025-09-30", "P3"),
+    )
+    with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
+        db.executemany(
+            "UPDATE runs SET case_kind=?, issuer_id=?, issuer_name=?, recorded_name=?, as_of=? "
+            "WHERE folder=?",
+            updates,
+        )
+    tool = iq_tools.lookup_tools(deps)[0]
+    public_ctx = ToolContext(account_id=1, session_id="s1", label="public", pinned=())
+    pub = tool.run({}, public_ctx)
+    assert pub.label == "public"
+    rows = [(r["key"], r["name"], r["folder"], r["as_of"]) for r in json.loads(pub.text)["issuers"]]
+    assert rows == [("id:xm", "Beta", "P3", "2025-09-30")]

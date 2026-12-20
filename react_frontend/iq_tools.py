@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -183,34 +184,36 @@ def _parse_query(args: Mapping[str, Any]) -> str | Labelled:
     return raw_query.strip().casefold()
 
 
+def _public_projection(all_issuer: inputs.Issuer) -> inputs.Issuer:
+    pub_runs = tuple(run for run in all_issuer.runs if run.label == "public")
+    names = Counter(run.name for run in pub_runs if run.name)
+    name = (
+        min(names, key=lambda value: (-names[value], value.casefold(), value))
+        if names
+        else pub_runs[0].folder
+    )
+    if all_issuer.key.startswith("run:"):
+        key = all_issuer.key
+    else:
+        folded = {run.issuer_id.casefold() for run in pub_runs if run.issuer_id}
+        key = f"id:{min(folded)}" if folded else f"name:{name}"
+    return inputs.Issuer(key=key, name=name, runs=pub_runs)
+
+
 def _visible_issuers(
     refs: tuple[RunRef, ...], *, include_private: bool
 ) -> list[tuple[inputs.Issuer, RunRef]]:
     all_groups = inputs.issuers(refs)
-    latest = inputs.latest_runs(refs)
-    by_folder = {ref.folder: ref for ref in refs}
-    public_by_folder: dict[str, inputs.Issuer] = {}
-    if not include_private:
-        public_refs = tuple(ref for ref in refs if ref.label == "public")
-        public_by_folder = {
-            run.folder: issuer
-            for issuer in inputs.issuers(public_refs).values()
-            for run in issuer.runs
-        }
     visible: list[tuple[inputs.Issuer, RunRef]] = []
-    seen_keys: set[str] = set()
-    for key, all_issuer in all_groups.items():
-        ref = by_folder[latest[key]]
+    for all_issuer in all_groups.values():
+        ref = all_issuer.runs[0]
         if include_private:
             visible.append((all_issuer, ref))
             continue
         if ref.label != "public":
             continue
-        issuer = public_by_folder[ref.folder]
-        if issuer.runs[0].folder != ref.folder or issuer.key in seen_keys:
-            continue
-        seen_keys.add(issuer.key)
-        visible.append((issuer, ref))
+        # Each all_groups issuer with a public latest run projects to a unique key.
+        visible.append((_public_projection(all_issuer), ref))
     visible.sort(key=lambda item: (item[0].name.casefold(), item[0].key))
     return visible
 
