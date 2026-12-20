@@ -487,3 +487,49 @@ def test_second_idle_call_during_resume_abort_waits_before_send(make_rig, monkey
     r2.until(lambda: not r2.runner._tasks and c2_tasks[0].done())
     assert c2_tasks[0].cancelled()
     assert (done.state, done.body, r2.clients[0].sessions[0].aborted) == ("complete", "Done.", 2)
+
+
+def test_idle_call_during_terminate_is_deduped_and_next_send_completes(make_rig, monkeypatch):
+    ans1, _ = _interrupted_with_call(make_rig)
+    monkeypatch.setattr(runner, "_ABORT_S", 0.02)
+    real_abort, real_term = runner.Runner._abort_idle, runner.Runner._terminate
+    abort_calls, entered, release = 0, threading.Event(), asyncio.Event()
+
+    async def count_abort(self, session_id, connected):
+        nonlocal abort_calls
+        abort_calls += 1
+        return await real_abort(self, session_id, connected)
+    async def gated_term(self, account):
+        entered.set()
+        await release.wait()
+        await real_term(self, account)
+    monkeypatch.setattr(runner.Runner, "_abort_idle", count_abort)
+    monkeypatch.setattr(runner.Runner, "_terminate", gated_term)
+    scripts = {
+        "": base.script(
+            ack="never", on_resume=[scripted.Call("c1", "find_issuer", {"n": 1}, turn="t-old")]
+        ),
+        "Third": base.script(scripted.TurnStart("t3"), scripted.Delta("Done."), scripted.Idle()),
+    }
+    r2 = make_rig(scripts, tools=(_tool(),), fresh=False)
+    r2.runner.recover()
+    ans2 = r2.go("Second", ans1.session_id)
+    assert entered.wait(base.WAIT)
+
+    async def fire_c2():
+        s = r2.clients[0].sessions[0]
+        inv = SimpleNamespace(session_id=s.session_id, tool_call_id="c2", tool_name="find_issuer")
+        task = asyncio.create_task(s.options["tools"][0].handler(inv))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        return task
+
+    c2 = r2.host.run(fire_c2()).result(base.WAIT)
+    assert (abort_calls, r2.message(ans2).state) == (1, "saved")
+    r2.on_loop(release.set)
+    done2 = r2.wait(ans2)
+    r2.until(lambda: not r2.runner._tasks and c2.done())
+    assert (done2.state, done2.cause, abort_calls) == ("failed", "not sent", 1) and c2.cancelled()
+    scripts.pop("")
+    done3 = r2.wait(r2.go("Third", ans1.session_id))
+    assert (done3.state, done3.body) == ("complete", "Done.")

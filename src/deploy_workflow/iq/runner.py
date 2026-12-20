@@ -176,7 +176,7 @@ class _Live:
     resume_slot: list[_Live | None] | None = None
     session: IqSession | None = None
     early: _End | None = None  # the end asked for by Stop or the cap (PD-1a-41)
-    termination: asyncio.Future[None] | None = None
+    termination: asyncio.Future[Any] | None = None
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     sent: bool = False
     lost: bool = False
@@ -730,7 +730,7 @@ class Runner:
         connected = self._connected.get(session_id)
         if connected is None:
             live = self._latest.get(session_id)
-            connected = live.fresh if live is not None else None
+            connected = live.fresh if live is not None and not live.end.done() else None
         if connected is None or connected.session is not bound:
             return
         existing = self._idle_abort.get(session_id)
@@ -764,13 +764,13 @@ class Runner:
                 and any(each.fresh is connected and not each.end.done() for each in connected.watch)
             )
             if not ok and active:
-                term = asyncio.create_task(self._terminate(connected.account_id))
-                if self._idle_abort.get(session_id) is asyncio.current_task():
-                    del self._idle_abort[session_id]
+                if self._connected.get(session_id) is connected:
+                    del self._connected[session_id]
+                current = asyncio.current_task()
                 for each in tuple(connected.watch):
-                    each.termination = term
+                    each.termination = current
                     each.latch(each.death())
-                await term
+                await self._terminate(connected.account_id)
             return ok
         finally:
             if self._idle_abort.get(session_id) is asyncio.current_task():
@@ -872,7 +872,7 @@ class Runner:
             events: int = db.execute(
                 "SELECT usage_events FROM messages WHERE id = ?", (live.message_id,)
             ).fetchone()[0]
-        if check_cap and events >= live.limit and not live.closed:
+        if events >= live.limit and not live.closed:
             self._early(live, _End("capped"))
 
     def _handle(self, live: _Live, event: Any) -> None:
