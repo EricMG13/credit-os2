@@ -287,6 +287,33 @@ def test_a_barrier_is_released_from_standard_input(tmp_path: Path) -> None:
         assert finished["body"] == "Partial answer."
 
 
+def test_slice_1a_extended_journeys_seed_expected_state(tmp_path: Path) -> None:
+    with _run_proof_server(tmp_path / "j16", "1a-16") as (_, ann16, port16):
+        st, stops, raw = _request(port16, "GET", f"{IQ}/admin/stops", ann16["tokens"]["admin2"])
+        assert st == 200 and len(stops["unknown"]) == 1, raw
+        assert stops["unknown"][0]["seenPercent"] == "6.25"
+
+    with _run_proof_server(tmp_path / "jce", "continue-empty") as (_, ann_ce, port_ce):
+        tok = ann_ce["tokens"]["admin"]
+        st, listed, raw = _request(port_ce, "GET", f"{IQ}/sessions", tok)
+        assert st == 200 and len(listed["sessions"]) == 1, raw
+        sid = listed["sessions"][0]["id"]
+        assert listed["sessions"][0]["state"] == "archived"
+        c_st, c_body, c_raw = _request(
+            port_ce, "POST", f"{IQ}/sessions/{sid}/continue", tok, {"rev": 1}
+        )
+        assert c_st == 201 and "id" in c_body, c_raw
+
+    with _run_proof_server(tmp_path / "jat", "attach") as (_, ann_at, port_at):
+        tok, tok2 = ann_at["tokens"]["admin"], ann_at["tokens"]["admin2"]
+        st, listed, raw = _request(port_at, "GET", f"{IQ}/sessions", tok)
+        assert st == 200 and len(listed["sessions"]) == 1, raw
+        sid = listed["sessions"][0]["id"]
+        assert listed["sessions"][0]["label"] == "public"
+        r_st, r_body, r_raw = _request(port_at, "GET", f"{IQ}/sessions/{sid}", tok2)
+        assert r_st == 403 and r_body["error"] == "read_not_logged", r_raw
+
+
 def test_it_is_imported_by_nothing_in_the_app() -> None:
     offenders: list[str] = []
     for folder in ("src", "react_frontend"):
