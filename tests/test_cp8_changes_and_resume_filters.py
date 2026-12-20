@@ -63,7 +63,7 @@ def test_cp8_hold_over_cap_frozen_vs_non_frozen(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(cpos_launch, "handoff_reservation_usd", lambda *_a: Decimal("40.00"))
-    args = ("sol-medium", Decimal("30"), 1024, ("CP-0", "CP-1", "CP-8"), {"prior/CP-1.md": b"x"})
+    args = ("sol-medium", Decimal(30), 1024, ("CP-0", "CP-1", "CP-8"), {"prior/CP-1.md": b"x"})
     with pytest.raises(cpos_launch.LaunchCostRefused) as frozen_exc:
         cpos_launch._cp8_hold(*args, True, 2048)
     assert "USD 40.00" in str(frozen_exc.value)
@@ -154,7 +154,7 @@ def test_prepare_over_cap_cp8_into_summarise_redacts_changes_while_workflow_keep
 def test_post_resume_filters_audit_ids_while_keeping_record_intact(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    layer_audit = sorted(LAYER_AUDIT_IDS)[0]
+    layer_audit = min(LAYER_AUDIT_IDS)
     audits = sorted(audit_id(m) for m in audited(tuple(cpos_launch.METHODS)))[:2]
     assert audits and layer_audit == "CP-5QL1"
     retained = ("CP-0", "CP-1", *audits, layer_audit)
@@ -181,7 +181,7 @@ def test_post_resume_filters_audit_ids_while_keeping_record_intact(
 
 
 def test_react_frontend_post_resume_filters_audit_ids(monkeypatch: pytest.MonkeyPatch) -> None:
-    layer_audit = sorted(LAYER_AUDIT_IDS)[0]
+    layer_audit = min(LAYER_AUDIT_IDS)
     audits = sorted(audit_id(m) for m in audited(tuple(cpos_launch.METHODS)))[:2]
     retained = ("CP-0", "CP-1", *audits, layer_audit)
     record = _resumed_record(retained)

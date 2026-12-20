@@ -653,16 +653,20 @@ def compose_delta(  # noqa: PLR0913 - public 7-arg signature pinned by owners/cp
         (
             "missing",
             None,
-            "DRIVER_EVIDENCE_NOT_SUPPLIED: no price, volume, FX or other causal-driver "
-            "evidence is supplied by the selected authorized CP1 inputs.",
+            (
+                "DRIVER_EVIDENCE_NOT_SUPPLIED: no price, volume, FX or other causal-driver "
+                "evidence is supplied by the selected authorized CP1 inputs."
+            ),
             "analyst_judgment",
             (),
         ),
         (
             "missing",
             None,
-            "GUIDANCE_NOT_SUPPLIED: no management-guidance evidence is supplied "
-            "by the selected authorized CP1 inputs.",
+            (
+                "GUIDANCE_NOT_SUPPLIED: no management-guidance evidence is supplied "
+                "by the selected authorized CP1 inputs."
+            ),
             "analyst_judgment",
             (),
         ),

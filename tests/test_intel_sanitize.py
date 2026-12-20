@@ -678,19 +678,23 @@ def test_sanitize_accepts_multipart_at_depth_limit() -> None:
     assert result.body_text == "Credit note."
 
 
+_FULLWIDTH_FROM_RAW = (
+    "From: a@spglobal.com\r\n\r\n\uff26\uff32\uff2f\uff2d: b@evil.com\nSent: Mon\n\nhi".encode()
+)
+
+
 @pytest.mark.parametrize(
     "raw",
     [
         "From: a@spglobal.com\r\n\r\nFr\u3164om: b@evil.com\nSent: Mon\n\nhi".encode(),
-        (
-            "From: a@spglobal.com\r\n\r\n"
-            "\uff26\uff32\uff2f\uff2d: b@evil.com\nSent: Mon\n\nhi"
-        ).encode(),
+        _FULLWIDTH_FROM_RAW,
         "From: a@spglobal.com\r\n\r\nF\u00adrom: b@evil.com\nSent: Mon\n\nhi".encode(),
         "From: a@spglobal.com\r\nSubject: \uff26\uff37: S\r\n\r\nhi".encode(),
         b"From: a@spglobal.com\r\nSubject: =?utf-8?q?=EF=BC=A6=EF=BC=B7:_S?=\r\n\r\nhi",
-        b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n"
-        b"<span>Fr&#12644;om: b@evil.com</span><span>Sent: Mon</span>",
+        (
+            b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n"
+            b"<span>Fr&#12644;om: b@evil.com</span><span>Sent: Mon</span>"
+        ),
     ],
 )
 def test_sanitize_folded_inline_forward_evasions_quarantined(raw: bytes) -> None:

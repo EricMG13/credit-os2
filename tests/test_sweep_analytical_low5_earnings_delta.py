@@ -21,9 +21,7 @@ PERIODS = {
 
 
 def _period_facts(pid: str, kind: str = "QUARTER") -> list[Fact]:
-    start, end, quarter = (
-        PERIODS[pid] if pid in PERIODS else ("2025-01-01", "2025-12-31", "not_applicable")
-    )
+    start, end, quarter = PERIODS.get(pid, ("2025-01-01", "2025-12-31", "not_applicable"))
     text = {
         "period_id": pid,
         "period_type": kind,
