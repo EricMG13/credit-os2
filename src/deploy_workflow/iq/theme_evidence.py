@@ -112,25 +112,28 @@ def _issuer_differs(row: ThemeClaim, recorded: str) -> bool:
     return isinstance(claim, claims.Sourced | claims.Derived) and claim.issuer != recorded
 
 
-def _claim_id(row: ThemeClaim) -> str | None:
-    """Return the exact str claim id for supported claim objects, or None when invalid."""
+def _read_claim_id(row: ThemeClaim) -> tuple[bool, str]:
+    """Read claim.id once, returning (is_valid_supported_id, safe_str_key)."""
     claim = row.claim
-    if not isinstance(claim, claims.Sourced | claims.Derived | claims.Accepted):
-        return None
-    claim_id = getattr(claim, "id", None)
-    return claim_id if type(claim_id) is str else None
+    raw_id = getattr(claim, "id", None)
+    safe_key = raw_id if type(raw_id) is str else ""
+    valid = (
+        isinstance(claim, claims.Sourced | claims.Derived | claims.Accepted)
+        and type(raw_id) is str
+        and bool(raw_id.strip())
+    )
+    return valid, safe_key
 
 
 def _validated_row_ids(rows: Sequence[ThemeClaim]) -> list[tuple[ThemeClaim, str]]:
     invalid_keys: set[str] = set()
     row_ids: list[tuple[ThemeClaim, str]] = []
     for row in rows:
-        claim_id = _claim_id(row)
-        if claim_id is None:
-            raw_id = getattr(row.claim, "id", None)
-            invalid_keys.add(raw_id if isinstance(raw_id, str) and type(raw_id) is str else "")
-        else:
+        valid, claim_id = _read_claim_id(row)
+        if valid:
             row_ids.append((row, claim_id))
+        else:
+            invalid_keys.add(claim_id)
     if invalid_keys:
         raise ClaimSetRefused("claim_field_invalid", tuple(sorted(invalid_keys)))
     return row_ids
@@ -154,11 +157,7 @@ def validate(rows: Sequence[ThemeClaim], names: Sequence[theme_sheet.Name]) -> N
         ("claim_field_invalid", {claim_id for row, claim_id in known if _field_invalid(row)}),
         (
             "claim_issuer_differs",
-            {
-                claim_id
-                for row, claim_id in known
-                if _issuer_differs(row, recorded[row.issuer_key])
-            },
+            {claim_id for row, claim_id in known if _issuer_differs(row, recorded[row.issuer_key])},
         ),
     )
     for code, ids in faults:
@@ -227,12 +226,15 @@ def _stated_by_id(sheet: theme_sheet.Sheet, evaluated: ThemeEvaluated) -> dict[s
     stated: dict[str, ThemeClaim] = {}
     for part in evaluated.parts:
         for row in part.stated:
-            claim_id = row.claim.id
+            claim_id = getattr(row.claim, "id", None)
+            if type(claim_id) is not str or not claim_id.strip():
+                raise ValueError("Invalid claim id in evaluated parts")
             if claim_id in stated:
                 raise ValueError("Duplicate claim id in evaluated parts")
             stated[claim_id] = row
-    if any(item.claim_id not in stated for item in sheet.inventory):
-        raise ValueError("Sheet inventory claim id missing from evaluated parts")
+    for item in sheet.inventory:
+        if type(item.claim_id) is not str or item.claim_id not in stated:
+            raise ValueError("Sheet inventory claim id missing from evaluated parts")
     return stated
 
 

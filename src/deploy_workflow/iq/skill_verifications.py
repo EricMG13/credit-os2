@@ -250,26 +250,32 @@ def _check_fields(admin_id: int, approval: Approval) -> None:
             raise Refused("approver_is_author")
 
 
+def _is_str_subclass(value: object) -> bool:
+    return isinstance(value, str) and type(value) is not str
+
+
+def _is_int_subclass(value: object) -> bool:
+    return isinstance(value, int) and type(value) not in (int, bool)
+
+
 def _check_exact_fields(approval: Approval) -> None:
     """Reject int/str subclasses across Approval, Pair and Reproduction before evidence()."""
     repro = approval.reproduction
     str_fields: tuple[object, ...] = (
         approval.skill,
         approval.pair.skill,
+        approval.pair.method,
         approval.key_sha256,
         approval.reason,
         repro.pair.skill,
+        repro.pair.method,
         repro.key_sha256,
         repro.output_sha256,
         repro.at,
     )
-    opt_str_fields: tuple[object, ...] = (approval.pair.method, repro.pair.method)
     authors = (approval.skill_author, approval.key_author)
-    if (
-        any(type(value) is not str for value in str_fields)
-        or any(value is not None and type(value) is not str for value in opt_str_fields)
-        or type(repro.passed) is not bool
-        or any(type(author) not in (int, bool) for author in authors)
+    if any(_is_str_subclass(value) for value in str_fields) or any(
+        _is_int_subclass(author) for author in authors
     ):
         raise TypeError("invalid approval")
 

@@ -16,6 +16,7 @@ import pytest
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import (
+    alerts,
     alerts_schema,
     claims,
     cover_store,
@@ -122,6 +123,7 @@ def test_b14_f5_invalid_claims_and_non_str_ids_report_field_invalid_before_uniqu
     with pytest.raises(theme_evidence.ClaimSetRefused) as caught:
         theme_evidence.validate(no_ids, names)
     assert caught.value.code == "claim_field_invalid"
+    assert caught.value.keys == ("",)
 
     mixed_ids = [
         theme_evidence.ThemeClaim(replace(_sourced("123"), id=123), "id:p", None, "FY", END),
@@ -130,6 +132,14 @@ def test_b14_f5_invalid_claims_and_non_str_ids_report_field_invalid_before_uniqu
     with pytest.raises(theme_evidence.ClaimSetRefused) as non_str:
         theme_evidence.validate(mixed_ids, names)
     assert non_str.value.code == "claim_field_invalid"
+    assert non_str.value.keys == ("",)
+
+    for blank_id in ("", "   "):
+        blank_rows = [theme_evidence.ThemeClaim(_sourced(blank_id), "id:p", None, "FY", END)]
+        with pytest.raises(theme_evidence.ClaimSetRefused) as blank:
+            theme_evidence.validate(blank_rows, names)
+        assert blank.value.code == "claim_field_invalid"
+        assert blank.value.keys == (blank_id,)
 
     alien_unknown = [
         theme_evidence.ThemeClaim(SimpleNamespace(), "id:nobody", None, "FY", END),
@@ -167,6 +177,18 @@ def test_b14_f6_theme_content_digest_rejects_duplicate_or_missing_stated_ids() -
     with pytest.raises(ValueError, match="missing from evaluated parts"):
         theme_evidence.theme_content_digest(sheet, ("id:p",), empty_eval)
 
+    for bad_id in ("", "   ", 123, _LiarStr("a1"), ["a1"]):
+        bad_claim = replace(_sourced("a1"), id=bad_id)
+        bad_row = theme_evidence.ThemeClaim(bad_claim, "id:p", None, "FY", END)
+        bad_part = replace(evaluated.parts[0], stated=(bad_row,))
+        bad_eval = theme_evidence.ThemeEvaluated((bad_part,), evaluated.evidence)
+        with pytest.raises(ValueError, match="Invalid claim id"):
+            theme_evidence.theme_content_digest(sheet, ("id:p",), bad_eval)
+
+    bad_sheet = replace(sheet, inventory=(replace(sheet.inventory[0], claim_id=["a1"]),))
+    with pytest.raises(ValueError, match="missing from evaluated parts"):
+        theme_evidence.theme_content_digest(bad_sheet, ("id:p",), evaluated)
+
 
 # --- B14-F15, B14-F16: skill_verifications & method_skills ---
 
@@ -202,6 +224,29 @@ def test_b14_f15_record_rejects_liar_int_and_str_subclasses(tmp_path: Path) -> N
         ):
             with pytest.raises(TypeError):
                 skill_verifications.record(db, _admin(), _approval(**over), now=NOW)
+        assert skill_verifications.records(db) == ()
+
+
+def test_b14_f15_record_keeps_evidence_refused_for_non_subclass_invalid_fields(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "iq.db"
+    base_repro = _approval().reproduction
+    cases: tuple[tuple[dict[str, object], str], ...] = (
+        ({"key_sha256": None}, "key"),
+        ({"skill_author": None}, "author"),
+        ({"key_author": None}, "key"),
+        ({"reproduction": replace(base_repro, key_sha256=None)}, "version"),
+        ({"reproduction": replace(base_repro, output_sha256=None)}, "output"),
+        ({"reproduction": replace(base_repro, passed=None)}, "not_reproduced"),
+        ({"reproduction": replace(base_repro, at=None)}, "order"),
+    )
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as db:
+        skill_verifications.create_tables(db)
+        for over, code in cases:
+            with pytest.raises(method_skills.EvidenceRefused) as refused:
+                skill_verifications.record(db, _admin(), _approval(**over), now=NOW)
+            assert refused.value.code == code
         assert skill_verifications.records(db) == ()
 
 
@@ -268,8 +313,15 @@ def test_b14_f2_valid_person_rejects_str_subclass_profile_type() -> None:
 def test_b14_f1_f2_f3_cover_store_docstrings_normalization_and_subject_validation(
     tmp_path: Path,
 ) -> None:
-    assert "accounts.db" in (cover_store.__doc__ or "")
-    for fn in (cover_store.cover_inbox, cover_store.cover_mark_seen, cover_store.log_access):
+    module_doc = cover_store.__doc__ or ""
+    assert "accounts.db" in module_doc and "end_cover" in module_doc
+    for fn in (
+        cover_store.add_cover,
+        cover_store.end_cover,
+        cover_store.cover_inbox,
+        cover_store.cover_mark_seen,
+        cover_store.log_access,
+    ):
         doc = fn.__doc__ or ""
         assert "accounts.db" in doc and "fresh" in doc
 
@@ -289,7 +341,13 @@ def test_b14_f1_f2_f3_cover_store_docstrings_normalization_and_subject_validatio
         }
         new = covers.NewCover(1, 2, (10,), starts_local, ends_local, None)
 
-        with mock.patch.object(covers, "valid_person", wraps=covers.valid_person) as checked:
+        with (
+            mock.patch.object(covers, "valid_person", wraps=covers.valid_person) as checked,
+            mock.patch.object(
+                cover_store, "valid_person", wraps=cover_store.valid_person
+            ) as direct_valid,
+            mock.patch.object(cover_store, "utc_text", wraps=cover_store.utc_text) as utc_spy,
+        ):
             db.execute("BEGIN IMMEDIATE")
             created = cover_store.add_cover(
                 db,
@@ -301,7 +359,10 @@ def test_b14_f1_f2_f3_cover_store_docstrings_normalization_and_subject_validatio
                 now=datetime(2026, 12, 12, 0, 0, tzinfo=UTC),
             )
             db.commit()
+        assert direct_valid.call_count == 0
         assert checked.call_count == 3
+        assert len(utc_spy.call_args_list) == 4
+        assert all(call.args[0].utcoffset() == timedelta(0) for call in utc_spy.call_args_list)
         assert created.starts == datetime(2026, 12, 14, 0, 0, tzinfo=UTC)
         assert created.ends == datetime(2026, 12, 21, 0, 0, tzinfo=UTC)
 
@@ -314,6 +375,10 @@ def test_b14_f1_f2_f3_cover_store_docstrings_normalization_and_subject_validatio
             "a\tb",
             "a\x1bb",
             "a\x7fb",
+            "a\u0085b",
+            "a\u009bb",
+            "a\u202eb",
+            "a\ud800b",
             _LiarStr("thesis"),
         )
         for bad_subject in bad_subjects:
@@ -329,6 +394,67 @@ def test_b14_f1_f2_f3_cover_store_docstrings_normalization_and_subject_validatio
                 )
             db.rollback()
             assert caught.value.field == "subject"
+
+
+def test_b14_f2_cover_store_read_ops_validate_actor_once(tmp_path: Path) -> None:
+    db_path = tmp_path / "covers_reads.sqlite"
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("BEGIN IMMEDIATE")
+        alerts_schema.create_tables(db)
+        db.commit()
+
+        people = {
+            1: covers.Person(1, "analyst", False),
+            2: covers.Person(2, "analyst", False),
+        }
+        new = covers.NewCover(
+            1,
+            2,
+            (10,),
+            datetime(2026, 12, 14, 0, 0, tzinfo=UTC),
+            datetime(2026, 12, 21, 0, 0, tzinfo=UTC),
+            None,
+        )
+        db.execute("BEGIN IMMEDIATE")
+        created = cover_store.add_cover(
+            db,
+            new,
+            actor_id=1,
+            people=people,
+            issuer_topics={10: "id:p"},
+            owner_topics=frozenset({10}),
+            now=datetime(2026, 12, 12, 0, 0, tzinfo=UTC),
+        )
+        db.commit()
+
+        when = datetime(2026, 12, 16, 0, 0, tzinfo=UTC)
+        with mock.patch.object(
+            cover_store, "valid_person", wraps=cover_store.valid_person
+        ) as direct_valid:
+            db.execute("BEGIN IMMEDIATE")
+            assert cover_store.cover_inbox(db, actor=people[2], now=when) == ()
+            db.rollback()
+        assert direct_valid.call_count == 1
+
+        with mock.patch.object(
+            cover_store, "valid_person", wraps=cover_store.valid_person
+        ) as direct_valid:
+            db.execute("BEGIN IMMEDIATE")
+            with pytest.raises(alerts.Missing):
+                cover_store.cover_mark_seen(db, 1, rev=1, actor=people[2], now=when)
+            db.rollback()
+        assert direct_valid.call_count == 1
+
+        with mock.patch.object(
+            cover_store, "valid_person", wraps=cover_store.valid_person
+        ) as direct_valid:
+            db.execute("BEGIN IMMEDIATE")
+            cover_store.log_access(
+                db, created.id, actor=people[2], action="view_thesis", subject="thesis", now=when
+            )
+            db.commit()
+        assert direct_valid.call_count == 1
 
 
 # --- B14-F12, B14-F13: claims ---
@@ -352,9 +478,7 @@ def test_b14_f13_decimal_overflow_returns_not_computable() -> None:
             return row if (run, address) == (pin, "r1") else None
 
     c1 = claims.Sourced("c1", pin, "r1", "Example P", "net leverage", "FY2025", "x", "5.1")
-    d1 = claims.Derived(
-        "d1", "huge", ("c1",), "Example P", "net leverage", ("FY2025",), "x", "5.1"
-    )
+    d1 = claims.Derived("d1", "huge", ("c1",), "Example P", "net leverage", ("FY2025",), "x", "5.1")
     policy = claims.Policy({"huge": claims.Operation(overflow, same_output)}, (), approved=True)
     evaluated = claims.evaluate(claims.Sheet(pin, (), (c1, d1), ""), policy, 7, _Resolver())
     assert evaluated[1] == claims.Evaluated(d1, "unresolved", "not_computable")

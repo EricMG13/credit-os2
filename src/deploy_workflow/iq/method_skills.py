@@ -218,12 +218,7 @@ def _sha256_text(value: object) -> bool:
 
 
 def _equal_str(first: object, second: object) -> bool:
-    return (
-        isinstance(first, str)
-        and type(first) is str
-        and type(second) is str
-        and str.__eq__(first, second) is True
-    )
+    return type(first) is str and type(second) is str and str.__eq__(first, second) is True
 
 
 def _equal_optional_str(first: object, second: object) -> bool:

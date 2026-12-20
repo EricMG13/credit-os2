@@ -2,20 +2,22 @@
 
 Writers require the caller's BEGIN IMMEDIATE and every permission is read again inside it, so
 a cover ended on another connection is refused. This module does not read `accounts.db`:
-callers MUST load `actor` (and `people` in `add_cover`) fresh from `accounts.db` immediately
-before opening the `iq.db` transaction, never from a cached session. `alerts.authorising_covers`
-is the only implementation of the authorisation rule; this module calls it. Every cover-facing
-read logs a `cover_access` row before it releases anything: if the log cannot be written, the
-call raises and returns nothing. Selectors write nothing and do not check who is asking (I11-4).
+callers of `add_cover`, `end_cover`, `cover_inbox`, `cover_mark_seen` and `log_access` MUST load
+`actor` (and `people` in `add_cover`) fresh from `accounts.db` immediately before opening the
+`iq.db` transaction, never from a cached session. `alerts.authorising_covers` is the only
+implementation of the authorisation rule; this module calls it. Every cover-facing read logs a
+`cover_access` row before it releases anything: if the log cannot be written, the call raises
+and returns nothing. Selectors write nothing and do not check who is asking (I11-4).
 """
 
 import json
 import sqlite3
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
-from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text
 from deploy_workflow.iq import values
 from deploy_workflow.iq.alerts import (
     Alert,
@@ -165,6 +167,11 @@ def add_cover(  # noqa: PLR0913 - plan Task 7 signature (seven arguments)
     owner_topics: frozenset[int],
     now: datetime,
 ) -> Cover:
+    """Name a new active cover and copy new owner alerts to it inside the caller's transaction.
+
+    Callers MUST load `people` (including `actor`) fresh from `accounts.db` immediately before
+    opening the `iq.db` transaction (never from a cached session).
+    """
     now = values.aware_utc(now, "now")
     _positive_id(actor_id, "actor_id")
     if not isinstance(people, Mapping):
@@ -210,6 +217,11 @@ def add_cover(  # noqa: PLR0913 - plan Task 7 signature (seven arguments)
 def end_cover(
     db: sqlite3.Connection, cover_ref: int, *, rev: int, actor: Person, now: datetime
 ) -> Cover:
+    """End an active cover inside the caller's transaction.
+
+    Callers MUST load `actor` fresh from `accounts.db` immediately before opening the `iq.db`
+    transaction (never from a cached session).
+    """
     _positive_id(cover_ref, "cover_ref")
     values.revision(rev)
     valid_person(actor)
@@ -338,7 +350,7 @@ def log_access(  # noqa: PLR0913 - plan Task 7 signature (six arguments)
     if (
         type(subject) is not str
         or not subject.strip()
-        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in subject)
+        or any(unicodedata.category(ch) in _UNPRINTABLE for ch in subject)
     ):
         raise values.InvalidValue("subject")
     now = values.aware_utc(now, "now")
