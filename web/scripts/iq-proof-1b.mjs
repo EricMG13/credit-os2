@@ -160,7 +160,7 @@ async function verifyMemory(context, endpoint, outDir, errors) {
     const edited = "Example P covenants tighten above 4.25x net leverage.";
     await p.getByRole("textbox", { name: "Memory text", exact: true }).fill(edited);
     await btn(p, "Save").click();
-    await has(p, edited);
+    await p.locator("p").getByText(edited, { exact: true }).waitFor();
     await btn(p.getByRole("listitem").filter({ hasText: edited }), "Remove").click();
     await p.getByText(edited, { exact: true }).waitFor({ state: "detached" });
     await has(p, priv);
