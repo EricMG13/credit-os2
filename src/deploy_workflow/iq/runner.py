@@ -765,7 +765,11 @@ class Runner:
         self._idle_abort_acct[session_id] = connected.account_id
         self._tasks.add(task)
         task.add_done_callback(self._done)
-        task.add_done_callback(lambda done, sid=session_id: self._clear_idle_abort(sid, done))
+
+        def _clear(done: asyncio.Task[bool]) -> None:
+            self._clear_idle_abort(session_id, done)
+
+        task.add_done_callback(_clear)
 
     async def _abort_idle(self, session_id: str, connected: _Connected) -> bool:
         ack = asyncio.Event()
