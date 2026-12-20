@@ -281,7 +281,6 @@ _LEGACY_SOURCE_NAME = re.compile(
     re.IGNORECASE,
 )
 
-
 _CP8_HOLD_CLAUSE = re.compile(
     r"\bwould hold up to USD\s+[\d,]+(?:\.\d+)?,\s*over the cap USD\s+[\d,]+(?:\.\d+)?",
     re.IGNORECASE,

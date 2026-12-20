@@ -35,6 +35,7 @@ _TAIL = "Issuer upgraded to B1 on the new term loan facility."
         "bob@[IPv6:2001:db8::1]",
         "bob@\uff3bIPv6:2001:db8::1\uff3d",
         "bob@[IP\u00adv6:2001:db8::1]",
+        "bob@[\u00adIPv6:2001:db8::1]",
         "bo\u3164b@bank.com",
         "bob@bank\uff0ecom",
         "bob@bank\u3002com",

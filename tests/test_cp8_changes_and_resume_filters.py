@@ -10,7 +10,6 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
-import react_frontend
 from inbox_fixtures import settings
 from signal_app import PAGE, short_folder
 from test_auth_local_user import _served
@@ -18,6 +17,7 @@ from test_cost_visibility_answer_key import _call, _draft, _role
 from test_run_fault_resume import _http_call, _serve_thread
 from test_run_start_service import answers_for
 
+import react_frontend
 from deploy_vii.registry import audit_id, audited
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.scheduler import Scheduler

@@ -2082,9 +2082,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         try:
             return attempt(None, approved, write_stack)
         except _Cp8DoesNotFit as unfit:
-            return attempt(
-                unfit.note, approved, write_stack, public_left_out=unfit.public_note
-            )
+            return attempt(unfit.note, approved, write_stack, public_left_out=unfit.public_note)
 
 
 def _add_reading_notes(

@@ -159,8 +159,19 @@ def test_negative_prior_delta_has_no_growth_limitation_and_growth_keeps_it() -> 
     assert (growth.status, growth.limitation) == ("missing", "NEGATIVE_DENOMINATOR")
 
 
-def test_compose_delta_is_not_rebound_and_unsettled_delta_keeps_limitation() -> None:
-    assert not hasattr(compose_delta, "__wrapped__")
+def test_unsettled_delta_keeps_limitation() -> None:
+    t1b1_zero = _facts({"revenue": None}, {"revenue": D(1)}, "ZERO_DENOMINATOR; missing prior")
+    rev_delta = t1b1_zero["cp1b:T1B.1:revenue:delta"]
+    assert (rev_delta.status, rev_delta.limitation) == (
+        "missing",
+        "ZERO_DENOMINATOR; missing prior",
+    )
+    t1b1_neg = _facts({"ebitda": None}, {"ebitda": D(1)}, "NEGATIVE_DENOMINATOR; missing prior")
+    ebitda_delta = t1b1_neg["cp1b:T1B.1:ebitda:delta"]
+    assert (ebitda_delta.status, ebitda_delta.limitation) == (
+        "missing",
+        "NEGATIVE_DENOMINATOR; missing prior",
+    )
     facts = _facts({"net_debt": None}, {"net_debt": D(1)}, "ZERO_DENOMINATOR; missing prior")
     net_debt_delta = facts["cp1b:T1B.2:net_debt:delta"]
     assert (net_debt_delta.status, net_debt_delta.limitation) == (

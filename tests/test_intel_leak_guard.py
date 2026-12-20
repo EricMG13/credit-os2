@@ -126,9 +126,7 @@ def test_cpnews_host_constructed_window_dates_do_not_match_protected_prose(
         ("user@bank\u3002com", "blocked_email_address"),
     ],
 )
-def test_leak_guard_blocks_hangul_fillers_and_ipv6_email_literals(
-    text: str, expected: str
-) -> None:
+def test_leak_guard_blocks_hangul_fillers_and_ipv6_email_literals(text: str, expected: str) -> None:
     assert lg.check_outbound_text(text) == expected
 
 
