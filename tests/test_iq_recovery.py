@@ -501,10 +501,10 @@ def test_idle_call_during_terminate_is_deduped_and_next_send_completes(make_rig,
         abort_calls += 1
         return await real_abort(self, session_id, connected)
 
-    async def gated_term(self, account):
+    async def gated_term(self, account, client=None):
         entered.set()
         await release.wait()
-        await real_term(self, account)
+        await real_term(self, account, client)
 
     monkeypatch.setattr(runner.Runner, "_abort_idle", count_abort)
     monkeypatch.setattr(runner.Runner, "_terminate", gated_term)
