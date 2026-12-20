@@ -260,10 +260,7 @@ describe("IqAdmin unknown holds, analysts, and settings (1a-16, 1a-12, R-10, R-1
               { error: "model_unavailable", message: "The selected model is not available." },
               409,
             )
-          : json(
-              { error: "budget_below_one_hold", message: "The budget is below one hold." },
-              400,
-            );
+          : json({ error: "budget_below_one_hold", message: "The budget is below one hold." }, 400);
       }
       return json({}, 404);
     });

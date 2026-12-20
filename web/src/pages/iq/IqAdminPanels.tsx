@@ -20,6 +20,8 @@ const IQ_MODELS = [
 type UnknownRow = AdminStopsReply["unknown"][number];
 type AnalystRow = AdminStopsReply["analysts"][number];
 type SettingsValue = AdminStopsReply["settings"];
+type HoldDraft = { pct: string; reason: string };
+type AnalystDraft = { limit?: string; model?: string };
 
 function badgeState(state: string): "Success" | "Warning" | "Error" {
   if (state === "Stopped") return "Error";
@@ -95,11 +97,9 @@ export function UnknownHoldsSection({
   isBusy: (holdId: number) => boolean;
   onSettle: (holdId: number, reason: string, percent: string) => Promise<boolean>;
 }) {
-  const [drafts, setDrafts] = useState<Partial<Record<number, { pct: string; reason: string }>>>(
-    {},
-  );
+  const [drafts, setDrafts] = useState<Partial<Record<number, HoldDraft>>>({});
 
-  const patchRow = (holdId: number, patch: Partial<{ pct: string; reason: string }>) => {
+  const patchRow = (holdId: number, patch: Partial<HoldDraft>) => {
     setDrafts((p) => ({
       ...p,
       [holdId]: { pct: p[holdId]?.pct ?? "", reason: p[holdId]?.reason ?? "", ...patch },
@@ -190,9 +190,7 @@ export function AnalystsSection({
   isBusy: (accountId: number) => boolean;
   onSave: (accountId: number, limit: string, model: string) => Promise<boolean>;
 }) {
-  const [drafts, setDrafts] = useState<
-    Partial<Record<number, { limit?: string; model?: string }>>
-  >({});
+  const [drafts, setDrafts] = useState<Partial<Record<number, AnalystDraft>>>({});
 
   async function submitRow(row: AnalystRow) {
     const id = row.account.id;
