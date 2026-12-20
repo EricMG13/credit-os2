@@ -17,6 +17,7 @@ from typing import Final, Literal
 from urllib.parse import SplitResult, parse_qs
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import chat, files, holds, inputs
@@ -32,7 +33,7 @@ from deploy_workflow.iq.runtime import (
 )
 from deploy_workflow.iq.spend import LabelWouldRise, Refused, Sent, Spend, month_of
 
-from . import iq
+from . import auth_gate, iq
 from .iq_tools import ToolDeps, pins_for
 
 MAX_BODY = 64 * 1024
@@ -461,11 +462,22 @@ def _post_session_messages(
     return http_base.Reply(202, out)
 
 
+def _parse_query(query: str) -> dict[str, list[str]]:
+    try:
+        return parse_qs(query, keep_blank_values=True, max_num_fields=16)
+    except ValueError:
+        raise _error("invalid_request") from None
+
+
 def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> int:
     values = params.get(key)
     if values is None:
         return 0
-    if len(values) != 1 or not _DIGITS.fullmatch(values[0]):
+    if (
+        len(values) != 1
+        or not _DIGITS.fullmatch(values[0])
+        or len(values[0]) > len(str(ceiling))
+    ):
         raise _error("invalid_request")
     value = int(values[0])
     if value > ceiling:
@@ -497,12 +509,34 @@ def _events_reply(batch: chat.Batch) -> http_base.Reply:
     )
 
 
+def _live_account(handler: http_base.Handler, deps: Deps, account: Account) -> Account:
+    cookie_name = auth_gate.session_cookie_name(handler)
+    token = (
+        None
+        if getattr(handler, "local_user_id", None) is not None
+        else auth_gate.session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
+    )
+    with closing(account_store.open_db(deps.tools.accounts, create=False)) as adb:
+        fresh = (
+            sessions.session_account(adb, token, now=deps.clock())
+            if token is not None
+            else account_store.account_by_id(adb, account.id)
+        )
+    if fresh is None or fresh.disabled:
+        raise _error("unauthorized")
+    return fresh
+
+
 def _get_session_events(
-    url: SplitResult, deps: Deps, account: Account, session_id: str
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    url: SplitResult,
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
-    params = parse_qs(url.query, keep_blank_values=True)
+    params = _parse_query(url.query)
     after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
     wait = _parse_query_int(params, "wait", _MAX_EVENT_WAIT_S)
     seen = deps.waiters.generation(session_id)
@@ -513,7 +547,11 @@ def _get_session_events(
         deps.waiters.wait(session_id, seen, wait)
     finally:
         deps.waiters.leave(account.id)
-    return _events_reply(_read_events(deps, session_id, after))
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        _access(db, fresh, session_id, "write")
+        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+    return _events_reply(batch)
 
 
 def _post_session_stop(
@@ -548,12 +586,16 @@ def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Rep
 
 
 def _dispatch_session_get(
-    path: str, url: SplitResult, deps: Deps, account: Account
+    handler: http_base.Handler,
+    path: str,
+    url: SplitResult,
+    deps: Deps,
+    account: Account,
 ) -> http_base.Reply | None:
     if match := _SESSION_ROUTE.fullmatch(path):
         return _get_session(deps, account, match[1])
     if match := _SESSION_EVENTS_ROUTE.fullmatch(path):
-        return _get_session_events(url, deps, account, match[1])
+        return _get_session_events(handler, deps, account, match[1], url)
     return None
 
 
@@ -583,7 +625,7 @@ def _dispatch(
     elif path == "/picker" and method == "GET":
         return _get_picker(url, deps, account)
     elif method == "GET":
-        if (out := _dispatch_session_get(path, url, deps, account)) is not None:
+        if (out := _dispatch_session_get(handler, path, url, deps, account)) is not None:
             return out
     elif method == "POST":
         if (out := _dispatch_session_post(path, deps, account, raw)) is not None:

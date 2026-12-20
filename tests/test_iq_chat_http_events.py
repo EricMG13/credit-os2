@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,8 +18,10 @@ from typing import Any
 
 import pytest
 from test_coverage_idor_http_answer_key import _Client
-from test_iq_chat_http_wiring import NOW, Case
+from test_iq_chat_http_wiring import NOW, Case, _serve
 
+from deploy_workflow.accounts import sessions
+from deploy_workflow.accounts import store as accounts
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, holds
 from deploy_workflow.iq import runner as iq_runner
@@ -45,6 +47,7 @@ def _make_factory(
     def make(request: iq_runtime.ClientRequest) -> iq_runtime.IqClient:
         client = inner(request)
         if clients is not None:
+            assert isinstance(client, scripted.ScriptedClient)
             clients.append(client)
         return client
 
@@ -204,17 +207,51 @@ def test_1a_19_events_after_the_last_seq(
 def test_events_wait_returns_on_a_write_and_at_its_bound(
     events_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    entered = threading.Event()
+    entered, read_lock, open_reads = threading.Event(), threading.Lock(), 0
+    reads_at_wait: list[int] = []
+    orig_read = ChatStore.read
     orig_wait = chat.Waiters.wait
 
+    @contextmanager
+    def tracked_read(self_store: ChatStore) -> Iterator[sqlite3.Connection]:
+        nonlocal open_reads
+        with read_lock:
+            open_reads += 1
+        try:
+            with orig_read(self_store) as db:
+                yield db
+        finally:
+            with read_lock:
+                open_reads -= 1
+
     def observed_wait(waiters: chat.Waiters, session_id: str, seen: int, seconds: float) -> int:
+        with read_lock:
+            reads_at_wait.append(open_reads)
         entered.set()
         return orig_wait(waiters, session_id, seen, seconds)
 
+    monkeypatch.setattr(ChatStore, "read", tracked_read)
     monkeypatch.setattr(chat.Waiters, "wait", observed_wait)
     case, sid = _boot(events_service)
 
-    for bad in ("wait=26", "wait=-1", "wait=abc", "after=-1", "after=abc", "after=1.5", "wait=1.5"):
+    bad_queries = (
+        "wait=26",
+        "wait=-1",
+        "wait=abc",
+        "after=-1",
+        "after=abc",
+        "after=1.5",
+        "wait=1.5",
+        "after=" + "9" * 5000,
+        "wait=" + "0" * 5000,
+        "after=1&after=2",
+        "wait=1&wait=2",
+        "after=",
+        "wait=",
+        f"after={1 << 63}",
+        "&".join(f"k{i}=1" for i in range(17)),
+    )
+    for bad in bad_queries:
         bad_st, bad_payload, _ = case.call("GET", f"/sessions/{sid}/events?{bad}", who="admin")
         assert bad_st == 400 and bad_payload["error"] == "invalid_request", bad
 
@@ -237,6 +274,7 @@ def test_events_wait_returns_on_a_write_and_at_its_bound(
         assert send_st == 202, send_raw
         wake_st, wake_payload, wake_raw = pending.result(timeout=5.0)
         wake_elapsed = time.monotonic() - wrote_at
+    assert reads_at_wait == [0, 0]
     assert wake_st == 200 and wake_elapsed < 2.0, (wake_elapsed, wake_raw)
     assert wake_payload["events"] and wake_payload["events"][0]["seq"] == 1
     assert wake_payload["lastSeq"] == wake_payload["events"][-1]["seq"]
@@ -374,11 +412,7 @@ def test_a_fifth_waiting_request_answers_at_once(
     events_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clients: list[scripted.ScriptedClient] = []
-    steps: list[scripted.Step] = [
-        scripted.Delta("Part "),
-        scripted.Barrier("hold-open"),
-        scripted.Idle(),
-    ]
+    steps: list[scripted.Step] = [scripted.Barrier("hold-open"), scripted.Idle()]
     factory = _make_factory({"Hold": scripted.Script(steps)}, clients=clients)
     lock, wait_count, four_waiting = threading.Lock(), 0, threading.Event()
     orig_wait = chat.Waiters.wait
@@ -433,6 +467,154 @@ def test_a_fifth_waiting_request_answers_at_once(
         for st, payload, raw in results:
             assert st == 200, raw
             assert any(e["kind"] == "state" for e in payload["events"])
+        _wait_complete(case, sid)
+        tail_seq = int(_events(case, sid, after=0, wait=0)["lastSeq"])
+        t1 = time.monotonic()
+        follow_st, follow_payload, follow_raw = case.call(
+            "GET", f"/sessions/{sid}/events?after={tail_seq}&wait=1", who="admin"
+        )
+        assert follow_st == 200 and time.monotonic() - t1 >= 0.8, follow_raw
+        assert follow_payload == {"events": [], "lastSeq": tail_seq, "more": False}
     finally:
         if clients:
             clients[0].release("hold-open")
+
+
+def test_global_waiter_ceiling_answers_at_once(
+    events_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiters_box: list[chat.Waiters] = []
+    orig_init = chat.Waiters.__init__
+
+    def capture_waiters(self_waiters: chat.Waiters) -> None:
+        orig_init(self_waiters)
+        waiters_box.append(self_waiters)
+
+    monkeypatch.setattr(chat.Waiters, "__init__", capture_waiters)
+    case, sid = _boot(events_service)
+    waiters = waiters_box[0]
+    assert [waiters.enter(acct) for acct in range(101, 104) for _ in range(4)] == [True] * 12
+
+    t0 = time.monotonic()
+    st, payload, raw = case.call("GET", f"/sessions/{sid}/events?after=0&wait=25", who="admin")
+    assert st == 200 and time.monotonic() - t0 < 1.0, raw
+    assert payload == {"events": [], "lastSeq": 0, "more": False}
+
+    waiters.leave(101)
+    t1 = time.monotonic()
+    st2, payload2, raw2 = case.call("GET", f"/sessions/{sid}/events?after=0&wait=1", who="admin")
+    assert st2 == 200 and time.monotonic() - t1 >= 0.8, raw2
+    assert payload2 == {"events": [], "lastSeq": 0, "more": False}
+
+
+def _observe_waiters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[chat.Waiters], threading.Event]:
+    waiters_box: list[chat.Waiters] = []
+    entered = threading.Event()
+    orig_init = chat.Waiters.__init__
+    orig_wait = chat.Waiters.wait
+
+    def capture_waiters(self_waiters: chat.Waiters) -> None:
+        orig_init(self_waiters)
+        waiters_box.append(self_waiters)
+
+    def observed_wait(waiters: chat.Waiters, session_id: str, seen: int, seconds: float) -> int:
+        entered.set()
+        return orig_wait(waiters, session_id, seen, seconds)
+
+    monkeypatch.setattr(chat.Waiters, "__init__", capture_waiters)
+    monkeypatch.setattr(chat.Waiters, "wait", observed_wait)
+    return waiters_box, entered
+
+
+def _wait_and_mutate(
+    client: _Client,
+    sid: str,
+    entered: threading.Event,
+    waiters: chat.Waiters,
+    mutate: Callable[[], None],
+) -> tuple[int, dict[str, Any], str]:
+    entered.clear()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ep = f"/connected/iq/sessions/{sid}/events?after=0&wait=25"
+        pending = pool.submit(client.send, "GET", ep)
+        assert entered.wait(timeout=5.0)
+        mutate()
+        waiters.bump(sid)
+        return pending.result(timeout=5.0)
+
+
+def test_mid_wait_demotion_sign_out_and_disable_are_refused(
+    events_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiters_box, entered = _observe_waiters(monkeypatch)
+    case, sid = _boot(events_service)
+    waiters = waiters_box[0]
+    admin_id = case.sessions["admin"][0].id
+    client = case.clients["admin"]
+
+    def demote() -> None:
+        with closing(accounts.open_db(case.folder, create=False)) as db:
+            accounts.set_profile_type(db, admin_id, "analyst")
+
+    st_demote, body_demote, raw_demote = _wait_and_mutate(client, sid, entered, waiters, demote)
+    assert st_demote == 404 and body_demote["error"] == "not_found", raw_demote
+
+    with closing(accounts.open_db(case.folder, create=False)) as db:
+        accounts.set_profile_type(db, admin_id, "admin")
+        token = client.token
+        assert token is not None
+
+    def sign_out() -> None:
+        with closing(accounts.open_db(case.folder, create=False)) as db:
+            sessions.end_session(db, token)
+
+    st_out, body_out, raw_out = _wait_and_mutate(client, sid, entered, waiters, sign_out)
+    assert st_out == 401 and body_out["error"] == "unauthorized", raw_out
+
+    with closing(accounts.open_db(case.folder, create=False)) as db:
+        client.token = sessions.mint_session(db, admin_id, now=NOW)
+
+    def disable() -> None:
+        with closing(accounts.open_db(case.folder, create=False)) as db:
+            accounts.disable_account(db, admin_id)
+
+    st_dis, body_dis, raw_dis = _wait_and_mutate(client, sid, entered, waiters, disable)
+    assert st_dis == 401 and body_dis["error"] == "unauthorized", raw_dis
+
+
+def test_mid_wait_local_user_disable_is_401(
+    events_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiters_box, entered = _observe_waiters(monkeypatch)
+    case = events_service(listen=False)
+    cli = case.web.parent / "copilot-runtime"
+    cli.touch()
+    env = {"COPILOT_GITHUB_TOKEN": "fixture-credential", "COPILOT_CLI_PATH": str(cli)}
+    with _serve(
+        case.layout.root,
+        case.web,
+        environ=env,
+        accounts_dir=case.folder,
+        local_user="Local Admin",
+        iq_client_factory=_make_factory(),
+    ) as server:
+        waiters = waiters_box[-1]
+        client = _Client(server)
+        st, created, raw = client.send("POST", "/connected/iq/sessions", {})
+        assert st == 201, raw
+        sid = str(created["id"])
+        with closing(accounts.open_db(case.folder, create=False)) as db:
+            row = db.execute(
+                "SELECT id FROM accounts WHERE identity_key = ?", (accounts.LOCAL_IDENTITY_KEY,)
+            ).fetchone()
+            assert row is not None
+            local_id = int(row["id"])
+
+        def disable_local() -> None:
+            with closing(accounts.open_db(case.folder, create=False)) as db:
+                accounts.disable_account(db, local_id)
+
+        st_dis, body_dis, raw_dis = _wait_and_mutate(client, sid, entered, waiters, disable_local)
+        assert st_dis == 401 and body_dis["error"] == "unauthorized", raw_dis
