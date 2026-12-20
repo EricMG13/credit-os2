@@ -384,6 +384,8 @@ class Store:
         with self._db(mode=mode) as db:
             if not accounts._retry_locked(lambda: _is_version_1(db)):
                 return accounts._retry_locked(lambda: _verify(db, self._path))
+            if not accounts._retry_locked(lambda: _check_v1_migratable(db, self._path)):
+                return accounts._retry_locked(lambda: _verify(db, self._path))
         self._migrate_to_v2()
         with self._db(mode=mode) as db:
             return accounts._retry_locked(lambda: _verify(db, self._path))
