@@ -13,7 +13,7 @@ measures them; DIR is any prepared run's `instructions` folder. Two variants:
 - `all`: the head and every method file under 4 KiB stay inline; every larger one is indexed.
 
 An indexed file is listed with its sha256, size and headings at exact UTF-8 byte offsets
-(`handoff_transport.heading_index`) and read back verbatim in 10 KiB chunks (`read_method`), never
+(`handoff_transport.heading_manifest`) and read back verbatim in 10 KiB chunks (`read_method`), never
 summarised. Token counts are an ESTIMATE from bytes (`BYTES_PER_TOKEN_ESTIMATE`).
 """
 
@@ -32,8 +32,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from deploy_workflow.method_specs import without_notes
 from deploy_workflow.model.copilot import prompt_tokens_estimate
-from deploy_workflow.model.handoff_transport import heading_index, read_handoff
+from deploy_workflow.model.handoff_transport import (
+    MAX_INDEXED_HEADINGS,
+    heading_manifest,
+    read_handoff,
+)
 from deploy_workflow.owners.cpos_launch_prompts import METHOD_MARK
 
 VARIANTS = ("refs", "all")
@@ -63,6 +68,7 @@ def split_instructions(text: str) -> tuple[str, list[MethodFile]]:
     head, mark, method = text.partition(METHOD_MARK)
     if not mark:
         raise ValueError("instructions carry no method mark")
+    method = without_notes(method)
     found = list(SENT_FILE.finditer(method))
     files = []
     for index, match in enumerate(found):
@@ -76,6 +82,9 @@ def compact(text: str, variant: str) -> tuple[str, dict[str, bytes]]:
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}")
     head, files = split_instructions(text)
+    method_block = text.partition(METHOD_MARK)[2]
+    clean_len = len(without_notes(method_block))
+    notes = method_block[clean_len:]
     inline: list[str] = []
     index: list[dict[str, object]] = []
     store: dict[str, bytes] = {}
@@ -86,23 +95,37 @@ def compact(text: str, variant: str) -> tuple[str, dict[str, bytes]]:
             continue
         section = f"M{number}"
         store[section] = raw
+        headings, heading_count = heading_manifest(raw)
         index.append(
             {
                 "section": section,
                 "name": sent.name,
                 "sha256": hashlib.sha256(raw).hexdigest(),
                 "bytes": len(raw),
-                "headings": heading_index(raw),
+                "headings": headings,
+                "heading_count": heading_count,
+                "headings_truncated": heading_count > MAX_INDEXED_HEADINGS,
             }
         )
+    if not index:
+        return text, {}
     listing = json.dumps(index, separators=(",", ":"))
     body = "".join(inline) + "\n\nMethod index (read with read_method):\n" + listing
+    if notes:
+        body += "\n" + notes
     return head.removesuffix(METHOD_MARK) + COMPACT_RULE + METHOD_MARK + body, store
 
 
 def read_method(store: Mapping[str, bytes], section: str, cursor: int) -> str:
     """One bounded verbatim chunk of an indexed method file (`read_handoff` semantics)."""
-    return read_handoff(store, section, cursor).replace("producer:", "section:", 1)
+    if section not in store:
+        return "ERROR: section is not an indexed method file"
+    result = read_handoff(store, section, cursor)
+    if result.startswith("ERROR:"):
+        return result.replace("this handoff", "this method file", 1)
+    if result.startswith("producer: "):
+        return "section: " + result.removeprefix("producer: ")
+    return result
 
 
 def measure_folder(folder: Path) -> dict[str, dict[str, int]]:
@@ -131,7 +154,10 @@ def table(rows: Mapping[str, Mapping[str, int]]) -> str:
 
 def _line(name: str, row: Mapping[str, int]) -> str:
     full = row["full"]
-    saves = [f"{row[v]:>8,} {1 - row[v] / full:>5.0%}" for v in VARIANTS]
+    saves = [
+        f"{row[v]:>8,} {1 - row[v] / full:>5.0%}" if full else f"{row[v]:>8,}   n/a"
+        for v in VARIANTS
+    ]
     return f"{name:7} {full:>8,} " + " ".join(saves)
 
 

@@ -59,6 +59,7 @@ SCOPE_CUT = re.compile(
     r"Register scope in this transport: do not write (.*?)\. Any figure", re.DOTALL
 )
 HEADING = re.compile(r"(?m)^#{2,6} .+$")
+_MODULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 QUESTION_WRITER = (
     "Below is one passage from a credit-analysis module's method. Write ONE question that the "
@@ -99,23 +100,76 @@ class Probe:
     effort: str
 
 
+def _validate_module(module: str) -> str:
+    if not module or ".." in module or not _MODULE_NAME.fullmatch(module):
+        raise ValueError(f"invalid module name {module!r}")
+    return module
+
+
+def _validate_flag_value(name: str, value: str) -> str:
+    if not value or value.startswith("-"):
+        raise ValueError(f"invalid {name} {value!r}")
+    return value
+
+
+def parse_modules(raw: str) -> list[str]:
+    """Split and validate a comma-separated `--modules` argument against path traversal."""
+    modules = [_validate_module(part.strip()) for part in raw.split(",") if part.strip()]
+    if not modules:
+        raise ValueError("at least one module must be specified")
+    return modules
+
+
+def _cli_result(done: subprocess.CompletedProcess[str]) -> tuple[str | None, str]:
+    """Extract the text result from a `claude -p --output-format json` run, or an error."""
+    raw_error = done.stderr[-1500:] + done.stdout[-1500:]
+    if done.returncode != 0:
+        return None, raw_error
+    try:
+        envelope = json.loads(done.stdout)
+    except json.JSONDecodeError as exc:
+        return None, f"invalid JSON from claude CLI: {exc}: {done.stdout[-1500:]}"
+    if not isinstance(envelope, dict) or envelope.get("is_error"):
+        return None, raw_error
+    result = envelope.get("result")
+    return ("" if result is None else str(result)), ""
+
+
 def claude_cli(model: str, retries: int = 3) -> Caller:
     """A caller that sends (prompt, system, effort) through `claude -p` with no tools."""
+    _validate_flag_value("model", model)
+    if retries < 1:
+        raise ValueError("retries must be at least 1")
 
     def call(prompt: str, system: str, effort: str) -> str:
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
-            handle.write(system)
-        command = ["claude", "-p", "--model", model, "--effort", effort, "--tools", ""]
-        command += ["--system-prompt-file", handle.name, "--output-format", "json"]
-        error = ""
-        for attempt in range(retries):
-            done = subprocess.run(
-                command, input=prompt, capture_output=True, text=True, timeout=900, check=False
-            )
-            if done.returncode == 0:
-                return str(json.loads(done.stdout).get("result", ""))
-            error = done.stderr[-1500:] + done.stdout[-1500:]
-            time.sleep(10 * (attempt + 1))
+        _validate_flag_value("effort", effort)
+        prompt_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", suffix=".txt", delete=False
+            ) as handle:
+                prompt_path = Path(handle.name)
+                handle.write(system)
+            command = ["claude", "-p", "--model", model, "--effort", effort, "--tools", ""]
+            command += ["--system-prompt-file", str(prompt_path), "--output-format", "json"]
+            error = ""
+            for attempt in range(retries):
+                done = subprocess.run(
+                    command,
+                    input=prompt,
+                    capture_output=True,
+                    text=True,
+                    timeout=900,
+                    check=False,
+                )
+                text, error = _cli_result(done)
+                if text is not None:
+                    return text
+                if attempt + 1 < retries:
+                    time.sleep(10 * (attempt + 1))
+        finally:
+            if prompt_path is not None:
+                prompt_path.unlink(missing_ok=True)
         raise RuntimeError(error)
 
     return call
@@ -178,11 +232,32 @@ def make_probes(module: str, text: str, call: Caller, effort: str) -> list[dict[
     def write(item: tuple[str, str, str]) -> dict[str, str]:
         name, passage, where = item
         reply = parse_json(call(QUESTION_WRITER + passage + "\n</passage>", "", effort))
-        return {"source": name, "where": where, "passage": passage, **reply}
+        question = reply.get("question")
+        answer_key = reply.get("answer_key")
+        if not isinstance(question, str) or not question.strip():
+            return {}
+        if answer_key is None or (isinstance(answer_key, str) and not answer_key.strip()):
+            return {}
+        return {
+            "source": name,
+            "where": where,
+            "passage": passage,
+            "question": question,
+            "answer_key": str(answer_key),
+        }
 
     with ThreadPoolExecutor(6) as pool_runner:
-        probes = [p for p in pool_runner.map(write, picked) if p.get("question")]
+        probes = [p for p in pool_runner.map(write, picked) if p]
     return [{**p, "id": f"q{n}"} for n, p in enumerate(probes, 1)]
+
+
+def _parse_reads(reply: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw_read = reply.get("read")
+    if isinstance(raw_read, dict):
+        return [raw_read]
+    if isinstance(raw_read, list):
+        return [r for r in raw_read if isinstance(r, dict)][:MAX_READS]
+    return []
 
 
 def answer(
@@ -206,12 +281,17 @@ def answer(
         reply = parse_json(raw)
         if "answers" in reply or last or store is None:
             return reply, raw, reads, read_bytes
-        asked = [r for r in reply.get("read", []) if isinstance(r, dict)][:MAX_READS]
+        asked = _parse_reads(reply)
         results = [read_method(store, str(r.get("section")), r.get("cursor", 0)) for r in asked]
         reads += len(results)
         read_bytes += sum(len(r.encode()) for r in results)
+        body = (
+            "\n\n----\n\n".join(results)
+            if results
+            else 'ERROR: reply with {"read": [{"section": ..., "cursor": 0}]} or {"answers": ...}'
+        )
         convo += f"\n\n<assistant>{json.dumps({'read': asked})}</assistant>\n<read_results>\n"
-        convo += "\n\n----\n\n".join(results) + "\n</read_results>"
+        convo += body + "\n</read_results>"
     return {}, "", reads, read_bytes
 
 
@@ -233,13 +313,20 @@ def grade(
 
 def register_check(truth: Sequence[str], listed: object) -> dict[str, Any]:
     """Which required registers the module named, missed, or added."""
-    named = set(REGISTER_ID.findall(" ".join(map(str, listed if isinstance(listed, list) else []))))
+    if isinstance(listed, str):
+        raw_text = listed
+    elif isinstance(listed, list):
+        raw_text = " ".join(map(str, listed))
+    else:
+        raw_text = ""
+    named = set(REGISTER_ID.findall(raw_text))
     expected = set(truth)
     return {"missed": sorted(expected - named), "extra": sorted(named - expected)}
 
 
 def probe_module(module: str, probe: Probe) -> dict[str, Any]:
     """Every variant and trial for one module, written to OUT/<module>.json."""
+    _validate_module(module)
     folder, out, trials, call, effort = (
         probe.folder,
         probe.out,
@@ -249,12 +336,11 @@ def probe_module(module: str, probe: Probe) -> dict[str, Any]:
     )
     text = (folder / f"{module}.md").read_text(encoding="utf-8")
     saved = out / f"{module}.probes.json"
-    probes = (
-        json.loads(saved.read_text())
-        if saved.exists()
-        else make_probes(module, text, call, GRADER_EFFORT)
-    )
-    saved.write_text(json.dumps(probes, indent=1) + "\n")
+    if saved.exists():
+        probes = json.loads(saved.read_text(encoding="utf-8"))
+    else:
+        probes = make_probes(module, text, call, GRADER_EFFORT)
+        saved.write_text(json.dumps(probes, indent=1) + "\n", encoding="utf-8")
     truth = required_registers(module, text)
     variants: dict[str, tuple[str, dict[str, bytes] | None]] = {"full": (text, None)}
     variants |= {v: compact(text, v) for v in VARIANTS}
@@ -272,7 +358,7 @@ def probe_module(module: str, probe: Probe) -> dict[str, Any]:
             "valid": bool(answers),
             **({} if answers else {"raw_reply": raw[:4000]}),
             "answers": answers,
-            "marks": grade(probes, answers, call),
+            "marks": grade(probes, answers, call) if answers else {},
             "registers": register_check(truth, reply.get("registers")),
             "reads": reads,
             "read_bytes": read_bytes,
@@ -281,41 +367,54 @@ def probe_module(module: str, probe: Probe) -> dict[str, Any]:
     with ThreadPoolExecutor(6) as runner:
         runs = list(runner.map(one, [(t, v) for t in range(trials) for v in variants]))
     result = {"module": module, "effort": effort, "registers_required": truth, "runs": runs}
-    (out / f"{module}.json").write_text(json.dumps(result, indent=1) + "\n")
+    (out / f"{module}.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
     return result
 
 
-def _register_outcome(run: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    return tuple(run["registers"]["missed"]), tuple(run["registers"]["extra"])
+def _register_sets(run: Mapping[str, Any]) -> tuple[set[str], set[str]]:
+    registers = run.get("registers", {})
+    return set(registers.get("missed", ())), set(registers.get("extra", ()))
+
+
+def _full_register_errors(valid_runs: Sequence[Mapping[str, Any]]) -> tuple[set[str], set[str]]:
+    missed: set[str] = set()
+    extra: set[str] = set()
+    for run in valid_runs:
+        if run["variant"] == "full":
+            run_missed, run_extra = _register_sets(run)
+            missed |= run_missed
+            extra |= run_extra
+    return missed, extra
+
+
+def _variant_summary(results: Sequence[Mapping[str, Any]], variant: str) -> str:
+    correct = asked = register_errors = read_bytes = runs = invalid = 0
+    for result in results:
+        valid = [r for r in result["runs"] if r.get("valid", True)]
+        invalid += sum(r["variant"] == variant for r in result["runs"]) - sum(
+            r["variant"] == variant for r in valid
+        )
+        full_missed, full_extra = _full_register_errors(valid)
+        for run in (r for r in valid if r["variant"] == variant):
+            marks = list(run["marks"].values())
+            correct += marks.count("correct")
+            asked += len(marks)
+            runs += 1
+            if variant != "full":
+                missed, extra = _register_sets(run)
+                if (missed - full_missed) or (extra - full_extra):
+                    register_errors += 1
+            read_bytes += run["read_bytes"]
+    return (
+        f"{variant:4} correct {correct}/{asked}  register errors {register_errors} runs  "
+        f"read {read_bytes // max(runs, 1) // 1024} KB/run  invalid {invalid} runs"
+    )
 
 
 def summary(results: Sequence[Mapping[str, Any]]) -> str:
     """Correct marks, register errors not also made with full instructions, and read volume, over
     valid runs; runs whose reply had no parsable answers are counted separately."""
-    lines = []
-    for variant in ("full", *VARIANTS):
-        correct = asked = register_errors = read_bytes = runs = invalid = 0
-        for result in results:
-            valid = [r for r in result["runs"] if r.get("valid", True)]
-            invalid += sum(r["variant"] == variant for r in result["runs"]) - sum(
-                r["variant"] == variant for r in valid
-            )
-            full = {_register_outcome(r) for r in valid if r["variant"] == "full"}
-            for run in (r for r in valid if r["variant"] == variant):
-                marks = list(run["marks"].values())
-                correct, asked, runs = (
-                    correct + marks.count("correct"),
-                    asked + len(marks),
-                    runs + 1,
-                )
-                own = _register_outcome(run)
-                register_errors += variant != "full" and any(own) and own not in full
-                read_bytes += run["read_bytes"]
-        lines.append(
-            f"{variant:4} correct {correct}/{asked}  register errors {register_errors} runs  "
-            f"read {read_bytes // max(runs, 1) // 1024} KB/run  invalid {invalid} runs"
-        )
-    return "\n".join(lines)
+    return "\n".join(_variant_summary(results, variant) for variant in ("full", *VARIANTS))
 
 
 def saved_results(out: Path) -> list[dict[str, Any]]:
@@ -334,10 +433,15 @@ def main() -> int:
     parser.add_argument("--effort", default="low")
     parser.add_argument("--summary-only", action="store_true", help="summarise OUT; call nothing")
     args = parser.parse_args()
+    try:
+        modules = parse_modules(args.modules)
+        _validate_flag_value("model", args.model)
+        _validate_flag_value("effort", args.effort)
+    except ValueError as exc:
+        parser.error(str(exc))
     args.out.mkdir(parents=True, exist_ok=True)
     if not args.summary_only:
         probe = Probe(args.folder, args.out, args.trials, claude_cli(args.model), args.effort)
-        modules = [m for m in args.modules.split(",") if m]
         with ThreadPoolExecutor(3) as runner:
             list(runner.map(lambda m: probe_module(m, probe), modules))
     print(summary(saved_results(args.out)))
