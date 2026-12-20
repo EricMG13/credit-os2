@@ -20,7 +20,9 @@ import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
 import { Composer } from "./Composer";
+import { IssuerPicker, type PickerIssuer } from "./IssuerPicker";
 import { MessageList } from "./MessageList";
+import { PrivateCard } from "./PrivateCard";
 import {
   IQ_OFF_TITLE,
   OPENING_EMPTY_NOTICE,
@@ -43,6 +45,14 @@ import {
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type ChatMessage = SessionReply["messages"][number];
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
+type PendingPrivate = {
+  sessionId: string;
+  rev: number;
+  text: string;
+  topicIds: readonly string[];
+  clearComposer: boolean;
+  created: boolean;
+};
 type SessionLoad =
   | { ok: true; id: string; session: SessionReply }
   | { ok: false; id: string; failure: Failure };
@@ -177,6 +187,8 @@ export function IqChat({
   const [continueRefused, setContinueRefused] = useState(false);
   const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
   const [composerText, setComposerText] = useState("");
+  const [pickedIssuers, setPickedIssuers] = useState<readonly PickerIssuer[]>([]);
+  const [pendingPrivate, setPendingPrivate] = useState<PendingPrivate | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [adminReadNeeded, setAdminReadNeeded] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
@@ -199,6 +211,8 @@ export function IqChat({
       setContinueRefused(false);
       setOpeningNotice(null);
       setComposerText("");
+      setPickedIssuers([]);
+      setPendingPrivate(null);
       setNotFound(false);
       setAdminReadNeeded(false);
       setIqOff(null);
@@ -394,44 +408,93 @@ export function IqChat({
     return true;
   }
 
+  function applySentTurn(
+    nextId: string,
+    text: string,
+    sent: { rev: number; messageId: number; lastSeq: number },
+    opts: {
+      clearComposer: boolean;
+      createdLabel?: SessionReply["label"];
+      forcePrivate?: boolean;
+      navigateToCreated?: boolean;
+    },
+  ) {
+    setPendingPrivate(null);
+    setContinueRefused(false);
+    if (opts.navigateToCreated) setJustCreatedId(nextId);
+    if (opts.clearComposer) setComposerText((prev) => (prev.trim() === text ? "" : prev));
+    setPickedIssuers([]);
+    setSession((prev) => {
+      const msgs = prev?.messages ?? [];
+      const fallbackLabel = prev?.label ?? opts.createdLabel ?? "public";
+      const label = opts.forcePrivate ? "private" : fallbackLabel;
+      return {
+        id: nextId,
+        label,
+        state: "open",
+        rev: sent.rev,
+        lastSeq: Math.max(prev?.lastSeq ?? 0, sent.lastSeq),
+        messages: [
+          ...msgs,
+          makeTurn(-sent.messageId, msgs.length + 1, "analyst", text, false),
+          makeTurn(sent.messageId, msgs.length + 2, "assistant", "", true),
+        ],
+        files: prev?.files ?? [],
+        budget: prev?.budget ?? EMPTY_BUDGET,
+        adminReads: prev?.adminReads ?? [],
+      };
+    });
+    if (opts.navigateToCreated) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
+  }
+
   async function sendTurn(text: string, clearComposer = true) {
     const token = epochRef.current;
+    const topicIds = pickedIssuers.map((item) => item.key);
     setSending(true);
     setNotice(null);
     let created: CreatedSession | null = null;
+    let sentRev: number | undefined;
     try {
       created = !session?.id ? await createSession() : null;
       if (epochRef.current !== token) return;
       const nextId = created?.id ?? session?.id;
       const rev = created?.rev ?? session?.rev;
       if (!nextId || rev === undefined) return;
-      const sent = await sendMessage(nextId, { rev, text });
-      if (epochRef.current !== token) return;
-      setContinueRefused(false);
-      if (created) setJustCreatedId(nextId);
-      if (clearComposer) setComposerText((prev) => (prev.trim() === text ? "" : prev));
-      setSession((prev) => {
-        const msgs = prev?.messages ?? [];
-        return {
-          id: nextId,
-          label: prev?.label ?? created?.label ?? "public",
-          state: "open",
-          rev: sent.rev,
-          lastSeq: Math.max(prev?.lastSeq ?? 0, sent.lastSeq),
-          messages: [
-            ...msgs,
-            makeTurn(-sent.messageId, msgs.length + 1, "analyst", text, false),
-            makeTurn(sent.messageId, msgs.length + 2, "assistant", "", true),
-          ],
-          files: prev?.files ?? [],
-          budget: prev?.budget ?? EMPTY_BUDGET,
-          adminReads: prev?.adminReads ?? [],
-        };
+      sentRev = rev;
+      const sent = await sendMessage(nextId, {
+        rev,
+        text,
+        ...(topicIds.length > 0 ? { topicIds } : {}),
       });
-      if (created) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
+      if (epochRef.current !== token) return;
+      applySentTurn(nextId, text, sent, {
+        clearComposer,
+        createdLabel: created?.label,
+        navigateToCreated: created !== null,
+      });
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       const fallbackSession = created ? sessionFromCreated(created) : undefined;
+      if (
+        isFailure(error) &&
+        error.status === 409 &&
+        error.error === "label_would_rise" &&
+        sentRev !== undefined
+      ) {
+        const targetId = created?.id ?? session?.id;
+        if (targetId) {
+          if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+          setPendingPrivate({
+            sessionId: targetId,
+            rev: sentRev,
+            text,
+            topicIds,
+            clearComposer,
+            created: created !== null,
+          });
+          return;
+        }
+      }
       const kept = await applySendFailure(error, token, fallbackSession);
       if (created && kept && epochRef.current === token) {
         setJustCreatedId(created.id);
@@ -440,6 +503,67 @@ export function IqChat({
     } finally {
       if (epochRef.current === token) setSending(false);
     }
+  }
+
+  async function confirmPrivate() {
+    if (!pendingPrivate || sending) return;
+    const current = pendingPrivate;
+    const token = epochRef.current;
+    setSending(true);
+    setNotice(null);
+    try {
+      const sent = await sendMessage(current.sessionId, {
+        rev: current.rev,
+        text: current.text,
+        ...(current.topicIds.length > 0 ? { topicIds: [...current.topicIds] } : {}),
+        acceptPrivate: true,
+      });
+      if (epochRef.current !== token) return;
+      applySentTurn(current.sessionId, current.text, sent, {
+        clearComposer: current.clearComposer,
+        forcePrivate: true,
+        navigateToCreated: current.created,
+      });
+    } catch (error: unknown) {
+      if (epochRef.current !== token) return;
+      setPendingPrivate(null);
+      const kept = await applySendFailure(error, token);
+      if (current.created && kept && epochRef.current === token) {
+        setJustCreatedId(current.sessionId);
+        navigate(`/iq/s/${encodeURIComponent(current.sessionId)}`);
+      }
+    } finally {
+      if (epochRef.current === token) setSending(false);
+    }
+  }
+
+  function startSeparateChat() {
+    const wasCreatedInline = pendingPrivate?.created ?? false;
+    setPendingPrivate(null);
+    setNotice(null);
+    if (wasCreatedInline && !sessionId) {
+      setSession(null);
+      setDeltas([]);
+      setComposerText("");
+      setPickedIssuers([]);
+    }
+    navigate("/iq");
+  }
+
+  function handlePickIssuer(issuer: PickerIssuer, tokenStart: number, tokenEnd: number) {
+    setPickedIssuers((prev) =>
+      prev.some((item) => item.key === issuer.key) ? prev : [...prev, issuer],
+    );
+    setComposerText((prev) => {
+      const before = prev.slice(0, tokenStart);
+      const after = prev.slice(tokenEnd);
+      if (before.trim() === "" && after === "") return "";
+      return `${before}${after}`;
+    });
+  }
+
+  function handleRemoveIssuer(key: string) {
+    setPickedIssuers((prev) => prev.filter((item) => item.key !== key));
   }
 
   async function stopTurn() {
@@ -587,6 +711,15 @@ export function IqChat({
         </div>
       )}
       {notice !== null && <RefusalBanner notice={notice} />}
+      {pendingPrivate !== null && (
+        <PrivateCard
+          busy={sending}
+          onAcceptPrivate={() => {
+            void confirmPrivate();
+          }}
+          onStartSeparate={startSeparateChat}
+        />
+      )}
       {canContinue && (
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -603,7 +736,7 @@ export function IqChat({
       <Composer
         running={running}
         stopping={stopping}
-        disabled={continuing || summarising}
+        disabled={continuing || summarising || pendingPrivate !== null}
         value={composerText}
         onChange={setComposerText}
         onSend={(text) => {
@@ -616,6 +749,16 @@ export function IqChat({
               }
             : undefined
         }
+      />
+      <IssuerPicker
+        text={composerText}
+        picked={pickedIssuers}
+        disabled={running || stopping || continuing || summarising || pendingPrivate !== null}
+        onPick={handlePickIssuer}
+        onRemove={handleRemoveIssuer}
+        onSessionError={(failure) => {
+          handleAttachError(failure);
+        }}
       />
       {session && (
         <AttachFile
