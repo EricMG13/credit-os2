@@ -39,7 +39,7 @@ _TEMP_SUFFIX = ".part"
 _GRACE_SECONDS = 10 * 60  # the sweep leaves younger .part files and empty folders to a live attach
 _MAX_NAME = 255
 _BAD_NAME_CHAR = re.compile(
-    r"[/\\:\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\u061c\u200e\u200f\ud800-\udfff]"
+    r'[/\\:<>|?*"\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\u061c\u200e\u200f\ud800-\udfff]'
 )
 _RESERVED_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.IGNORECASE | re.ASCII)
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -113,7 +113,7 @@ def _check_name(name: str) -> None:
         raise ValueError("The file name is not allowed.")
     if name.startswith(" ") or name.endswith((" ", ".")) or name.rpartition(".")[0].endswith(" "):
         raise ValueError("The file name is not allowed.")
-    if _RESERVED_NAME.fullmatch(name.partition(".")[0]):
+    if _RESERVED_NAME.fullmatch(name.partition(".")[0].rstrip(" ")):
         raise ValueError("The file name is not allowed.")
 
 
@@ -207,18 +207,26 @@ def _intact(final: Path, data: bytes, sha256: str) -> bool:
         raise
 
 
-def _publish(store: ChatStore, folder: Path, session_id: str, data: bytes, sha256: str) -> None:
-    """Put the bytes at their content address and sync the folder."""
+def _ensure_session_folder(folder: Path, session_id: str) -> Path:
     files = folder / FILES
-    if not files.exists():
-        _make_private_folder(files)
-    _require_directory(files)
+    _make_private_folder(files)
     place = _session_folder(folder, session_id)
     _make_private_folder(place)
     platform_io.fsync_directory(folder)
     platform_io.fsync_directory(files)
+    return place
+
+
+def _publish(store: ChatStore, folder: Path, session_id: str, data: bytes, sha256: str) -> None:
+    """Put the bytes at their content address and sync the folder."""
+    place = _ensure_session_folder(folder, session_id)
     final = place / sha256
-    staged = _write_temporary(place, data)
+    try:
+        staged = _write_temporary(place, data)
+    except FileNotFoundError:
+        # A concurrent sweep can remove an aged empty session folder before mkstemp runs.
+        place = _ensure_session_folder(folder, session_id)
+        staged = _write_temporary(place, data)
     try:
         if not os.path.lexists(final) or not _intact(final, data, sha256):
             if os.path.lexists(final) and _referenced(store, session_id, sha256):
@@ -251,11 +259,18 @@ def _check_replacement(db: sqlite3.Connection, session_id: str, replaces: int, m
         raise MarkLowered("A private file cannot be replaced by a public one.")
 
 
+def _cite_matches(cite: object, replaced: int) -> bool:
+    if not isinstance(cite, dict):
+        return False
+    file_id = cite.get("file_id")
+    return type(file_id) is int and file_id == replaced
+
+
 def _flag_answers(db: sqlite3.Connection, session_id: str, replaced: int, at: datetime) -> None:
     flagged = False
     rows = db.execute("SELECT id, cites, flags FROM messages WHERE session_id = ?", (session_id,))
     for row in rows.fetchall():
-        if not any(cite.get("file_id") == replaced for cite in json.loads(row["cites"])):
+        if not any(_cite_matches(cite, replaced) for cite in json.loads(row["cites"])):
             continue
         flags = json.loads(row["flags"])
         if REPLACED_FLAG not in flags:
@@ -321,10 +336,15 @@ def attach(  # noqa: PLR0913 - signature fixed by plan Task 21
     _check_types(rev, replaces, accept_private)
     _check_input(session_id, name, data)
     sha256 = hashlib.sha256(data).hexdigest()
-    with store.read() as db:  # refuse an unknown or stale chat before any bytes reach the disk
+    # Refuse an unknown, stale or disallowed attach before any bytes reach the disk.
+    with store.read() as db:
         current = chat.session(db, session_id)
-    if current.rev != rev:
-        raise chat.RevConflict(current.rev)
+        if current.rev != rev:
+            raise chat.RevConflict(current.rev)
+        if replaces is not None:
+            _check_replacement(db, session_id, replaces, checked)
+        if checked == "private" and current.label == "public" and not accept_private:
+            raise LabelWouldRise("Attaching this file would make the chat private.")
     _store_bytes(store, folder, session_id, data, sha256)
     with store.write() as db:
         _require_stored(folder, session_id, sha256)
@@ -340,9 +360,11 @@ def files_of(db: sqlite3.Connection, session_id: str) -> tuple[StoredFile, ...]:
 def stored_bytes(folder: Path, f: StoredFile) -> bytes:
     """Read the file's bytes from its content address, checking them against the name."""
     if not _SESSION_ID.fullmatch(f.session_id) or not _SHA256.fullmatch(f.sha256):
-        raise OSError(_DAMAGED)
+        raise DamagedFile(_DAMAGED)
     try:
         return _verified_bytes(_session_folder(folder, f.session_id) / f.sha256, f.sha256)
+    except DamagedFile:
+        raise
     except OSError as error:
         raise OSError(error.errno, _DAMAGED) from None
 
@@ -353,26 +375,25 @@ def _young(entry_mtime: float) -> bool:
 
 def _sweep_folder(place: Path, session_id: str, named: set[tuple[str, str]]) -> int:
     removed = 0
-    with os.scandir(place) as entries:
-        for entry in list(entries):
+    try:
+        with os.scandir(place) as entries:
+            listed = list(entries)
+    except FileNotFoundError:
+        return 0
+    for entry in listed:
+        try:
             if not entry.is_file(follow_symlinks=False):
                 continue
             temporary = entry.name.endswith(_TEMP_SUFFIX)
-            unnamed = _SHA256.fullmatch(entry.name) and (session_id, entry.name) not in named
+            unnamed = bool(_SHA256.fullmatch(entry.name)) and (session_id, entry.name) not in named
             if not (temporary or unnamed):
                 continue
-            if temporary:
-                try:
-                    young = _young(entry.stat(follow_symlinks=False).st_mtime)
-                except FileNotFoundError:
-                    continue  # an attach moved its own .part file after the listing
-                if young:
-                    continue  # an attach may still be about to rename it
-            try:
-                os.unlink(entry.path)
-            except FileNotFoundError:
-                continue  # an attach moved its own .part file outside the lock
-            removed += 1
+            if temporary and _young(entry.stat(follow_symlinks=False).st_mtime):
+                continue  # an attach may still be about to rename it
+            os.unlink(entry.path)
+        except FileNotFoundError:
+            continue  # an attach moved or another process removed it after the listing
+        removed += 1
     if removed:
         platform_io.fsync_directory(place)
     return removed
@@ -393,11 +414,15 @@ def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
     gone = False
     with os.scandir(root) as sessions:
         for entry in list(sessions):
-            if entry.is_dir(follow_symlinks=False) and _SESSION_ID.fullmatch(entry.name):
+            try:
+                if not (entry.is_dir(follow_symlinks=False) and _SESSION_ID.fullmatch(entry.name)):
+                    continue
                 # read the age before the sweep touches the folder
                 young = _young(entry.stat(follow_symlinks=False).st_mtime)
-                removed += _sweep_folder(Path(entry.path), entry.name, named)
-                gone = (not young and _remove_if_empty(Path(entry.path))) or gone
+            except FileNotFoundError:
+                continue
+            removed += _sweep_folder(Path(entry.path), entry.name, named)
+            gone = (not young and _remove_if_empty(Path(entry.path))) or gone
     if gone:
         platform_io.fsync_directory(root)
     return removed
@@ -406,9 +431,9 @@ def _sweep_root(root: Path, named: set[tuple[str, str]]) -> int:
 def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
     """Sweep under the write lock; the caller must hold no write transaction (waits 30 s)."""
     root = folder / FILES
-    if not root.is_dir() or root.is_symlink():
-        return 0
     try:
+        if not root.is_dir() or root.is_symlink():
+            return 0
         with store.write() as db:
             rows = db.execute("SELECT session_id, sha256 FROM files")
             return _sweep_root(root, {(row[0], row[1]) for row in rows})
