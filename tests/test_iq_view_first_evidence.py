@@ -63,23 +63,24 @@ def test_evidence_check_all_outcomes_and_gaps():
     draft = ev.check_evidence(q, None, (old_p,))
     assert (draft.outcome, draft.label, draft.private_input) == ("draft_run", "no run", False)
     assert files.offers == draft.offers == ("use_files", "draft_run")
-    _ev("2026-10-20", "bad", "unreadable_date")
+    b = ("bad", "20261221", "2026-W01-1", "0001-01-01T00:00:00+05:00", "9999-12-31T23:00:00-05:00")
+    for dt in b:
+        _ev("2026-12-20", dt, "unreadable_date")
     _ev("2026-10-20", "2026-11-01")
     _ev("2026-12-20T01:00:00+09:00", "2026-12-20T12:00:00+00:00")
     _ev("2026-12-20T01:00:00", "2026-12-20T23:00:00")
     _ev("2026-12-20T23:00:00-05:00", "2026-12-21T01:00:00+00:00", None)
     _ev("2026-12-20T01:00:00", "2026-12-20T02:00:00+00:00")
-    _ev("2026-12-20", "20261221", "unreadable_date")
-    _ev("2026-12-20", "2026-W01-1", "unreadable_date")
 
 
 def _rec(db, **kw):
     vf.record(db, **({"owner_id": 7, "point": "direction", "text": "Long", "now": NOW} | kw))
 
 
-def _nf(fn, db, *cases):
+def _nf(fn, db, *cases, e=LookupError, m=None):
+    m = r"^Not found\.$" if m is None and e is LookupError else m
     for kw in cases:
-        with pytest.raises(LookupError, match=r"^Not found\.$"):
+        with pytest.raises(e, match=m):
             fn(db, **kw)
 
 
@@ -90,21 +91,15 @@ def test_view_first_validation_and_non_oracle_errors(tmp_path):
     assert tuple(vf.POINT_LABELS[p] for p in vf.POINTS) == labels
     assert "mode" not in inspect.signature(vf.require_for_step).parameters
     with install.connect(dbp) as db:
-        with pytest.raises(ValueError):
-            _rec(db)
+        _nf(_rec, db, {}, e=ValueError)
         with db:
             db.execute("BEGIN IMMEDIATE")
-            def _bad(exc, *cases):
-                for kw in cases:
-                    with pytest.raises(exc):
-                        _rec(db, **kw)
-            _bad((TypeError, ValueError), *({"owner_id": b} for b in (True, 0, -1, "7")))
+            _nf(_rec, db, *({"owner_id": b} for b in (True, 0, -1, "7")), e=(TypeError, ValueError))
             bads = ("", "   ", "x" * 2001, "a\x00b", "a\x07b", "a\u200bb", "a\ud800b")
-            _bad(ValueError, *({"text": t} for t in bads))
-            _bad(ValueError, {"point": "bad"}, {"chain_id": C1, "thesis_version_id": t2})
-            _bad(TypeError, {"chain_id": C1, "thesis_version_id": True})
-            with pytest.raises(ValueError, match="subject_key"):
-                _rec(db, subject_key="   ")
+            _nf(_rec, db, *({"text": t} for t in bads), e=ValueError)
+            _nf(_rec, db, {"point": "bad"}, {"chain_id": C1, "thesis_version_id": t2}, e=ValueError)
+            _nf(_rec, db, {"chain_id": C1, "thesis_version_id": True}, e=TypeError)
+            _nf(_rec, db, {"subject_key": "   "}, e=ValueError, m="subject_key")
             _nf(_rec, db, {"session_id": "f" * 32}, {"session_id": so}, {"chain_id": "f" * 32})
             _nf(_rec, db, {"owner_id": 8, "chain_id": C1}, {"owner_id": 8, "thesis_version_id": t1})
             _nf(_rec, db, {"thesis_version_id": 99999}, {"chain_id": C1, "thesis_version_id": to})

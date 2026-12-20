@@ -113,8 +113,10 @@ def test_chain_steps_triggers_and_interrupted_restart(tmp_path):
     db_path, s1, _, _, _, _, m1, m2, mo, h1, h2 = _setup(tmp_path)
     sc = "rowid,chain_id,idx,skill_id,depends_on,required_points,state"
     s_row = f"INSERT INTO iq_chain_steps({sc})VALUES(0,?,2,'s','[]','[]','queued')"
+
     def _u(st, m, h, c=None):
         return (st, m, h, c, C1)
+
     with install.connect(db_path) as db:
         _ok(db, _C_INS, (C1, s1, 7, DIG, "auto", None, "use_run", "queued", 1, TS, TS))
         _ok(db, _S_INS, _s(0), _s(1))

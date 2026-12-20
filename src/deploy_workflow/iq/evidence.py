@@ -66,7 +66,7 @@ def _parse_iso_date(raw: str | None) -> date | None:
         if re.fullmatch(r"\d{4}-\d{2}-\d{2}[Tt ]\d{2}:.+", s):
             dt = datetime.fromisoformat(s)
             return dt.astimezone(UTC) if dt.tzinfo is not None else dt
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return None
 

@@ -46,7 +46,6 @@ _TV_OWN = (
     "(NEW.thesis_version_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM thesis_versions tv JOIN"
     " ideas i ON i.id=tv.idea_id WHERE tv.id=NEW.thesis_version_id AND i.owner_id=NEW.owner_id))"
 )
-_INTR = "(OLD.state IS 'stopped' AND OLD.cause IS 'interrupted' AND NEW.state IS 'running')"
 _I = "CREATE UNIQUE INDEX "
 _RE = "SELECT RAISE(ABORT,'row already exists')WHERE EXISTS(SELECT 1 FROM "
 _SESS = "EXISTS(SELECT 1 FROM sessions WHERE id=NEW.session_id AND owner_id=NEW.owner_id)"
@@ -90,21 +89,23 @@ DDL: tuple[str, ...] = (
         "message_id IS NOT NULL OR NEW.hold_id IS NOT NULL;",
         indexes=(_S_IDX,),
         upd="NOT(NEW.rowid IS OLD.rowid AND NEW.chain_id IS OLD.chain_id AND NEW.idx IS OLD.idx AND"
-        " NEW.skill_id IS OLD.skill_id AND NEW.topic_key IS OLD.topic_key AND NEW.depends_on IS"
-        " OLD.depends_on AND NEW.required_points IS OLD.required_points AND NEW.state IS NOT NULL"
-        " AND((OLD.state IS 'queued' AND NEW.state IN('running','needs_you','blocked','stopped'))"
-        "OR(OLD.state IS 'needs_you' AND NEW.state IN('queued','running','blocked','stopped'))OR("
-        "OLD.state IS 'running' AND NEW.state IN('ready','failed','stopped'))OR(OLD.state IS"
-        " 'stopped' AND NEW.state IN('queued','running','blocked'))OR(OLD.state IS 'blocked' AND"
-        f" NEW.state IS 'blocked'))AND(OLD.message_id IS NULL OR NEW.message_id IS OLD.message_id"
-        f" OR {_INTR})AND(OLD.hold_id IS NULL OR NEW.hold_id IS OLD.hold_id OR {_INTR})AND NOT("
-        f"{_INTR} AND(NEW.cause IS NOT NULL OR NEW.message_id IS NULL OR NEW.hold_id IS NULL OR"
-        " NEW.message_id IS OLD.message_id OR NEW.hold_id IS OLD.hold_id))AND(NEW.message_id IS"
-        " NULL OR(EXISTS(SELECT 1 FROM messages WHERE id=NEW.message_id AND session_id=(SELECT"
-        " session_id FROM iq_chains WHERE id=NEW.chain_id))AND NOT EXISTS(SELECT 1 FROM"
-        " iq_chain_steps WHERE message_id=NEW.message_id AND rowid<>OLD.rowid)))AND(NEW.hold_id"
-        " IS NULL OR(NEW.message_id IS NOT NULL AND EXISTS(SELECT 1 FROM holds WHERE id=NEW."
-        "hold_id AND message_id=NEW.message_id))))",
+        " NEW.skill_id IS OLD.skill_id AND NEW.topic_key IS OLD.topic_key AND NEW.depends_on IS OLD"
+        ".depends_on AND NEW.required_points IS OLD.required_points AND NEW.state IS NOT NULL AND(("
+        "OLD.state IS 'queued' AND NEW.state IN('running','needs_you','blocked','stopped'))OR(OLD.s"
+        "tate IS 'needs_you' AND NEW.state IN('queued','running','blocked','stopped'))OR(OLD.state "
+        "IS 'running' AND NEW.state IN('ready','failed','stopped'))OR(OLD.state IS 'stopped' AND NE"
+        "W.state IN('queued','running','blocked'))OR(OLD.state IS 'blocked' AND NEW.state IS 'block"
+        "ed'))AND(OLD.message_id IS NULL OR NEW.message_id IS OLD.message_id OR (OLD.state IS 'stop"
+        "ped' AND OLD.cause IS 'interrupted' AND NEW.state IS 'running'))AND(OLD.hold_id IS NULL OR"
+        " NEW.hold_id IS OLD.hold_id OR (OLD.state IS 'stopped' AND OLD.cause IS 'interrupted' AND "
+        "NEW.state IS 'running'))AND NOT((OLD.state IS 'stopped' AND OLD.cause IS 'interrupted' AND"
+        " NEW.state IS 'running') AND(NEW.cause IS NOT NULL OR NEW.message_id IS NULL OR NEW.hold_i"
+        "d IS NULL OR NEW.message_id IS OLD.message_id OR NEW.hold_id IS OLD.hold_id))AND(NEW.messa"
+        "ge_id IS NULL OR(EXISTS(SELECT 1 FROM messages WHERE id=NEW.message_id AND session_id=(SEL"
+        "ECT session_id FROM iq_chains WHERE id=NEW.chain_id))AND NOT EXISTS(SELECT 1 FROM iq_chain"
+        "_steps WHERE message_id=NEW.message_id AND rowid<>OLD.rowid)))AND(NEW.hold_id IS NULL OR(N"
+        "EW.message_id IS NOT NULL AND EXISTS(SELECT 1 FROM holds WHERE id=NEW.hold_id AND message_"
+        "id=NEW.message_id))))",
     ),
     *_table(
         "iq_view_first",
@@ -116,13 +117,16 @@ DDL: tuple[str, ...] = (
         f"subject_key TEXT,point TEXT NOT NULL CHECK(point IN({_PT})),text TEXT NOT NULL CHECK("
         "typeof(text)='text' AND length(text)BETWEEN 1 AND 2000 AND length(trim(text,' '||char(9)||"
         "char(10)||char(13)))>=1 AND instr(text,char(0))=0),created_at TEXT NOT NULL)",
-        f"{_RE}iq_view_first WHERE rowid=NEW.rowid OR id=NEW.id);SELECT RAISE(ABORT,'owner"
-        f" mismatch')WHERE(NEW.session_id IS NOT NULL AND NOT {_SESS})OR(NEW.chain_id IS NOT NULL"
-        " AND NOT EXISTS(SELECT 1 FROM iq_chains WHERE id=NEW.chain_id AND owner_id=NEW.owner_id))"
-        "OR(NEW.session_id IS NOT NULL AND NEW.chain_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM"
-        f" iq_chains WHERE id=NEW.chain_id AND session_id=NEW.session_id))OR {_TV_OWN} OR(NEW."
-        "chain_id IS NOT NULL AND NEW.thesis_version_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM"
-        " iq_chains WHERE id=NEW.chain_id AND thesis_version_id IS NEW.thesis_version_id));",
+        "SELECT RAISE(ABORT,'row already exists')WHERE EXISTS(SELECT 1 FROM iq_view_first WHERE row"
+        "id=NEW.rowid OR id=NEW.id);SELECT RAISE(ABORT,'owner mismatch')WHERE(NEW.session_id IS NOT"
+        " NULL AND NOT EXISTS(SELECT 1 FROM sessions WHERE id=NEW.session_id AND owner_id=NEW.owner"
+        "_id))OR(NEW.chain_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM iq_chains WHERE id=NEW.chain"
+        "_id AND owner_id=NEW.owner_id))OR(NEW.session_id IS NOT NULL AND NEW.chain_id IS NOT NULL "
+        "AND NOT EXISTS(SELECT 1 FROM iq_chains WHERE id=NEW.chain_id AND session_id=NEW.session_id"
+        "))OR(NEW.thesis_version_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM thesis_versions tv JOI"
+        "N ideas i ON i.id=tv.idea_id WHERE tv.id=NEW.thesis_version_id AND i.owner_id=NEW.owner_id"
+        "))OR(NEW.chain_id IS NOT NULL AND NEW.thesis_version_id IS NOT NULL AND NOT EXISTS(SELECT "
+        "1 FROM iq_chains WHERE id=NEW.chain_id AND thesis_version_id IS NEW.thesis_version_id));",
         indexes=(
             "CREATE INDEX iq_view_first_lookup ON iq_view_first(owner_id,thesis_version_id,point);",
             "CREATE INDEX iq_view_first_session ON iq_view_first(session_id,chain_id,point);",
@@ -146,7 +150,7 @@ DDL: tuple[str, ...] = (
         upd="NOT(NEW.rowid IS OLD.rowid AND NEW.id IS OLD.id AND NEW.session_id IS OLD.session_id"
         " AND NEW.owner_id IS OLD.owner_id AND NEW.issuer_key IS OLD.issuer_key AND NEW.purpose IS"
         " OLD.purpose AND NEW.created_at IS OLD.created_at AND typeof(NEW.rev)='integer' AND"
-        " NEW.rev=OLD.rev+1 AND NOT(OLD.label='private' AND NEW.label='public')AND(OLD."
+        " NEW.rev=OLD.rev+1 AND NOT(OLD.label IS 'private' AND NEW.label IS 'public')AND(OLD."
         "returned_run_id IS NULL OR NEW.returned_run_id IS OLD.returned_run_id)AND(OLD."
         "delivery_digest IS NULL OR NEW.delivery_digest IS OLD.delivery_digest)AND OLD.state<>"
         "'ready')",
