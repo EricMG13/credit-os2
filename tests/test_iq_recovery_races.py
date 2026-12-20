@@ -1,0 +1,400 @@
+"""Task 26b acceptance examples: resume races (scripted runtime, price 1.00)."""
+
+import asyncio
+import logging
+import os
+import threading
+import time
+from decimal import Decimal
+
+import pytest
+import test_iq_runner as base
+
+import proof.iq_scripted_runtime as scripted
+from deploy_workflow.iq import chat, runner, runtime
+from deploy_workflow.iq.chat import Labelled
+from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.iq.spend import Spend
+from deploy_workflow.iq.store import Store
+
+NOW = base.NOW
+ABORT = FORCE = 0.4
+BOUND = ABORT + FORCE + 1.0
+SECRET = base.SECRET
+
+
+@pytest.fixture(autouse=True)
+def _short_bounds(monkeypatch):
+    monkeypatch.setattr(runner, "_ABORT_S", ABORT, raising=False)
+    monkeypatch.setattr(runtime, "_FORCE_S", FORCE)
+    monkeypatch.setattr(runner, "_FORCE_S", FORCE, raising=False)
+
+
+class _Rig(base.Rig):
+    """A runner stack on an existing folder, optionally initialising store and budget."""
+
+    def __init__(self, tmp_path, scripts, *, fresh=True, **options):
+        self.clients = []
+        tools = options.pop("tools", ())
+        inner = scripted.factory(lambda t: scripts.get(t, scripted.Script([])), **options)
+
+        def make(request):
+            self.clients.append(client := inner(request))
+            return client
+
+        if fresh:
+            tmp_path.chmod(0o700)
+            Store(tmp_path)
+        self.store = ChatStore(tmp_path)
+        self.spend = Spend(call=lambda model: Decimal("1.00"))
+        self.waiters = chat.Waiters()
+        self.host = runtime.Runtime(make, tmp_path, {}, idle_s=600.0)
+        self.runner = runner.Runner(
+            self.store,
+            self.host,
+            self.spend,
+            self.waiters,
+            system=base.SYSTEM,
+            clock=lambda: NOW,
+            tools=tools,
+            files=tmp_path,
+        )
+        if fresh:
+            with self.store.write() as db:
+                self.spend.set_budget(db, 1, Decimal("100.00"), base.MODEL, actor_id=7, now=NOW)
+
+
+@pytest.fixture
+def make_rig(tmp_path, monkeypatch):
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    made = []
+
+    def build(scripts, *, tools=(), fresh=True, create_barrier=None):
+        rig = _Rig(tmp_path, scripts, tools=tools, fresh=fresh, create_barrier=create_barrier)
+        made.append(rig)
+        return rig
+
+    yield build
+    for each in made:
+        each.host.close()
+
+
+def _tool(run=lambda _a, _c: Labelled("ok", "public")):
+    return runner.Tool(
+        name="find_issuer",
+        description="Find an issuer.",
+        parameters={"type": "object", "properties": {"n": {"type": "integer"}}},
+        inbound=True,
+        run=run,
+    )
+
+
+def _crash(rig, gate=None):
+    """Drop the old runtime without letting its last act finish the running message."""
+    rig.runner._last_act = lambda *_args, **_kwargs: None
+    if rig.clients:
+        rig.on_loop(lambda: rig.clients[0]._close())
+    if gate is not None:
+        gate.set()
+    rig.until(lambda: not rig.runner._tasks)
+    rig.host.close()
+
+
+def _interrupted_with_call(make_rig, text="First"):
+    entered, gate = threading.Event(), threading.Event()
+
+    def slow(_args, _ctx):
+        entered.set()
+        assert gate.wait(base.WAIT)
+        return Labelled("late", "public")
+
+    steps = (
+        scripted.TurnStart("t-old"),
+        scripted.Call("c1", "find_issuer", {"n": 1}),
+        scripted.Idle(),
+    )
+    r1 = make_rig({text: base.script(*steps)}, tools=(_tool(slow),))
+    ans1 = r1.go(text)
+    assert entered.wait(base.WAIT)
+    _crash(r1, gate)
+    with r1.store.read() as db:
+        sdk_id = chat.session(db, ans1.session_id).sdk_session_id
+    return ans1, sdk_id
+
+
+def _completed_chat(make_rig, text="First", *steps):
+    script = base.script(*(steps or (scripted.TurnStart("t1"), scripted.Idle())))
+    r1 = make_rig({text: script})
+    ans1 = r1.go(text)
+    assert r1.wait(ans1).state == "complete"
+    with r1.store.read() as db:
+        sdk_id = chat.session(db, ans1.session_id).sdk_session_id
+    r1.host.close()
+    return ans1, sdk_id
+
+
+def _inside_bound(r, condition, start=None):
+    started = time.monotonic() if start is None else start
+    r.until(condition)
+    assert time.monotonic() - started < BOUND
+
+
+def _running_ended(r, *answers):
+    return lambda: all(r.message(x).state not in chat.RUNNING for x in answers)
+
+
+def _terminal(r, answer):
+    return [s for s in r.states(answer) if s in base.TERMINAL]
+
+
+def _tasks(monkeypatch):
+    """The task that ran each message's `_acquire`, and the one that made its last act."""
+    seen = {"run": {}, "last": {}}
+    for name, key in (("_acquire", "run"), ("_last_act", "last")):
+        real = getattr(runner.Runner, name)
+
+        def spy(self, message_id, *args, real=real, key=key):
+            seen[key][message_id] = asyncio.current_task()
+            return real(self, message_id, *args)
+
+        monkeypatch.setattr(runner.Runner, name, spy)
+    return seen
+
+
+def _trace_session_calls(monkeypatch):
+    order = []
+    finish = Spend.finish
+
+    def traced_finish(self, db, message_id, *args, **kwargs):
+        order.append(("finish", message_id))
+        return finish(self, db, message_id, *args, **kwargs)
+
+    monkeypatch.setattr(Spend, "finish", traced_finish)
+    for name in ("send", "abort", "disconnect"):
+        real = getattr(scripted.ScriptedSession, name)
+
+        async def traced(self, *args, name=name, real=real):
+            order.append((name, self.session_id, id(self)))
+            return await real(self, *args)
+
+        monkeypatch.setattr(scripted.ScriptedSession, name, traced)
+    return order
+
+
+@pytest.mark.parametrize("hangs", [False, True])
+def test_an_unacknowledged_abort_at_resume_sends_nothing(make_rig, caplog, hangs):
+    caplog.set_level(logging.DEBUG)
+    ans1, sdk_id = _interrupted_with_call(make_rig)
+    on_resume = [scripted.Call("c1", "find_issuer", {"n": 1}, turn="t-old")]
+    scripts = {
+        "": base.script(ack="never", force_stop_hangs=hangs, on_resume=on_resume),
+        "Second": base.script(
+            scripted.TurnStart("t2"),
+            scripted.Delta("Done."),
+            scripted.Charge("r2", base.ONE),
+            scripted.Idle(),
+        ),
+        "Third": base.script(scripted.TurnStart("t3"), scripted.Delta("After."), scripted.Idle()),
+    }
+    r2 = make_rig(scripts, tools=(_tool(),), fresh=False)
+    r2.runner.recover()
+    before_total = r2.total()
+    start = time.monotonic()
+    ans2 = r2.go("Second", ans1.session_id)
+    _inside_bound(r2, lambda: r2.clients and r2.clients[0].force_stopped == 1, start)
+    _inside_bound(r2, _running_ended(r2, ans2), start)
+    done = r2.wait(ans2)
+    session = r2.clients[0].sessions[0]
+    assert (r2.clients[0].resumed, session.session_id, session.sent) == (1, sdk_id, [])
+    assert "c1" not in session.answered
+    assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
+    assert (r2.hold(ans2)[1], r2.total()) == ("released", before_total)
+    assert r2.host.unusable(1) is hangs
+    if hangs:
+        with pytest.raises(runtime.RuntimeUnavailable) as caught:
+            r2.host.run(r2.host.seat(1, base.MODEL)).result(base.WAIT)
+        assert caught.value.reason == "unusable"
+        again = r2.go("Third", ans1.session_id)
+        done_again = r2.wait(again)
+        assert (done_again.state, done_again.cause, r2.hold(again)[1]) == (
+            "failed",
+            "not sent",
+            "released",
+        )
+        assert r2.total() == before_total
+        lines = [x.getMessage() for x in caplog.records if x.name == "deploy_workflow.iq.runner"]
+        assert "IQ set-up failed (RuntimeUnavailable)." in lines
+
+
+def test_transport_loss_during_resume_fails_unsent(make_rig, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    ans1, _ = _completed_chat(
+        make_rig,
+        "First",
+        scripted.TurnStart("t1"),
+        scripted.Charge("r1", base.ONE),
+        scripted.Idle(),
+    )
+
+    async def lost_resume(self, session_id, **options):
+        raise runtime.RuntimeDied(SECRET)
+
+    monkeypatch.setattr(scripted.ScriptedClient, "resume_session", lost_resume)
+    r2 = make_rig({}, fresh=False)
+    r2.runner.recover()
+    before_total = r2.total()
+    ans2 = r2.go("Second", ans1.session_id)
+    done = r2.wait(ans2)
+    assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
+    assert (r2.hold(ans2)[1], r2.total()) == ("released", before_total)
+    assert sum(len(c.sessions) for c in r2.clients) == 0
+    assert _terminal(r2, ans2) == ["failed"]
+    with r2.store.read() as db:
+        assert chat.session(db, ans1.session_id).state == "open"
+    assert SECRET not in caplog.text + r2.dump()
+
+
+def test_a_setup_refusal_leaves_the_chat_open(make_rig, monkeypatch):
+    ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
+    real_resume = scripted.ScriptedClient.resume_session
+    failures = iter(
+        [
+            runtime.RuntimeUnavailable("pause_in_force"),
+            runtime.SeatUnavailable("not_listed"),
+            asyncio.TimeoutError("timed out"),
+        ]
+    )
+
+    async def flaky_resume(self, session_id, **options):
+        if (err := next(failures, None)) is not None:
+            raise err
+        return await real_resume(self, session_id, **options)
+
+    monkeypatch.setattr(scripted.ScriptedClient, "resume_session", flaky_resume)
+    fifth = base.script(
+        scripted.TurnStart("t5"),
+        scripted.Delta("Resumed."),
+        scripted.Charge("r5", base.ONE),
+        scripted.Idle(),
+    )
+    r2 = make_rig({"Fifth": fifth}, fresh=False)
+    r2.runner.recover()
+    for text in ("Second", "Third", "Fourth"):
+        ans = r2.go(text, ans1.session_id)
+        done = r2.wait(ans)
+        assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
+        assert r2.hold(ans)[1] == "released"
+        with r2.store.read() as db:
+            current = chat.session(db, ans1.session_id)
+            assert (current.state, current.sdk_session_id) == ("open", sdk_id)
+    ans5 = r2.go("Fifth", ans1.session_id)
+    done5 = r2.wait(ans5)
+    assert (done5.state, done5.body, done5.host_requests) == ("complete", "Resumed.", 1)
+    assert r2.settled(ans5) == ("settled", Decimal("1.00"))
+    session = r2.clients[0].sessions[0]
+    assert (r2.clients[0].resumed, session.resumed, session.session_id) == (1, True, sdk_id)
+
+
+@pytest.mark.parametrize("notice", [True, False])
+def test_a_terminated_client_with_a_sibling_awaiting_resume(make_rig, monkeypatch, notice):
+    if not notice:
+        monkeypatch.setattr(scripted.ScriptedClient, "on_close", lambda self, handler: None)
+    ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
+    calls, seen = base._finish_spy(monkeypatch), _tasks(monkeypatch)
+    quiet = base.script()
+    scripts = {
+        "a": quiet,
+        "b": quiet,
+        "c": base.script(scripted.TurnStart("tc"), scripted.Delta("x"), scripted.Barrier("c")),
+    }
+    r2 = make_rig(scripts, fresh=False, create_barrier={sdk_id: "b", "s2": "a"})
+    r2.runner.recover()
+    b = r2.go("b", ans1.session_id)
+    r2.until(lambda: r2.clients and r2.clients[0].resumed == 1)
+    a = r2.go("a")
+    r2.until(lambda: r2.clients[0].created == 1)
+    c = r2.go("c")
+    r2.until(lambda: r2.message(c).state == "streaming")
+    start = time.monotonic()
+    assert r2.runner.stop(a.session_id) is True
+    _inside_bound(r2, _running_ended(r2, a, b, c), start)
+    got = [(r2.message(x).state, r2.message(x).cause, r2.hold(x)[1:]) for x in (a, b, c)]
+    assert got == [
+        ("stopped", None, ("released", None, 0)),
+        ("failed", "not sent", ("released", None, 0)),
+        ("interrupted", None, ("unknown", None, 1)),
+    ]
+    r2.on_loop(lambda: None)
+    assert sorted(calls) == sorted(x.id for x in (a, b, c))
+    for x in (a, b, c):
+        assert seen["last"][x.id] is seen["run"][x.id]
+        assert _terminal(r2, x) == [r2.message(x).state]
+    assert r2.states(c)[:2] == ["saved", "sending"]
+    assert r2.clients[0].force_stopped == 1
+    with r2.store.read() as db:
+        assert chat.session(db, b.session_id).state == "open"
+
+
+def test_transport_loss_after_authorisation_on_a_resumed_session(make_rig):
+    ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
+    scripts = {
+        "Second": base.script(
+            scripted.TurnStart("t2"),
+            scripted.Charge("r2", base.ONE, "stop"),
+            scripted.Dies(),
+        )
+    }
+    r2 = make_rig(scripts, fresh=False)
+    r2.runner.recover()
+    ans2 = r2.go("Second", ans1.session_id)
+    done = r2.wait(ans2)
+    r2.until(lambda: r2.clients[0]._closed)
+    r2.on_loop(lambda: None)
+    assert (r2.clients[0].resumed, r2.clients[0].sessions[0].session_id) == (1, sdk_id)
+    assert (done.state, done.cause) == ("interrupted", None)
+    assert r2.states(ans2) == ["saved", "sending", "interrupted"]
+    assert r2.hold(ans2)[1:] == ("unknown", None, 1)
+    assert r2.total() == Decimal("16.00")
+
+
+def test_a_send_after_a_stop_during_resume_gets_its_usage(make_rig, monkeypatch):
+    ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
+    calls, order = base._finish_spy(monkeypatch), _trace_session_calls(monkeypatch)
+    scripts = {
+        "A": base.script(scripted.TurnStart("ta"), scripted.Idle()),
+        "B": base.script(
+            scripted.TurnStart("tb"), scripted.Charge("rb", base.ONE), scripted.Idle()
+        ),
+    }
+    r2 = make_rig(scripts, fresh=False, create_barrier={sdk_id: "a"})
+    r2.runner.recover()
+    a = r2.go("A", ans1.session_id)
+    r2.until(lambda: r2.clients and r2.clients[0].resumed == 1)
+    assert r2.runner.stop(a.session_id) is True
+    with r2.store.write() as db, pytest.raises(chat.Running):
+        session = chat.session(db, a.session_id)
+        r2.spend.send(db, session, rev=session.rev, text="B", **base.SEND)
+    with r2.store.read() as db:
+        assert len(chat.transcript(db, a.session_id)) == 4
+    r2.clients[0].release("a")
+    assert r2.wait(a).state == "stopped"
+    assert (r2.hold(a)[1], _terminal(r2, a)) == ("released", ["stopped"])
+    b = r2.go("B", a.session_id)
+    done_b = r2.wait(b)
+    assert (done_b.state, done_b.host_requests) == ("complete", 1)
+    assert r2.settled(b) == ("settled", Decimal("1.00"))
+    assert base._charge(r2, "rb") == (r2.hold(b)[0], 0, Decimal("1.00"))
+    with r2.store.read() as db:
+        own = chat.session(db, a.session_id)
+        assert r2.spend.unattributed(db) == 0
+    assert (own.sdk_session_id, own.generation) == (sdk_id, 3)
+    session_a, session_b = r2.clients[0].sessions
+    assert (session_a.sent, session_b.sent, bool(session_b._handlers)) == ([], ["B"], True)
+    finish_a = order.index(("finish", a.id))
+    before_a, after_a = order[:finish_a], order[finish_a + 1 :]
+    assert ("disconnect", sdk_id, id(session_a)) in before_a
+    assert id(session_a) not in [item[2] for item in after_a if len(item) == 3]
+    assert ("disconnect", sdk_id, id(session_b)) not in after_a
+    assert ("send", sdk_id, id(session_a)) not in order
+    assert [x for x in calls if x in (a.id, b.id)] == [a.id, b.id]
