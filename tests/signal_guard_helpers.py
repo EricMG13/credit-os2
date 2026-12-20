@@ -66,9 +66,26 @@ def _ans(req: Any) -> Any:
     return fakes.ok(fakes.labels_reply([fakes.label(int(item["id"])) for item in _items(req)]))
 
 
+class _BarrierHandle:
+    """Counts caller waits so normal exit joins before aborting without hanging if skipped."""
+
+    def __init__(self, barrier: threading.Barrier) -> None:
+        self._barrier = barrier
+        self.waits = 0
+
+    def wait(self) -> int:
+        self.waits += 1
+        return self._barrier.wait()
+
+    def abort(self) -> None:
+        self._barrier.abort()
+
+
 @contextmanager
-def _barrier(root: Path, sid: int, kind: str) -> Iterator[threading.Barrier]:
-    bar, err = threading.Barrier(2, timeout=5.0), []
+def _barrier(root: Path, sid: int, kind: str) -> Iterator[_BarrierHandle]:
+    bar = threading.Barrier(2, timeout=5.0)
+    err: list[Exception] = []
+    handle = _BarrierHandle(bar)
     field = "ai_permitted" if kind == "ai" else "shared_excerpt_permitted"
 
     def worker() -> None:
@@ -83,9 +100,11 @@ def _barrier(root: Path, sid: int, kind: str) -> Iterator[threading.Barrier]:
     thread = threading.Thread(target=worker)
     thread.start()
     try:
-        yield bar
-        thread.join(timeout=5.0)
+        yield handle
+        if handle.waits >= 2:
+            thread.join(timeout=5.0)
     finally:
         bar.abort()
         thread.join(timeout=5.0)
+    assert not thread.is_alive()
     assert err == []

@@ -65,7 +65,7 @@ Hover on a neutral surface (table row, navigation item, secondary button) is `su
 | `border-control` | `#71717A` | Neutral D1 | Edge colour of inputs and the secondary button; chart baseline |
 | `border-container` | `#D4D4D8` | Neutral L6 | A source's stronger container border: alert, featured icon, file icon (decorative) |
 | `connector` | `#A1A1AA` | Neutral L4 | Connector dots and lines between entries of an activity feed or timeline (decorative) |
-| `border-gap` | `#8E8E96` | Reef D8 | Dashed edge of a gap state (3.25:1 on white) |
+| `border-gap` | `#8E8E96` | Neutral gray | Dashed edge of a gap state (3.25:1 on white) |
 | `border-strong` | `#0A0A0A` | Navy | Rare emphasis |
 
 ### Status
@@ -89,7 +89,7 @@ it rates how much the gap matters, and the gap itself keeps its own form.
 
 | State | Wording | Drawn as |
 | :--- | :--- | :--- |
-| Gap | "Not established for this run" | A hatched dashed panel: diagonal white and `#FAFAFA` hatch, 1px dashed `#8E8E96` edge, violet text `#52525B` (Neutral D5), dashed ring. The inline badge form (same text, edge and ring) appears only in a table cell or on a chart |
+| Gap | "Not established for this run" | A hatched dashed panel: diagonal white and `#FAFAFA` hatch, 1px dashed `#8E8E96` edge, neutral text `#52525B` (Neutral D5), dashed ring. The inline badge form (same text, edge and ring) appears only in a table cell or on a chart |
 | Blocked module | "Not assessable" | Neutral badge (`#52525B` on `#F4F4F5`) with a slashed circle, always with one sentence saying why |
 | Missing figure | "n.a." | The text itself in `text-tertiary`, right-aligned like a number. Never 0, never a badge |
 | Missing value in a chart | "n.a." | No mark is drawn. A bar slot stays empty with "n.a." in `text-tertiary` on the baseline; a line breaks and is not joined across the gap. Never drawn at zero |
@@ -417,7 +417,7 @@ out; a seventh series folds into Other.
 | :--- | :--- | :--- | ---: | ---: | :--- |
 | 1 | Blue 700 | `#1D4ED8` | 6.70 | 79 | Solid, circle marker |
 | 2 | Plum | `#341B55` | 14.64 | 41 | Dashed, square marker |
-| 3 | Reef D8 | `#8E8E96` | 3.25 | 143 | Solid, triangle marker |
+| 3 | Neutral gray | `#8E8E96` | 3.25 | 143 | Solid, triangle marker |
 | 4 | Orange D3 | `#EA580C` | 3.56 | 123 | Dotted, diamond marker |
 | 5 | Violet | `#6D4BB5` | 6.32 | 97 | Long-dashed, ring marker |
 | 6 | Light blue | `#4F93F7` | 3.07 | 138 | Dash-dot, cross marker |

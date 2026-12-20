@@ -42,7 +42,7 @@ def _replace_once(path: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new), encoding="utf-8")
 
 
-RETIRED_PACKAGE = "ms" + "al"  # built from parts: test_retired_identity_removal greps the literal
+RETIRED_PACKAGE = "msal"
 
 
 def _restore_audit_time_python_manifests(tree: Path) -> None:
@@ -55,12 +55,12 @@ def _restore_audit_time_python_manifests(tree: Path) -> None:
         '    "github-copilot-sdk==1.0.28",\n]',
         f'    "github-copilot-sdk==1.0.28",\n    "{RETIRED_PACKAGE}==1.39.0",\n]',
     )
-    # The tool reads only each lock entry's name and version, so only that package's block returns.
-    _replace_once(
-        tree / "uv.lock",
-        '[[package]]\nname = "msgpack"\nversion',
-        f'[[package]]\nname = "{RETIRED_PACKAGE}"\nversion = "1.39.0"\n\n'
-        '[[package]]\nname = "msgpack"\nversion',
+    # The tool reads only each lock entry's name and version, so appending a block suffices.
+    lock_path = tree / "uv.lock"
+    lock_text = lock_path.read_text(encoding="utf-8").rstrip("\n")
+    lock_path.write_text(
+        f'{lock_text}\n\n[[package]]\nname = "{RETIRED_PACKAGE}"\nversion = "1.39.0"\n',
+        encoding="utf-8",
     )
     _replace_once(pyproject, ', "bandit==1.9.4"', "")
     _replace_once(pyproject, ', "pip-audit==2.10.1"', "")

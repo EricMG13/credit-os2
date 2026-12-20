@@ -26,23 +26,57 @@ def test_compare_refuses_a_run_that_does_not_exist(
     assert not out.exists()
 
 
-def test_compare_refuses_a_run_without_its_call_log(tmp_path: Path) -> None:
+def test_compare_refuses_a_run_without_workflow_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     run = tmp_path / "run"
-    run.mkdir()
+    (run / "live").mkdir(parents=True)
+    (run / "live" / "calls.jsonl").write_text('{"module_id":"CP-0"}\n', encoding="utf-8")
     out = tmp_path / "cmp"
     assert _compare("--runs", str(run), "--out", str(out)) == 2
+    assert "workflow.json" in capsys.readouterr().err
     assert not out.exists()
 
 
-def test_compare_refuses_a_module_golden_that_is_not_a_file(tmp_path: Path) -> None:
+def test_compare_refuses_a_run_without_its_call_log(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "workflow.json").write_text("{}", encoding="utf-8")
+    out = tmp_path / "cmp"
+    assert _compare("--runs", str(run), "--out", str(out)) == 2
+    assert "live/calls.jsonl" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("content", ["", "   \n\t\n"])
+def test_compare_refuses_a_run_with_empty_call_log(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+) -> None:
     run = tmp_path / "run"
     (run / "live").mkdir(parents=True)
-    (run / "live" / "calls.jsonl").write_text("", encoding="utf-8")
+    (run / "workflow.json").write_text("{}", encoding="utf-8")
+    (run / "live" / "calls.jsonl").write_text(content, encoding="utf-8")
+    out = tmp_path / "cmp"
+    assert _compare("--runs", str(run), "--out", str(out)) == 2
+    assert "calls.jsonl" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_compare_refuses_a_module_golden_that_is_not_a_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    (run / "live").mkdir(parents=True)
+    (run / "workflow.json").write_text("{}", encoding="utf-8")
+    (run / "live" / "calls.jsonl").write_text('{"module_id":"CP-0"}\n', encoding="utf-8")
     out = tmp_path / "cmp"
     rc = _compare(
         "--runs", str(run), "--out", str(out), "--module-golden", str(tmp_path / "typo.json")
     )
     assert rc == 2
+    assert "--module-golden" in capsys.readouterr().err
     assert not out.exists()
 
 

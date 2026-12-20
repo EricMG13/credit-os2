@@ -33,6 +33,8 @@ RETIRED_PACKAGE = "ms" + "al"
                 "pyproject.toml",
                 "uv.lock",
                 ":(exclude)web/src/front/keys/forbidden-terms.json",
+                # Frozen 2026-11-16 audit-time manifest fixture in test_final_audit_tools.py.
+                ":(exclude)tests/test_final_audit_tools.py",
             ),
         ),
         (

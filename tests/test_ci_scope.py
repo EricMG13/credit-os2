@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess  # nosec B404
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -416,8 +417,6 @@ def test_list_tests_prints_one_path_per_line(capsys):
 # Files that name a documentation path without reading the repository's copy.
 NAMES_ONLY = frozenset(
     {
-        # reads docs/rulings at run time; tests/model/test_gate.py (listed) covers every ruling
-        "src/deploy_workflow/model/adapter.py",
         "apps/issuer-library/packaging/build.py",  # its own README.md
         "tests/test_dev_done_gate.py",  # a fixture repository's
         "tests/test_dev_ledger.py",  # a fixture repository's, and git history
@@ -432,31 +431,97 @@ NAMES_ONLY = frozenset(
     }
 )
 
+# Production modules that read a skippable documentation path at run time, where a listed test
+# in `ci_scope.TESTS_WHEN_SKIPPED` exercises that documentation surface.
+COVERED_BY_SKIPPED_TESTS = frozenset(
+    {
+        # reads docs/rulings at run time; tests/model/test_gate.py (listed) covers every ruling
+        "src/deploy_workflow/model/adapter.py",
+    }
+)
 
-def _strings(nodes):
+
+def _strings(nodes: Sequence[ast.expr]) -> list[str]:
     return [n.value for n in nodes if isinstance(n, ast.Constant) and isinstance(n.value, str)]
 
 
-def _named_paths(node):
-    """Strings a node names as a path: a constant; a call joining two or more string
-    arguments (`_read("docs", "x.md")`); or a `/` chain's string operands
-    (`ROOT / "docs" / "x")`."""
+def _is_str_constant(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _is_path_join_call(node: ast.Call) -> bool:
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id in ("join", "joinpath")
+    if isinstance(func, ast.Attribute):
+        if func.attr == "joinpath":
+            return True
+        return func.attr == "join" and not isinstance(func.value, ast.Constant)
+    return False
+
+
+def _chain_paths(items: Sequence[ast.expr]) -> list[str]:
+    index = 0
+    while index < len(items) and not _is_str_constant(items[index]):
+        index += 1
+    parts: list[str] = []
+    while index < len(items):
+        item = items[index]
+        if isinstance(item, ast.Constant) and isinstance(item.value, str):
+            parts.append(item.value)
+            index += 1
+        else:
+            break
+    if not parts:
+        return []
+    joined = "/".join(parts)
+    if index < len(items):
+        return [f"{joined}/"]
+    if len(parts) >= 2 or not _is_str_constant(items[0]):
+        return [joined]
+    return []
+
+
+def _named_paths(node: ast.AST) -> list[str]:
+    """Strings a node names as a path: a constant; a call joining string arguments
+    (`_read("docs", "x.md")`, `os.path.join(ROOT, "docs", ...)`, `ROOT.joinpath("docs", ...)`);
+    or a `/` chain's string operands (`ROOT / "docs" / "x"`, `ROOT / "docs" / var`)."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     if isinstance(node, ast.Call):
+        if _is_path_join_call(node):
+            return _chain_paths(node.args)
         parts = _strings(node.args)
         if len(parts) >= 2 and len(parts) == len(node.args):
             return ["/".join(parts)]
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        chain, cur = [], node
+        chain: list[ast.expr] = []
+        cur: ast.expr = node
         while isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Div):
             chain.append(cur.right)
             cur = cur.left
         chain.append(cur)
-        parts = _strings(reversed(chain))
-        if len(parts) >= 2 or (parts and not isinstance(cur, ast.Constant)):
-            return ["/".join(parts)] if parts else []
+        chain.reverse()
+        return _chain_paths(chain)
     return []
+
+
+def _unlisted_doc_refs(source: str, docs: dict[str, str]) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for node in ast.walk(ast.parse((ROOT / source).read_text(encoding="utf-8"))):
+        for candidate in _named_paths(node):
+            named = candidate.split(" § ")[0]
+            if named in docs:
+                found.append((source, docs[named]))
+                continue
+            prefix = named.rstrip("/") + "/"
+            if (
+                not isinstance(node, ast.Constant)
+                and "/" in named
+                and any(path.startswith(prefix) for path in docs if "/" in path)
+            ):
+                found.append((source, prefix))
+    return found
 
 
 def test_every_file_naming_a_skippable_doc_is_listed():
@@ -470,43 +535,33 @@ def test_every_file_naming_a_skippable_doc_is_listed():
         name = path.rsplit("/", 1)[-1]
         if name.startswith("2026-"):
             docs.setdefault(name, path)
-    unlisted = []
+    exempt = set(ci_scope.TESTS_WHEN_SKIPPED) | NAMES_ONLY | COVERED_BY_SKIPPED_TESTS
+    unlisted: list[tuple[str, str]] = []
     for source in tracked:
         top = source.split("/")[0]
-        if not source.endswith(".py") or top not in (
+        if source.endswith(".py") and top in {
             "apps",
             "proof",
             "react_frontend",
             "src",
             "tests",
             "tools",
-        ):
-            continue
-        if source in ci_scope.TESTS_WHEN_SKIPPED or source in NAMES_ONLY:
-            continue
-        for node in ast.walk(ast.parse((ROOT / source).read_text(encoding="utf-8"))):
-            for candidate in _named_paths(node):
-                named = candidate.split(" § ")[0]
-                if named in docs:
-                    unlisted.append((source, docs[named]))
-                elif (
-                    not isinstance(node, ast.Constant)
-                    and "/" in named
-                    and any(path.startswith(named + "/") for path in docs if "/" in path)
-                ):
-                    unlisted.append((source, named + "/"))
+        }:
+            if source not in exempt:
+                unlisted.extend(_unlisted_doc_refs(source, docs))
     assert unlisted == []
 
 
 def test_every_web_file_a_python_file_names_runs_the_shards():
     """A literal `web/...` path to a real file is a reader unless declared above."""
     tracked = set(_git(ROOT, "ls-files").splitlines())
+    exempt = set(ci_scope.TESTS_WHEN_SKIPPED) | NAMES_ONLY | COVERED_BY_SKIPPED_TESTS
     unlisted = []
     for source in sorted(tracked):
         top = source.split("/")[0]
         if not source.endswith(".py") or top not in ("react_frontend", "src", "tests", "tools"):
             continue
-        if source in ci_scope.TESTS_WHEN_SKIPPED or source in NAMES_ONLY:
+        if source in exempt:
             continue
         for node in ast.walk(ast.parse((ROOT / source).read_text(encoding="utf-8"))):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -514,6 +569,24 @@ def test_every_web_file_a_python_file_names_runs_the_shards():
                 if named in tracked and ci_scope.scope(modified(named)) == WEB_ONLY:
                     unlisted.append((source, named))
     assert unlisted == []
+
+
+@pytest.mark.parametrize(
+    ("expr", "expected"),
+    [
+        ('os.path.join(ROOT, "docs", "rulings", "x.md")', ["docs/rulings/x.md"]),
+        ('os.path.join(ROOT, "docs", var)', ["docs/"]),
+        ('ROOT.joinpath("docs", "rulings", "x.md")', ["docs/rulings/x.md"]),
+        ('ROOT.joinpath("docs", var)', ["docs/"]),
+        ('ROOT / "docs" / var', ["docs/"]),
+        ('ROOT / "docs" / "rulings" / var', ["docs/rulings/"]),
+        ('repo / "docs"', ["docs"]),
+        ('",".join(["docs", "x.md"])', []),
+    ],
+)
+def test_named_paths_detects_join_and_slash_doc_expressions(expr: str, expected: list[str]) -> None:
+    tree = ast.parse(expr, mode="eval")
+    assert _named_paths(tree.body) == expected
 
 
 def _jobs() -> dict:
