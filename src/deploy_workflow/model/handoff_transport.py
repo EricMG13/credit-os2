@@ -46,6 +46,11 @@ def _heading_manifest(raw: bytes) -> tuple[list[dict[str, int | str | bool]], in
     return headings, count
 
 
+def heading_manifest(raw: bytes) -> tuple[list[dict[str, int | str | bool]], int]:
+    """Return bounded headings, exact UTF-8 byte offsets, and total heading count."""
+    return _heading_manifest(raw)
+
+
 def heading_index(raw: bytes) -> list[dict[str, int | str | bool]]:
     """Return bounded headings and exact UTF-8 byte offsets without exposing a file path."""
     return _heading_manifest(raw)[0]
