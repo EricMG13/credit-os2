@@ -55,13 +55,14 @@ _SOURCE_SQL = (
 _STORY_SQL = "SELECT id, source_id, title, summary FROM stories WHERE id = ?"
 _URL_TAIL = r"[^\s<>\"')\]]+"
 _COMMON_TLDS = (
-    "com|net|org|edu|gov|int|io|co|ly|uk|de|fr|eu|ca|au|jp|cn|ch|nl|ie|be|es|se|dk|fi|ru|br|"
-    "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
+    "com|net|org|edu|gov|int|info|biz|app|dev|news|xyz|online|site|tech|"
+    "finance|markets|financial|media|press|blog|cloud|link"
 )
-# A scheme-less lowercase host ends in any two-letter label (every ccTLD), a listed TLD or one of
-# two more the short-link tests pin; a longer unlisted label ("net.debt/EBITDA") is prose.
-_LOWER_TLDS = f"[a-z]{{2}}|{_COMMON_TLDS}|finance|markets"
-_LONG_TLDS = "|".join(t for t in _COMMON_TLDS.split("|") if len(t) > 2)
+# A scheme-less host ends in any lowercase two-letter label (every ccTLD; uppercase two-letter
+# suffixes like SAP.DE/ADS.DE are exchange/entity prose) or a listed 3+ letter gTLD (matched
+# case-insensitively via _LONG_TLDS; unlisted labels like "net.debt/EBITDA" stay prose).
+_LOWER_TLDS = r"[a-z]{2}"
+_LONG_TLDS = _COMMON_TLDS
 _A_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOST_END = r"\.?(?=/[^\s/]|[?#][^\s]|:\d{1,5}(?!\d))"
 _BARE_TAIL = r"[A-Za-z0-9\-._~:/?#\[\]@!$&*+,;=%]*"

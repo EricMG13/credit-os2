@@ -2009,9 +2009,12 @@ class Driver:
     def _interrupt(self) -> None:
         with self._lock:
             for child in self._children:
-                child.kill()  # first: the unreaped leader keeps its pgid valid for the group kill
                 if child.returncode is None:
                     _kill_group(child)  # its own session: reaches its tests and shells too
+                    try:
+                        child.kill()
+                    except OSError as error:
+                        print(f"host Codex driver: child kill failed: {error}", file=sys.stderr)
 
     def _stop_batch(self, futures: Sequence[Future[None]]) -> None:
         # Also close the gates when cleanup starts from a non-signal exception.

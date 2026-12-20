@@ -1157,6 +1157,13 @@ class _Board:
 class _PersistenceDrainTimeout(TimeoutError):
     """An admitted artifact write did not finish within the shutdown bound."""
 
+    def __init__(self, modules: Collection[str] = ()) -> None:
+        self.modules = frozenset(modules)
+        names = ", ".join(sorted(self.modules))
+        super().__init__(
+            f"unpurged affected modules: {names}" if names else "artifact writes did not drain"
+        )
+
 
 class _Threads:
     """One daemon worker per module. The scheduler bounds unfinished module exchanges and
@@ -1337,6 +1344,7 @@ class _ModuleLoop:
     shutdown_purge: tuple["_RunWriter", Callable[["_ModuleLoop"], None]] | None = None
     foreground_purge_done: threading.Event = field(default_factory=threading.Event)
     purged_modules: set[str] = field(default_factory=set)
+    unpurged_modules: set[str] = field(default_factory=set)
 
     @contextlib.contextmanager
     def _persist(self, module_id: str) -> Iterator[None]:
@@ -1355,7 +1363,7 @@ class _ModuleLoop:
                 else:
                     self._writers_by_module[module_id] = left
                 if not self._active_writers:
-                    self._persistence_changed.notify()
+                    self._persistence_changed.notify_all()
 
     def stop_persistence(self) -> frozenset[str]:
         """Refuse new writes and wait for the open ones; return the modules still writing."""
@@ -2196,10 +2204,14 @@ def _purge_unpublished_on_revocation(
     held = modules.stop_persistence()
     directory = modules.directory
     all_affected = modules.affected_modules_on_revocation() | modules.purged_modules
+    unpurged_held = held & all_affected
     affected = all_affected - modules.purged_modules - held
+    if hasattr(modules, "unpurged_modules"):
+        modules.unpurged_modules.clear()
+        modules.unpurged_modules.update(unpurged_held)
     if not affected and modules.purged_modules:
-        if held:
-            raise _PersistenceDrainTimeout
+        if unpurged_held:
+            raise _PersistenceDrainTimeout(unpurged_held)
         return
     staging, delivery_manifest = pending
     _purge_live_tree(directory, affected)
@@ -2219,8 +2231,8 @@ def _purge_unpublished_on_revocation(
         (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
     _purge_staging(staging, delivery_manifest)
     modules.purged_modules.update(affected)
-    if held:
-        raise _PersistenceDrainTimeout
+    if unpurged_held:
+        raise _PersistenceDrainTimeout(unpurged_held)
 
 
 def _purge_after_stop(
@@ -2229,8 +2241,13 @@ def _purge_after_stop(
     """Preserve the launch's stop if cleanup fails. A deferred failure is also logged."""
     try:
         purge()
-    except _PersistenceDrainTimeout:
+    except _PersistenceDrainTimeout as incomplete:
         note = "revocation purge incomplete: artifact writes did not drain"
+        if incomplete.modules:
+            log.warning(
+                "revocation purge incomplete; unpurged affected modules: %s",
+                ", ".join(sorted(incomplete.modules)),
+            )
     except (Exception, KeyboardInterrupt) as failed:  # noqa: BLE001 -- preserve the stop
         note = f"revocation purge failed: {type(failed).__name__}"
     else:

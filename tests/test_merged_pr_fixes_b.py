@@ -249,6 +249,95 @@ def test_a_matching_leftover_copy_is_accepted(tmp_path: Path) -> None:
     assert _version(path) == "4"
 
 
+def _copy_v3_backup(path: Path, backup: Path) -> None:
+    live = sqlite3.connect(path)
+    with sqlite3.connect(backup) as dest:
+        live.backup(dest)
+    dest.close()
+    live.close()
+    backup.chmod(0o600)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX links and modes")
+def test_a_hard_link_to_the_live_store_at_the_backup_path_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    os.link(path, folder / "accounts.db.before-v4")
+    with pytest.raises(store.StoreError, match="move that old copy aside"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_linux_acl_on_an_existing_backup_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    backup = folder / "accounts.db.before-v4"
+    _copy_v3_backup(path, backup)
+
+    def fake_listxattr(target: object = None, *, follow_symlinks: bool = True) -> list[str]:
+        return ["system.posix_acl_access"] if str(target) == str(backup) else []
+
+    monkeypatch.setattr(store.sys, "platform", "linux")
+    monkeypatch.setattr(store.os, "listxattr", fake_listxattr, raising=False)
+    with pytest.raises(store.StoreError, match="access-control list"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+def test_an_existing_backup_with_sidecar_file_is_refused(tmp_path: Path, suffix: str) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    backup = folder / "accounts.db.before-v4"
+    _copy_v3_backup(path, backup)
+    backup.with_name(backup.name + suffix).write_bytes(b"")
+    with pytest.raises(store.StoreError, match="move that old copy aside"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
+def test_a_wal_mode_existing_backup_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path)
+    backup = folder / "accounts.db.before-v4"
+    _copy_v3_backup(path, backup)
+    wal_backup = sqlite3.connect(backup)
+    wal_backup.execute("PRAGMA journal_mode=WAL")
+    wal_backup.close()
+    backup.chmod(0o600)
+    with pytest.raises(store.StoreError, match="move that old copy aside"):
+        store.open_db(folder)
+    assert _version(path) == "3"
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="requires O_NOFOLLOW")
+def test_fsync_path_uses_o_nofollow_on_posix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "file.db"
+    target.write_bytes(b"ok")
+    seen_flags: list[int] = []
+    real_open = os.open
+
+    def recording_open(file: object, flags: int, *args: int) -> int:
+        seen_flags.append(flags)
+        return real_open(file, flags, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(store, "_IS_WINDOWS", False)
+    monkeypatch.setattr(store.os, "open", recording_open)
+    store._fsync_path(target)
+    assert seen_flags and seen_flags[0] & os.O_NOFOLLOW == os.O_NOFOLLOW
+
+
 def test_unbuilt_front_page_error_names_the_env_var(tmp_path: Path) -> None:
     root = tmp_path / "shared"
     root.mkdir()
