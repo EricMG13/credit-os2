@@ -24,7 +24,7 @@ def _start(fn: Callable[[], None], errors: list[Exception]) -> threading.Thread:
     def run() -> None:
         try:
             fn()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- collected and asserted empty below
             errors.append(exc)
 
     thread = threading.Thread(target=run)
@@ -147,10 +147,9 @@ def test_refcount_cleans_up_idle_locks(monkeypatch: pytest.MonkeyPatch) -> None:
     locks = SessionLocks()
     session_id = "c" * 32
 
-    with pytest.raises(RuntimeError, match="boom"):
-        with locks.hold(session_id):
-            assert locks._entries[session_id].count == 1
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"), locks.hold(session_id):
+        assert locks._entries[session_id].count == 1
+        raise RuntimeError("boom")
     assert locks._entries == {}
 
     _assert_concurrent_waiter_cleanup(locks, session_id)
@@ -161,10 +160,9 @@ def test_refcount_cleans_up_idle_locks(monkeypatch: pytest.MonkeyPatch) -> None:
             with locks.hold(sid):
                 assert locks._entries[sid].count == 1
         else:
-            with pytest.raises(ValueError, match="expected"):
-                with locks.hold(sid):
-                    assert locks._entries[sid].count == 1
-                    raise ValueError("expected")
+            with pytest.raises(ValueError, match="expected"), locks.hold(sid):
+                assert locks._entries[sid].count == 1
+                raise ValueError("expected")
     assert locks._entries == {}
 
     class _FailingLock:
@@ -175,9 +173,8 @@ def test_refcount_cleans_up_idle_locks(monkeypatch: pytest.MonkeyPatch) -> None:
             raise AssertionError("release must not be called when acquire fails")
 
     monkeypatch.setattr(session_locks, "threading", SimpleNamespace(Lock=_FailingLock))
-    with pytest.raises(RuntimeError, match="acquire failed"):
-        with locks.hold(session_id):
-            pass
+    with pytest.raises(RuntimeError, match="acquire failed"), locks.hold(session_id):
+        pass
     assert locks._entries == {}
 
 
@@ -205,9 +202,8 @@ def test_invalid_session_id_is_refused() -> None:
         with pytest.raises(ValueError):
             locks.hold(bad)
         assert locks._entries == {}
-        with pytest.raises(ValueError):
-            with locks.hold(bad):
-                pass
+        with pytest.raises(ValueError), locks.hold(bad):
+            pass
         assert locks._entries == {}
 
     with locks.hold(valid):
