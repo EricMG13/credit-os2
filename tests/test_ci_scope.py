@@ -452,12 +452,24 @@ def _is_str_constant(node: ast.expr) -> bool:
 def _is_path_join_call(node: ast.Call) -> bool:
     func = node.func
     if isinstance(func, ast.Name):
-        return func.id in ("join", "joinpath")
+        return func.id in ("join", "joinpath", "Path", "PurePath", "PosixPath")
     if isinstance(func, ast.Attribute):
-        if func.attr == "joinpath":
+        if func.attr in ("joinpath", "Path", "PurePath", "PosixPath"):
             return True
         return func.attr == "join" and not isinstance(func.value, ast.Constant)
     return False
+
+
+def _path_items(node: ast.expr) -> list[ast.expr]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return [*_path_items(node.left), *_path_items(node.right)]
+    if isinstance(node, ast.Call) and _is_path_join_call(node):
+        func = node.func
+        arg_items = [item for arg in node.args for item in _path_items(arg)]
+        if isinstance(func, ast.Attribute) and func.attr == "joinpath":
+            return [*_path_items(func.value), *arg_items]
+        return arg_items
+    return [node]
 
 
 def _chain_paths(items: Sequence[ast.expr]) -> list[str]:
@@ -484,25 +496,19 @@ def _chain_paths(items: Sequence[ast.expr]) -> list[str]:
 
 def _named_paths(node: ast.AST) -> list[str]:
     """Strings a node names as a path: a constant; a call joining string arguments
-    (`_read("docs", "x.md")`, `os.path.join(ROOT, "docs", ...)`, `ROOT.joinpath("docs", ...)`);
-    or a `/` chain's string operands (`ROOT / "docs" / "x"`, `ROOT / "docs" / var`)."""
+    (`_read("docs", "x.md")`, `os.path.join(ROOT, "docs", ...)`, `Path(ROOT, "docs", ...)`,
+    `ROOT.joinpath("docs", ...)`); or a `/` chain's string operands
+    (`ROOT / "docs" / "x"`, `ROOT / "docs" / var`, `(ROOT / "docs").joinpath(var)`)."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value]
     if isinstance(node, ast.Call):
         if _is_path_join_call(node):
-            return _chain_paths(node.args)
+            return _chain_paths(_path_items(node))
         parts = _strings(node.args)
         if len(parts) >= 2 and len(parts) == len(node.args):
             return ["/".join(parts)]
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        chain: list[ast.expr] = []
-        cur: ast.expr = node
-        while isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Div):
-            chain.append(cur.right)
-            cur = cur.left
-        chain.append(cur)
-        chain.reverse()
-        return _chain_paths(chain)
+        return _chain_paths(_path_items(node))
     return []
 
 
@@ -576,8 +582,15 @@ def test_every_web_file_a_python_file_names_runs_the_shards():
     [
         ('os.path.join(ROOT, "docs", "rulings", "x.md")', ["docs/rulings/x.md"]),
         ('os.path.join(ROOT, "docs", var)', ["docs/"]),
+        ('Path(ROOT, "docs", "rulings", "x.md")', ["docs/rulings/x.md"]),
+        ('Path(ROOT, "docs", var)', ["docs/"]),
+        ('pathlib.Path(ROOT, "docs", var)', ["docs/"]),
         ('ROOT.joinpath("docs", "rulings", "x.md")', ["docs/rulings/x.md"]),
         ('ROOT.joinpath("docs", var)', ["docs/"]),
+        ('(ROOT / "docs").joinpath(var)', ["docs/"]),
+        ('(ROOT / "docs").joinpath("rulings", "x.md")', ["docs/rulings/x.md"]),
+        ('Path("docs").joinpath(var)', ["docs/"]),
+        ('Path(ROOT, "docs") / var', ["docs/"]),
         ('ROOT / "docs" / var', ["docs/"]),
         ('ROOT / "docs" / "rulings" / var', ["docs/rulings/"]),
         ('repo / "docs"', ["docs"]),

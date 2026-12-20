@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import time
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -265,3 +267,45 @@ def test_fmt1_withholds_vendor_digest_prose_while_permitted(tmp_path: Path) -> N
         fmt2 = snapshot.build(db, USER, NOW, fmt=2, service=svc)["scenes"][0]["snapshot"]
         dump2 = json.dumps([fmt2["digests"], fmt2["feed"]["digests"]])
         assert "VEN-PROSE-LEAD" in dump2 and "VEN-PROSE-BODY" in dump2
+
+
+def test_barrier_aborts_immediately_when_wait_skipped_and_checks_alive_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with closing(_db(tmp_path)) as db:
+        sid, _ = _ven(db, "guard.com", "GuardTitle", "GuardBody")
+    for waits in (0, 1):
+        start = time.monotonic()
+        with pytest.raises(AssertionError):
+            with _barrier(tmp_path, sid, "ai") as bar:
+                if waits == 1:
+                    bar.wait()
+        assert time.monotonic() - start < 2.0
+        with pytest.raises(threading.BrokenBarrierError):
+            bar.wait()
+
+    entered, release, real_join = threading.Event(), threading.Event(), threading.Thread.join
+    worker_threads: list[threading.Thread] = []
+
+    def stuck_policy(*_args: object, **_kwargs: object) -> dict[str, Any]:
+        entered.set()
+        release.wait(timeout=5.0)
+        return {}
+
+    def timed_out_join(self: threading.Thread, timeout: float | None = None) -> None:
+        del timeout
+        worker_threads.append(self)
+
+    monkeypatch.setattr(store, "set_source_policy", stuck_policy)
+    monkeypatch.setattr(threading.Thread, "join", timed_out_join)
+    try:
+        with pytest.raises(AssertionError):
+            with _barrier(tmp_path, sid, "ai") as bar:
+                bar.wait()
+                assert entered.wait(timeout=5.0)
+        assert worker_threads and worker_threads[0].is_alive()
+    finally:
+        release.set()
+        for thread in worker_threads:
+            real_join(thread, timeout=5.0)
+    assert not worker_threads[0].is_alive()

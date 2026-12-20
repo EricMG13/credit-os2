@@ -1032,10 +1032,10 @@ def _validate_workflow_json(workflow_path: Path, run_dir: Path) -> str | None:
     if not workflow_path.is_file():
         return f"compare: run has no workflow.json: {run_dir}"
     try:
-        parsed = json.loads(workflow_path.read_text(encoding="utf-8", errors="replace"))
+        parsed = json.loads(workflow_path.read_text(encoding="utf-8"))
     except OSError as exc:
         return f"compare: cannot read workflow.json in {run_dir}: {exc}"
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return f"compare: invalid workflow.json in {run_dir}: {exc}"
     if not isinstance(parsed, dict):
         return f"compare: workflow.json must be a JSON object in {run_dir}"

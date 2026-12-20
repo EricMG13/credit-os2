@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -287,7 +288,13 @@ case "${1:-}" in
       }
     '
     ;;
-  init|fetch)
+  init)
+    exit 0
+    ;;
+  fetch)
+    if [[ -n "${FAKE_FETCH_ARGS:-}" ]]; then
+      printf '%s\\n' "$@" > "$FAKE_FETCH_ARGS"
+    fi
     exit 0
     ;;
   rev-list)
@@ -307,6 +314,70 @@ case "${1:-}" in
     ;;
 esac
 """
+
+
+_FAKE_GH_PREFLIGHT = """#!/usr/bin/env bash
+set -euo pipefail
+[[ -z "${FAKE_GH_ARGS:-}" ]] || printf '%s\\n' "$@" > "$FAKE_GH_ARGS"
+if [[ -n "${FAKE_GH_PR_JSON:-}" ]]; then
+  jq_expr=""
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--jq" && $# -ge 2 ]]; then
+      jq_expr="$2"; shift 2
+    else
+      shift
+    fi
+  done
+  exec "$PYTHON_BIN" -c "$FAKE_GH_FILTER" "$jq_expr" "$FAKE_GH_PR_JSON"
+fi
+printf '%s' "${FAKE_GH_PRS:-}"
+"""
+
+_FAKE_GH_FILTER = """
+import json, os, sys
+expr, raw = sys.argv[1], sys.argv[2]
+repo = os.environ["GITHUB_REPOSITORY"]
+assert expr.strip() == f'.[] | select(.head.repo.full_name == "{repo}") | .number', expr
+for pr in json.loads(raw):
+    hr = (pr.get("head") or {}).get("repo")
+    if isinstance(hr, dict) and hr.get("full_name") == repo:
+        print(pr["number"])
+"""
+
+
+def _run_preflight(tmp_path: Path, extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    text = (ROOT / ".github" / "workflows" / "fast-tests.yml").read_text(encoding="utf-8")
+    preflight_run = yaml.safe_load(text)["jobs"]["preflight"]["steps"][0]["run"]
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_git = fake_bin / "git"
+    fake_git.write_text(_FAKE_GIT_PREFLIGHT, encoding="utf-8")
+    fake_git.chmod(0o755)
+    fake_gh = fake_bin / "gh"
+    fake_gh.write_text(_FAKE_GH_PREFLIGHT, encoding="utf-8")
+    fake_gh.chmod(0o755)
+    script_tmp = tmp_path / "tmp"
+    script_tmp.mkdir()
+    target_sha = "c" * 40
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "SHA": target_sha,
+        "TARGET_SHA": target_sha,
+        "GH_TOKEN": "fake-token",
+        "GITHUB_REPOSITORY": "owner/repo",
+        "PYTHON_BIN": sys.executable,
+        "TMPDIR": str(script_tmp),
+        **extra_env,
+    }
+    return subprocess.run(
+        ["bash", "-c", preflight_run],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
 
 
 @pytest.mark.parametrize(
@@ -345,35 +416,43 @@ esac
 def test_fast_tests_preflight_handles_large_git_streams_without_sigpipe(
     tmp_path: Path, extra_env: dict[str, str], expected_rc: int, expected_msg: str
 ) -> None:
-    text = (ROOT / ".github" / "workflows" / "fast-tests.yml").read_text(encoding="utf-8")
-    preflight_run = yaml.safe_load(text)["jobs"]["preflight"]["steps"][0]["run"]
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    fake_git = fake_bin / "git"
-    fake_git.write_text(_FAKE_GIT_PREFLIGHT, encoding="utf-8")
-    fake_git.chmod(0o755)
-    fake_gh = fake_bin / "gh"
-    fake_gh.write_text("#!/usr/bin/env bash\nprintf '%s' \"${FAKE_GH_PRS:-}\"\n", encoding="utf-8")
-    fake_gh.chmod(0o755)
-    script_tmp = tmp_path / "tmp"
-    script_tmp.mkdir()
-    target_sha = "c" * 40
-    env = {
-        **os.environ,
-        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-        "SHA": target_sha,
-        "TARGET_SHA": target_sha,
-        "GH_TOKEN": "fake-token",
-        "GITHUB_REPOSITORY": "owner/repo",
-        "TMPDIR": str(script_tmp),
-        **extra_env,
-    }
-    result = subprocess.run(
-        ["bash", "-c", preflight_run],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = _run_preflight(tmp_path, extra_env)
     assert result.returncode == expected_rc, result.stdout + result.stderr
     assert expected_msg in (result.stdout + result.stderr)
+
+
+def test_fast_tests_preflight_filters_same_repo_prs_and_builds_refspecs(tmp_path: Path) -> None:
+    gh_args_file = tmp_path / "gh_args.txt"
+    fetch_args_file = tmp_path / "fetch_args.txt"
+    prs = [
+        {"number": 12, "head": {"repo": {"full_name": "owner/repo"}}},
+        {"number": 34, "head": {"repo": {"full_name": "fork/repo"}}},
+        {"number": 56, "head": {"repo": None}},
+        {"number": 78, "head": {"repo": {"full_name": "owner/repo"}}},
+    ]
+    result = _run_preflight(
+        tmp_path,
+        {
+            "FAKE_LS_REMOTE_MATCH": "0",
+            "FAKE_REV_LIST_MATCH": "1",
+            "FAKE_GH_PR_JSON": json.dumps(prs),
+            "FAKE_GH_FILTER": _FAKE_GH_FILTER,
+            "FAKE_GH_ARGS": str(gh_args_file),
+            "FAKE_FETCH_ARGS": str(fetch_args_file),
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "reachable from same-repo" in (result.stdout + result.stderr)
+    gh_args = gh_args_file.read_text(encoding="utf-8").splitlines()
+    assert gh_args == [
+        "api",
+        "--paginate",
+        "repos/owner/repo/pulls?state=open&per_page=100",
+        "--jq",
+        '.[] | select(.head.repo.full_name == "owner/repo") | .number',
+    ]
+    fetch_args = fetch_args_file.read_text(encoding="utf-8").splitlines()
+    assert "+refs/heads/*:refs/remotes/origin/heads/*" in fetch_args
+    assert "+refs/pull/12/head:refs/remotes/origin/pr/12" in fetch_args
+    assert "+refs/pull/78/head:refs/remotes/origin/pr/78" in fetch_args
+    assert not any("pull/34" in arg or "pull/56" in arg for arg in fetch_args)

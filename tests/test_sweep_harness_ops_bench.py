@@ -64,13 +64,13 @@ def test_compare_refuses_a_run_with_empty_call_log(
     assert not out.exists()
 
 
-@pytest.mark.parametrize("content", ["", "[]\n", "{not-json\n"])
+@pytest.mark.parametrize("content", [b"", b"[]\n", b"{not-json\n", b'{"a": "\xff"}\n'])
 def test_compare_refuses_a_run_with_invalid_workflow_json(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes
 ) -> None:
     run = tmp_path / "run"
     (run / "live").mkdir(parents=True)
-    (run / "workflow.json").write_text(content, encoding="utf-8")
+    (run / "workflow.json").write_bytes(content)
     (run / "live" / "calls.jsonl").write_text('{"module_id":"CP-0"}\n', encoding="utf-8")
     out = tmp_path / "cmp"
     assert _compare("--runs", str(run), "--out", str(out)) == 2
