@@ -19,6 +19,7 @@ import {
   AccountSettings,
   Coverage,
   HelpPage,
+  IqAdmin,
   IqChat,
   ReportLibrary,
   ReportReader,
@@ -100,7 +101,8 @@ function areaOf(route: Route): Area | null {
     route.kind === "admin"
   )
     return route.kind;
-  if (route.kind === "iq" || route.kind === "iq-session") return "iq";
+  if (route.kind === "iq" || route.kind === "iq-session" || route.kind === "iq-admin")
+    return "iq";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
@@ -118,9 +120,19 @@ function routeTitle(route: Route) {
   if (route.kind === "report") return "Credit report";
   if (route.kind === "signal") return "Signal";
   if (route.kind === "iq" || route.kind === "iq-session") return "IQ";
+  if (route.kind === "iq-admin") return "IQ administration";
   if (route.kind === "coverage") return "Coverage";
   if (route.kind === "missing") return "Page not found";
   return "Library";
+}
+
+function isAdminRoute(route: Route): boolean {
+  return (
+    route.kind === "admin" ||
+    route.kind === "iq" ||
+    route.kind === "iq-session" ||
+    route.kind === "iq-admin"
+  );
 }
 
 function CurrentPage({
@@ -148,8 +160,7 @@ function CurrentPage({
   admin: boolean;
   adminPending: boolean;
 }) {
-  const isAdminRoute = route.kind === "admin" || route.kind === "iq" || route.kind === "iq-session";
-  if (isAdminRoute && adminPending) return <LoadingPage />;
+  if (isAdminRoute(route) && adminPending) return <LoadingPage />;
   if (route.kind === "settings")
     return (
       <AccountSettings
@@ -192,6 +203,10 @@ function CurrentPage({
         navigate={navigate}
       />
     );
+  if (route.kind === "iq-admin") {
+    if (readOnly || (signedIn && !admin)) return <PageNotFound readOnly={readOnly} />;
+    return <IqAdmin readOnly={readOnly} />;
+  }
   if (route.kind === "signal") return <SignalLive />;
   return <PageNotFound readOnly={readOnly} />;
 }
@@ -271,8 +286,7 @@ export function ConnectedApp({
   const admin = adminAccess === "admin";
   const routed = routeOf(spaPath ?? path, hasSignal, signedIn);
   // With sign-in on, /admin and /iq are page-not-found for any profile that is not Admin.
-  const isAdminOnly =
-    routed.kind === "admin" || routed.kind === "iq" || routed.kind === "iq-session";
+  const isAdminOnly = isAdminRoute(routed);
   const route: Route = isAdminOnly && adminAccess === "other" ? { kind: "missing" } : routed;
   const navigateIq =
     navigate === assign

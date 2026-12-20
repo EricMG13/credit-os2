@@ -13,6 +13,7 @@ import {
   type Failure,
   type SessionReply,
 } from "./api";
+import { BudgetMeter } from "./BudgetMeter";
 import { Composer } from "./Composer";
 import { MessageList } from "./MessageList";
 import {
@@ -75,11 +76,6 @@ function stoppedRemedyText(remedy: "clear" | "raise" | null): string {
   if (remedy === "clear") return "An Admin can clear this";
   if (remedy === "raise") return "An Admin can raise the budget";
   return "Could not check which action is needed.";
-}
-
-function budgetBadgeColor(state: SessionReply["budget"]["state"]) {
-  if (state === "Stopped") return "error";
-  return state === "Warning" ? "warning" : "success";
 }
 
 function RefusalBanner({ notice }: { notice: Notice }) {
@@ -428,11 +424,7 @@ export function IqChat({
             <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
               {session.label === "private" ? "Private" : "Public"}
             </Badge>
-            <div role="group" aria-label="Account budget">
-              <Badge size="sm" color={budgetBadgeColor(session.budget.state)}>
-                {session.budget.state}
-              </Badge>
-            </div>
+            <BudgetMeter budget={session.budget} />
           </div>
         )}
       </header>
