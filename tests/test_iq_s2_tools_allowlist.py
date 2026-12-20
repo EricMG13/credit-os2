@@ -66,9 +66,10 @@ def _ctx(sid: str, label: Label = "public") -> runner.ToolContext:
 
 
 def _put(s1: iq_tools.ToolDeps, sess: chat.Session, name: str, mark: str) -> files.StoredFile:
-    a_p = mark == "private"
+    with s1.chats.read() as db:
+        rev = chat.session(db, sess.id).rev
     kw: dict[str, Any] = {"name": name, "data": b"Memo", "mark": mark, "replaces": None, "now": NOW}
-    return files.attach(s1.chats, s1.files, sess.id, rev=sess.rev, accept_private=a_p, **kw)
+    return files.attach(s1.chats, s1.files, sess.id, rev=rev, accept_private=True, **kw)
 
 
 def _ban_runtime(monkeypatch: pytest.MonkeyPatch) -> None:

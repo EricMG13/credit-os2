@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 import proof.iq_scripted_runtime as sr
-from deploy_workflow.iq import chains, chat, holds, install, runner, spend, store, thesis
+from deploy_workflow.iq import chains, chat, holds, install, runner, runtime, spend, store, thesis
 from deploy_workflow.iq import view_first as vf
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import Runtime
@@ -141,7 +141,8 @@ def test_runner_step_completion_and_crash_recovery_row_7_2d(
 def test_runner_failure_not_sent_and_fail_closed_row_7_2e(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fail_s = sr.Script([sr.Dies()])
+    monkeypatch.setattr(runtime, "REPORTED_ERRORS", frozenset({"SdkBoom"}))
+    fail_s = sr.Script([sr.TurnStart("t1"), sr.Fail("SdkBoom")])
     sc = {"/earnings-quality example-p": fail_s, "/earnings-quality example-q": _ok("t1")}
     sc["/covenants example-q"] = fail_s
     with _open(tmp_path / "s2", sc) as rig:
