@@ -31,7 +31,10 @@ afterEach(() => {
   seen.labelContent = null;
 });
 
-const steps: [string, string][] = [["Restructuring", "12.3"], ["Disposal", "-4.5"]];
+const steps: [string, string][] = [
+  ["Restructuring", "12.3"],
+  ["Disposal", "-4.5"],
+];
 const bridge = () => ({
   ...makePayload().ebitdaBridge,
   reported: "-40",
