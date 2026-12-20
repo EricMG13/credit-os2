@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Literal
 
 EvidenceOutcome = Literal["use_run", "use_run_with_gap", "use_files", "draft_run"]
@@ -58,52 +59,68 @@ class EvidenceResult:
 
 
 def _parse_iso_date(raw: str | None) -> date | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
+    s = raw.strip() if isinstance(raw, str) else ""
     try:
-        return datetime.fromisoformat(raw.strip()).date()
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            return date.fromisoformat(s)
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}[Tt ]\d{2}:.+", s):
+            dt = datetime.fromisoformat(s)
+            return dt.astimezone(UTC) if dt.tzinfo is not None else dt
     except ValueError:
         return None
+    return None
+
+
+def _event_after_run(ev: date, as_of: date) -> bool:
+    if isinstance(ev, datetime) and isinstance(as_of, datetime):
+        return ev.replace(tzinfo=ev.tzinfo or UTC) > as_of.replace(tzinfo=as_of.tzinfo or UTC)
+    ev_d = ev.date() if isinstance(ev, datetime) else ev
+    return ev_d > (as_of.date() if isinstance(as_of, datetime) else as_of)
+
+
+def _field_gap(
+    field: GapField, asked: str | None, actual: Sequence[str] | str | None, mismatch: str
+) -> EvidenceGap | None:
+    if asked is None:
+        return None
+    if actual is None:
+        return EvidenceGap(field, "not_recorded_in_run")
+    bad = (
+        actual.strip() != asked.strip()
+        if isinstance(actual, str)
+        else asked.strip().casefold() not in {x.strip().casefold() for x in actual}
+    )
+    return EvidenceGap(field, mismatch) if bad else None
 
 
 def _run_gaps(q: EvidenceQuery, r: EvidenceRun) -> tuple[EvidenceGap, ...]:
-    gaps: list[EvidenceGap] = []
     as_of, ev = _parse_iso_date(r.as_of), _parse_iso_date(q.event_date)
-    if as_of is None or (q.event_date is not None and ev is None):
-        gaps.append(EvidenceGap("event", "unreadable_date"))
-    elif ev is not None and ev > as_of:
-        gaps.append(EvidenceGap("event", "event_after_run"))
-    checks: tuple[tuple[GapField, str | None, str | None, str], ...] = (
-        ("period", q.period, r.period, "period_mismatch"),
-        ("terms_version", q.terms_version, r.terms_version, "terms_version_mismatch"),
+    ev_g = (
+        EvidenceGap("event", "unreadable_date")
+        if as_of is None or (q.event_date is not None and ev is None)
+        else EvidenceGap("event", "event_after_run")
+        if ev is not None and _event_after_run(ev, as_of)
+        else None
     )
-    for field, asked, actual, mismatch in checks:
-        if asked is not None and actual is None:
-            gaps.append(EvidenceGap(field, "not_recorded_in_run"))
-        elif asked is not None and actual is not None and actual.strip() != asked.strip():
-            gaps.append(EvidenceGap(field, mismatch))
-    if q.instrument is not None and r.instruments is None:
-        gaps.append(EvidenceGap("instrument", "not_recorded_in_run"))
-    elif q.instrument is not None and r.instruments is not None:
-        if q.instrument.strip().casefold() not in {x.strip().casefold() for x in r.instruments}:
-            gaps.append(EvidenceGap("instrument", "instrument_mismatch"))
-    return tuple(gaps)
+    fg = _field_gap
+    pg = fg("period", q.period, r.period, "period_mismatch")
+    ig = fg("instrument", q.instrument, r.instruments, "instrument_mismatch")
+    tg = fg("terms_version", q.terms_version, r.terms_version, "terms_version_mismatch")
+    return tuple(g for g in (ev_g, pg, ig, tg) if g is not None)
 
 
 def check_evidence(
     query: EvidenceQuery, latest_run: EvidenceRun | None, files: Sequence[EvidenceFile]
 ) -> EvidenceResult:
     """Check whether a retained run or attached files cover the analyst's ask."""
-    attached = tuple(f for f in files if f.state == "attached")
+    att = tuple(f for f in files if f.state == "attached")
     priv = (latest_run is not None and latest_run.label != "public") or any(
-        f.mark != "public" for f in attached
+        f.mark != "public" for f in att
     )
     if latest_run is None:
-        out: EvidenceOutcome = "use_files" if attached else "draft_run"
+        out: EvidenceOutcome = "use_files" if att else "draft_run"
         return EvidenceResult(out, "no run", ("use_files", "draft_run"), (), None, None, priv)
     gaps = _run_gaps(query, latest_run)
-    offers: tuple[EvidenceOutcome, ...] = (
-        ("use_run_with_gap", "draft_run") if gaps else ("use_run",)
-    )
+    off: tuple[EvidenceOutcome, ...] = ("use_run_with_gap", "draft_run") if gaps else ("use_run",)
     lbl = "run with gap" if gaps else "run"
-    return EvidenceResult(offers[0], lbl, offers, gaps, latest_run.folder, latest_run.digest, priv)
+    return EvidenceResult(off[0], lbl, off, gaps, latest_run.folder, latest_run.digest, priv)

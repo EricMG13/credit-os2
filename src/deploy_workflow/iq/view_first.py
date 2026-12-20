@@ -32,13 +32,13 @@ def _pint(value: object, field: str) -> int:
     return value
 
 
-def _vtext(text: object) -> str:
+def _vtext(text: object, field: str = "text") -> str:
     if not isinstance(text, str):
-        raise TypeError("text must be a string.")
+        raise TypeError(f"{field} must be a string.")
     if not 1 <= len(text) <= 2000 or not text.strip():
-        raise ValueError("text must be 1..2000 non-blank characters.")
+        raise ValueError(f"{field} must be 1..2000 non-blank characters.")
     if any(ch != "\n" and unicodedata.category(ch) in _UNPRINTABLE for ch in text):
-        raise ValueError("text contains unprintable characters.")
+        raise ValueError(f"{field} contains unprintable characters.")
     return text
 
 
@@ -53,6 +53,8 @@ def _check_tv(db: sqlite3.Connection, owner_id: int, tv_id: int) -> None:
 def _check_scope(
     db: sqlite3.Connection, oid: int, sid: str | None, cid: str | None, tv_id: int | None
 ) -> None:
+    if tv_id is not None:
+        _check_tv(db, oid, tv_id)
     if sid is not None:
         row = db.execute("SELECT owner_id FROM sessions WHERE id=?", (sid,)).fetchone()
         if row is None or row[0] != oid:
@@ -64,8 +66,6 @@ def _check_scope(
             raise LookupError(_NF)
         if tv_id is not None and crow[2] != tv_id:
             raise ValueError("Chain thesis version does not match thesis_version_id.")
-    if tv_id is not None:
-        _check_tv(db, oid, tv_id)
 
 
 def record(  # noqa: PLR0913 - signature fixed by plan PD-27-3
@@ -88,7 +88,7 @@ def record(  # noqa: PLR0913 - signature fixed by plan PD-27-3
         raise ValueError("Unknown view-first point.")
     cleaned = _vtext(text)
     if subject_key is not None:
-        _vtext(subject_key)
+        _vtext(subject_key, field="subject_key")
     _check_scope(db, owner_id, session_id, chain_id, thesis_version_id)
     vals = (owner_id, session_id, chain_id, thesis_version_id, subject_key, point, cleaned)
     row = db.execute(
@@ -110,6 +110,8 @@ def missing_points(  # noqa: PLR0913 - signature fixed by plan PD-27-3
 ) -> tuple[str, ...]:
     """Return required points not yet recorded for the exact scope."""
     _pint(owner_id, "owner_id")
+    if thesis_version_id is not None:
+        _pint(thesis_version_id, "thesis_version_id")
     sql = (
         "SELECT DISTINCT point FROM iq_view_first"
         " WHERE owner_id=? AND session_id IS ? AND chain_id IS ? AND thesis_version_id IS ?"
