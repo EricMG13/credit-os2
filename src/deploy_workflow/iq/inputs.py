@@ -1,5 +1,6 @@
 """Issuer identity and analyst mark projections for the admitted library."""
 
+import logging
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -8,11 +9,12 @@ from itertools import chain
 from typing import Literal, NamedTuple
 
 from deploy_workflow.credit_os.store import issuer_groups
-from deploy_workflow.iq import direction, leading
+from deploy_workflow.iq import direction, leading, topic_keys
 from deploy_workflow.iq.direction import Differs, ModelCall
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot, Topic
 
 _EARLIEST = datetime.min.replace(tzinfo=UTC)
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -203,7 +205,8 @@ def run_marks(
         rows = _issuer_inputs(key, snap, published)
         by_run: dict[str, list[InputRow]] = defaultdict(list)
         for row in rows:
-            by_run[row.run_id].append(row)
+            if row.run_id is not None:
+                by_run[row.run_id].append(row)
         for index, run in enumerate(group.runs):
             local = by_run[run.folder]
             views = [row for row in (local if index else rows) if row.kind != "reviewed"]
@@ -217,6 +220,17 @@ def run_marks(
     return result
 
 
+def _is_unmatched_issuer_key(key: str) -> bool:
+    try:
+        return topic_keys.kind_of(key) == "issuer"
+    except topic_keys.TopicRefused:
+        _LOG.warning("Skipping refused topic kind in unmatched topics")
+        return False
+    except ValueError:
+        _LOG.warning("Keeping non-conforming legacy topic key in unmatched topics")
+        return True
+
+
 def unmatched(library: Sequence[RunRef], snap: Snapshot) -> Unmatched:
     groups = issuers(library)
     # A topic holding only withdrawn inputs is still held, with a published count of zero.
@@ -225,7 +239,9 @@ def unmatched(library: Sequence[RunRef], snap: Snapshot) -> Unmatched:
         if row.label == "public":
             counts[row.topic_id] += row.state == "published"
     unassigned = sorted(
-        topic.id for key, topic in snap.topics.items() if key not in groups and topic.id in counts
+        topic.id
+        for key, topic in snap.topics.items()
+        if key not in groups and topic.id in counts and _is_unmatched_issuer_key(key)
     )
     matched: dict[str, IssuerTopic | None] = {}
     for key in groups:

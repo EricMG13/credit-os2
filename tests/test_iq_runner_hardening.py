@@ -438,14 +438,14 @@ def test_b11_f7_and_unhashable_events_and_identity_errors_finish(
     r.clients[0].release("b")
     assert r.wait(ans).state == "complete" and r.states(ans) == ["saved", "sending", "complete"]
     _drain(r)
-    assert len(finish_calls) == 1 and r.hold(ans)[1] == "released"
+    assert len(finish_calls) == 1 and r.hold(ans)[1] == "unknown"
     assert r.runner.identity_of(ans.session_id) == runner.Identity(
         1, None, None, frozenset(), frozenset()
     )
     monkeypatch.setattr(runner.Runner, "_record_identity", lambda _s, _l: _raise(RuntimeError("x")))
     assert r.wait(ans2 := r.go("ok")).state == "complete"
     _drain(r)
-    assert len(finish_calls) == 2 and r.hold(ans2)[1] == "released" and not r.runner._latest
+    assert len(finish_calls) == 2 and r.hold(ans2)[1] == "unknown" and not r.runner._latest
     assert any("IQ runner stopped" in rec.getMessage() for rec in caplog.records)
 
 

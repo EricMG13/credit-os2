@@ -556,6 +556,9 @@ def test_mid_upload_account_changes_and_stale_rev_refusals(
     assert st_own == 403 and p_own is not None and p_own["error"] == "forbidden"
     assert b"adminReads" not in raw_own and b"audit" not in raw_own
 
+    with ChatStore(case.folder).write() as db:
+        db.execute("UPDATE sessions SET owner_id = ?, rev = 1 WHERE id = ?", (admin_id, sid))
+
     def drop_session(*_args: Any, **_kwargs: Any) -> files.StoredFile:
         with ChatStore(case.folder).write() as db:
             db.execute("DELETE FROM admin_reads WHERE session_id = ?", (sid,))

@@ -240,7 +240,7 @@ def _published(row: InputRow, viewer: _View) -> ReplyBody:
     return _reviewed(row, viewer) | {
         "runAsOf": row.run_as_of,
         "runAvailable": row.run_id in viewer.folders,
-        "onThisRun": row.run_id == viewer.folder,
+        "onThisRun": row.run_id is not None and row.run_id == viewer.folder,
         "text": row.text,
         "figuresUnchecked": row.kind != "reviewed" and inputs.has_figures(row.text or ""),
     }
@@ -330,7 +330,7 @@ def _published_rec(row: InputRow, viewer: _View) -> ReplyBody:
     return _reviewed(row, viewer) | {
         "runAsOf": row.run_as_of,
         "runAvailable": row.run_id in viewer.folders,
-        "onThisRun": row.run_id == viewer.folder,
+        "onThisRun": row.run_id is not None and row.run_id == viewer.folder,
         "grade": row.grade,
     }
 
@@ -482,7 +482,12 @@ def _model_calls(
     calls: dict[str, direction.ModelCall | None] = {}
     recs_by_topic: dict[int, set[str]] = defaultdict(set)
     for row in snap.inputs:
-        if row.kind == "recommendation" and row.state == "published" and row.label == "public":
+        if (
+            row.kind == "recommendation"
+            and row.state == "published"
+            and row.label == "public"
+            and row.run_id is not None
+        ):
             recs_by_topic[row.topic_id].add(row.run_id)
     for key, group in issuers.items():
         topic = inputs.topic_for(key, snap)
