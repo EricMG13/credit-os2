@@ -48,6 +48,14 @@ const urlOf = (i: RequestInfo | URL) =>
 const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
 const mockFetch = (fn: typeof fetch) => vi.stubGlobal("fetch", vi.fn<typeof fetch>(fn));
 
+function deferred() {
+  let resolve!: (r: Response | PromiseLike<Response>) => void;
+  const promise = new Promise<Response>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -254,5 +262,77 @@ describe("IqAdmin stops (1a-5, Q-7, R-24, P15)", () => {
     mockFetch(() => json({ error: "forbidden", message: "Admin access required." }, 403));
     render(<IqAdmin />);
     expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  });
+
+  it("tracks concurrent Clear requests per row without re-enabling either", async () => {
+    const row1: StopRow = {
+      id: 11,
+      account: { id: 3, name: "Alice Chen" },
+      cause: "charge above its hold",
+      month: null,
+      at: "2026-12-20T09:00:00Z",
+      action: "clear",
+    };
+    const row2: StopRow = {
+      id: 12,
+      account: { id: 4, name: "Bob Patel" },
+      cause: "monthly budget",
+      month: "2026-12",
+      at: "2026-12-20T10:00:00Z",
+      action: "clear",
+    };
+    const clear1 = deferred();
+    const clear2 = deferred();
+    const cleared = new Set<number>();
+    mockFetch((input) => {
+      const url = urlOf(input);
+      if (url === "/connected/iq/admin/stops") {
+        return json(emptyPayload([row1, row2].filter((r) => !cleared.has(r.id))));
+      }
+      if (url === "/connected/iq/admin/stops/11/clear") return clear1.promise;
+      if (url === "/connected/iq/admin/stops/12/clear") return clear2.promise;
+      return json({}, 404);
+    });
+
+    const { container } = render(<IqAdmin />);
+    expect(await screen.findByText("Alice Chen")).toBeVisible();
+    const rows = container.querySelectorAll<HTMLTableRowElement>("tbody tr");
+    expect(rows).toHaveLength(2);
+    const first = rows[0];
+    const second = rows[1];
+    if (!first || !second) throw new Error("Expected two stop rows");
+
+    const input1 = within(first).getByRole("textbox");
+    const button1 = within(first).getByRole("button", { name: "Clear" });
+    const input2 = within(second).getByRole("textbox");
+    const button2 = within(second).getByRole("button", { name: "Clear" });
+    expect(input1).toHaveAccessibleName(
+      "Reason to clear stop for Alice Chen (2026-12-20T09:00:00Z)",
+    );
+    expect(input2).toHaveAccessibleName("Reason to clear stop for Bob Patel (2026-12)");
+
+    fireEvent.change(input1, { target: { value: "Cleared row 1" } });
+    fireEvent.change(input2, { target: { value: "Cleared row 2" } });
+    fireEvent.click(button1);
+    await waitFor(() => {
+      expect(button1).toBeDisabled();
+    });
+
+    fireEvent.click(button2);
+    await waitFor(() => {
+      expect(button2).toBeDisabled();
+    });
+    expect(button1).toBeDisabled();
+
+    cleared.add(11);
+    clear1.resolve(Response.json({ cleared: true }));
+    await waitFor(() => {
+      expect(screen.queryByText("Alice Chen")).toBeNull();
+    });
+    expect(button2).toBeDisabled();
+
+    cleared.add(12);
+    clear2.resolve(Response.json({ cleared: true }));
+    expect(await screen.findByText("No active stops.")).toBeVisible();
   });
 });

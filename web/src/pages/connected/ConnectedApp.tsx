@@ -101,8 +101,7 @@ function areaOf(route: Route): Area | null {
     route.kind === "admin"
   )
     return route.kind;
-  if (route.kind === "iq" || route.kind === "iq-session" || route.kind === "iq-admin")
-    return "iq";
+  if (route.kind === "iq" || route.kind === "iq-session" || route.kind === "iq-admin") return "iq";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
@@ -285,7 +284,7 @@ export function ConnectedApp({
   const adminAccess = useAdminAccess(signedIn, accountRestores);
   const admin = adminAccess === "admin";
   const routed = routeOf(spaPath ?? path, hasSignal, signedIn);
-  // With sign-in on, /admin and /iq are page-not-found for any profile that is not Admin.
+  // With sign-in on, /admin, /iq and /iq/admin are page-not-found for any non-Admin profile.
   const isAdminOnly = isAdminRoute(routed);
   const route: Route = isAdminOnly && adminAccess === "other" ? { kind: "missing" } : routed;
   const navigateIq =

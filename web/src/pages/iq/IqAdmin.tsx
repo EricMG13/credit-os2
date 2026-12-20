@@ -56,7 +56,7 @@ function LoadErrorState({ message, onRetry }: { message: string; onRetry: () => 
 
 export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
   const [reasons, setReasons] = useState<Partial<Record<number, string>>>({});
-  const [submittingId, setSubmittingId] = useState<number | null>(null);
+  const [submittingIds, setSubmittingIds] = useState<ReadonlySet<number>>(() => new Set<number>());
   const [actionError, setActionError] = useState<string | null>(null);
   const [iqOffOverride, setIqOffOverride] = useState<{ reason?: string } | null>(null);
   const [notFoundOverride, setNotFoundOverride] = useState(false);
@@ -75,8 +75,8 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
 
   async function handleClear(id: number) {
     const reason = (reasons[id] ?? "").trim();
-    if (!reason || submittingId === id) return;
-    setSubmittingId(id);
+    if (!reason || submittingIds.has(id)) return;
+    setSubmittingIds((prev) => new Set(prev).add(id));
     setActionError(null);
     try {
       await clearStop(id, reason);
@@ -98,7 +98,11 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
         setActionError("Could not clear the stop.");
       }
     } finally {
-      setSubmittingId(null);
+      setSubmittingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -146,19 +150,18 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
             >
               <thead>
                 <tr className={HEADER_ROW}>
-                  <th className="py-2 pr-3 font-medium">Analyst</th>
-                  <th className="px-3 py-2 font-medium">Cause</th>
-                  <th className="px-3 py-2 font-medium">Month</th>
-                  <th className="px-3 py-2 font-medium">Opened</th>
-                  <th className="py-2 pl-3 font-medium">Action</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">Analyst</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Cause</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Month</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Opened</th>
+                  <th scope="col" className="py-2 pl-3 font-medium">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--cs-border)]">
                 {stops.map((row) => {
                   const reason = reasons[row.id] ?? "";
-                  const label = row.month
-                    ? `Reason to clear stop for ${row.account.name} (${row.month})`
-                    : `Reason to clear stop for ${row.account.name}`;
+                  const period = row.month ?? row.at;
+                  const label = `Reason to clear stop for ${row.account.name} (${period})`;
                   return (
                     <tr key={row.id} className="align-middle">
                       <td className="py-2.5 pr-3 font-medium text-[var(--cs-ink)]">
@@ -188,7 +191,7 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
                             type="button"
                             size="sm"
                             color="secondary"
-                            isDisabled={reason.trim() === "" || submittingId === row.id}
+                            isDisabled={reason.trim() === "" || submittingIds.has(row.id)}
                             onPress={() => {
                               void handleClear(row.id);
                             }}
