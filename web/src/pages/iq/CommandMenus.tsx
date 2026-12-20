@@ -142,12 +142,13 @@ export function CommandMenus(p: {
     if (!reqKey || !kind) return;
     const ctrl = new AbortController();
     const nonce = (nonceRef.current += 1);
-    void (kind === "skill"
-      ? listSkills({ stage, query: q, signal: ctrl.signal }).then((r): Lookup => ({
-          key: reqKey,
-          skills: r.skills,
-        }))
-      : listTopics(q, ctrl.signal).then((r): Lookup => ({ key: reqKey, topics: r }))
+    void (
+      kind === "skill"
+        ? listSkills({ stage, query: q, signal: ctrl.signal }).then((r): Lookup => ({
+            key: reqKey,
+            skills: r.skills,
+          }))
+        : listTopics(q, ctrl.signal).then((r): Lookup => ({ key: reqKey, topics: r }))
     ).then(
       (next) => {
         if (!ctrl.signal.aborted && nonce === nonceRef.current) setLookup(next);
@@ -184,17 +185,16 @@ export function CommandMenus(p: {
     const ref = p.actionRef;
     if (ref) {
       ref.current = (a) => {
-        if (!open) return false;
-        if (a === "close") {
-          setDismissed(p.text);
-          return true;
-        }
-        if (!enabled.length) return false;
-        const i = Math.max(0, enabled.findIndex((x) => x.id === activeId));
-        if (a === "pick") pickEntry(enabled[i]);
+        if (!open || (!enabled.length && a !== "close")) return false;
+        if (a === "close") setDismissed(p.text);
         else {
-          const d = a === "next" ? 1 : enabled.length - 1;
-          setActiveKey(enabled[(i + d) % enabled.length]?.id ?? null);
+          const idx = enabled.findIndex((x) => x.id === activeId);
+          const i = idx < 0 ? 0 : idx;
+          if (a === "pick") pickEntry(enabled[i]);
+          else {
+            const d = a === "next" ? 1 : enabled.length - 1;
+            setActiveKey(enabled[(i + d) % enabled.length]?.id ?? null);
+          }
         }
         return true;
       };

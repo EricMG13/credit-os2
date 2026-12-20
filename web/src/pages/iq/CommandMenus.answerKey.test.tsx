@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillItem, TopicsReply } from "./apiV2";
 import { IqChat } from "./IqChat";
@@ -144,7 +144,6 @@ describe("CommandMenus (2-7d)", () => {
       if (k === "E") return first.promise;
       if (k === "Ex") return second.promise;
       if (k === "Lib") return err("library_unavailable", "Lib off");
-      if (k === "Iq") return err("iq_unavailable", "IQ off");
       return H.jsonReply(tp({ issuers: [XQ] }));
     };
     const box = await openChat(onMenu2, sent, sess);
@@ -165,7 +164,8 @@ describe("CommandMenus (2-7d)", () => {
     });
     expect(rm("Example Q")).toBeVisible();
     expect(box).toHaveValue("Draft ");
-    ch(box, "Draft @Iq");
+    cleanup();
+    ch(await openChat(() => err("iq_unavailable", "IQ off"), sent), "Draft @Iq");
     expect(await screen.findByText("IQ is switched off on this service")).toBeVisible();
   });
 });

@@ -69,11 +69,8 @@ const defaultNavigate = (path: string) => {
   window.history.pushState(null, "", path);
 };
 
-function stripToken(text: string, tokenStart: number, tokenEnd: number): string {
-  const b = text.slice(0, tokenStart);
-  const a = text.slice(tokenEnd);
-  return b.trim() === "" && a === "" ? "" : `${b}${a}`;
-}
+const stripToken = (t: string, a: number, b: number) =>
+  !t.slice(0, a).trim() && !t.slice(b) ? "" : t.slice(0, a) + t.slice(b);
 
 function makeTurn(
   id: number,

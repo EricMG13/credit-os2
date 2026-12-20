@@ -58,28 +58,30 @@ export function Composer({
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     const ev: { readonly keyCode?: number } = e;
     const ime =
-      e.nativeEvent.isComposing || e.key === "Process" || ev.keyCode === 229 || composingRef.current;
+      e.nativeEvent.isComposing ||
+      e.key === "Process" ||
+      ev.keyCode === 229 ||
+      composingRef.current;
+    const enter = e.key === "Enter" && !e.shiftKey;
     if (ime) {
-      const blockMenuKey = menuOpen && (e.key === "Tab" || e.key === "Escape");
-      if ((e.key === "Enter" && !e.shiftKey) || blockMenuKey) e.preventDefault();
+      if (enter || (menuOpen && (e.key === "Tab" || e.key === "Escape"))) e.preventDefault();
       return;
     }
     if (menuOpen && onMenuAction) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        if (onMenuAction(e.key === "ArrowDown" ? "next" : "prev")) e.preventDefault();
-        return;
-      }
-      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
-        if (onMenuAction("pick") || e.key === "Enter") e.preventDefault();
-        return;
-      }
-      if (e.key === "Escape" && onMenuAction("close")) {
+      const k = e.key;
+      const hit =
+        k === "ArrowDown" || k === "ArrowUp"
+          ? onMenuAction(k === "ArrowDown" ? "next" : "prev")
+          : enter || k === "Tab"
+            ? onMenuAction("pick") || k === "Enter"
+            : k === "Escape" && onMenuAction("close");
+      if (hit) {
         e.preventDefault();
-        e.stopPropagation();
+        if (k === "Escape") e.stopPropagation();
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (enter) {
       e.preventDefault();
       submit();
     }
