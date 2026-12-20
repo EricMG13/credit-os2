@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -370,3 +371,44 @@ def test_b18_f11_toctou_signal_db_appearing_never_triggers_rw_open(
     assert got.by_topic == A1_BY_P
     assert seen_roots == [None]
     assert open_calls == []
+
+
+def test_pre_v7_released_signal_store_returns_zero_links_without_migration(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "signal"
+    folder.mkdir()
+    with closing(sqlite3.connect(folder / "signal.db")) as db:
+        db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.executescript(signal_store.MIGRATIONS[0] + signal_store.MIGRATIONS[1])
+        db.execute("INSERT INTO meta VALUES('schema_version', '2')")
+        db.commit()
+
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    got = iq_topics.members(issuers, desk, P_PUB, tmp_path)
+    assert got.status == "ready"
+    assert got.by_topic == A1_BY_P
+    assert not (folder / "signal.db-wal").exists()
+    assert not (folder / "signal.db-shm").exists()
+    with closing(sqlite3.connect(folder / "signal.db")) as db:
+        rows = db.execute("SELECT key, value FROM meta").fetchall()
+    assert rows == [("schema_version", "2")]
+
+
+def test_corrupt_v7_signal_store_missing_issuers_fails_closed(tmp_path: Path) -> None:
+    folder = tmp_path / "signal"
+    folder.mkdir()
+    with closing(sqlite3.connect(folder / "signal.db")) as db:
+        db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        for script in signal_store.MIGRATIONS[:7]:
+            db.executescript(script)
+        db.execute("INSERT INTO meta VALUES('schema_version', '7')")
+        db.execute("INSERT INTO meta VALUES('schema_hash', ?)", (signal_store.scripts_hash(7),))
+        db.execute("DROP TABLE issuers")
+        db.commit()
+
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    got = iq_topics.members(issuers, desk, P_PUB, tmp_path)
+    assert got.status == "unavailable"

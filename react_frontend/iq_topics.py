@@ -9,7 +9,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, NotRequired, ReadOnly, TypedDict
 
 from deploy_workflow import rv_matching as rvm
 from deploy_workflow.credit_os import store
@@ -30,35 +30,36 @@ from . import market
 
 _LOG = logging.getLogger(__name__)
 _ELIGIBLE = (TAB_KIND_LOANS, TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
+_ISSUERS_SCHEMA_VERSION = 7  # _MIGRATION_7 adds the `issuers` table.
 
 
 class _CatalogueEntry(TypedDict):
-    id: str
-    name: NotRequired[str | None]
-    cik: NotRequired[str | None]
-    ticker: NotRequired[str | None]
+    id: ReadOnly[str]
+    name: ReadOnly[NotRequired[str | None]]
+    cik: ReadOnly[NotRequired[str | None]]
+    ticker: ReadOnly[NotRequired[str | None]]
 
 
 class _InputRunRecord(TypedDict):
-    folder: str
-    issuer: NotRequired[object]
-    issuerKey: NotRequired[str | None]
-    issuerTerms: NotRequired[Sequence[str]]
+    folder: ReadOnly[str]
+    issuer: ReadOnly[NotRequired[object]]
+    issuerKey: ReadOnly[NotRequired[str | None]]
+    issuerTerms: ReadOnly[NotRequired[Sequence[str]]]
 
 
 class _InputWorkspace(TypedDict):
-    runs: Mapping[str, _InputRunRecord]
+    runs: ReadOnly[Mapping[str, _InputRunRecord]]
 
 
 class _InputCatalogue(TypedDict):
-    real: Sequence[_CatalogueEntry]
+    real: ReadOnly[Sequence[_CatalogueEntry]]
 
 
 class Publication(TypedDict):
     """Library publication projection consumed by IQ membership."""
 
-    workspace: _InputWorkspace
-    catalogue: _InputCatalogue
+    workspace: ReadOnly[_InputWorkspace]
+    catalogue: ReadOnly[_InputCatalogue]
 
 
 class _AdmittedRunRecord(TypedDict):
@@ -250,8 +251,14 @@ def _place(
 
 
 def _pinned_signal_identities(signal_root: Path) -> tuple[MarketIssuer, ...]:
-    """Read explicit Signal links strictly read-only without mkdir, WAL switch, or migrations."""
+    """Read explicit Signal links strictly read-only without mkdir, WAL switch, or migrations.
+
+    Pre-v7 stores predate the ``issuers`` table (added in ``_MIGRATION_7``) and hold zero links.
+    """
     with closing(signal_store.open_db(signal_root, read_only=True)) as db:
+        row = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+        if row is not None and int(row[0]) < _ISSUERS_SCHEMA_VERSION:
+            return ()
         return tuple(
             MarketIssuer(
                 linked.library_key,
