@@ -122,7 +122,7 @@ def _serialize_claim(claim: object) -> tuple[str, str, str]:
             raise ValueError("Invalid accepted claim.")
         if claim.accepted_by is not None and _exact_int(claim.accepted_by) is None:
             raise ValueError("Invalid accepted_by.")
-        body = {"statement": claim.statement, "accepted_by": claim.accepted_by}
+        body: dict[str, object] = {"statement": claim.statement, "accepted_by": claim.accepted_by}
         return claim.id, "accepted", _canonical_json(body)
     raise ValueError("Unsupported claim type.")
 
@@ -273,9 +273,9 @@ def _deserialize_claim(kind: str, claim_id: str, payload: dict[str, object]) -> 
 
 
 def _decode_text(kind: object, raw: object, *, nullable: bool = False) -> tuple[bool, str | None]:
-    if nullable and kind == "null":
+    if type(kind) is str and nullable and kind == "null":
         return True, None
-    if kind != "text" or not isinstance(raw, bytes):
+    if type(kind) is not str or kind != "text" or not isinstance(raw, bytes):
         return False, None
     try:
         clean = _exact_str(raw.decode("utf-8"))
@@ -285,9 +285,9 @@ def _decode_text(kind: object, raw: object, *, nullable: bool = False) -> tuple[
 
 
 def _deserialize_row(row: tuple[object, ...], pos: int) -> theme_evidence.ThemeClaim | None:
-    if len(row) != 15 or type(row[0]) is not int or row[0] != pos:
+    if len(row) != 16 or row[0] != "integer" or type(row[1]) is not int or row[1] != pos:
         return None
-    cols = [_decode_text(row[i], row[i + 1], nullable=i > 7) for i in range(1, 15, 2)]
+    cols = [_decode_text(row[i], row[i + 1], nullable=i > 8) for i in range(2, 16, 2)]
     if any(not ok for ok, _ in cols):
         return None
     claim_id, kind, body, issuer_key, metric, period_kind, end_raw = (v for _, v in cols)
@@ -307,10 +307,10 @@ def read(db: sqlite3.Connection, version_id: int) -> tuple[theme_evidence.ThemeC
     """Read a thesis version's saved claims in position order; fail closed on corrupt rows."""
     vid = _check_version_id(version_id)
     rows = db.execute(
-        "SELECT position, typeof(claim_id), CAST(claim_id AS BLOB),"
-        " typeof(kind), CAST(kind AS BLOB), typeof(body), CAST(body AS BLOB),"
-        " typeof(issuer_key), CAST(issuer_key AS BLOB), typeof(metric), CAST(metric AS BLOB),"
-        " typeof(period_kind), CAST(period_kind AS BLOB),"
+        "SELECT typeof(position), CASE WHEN typeof(position) = 'integer' THEN position END,"
+        " typeof(claim_id), CAST(claim_id AS BLOB), typeof(kind), CAST(kind AS BLOB),"
+        " typeof(body), CAST(body AS BLOB), typeof(issuer_key), CAST(issuer_key AS BLOB),"
+        " typeof(metric), CAST(metric AS BLOB), typeof(period_kind), CAST(period_kind AS BLOB),"
         " typeof(period_end), CAST(period_end AS BLOB)"
         " FROM theme_claims WHERE version_id = ? ORDER BY position",
         (vid,),
