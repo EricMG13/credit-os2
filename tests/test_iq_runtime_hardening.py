@@ -62,17 +62,18 @@ def test_bad_batch_size_fails_closed_in_price_check_and_seat(bad_batch: Any) -> 
 
 
 @pytest.mark.parametrize(
-    ("cfg", "mid", "efforts", "base", "in_top", "out_top"),
+    ("cfg", "mid", "efforts", "base", "tops"),
     [
-        (LUNA, "gpt-6-luna", ["xhigh"], _LUNA_BASE, 25.0, 75.0),
-        (SOL, "gpt-6.1-sol", ["medium", "high"], _SOL_BASE, 500.0, 1500.0),
-        (OPUS, "claude-opus-5.5", ["medium", "high"], _OPUS_BASE, 800.0, 2000.0),
-        (OPUS_HIGH, "claude-opus-5.5", ["medium", "high"], _OPUS_BASE, 800.0, 2000.0),
+        (LUNA, "gpt-6-luna", ["xhigh"], _LUNA_BASE, (25.0, 75.0)),
+        (SOL, "gpt-6.1-sol", ["medium", "high"], _SOL_BASE, (500.0, 1500.0)),
+        (OPUS, "claude-opus-5.5", ["medium", "high"], _OPUS_BASE, (800.0, 2000.0)),
+        (OPUS_HIGH, "claude-opus-5.5", ["medium", "high"], _OPUS_BASE, (800.0, 2000.0)),
     ],
 )
 def test_seat_long_context_pricing_enforces_hold_rates_and_rejects_malformed(
-    cfg: str, mid: str, efforts: list[str], base: dict[str, Any], in_top: float, out_top: float
+    cfg: str, mid: str, efforts: list[str], base: dict[str, Any], tops: tuple[float, float]
 ) -> None:
+    in_top, out_top = tops
     at_rate = {k: out_top if k == "outputPrice" else in_top for k in (*_INPUT_KEYS, "outputPrice")}
     for lc in (_ABSENT, at_rate):
         assert runtime.seat([_row(mid, efforts, base, lc)], cfg) == runtime.Seat(1_050_000)
