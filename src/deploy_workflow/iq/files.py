@@ -429,7 +429,7 @@ def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
     """Sweep under the write lock; the caller must hold no write transaction (waits 30 s)."""
     root = folder / FILES
     try:
-        if not root.is_dir() or root.is_symlink():
+        if root.is_symlink() or not root.is_dir():
             return 0
         with store.write() as db:
             rows = db.execute("SELECT session_id, sha256 FROM files")

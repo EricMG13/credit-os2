@@ -228,6 +228,25 @@ def test_sweep_unreferenced_scrubs_root_stat_oserror(store, folder, monkeypatch)
     assert "Example U" not in str(raised.value)
 
 
+def test_sweep_unreferenced_rejects_symlink_root_before_stat(store, folder, monkeypatch):
+    target = folder / "target-dir"
+    target.mkdir()
+    root = folder / "iq-files"
+    try:
+        root.symlink_to(target, target_is_directory=True)
+    except OSError:
+        monkeypatch.setattr(Path, "is_symlink", lambda self: self == root)
+    real_is_dir = Path.is_dir
+
+    def deny_root(self):
+        if self == root:
+            raise PermissionError(13, "Example U", str(root))
+        return real_is_dir(self)
+
+    monkeypatch.setattr(Path, "is_dir", deny_root)
+    assert files.sweep_unreferenced(store, folder) == 0
+
+
 @pytest.mark.parametrize(
     "name",
     [
