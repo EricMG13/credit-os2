@@ -6,6 +6,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from itertools import islice
 from threading import Condition
 from typing import Literal
 from uuid import uuid4
@@ -19,6 +20,9 @@ _MAX_EVENTS = 500
 _MAX_WAITERS = 4
 _MAX_GENERATIONS = 1024
 _MAX_SQLITE_INTEGER = (1 << 63) - 1
+_CONTEXT_BYTES_ERROR = (
+    "The stored or resulting context byte count is invalid or out of 64-bit integer range."
+)
 _ANSWER_ENDS = ("complete", "stopped", "capped", "failed", "interrupted")
 _TRANSITIONS = {
     "saved": ("failed", "stopped"),
@@ -304,7 +308,12 @@ def admin_reads(db: sqlite3.Connection, session_id: str) -> tuple[AdminRead, ...
 
 
 class Waiters:
-    """Coordinate event polling between commits without holding a database handle."""
+    """Coordinate event polling between commits without holding a database handle.
+
+    Evicting or forgetting an idle session advances the shared generation floor so
+    dropped sessions never miss a wakeup, which can cause spurious wakeups for
+    unbumped sessions waiting in ``wait()`` when more than ``max_sessions`` churn.
+    """
 
     def __init__(self, *, max_sessions: int = _MAX_GENERATIONS) -> None:
         if type(max_sessions) is not int or max_sessions < 1:
@@ -329,8 +338,8 @@ class Waiters:
         excess = len(self._generations) - self._max_sessions
         if excess <= 0:
             return
-        idle = [sid for sid in self._generations if self._waiting.get(sid, 0) == 0]
-        for sid in idle[:excess]:
+        idle = (sid for sid in self._generations if self._waiting.get(sid, 0) == 0)
+        for sid in tuple(islice(idle, excess)):
             self._evict_session(sid)
 
     def bump(self, session_id: str) -> None:
@@ -397,7 +406,8 @@ def _advance_turn(db: sqlite3.Connection, s: Session, n: int) -> int:
     _check_non_negative_int(n, "context byte count")
     row = db.execute(
         "UPDATE sessions SET rev = rev + 1, context_bytes = context_bytes + ? "
-        "WHERE id = ? AND rev = ? AND typeof(context_bytes) = 'integer' AND context_bytes <= ? "
+        "WHERE id = ? AND rev = ? AND typeof(context_bytes) = 'integer' "
+        "AND context_bytes >= 0 AND context_bytes <= ? "
         "RETURNING rev",
         (n, s.id, s.rev, _MAX_SQLITE_INTEGER - n),
     ).fetchone()
@@ -405,7 +415,7 @@ def _advance_turn(db: sqlite3.Connection, s: Session, n: int) -> int:
         current = session(db, s.id)
         if current.rev != s.rev:
             raise RevConflict(current.rev)
-        raise ValueError("The context byte count exceeds the 64-bit integer limit.")
+        raise ValueError(_CONTEXT_BYTES_ERROR)
     rev: int = row[0]
     return rev
 
@@ -528,12 +538,13 @@ def add_context(db: sqlite3.Connection, session_id: str, n: int) -> None:
     _check_non_negative_int(n, "context byte count")
     row = db.execute(
         "UPDATE sessions SET context_bytes = context_bytes + ? "
-        "WHERE id = ? AND typeof(context_bytes) = 'integer' AND context_bytes <= ? "
+        "WHERE id = ? AND typeof(context_bytes) = 'integer' "
+        "AND context_bytes >= 0 AND context_bytes <= ? "
         "RETURNING context_bytes",
         (n, session_id, _MAX_SQLITE_INTEGER - n),
     ).fetchone()
     if row is None and db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone():
-        raise ValueError("The context byte count exceeds the 64-bit integer limit.")
+        raise ValueError(_CONTEXT_BYTES_ERROR)
 
 
 def pins(db: sqlite3.Connection, session_id: str) -> tuple[Pin, ...]:

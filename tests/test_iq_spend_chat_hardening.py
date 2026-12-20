@@ -274,6 +274,14 @@ def test_context_bytes_and_events_after_limit_guards(store: ChatStore) -> None:
             (near_max.id,),
         ).fetchone()
         assert tuple(row) == (1, MAX_INT64 - 2, "integer")
+        for bad_stored in (-1, "bad"):
+            db.execute("UPDATE sessions SET context_bytes = ? WHERE id = ?", (bad_stored, s.id))
+            with pytest.raises(ValueError, match="64-bit integer"):
+                chat.add_context(db, s.id, 1)
+            with pytest.raises(ValueError, match="64-bit integer"):
+                chat.add_turn(db, s, text="a", pins=(), raise_private=False, now=NOW)
+            cur = chat.session(db, s.id)
+            assert (cur.rev, cur.context_bytes) == (1, bad_stored)
         for bad_limit in (True, False, 1.5, 0, -1):
             with pytest.raises(ValueError, match="positive integer"):
                 chat.events_after(db, s.id, 0, cast(Any, bad_limit))
@@ -337,6 +345,9 @@ def test_waiters_forget_and_cap_do_not_drop_wakeups() -> None:
     waiters.bump("s4")
     assert "s2" not in waiters._generations and len(waiters._generations) == 2
     assert waiters.wait("s2", seen_s2, 0.5) > seen_s2
+    waiters._generations.update({"s5": 1, "s6": 2})
+    waiters._evict_idle()
+    assert len(waiters._generations) == 2
 
 
 def test_dead_sending_transition_removed_from_table(store: ChatStore) -> None:
