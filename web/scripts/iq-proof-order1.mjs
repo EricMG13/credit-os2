@@ -105,15 +105,28 @@ async function checkLibrary(context, endpoint, artifacts) {
     await page.getByRole("rowheader").first().waitFor();
     await choose(page, "Needs analyst view");
     await issuer(page, "Example Q").waitFor();
-    const box0 = await page.getByRole("columnheader", { name: /Total lev/u }).boundingBox();
     await choose(page, "All");
     await issuer(page, "Example P").waitFor();
-    const box1 = await page.getByRole("columnheader", { name: /Total lev/u }).boundingBox();
-    assert.ok(box0 && box1 && box1.x === box0.x, "AB+1 + triangle shifts no column");
+    const lev = page.getByRole("columnheader", { name: /Total lev/u });
+    const box1 = await lev.boundingBox();
+    const setMarks = (d) =>
+      page.evaluate((v) => {
+        for (const el of document.querySelectorAll("[data-mark-slot] > *")) el.style.display = v;
+      }, d);
+    try {
+      await setMarks("none");
+      const box0 = await lev.boundingBox();
+      const sameX = box0 && box1 && Math.abs(box1.x - box0.x) <= 0.5;
+      assert.ok(sameX, "AB+1 + triangle shifts no column");
+    } finally {
+      await setMarks("");
+    }
     const slot = issuer(page, "Example P").locator("[data-mark-slot]");
+    const qb = await issuer(page, "Example Q").locator("[data-mark-slot]").boundingBox();
     const sb = await slot.boundingBox();
     const mb = await slot.locator("[data-outline]").boundingBox();
-    assert.ok(sb && mb && mb.x + mb.width <= sb.x + sb.width + 0.5, "w-20 fits AB+1 + triangle");
+    const fit = qb && sb && mb && Math.abs(sb.width - qb.width) <= 0.5;
+    assert.ok(fit && mb.x + mb.width <= sb.x + sb.width + 0.5, "w-20 fits AB+1 + triangle");
     const s = '[data-fill="filled"][data-outline="solid"][data-differs="true"]';
     const d = '[data-fill="filled"][data-outline="dashed"]';
     await verifyContrast(page, [
@@ -149,15 +162,10 @@ async function checkOverview(context, role, endpoint, artifacts) {
     await page.locator("nav.cs-rail[data-expanded='false']").waitFor();
     return { page, block };
   };
+  const diffUW = "Differs from the model: analyst Underweight, model Core Hold";
   const p2 = await open("P2");
   try {
-    const p2Text = [
-      "Modest UW",
-      "Differs from the model: analyst Underweight, model Core Hold",
-      "computed",
-      "Differs: MW, Analyst A",
-      "superseded",
-    ];
+    const p2Text = [diffUW, "Modest UW", "computed", "Differs: MW, Analyst A", "superseded"];
     for (const s of p2Text) await p2.block.getByText(s, { exact: true }).waitFor();
     assert.equal(await p2.block.locator('[data-shape="triangle"]').count(), 1);
     const body = await p2.block.innerText();
@@ -180,7 +188,7 @@ async function checkOverview(context, role, endpoint, artifacts) {
   const cases = [
     ["P1", none, 0, 0, "order1-overview-p1-none"],
     ...["W2", "Z1", "B1", "C1"].map((f) => [f, none, 0, 0, null]),
-    ["W1", "Differs from the model: analyst Underweight, model Core Hold", 1, 1, null],
+    ["W1", diffUW, 1, 1, null],
     ["S2", "Differs from the model: analyst Overweight, model Starter Position", 1, 1, null],
     ["D1", "retracted", 0, 0, null],
     ["Q1", EMPTY, 0, 0, null],
@@ -200,10 +208,8 @@ async function checkOverview(context, role, endpoint, artifacts) {
       assert.equal(await view.block.getByText("computed", { exact: true }).count(), comp);
       assert.equal(await view.block.locator('[data-shape="triangle"]').count(), tri);
       const body = await view.block.innerText();
-      if (folder === "D1") {
-        assert.ok(!body.includes(EMPTY) && body.includes("Withdrawn by Analyst A"), "D1 body");
-        assert.ok(!body.includes("Strong UW"), "D1 M6");
-      }
+      const d1 = !body.includes(EMPTY) && body.includes("Withdrawn by Analyst A");
+      if (folder === "D1") assert.ok(d1 && !body.includes("Strong UW"), "D1 body/M6");
       if (folder === "Q1") assert.ok(!body.includes("Strong OW"));
       if (folder === "P1") assert.ok(body.includes(`written on the run of ${SEPTEMBER}`));
       if (folder === "W2") assert.ok(body.includes(`written on the run of ${JUNE}`));
