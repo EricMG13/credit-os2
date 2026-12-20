@@ -798,7 +798,8 @@ class Runtime:
         finally:
             task.cancel()
 
-    async def terminate(self, account_id: int, client: object | None = None) -> bool:
+    async def terminate(self, account_id: int, client: IqClient | None = None) -> bool:
+        """Force-stop the client; `client` must be the exact handle returned by `client_for()`."""
         if self.unusable(account_id):
             return False
         hosted = self._clients.get(account_id)
