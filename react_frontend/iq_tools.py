@@ -6,13 +6,13 @@ import json
 import logging
 import sqlite3
 import zipfile
+import zlib
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
-from xml.etree import ElementTree as ET
 
 from deploy_workflow import docx_text, html_text, pptx_text
 from deploy_workflow.accounts import store as account_store
@@ -44,17 +44,18 @@ _LOG = logging.getLogger(__name__)
 _LIBRARY_UNAVAILABLE = "The library cannot be read right now."
 _TOPIC_UNAVAILABLE = "Topic inputs cannot be read right now."
 _WATCHLISTS_UNAVAILABLE = "Your account cannot read watchlists right now."
+_FILES_UNAVAILABLE = "Attached files cannot be read right now."
 _UTF8_TEXT_SUFFIXES = frozenset(
     {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".log"}
 )
 _SUPPORTED_SUFFIXES = _UTF8_TEXT_SUFFIXES | frozenset({".docx", ".pptx", ".html", ".htm"})
 _UNREADABLE_FILE = (
-    files.DamagedFile,
-    OSError,
-    UnicodeDecodeError,
-    ValueError,
-    zipfile.BadZipFile,
-    ET.ParseError,
+    (files.DamagedFile, EOFError, OSError, RecursionError, RuntimeError)
+    + (SyntaxError, UnicodeDecodeError, ValueError, zipfile.BadZipFile, zlib.error)
+)
+_WATCHLIST_ERRORS = (
+    (account_store.StoreError, Forbidden, WatchlistError)
+    + (sqlite3.Error, OSError, OverflowError)
 )
 
 
@@ -535,7 +536,7 @@ def _topic_inputs_run(
         return Labelled("Topic key is invalid.", "public")
     try:
         snap = store.snapshot(frozenset())
-    except (iq_store.StoreRefused, sqlite3.Error) as error:
+    except (iq_store.StoreRefused, sqlite3.Error, OSError) as error:
         _LOG.warning("IQ topic inputs unavailable (%s).", type(error).__name__)
         return Labelled(_TOPIC_UNAVAILABLE, "public")
     topic = inputs.topic_for(key, snap)
@@ -575,9 +576,9 @@ def _match_watchlist_item(
 ) -> tuple[dict[str, Any] | None, bool]:
     pub_hits = pub_map.get(raw_item) or []
     priv_hits = priv_map.get(raw_item) or []
-    if not pub_hits and priv_hits:
+    if priv_hits:
         return None, True
-    if len(pub_hits) == 1 and not priv_hits:
+    if len(pub_hits) == 1:
         issuer, ref = pub_hits[0]
         is_private = any(run.label != "public" for run in issuer.runs)
         info = {"key": issuer.key, "name": issuer.name, "folder": ref.folder, "asOf": ref.as_of}
@@ -586,13 +587,15 @@ def _match_watchlist_item(
 
 
 def _active_watchlists(deps: ToolDeps, account_id: int) -> list[dict[str, Any]] | None:
+    db_path = deps.accounts / "accounts.db"
+    if not deps.accounts.is_absolute() or db_path.is_symlink() or not db_path.is_file():
+        return None
     try:
-        with closing(account_store.open_db(deps.accounts, create=False)) as db:
+        with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=30)) as db:
+            db.row_factory = sqlite3.Row
             account = account_store.account_by_id(db, account_id)
-        if account is None or account.disabled:
-            return None
-        return deps.watchlists.list_for(account)
-    except (account_store.StoreError, Forbidden, WatchlistError, sqlite3.Error) as error:
+        return None if account is None or account.disabled else deps.watchlists.list_for(account)
+    except _WATCHLIST_ERRORS as error:
         _LOG.warning("IQ watchlists unavailable (%s).", type(error).__name__)
         return None
 
@@ -647,20 +650,25 @@ def _read_attached_file_run(
     raw_id = args.get("file_id")
     stored: files.StoredFile | None = None
     if type(raw_id) is int and raw_id >= 1:
-        with deps.chats.read() as db:
-            attached = files.files_of(db, ctx.session_id)
+        try:
+            with deps.chats.read() as db:
+                attached = files.files_of(db, ctx.session_id)
+        except (account_store.StoreError, sqlite3.Error, OSError) as error:
+            _LOG.warning("IQ attached files unavailable (%s).", type(error).__name__)
+            return Labelled(_FILES_UNAVAILABLE, "public")
         stored = next((e for e in attached if e.id == raw_id and e.state == "attached"), None)
     if stored is None:
         return Labelled(FILE_NOT_FOUND, "public")
+    mark: Label = "public" if stored.mark == "public" else "private"
     suffix = Path(stored.name).suffix.lower()
     if suffix not in _SUPPORTED_SUFFIXES:
-        return Labelled(NO_TEXT, stored.mark)
+        return Labelled(NO_TEXT, mark)
     try:
         text = _extract_attached_text(suffix, files.stored_bytes(deps.files, stored))
     except _UNREADABLE_FILE as error:
         _LOG.warning("IQ attached file unreadable (%s).", type(error).__name__)
-        return Labelled(NO_TEXT, stored.mark)
-    return Labelled(text, stored.mark, (Cite(stored.name, None, None, stored.id),))
+        return Labelled(NO_TEXT, mark)
+    return Labelled(text, mark, (Cite(stored.name, None, None, stored.id),))
 
 
 def tools(deps: ToolDeps) -> tuple[runner.Tool, ...]:

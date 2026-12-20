@@ -7,6 +7,7 @@ import io
 import json
 import os
 import socket
+import sqlite3
 import zipfile
 from collections.abc import Iterator
 from contextlib import closing
@@ -160,6 +161,8 @@ def _walk_imports(tree: ast.AST) -> Iterator[str]:
             yield from (alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             yield node.module or ""
+            for alias in node.names:
+                yield f"{node.module}.{alias.name}" if node.module else alias.name
 
 
 def test_the_registered_tools_are_these_seven(
@@ -403,6 +406,24 @@ def test_my_watchlists_leaves_out_private_issuers_in_a_public_session(
         "text": "Example Q",
         "issuer": {"key": "id:xq", "name": "Example Q", "folder": "Q1", "asOf": "2025-09-30"},
     }
+
+    sql = "UPDATE runs SET issuer_name='Example P', recorded_name='Example P' WHERE folder='Q1'"
+    with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
+        db.execute(sql)
+    mix = json.loads(tool.run({}, _ctx(account_id=account.id, label="public")).text)
+    assert mix["omittedPrivate"] == 1 and mix["watchlists"][0]["items"] == []
+
+
+def test_my_watchlists_accounts_ro(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    deps = _make_deps(tmp_path, monkeypatch)
+    iq_seed.publish(deps.layout, "base")
+    acct = _add_account(deps.accounts, "Analyst One", "a1@example.test")
+    with closing(account_store.open_db(deps.accounts, create=False)) as db:
+        assert db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    res = _tool(deps, "my_watchlists").run({}, _ctx(account_id=acct.id, label="public"))
+    assert json.loads(res.text)["watchlists"] == []
+    with closing(sqlite3.connect(deps.accounts / "accounts.db")) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
 
 
 def test_read_attached_file_reads_its_own_sessions_attached_file(
