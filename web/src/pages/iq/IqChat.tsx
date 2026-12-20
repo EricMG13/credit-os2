@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -19,9 +19,9 @@ import {
 import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
-import { Composer } from "./Composer";
+import { CommandMenus, type PickedSkill, type PickedTopic } from "./CommandMenus";
+import { Composer, type MenuAction } from "./Composer";
 import { DraftsList } from "./DraftsList";
-import { IssuerPicker, type PickerIssuer } from "./IssuerPicker";
 import { MessageList } from "./MessageList";
 import { PrivateCard } from "./PrivateCard";
 import { QueryNotices } from "./QueryNotices";
@@ -68,6 +68,12 @@ const EMPTY_BUDGET: SessionReply["budget"] = {
 const defaultNavigate = (path: string) => {
   window.history.pushState(null, "", path);
 };
+
+function stripToken(text: string, tokenStart: number, tokenEnd: number): string {
+  const b = text.slice(0, tokenStart);
+  const a = text.slice(tokenEnd);
+  return b.trim() === "" && a === "" ? "" : `${b}${a}`;
+}
 
 function makeTurn(
   id: number,
@@ -188,7 +194,13 @@ export function IqChat({
   const [continueRefused, setContinueRefused] = useState(false);
   const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
   const [composerText, setComposerText] = useState("");
-  const [pickedIssuers, setPickedIssuers] = useState<readonly PickerIssuer[]>([]);
+  const [pickedTopics, setPickedTopics] = useState<readonly PickedTopic[]>([]);
+  const [pickedSkills, setPickedSkills] = useState<readonly PickedSkill[]>([]);
+  const [menuState, setMenuState] = useState<{ open: boolean; activeOptionId?: string }>({
+    open: false,
+  });
+  const menuActionRef = useRef<((action: MenuAction) => boolean) | null>(null);
+  const menuListId = useId();
   const [pendingPrivate, setPendingPrivate] = useState<PendingPrivate | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [adminReadNeeded, setAdminReadNeeded] = useState(false);
@@ -212,7 +224,8 @@ export function IqChat({
       setContinueRefused(false);
       setOpeningNotice(null);
       setComposerText("");
-      setPickedIssuers([]);
+      setPickedTopics([]);
+      setPickedSkills([]);
       setPendingPrivate(null);
       setNotFound(false);
       setAdminReadNeeded(false);
@@ -425,7 +438,8 @@ export function IqChat({
     if (opts.navigateToCreated) setJustCreatedId(nextId);
     if (opts.clearComposer) {
       setComposerText((prev) => (prev.trim() === text ? "" : prev));
-      setPickedIssuers([]);
+      setPickedTopics([]);
+      setPickedSkills([]);
     }
     setSession((prev) => {
       const msgs = prev?.messages ?? [];
@@ -452,7 +466,7 @@ export function IqChat({
 
   async function sendTurn(text: string, clearComposer = true) {
     const token = epochRef.current;
-    const topicIds = clearComposer ? pickedIssuers.map((item) => item.key) : [];
+    const topicIds = clearComposer ? pickedTopics.map((item) => item.key) : [];
     setSending(true);
     setNotice(null);
     let created: CreatedSession | null = null;
@@ -548,25 +562,24 @@ export function IqChat({
       setSession(null);
       setDeltas([]);
       setComposerText("");
-      setPickedIssuers([]);
+      setPickedTopics([]);
+      setPickedSkills([]);
     }
     navigate("/iq");
   }
 
-  function handlePickIssuer(issuer: PickerIssuer, tokenStart: number, tokenEnd: number) {
-    setPickedIssuers((prev) =>
-      prev.some((item) => item.key === issuer.key) ? prev : [...prev, issuer],
+  function handlePickTopic(topic: PickedTopic, tokenStart: number, tokenEnd: number) {
+    setPickedTopics((prev) =>
+      prev.some((item) => item.key === topic.key) ? prev : [...prev, topic],
     );
-    setComposerText((prev) => {
-      const before = prev.slice(0, tokenStart);
-      const after = prev.slice(tokenEnd);
-      if (before.trim() === "" && after === "") return "";
-      return `${before}${after}`;
-    });
+    setComposerText((prev) => stripToken(prev, tokenStart, tokenEnd));
   }
 
-  function handleRemoveIssuer(key: string) {
-    setPickedIssuers((prev) => prev.filter((item) => item.key !== key));
+  function handlePickSkill(skill: PickedSkill, tokenStart: number, tokenEnd: number) {
+    setPickedSkills((prev) =>
+      prev.some((item) => item.id === skill.id) ? prev : [...prev, skill],
+    );
+    setComposerText((prev) => stripToken(prev, tokenStart, tokenEnd));
   }
 
   async function stopTurn() {
@@ -744,6 +757,10 @@ export function IqChat({
         disabled={continuing || summarising || pendingPrivate !== null}
         value={composerText}
         onChange={setComposerText}
+        menuOpen={menuState.open}
+        menuListId={menuListId}
+        activeOptionId={menuState.activeOptionId}
+        onMenuAction={(action) => menuActionRef.current?.(action) ?? false}
         onSend={(text) => {
           void sendTurn(text);
         }}
@@ -755,15 +772,23 @@ export function IqChat({
             : undefined
         }
       />
-      <IssuerPicker
+      <CommandMenus
+        listId={menuListId}
         text={composerText}
-        picked={pickedIssuers}
+        pickedTopics={pickedTopics}
+        pickedSkills={pickedSkills}
         disabled={running || stopping || continuing || summarising || pendingPrivate !== null}
-        onPick={handlePickIssuer}
-        onRemove={handleRemoveIssuer}
-        onSessionError={(failure) => {
-          handleAttachError(failure);
+        actionRef={menuActionRef}
+        onMenuStateChange={setMenuState}
+        onPickTopic={handlePickTopic}
+        onRemoveTopic={(key) => {
+          setPickedTopics((prev) => prev.filter((item) => item.key !== key));
         }}
+        onPickSkill={handlePickSkill}
+        onRemoveSkill={(id) => {
+          setPickedSkills((prev) => prev.filter((item) => item.id !== id));
+        }}
+        onSessionError={handleAttachError}
       />
       {session && (
         <AttachFile
