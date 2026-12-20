@@ -42,7 +42,9 @@ class RunDraft(NamedTuple):
     updated_at: str
 
 
-DraftResult = NamedTuple("DraftResult", [("draft", RunDraft), ("created", bool)])
+class DraftResult(NamedTuple):
+    draft: RunDraft
+    created: bool
 
 
 @dataclass(frozen=True)
@@ -74,15 +76,32 @@ def _vtext(value: object, field: str, limit: int = 200) -> str:
 
 def _draft(r: sqlite3.Row) -> RunDraft:
     marks = {int(k): str(v) for k, v in json.loads(r[7]).items()}
-    lbl: Literal["public", "private"] = "private" if r[8] == "private" else "public"
+    lbl: Literal["public", "private"] = "public" if r[8] == "public" else "private"
     fids = tuple(int(x) for x in json.loads(r[6]))
     return RunDraft(
-        r[0], r[1], r[2], r[3], r[4], r[5], fids, marks, lbl,
-        r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16],
+        r[0],
+        r[1],
+        r[2],
+        r[3],
+        r[4],
+        r[5],
+        fids,
+        marks,
+        lbl,
+        r[9],
+        r[10],
+        r[11],
+        r[12],
+        r[13],
+        r[14],
+        r[15],
+        r[16],
     )
 
 
 def _file_marks(db: sqlite3.Connection, sid: str, fids: Sequence[int]) -> tuple[str, str, bool]:
+    if isinstance(fids, (str, bytes, bytearray, memoryview)) or not isinstance(fids, Sequence):
+        raise TypeError("file_ids must be a sequence of integers.")
     ordered = tuple(dict.fromkeys(view_first._pint(fid, "file_ids") for fid in fids))
     marks: dict[str, str] = {}
     q = "SELECT mark, state FROM files WHERE id=? AND session_id=?"
@@ -104,16 +123,21 @@ def create_or_reopen_draft(
     if not db.in_transaction:
         raise ValueError("A write transaction is required.")
     view_first._pint(req.owner_id, "owner_id")
-    if not isinstance(req.session_id, str):
+    if type(req.session_id) is not str:
         raise LookupError(_NF)
     view_first._check_scope(db, req.owner_id, req.session_id, None, None)
+    s_row = db.execute("SELECT label FROM sessions WHERE id = ?", (req.session_id,)).fetchone()
+    if s_row is None:
+        raise LookupError(_NF)
+    session_label = s_row[0]
     ikey, iname = _vtext(req.issuer_key, "issuer_key"), _vtext(req.issuer_name, "issuer_name")
     purp = _vtext(req.purpose, "purpose", 80)
     if purp not in ACTIVE_PURPOSES or req.issuer_run_label not in (None, "public", "private"):
         raise ValueError("Invalid purpose or issuer run label.")
     qr = _vtext(req.queue_reason, "queue_reason", 400) if req.queue_reason is not None else None
     f_js, m_js, has_priv = _file_marks(db, req.session_id, req.file_ids)
-    lbl = "private" if req.issuer_run_label not in (None, "public") or has_priv else "public"
+    is_priv = session_label != "public" or req.issuer_run_label not in (None, "public") or has_priv
+    lbl = "private" if is_priv else "public"
     at = utc_text(now)
     q_o = (
         "SELECT id, label FROM iq_run_drafts WHERE session_id=? AND issuer_key=? AND purpose=?"
@@ -121,7 +145,7 @@ def create_or_reopen_draft(
     )
     open_r = db.execute(q_o, (req.session_id, ikey, purp)).fetchone()
     if open_r is not None:
-        eff = "private" if open_r[1] == "private" or lbl == "private" else "public"
+        eff = "public" if open_r[1] == "public" and lbl == "public" else "private"
         q_u = (
             "UPDATE iq_run_drafts SET issuer_name=?,file_ids=?,file_marks=?,label=?,queue_reason=?,"
             "continue_url=NULL,rev=rev+1,updated_at=? WHERE id=? RETURNING *"
@@ -133,7 +157,18 @@ def create_or_reopen_draft(
         " RETURNING *"
     )
     vals = (
-        uuid4().hex, req.session_id, req.owner_id, ikey, iname, purp, f_js, m_js, lbl, qr, at, at
+        uuid4().hex,
+        req.session_id,
+        req.owner_id,
+        ikey,
+        iname,
+        purp,
+        f_js,
+        m_js,
+        lbl,
+        qr,
+        at,
+        at,
     )
     return DraftResult(_draft(db.execute(q_i, vals).fetchone()), True)
 
@@ -154,6 +189,8 @@ def record_draft_result(
     row = db.execute("SELECT * FROM iq_run_drafts WHERE id=?", (req.draft_id,)).fetchone()
     if row is None or str(row[1]) != req.expected_session_id:
         raise LookupError(_NF)
+    if row[9] == "ready" and row[12] is None:
+        raise ValueError("Run draft is already ready.")
     if row[12] is not None:
         if (str(row[12]), str(row[13]), str(row[9])) == (rid, req.delivery_digest, "ready"):
             return _draft(row)
@@ -163,6 +200,7 @@ def record_draft_result(
         "UPDATE iq_run_drafts SET state='ready',returned_run_id=?,delivery_digest=?,"
         "rev=rev+1,updated_at=? WHERE id=? RETURNING *"
     )
-    upd = db.execute(q_r, (rid, req.delivery_digest, at, req.draft_id)).fetchone()
-    chat._append_event(db, req.expected_session_id, (None, "notice", "run ready"), at)
+    with chat._savepoint(db):
+        upd = db.execute(q_r, (rid, req.delivery_digest, at, req.draft_id)).fetchone()
+        chat._append_event(db, req.expected_session_id, (None, "notice", "run ready"), at)
     return _draft(upd)

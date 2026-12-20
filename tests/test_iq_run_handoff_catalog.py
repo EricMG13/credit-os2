@@ -72,8 +72,13 @@ def test_skills_catalog_stage_map_and_filter():
     s4 = {"set-up-desk", "idea-from-news", "committee-prep", "morning-note", "document-grid"}
     s5 = {"thesis-check", "set-monitors", "event-impact", "catalyst-calendar"}
     assert all(un[k].slice == 4 for k in s4) and all(un[k].slice == 5 for k in s5)
+    stages = tuple(s.stage for s in skills_catalog.SKILLS)
+    assert stages == tuple(sorted(stages))
+    assert skills_catalog.get_skill("tear-sheet").stage == 5
+    with pytest.raises(LookupError):
+        skills_catalog.get_skill("missing-skill")
     assert any(s.id == "tear-sheet" for s in skills_catalog.filter_skills(5, "tear"))
-    for bad in (-1, 7, True):
+    for bad in (-1, 7, True, False):
         with pytest.raises(ValueError):
             skills_catalog.filter_skills(bad, "")
 
@@ -82,11 +87,20 @@ def test_run_handoff_validation_and_privacy(tmp_path):
     want = (frozenset(PATHWAY_MODULES) - DEACTIVATED_PATHWAYS) - {"custom"}
     assert run_handoff.ACTIVE_PURPOSES == want
     cs, sa, sb, fp_pub, fp_priv, f_rep = _setup(tmp_path)
+    with cs._db() as raw, pytest.raises(ValueError):
+        _dr(raw, sa)
     with cs.write() as db:
         for bad_p in ("short_snapshot", "custom", "unknown"):
             with pytest.raises(ValueError):
                 _dr(db, sa, purpose=bad_p)
-        for kw in ({"owner_id": True}, {"file_ids": (True,)}):
+        bad_kw = (
+            {"owner_id": True},
+            {"file_ids": (True,)},
+            {"file_ids": bytes([1])},
+            {"file_ids": {1: "x"}},
+            {"file_ids": "1"},
+        )
+        for kw in bad_kw:
             with pytest.raises(TypeError):
                 _dr(db, sa, **kw)
         with pytest.raises(ValueError):
@@ -99,8 +113,16 @@ def test_run_handoff_validation_and_privacy(tmp_path):
         assert da.created is True and da.draft.label == "private" and da.draft.continue_url is None
         re = _dr(db, sa, file_ids=(fp_pub,), issuer_run_label="public")
         assert re.created is False and re.draft.id == da.draft.id and re.draft.label == "private"
+        pub = _dr(db, sa, purpose="liquidity", file_ids=(fp_pub,), issuer_run_label="public")
+        assert pub.created is True and pub.draft.label == "public" and pub.draft.rev == 1
+        upg = _dr(db, sa, purpose="liquidity", file_ids=(fp_priv,))
+        assert not upg.created and upg.draft.id == pub.draft.id
+        assert upg.draft.label == "private" and upg.draft.rev == 2
         priv_run = _dr(db, sa, purpose="relative_value", issuer_run_label="private").draft
         assert priv_run.label == "private"
+        sp = chat.new_session(db, 7, MOD, context_bytes=0, label="private", now=NOW).id
+        sp_draft = _dr(db, sp, file_ids=(), issuer_run_label="public").draft
+        assert sp_draft.label == "private"
 
 
 def test_run_handoff_reverse_order_binding(tmp_path):
@@ -108,6 +130,10 @@ def test_run_handoff_reverse_order_binding(tmp_path):
     with cs.write() as db:
         da = _dr(db, sa, file_ids=(fp_pub,), issuer_run_label="public").draft
         db_b = _dr(db, sb, issuer_key="id:xq", issuer_name="Example Q", purpose="earnings_update")
+        q_sess = "SELECT id, rev, state, label FROM sessions ORDER BY id"
+        snap = db.execute(q_sess).fetchall()
+        msg_n = db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        hold_n = db.execute("SELECT COUNT(*) FROM holds").fetchone()[0]
         with pytest.raises(LookupError):
             _rec(db, da.id, sb, "rA", DIG_A)
         for bad_d in ("abc", DIG_A.upper(), "z" * 64):
@@ -116,12 +142,45 @@ def test_run_handoff_reverse_order_binding(tmp_path):
         rb = _rec(db, db_b.draft.id, sb, "runB", DIG_B)
         ra = _rec(db, da.id, sa, "runA", DIG_A)
         assert (rb.state, ra.state) == ("ready", "ready")
-        assert _rec(db, da.id, sa, "runA", DIG_A).returned_run_id == "runA"
+        assert (rb.returned_run_id, rb.delivery_digest) == ("runB", DIG_B)
+        assert ra.delivery_digest == DIG_A
+        rep = _rec(db, da.id, sa, "runA", DIG_A)
+        assert rep.returned_run_id == "runA" and rep.rev == ra.rev
         with pytest.raises(ValueError):
             _rec(db, da.id, sa, "runX", DIG_A)
-        ev = db.execute("SELECT kind, body FROM events WHERE session_id=? ORDER BY seq", (sa,))
-        rows = [(r[0], r[1]) for r in ev.fetchall()]
-        assert rows[-1] == ("notice", "run ready")
+        with pytest.raises(ValueError):
+            _rec(db, da.id, sa, "runA", DIG_B)
+        q_ev = "SELECT kind, body FROM events WHERE session_id=? ORDER BY seq"
+        rows = [(r[0], r[1]) for r in db.execute(q_ev, (sa,)).fetchall()]
+        sb_rows = [(r[0], r[1]) for r in db.execute(q_ev, (sb,)).fetchall()]
+        assert rows == [("notice", "run ready")] and len(rows) == 1
+        assert sb_rows == [("notice", "run ready")]
+        assert db.execute(q_sess).fetchall() == snap
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == msg_n
+        assert db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == hold_n
+        fresh = _dr(db, sa, file_ids=(fp_pub,))
+        assert fresh.created is True and fresh.draft.id != da.id and fresh.draft.rev == 1
+
+
+def test_run_handoff_savepoint_and_tx_guard(tmp_path, monkeypatch):
+    cs, sa, _, fp_pub, _, _ = _setup(tmp_path)
+    with cs.write() as db:
+        da = _dr(db, sa, file_ids=(fp_pub,), issuer_run_label="public").draft
+    with cs._db() as raw, pytest.raises(ValueError):
+        _rec(raw, da.id, sa, "runA", DIG_A)
+
+    def _boom(*_a, **_kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(chat, "_append_event", _boom)
+    with cs.write() as db:
+        with pytest.raises(RuntimeError, match="boom"):
+            _rec(db, da.id, sa, "runA", DIG_A)
+        q_row = "SELECT state, returned_run_id, delivery_digest, rev FROM iq_run_drafts WHERE id=?"
+        row = db.execute(q_row, (da.id,)).fetchone()
+        assert tuple(row) == ("draft", None, None, 1)
+        ev_n = db.execute("SELECT COUNT(*) FROM events WHERE session_id=?", (sa,)).fetchone()[0]
+        assert ev_n == 0
 
 
 def test_ast_hygiene_c4_and_row_7_5b():
