@@ -113,7 +113,7 @@ def build_reproduction(capture: RunCapture) -> Reproduction:
     _check_pair_digests(capture.pair_after)
     try:
         at_utc = utc_text(capture.at)
-    except (StoreError, OverflowError):
+    except (StoreError, OverflowError, ValueError):
         raise ValueError("at must be an aware UTC-convertible datetime") from None
     key_sha256 = hashlib.sha256(capture.key_bytes).hexdigest()
     output_sha256 = hashlib.sha256(capture.output_bytes).hexdigest()

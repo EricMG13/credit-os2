@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -16,7 +16,7 @@ LOAN_ID = "leveraged-loans/loan-terms"
 LOAN_METHOD = "cp-4-legal-covenant-interpreter"
 ALPHA_DIGEST = "b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060"
 BETA_DIGEST = "f2c82decdd7181cf98945929a62598db7e6b477e11f6e0eb0ae97020eff151ad"
-MARKER = "secret-gate-marker"
+MARKER = "SECRET_GATE_MARKER"
 
 
 class _StrSub(str):
@@ -332,6 +332,7 @@ def test_sa8_build_reproduction_rejects_bad_inputs_without_leaking() -> None:
     valid_at = datetime(2026, 12, 18, 9, 30, 0, tzinfo=UTC)
     valid = gate.RunCapture(pair, pair, key_secret, out_secret, True, valid_at)
     assert "key-secret-marker" not in repr(valid) and "output-secret-marker" not in repr(valid)
+    assert "key_bytes" not in repr(valid) and "output_bytes" not in repr(valid)
 
     class _RunCaptureSub(gate.RunCapture):
         pass
@@ -339,8 +340,19 @@ def test_sa8_build_reproduction_rejects_bad_inputs_without_leaking() -> None:
     class _PairSub(ms.Pair):
         pass
 
+    class _BadTz(tzinfo):
+        def utcoffset(self, _dt: datetime | None, /) -> timedelta | None:
+            raise ValueError("tz-secret-marker")
+
     bad_digest, upper_digest, short_digest = "bad-digest-marker", "A" * 64, "a" * 63
-    secrets = ("key-secret-marker", "output-secret-marker", bad_digest, upper_digest, short_digest)
+    secrets = (
+        "key-secret-marker",
+        "output-secret-marker",
+        "tz-secret-marker",
+        bad_digest,
+        upper_digest,
+        short_digest,
+    )
     type_cases: tuple[Any, ...] = (
         None,
         _RunCaptureSub(pair, pair, key_secret, out_secret, True, valid_at),
@@ -369,6 +381,7 @@ def test_sa8_build_reproduction_rejects_bad_inputs_without_leaking() -> None:
         replace(valid, pair_after=ms.Pair(bad_digest, None)),
         replace(valid, at=datetime(2026, 12, 18, 9, 30, 0)),
         replace(valid, at=datetime(1, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=1)))),
+        replace(valid, at=datetime(2026, 12, 18, 9, 30, tzinfo=_BadTz())),
     )
     for bad_capture in value_cases:
         with pytest.raises(ValueError) as exc_info:
