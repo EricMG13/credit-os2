@@ -424,21 +424,33 @@ def test_a_failed_copy_stops_with_a_plain_store_error(folder, store, monkeypatch
     _sql(live, "BEGIN IMMEDIATE")
 
 
-def test_an_existing_copy_that_differs_from_the_live_file_stops_the_install(folder, store):
+def test_a_stale_existing_copy_is_retaken_and_installs(folder, store, caplog):
     live = folder / FILE
-    _note(store)
+    row, _ = _note(store)
     backup = chat_backup.verified_copy(live)
     _sql(backup, "UPDATE inputs SET text = 'A different note'")
-    original = (_file_image(live), _file_image(backup))
+    stale = _digests(backup)
+    expected = _digests(live)
+    assert stale != expected
+    caplog.clear()
 
-    with pytest.raises(CopyFailed):
-        ChatStore(folder)
+    ChatStore(folder)
 
-    assert (_file_image(live), _file_image(backup)) == original
-    _no_chat_schema(live)
+    assert CHAT_TABLES <= _tables(live)
+    meta = _meta(live)
+    assert meta["chat_schema_version"] == "1"
+    assert meta["chat_schema_sha256"] == DDL_SHA256
+    assert _digests(backup) == expected
+    assert _sql(backup, "SELECT text FROM inputs") == [(row.text,)]
+    assert _sql(live, "SELECT text FROM inputs") == [(row.text,)]
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ backup left by a failed install is stale; taking a new one"
+    ]
 
 
-def test_mismatched_copy_preserves_live_bytes_with_pending_wal(folder, store, monkeypatch):
+def test_stale_copy_with_pending_wal_is_retaken_and_preserves_note(
+    folder, store, monkeypatch, caplog
+):
     live = folder / FILE
     verify = chat_backup.verified_copy
     backup = verify(live)
@@ -446,19 +458,47 @@ def test_mismatched_copy_preserves_live_bytes_with_pending_wal(folder, store, mo
     with closing(sqlite3.connect(f"{live.as_uri()}?mode=ro", uri=True)) as reader:
         reader.execute("BEGIN")
         assert reader.execute("SELECT count(*) FROM inputs").fetchone() == (0,)
-        _note(store)
+        row, _ = _note(store)
         assert live.with_name(FILE + "-wal").stat().st_size > 32
-        before = (_file_image(live), _file_image(backup))
+        stale = _digests(backup)
 
         def verify_after_reader_closes(path):
             reader.close()
             return verify(path)
 
         monkeypatch.setattr(chat_backup, "verified_copy", verify_after_reader_closes)
-        with pytest.raises(CopyFailed, match="does not match"):
+        caplog.clear()
+        ChatStore(folder)
+
+    assert CHAT_TABLES <= _tables(live)
+    assert _digests(backup) != stale
+    assert _sql(backup, "SELECT text FROM inputs") == [(row.text,)]
+    assert store.snapshot(frozenset()).inputs == (row,)
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ backup left by a failed install is stale; taking a new one"
+    ]
+
+
+def test_corrupt_copy_preserves_live_bytes_with_pending_wal(folder, store):
+    live = folder / FILE
+    backup = folder / BACKUP
+    backup.write_bytes(b"corrupt")
+    backup.chmod(0o600)
+
+    with closing(sqlite3.connect(f"{live.as_uri()}?mode=ro", uri=True)) as reader:
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT count(*) FROM inputs").fetchone() == (0,)
+        row, _ = _note(store)
+        assert live.with_name(FILE + "-wal").stat().st_size > 32
+        before = (_file_image(live), _file_image(backup))
+
+        with pytest.raises(CopyFailed, match="standalone SQLite file"):
             ChatStore(folder)
 
         assert (_file_image(live), _file_image(backup)) == before
+
+    _no_chat_schema(live)
+    assert store.snapshot(frozenset()).inputs == (row,)
 
 
 def test_write_is_one_begin_immediate_and_rolls_back(folder, store, monkeypatch):
