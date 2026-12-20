@@ -412,12 +412,12 @@ def test_settle_is_for_unknown_holds_only(settle_service: Callable[..., Case]) -
 
     try:
         assert _send(case, sid_held, 1, "Held")[0] == 202
-        _wait_until(
-            lambda: case.call("GET", f"/sessions/{sid_held}", who="admin")[1]["messages"][1][
-                "state"
-            ]
-            == "streaming"
-        )
+
+        def _is_streaming() -> bool:
+            _, data, _ = case.call("GET", f"/sessions/{sid_held}", who="admin")
+            return bool(data["messages"][1]["state"] == "streaming")
+
+        _wait_until(_is_streaming)
         with ChatStore(case.folder).read() as db:
             by_state = {
                 row["state"]: int(row["id"])
