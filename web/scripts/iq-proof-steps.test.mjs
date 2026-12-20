@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runGuarded } from "./iq-proof-steps.mjs";
+import { park, runGuarded } from "./iq-proof-steps.mjs";
 
 const clean = { assertOffline() {} };
 const dirty = (message) => ({
@@ -32,4 +32,23 @@ test("a clean journey still fails on a guard failure, and passes with none", asy
     /outside request/u,
   );
   await runGuarded(async () => {}, [clean]);
+});
+
+test("park uses viewport minus 2, falls back to (800, 400), and waits for rail", async () => {
+  const seen = [];
+  const makePage = (viewport, count) => ({
+    viewportSize: () => viewport,
+    mouse: { move: async (x, y) => seen.push(["move", x, y]) },
+    locator: (sel) => ({
+      count: async () => count,
+      waitFor: async () => seen.push(["wait", sel]),
+    }),
+  });
+  await park(makePage({ width: 1280, height: 720 }, 1));
+  await park(makePage(null, 0));
+  assert.deepEqual(seen, [
+    ["move", 1278, 2],
+    ["wait", "nav.cs-rail[data-expanded='false']"],
+    ["move", 800, 400],
+  ]);
 });

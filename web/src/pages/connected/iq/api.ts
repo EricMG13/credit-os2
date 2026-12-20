@@ -152,6 +152,16 @@ function parseFailure<Current>(
   return undefined;
 }
 
+export class IqRequestError extends RequestError {
+  constructor(
+    message: string,
+    status: number,
+    readonly hasJsonError = false,
+  ) {
+    super(message, status);
+  }
+}
+
 async function requestIq<Reply, Current = never>(
   route: string,
   init: RequestInit,
@@ -165,12 +175,13 @@ async function requestIq<Reply, Current = never>(
       const failure = parseFailure(body, isCurrent);
       if (failure) return failure;
     } else if (typeof body.error === "string") {
-      throw new RequestError(body.error, response.status);
+      throw new IqRequestError(body.error, response.status, true);
     }
   }
-  throw new RequestError(
+  throw new IqRequestError(
     `The service could not complete this request (${String(response.status)}).`,
     response.status,
+    false,
   );
 }
 
@@ -220,6 +231,7 @@ export const assignTopic = (id: number, body: AssignBody) =>
 
 let capability: boolean | undefined;
 let capabilityRead: Promise<boolean | undefined> | undefined;
+const capabilityListeners = new Set<(value: boolean | undefined) => void>();
 
 /** Test-only: forgets the cached analyst-inputs capability so the next mount reads it again. */
 export function resetIqCapabilityForTests() {
@@ -229,7 +241,13 @@ export function resetIqCapabilityForTests() {
 
 function readCapability() {
   capabilityRead ??= getContext(new AbortController().signal)
-    .then(({ iqInputs }) => (capability = iqInputs))
+    .then(({ iqInputs }) => {
+      capability = iqInputs;
+      capabilityListeners.forEach((listener) => {
+        listener(iqInputs);
+      });
+      return iqInputs;
+    })
     .catch((error: unknown) => {
       console.error("Could not load the analyst inputs capability", error);
       capabilityRead = undefined;
@@ -239,16 +257,25 @@ function readCapability() {
   return capabilityRead;
 }
 
-export function useIqInputs(): boolean | undefined {
+/** Retries loading the analyst-inputs capability after a transient `/connected/context` failure. */
+export function retryIqCapability(): Promise<boolean | undefined> {
+  if (capability !== undefined) return Promise.resolve(capability);
+  return readCapability();
+}
+
+export function useIqInputs(retryTrigger?: unknown): boolean | undefined {
   const [enabled, setEnabled] = useState(capability);
   useEffect(() => {
     let mounted = true;
-    void readCapability().then((value) => {
+    const listener = (value: boolean | undefined) => {
       if (mounted) setEnabled(value);
-    });
+    };
+    capabilityListeners.add(listener);
+    void (capability !== undefined ? Promise.resolve(capability) : readCapability()).then(listener);
     return () => {
       mounted = false;
+      capabilityListeners.delete(listener);
     };
-  }, []);
+  }, [retryTrigger]);
   return enabled;
 }

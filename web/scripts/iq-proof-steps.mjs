@@ -15,7 +15,15 @@ export const filing = new URL("../../proof/northbridge-filing.txt", import.meta.
 
 // Headless Chromium leaves the pointer at (0,0), which hovers the navigation rail open over the
 // page: park it clear of the rail before every click and capture.
-export const park = (page) => page.mouse.move(800, 400);
+export async function park(page) {
+  const viewport = page.viewportSize();
+  const [x, y] = viewport ? [Math.max(0, viewport.width - 2), 2] : [800, 400];
+  await page.mouse.move(x, y);
+  const rail = page.locator("nav.cs-rail");
+  if ((await rail.count()) > 0) {
+    await page.locator("nav.cs-rail[data-expanded='false']").waitFor();
+  }
+}
 
 export async function capture(artifacts, page, step) {
   await park(page);

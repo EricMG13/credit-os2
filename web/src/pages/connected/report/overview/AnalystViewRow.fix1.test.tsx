@@ -159,13 +159,27 @@ describe("the note box mirrors the server's rule", () => {
     expect(save).toBeDisabled();
   });
 
-  it("limits the Reason box to 500 characters and refuses a bad character there", async () => {
+  it("shows a length alert when a note exceeds 2,000 characters", async () => {
+    serve("x");
+    render(<AnalystViewRow folder="P2" />);
+    const { dialog, box, save } = await openNote();
+    fireEvent.change(box, { target: { value: "a".repeat(2001) } });
+    expect(save).toBeDisabled();
+    expect(dialog.getByText("A note is at most 2,000 characters.")).toBeVisible();
+  });
+
+  it("limits Reason to 500 trimmed code points and refuses bad characters", async () => {
     serve("x", { ...empty, reviewed: [mark(true)] });
     render(<AnalystViewRow folder="P2" />);
     fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
     const dialog = within(await screen.findByRole("dialog"));
     const reason = dialog.getByRole("textbox", { name: /^Reason\*?$/ });
-    expect(reason).toHaveAttribute("maxlength", "500");
+    expect(reason).not.toHaveAttribute("maxlength");
+    fireEvent.change(reason, { target: { value: `  ${"💬".repeat(500)}  ` } });
+    expect(dialog.getByRole("button", { name: "Withdraw" })).toBeEnabled();
+    fireEvent.change(reason, { target: { value: "a".repeat(501) } });
+    expect(dialog.getByRole("button", { name: "Withdraw" })).toBeDisabled();
+    expect(dialog.getByText("A reason is at most 500 characters.")).toBeVisible();
     fireEvent.change(reason, { target: { value: "bad\u0007reason" } });
     expect(dialog.getByRole("button", { name: "Withdraw" })).toBeDisabled();
     expect(
@@ -211,5 +225,68 @@ describe("a dialog opens with its text box focused", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Withdraw review by Analyst A" }));
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByRole("textbox", { name: /^Reason\*?$/ })).toHaveFocus();
+  });
+});
+
+describe("in-flight guards and deterministic note ordering", () => {
+  function serveDeferred() {
+    let resolveWrite!: (reply: Response) => void;
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/auth/me")
+        return Promise.resolve(Response.json({ account: { id: 1, profile_type: "analyst" } }));
+      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(empty));
+      return new Promise<Response>((resolve) => {
+        resolveWrite = resolve;
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { fetchMock, resolve: (body: object) => resolveWrite(Response.json(body)) };
+  }
+
+  const noteItem = (id: number, text: string) => ({
+    ...mark(false),
+    id,
+    runAsOf: "2025-09-30",
+    runAvailable: true,
+    onThisRun: true,
+    text,
+    figuresUnchecked: false,
+  });
+
+  it("guards Reviewed against double submission while in flight", async () => {
+    const { fetchMock, resolve } = serveDeferred();
+    render(<AnalystViewRow folder="P2" />);
+    const button = await screen.findByRole("button", { name: "Reviewed" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    resolve({ ...mark(true), id: 1 });
+    expect(await screen.findByText(/reviewed this run/)).toBeVisible();
+  });
+
+  it("disables Cancel while submitting and skips late onDone after unmount", async () => {
+    const { fetchMock, resolve } = serveDeferred();
+    const { unmount } = render(<AnalystViewRow folder="P2" />);
+    const { dialog, box, save } = await openNote();
+    fireEvent.change(box, { target: { value: "Spoke to management" } });
+    fireEvent.click(dialog.getByLabelText("This note holds only public information"));
+    fireEvent.click(save);
+    expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(save).toBeDisabled();
+    unmount();
+    resolve(noteItem(2, "Spoke to management"));
+    await Promise.resolve();
+    expect(fetchMock.mock.calls.filter(([u]) => u.includes("/inputs?"))).toHaveLength(1);
+  });
+
+  it("breaks equal committedAt ties by descending id instead of localeCompare", async () => {
+    serve("x", { ...empty, notes: [noteItem(5, "First id 5"), noteItem(9, "Second id 9")] });
+    render(<AnalystViewRow folder="P2" />);
+    const items = await screen.findAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual([
+      expect.stringContaining("Second id 9"),
+      expect.stringContaining("First id 5"),
+    ]);
   });
 });

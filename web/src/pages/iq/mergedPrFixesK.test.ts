@@ -81,5 +81,60 @@ it("keeps polling message 2 through a 25 s tool silence after message 1 ended", 
   const onReload = vi.fn();
   renderHook(() => useEvents("s1", 1, { onReload }));
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(onReload).toHaveBeenCalledTimes(2); // without the fix, message 2's end is never drawn
+  // Reloads once for message 1's end and once for message 2's end after the 25 s silence.
+  expect(onReload).toHaveBeenCalledTimes(2);
+});
+
+it("backs off 1 s, 2 s, 4 s when batch.more is true with no cursor progress", async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ events: [], lastSeq: 1, more: true }))
+    .mockResolvedValueOnce(Response.json({ events: [delta(1, 1)], lastSeq: 1, more: true }))
+    .mockResolvedValue(Response.json({ events: [], lastSeq: 1, more: true }));
+  vi.stubGlobal("fetch", fetchMock);
+  renderHook(() => useEvents("s1", 1));
+  await flush(0);
+  for (const [step, expected] of [[999, 1], [1, 2], [1999, 2], [1, 3], [4000, 4]] as const) {
+    await flush(step);
+    expect(fetchMock).toHaveBeenCalledTimes(expected);
+  }
+});
+
+it("polls immediately without backoff when an empty poll returns after 24.9 s", async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => {
+            resolve(empty());
+          }, 24_900);
+        }),
+    )
+    .mockImplementation(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", fetchMock);
+  renderHook(() => useEvents("s1", 1));
+  await flush(0);
+  await flush(24_900);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("ignores malformed JSON in a state event without stopping polling", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const badState: Ev = { seq: 2, messageId: 1, kind: "state", body: "{bad-json" };
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(batch([badState], 2))
+    .mockImplementation(() => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", fetchMock);
+  const [onError, onReload, onEvent] = [vi.fn(), vi.fn(), vi.fn()];
+  renderHook(() => useEvents("s1", 1, { onError, onReload, onEvent }));
+  await flush(0);
+  expect(onEvent).toHaveBeenCalledExactlyOnceWith(badState);
+  expect(onReload).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });

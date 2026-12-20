@@ -32,10 +32,18 @@ function WriteDialog({
   const titleId = useId();
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const submit = () => {
     setBusy(true);
     setRefusal(null);
     void settle(send).then((outcome) => {
+      if (!mountedRef.current) return;
       setBusy(false);
       if (outcome.kind === "refused") setRefusal(outcome.text);
       else onDone(outcome);
@@ -44,9 +52,10 @@ function WriteDialog({
   return (
     <ModalOverlay
       isOpen
-      isDismissable
+      isDismissable={!busy}
+      isKeyboardDismissDisabled={busy}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <Modal className="sm:max-w-160">
@@ -66,7 +75,7 @@ function WriteDialog({
             {problem === null ? null : <Alert tone="error" title={problem} />}
             {refusal === null ? null : <Alert tone="error" title={refusal} />}
             <div className="flex flex-wrap justify-end gap-3">
-              <Button color="secondary" onPress={onClose}>
+              <Button color="secondary" isDisabled={busy} onPress={onClose}>
                 Cancel
               </Button>
               <Button type="submit" isDisabled={!valid || busy}>
@@ -104,7 +113,13 @@ export function NoteDialog({
       title="Add note"
       action="Save"
       valid={valid}
-      problem={state === "character" ? badCharacterSentence("note") : null}
+      problem={
+        state === "character"
+          ? badCharacterSentence("note")
+          : state === "length"
+            ? "A note is at most 2,000 characters."
+            : null
+      }
       send={() => send(text.trim())}
       onDone={onDone}
       onClose={onClose}
@@ -158,7 +173,13 @@ export function WithdrawDialog({
       title={title}
       action="Withdraw"
       valid={state === "ok" || (reasonOptional && state === "empty")}
-      problem={state === "character" ? badCharacterSentence("reason") : null}
+      problem={
+        state === "character"
+          ? badCharacterSentence("reason")
+          : state === "length"
+            ? "A reason is at most 500 characters."
+            : null
+      }
       send={() => send(trimmed)}
       onDone={onDone}
       onClose={onClose}
@@ -167,7 +188,6 @@ export function WithdrawDialog({
         label="Reason"
         ref={box}
         hint={reasonOptional ? "Optional." : "A reason is needed."}
-        maxLength={REASON_LIMIT}
         value={reason}
         onChange={setReason}
       />
