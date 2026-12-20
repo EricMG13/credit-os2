@@ -422,8 +422,10 @@ export function IqChat({
     setPendingPrivate(null);
     setContinueRefused(false);
     if (opts.navigateToCreated) setJustCreatedId(nextId);
-    if (opts.clearComposer) setComposerText((prev) => (prev.trim() === text ? "" : prev));
-    setPickedIssuers([]);
+    if (opts.clearComposer) {
+      setComposerText((prev) => (prev.trim() === text ? "" : prev));
+      setPickedIssuers([]);
+    }
     setSession((prev) => {
       const msgs = prev?.messages ?? [];
       const fallbackLabel = prev?.label ?? opts.createdLabel ?? "public";
@@ -449,7 +451,7 @@ export function IqChat({
 
   async function sendTurn(text: string, clearComposer = true) {
     const token = epochRef.current;
-    const topicIds = pickedIssuers.map((item) => item.key);
+    const topicIds = clearComposer ? pickedIssuers.map((item) => item.key) : [];
     setSending(true);
     setNotice(null);
     let created: CreatedSession | null = null;
@@ -766,7 +768,7 @@ export function IqChat({
           sessionId={session.id}
           rev={session.rev}
           files={session.files}
-          disabled={continuing || summarising}
+          disabled={continuing || summarising || pendingPrivate !== null}
           onUploaded={handleFileUploaded}
           onSessionError={handleAttachError}
           onNavigate={navigate}

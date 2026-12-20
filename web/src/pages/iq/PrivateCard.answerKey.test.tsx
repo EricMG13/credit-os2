@@ -124,7 +124,21 @@ describe("PrivateCard (1a-7)", () => {
       const url = urlOf(input);
       if (url === `/connected/iq/sessions/${SID}`) {
         gets += 1;
-        return json(baseSess({ rev: gets === 1 ? 2 : 5, lastSeq: gets }));
+        const turn = {
+          id: 9,
+          seq: 2,
+          role: "assistant",
+          kind: "turn",
+          body: "Reloaded turn",
+          state: "complete",
+          cause: null,
+          draft: false,
+          cites: [],
+          pins: [],
+          flags: [],
+        };
+        const messages = gets === 1 ? [] : [turn];
+        return json(baseSess({ rev: gets === 1 ? 2 : 5, lastSeq: gets, messages }));
       }
       if (url === "/connected/iq/picker?q=Ex") return exQReply();
       if (url.startsWith(`/connected/iq/sessions/${SID}/events`)) {
@@ -151,9 +165,8 @@ describe("PrivateCard (1a-7)", () => {
         more: false,
       }),
     );
-    await waitFor(() => {
-      expect(gets).toBe(2);
-    });
+    expect(await screen.findByText("Reloaded turn")).toBeVisible();
+    expect(gets).toBe(2);
     fireEvent.click(screen.getByRole("button", { name: "Turn this chat private" }));
     await waitFor(() => {
       expect(sent).toHaveLength(2);
