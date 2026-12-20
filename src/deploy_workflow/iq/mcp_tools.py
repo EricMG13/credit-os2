@@ -4,7 +4,6 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
-from typing import cast
 
 from deploy_workflow.iq import gates, mcp_client, mcp_servers, outbound
 from deploy_workflow.iq.mcp_servers import Server
@@ -28,8 +27,10 @@ def _query(tool_name: str, arguments: object) -> Query:
 
 def _server(mcp: Mcp, db: sqlite3.Connection, turn: Turn, query: Query, now: datetime) -> Server:
     outbound.authorise(db, turn, query, now=now, policy=mcp.policy)
+    if type(query.server_id) is not int:
+        raise outbound.OutboundRefused("bad_ask")
     try:
-        server = mcp_servers.get(db, cast(int, query.server_id))
+        server = mcp_servers.get(db, query.server_id)
     except mcp_servers.Missing:
         pass
     else:

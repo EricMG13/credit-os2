@@ -280,7 +280,8 @@ def _strings(value: object) -> Iterator[str]:
             pending.extend(reversed(current))
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Decode a JSON object while rejecting duplicate keys."""
     result: dict[str, object] = {}
     for key, value in pairs:
         if key in result:
@@ -289,9 +290,12 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+_unique_object = unique_json_object
+
+
 def _check_mcp_strings(text: str, guard: Guard) -> None:
     try:
-        decoded = json.loads(text, object_pairs_hook=_unique_object)
+        decoded = json.loads(text, object_pairs_hook=unique_json_object)
     except _CONVERSION_ERRORS:
         decoded = None
     match decoded:
@@ -354,7 +358,7 @@ def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -
         if db.total_changes == changes_before:
             raise RuntimeError("notice writer wrote no row")
         db.execute(f"RELEASE {savepoint}")
-    except BaseException as error:  # noqa: BLE001 -- fail closed: not_recorded, logged
+    except Exception as error:  # noqa: BLE001 -- fail closed: not_recorded, logged
         # Callback errors can include the sentence. Log only the type and frames.
         safelog.error_frames(_LOG, "notify", error)
     else:
