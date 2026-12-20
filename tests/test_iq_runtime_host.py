@@ -1,5 +1,6 @@
 """Task 4's runtime host contract, using the scripted client."""
 
+import ast
 import asyncio
 import inspect
 import logging
@@ -18,7 +19,7 @@ import pytest
 from deploy_workflow.iq import runtime
 from deploy_workflow.iq.runtime import Runtime
 from deploy_workflow.model import adapter
-from deploy_workflow.model.copilot_adapter import _FORCE_S
+from deploy_workflow.model.copilot_adapter import _FORCE_S, _SdkClient
 from proof.iq_scripted_runtime import Idle, Script, ScriptedClient, factory
 
 LUNA = "copilot-luna-xhigh"
@@ -626,3 +627,65 @@ def test_hosted_wrappers_keep_the_wrapped_attributes(host):
 
 def test_a_hosted_client_is_hashable(host):
     assert isinstance(hash(_client(host)), int)
+
+
+def _is_copilot_import(node: ast.AST) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        return node.level == 0 and (node.module or "").split(".")[0] == "copilot"
+    return isinstance(node, ast.Import) and any(
+        name.name.split(".")[0] == "copilot" for name in node.names
+    )
+
+
+def test_sdk_iq_client_three_arg_cold_fork_loads_bindings_before_start(
+    tmp_path: Path, lifted_luna: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from copilot._jsonrpc import ProcessExitedError
+    from copilot.generated.rpc import SessionsForkRequest
+
+    source = Path(runtime.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=runtime.__file__)
+    helper = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_sdk_bindings"
+    )
+    imports = {node for node in ast.walk(tree) if _is_copilot_import(node)}
+    assert imports and imports <= set(ast.walk(helper))
+
+    events: list[str] = []
+    real_bindings = runtime._sdk_bindings
+
+    def spy_bindings() -> tuple[Any, type[Exception], type[Any], type[Any]]:
+        events.append("bindings")
+        return real_bindings()
+
+    monkeypatch.setattr(runtime, "_sdk_bindings", spy_bindings)
+    fork_rpc = AsyncMock(return_value=SimpleNamespace(session_id="forked-3arg"))
+    raw_forked = SimpleNamespace(session_id="forked-3arg")
+    raw = SimpleNamespace(
+        _client=None,
+        rpc=SimpleNamespace(sessions=SimpleNamespace(fork=fork_rpc)),
+        resume_session=AsyncMock(return_value=raw_forked),
+    )
+
+    async def start() -> None:
+        assert runtime._SDK_LOG_FILTER in logging.getLogger("copilot").filters
+        events.append("start")
+        raw._client = SimpleNamespace(on_close=None)
+
+    raw.start = AsyncMock(side_effect=start)
+    sdk = _SdkClient(raw, Mock(), Mock(), Mock())
+    req = runtime.ClientRequest(7, LUNA, tmp_path, lifted_luna)
+    client = runtime._SdkIqClient(sdk, req, ProcessExitedError)
+    opts = runtime.resume_options(LUNA, (), "", {}, lambda _event: None)
+
+    async def probe() -> None:
+        sess = await client.fork_session("src-1", "ev-2", **opts)
+        assert sess.session_id == "forked-3arg"
+
+    asyncio.run(probe())
+    assert events == ["bindings", "start"]
+    req_arg = fork_rpc.call_args.args[0]
+    assert isinstance(req_arg, SessionsForkRequest)
+    assert (req_arg.session_id, req_arg.to_event_id) == ("src-1", "ev-2")
