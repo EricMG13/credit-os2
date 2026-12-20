@@ -47,9 +47,7 @@ def _make_factory(scripts: dict[str, scripted.Script] | None = None) -> iq_runti
 
 
 @pytest.fixture
-def admin_service(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Callable[..., Case]]:
+def admin_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., Case]]:
     web = tmp_path / "web"
     (web / "assets").mkdir(parents=True)
     (web / "index.html").write_text(
@@ -228,7 +226,7 @@ def test_1a_5_the_admin_row(admin_service: Callable[..., Case]) -> None:
     _wait_complete(case, sid)
     with ChatStore(case.folder).read() as db:
         row = db.execute("SELECT state, settled_usd FROM holds").fetchone()
-    assert tuple(row) == ("settled", "17.50")
+    assert (row[0], Decimal(row[1])) == ("settled", Decimal("17.50"))
 
     st, payload, raw = case.call("GET", "/admin/stops", who="admin2")
     assert st == 200, raw
