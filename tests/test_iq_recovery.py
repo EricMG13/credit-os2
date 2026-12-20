@@ -5,6 +5,7 @@ import hashlib
 import os
 import threading
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 import test_iq_runner as base
@@ -177,6 +178,7 @@ def test_1a_15_a_pending_tool_call_is_never_answered(make_rig):
     assert r2.clients[0].resumed == 1
     assert session.session_id == sdk_id
     assert session.options["continue_pending_work"] is False
+    assert session.aborted == 1
     assert "c1" not in session.answered
     assert (done.state, done.body, done.host_requests) == ("complete", "Done.", 1)
 
@@ -213,6 +215,7 @@ def test_an_old_call_handled_after_the_new_send_started(make_rig, monkeypatch):
     done = r2.wait(ans2)
     r2.clients[0].release("wait_send")
     session = r2.clients[0].sessions[0]
+    assert session.aborted == 1
     assert "c1" not in session.answered
     assert (done.state, done.cause, done.host_requests) == (
         "stopped",
@@ -393,3 +396,94 @@ def test_unreferenced_files_are_removed_at_start_up(make_rig, tmp_path):
     assert not orphan.exists()
     assert not temp_file.exists()
     assert files.stored_bytes(tmp_path, kept) == b"kept"
+
+
+def test_late_resume_usage_after_failed_resume_does_not_restore_released_hold(
+    make_rig, monkeypatch
+):
+    first = base.script(scripted.TurnStart("t1"), scripted.Charge("r1", base.ONE), scripted.Idle())
+    r1 = make_rig({"First": first})
+    ans1 = r1.go("First")
+    assert r1.wait(ans1).state == "complete"
+    r1.host.close()
+
+    captured = []
+
+    async def failing_resume(self, session_id, **options):
+        captured.append(options["on_event"])
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(scripted.ScriptedClient, "resume_session", failing_resume)
+    r2 = make_rig({}, fresh=False)
+    r2.runner.recover()
+    ans2 = r2.go("Second", ans1.session_id)
+    done = r2.wait(ans2)
+    assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
+    assert r2.hold(ans2)[1] == "released"
+
+    r2.on_loop(lambda: captured[0](base._usage_event("late-resume")))
+    assert r2.hold(ans2)[1] == "released"
+    assert r2.total() == Decimal("1.00")
+    with r2.store.read() as db:
+        assert r2.spend.unattributed(db) == 0
+
+
+def test_session_not_found_during_create_does_not_archive_chat(make_rig, monkeypatch):
+    async def missing_create(self, **options):
+        raise SessionNotFound("missing")
+
+    monkeypatch.setattr(scripted.ScriptedClient, "create_session", missing_create)
+    r = make_rig({})
+    ans = r.go("First")
+    done = r.wait(ans)
+    assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
+    assert r.hold(ans)[1] == "released"
+    with r.store.read() as db:
+        assert chat.session(db, ans.session_id).state == "open"
+
+
+def test_second_idle_call_during_resume_abort_waits_before_send(make_rig, monkeypatch):
+    ans1, _ = _interrupted_with_call(make_rig)
+    real_abort_idle = runner.Runner._abort_idle
+    calls = 0
+    t2_started = threading.Event()
+    release_t2 = asyncio.Event()
+    c2_tasks = []
+
+    async def gated_abort_idle(self, session_id, connected):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            ok = await real_abort_idle(self, session_id, connected)
+            inv2 = SimpleNamespace(
+                session_id=connected.session.session_id,
+                tool_call_id="c2",
+                tool_name="find_issuer",
+                arguments={"n": 2},
+                agent_id=None,
+            )
+            c2_tasks.append(
+                asyncio.create_task(connected.session.options["tools"][0].handler(inv2))
+            )
+            await asyncio.sleep(0)
+            return ok
+        t2_started.set()
+        await release_t2.wait()
+        return await real_abort_idle(self, session_id, connected)
+
+    monkeypatch.setattr(runner.Runner, "_abort_idle", gated_abort_idle)
+    scripts = {
+        "": base.script(on_resume=[scripted.Call("c1", "find_issuer", {"n": 1}, turn="t-old")]),
+        "Second": base.script(scripted.TurnStart("t2"), scripted.Delta("Done."), scripted.Idle()),
+    }
+    r2 = make_rig(scripts, tools=(_tool(),), fresh=False)
+    r2.runner.recover()
+    ans2 = r2.go("Second", ans1.session_id)
+    assert t2_started.wait(base.WAIT)
+    assert r2.message(ans2).state == "saved"
+    assert r2.on_loop(lambda: list(r2.clients[0].sessions[0].sent)) == []
+    r2.on_loop(release_t2.set)
+    done = r2.wait(ans2)
+    r2.until(lambda: not r2.runner._tasks and c2_tasks[0].done())
+    assert c2_tasks[0].cancelled()
+    assert (done.state, done.body, r2.clients[0].sessions[0].aborted) == ("complete", "Done.", 2)

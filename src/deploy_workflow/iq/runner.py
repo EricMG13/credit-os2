@@ -51,10 +51,10 @@ class SdkFailure(Exception):
 
 @contextmanager
 def _sdk() -> Iterator[None]:
-    """Translate any SDK failure but runtime death or missing session into `SdkFailure`."""
+    """Translate any SDK failure but runtime death into `SdkFailure`."""
     try:
         yield
-    except (RuntimeDied, runtime.SessionNotFound):
+    except RuntimeDied:
         raise
     except Exception as error:
         raise SdkFailure(type(error).__name__) from error
@@ -113,6 +113,11 @@ def _idle_abort_late(task: asyncio.Future[None]) -> None:
         _LOG.warning("IQ idle abort failed late (%s).", _category(err))
 
 
+def _clear_slot(slot: list[_Live | None] | None) -> None:
+    if slot is not None:
+        slot[0] = None
+
+
 def _unsubscribe_idle(unsubscribe: Callable[[], None] | None) -> None:
     if unsubscribe is not None:
         try:
@@ -168,6 +173,7 @@ class _Live:
     held: set[asyncio.Future[None]] = field(default_factory=set)
     watch: set[_Live] | None = None
     fresh: _Connected | None = None
+    resume_slot: list[_Live | None] | None = None
     session: IqSession | None = None
     early: _End | None = None  # the end asked for by Stop or the cap (PD-1a-41)
     termination: asyncio.Future[None] | None = None
@@ -230,7 +236,7 @@ class _Connected:
     client: Any
     account_id: int
     unsubscribe: Callable[[], None] | None = None
-    resume_gate: list[bool] | None = None
+    resume_slot: list[_Live | None] | None = None
 
 
 @dataclass(eq=False)
@@ -280,7 +286,7 @@ class Runner:
             msg.session_id for msg in (*recovered.not_sent, *recovered.interrupted)
         ):
             self.waiters.bump(session_id)
-        files_folder = self.files or self.store._path.parent
+        files_folder = self.files if self.files is not None else self.store._path.parent
         files.sweep_unreferenced(self.store, files_folder)
 
     def start(self, session_id: str, message_id: int) -> None:
@@ -372,11 +378,13 @@ class Runner:
             try:
                 await self._enforced(live)
             finally:
+                _clear_slot(live.resume_slot)
                 self._last_act(live.message_id, live.session_id, live.outcome())
                 _cancel_all(live.held)
                 _cancel_all(self._idle_held.pop(live.session_id, None))
                 live.finished.set()
-                live.session = live.fresh = live.watch = None  # a retired client is collectable
+                # a retired client is collectable
+                live.session = live.fresh = live.watch = live.resume_slot = None
 
     @staticmethod
     async def _enforced(live: _Live) -> None:
@@ -395,16 +403,13 @@ class Runner:
             if isinstance(opened, _Retry):
                 continue
             connected, created = opened
-            if created:
-                live.fresh = connected
-            if self._idle_held.get(live.session_id):
-                self._start_idle_abort(live.session_id, connected.session)
-            if not await self._wait_idle_abort(live):
+            if not await self._settle_idle_aborts(live, connected):
                 return
             break
         live.session = connected.session
         live.fresh = connected if created else None
         if not (self._publish(live, connected) and self._begin(live)):
+            _clear_slot(connected.resume_slot)
             live.latch(_End("stopped"))
             return
         live.sent = True
@@ -419,6 +424,14 @@ class Runner:
                 _LOG.warning("IQ send failed (%s).", failure.type_name)
                 live.latch(_End("failed", failure.type_name))
         await asyncio.shield(live.end)  # a cancel must not cancel the shared end (R22-25)
+
+    async def _settle_idle_aborts(self, live: _Live, connected: _Connected) -> bool:
+        while self._idle_held.get(live.session_id) or live.session_id in self._idle_abort:
+            if self._idle_held.get(live.session_id):
+                self._start_idle_abort(live.session_id, connected.session)
+            if not await self._wait_idle_abort(live):
+                return False
+        return True
 
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | _Retry | None:
         """Create or resume the SDK session, or reuse the one made on this same client."""
@@ -451,35 +464,70 @@ class Runner:
         holder: list[IqSession | None] = [None]
         tools = self._tool_defs(live.session_id, holder)
         hooks = self._hooks(live.session_id, holder)
+        slot: list[_Live | None] | None = None
         if live.sdk_session_id is not None:
-            gate = [True]
-
-            def on_resume(event: Any) -> None:
-                if gate[0] and event.type.value == "assistant.usage":
-                    self._guarded(live, self._record_usage, live, event, False)
-
-            options = resume_options(live.model, tools, self.system, hooks, on_resume)
-            raw = await self._beside_terminated(
-                live, client.resume_session(live.sdk_session_id, **options)
-            )
+            raw, slot = await self._resume_session(live, client, tools, hooks)
         else:
-            gate = [False]
             # events arrive on the per-send subscription, not the creation callback
             options = session_options(live.model, tools, self.system, hooks, lambda _event: None)
             raw = await self._beside_terminated(live, client.create_session(**options))
         holder[0] = raw
-        connected = _Connected(raw, live.watch or set(), client, live.account_id, resume_gate=gate)
+        connected = _Connected(raw, live.watch or set(), client, live.account_id, resume_slot=slot)
         live.fresh = connected
         return connected
 
+    async def _resume_session(
+        self,
+        live: _Live,
+        client: Any,
+        tools: tuple[ToolDef, ...],
+        hooks: dict[str, Any],
+    ) -> tuple[IqSession, list[_Live | None]]:
+        sdk_session_id = live.sdk_session_id
+        if sdk_session_id is None or not sdk_session_id.strip():
+            raise SdkFailure("InvalidSessionId")
+        slot: list[_Live | None] = [live]
+        live.resume_slot = slot
+
+        def on_resume(event: Any) -> None:
+            target = slot[0]
+            if target is None or target.closed:
+                return
+            self._guarded(target, self._on_resume_event, target, event)
+
+        options = resume_options(live.model, tools, self.system, hooks, on_resume)
+        try:
+            raw = await self._beside_terminated(
+                live, client.resume_session(sdk_session_id, **options)
+            )
+        except SdkFailure as failure:
+            _clear_slot(slot)
+            if isinstance(failure.__cause__, runtime.SessionNotFound):
+                raise failure.__cause__ from failure
+            raise
+        except BaseException:
+            _clear_slot(slot)
+            raise
+        if raw.session_id != sdk_session_id:
+            _clear_slot(slot)
+            try:
+                await self._beside_terminated(live, raw.disconnect())
+            except (RuntimeDied, SdkFailure) as error:
+                _LOG.warning("IQ disconnect failed (%s).", _category(error))
+            raise SdkFailure("SessionMismatch")
+        return raw, slot
+
+    def _on_resume_event(self, live: _Live, event: Any) -> None:
+        if event.type.value == "assistant.usage":
+            self._record_usage(live, event, check_cap=False)
+
     def _swap(self, live: _Live, connected: _Connected) -> bool:
         """Replace the session's one live subscription, after the first authorisation."""
+        _clear_slot(connected.resume_slot)
         try:
             with _sdk():
                 if connected.unsubscribe is not None:
                     connected.unsubscribe()
-                if connected.resume_gate is not None:
-                    connected.resume_gate[0] = False
                 connected.unsubscribe = connected.session.on(
                     lambda event: self._guarded(live, self._handle, live, event)
                 )
@@ -716,9 +764,13 @@ class Runner:
                 and any(each.fresh is connected and not each.end.done() for each in connected.watch)
             )
             if not ok and active:
+                term = asyncio.create_task(self._terminate(connected.account_id))
+                if self._idle_abort.get(session_id) is asyncio.current_task():
+                    del self._idle_abort[session_id]
                 for each in tuple(connected.watch):
+                    each.termination = term
                     each.latch(each.death())
-                await self._terminate(connected.account_id)
+                await term
             return ok
         finally:
             if self._idle_abort.get(session_id) is asyncio.current_task():
@@ -815,6 +867,8 @@ class Runner:
                 generation=live.generation,
                 now=self.clock(),
             )
+            if not check_cap:
+                return
             events: int = db.execute(
                 "SELECT usage_events FROM messages WHERE id = ?", (live.message_id,)
             ).fetchone()[0]
@@ -880,13 +934,14 @@ class Runner:
         one (R22-18); not on cancellation, when the host closes every client."""
         if live.watch is not None:
             live.watch.discard(live)
+        _clear_slot(live.resume_slot)
         dropped = (
             self._connected.pop(live.session_id, None) if live.outcome().dead else None
         ) or live.fresh
+        if dropped is not None:
+            _clear_slot(dropped.resume_slot)
         task = asyncio.current_task()
         if dropped is not None and not (task and task.cancelling()):
-            if dropped.resume_gate is not None:
-                dropped.resume_gate[0] = False
             await self._disconnect(live, dropped)
 
     def _last_act(self, message_id: int, session_id: str, end: _End) -> None:

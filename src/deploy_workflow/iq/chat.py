@@ -625,7 +625,7 @@ def request_stop(db: sqlite3.Connection, session_id: str) -> Message | None:
 
 
 def archive(db: sqlite3.Connection, session_id: str) -> None:
-    """Mark an open chat archived."""
+    """Mark the chat archived."""
     row = db.execute(
         "UPDATE sessions SET state = 'archived' WHERE id = ? RETURNING id", (session_id,)
     ).fetchone()
