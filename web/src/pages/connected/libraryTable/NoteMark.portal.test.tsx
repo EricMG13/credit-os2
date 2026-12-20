@@ -110,4 +110,29 @@ describe("NoteMark portal behaviour", () => {
     expect(screen.queryByRole("dialog", { name: "Note" })).toBeNull();
     expect(btn.getAttribute("aria-expanded")).toBe("false");
   });
+
+  it("registers passive capture scroll once across text updates", () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+    const { rerender } = render(<NoteMark label="Note" text="Line" state="note" />);
+    fireEvent.click(screen.getByRole("button", { name: "Note" }));
+    const scrollCalls = () => addSpy.mock.calls.filter(([type]) => type === "scroll");
+    const resizeCalls = () => addSpy.mock.calls.filter(([type]) => type === "resize");
+    expect(scrollCalls().map(([, , options]) => options)).toEqual([
+      { capture: true, passive: true },
+    ]);
+    expect(resizeCalls()).toHaveLength(1);
+    const removeScrollBefore = removeSpy.mock.calls.filter(([type]) => type === "scroll").length;
+    const removeResizeBefore = removeSpy.mock.calls.filter(([type]) => type === "resize").length;
+    rerender(<NoteMark label="Note" text="Updated line" state="note" />);
+    expect(screen.getByText("Updated line")).toBeTruthy();
+    expect(scrollCalls()).toHaveLength(1);
+    expect(resizeCalls()).toHaveLength(1);
+    expect(removeSpy.mock.calls.filter(([type]) => type === "scroll")).toHaveLength(
+      removeScrollBefore,
+    );
+    expect(removeSpy.mock.calls.filter(([type]) => type === "resize")).toHaveLength(
+      removeResizeBefore,
+    );
+  });
 });
