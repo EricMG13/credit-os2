@@ -720,12 +720,7 @@ class Runner:
             if bound is not None and context.get("session_id") != bound.session_id:
                 return None
             live = self._latest.get(session_id)
-            if (
-                bound is not None
-                and live is not None
-                and not live.closed
-                and live.session is bound
-            ):
+            if bound is not None and live is not None and not live.closed and live.session is bound:
                 return live
             if (
                 live is not None
