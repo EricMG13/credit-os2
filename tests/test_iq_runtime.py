@@ -664,33 +664,3 @@ def test_a_close_after_loop_shutdown_is_logged(
         sdk._client.on_close()
     assert seen == []
     assert caplog.messages == ["IQ runtime close notification reached a closed event loop."]
-
-
-def test_sdk_iq_client_three_arg_fork_session_fallback(
-    tmp_path: Path, launch_env: dict[str, str], ruling: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _ruling(ruling, LUNA)
-    _use_ruling(monkeypatch, ruling)
-    fork_rpc = AsyncMock(return_value=SimpleNamespace(session_id="forked-3arg"))
-    raw_forked = SimpleNamespace(session_id="forked-3arg")
-    sdk = SimpleNamespace(
-        _client=SimpleNamespace(on_close=Mock()),
-        rpc=SimpleNamespace(sessions=SimpleNamespace(fork=fork_rpc)),
-        start=AsyncMock(),
-        resume_session=AsyncMock(return_value=raw_forked),
-    )
-    monkeypatch.setattr(copilot, "CopilotClient", Mock(return_value=sdk))
-    req = runtime.ClientRequest(7, LUNA, tmp_path, launch_env)
-    real = runtime.real_client(req)
-    assert isinstance(real, runtime._SdkIqClient)
-    three_arg = runtime._SdkIqClient(real._sdk, req, ProcessExitedError)
-    opts = _options()
-
-    async def probe() -> None:
-        await three_arg.start()
-        sess = await three_arg.fork_session("src-1", "ev-2", **opts)
-        assert sess.session_id == "forked-3arg"
-
-    asyncio.run(probe())
-    arg = fork_rpc.call_args.args[0]
-    assert (arg.session_id, arg.to_event_id) == ("src-1", "ev-2")

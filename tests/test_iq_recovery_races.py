@@ -528,10 +528,9 @@ def test_terminate_idle_waits_for_sibling_idle_abort(make_rig, monkeypatch):
     finish_done, real_finish = {}, Spend.finish
     in_finally, release = threading.Event(), asyncio.Event()
     real_send = runner.Runner._send_idle_abort
-    c_ref, idle_c = [], []
 
     def spy_finish(self, db, message_id, *args, **kwargs):
-        if c_ref and idle_c and message_id == c_ref[0].id:
+        if message_id == c.id and idle_c:
             finish_done[message_id] = idle_c[0].done()
         return real_finish(self, db, message_id, *args, **kwargs)
 
@@ -552,11 +551,10 @@ def test_terminate_idle_waits_for_sibling_idle_abort(make_rig, monkeypatch):
     scripts = {"": idle_s, "c": base.script(*c_steps, ack="never")}
     r2 = _recovered(make_rig, scripts, tools=(_tool(),))
     c = r2.go("c")
-    c_ref.append(c)
     r2.until(lambda: r2.message(c).state == "streaming")
     c_session = r2.on_loop(lambda: r2.runner._connected[c.session_id].session)
     r2.on_loop(lambda: r2.runner._start_idle_abort(c.session_id, c_session))
-    idle_c.append(r2.on_loop(lambda: r2.runner._idle_abort[c.session_id]))
+    idle_c = [r2.on_loop(lambda: r2.runner._idle_abort[c.session_id])]
     r2.until(lambda: r2.clients[0].sessions[0].aborted == 1)
     monkeypatch.setattr(runner, "_ABORT_S", 0.05)
     try:

@@ -450,14 +450,14 @@ class _SdkIqClient:
         self._require_active()
         guarded = self._guarded_options(options, resume=True)
         self._check_session(guarded)
+        if self._fork_request is None:
+            _, _, _, self._fork_request = _sdk_bindings()
         if self._raw._client is None:
             await self.start()
             self._check_session(guarded)
         rpc, transport = self._rpc, self._transport
         if rpc is None or self._raw._client is not rpc or transport.closed:
             raise RuntimeDied("The IQ runtime connection closed.")
-        if self._fork_request is None:
-            self._fork_request = _sdk_bindings()[3]
         req = self._fork_request(session_id=session_id, to_event_id=to_event_id)
         with transport.classify():
             forked = await self._raw.rpc.sessions.fork(req)

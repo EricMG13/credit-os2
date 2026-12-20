@@ -591,6 +591,8 @@ def test_store_init_preserves_uncheckpointed_wal_pages(folder):
     with install.connect(live, "ro", preserve_wal=True) as db:
         assert str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
     chat_store.ChatStore(folder)
+    wal = folder / f"{FILE}-wal"
+    assert wal.exists() and wal.stat().st_size > 0
     before = live.read_bytes()
     Store(folder)
     assert live.read_bytes() == before
