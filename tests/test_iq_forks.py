@@ -23,8 +23,19 @@ import pytest
 import react_frontend
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chat, chat_schema, drafts, forks, gates, install
-from deploy_workflow.iq import runtime, schema_1b, session_locks, signal_carry, spend
+from deploy_workflow.iq import (
+    chat,
+    chat_schema,
+    drafts,
+    forks,
+    gates,
+    install,
+    runtime,
+    schema_1b,
+    session_locks,
+    signal_carry,
+    spend,
+)
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
@@ -368,10 +379,8 @@ def test_set_fork_sdk_session_sets_once_on_fresh_session(tmp_path: Path) -> None
 def _setup_server_dirs(tmp_path: Path, base: Path) -> tuple[Path, Path, Path]:
     web = tmp_path / "web"
     (web / "assets").mkdir(parents=True)
-    csp = 'http-equiv="Content-Security-Policy" content="connect-src \'none\'"'
-    (web / "index.html").write_text(
-        f"<html><head><meta {csp}></head><body></body></html>", encoding="utf-8"
-    )
+    csp = "<meta http-equiv='Content-Security-Policy' content=\"connect-src 'none'\">"
+    (web / "index.html").write_text(f"<html><head>{csp}</head><body></body></html>", "utf-8")
     folder = tmp_path / f"accounts-{base.name}"
     with closing(account_store.open_db(folder)):
         pass
@@ -512,8 +521,7 @@ class _Rig:
     def __init__(self, tmp_path: Path) -> None:
         self.folder, self.clients = _private_folder(tmp_path / "accounts"), []
         self.chats = _open_fork_chats(self.folder)
-        scr = scripted.Script([scripted.Delta("Ans."), scripted.Idle()])
-        base = scripted.factory(lambda _t: scr)
+        base = scripted.factory(lambda _t: scripted.Script([scripted.Delta("A"), scripted.Idle()]))
         self.host = runtime.Runtime(
             lambda r: (self.clients.append(c := base(r)), c)[1], self.folder, {}
         )
@@ -670,6 +678,7 @@ def test_a_failed_sdk_fork_offers_nothing(rig: _Rig, monkeypatch: pytest.MonkeyP
     orig = scripted.ScriptedClient.fork_session
     bad_sids = (RuntimeError("secret"), "", src.sdk_session_id or "", other.sdk_session_id or "")
     cases: Iterator[Any] = iter((*bad_sids, None))
+
     async def bad_fork(self: Any, sid: str, evt: str, **opts: Any) -> Any:
         if isinstance(override := next(cases), BaseException):
             raise override
@@ -710,8 +719,7 @@ def test_a_pending_fork_is_failed_at_start_up(
         root, web, folder = _setup_server_dirs(tmp_path / "srv", Path(base_name))
         chats = _open_fork_chats(folder)
         with chats.write() as db:
-            src = _new_s(db)
-            tgt = _new_s(db, src.id)
+            src, tgt = (s := _new_s(db)), _new_s(db, s.id)
             analyst, ans = chat.add_turn(db, src, text="Q", pins=(), raise_private=False, now=NOW)
             chat.set_state(db, ans.id, "failed", cause="not sent", now=NOW)
             _insert_fork(db, 1, (src.id, tgt.id), "edit", analyst.id)
@@ -731,6 +739,7 @@ def test_a_pending_fork_is_failed_at_start_up(
             assert tuple(db.execute(q).fetchone()) == ("failed", "start_up_interrupted")
             assert not forks.is_offered(db, tgt.id) and tgt not in forks.offered_sessions(db, 1)
         writes: list[str] = []
+
         def _connect(*a: Any, **k: Any) -> sqlite3.Connection:
             c = _REAL_CONNECT(*a, **k)
             if iq_store.FILE in str(a[0]):
@@ -767,9 +776,8 @@ def test_a_private_source_fork_is_private(rig: _Rig) -> None:
     with rig.chats.write() as db:
         assert chat.raise_label(db, src.id, now=NOW) is True
     rec = rig.fork(src.id, msg_id=analyst.id)
-    assert rec.source_label == "private"
     with rig.chats.read() as db:
-        assert chat.session(db, rec.target_session_id).label == "private"
+        assert rec.source_label == chat.session(db, rec.target_session_id).label == "private"
 
 
 def test_the_fork_holds_nothing_until_its_first_send(rig: _Rig) -> None:
@@ -779,8 +787,7 @@ def test_the_fork_holds_nothing_until_its_first_send(rig: _Rig) -> None:
     assert rig.holds() == (bt, bh)
     fs, _, ans = rig.send_turn(rec.target_session_id, text="Edited Q")
     assert ans.state == "complete" and rig.clients[-1].resumed == 1
-    assert fs.sdk_session_id is not None
-    assert rig.holds()[1] == bh + 1 and rig.holds()[0] > bt
+    assert fs.sdk_session_id is not None and rig.holds()[1] == bh + 1 and rig.holds()[0] > bt
 
 
 def test_forks_rows_change_state_only_forwards(rig: _Rig) -> None:
@@ -860,14 +867,16 @@ def test_runtime_fork_session_checks_and_wraps_sdk(
     env = {"COPILOT_GITHUB_TOKEN": "t", "COPILOT_CLI_PATH": str(exe)}
     client = runtime.real_client(runtime.ClientRequest(7, _MODEL, tmp_path, env))
     opts = runtime.session_options(_MODEL, (), "S", {}, lambda _e: None)
+    permissive = {**opts, "enable_skills": True, "available_tools": ["*"]}
 
     async def probe() -> None:
         await client.start()
-        sess = await client.fork_session("src-sdk", "u2", **opts)
+        sess = await client.fork_session("src-sdk", "u2", **permissive)
         arg = fork_rpc.call_args.args[0]
         assert (sess.session_id, arg.session_id, arg.to_event_id) == ("forked-1", "src-sdk", "u2")
         kw = sdk.resume_session.call_args.kwargs
         assert kw["continue_pending_work"] is False and "config_directory" in kw
+        assert kw["available_tools"] == ["custom:*"] and not kw["enable_skills"]
         raw_bad = SimpleNamespace(session_id="other", disconnect=AsyncMock())
         for bad_id, bad_raw in ((" ", raw_forked), ("forked-2", raw_bad)):
             fork_rpc.return_value = SimpleNamespace(session_id=bad_id)
@@ -875,6 +884,8 @@ def test_runtime_fork_session_checks_and_wraps_sdk(
             with pytest.raises(ValueError):
                 await client.fork_session("src-sdk", "u2", **opts)
         assert sdk.resume_session.call_count == 2 and raw_bad.disconnect.await_count == 1
+        with pytest.raises(ValueError, match="mcp_servers"):
+            await client.fork_session("src-sdk", "u2", **{**opts, "mcp_servers": {}})
         with pytest.raises(runtime.RuntimeUnavailable):
             await client.fork_session("src-sdk", "u2", **{**opts, "model": "other"})
         await client.stop()

@@ -1023,23 +1023,16 @@ class Runner:
             send_id.encode("utf-8")
         except UnicodeEncodeError:
             return
-        has_table: sqlite3.Row | None = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fork_message_events'"
-        ).fetchone()
-        if has_table is None:
+        t_q = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fork_message_events'"
+        if db.execute(t_q).fetchone() is None:
             return
-        row: sqlite3.Row | None = db.execute(
-            """SELECT id FROM messages
-               WHERE session_id = ?
-                 AND seq = (SELECT seq - 1 FROM messages WHERE id = ? AND session_id = ?)
-                 AND role = 'analyst'""",
-            (session_id, message_id, session_id),
-        ).fetchone()
-        if row is None:
-            return
-        aid = int(row[0])
-        q = "SELECT 1 FROM fork_message_events WHERE message_id = ? LIMIT 1"
-        if db.execute(q, (aid,)).fetchone() is None:
+        m_q = (
+            "SELECT id FROM messages WHERE session_id = ? AND role = 'analyst' "
+            "AND seq = (SELECT seq - 1 FROM messages WHERE id = ? AND session_id = ?)"
+        )
+        row: sqlite3.Row | None = db.execute(m_q, (session_id, message_id, session_id)).fetchone()
+        e_q = "SELECT 1 FROM fork_message_events WHERE message_id = ? LIMIT 1"
+        if row is not None and db.execute(e_q, (aid := int(row[0]),)).fetchone() is None:
             forks.record_message_event(db, aid, send_id)
 
     def _last_act(

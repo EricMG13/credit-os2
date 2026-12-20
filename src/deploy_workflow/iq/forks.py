@@ -10,11 +10,18 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from deploy_workflow.accounts.store import Account, utc_text
-from deploy_workflow.iq import chat, drafts, gates, install, outbound, runtime, safelog
-from deploy_workflow.iq import session_locks, signal_carry
-from deploy_workflow.iq.chat import Label
+from deploy_workflow.iq import (
+    chat,
+    drafts,
+    gates,
+    install,
+    outbound,
+    runtime,
+    safelog,
+    session_locks,
+    signal_carry,
+)
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.runtime import Runtime
 
 _LOG = logging.getLogger(__name__)
 ForkKind = Literal["edit", "regenerate", "branch"]
@@ -145,14 +152,14 @@ class ForkRecord:
     target_session_id: str
     kind: ForkKind
     state: Literal["pending", "ready", "failed"]
-    source_label: Label
+    source_label: chat.Label
     error_code: str | None
 
 
 @dataclass(frozen=True)
 class ForkDeps:
     store: ChatStore
-    runtime: Runtime
+    runtime: runtime.Runtime
     locks: session_locks.SessionLocks
     system: str
     files_root: Path
@@ -235,10 +242,8 @@ def _create_pending(
             raise chat.Missing("The chat does not exist.")
         if source.state != "open" or signal_carry.closed(db, source.id):
             raise ForkError("closed")
-        if source.sdk_session_id is None:
-            raise ForkError("bad_ask")
         q = "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?) LIMIT 1"
-        if db.execute(q, (source.id, *chat.RUNNING)).fetchone() is not None:
+        if source.sdk_session_id is None or db.execute(q, (source.id, *chat.RUNNING)).fetchone():
             raise ForkError("bad_ask")
         to_event_id = boundary_of(db, req)
         target = chat.new_session(
