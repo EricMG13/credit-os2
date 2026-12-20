@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ForecastTable } from "./ForecastTable";
 import type { Grid } from "./LegacyForecast";
 
@@ -354,4 +354,69 @@ it("routes typed and suffixed unrounded floating-point cells through displayNumb
   expect(screen.queryByText("2.899999")).toBeNull();
   expect(screen.queryByText("1.460123x")).toBeNull();
   expect(screen.queryByText("34.125%")).toBeNull();
+});
+
+it("keeps surviving column and row DOM nodes when toggling empty rows and columns", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const na = { status: "na", exact: null, display: "n.a.", reason: "Not recorded." };
+    const ten = { status: "value", exact: "10", display: "10" };
+    const grid: Grid = {
+      columns: [
+        { label: "A", group: "Base case", start: "", end: "" },
+        { label: "FY2027E", group: "Base case", start: "", end: "" },
+        { label: "FY2027E", group: "Base case", start: "", end: "" },
+      ],
+      rows: [
+        { label: "Gross profit", band: "Operating", total: false, cells: [na, na, na] },
+        { label: "Revenue", band: "Operating", total: false, cells: [na, ten, ten] },
+        { label: "Revenue", band: "Operating", total: false, cells: [na, ten, ten] },
+      ],
+    };
+    render(
+      <ForecastTable
+        grid={grid}
+        title="Model"
+        limits={["Base period is FY2026; dup", "Base period is FY2026; dup"]}
+      />,
+    );
+
+    const groupBefore = screen.getByRole("columnheader", { name: "Base case" });
+    const colsBefore = screen.getAllByRole("columnheader", { name: "FY2027E" });
+    const rowsBefore = screen
+      .getAllByRole("rowheader", { name: "Revenue" })
+      .map((header) => header.closest("tr"));
+    const firstRowCellsBefore = within(rowsBefore[0] as HTMLElement).getAllByRole("cell");
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 columns with no values" }));
+    expect(screen.getByRole("columnheader", { name: "A" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Base case" })).toBe(groupBefore);
+    const colsAfter = screen.getAllByRole("columnheader", { name: "FY2027E" });
+    expect(colsAfter[0]).toBe(colsBefore[0]);
+    expect(colsAfter[1]).toBe(colsBefore[1]);
+    const rowsAfterCols = screen
+      .getAllByRole("rowheader", { name: "Revenue" })
+      .map((header) => header.closest("tr"));
+    expect(rowsAfterCols[0]).toBe(rowsBefore[0]);
+    expect(rowsAfterCols[1]).toBe(rowsBefore[1]);
+    const firstRowCellsAfter = within(rowsAfterCols[0] as HTMLElement).getAllByRole("cell");
+    expect(firstRowCellsAfter).toHaveLength(3);
+    expect(firstRowCellsAfter[1]).toBe(firstRowCellsBefore[0]);
+    expect(firstRowCellsAfter[2]).toBe(firstRowCellsBefore[1]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 unavailable rows and reasons" }));
+    expect(screen.getByRole("rowheader", { name: "Gross profit" })).toBeInTheDocument();
+    const rowsAfterExpand = screen
+      .getAllByRole("rowheader", { name: "Revenue" })
+      .map((header) => header.closest("tr"));
+    expect(rowsAfterExpand[0]).toBe(rowsBefore[0]);
+    expect(rowsAfterExpand[1]).toBe(rowsBefore[1]);
+    expect(screen.getAllByRole("columnheader", { name: "FY2027E" })[0]).toBe(colsBefore[0]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide unavailable rows" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide columns with no values" }));
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
 });
