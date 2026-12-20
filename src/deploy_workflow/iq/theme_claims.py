@@ -37,32 +37,29 @@ def _require_transaction(db: sqlite3.Connection) -> None:
 
 
 def _check_version_id(version_id: int) -> int:
-    if (
-        not isinstance(version_id, int)
-        or isinstance(version_id, bool)
-        or not 1 <= version_id < 2**63
-    ):
+    if type(version_id) is not int or not 1 <= version_id < 2**63:
         raise ValueError("Invalid version id.")
     return version_id
 
 
 def _exact_str(value: object) -> str | None:
-    return value if isinstance(value, str) and type(value) is str else None
+    if not isinstance(value, str) or type(value) is not str:
+        return None
+    return None if any("\ud800" <= ch <= "\udfff" for ch in value) else value
 
 
 def _exact_int(value: object) -> int | None:
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
+    return value if isinstance(value, int) and type(value) is int else None
 
 
 def _canonical_json(payload: dict[str, object]) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def _str_tuple(raw: object, *, list_only: bool) -> tuple[str, ...] | None:
-    ok_container = isinstance(raw, list) if list_only else (
-        isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray))
-    )
-    if not ok_container or not isinstance(raw, Sequence):
+def _str_tuple(raw: object, *, list_only: bool, unique: bool = False) -> tuple[str, ...] | None:
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes, bytearray)):
+        return None
+    if list_only and not isinstance(raw, list):
         return None
     items: list[str] = []
     for element in raw:
@@ -70,7 +67,7 @@ def _str_tuple(raw: object, *, list_only: bool) -> tuple[str, ...] | None:
         if text is None:
             return None
         items.append(text)
-    return tuple(items)
+    return None if unique and len(set(items)) != len(items) else tuple(items)
 
 
 def _require_strs(values: Sequence[object]) -> bool:
@@ -78,19 +75,7 @@ def _require_strs(values: Sequence[object]) -> bool:
 
 
 def _serialize_sourced(claim: claims.Sourced) -> tuple[str, str, str]:
-    fields = (
-        claim.id,
-        claim.address,
-        claim.issuer,
-        claim.metric,
-        claim.period,
-        claim.unit,
-        claim.value,
-    )
-    if (
-        not isinstance(claim.run, claims.PinnedRun)
-        or not _require_strs((claim.run.run_id, claim.run.digest, *fields))
-    ):
+    if not isinstance(claim.run, claims.PinnedRun):
         raise ValueError("Invalid sourced claim.")
     body: dict[str, object] = {
         "run": {"run_id": claim.run.run_id, "digest": claim.run.digest},
@@ -101,6 +86,11 @@ def _serialize_sourced(claim: claims.Sourced) -> tuple[str, str, str]:
         "unit": claim.unit,
         "value": claim.value,
     }
+    if (
+        not _require_strs((claim.id, claim.run.run_id, claim.run.digest))
+        or not _require_strs([v for k, v in body.items() if k != "run"])
+    ):
+        raise ValueError("Invalid sourced claim.")
     return claim.id, "sourced", _canonical_json(body)
 
 
@@ -132,23 +122,34 @@ def _serialize_claim(claim: object) -> tuple[str, str, str]:
             raise ValueError("Invalid accepted claim.")
         if claim.accepted_by is not None and _exact_int(claim.accepted_by) is None:
             raise ValueError("Invalid accepted_by.")
-        body: dict[str, object] = {"statement": claim.statement, "accepted_by": claim.accepted_by}
+        body = {"statement": claim.statement, "accepted_by": claim.accepted_by}
         return claim.id, "accepted", _canonical_json(body)
     raise ValueError("Unsupported claim type.")
+
+
+def _valid_claim_meta(
+    claim: claims.Claim, metric: object, period_kind: object, period_end: object
+) -> bool:
+    bad_metric = metric is not None and _exact_str(metric) is None
+    bad_kind = period_kind is not None and (
+        _exact_str(period_kind) is None or period_kind not in theme_sheet.PERIOD_KINDS
+    )
+    if bad_metric or bad_kind or (period_end is not None and type(period_end) is not date):
+        return False
+    stated = period_kind is not None or period_end is not None
+    if isinstance(claim, claims.Accepted):
+        return bool(metric) and not stated
+    if isinstance(claim, claims.Derived) and len(claim.periods) > 1 and stated:
+        return False
+    return metric is None
 
 
 def _serialize_row(row: object) -> tuple[str, str, str, str, str | None, str | None, str | None]:
     if not isinstance(row, theme_evidence.ThemeClaim) or _exact_str(row.issuer_key) is None:
         raise ValueError("Invalid theme claim row.")
-    if row.metric is not None and _exact_str(row.metric) is None:
-        raise ValueError("Invalid metric.")
-    if row.period_kind is not None and (
-        _exact_str(row.period_kind) is None or row.period_kind not in theme_sheet.PERIOD_KINDS
-    ):
-        raise ValueError("Invalid period kind.")
-    if row.period_end is not None and type(row.period_end) is not date:
-        raise ValueError("Invalid period end.")
     claim_id, kind, body = _serialize_claim(row.claim)
+    if not _valid_claim_meta(row.claim, row.metric, row.period_kind, row.period_end):
+        raise ValueError("Invalid theme claim fields.")
     end_text = None if row.period_end is None else row.period_end.isoformat()
     return claim_id, kind, body, row.issuer_key, row.metric, row.period_kind, end_text
 
@@ -168,13 +169,32 @@ def save(
         raise ValueError("Duplicate claim id.")
     if db.execute("SELECT 1 FROM theme_claims WHERE version_id = ? LIMIT 1", (vid,)).fetchone():
         raise ValueError("Claims already saved for this version.")
-    db.executemany(
-        "INSERT INTO theme_claims"
-        " (version_id, position, claim_id, kind, body, issuer_key, metric,"
-        " period_kind, period_end)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [(vid, position, *fields) for position, fields in enumerate(prepared)],
-    )
+    db.execute("SAVEPOINT iq_theme_claims_save")
+    try:
+        db.executemany(
+            "INSERT INTO theme_claims (version_id, position, claim_id, kind, body,"
+            " issuer_key, metric, period_kind, period_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(vid, position, *fields) for position, fields in enumerate(prepared)],
+        )
+    except BaseException:
+        if db.in_transaction:
+            db.execute("ROLLBACK TO SAVEPOINT iq_theme_claims_save")
+            db.execute("RELEASE SAVEPOINT iq_theme_claims_save")
+        raise
+    db.execute("RELEASE SAVEPOINT iq_theme_claims_save")
+
+
+def _reject_constant(value: str) -> object:
+    raise ValueError(value)
+
+
+def _no_dup_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    out: dict[str, object] = {}
+    for key, val in pairs:
+        if _exact_str(key) is None or key in out:
+            raise ValueError("Duplicate or invalid JSON key.")
+        out[key] = val
+    return out
 
 
 def _as_json_dict(raw: object) -> dict[str, object] | None:
@@ -182,17 +202,12 @@ def _as_json_dict(raw: object) -> dict[str, object] | None:
     if text is None:
         return None
     try:
-        loaded: object = json.loads(text)
-    except ValueError:
+        loaded: object = json.loads(
+            text, parse_constant=_reject_constant, object_pairs_hook=_no_dup_pairs
+        )
+    except (ValueError, RecursionError):
         return None
-    if not isinstance(loaded, dict):
-        return None
-    result: dict[str, object] = {}
-    for key, value in loaded.items():
-        if not isinstance(key, str) or type(key) is not str:
-            return None
-        result[key] = value
-    return result
+    return loaded if isinstance(loaded, dict) else None
 
 
 def _extract_strs(payload: dict[str, object], keys: tuple[str, ...]) -> list[str] | None:
@@ -216,19 +231,15 @@ def _parse_iso_date(raw: object) -> date | None:
 
 
 def _deserialize_sourced(claim_id: str, payload: dict[str, object]) -> claims.Sourced | None:
-    if set(payload) != _SOURCED_KEYS:
+    run_raw = payload.get("run")
+    if set(payload) != _SOURCED_KEYS or not isinstance(run_raw, dict):
         return None
-    run_raw = payload["run"]
-    if not isinstance(run_raw, dict) or set(run_raw) != _RUN_KEYS:
-        return None
-    run_id, digest = _exact_str(run_raw["run_id"]), _exact_str(run_raw["digest"])
+    run_id, digest = _exact_str(run_raw.get("run_id")), _exact_str(run_raw.get("digest"))
     vals = _extract_strs(payload, ("address", "issuer", "metric", "period", "unit", "value"))
-    if run_id is None or digest is None or vals is None:
+    if set(run_raw) != _RUN_KEYS or run_id is None or digest is None or vals is None:
         return None
-    address, issuer, metric, period, unit, value = vals
-    return claims.Sourced(
-        claim_id, claims.PinnedRun(run_id, digest), address, issuer, metric, period, unit, value
-    )
+    run = claims.PinnedRun(run_id, digest)
+    return claims.Sourced(claim_id, run, vals[0], vals[1], vals[2], vals[3], vals[4], vals[5])
 
 
 def _deserialize_derived(claim_id: str, payload: dict[str, object]) -> claims.Derived | None:
@@ -239,21 +250,16 @@ def _deserialize_derived(claim_id: str, payload: dict[str, object]) -> claims.De
     periods = _str_tuple(payload["periods"], list_only=True)
     if vals is None or operands is None or periods is None:
         return None
-    operation, issuer, metric, unit, result = vals
-    return claims.Derived(claim_id, operation, operands, issuer, metric, periods, unit, result)
+    return claims.Derived(claim_id, vals[0], operands, vals[1], vals[2], periods, vals[3], vals[4])
 
 
 def _deserialize_accepted(claim_id: str, payload: dict[str, object]) -> claims.Accepted | None:
-    if set(payload) != _ACCEPTED_KEYS:
-        return None
-    statement = _exact_str(payload["statement"])
-    if statement is None:
+    statement = _exact_str(payload.get("statement"))
+    if set(payload) != _ACCEPTED_KEYS or statement is None:
         return None
     raw_by = payload["accepted_by"]
-    if raw_by is None:
-        return claims.Accepted(claim_id, statement, None)
-    accepted_by = _exact_int(raw_by)
-    return None if accepted_by is None else claims.Accepted(claim_id, statement, accepted_by)
+    by = None if raw_by is None else _exact_int(raw_by)
+    return None if raw_by is not None and by is None else claims.Accepted(claim_id, statement, by)
 
 
 def _deserialize_claim(kind: str, claim_id: str, payload: dict[str, object]) -> claims.Claim | None:
@@ -266,26 +272,33 @@ def _deserialize_claim(kind: str, claim_id: str, payload: dict[str, object]) -> 
     return None
 
 
-def _deserialize_row(row: tuple[object, ...]) -> theme_evidence.ThemeClaim | None:
-    if len(row) != 7:
+def _decode_text(kind: object, raw: object, *, nullable: bool = False) -> tuple[bool, str | None]:
+    if nullable and kind == "null":
+        return True, None
+    if kind != "text" or not isinstance(raw, bytes):
+        return False, None
+    try:
+        clean = _exact_str(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        return False, None
+    return (False, None) if clean is None else (True, clean)
+
+
+def _deserialize_row(row: tuple[object, ...], pos: int) -> theme_evidence.ThemeClaim | None:
+    if len(row) != 15 or type(row[0]) is not int or row[0] != pos:
         return None
-    claim_id, kind = _exact_str(row[0]), _exact_str(row[1])
-    payload, issuer_key = _as_json_dict(row[2]), _exact_str(row[3])
-    if claim_id is None or kind is None or payload is None or issuer_key is None:
+    cols = [_decode_text(row[i], row[i + 1], nullable=i > 7) for i in range(1, 15, 2)]
+    if any(not ok for ok, _ in cols):
+        return None
+    claim_id, kind, body, issuer_key, metric, period_kind, end_raw = (v for _, v in cols)
+    payload = _as_json_dict(body)
+    if claim_id is None or kind is None or issuer_key is None or payload is None:
         return None
     claim = _deserialize_claim(kind, claim_id, payload)
-    metric = None if row[4] is None else _exact_str(row[4])
-    period_kind = None if row[5] is None else _exact_str(row[5])
-    period_end = None if row[6] is None else _parse_iso_date(row[6])
-    bad_kind = row[5] is not None and (
-        period_kind is None or period_kind not in theme_sheet.PERIOD_KINDS
-    )
-    bad_meta = (
-        (row[4] is not None and metric is None)
-        or bad_kind
-        or (row[6] is not None and period_end is None)
-    )
-    if claim is None or bad_meta:
+    period_end = None if end_raw is None else _parse_iso_date(end_raw)
+    if claim is None or (end_raw is not None and period_end is None):
+        return None
+    if not _valid_claim_meta(claim, metric, period_kind, period_end):
         return None
     return theme_evidence.ThemeClaim(claim, issuer_key, metric, period_kind, period_end)
 
@@ -294,15 +307,21 @@ def read(db: sqlite3.Connection, version_id: int) -> tuple[theme_evidence.ThemeC
     """Read a thesis version's saved claims in position order; fail closed on corrupt rows."""
     vid = _check_version_id(version_id)
     rows = db.execute(
-        "SELECT claim_id, kind, body, issuer_key, metric, period_kind, period_end"
+        "SELECT position, typeof(claim_id), CAST(claim_id AS BLOB),"
+        " typeof(kind), CAST(kind AS BLOB), typeof(body), CAST(body AS BLOB),"
+        " typeof(issuer_key), CAST(issuer_key AS BLOB), typeof(metric), CAST(metric AS BLOB),"
+        " typeof(period_kind), CAST(period_kind AS BLOB),"
+        " typeof(period_end), CAST(period_end AS BLOB)"
         " FROM theme_claims WHERE version_id = ? ORDER BY position",
         (vid,),
     ).fetchall()
     result: list[theme_evidence.ThemeClaim] = []
-    for raw_row in rows:
-        item = _deserialize_row(tuple(raw_row))
-        if item is None:
+    seen_ids: set[str] = set()
+    for expected_pos, raw_row in enumerate(rows):
+        item = _deserialize_row(tuple(raw_row), expected_pos)
+        if item is None or item.claim.id in seen_ids:
             raise ValueError(str(vid)) from None
+        seen_ids.add(item.claim.id)
         result.append(item)
     return tuple(result)
 
@@ -310,7 +329,7 @@ def read(db: sqlite3.Connection, version_id: int) -> tuple[theme_evidence.ThemeC
 def _validate_criterion(item: object) -> list[str]:
     if (
         not isinstance(item, theme_sheet.Criterion)
-        or not _require_strs((item.metric, item.unit))
+        or not _require_strs((item.metric, item.unit, item.period_kind, item.direction))
         or item.period_kind not in theme_sheet.PERIOD_KINDS
         or item.direction not in ("higher_first", "lower_first")
     ):
@@ -334,10 +353,10 @@ def record_drawn(  # noqa: PLR0913 - signature fixed by plan Task 6
         raise ValueError("Invalid draft digest.")
     if not isinstance(criteria, Sequence) or isinstance(criteria, (str, bytes, bytearray)):
         raise ValueError("Invalid criteria.")
-    if not isinstance(quarter, theme_sheet.Quarter):
+    if type(quarter) is not theme_sheet.Quarter:
         raise ValueError("Invalid quarter.")
-    order_items = _str_tuple(order, list_only=False)
-    id_items = _str_tuple(claim_ids, list_only=False)
+    order_items = _str_tuple(order, list_only=False, unique=True)
+    id_items = _str_tuple(claim_ids, list_only=False, unique=True)
     if order_items is None or id_items is None:
         raise ValueError("Invalid order or claim_ids.")
     payload: dict[str, object] = {
@@ -352,28 +371,16 @@ def record_drawn(  # noqa: PLR0913 - signature fixed by plan Task 6
     )
 
 
-def _criterion_direction(raw: object) -> Literal["higher_first", "lower_first"] | None:
-    if raw == "higher_first":
-        return "higher_first"
-    if raw == "lower_first":
-        return "lower_first"
-    return None
-
-
 def _deserialize_criterion(raw: object) -> theme_sheet.Criterion | None:
-    if not isinstance(raw, list) or len(raw) != 4:
+    vals = _str_tuple(raw, list_only=True)
+    if vals is None or len(vals) != 4 or vals[2] not in theme_sheet.PERIOD_KINDS:
         return None
-    metric, unit, period_kind = _exact_str(raw[0]), _exact_str(raw[1]), _exact_str(raw[2])
-    direction = _criterion_direction(raw[3])
-    if (
-        metric is None
-        or unit is None
-        or period_kind is None
-        or period_kind not in theme_sheet.PERIOD_KINDS
-        or direction is None
-    ):
+    if vals[3] not in ("higher_first", "lower_first"):
         return None
-    return theme_sheet.Criterion(metric, unit, period_kind, direction)
+    direction: Literal["higher_first", "lower_first"] = (
+        "higher_first" if vals[3] == "higher_first" else "lower_first"
+    )
+    return theme_sheet.Criterion(vals[0], vals[1], vals[2], direction)
 
 
 def _deserialize_drawn(draft_raw: object, body_raw: object) -> DrawnRecord | None:
@@ -388,17 +395,11 @@ def _deserialize_drawn(draft_raw: object, body_raw: object) -> DrawnRecord | Non
     if len(raw_quarter) != 2 or any(item is None for item in criteria):
         return None
     year, quarter = _exact_int(raw_quarter[0]), _exact_int(raw_quarter[1])
-    order = _str_tuple(payload["order"], list_only=True)
-    claim_ids = _str_tuple(payload["claim_ids"], list_only=True)
-    if (
-        year is None
-        or quarter is None
-        or not 1 <= quarter <= 4
-        or order is None
-        or claim_ids is None
-    ):
+    order = _str_tuple(payload["order"], list_only=True, unique=True)
+    claim_ids = _str_tuple(payload["claim_ids"], list_only=True, unique=True)
+    if year is None or quarter is None or not 1 <= quarter <= 4:
         return None
-    if list(claim_ids) != sorted(claim_ids):
+    if order is None or claim_ids is None or list(claim_ids) != sorted(claim_ids):
         return None
     valid_criteria = tuple(item for item in criteria if item is not None)
     return DrawnRecord(draft, valid_criteria, theme_sheet.Quarter(year, quarter), order, claim_ids)
@@ -408,12 +409,16 @@ def read_drawn(db: sqlite3.Connection, version_id: int) -> DrawnRecord | None:
     """Return the version's recorded draft snapshot, or None when unrecorded."""
     vid = _check_version_id(version_id)
     row = db.execute(
-        "SELECT draft, body FROM theme_drawn WHERE version_id = ?",
+        "SELECT typeof(draft), CAST(draft AS BLOB), typeof(body), CAST(body AS BLOB)"
+        " FROM theme_drawn WHERE version_id = ?",
         (vid,),
     ).fetchone()
     if row is None:
         return None
-    record = _deserialize_drawn(row[0], row[1])
+    raw = tuple(row)
+    ok_d, draft = _decode_text(raw[0], raw[1])
+    ok_b, body = _decode_text(raw[2], raw[3])
+    record = _deserialize_drawn(draft, body) if ok_d and ok_b else None
     if record is None:
         raise ValueError(str(vid)) from None
     return record
