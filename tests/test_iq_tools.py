@@ -192,12 +192,15 @@ def test_every_tool_is_declared_inbound(tmp_path: Path, monkeypatch: pytest.Monk
 def _assert_no_forbidden_ast() -> None:
     source = Path(__file__).resolve().parents[1] / "react_frontend" / "iq_tools.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
-    bad_mods = "socket urllib http httpx requests aiohttp run_start scheduler".split()
+    bad_mods = frozenset(
+        {"socket", "urllib", "http", "httpx", "requests", "aiohttp"} | {"run_start", "scheduler"}
+    )
     for mod in _walk_imports(tree):
         assert not any(bad in mod for bad in bad_mods), f"forbidden import: {mod}"
-    bad_names = set(
-        "summary submit resume issue_summary issue_resume_preview resume_preview"
-        " inspect_resume stage_resume_files _summary _submit _resume _resume_preview".split()
+    bad_names = frozenset(
+        {"summary", "submit", "resume", "issue_summary", "issue_resume_preview"}
+        | {"resume_preview", "inspect_resume", "stage_resume_files", "_summary"}
+        | {"_submit", "_resume", "_resume_preview"}
     )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
