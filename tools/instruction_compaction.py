@@ -13,8 +13,8 @@ measures them; DIR is any prepared run's `instructions` folder. Two variants:
 - `all`: the head and every method file under 4 KiB stay inline; every larger one is indexed.
 
 An indexed file is listed with its sha256, size and headings at exact UTF-8 byte offsets
-(`handoff_transport.heading_manifest`) and read back verbatim in 10 KiB chunks (`read_method`), never
-summarised. Token counts are an ESTIMATE from bytes (`BYTES_PER_TOKEN_ESTIMATE`).
+(`handoff_transport.heading_manifest`) and read back verbatim in 10 KiB chunks (`read_method`),
+never summarised. Token counts are an ESTIMATE from bytes (`BYTES_PER_TOKEN_ESTIMATE`).
 """
 
 from __future__ import annotations

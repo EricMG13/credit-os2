@@ -79,8 +79,8 @@ def test_compact_empty_index_returns_text_unchanged() -> None:
 
 
 def test_compact_sets_headings_truncated_past_64() -> None:
-    many_headings = "\n".join(f"### Heading {i}\n" + ("text " * 20) for i in range(70))
-    few_headings = "## One\n\n## Two\n\n" + ("text " * 1000)
+    many_headings = "\n".join(f"### Heading {i}\n" + ("text " * 20) for i in range(70)) + "\n"
+    few_headings = "## One\n\n## Two\n\n" + ("text " * 1000) + "\n"
     text = _instructions(("many.md", many_headings), ("few.md", few_headings))
 
     compacted, store = compact(text, "all")
@@ -270,7 +270,9 @@ def test_cli_validation_rejects_traversal_and_leading_dash_flags(
     for bad_args in (
         ["--modules", "CP-4,../evil"],
         ["--model", "--injected"],
+        ["--model=--injected"],
         ["--effort", "-high"],
+        ["--effort=-high"],
     ):
         monkeypatch.setattr(
             sys,
@@ -304,7 +306,7 @@ def test_make_probes_and_probe_module_hardening(tmp_path: Path) -> None:
     assert probes[0]["id"] == "q1"
     assert probes[0]["source"] == "m0.md"
     assert probes[0]["where"] == "primary"
-    assert probes[0]["passage"] == passage
+    assert probes[0]["passage"] == passage + "\n\n"
 
     assert register_check(["T1", "T2"], "T1 and T3") == {"missed": ["T2"], "extra": ["T3"]}
 
