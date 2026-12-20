@@ -58,17 +58,25 @@ const EVENT_INLINE_PORTAL_HOSTS =
   "(?<![A-Za-z0-9.-])(?:[a-z0-9-]+\\.)*(?:creditsights\\.com|levfininsights\\.com|spglobal\\.com|moodys\\.com|fitchratings\\.com|fitchsolutions\\.com|bloomberg\\.com|rbccm\\.com|ny\\.matrix\\.ms\\.com|morganstanley\\.com|ubs\\.com|bnpparibas\\.com|marquee\\.gs\\.com|safelinks\\.protection\\.outlook\\.com)";
 const EVENT_INLINE_BALANCED = String.raw`[^\s()>\]]*(?:\([^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)[^\s()>\]]*)*`;
 const EVENT_INLINE_URI = String.raw`(?:(?:https?:\/\/|www\.|mailto:\s*|blob:\s*)${EVENT_INLINE_BALANCED}|${EVENT_INLINE_PORTAL_HOSTS}(?::\d+)?(?:[/?#]${EVENT_INLINE_BALANCED})?(?![A-Za-z0-9-]))`;
+const CITATION_LEAD_IN = "per|from|in|see|ref";
+const NEWS_PACK_CLAUSE_DELIM = String.raw`[,;)\]]`;
+const NEWS_PACK_TOKEN_RE = /(?<![A-Za-z0-9])(?:[a-z0-9]+_)?news_pack:(?:\s*[^\s,;|)\]]+)?/gi;
+const NEWS_PACK_INLINE_SOURCE = String.raw`(?:[a-z0-9]+_)?news_pack:(?:\s*[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)?`;
+const NEWS_PACK_INLINE_RE = new RegExp(`^${NEWS_PACK_INLINE_SOURCE}$`, "i");
+const NEWS_PACK_TRAILING_DOT_RE = new RegExp(String.raw`^\s*(?:${NEWS_PACK_CLAUSE_DELIM}|$)`);
 const EVENT_INLINE_CITATION = new RegExp(
-  String.raw`(?<![A-Za-z0-9])(?:[a-z0-9]+_)?(?:news_pack:(?:\s*[^\s,;|)\]]+)?|web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI})`,
+  String.raw`(?<![A-Za-z0-9])(?:${NEWS_PACK_INLINE_SOURCE}(?:\.(?=\s*${NEWS_PACK_CLAUSE_DELIM}))?|(?:[a-z0-9]+_)?(?:web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI}))`,
   "i",
 );
 const EVENT_INLINE_REFERENCE = new RegExp(
-  String.raw`(?:(?<!\s)\s+(?:per|from|in|see|ref)\s+)?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
+  String.raw`(?:(?<!\s)\s+(?:${CITATION_LEAD_IN})(?::\s*|\s+))?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
   "gi",
 );
 const UNSAFE_INLINE_SCHEME = /(?<![A-Za-z0-9])(?:javascript|vbscript|data):/i;
-const EMPTY_BRACKET_RE =
-  /\((?:(?:per|from|in|see)\b|[;,:\s])*\)|\[(?:(?:per|from|in|see)\b|[;,:\s])*\]/gi;
+const EMPTY_BRACKET_RE = new RegExp(
+  String.raw`\((?:(?:${CITATION_LEAD_IN})\b|[;,:\s])*\)|\[(?:(?:${CITATION_LEAD_IN})\b|[;,:\s])*\]`,
+  "gi",
+);
 
 function hasBalancedDelimiters(text: string) {
   let parens = 0;
@@ -81,6 +89,16 @@ function hasBalancedDelimiters(text: string) {
     if (parens < 0 || brackets < 0) return false;
   }
   return parens === 0 && brackets === 0;
+}
+
+function hasUnstrippedNewsPack(text: string) {
+  return [...text.matchAll(NEWS_PACK_TOKEN_RE)].some((m) => {
+    const token = m[0];
+    if (!token.endsWith(".")) return !NEWS_PACK_INLINE_RE.test(token);
+    const after = text.slice(m.index + token.length);
+    const bare = NEWS_PACK_TRAILING_DOT_RE.test(after) ? token.slice(0, -1) : token;
+    return !NEWS_PACK_INLINE_RE.test(bare);
+  });
 }
 
 /** A reference in a status keeps the lane before it, so the lane still reads (`isHistoricalStatus`). */
@@ -106,7 +124,7 @@ function eventDisplay(cells: string[]) {
       return lane ? `${lane} — See Evidence` : "See Evidence";
     }
     if (index === 3) {
-      if (UNSAFE_INLINE_SCHEME.test(text)) return "See Evidence";
+      if (UNSAFE_INLINE_SCHEME.test(text) || hasUnstrippedNewsPack(text)) return "See Evidence";
       const name = text
         .replace(EVENT_INLINE_REFERENCE, "")
         .replace(EMPTY_BRACKET_RE, "")

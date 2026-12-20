@@ -60,19 +60,20 @@ function entry(stressedInterestCover: string): OutputEntry {
 }
 
 // REPORTS-Q-015: a null word the module wrote keeps its reason on the page.
-it.each(["Not meaningful (negative EBITDA)", "n.m."])(
-  "keeps the written words of %s",
-  (written) => {
-    const data = downsideView(entry(written));
-    if (!data) throw new Error("scenario matrix rejected");
-    render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
-    const row = within(screen.getByRole("region", { name: "Downside scenarios" })).getByRole(
-      "row",
-      {
-        name: /^Cover/,
-      },
-    );
-    expect(within(row).getByText(written)).toBeVisible();
-    expect(within(row).getAllByText("–").length).toBeGreaterThan(0);
-  },
-);
+it.each([
+  "Not meaningful (negative EBITDA)",
+  "n.m.",
+  "n.m. (negative EBITDA)",
+  "n.m. — negative EBITDA",
+  "n.m.-negative EBITDA",
+  "n.m./n.a.",
+])("keeps the written words of %s", (written) => {
+  const data = downsideView(entry(written));
+  if (!data) throw new Error("scenario matrix rejected");
+  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+  const row = within(screen.getByRole("region", { name: "Downside scenarios" })).getByRole("row", {
+    name: /^Cover/,
+  });
+  expect(within(row).getByText(written)).toBeVisible();
+  expect(within(row).getAllByText("–").length).toBeGreaterThan(0);
+});

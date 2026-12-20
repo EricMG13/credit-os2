@@ -171,23 +171,26 @@ function CashTable({
           </tr>
         </thead>
         <tbody>
-          {readings.map(({ line, exact, amount, gap }) => (
-            <tr key={line.label} className="border-t border-border-hairline">
-              <th scope="row" className="py-2 text-left font-medium">
-                {line.label}
-              </th>
-              <td
-                className="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap"
-                title={gap || exact || undefined}
-                aria-label={gap ? `${exact ? drawnCell(exact, units) : "–"} ${gap}` : undefined}
-              >
-                {exact
-                  ? drawnCell(amount ? decimalText(amount.n, amount.places) : exact, units)
-                  : "–"}
-              </td>
-              {source && <td>{source(line.label, { ...selection, row: line.label })}</td>}
-            </tr>
-          ))}
+          {readings.map(({ line, exact, amount, gap }) => {
+            const exactTitle = exact ? (units ? `${exact} ${units}` : exact) : undefined;
+            return (
+              <tr key={line.label} className="border-t border-border-hairline">
+                <th scope="row" className="py-2 text-left font-medium">
+                  {line.label}
+                </th>
+                <td
+                  className="px-2 py-2 text-right font-mono tabular-nums whitespace-nowrap"
+                  title={gap || exactTitle}
+                  aria-label={gap ? `${exact ? drawnCell(exact, units) : "–"} ${gap}` : undefined}
+                >
+                  {exact
+                    ? drawnCell(amount ? decimalText(amount.n, amount.places) : exact, units)
+                    : "–"}
+                </td>
+                {source && <td>{source(line.label, { ...selection, row: line.label })}</td>}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

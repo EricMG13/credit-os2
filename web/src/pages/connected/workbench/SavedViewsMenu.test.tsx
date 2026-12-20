@@ -260,3 +260,109 @@ it("M6 a pending save elsewhere does not pull focus back to a confirming row's C
   expect(name).toHaveFocus();
   expect(q.getByText('Delete "Desk view"?')).toBeVisible();
 });
+
+const focusOn = (el: HTMLElement) => {
+  act(() => {
+    el.focus();
+  });
+};
+
+it("B07-F09 groups the inline delete prompt with Confirm delete and Cancel", async () => {
+  setup(() => json({ screens: [view] }));
+  const q = await menu();
+  click("Delete", q);
+  const prompt = q.getByText('Delete "Desk view"?');
+  const promptId = prompt.getAttribute("id");
+  expect(promptId).toBeTruthy();
+  expect(q.getByRole("group", { name: 'Delete "Desk view"?' })).toBeVisible();
+  for (const name of ["Confirm delete", "Cancel"]) {
+    expect(q.getByRole("button", { name })).toHaveAttribute("aria-describedby", promptId);
+  }
+});
+
+it("D1587 returns focus to Delete after a failed delete when activeElement sits on the enclosing dialog", async () => {
+  let failDelete: () => void = () => undefined;
+  setup((_url, init) =>
+    init?.method === "DELETE"
+      ? new Promise<Response>((_, reject) => {
+          failDelete = () => {
+            reject(new Error("delete failed"));
+          };
+        })
+      : json({ screens: [view] }),
+  );
+  const q = await menu();
+  const dialog = screen.getByRole("dialog", { name: "Saved views" });
+  click("Delete", q);
+  click("Confirm delete", q);
+  focusOn(dialog);
+  expect(dialog).toHaveFocus();
+  act(() => {
+    failDelete();
+  });
+  await waitFor(() => {
+    expect(q.getByRole("button", { name: "Delete" })).toHaveFocus();
+  });
+});
+
+it("D1587 returns focus to Delete after Cancel while busy when activeElement is on the dialog, and clears returnFocus if focus moved", async () => {
+  const resolvers: (() => void)[] = [];
+  let savedCount = 0;
+  setup((_url, init) =>
+    init?.method === "POST"
+      ? new Promise<Response>((resolve) => {
+          resolvers.push(() => {
+            savedCount += 1;
+            const id = `v-copy-${String(savedCount)}`;
+            const name = `Copy ${String(savedCount)}`;
+            resolve(json({ ...view, id, name }));
+          });
+        })
+      : json({ screens: [view] }),
+  );
+  const q = await menu();
+  const dialog = screen.getByRole("dialog", { name: "Saved views" });
+  const rowOf = (label: string) => {
+    const row = q.getByRole("button", { name: label }).closest("li");
+    if (!row) throw new Error(`missing row ${label}`);
+    return within(row);
+  };
+  const nameInput = q.getByLabelText("Saved view name");
+  const startSave = async (name: string) => {
+    fireEvent.change(nameInput, { target: { value: name } });
+    click("Save view", q);
+    await waitFor(() => {
+      expect(q.getByRole("button", { name: "Save view" })).toBeDisabled();
+    });
+  };
+  const cancelBusyDelete = async (copyName: string, focusTarget: HTMLElement) => {
+    click("Delete", rowOf("Desk view"));
+    await startSave(copyName);
+    click("Cancel", rowOf("Desk view"));
+    focusOn(focusTarget);
+    expect(focusTarget).toHaveFocus();
+    act(() => {
+      resolvers.shift()?.();
+    });
+  };
+
+  // Part A: Cancel while busy, activeElement sits on enclosing dialog -> Delete reclaims focus.
+  await cancelBusyDelete("Copy 1", dialog);
+  await waitFor(() => {
+    expect(rowOf("Desk view").getByRole("button", { name: "Delete" })).toHaveFocus();
+  });
+
+  // Part B: Cancel while busy, user moves focus to Saved view name -> focus stays and returnFocus clears.
+  await cancelBusyDelete("Copy 2", nameInput);
+  await q.findByRole("button", { name: "Copy 2" });
+  expect(nameInput).toHaveFocus();
+
+  // Subsequent busy cycle while focus is on dialog must not reclaim focus from returnFocus.
+  await startSave("Copy 3");
+  focusOn(dialog);
+  act(() => {
+    resolvers.shift()?.();
+  });
+  await q.findByRole("button", { name: "Copy 3" });
+  expect(dialog).toHaveFocus();
+});

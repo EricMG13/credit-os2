@@ -25,15 +25,28 @@ const WORDS = {
 
 type Refusal = Extract<PostReply, { kind: "refused" }>;
 
-function refusalWords(invite: boolean, { status, error }: Refusal): string {
-  if (status === 401) return invite ? WORDS.invite401 : WORDS.signIn401;
-  if (status === 403) return WORDS.forbidden403;
-  if (status === 429) return error === "locked" ? WORDS.locked429 : WORDS.busy429;
-  if (invite && status === 422) {
-    if (error === "passcode too short") return WORDS.passcodeShort;
-    if (error === "passcode too long") return WORDS.passcodeLong;
+function refusalWords(
+  invite: boolean,
+  { status, error }: Refusal,
+): { words: string; invalidField: Field | null } {
+  if (status === 401) {
+    return invite
+      ? { words: WORDS.invite401, invalidField: "code" }
+      : { words: WORDS.signIn401, invalidField: "passcode" };
   }
-  return WORDS.unreachable;
+  if (status === 403) return { words: WORDS.forbidden403, invalidField: null };
+  if (status === 429) {
+    return { words: error === "locked" ? WORDS.locked429 : WORDS.busy429, invalidField: null };
+  }
+  if (invite && status === 422) {
+    if (error === "passcode too short") {
+      return { words: WORDS.passcodeShort, invalidField: "passcode" };
+    }
+    if (error === "passcode too long") {
+      return { words: WORDS.passcodeLong, invalidField: "passcode" };
+    }
+  }
+  return { words: WORDS.unreachable, invalidField: null };
 }
 
 const characters = (text: string) => Array.from(text).length;
@@ -145,11 +158,8 @@ export function SignInPanel({ onSignedIn }: PanelProps) {
       settle(WORDS.unreachable, "submit");
     } else if (reply.kind === "refused") {
       // Past this point the passcode has done its job, whatever comes next.
-      const focus = invite && reply.status === 401 ? "code" : "passcode";
-      const words = refusalWords(invite, reply);
-      const marked =
-        reply.status === 401 || (invite && reply.status === 422 && words !== WORDS.unreachable);
-      settle(words, focus, emptyPasscode, marked ? focus : null);
+      const { words, invalidField } = refusalWords(invite, reply);
+      settle(words, invalidField ?? "passcode", emptyPasscode, invalidField);
     } else {
       emptyPasscode();
       const confirmed = await confirmAccount();

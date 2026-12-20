@@ -761,12 +761,13 @@ function RunActivityTile({
       {events === null && (
         <p className="text-small text-text-secondary">The activity log is unavailable.</p>
       )}
-      {lines.length > 0 ? (
-        <Feed lines={lines} compact />
-      ) : (
-        events !== null && (
-          <p className="text-small text-text-secondary">No activity recorded yet.</p>
-        )
+      {events !== null && (
+        <>
+          <Feed lines={lines} compact />
+          {lines.length === 0 && (
+            <p className="text-small text-text-secondary">No activity recorded yet.</p>
+          )}
+        </>
       )}
     </Tile>
   );

@@ -130,6 +130,9 @@ it("scopes the chart trace and each table trace to the same exact year and case"
   expect(screen.queryByLabelText("Sources and uses", { selector: "output" })).toBeNull();
   const repayment = within(screen.getByRole("row", { name: /^Debt repayment/u }));
   expect(repayment.getByLabelText("Debt repayment")).toHaveTextContent('"period":"FY2026E"');
-  expect(repayment.getByRole("cell", { name: "($40m)" })).toHaveAttribute("title", "40");
+  expect(repayment.getByRole("cell", { name: "($40m)" })).toHaveAttribute(
+    "title",
+    "40 USD millions",
+  );
   expect(screen.queryByRole("img")).toBeNull();
 });
