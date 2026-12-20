@@ -22,7 +22,11 @@ export function MessageList({ messages }: { messages: readonly ChatMessage[] }) 
               <span className="text-xs font-semibold tracking-wide text-[var(--cs-ink-secondary)]">
                 {roleLabel(message.role)}
               </span>
-              {message.draft && <Badge size="sm" color="sky">Draft</Badge>}
+              {message.draft && (
+                <Badge size="sm" color="sky">
+                  Draft
+                </Badge>
+              )}
             </div>
             <p className="whitespace-pre-wrap text-body text-[var(--cs-ink)]">{message.body}</p>
             {message.flags.includes(REPLACED_FLAG) && (
