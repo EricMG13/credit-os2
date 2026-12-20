@@ -278,9 +278,7 @@ def _assert_triggers(db: sqlite3.Connection, sid: str, other_sid: str, msg_id: i
         (msg_id,),
     )
     ign = "INSERT OR IGNORE " + _INSERT_SQL.removeprefix("INSERT ")
-    _refuses_integrity(
-        db, ign, (101, sid, 1, 999, "Ign id", "[]", 0, "queued", None, None, at, at)
-    )
+    _refuses_integrity(db, ign, (101, sid, 1, 999, "Ign id", "[]", 0, "queued", None, None, at, at))
     _refuses_integrity(
         db,
         _INSERT_SQL + " ON CONFLICT(id) DO UPDATE SET state = 'cancelled'",
@@ -384,9 +382,7 @@ def test_queued_messages_triggers_and_checks(tmp_path: Path) -> None:
         analyst, assistant = chat.add_turn(
             db, session, text="Question", pins=(), raise_private=False, now=NOW
         )
-        other_msg, _ = chat.add_turn(
-            db, other, text="Other", pins=(), raise_private=False, now=NOW
-        )
+        other_msg, _ = chat.add_turn(db, other, text="Other", pins=(), raise_private=False, now=NOW)
 
     with install.connect(folder / iq_store.FILE) as db:
         _assert_column_checks(db, session.id)
