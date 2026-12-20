@@ -574,6 +574,47 @@ def _is_stale_backup(live: Path, backup: Path) -> bool:
     return False
 
 
+def _restore_failure(
+    warning: str, *args: object, error: CopyFailed, origin: BaseException | None
+) -> None:
+    _LOG.warning(warning, *args)
+    if isinstance(origin, store.StoreRefused) or (
+        origin is not None and not isinstance(origin, Exception)
+    ):
+        return
+    raise error from (origin if isinstance(origin, StoreError) else None)
+
+
+def _restore_aside(aside: Path, expected: Path, *, origin: BaseException | None = None) -> None:
+    restored = False
+    try:
+        _require_no_sidecars(expected)
+        os.replace(aside, expected)
+        restored = True
+        platform_io.fsync_directory(expected.parent)
+        _require_no_sidecars(expected)
+    except CopyFailed as error:
+        msg = (
+            "IQ stale backup restore hit sidecar beside restored backup (was .stale-*.tmp)"
+            if restored
+            else "IQ stale backup restore aborted by sidecar; backup retained in .stale-*.tmp"
+        )
+        _restore_failure(msg, error=error, origin=origin)
+    except OSError as error:
+        msg = (
+            "IQ stale backup restore post-replace failed (%s, %s)"
+            if restored
+            else "IQ stale backup restore failed (%s, %s); backup retained in .stale-*.tmp"
+        )
+        _restore_failure(
+            msg,
+            type(error).__name__,
+            error.errno,
+            error=CopyFailed("The IQ backup could not be made or verified."),
+            origin=origin,
+        )
+
+
 def _move_aside(backup: Path) -> Path:
     try:
         fd, name = tempfile.mkstemp(
@@ -586,9 +627,11 @@ def _move_aside(backup: Path) -> Path:
             os.replace(backup, aside)
             moved = True
             platform_io.fsync_directory(backup.parent)
-        except BaseException:
+        except BaseException as error:
             if moved:
-                os.replace(aside, backup)
+                _restore_aside(
+                    aside, backup, origin=None if isinstance(error, Exception) else error
+                )
             else:
                 aside.unlink(missing_ok=True)
             raise
@@ -598,25 +641,11 @@ def _move_aside(backup: Path) -> Path:
     return aside
 
 
-def _finish_aside(aside: Path, expected: Path, *, replaced: bool) -> None:
+def _finish_aside(
+    aside: Path, expected: Path, *, replaced: bool, origin: BaseException | None = None
+) -> None:
     if not replaced:
-        try:
-            try:
-                _require_no_sidecars(expected)
-            except CopyFailed:
-                _LOG.warning(
-                    "IQ stale backup restore aborted by sidecar; "
-                    "prior backup retained in .stale-*.tmp"
-                )
-                raise
-            os.replace(aside, expected)
-            _require_no_sidecars(expected)
-            platform_io.fsync_directory(expected.parent)
-        except OSError as error:
-            _LOG.warning(
-                "IQ stale backup restore failed (%s, %s)", type(error).__name__, error.errno
-            )
-            raise CopyFailed("The IQ backup could not be made or verified.") from None
+        _restore_aside(aside, expected, origin=origin)
         return
     try:
         aside.unlink(missing_ok=True)
@@ -630,12 +659,16 @@ def _copy_replacing_stale(live: Path, family: Family, copy: Callable[[Path], Pat
     expected = live.with_name(family.backup)
     aside = _move_aside(expected)
     replaced = False
+    origin: BaseException | None = None
     try:
         backup = copy(live)
         _check_backup_path(backup, live, family.backup)
         replaced = True
+    except BaseException as error:
+        origin = error
+        raise
     finally:
-        _finish_aside(aside, expected, replaced=replaced)
+        _finish_aside(aside, expected, replaced=replaced, origin=origin)
 
 
 def _acquire_backup(live: Path, family: Family, copy: Callable[[Path], Path] | None) -> None:
