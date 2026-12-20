@@ -1,0 +1,86 @@
+name: iq proof
+
+run-name: iq proof ${{ inputs.script }} ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA to test
+        required: true
+        type: string
+      script:
+        description: Basename of an IQ proof script under web/scripts/ (e.g. iq-proof-s0.mjs)
+        required: true
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.sha }}-${{ inputs.script }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  iq-proof:
+    name: IQ browser proof (${{ inputs.script }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: validate inputs
+        id: validate
+        env:
+          SHA: ${{ inputs.sha }}
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
+          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9-]+\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9-]+\.mjs$' >&2; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: verify proof script is a regular file
+        env:
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9-]+\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9-]+\.mjs$' >&2; exit 1; }
+          [[ -f "web/scripts/$SCRIPT" && ! -L "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.12.5"
+      - name: prepare locked Python and browser dependencies
+        run: |
+          uv sync --frozen --group dev
+          if ! command -v google-chrome; then
+            (cd web && node_modules/.bin/playwright install --with-deps chrome)
+          fi
+          (cd web && node_modules/.bin/playwright install --with-deps chromium)
+      - name: run IQ browser proof
+        env:
+          SHA: ${{ inputs.sha }}
+          SCRIPT: ${{ inputs.script }}
+          CREDIT_OS_PROOF_BROWSER: chrome
+          CREDIT_OS_IQ_PROOF_OUT: proof-artifacts/iq-proof
+          CREDIT_OS_PROOF_SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
+          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9-]+\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9-]+\.mjs$' >&2; exit 1; }
+          [[ -f "web/scripts/$SCRIPT" && ! -L "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
+          mkdir -p proof-artifacts/iq-proof
+          node "web/scripts/$SCRIPT"
+      - name: upload IQ proof artifacts
+        if: always() && steps.validate.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: iq-proof-${{ inputs.script }}-${{ inputs.sha }}
+          path: proof-artifacts/
+          if-no-files-found: warn
+          retention-days: 7
