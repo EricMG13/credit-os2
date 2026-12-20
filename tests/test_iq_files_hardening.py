@@ -159,7 +159,7 @@ def test_sweep_continues_when_session_dir_vanishes_before_stat(store, folder, mo
     assert not (orphan_dir / sha).exists()
 
 
-def test_attach_retries_when_sweep_removes_aged_session_folder(store, folder, monkeypatch):
+def _aged_session_folder(store, folder):
     s = _session(store)
     place = folder / "iq-files" / s.id
     place.mkdir(parents=True)
@@ -168,20 +168,46 @@ def test_attach_retries_when_sweep_removes_aged_session_folder(store, folder, mo
     old_time = os.stat(place).st_mtime - 2 * files._GRACE_SECONDS
     os.utime(old_part, (old_time, old_time))
     os.utime(place, (old_time, old_time))
+    return s, place
 
+
+def test_attach_retries_when_sweep_removes_aged_session_folder(store, folder, monkeypatch):
+    s, place = _aged_session_folder(store, folder)
     real_write_temp = files._write_temporary
-    raced = False
+    calls = 0
 
     def sweep_before_mkstemp(target_place, data):
-        nonlocal raced
-        if not raced:
-            raced = True
+        nonlocal calls
+        calls += 1
+        if calls == 1:
             files.sweep_unreferenced(store, folder)
+            assert not target_place.exists()
         return real_write_temp(target_place, data)
 
     monkeypatch.setattr(files, "_write_temporary", sweep_before_mkstemp)
     stored = _attach(store, folder, s.id, b"Example P")
+    assert calls == 2
+    assert place.is_dir()
+    assert files.stored_bytes(folder, stored) == b"Example P"
+
+
+def test_attach_retries_when_sweep_removes_folder_before_lstat(store, folder, monkeypatch):
+    s, place = _aged_session_folder(store, folder)
+    real_require_directory = files._require_directory
+    raced = False
+
+    def sweep_before_lstat(path):
+        nonlocal raced
+        if path == place and not raced:
+            raced = True
+            files.sweep_unreferenced(store, folder)
+            assert not place.exists()
+        return real_require_directory(path)
+
+    monkeypatch.setattr(files, "_require_directory", sweep_before_lstat)
+    stored = _attach(store, folder, s.id, b"Example P")
     assert raced
+    assert place.is_dir()
     assert files.stored_bytes(folder, stored) == b"Example P"
 
 

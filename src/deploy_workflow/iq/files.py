@@ -220,8 +220,8 @@ def _publish(store: ChatStore, folder: Path, session_id: str, data: bytes, sha25
     """Put the bytes at their content address and sync the folder."""
     files = folder / FILES
     place = _session_folder(folder, session_id)
-    _prepare_place(folder, files, place)
     try:
+        _prepare_place(folder, files, place)
         staged = _write_temporary(place, data)
     except FileNotFoundError:
         _prepare_place(folder, files, place)
