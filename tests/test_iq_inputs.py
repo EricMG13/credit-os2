@@ -37,6 +37,7 @@ def input_row(  # noqa: PLR0913 - row factory mirrors InputRow fields
     kind: str = "note",
     state: str = "published",
     label: str = "public",
+    grade: str | None = None,
 ) -> InputRow:
     return InputRow(
         id=id,
@@ -55,6 +56,7 @@ def input_row(  # noqa: PLR0913 - row factory mirrors InputRow fields
         withdrawn_by=None,
         withdrawn_at=None,
         withdrawn_reason=None,
+        grade=grade,
     )
 
 

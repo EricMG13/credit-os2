@@ -176,7 +176,7 @@ def _error(reply, status, code, *, fields=()):
     return reply[1]
 
 
-def _badge(kind=None, who=None, *, dashed=False, others=0, **extra):
+def _badge(kind=None, who=None, *, dashed=False, others=0, differs=False, **extra):
     name, initials = IDENTITIES[who] if who else (None, None)
     return {
         "kind": kind,
@@ -184,6 +184,7 @@ def _badge(kind=None, who=None, *, dashed=False, others=0, **extra):
         "initials": initials,
         "dashed": dashed,
         "others": others,
+        "differs": differs,
         **extra,
     }
 
@@ -240,6 +241,7 @@ def test_s0_1_nothing_written(service):
         "notes": [],
         "withdrawn": [],
         "reviewed": [],
+        "leading": None,
     }
     assert case.marks()["issuers"]["P2"] == _badge(has=False, needs=True)
     assert case.overview("P2", who="reader")["canWrite"] is False

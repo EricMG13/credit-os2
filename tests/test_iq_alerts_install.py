@@ -458,12 +458,25 @@ def test_b8_a_refusal_writes_nothing_and_makes_no_backup(
     _zero_timeout_lock(live)
 
 
-def test_b10_a_backup_of_other_content_is_not_a_refusal(live):
+def test_b10_a_backup_of_other_content_is_not_a_refusal(live, caplog):
     from deploy_workflow.iq import alerts_schema, install
 
     family = alerts_schema.ALERTS
     folder = live.parent
     backup = folder / _BACKUP
+    backup.write_bytes(b"not a sqlite backup")
+    backup.chmod(0o600)
+    live_before, backup_before = _file(live), _file(backup)
+    with pytest.raises(install.CopyFailed) as caught:
+        install.ensure(folder, family)
+    assert not isinstance(caught.value, StoreRefused)
+    assert "standalone SQLite file" in str(caught.value)
+    assert (_file(live), _file(backup)) == (live_before, backup_before)
+    assert _slice_5_objects(live) == []
+    assert not [row for row in _meta(live) if row[0].startswith("alerts_")]
+    _zero_timeout_lock(live)
+
+    backup.unlink()
     shutil.copy2(live, backup)
     with closing(sqlite3.connect(backup)) as db:
         # The copy of a WAL-mode file is WAL-mode: the header check would refuse it before the
@@ -473,14 +486,24 @@ def test_b10_a_backup_of_other_content_is_not_a_refusal(live):
         db.execute(
             "UPDATE meta SET value = value || 'x' WHERE rowid = (SELECT min(rowid) FROM meta)"
         )
-    live_before, backup_before = _file(live), _file(backup)
-    with pytest.raises(install.CopyFailed) as caught:
-        install.ensure(folder, family)
-    assert not isinstance(caught.value, StoreRefused)
-    assert "does not match the live store" in str(caught.value)
-    assert (_file(live), _file(backup)) == (live_before, backup_before)
-    assert _slice_5_objects(live) == []
-    assert not [row for row in _meta(live) if row[0].startswith("alerts_")]
+    expected_dump = _dump(live)
+    stale_meta = _meta(backup)
+    assert stale_meta != _meta(live)
+    caplog.clear()
+
+    install.ensure(folder, family)
+
+    assert _slice_5_objects(live) == sorted(
+        [*_TABLES, *_GUARDS, _INDEX, "sqlite_autoindex_receipts_1"]
+    )
+    assert ("alerts_schema_version", "1") in _meta(live)
+    assert ("alerts_schema_sha256", _SHA) in _meta(live)
+    assert _dump(backup) == expected_dump
+    assert _meta(backup) != stale_meta
+    assert _slice_5_objects(backup) == []
+    assert [r.getMessage() for r in caplog.records] == [
+        "IQ backup left by a failed install is stale; taking a new one"
+    ]
     _zero_timeout_lock(live)
 
 

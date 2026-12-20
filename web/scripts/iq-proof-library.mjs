@@ -11,6 +11,7 @@ import {
   inChoice,
   mark,
   park,
+  runGuarded,
 } from "./iq-proof-steps.mjs";
 
 const reviewed = (run) => ({ kind: "reviewed", run });
@@ -72,8 +73,7 @@ async function scenario(browser, artifacts, name, steps) {
   const guards = await Promise.all(Object.values(people).map((held) => installOfflineGuard(held)));
   const see = (context, step, check, expanded) =>
     look(context, service, artifacts, `${name}-${step}`, check, expanded);
-  await steps({ ...people, look: see, endpoint: service.endpoint });
-  for (const guard of guards) guard.assertOffline();
+  await runGuarded(() => steps({ ...people, look: see, endpoint: service.endpoint }), guards);
 }
 
 async function base(browser, artifacts) {
