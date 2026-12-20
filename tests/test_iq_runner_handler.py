@@ -48,7 +48,12 @@ def make_rig(tmp_path, monkeypatch):
         each.host.close()
 
 
-def _tool(run, name="find_issuer", description="Find an issuer.", parameters=None):
+def _tool(
+    run=lambda _a, _c: Labelled("ok", "public"),
+    name="find_issuer",
+    description="Find an issuer.",
+    parameters=None,
+):
     return runner.Tool(
         name=name,
         description=description,
@@ -176,35 +181,32 @@ def test_a_call_of_another_turn_is_unproven(make_rig):
     _assert_unproven(make_rig, scripted.Call("c1", "find_issuer", {}, turn="t-old"))
 
 
-def test_a_call_for_another_session_id_is_unproven(make_rig):
-    steps = (
-        scripted.TurnStart("t1"),
-        scripted.Announce("c1", "find_issuer"),
-        scripted.Barrier("b"),
-        scripted.Idle(),
-    )
-    tool = _tool(lambda _a, _c: Labelled("never", "public"))
-    r = make_rig({"Example question": base.script(*steps)}, tools=(tool,))
+def _inv(session_id, call_id="c1", agent_id=None):
+    base_kw = {"session_id": session_id, "tool_call_id": call_id, "tool_name": "find_issuer"}
+    extra = {"arguments": {}, "available_tools": None, "agent_id": agent_id}
+    return SimpleNamespace(**base_kw, **extra, request_id=f"q-{call_id}")
+
+
+def _inject_at_barrier(make_rig, first_step, make_inv):
+    steps = (scripted.TurnStart("t1"), first_step, scripted.Barrier("b"), scripted.Idle())
+    r = make_rig({"Example question": base.script(*steps)}, tools=(_tool(),))
     answer = _go(r)
-    r.until(
-        lambda: (ident := r.runner.identity_of(answer.session_id)) is not None
-        and "c1" in ident.calls
-    )
+    r.until(lambda: "b" in r.clients[0]._barriers)
     session = r.clients[0].sessions[0]
-    inv = SimpleNamespace(
-        session_id="s-other",
-        tool_call_id="c1",
-        tool_name="find_issuer",
-        arguments={},
-        available_tools=None,
-        agent_id=None,
-        request_id="q-c1",
+    task = r.on_loop(
+        lambda: asyncio.create_task(session.options["tools"][0].handler(make_inv(session)))
     )
-    task = r.on_loop(lambda: asyncio.create_task(session.options["tools"][0].handler(inv)))
     done = r.wait(answer)
     r.clients[0].release("b")
     r.until(task.done)
     assert task.cancelled()
+    return done, session
+
+
+def test_a_call_for_another_session_id_is_unproven(make_rig):
+    done, session = _inject_at_barrier(
+        make_rig, scripted.Announce("c1", "find_issuer"), lambda _s: _inv("s-other")
+    )
     assert (done.state, done.cause, done.host_requests) == (
         "stopped",
         "a tool call from an earlier answer",
@@ -225,10 +227,7 @@ def test_the_pre_tool_hook_denies_at_the_cap_and_after_a_stop_request(make_rig):
         scripted.Call("c2", "find_issuer", {}),
         scripted.Idle(),
     )
-    r2 = make_rig(
-        {"Example question": base.script(*steps)},
-        tools=(_tool(lambda _a, _c: Labelled("ok", "public")),),
-    )
+    r2 = make_rig({"Example question": base.script(*steps)}, tools=(_tool(),))
     ans2 = _go(r2)
     r2.until(lambda: r2.message(ans2).host_requests == 2 and "b" in r2.clients[0]._barriers)
     with r2.store.write() as db:
@@ -257,9 +256,16 @@ def test_the_pre_mcp_hook_returns_nothing(make_rig):
     assert hook(mcp_input, {"session_id": session.session_id}) is None
 
 
-def test_an_accepted_private_pick_is_private_before_the_first_request(make_rig):
+def test_an_accepted_private_pick_is_private_before_the_first_request(make_rig, monkeypatch):
     pin = Pin("P2", "run-1", "d1", "private")
-    seen = []
+    seen, at_send, real_send = [], [], scripted.ScriptedSession.send
+
+    async def recording_send(self, text, /):
+        with r.store.read() as db:
+            at_send.append(db.execute("SELECT label FROM sessions").fetchone()[0])
+        return await real_send(self, text)
+
+    monkeypatch.setattr(scripted.ScriptedSession, "send", recording_send)
 
     def run(_args, ctx):
         with r.store.read() as db:
@@ -269,21 +275,14 @@ def test_an_accepted_private_pick_is_private_before_the_first_request(make_rig):
     steps = (scripted.TurnStart("t1"), scripted.Call("c1", "find_issuer", {}), scripted.Idle())
     r = make_rig({"Example question": base.script(*steps)}, tools=(_tool(run),))
     answer = _go(r, pins=(pin,), private_pick=True, accept_private=True)
-    done = r.wait(answer)
-    assert done.state == "complete"
+    assert r.wait(answer).state == "complete" and at_send == ["private"]
     assert seen == [(runner.ToolContext(1, answer.session_id, "private", (pin,)), "private")]
 
 
 def test_base_bytes_counts_the_system_text_and_the_tool_definitions(make_rig):
     tools = (
+        _tool(parameters={"z": 1, "a": {"k": "v"}}),
         _tool(
-            lambda _a, _c: Labelled("a", "public"),
-            name="find_issuer",
-            description="Find an issuer.",
-            parameters={"z": 1, "a": {"k": "v"}},
-        ),
-        _tool(
-            lambda _a, _c: Labelled("b", "public"),
             name="read_file",
             description="Read a file.",
             parameters={"type": "object", "properties": {}},
@@ -334,51 +333,30 @@ def test_a_tool_result_is_never_released_after_the_usage_cap(make_rig, monkeypat
     assert "c1" not in session.answered
 
 
-def test_a_stray_call_when_idle_does_not_stop_the_next_message(make_rig):
+def _idle_stray(make_rig, *, ack="before_return"):
     scripts = {
-        "first": base.script(scripted.TurnStart("t1"), scripted.Idle()),
+        "first": base.script(scripted.TurnStart("t1"), scripted.Idle(), ack=ack),
         "second": base.script(scripted.TurnStart("t2"), scripted.Idle()),
     }
-    r = make_rig(scripts, tools=(_tool(lambda _a, _c: Labelled("ok", "public")),))
+    r = make_rig(scripts, tools=(_tool(),))
     one = _go(r, "first")
     assert r.wait(one).state == "complete"
     session = r.clients[0].sessions[0]
-    inv = SimpleNamespace(
-        session_id=session.session_id,
-        tool_call_id="stray",
-        tool_name="find_issuer",
-        arguments={},
-        available_tools=None,
-        agent_id=None,
-        request_id="q-stray",
-    )
+    inv = _inv(session.session_id, "stray")
     task = r.on_loop(lambda: asyncio.create_task(session.options["tools"][0].handler(inv)))
+    return r, one, session, task
+
+
+def test_a_stray_call_when_idle_does_not_stop_the_next_message(make_rig):
+    r, one, session, task = _idle_stray(make_rig)
     r.until(lambda: session.aborted == 1 and task.done())
     assert task.cancelled()
-    two = _go(r, "second", session_id=one.session_id)
-    done = r.wait(two)
+    done = r.wait(_go(r, "second", session_id=one.session_id))
     assert (done.state, done.cause) == ("complete", None)
 
 
 def test_an_unacknowledged_idle_abort_fails_the_next_send(make_rig):
-    scripts = {
-        "first": base.script(scripted.TurnStart("t1"), scripted.Idle(), ack="never"),
-        "second": base.script(scripted.TurnStart("t2"), scripted.Idle()),
-    }
-    r = make_rig(scripts, tools=(_tool(lambda _a, _c: Labelled("ok", "public")),))
-    one = _go(r, "first")
-    assert r.wait(one).state == "complete"
-    session = r.clients[0].sessions[0]
-    inv = SimpleNamespace(
-        session_id=session.session_id,
-        tool_call_id="stray",
-        tool_name="find_issuer",
-        arguments={},
-        available_tools=None,
-        agent_id=None,
-        request_id="q-stray",
-    )
-    task = r.on_loop(lambda: asyncio.create_task(session.options["tools"][0].handler(inv)))
+    r, one, session, task = _idle_stray(make_rig, ack="never")
     two = _go(r, "second", session_id=one.session_id)
     start = time.monotonic()
     r.until(lambda: r.clients[0].force_stopped == 1)
@@ -388,3 +366,38 @@ def test_an_unacknowledged_idle_abort_fails_the_next_send(make_rig):
     assert task.cancelled()
     assert (done.state, done.cause, done.host_requests) == ("failed", "not sent", 0)
     assert (r.hold(two)[1], session.sent) == ("released", ["first"])
+
+
+def test_send_after_finished_unacknowledged_idle_abort_succeeds(make_rig):
+    r, one, _, task = _idle_stray(make_rig, ack="never")
+    r.until(lambda: r.clients[0].force_stopped == 1 and task.done())
+    if (abort := r.on_loop(lambda: r.runner._idle_abort.get(one.session_id))) is not None:
+        r.until(abort.done)
+    assert r.wait(_go(r, "second", session_id=one.session_id)).state == "complete"
+
+
+def test_pre_tool_deny_ends_capped_when_handler_is_skipped(make_rig, monkeypatch):
+    real_call = scripted.ScriptedSession._call
+
+    async def no_handler_on_deny(self, step, turn):
+        if isinstance(step, scripted.Call):
+            hook = self.options.get("hooks", {}).get("on_pre_tool_use")
+            if hook is not None:
+                data = {"sessionId": self.session_id, "toolName": step.name}
+                if hook(data, {"session_id": self.session_id}) == {"permissionDecision": "deny"}:
+                    self.hook_outputs.append({"permissionDecision": "deny"})
+                    return
+        await real_call(self, step, turn)
+
+    monkeypatch.setattr(scripted.ScriptedSession, "_call", no_handler_on_deny)
+    r, answer, _ = _nine_calls_rig(make_rig)
+    assert r.wait(answer).state == "capped" and "c8" not in r.clients[0].sessions[0].answered
+
+
+def test_subagent_and_replayed_tool_call_ids_are_unproven(make_rig):
+    for step, make_inv in (
+        (scripted.Announce("c1", "find_issuer"), lambda s: _inv(s.session_id, agent_id="sub-1")),
+        (scripted.Call("c1", "find_issuer", {"n": 1}), lambda s: _inv(s.session_id)),
+    ):
+        done, _ = _inject_at_barrier(make_rig, step, make_inv)
+        assert (done.state, done.cause) == ("stopped", "a tool call from an earlier answer")
