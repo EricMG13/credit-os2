@@ -28,13 +28,20 @@ def _single_id(calls: list[int]):
     return new_id
 
 
+def _wire(net: Net, id_calls: list[int]) -> mcp_client.Wire:
+    def clock() -> float:
+        return net.now
+
+    return mcp_client.Wire(net.resolver, net.connect, clock, _single_id(id_calls))
+
+
 def test_canonical_reply_size_is_capped_after_float_expansion():
     expanded = ",".join(["1e15"] * 25_000)
 
     call_body = (
         '{"jsonrpc":"2.0","id":"req-1","result":{"resultType":"complete",'
         f'"content":[{expanded}]}}}}'
-    ).encode("utf-8")
+    ).encode()
     assert len(call_body) < mcp_client.MAX_REPLY
     net_call = Net([Reply(200, "application/json", call_body)])
     with pytest.raises(mcp_client.McpRefused, match="^bad_reply$") as refused:
@@ -45,7 +52,7 @@ def test_canonical_reply_size_is_capped_after_float_expansion():
     list_body = (
         '{"jsonrpc":"2.0","id":"req-1","result":{"tools":['
         f'{{"name":"t","inputSchema":{{"v":[{expanded}]}}}}]}}}}'
-    ).encode("utf-8")
+    ).encode()
     assert len(list_body) < mcp_client.MAX_REPLY
     net_list = Net([Reply(200, "application/json", list_body)])
     with pytest.raises(mcp_client.McpRefused, match="^bad_reply$") as refused_list:
@@ -121,7 +128,7 @@ def test_removed_or_non_server_is_refused_before_request():
     for bad_server in bad_servers:
         net = Net([Reply(200, "application/json", RESPONSE_R.encode("utf-8"))])
         id_calls: list[int] = []
-        wire = mcp_client.Wire(net.resolver, net.connect, lambda: net.now, _single_id(id_calls))
+        wire = _wire(net, id_calls)
         for fn in (
             lambda s=bad_server, w=wire: mcp_client.list_tools(s, w),
             lambda s=bad_server, w=wire: mcp_client.call_tool(s, w, "get_weather", ARGUMENTS),
@@ -216,7 +223,7 @@ def test_mcp_name_header_length_is_bounded():
 
         net = Net()
         id_calls: list[int] = []
-        wire = mcp_client.Wire(net.resolver, net.connect, lambda: net.now, _single_id(id_calls))
+        wire = _wire(net, id_calls)
         with pytest.raises(ValueError, match="^bad_request$") as bad:
             mcp_client.call_tool(SERVER, wire, bad_tool, ARGUMENTS)
         assert bad.value.__cause__ is None
@@ -242,7 +249,7 @@ def test_handle_call_refuses_oversized_mcp_name_as_bad_ask(tmp_path, monkeypatch
         for key, bad_tool in (("plain-over", "a" * 4097), ("utf8-over", "\u00e9" * 1600)):
             net = Net([Reply(200, "application/json", RESPONSE_R.encode("utf-8"))])
             id_calls: list[int] = []
-            wire = mcp_client.Wire(net.resolver, net.connect, lambda: net.now, _single_id(id_calls))
+            wire = _wire(net, id_calls)
             mcp = mcp_tools.Mcp(wire, outbound.Policy(outbound.Guard(), None))
             asked = {"server_id": server.id, "tool": bad_tool, "arguments": ARGUMENTS}
 
