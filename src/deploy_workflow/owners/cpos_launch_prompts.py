@@ -12,10 +12,10 @@ from deploy_vii.cp6_committee import SIZING_POSTURES
 from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
 from deploy_workflow.context import RunContext
-from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.handoff_contract import LAYER_AUDIT_MARKER
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.method_specs import METHOD_MARK
+from deploy_workflow.module_display_names import MODULE_NAMES, PATHWAY_MODULE_NAMES
 from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
@@ -247,10 +247,14 @@ _VOICE_HEAD = (
 _VOICE_TAIL = ". In a Basis item the form stays `<plain module name> (<code>)`.\n\n"
 
 
+def _launch_module_names(pathway: str | None = None) -> dict[str, str]:
+    return {**MODULE_NAMES, **PATHWAY_MODULE_NAMES.get(pathway or "", {})}
+
+
 def voice_rules(pathway: str | None = None) -> str:
     """The voice rules sent to a module: the module-name list is the pathway's (``module_names``);
     for a pathway with no variant name the bytes are ``VOICE_RULES``."""
-    return _VOICE_HEAD + "; ".join(module_names(pathway).values()) + _VOICE_TAIL
+    return _VOICE_HEAD + "; ".join(_launch_module_names(pathway).values()) + _VOICE_TAIL
 
 
 VOICE_RULES = _VOICE_HEAD + "; ".join(MODULE_NAMES.values()) + _VOICE_TAIL

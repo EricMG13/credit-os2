@@ -757,7 +757,7 @@ def due(db: sqlite3.Connection, now: datetime) -> bool:
     slot = at.replace(hour=hour(db), minute=0, second=0, microsecond=0)
     if at < slot:
         return False
-    previous = last_check(db, held["id"])
+    previous = last_check(db, held["id"], as_of=now)
     if previous is None:
         return True
     checked = datetime.fromisoformat(previous["at"])

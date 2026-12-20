@@ -824,8 +824,8 @@ class SignalHost:
         query = url.query if handler.command == "GET" else ""
         if (
             len(query) > MAX_RAW_QUERY
-            or len(urllib.parse.unquote(query)) > MAX_QUERY
             or not _QUERY.fullmatch(query)
+            or len(urllib.parse.unquote(query)) > MAX_QUERY
         ):
             raise refuse(400, "the query string is not valid")
         is_import = handler.command == "POST" and _IMPORT_PATH.fullmatch(url.path) is not None

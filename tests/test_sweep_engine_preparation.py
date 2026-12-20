@@ -88,3 +88,31 @@ def test_normal_pdf_pages_are_unchanged() -> None:
         ("page:3", PAGE_TEXT),
     ]
     assert [c.status for c in extraction.coverage] == ["retained"] * 3
+
+
+def test_whitespace_only_pages_respect_text_char_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pdf_text, "MAX_PDF_TEXT_CHARS", 25)
+    monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(preparation, "pdf_page_text", lambda _page: (" " * 20, None))
+    with pytest.raises(ValueError, match="text exceeds limit"):
+        preparation.pdf_content(make_pdf(2))
+
+
+def test_page_limit_checked_before_iterating_reader_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _UniteratedPages:
+        def __len__(self) -> int:
+            return 4
+
+        def __iter__(self) -> object:
+            raise AssertionError("reader.pages must not be materialized past MAX_PDF_PAGES")
+
+    class _FakeReader:
+        is_encrypted = False
+        pages = _UniteratedPages()
+
+    monkeypatch.setattr(pdf_text, "MAX_PDF_PAGES", 3)
+    monkeypatch.setattr(preparation, "PdfReader", lambda *_a, **_kw: _FakeReader())
+    with pytest.raises(ValueError, match=r"PDF exceeds page limit \(3\)"):
+        preparation.pdf_content(b"%PDF-1.4")

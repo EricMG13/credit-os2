@@ -323,7 +323,7 @@ def _run_digest(req: Req) -> Reply:
     it is refused (409, the sentence saying when it can run)."""
     now = _now()
     try:
-        held = None if req.loop is None else req.loop.ai_status(req.db, now)
+        held = None if req.loop is None else req.loop.ai_status(req.db, now, purpose="digest")
         if held is not None and held.state == "capped":
             digests.owned(req.db, req.person.name, _number(req))  # an unknown digest is a 404
             raise store.Conflict(ai_view.capped_run(now))

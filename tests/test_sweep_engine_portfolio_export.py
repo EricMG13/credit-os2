@@ -90,3 +90,19 @@ def test_all_unpriced_export_accepts_named_largest_issuer_that_is_held():
     spec = _unpriced_spec()
     problems = [i.problem for i in _report(spec).issues]
     assert not any("Aster" in p for p in problems)
+
+
+def test_all_unpriced_export_does_not_rank_named_constraint_sector_at_zero():
+    spec = _unpriced_spec()
+    # Chemicals is held (3rd in insertion order); when all holdings are unpriced, no sector has a
+    # share so C-04 naming Chemicals as 2nd largest must not report 0.00%.
+    synth._set(spec.constraints, "C-04", 2, "2nd largest sector: Chemicals")
+    problems = [i.problem for i in _report(spec).issues]
+    assert not any("2nd largest sector" in p or "(0.00%)" in p for p in problems)
+
+
+def test_all_unpriced_export_still_flags_unheld_named_constraint_sector():
+    spec = _unpriced_spec()
+    synth._set(spec.constraints, "C-04", 2, "2nd largest sector: Utilities")
+    problems = [i.problem for i in _report(spec).issues]
+    assert any("names the sector Utilities, which no holding is in" in p for p in problems)

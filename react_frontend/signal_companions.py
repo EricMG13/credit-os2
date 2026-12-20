@@ -33,6 +33,7 @@ _CP_PAREN = re.compile(r"(?<=\w)\s*\((CP-[A-Z0-9]+)\)")
 _CP_CODE = re.compile(r"(?<![\w-])CP-[A-Z0-9]+(?![\w-])")
 _MD_EMPH = re.compile(r"[*`]+|(?<!\w)_+|_+(?!\w)")
 _SOURCE_OPEN = re.compile(r"(?i)\s*\(\s*Sources?\s*:")
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])(?<!\bp\.)(?<!\bpp\.)\s+(?=[A-Z])")
 _REF_RE = re.compile(
     r"(?i)(?:^|\n|;\s*)\s*Basis\s*:[^\n]*|\b(?:sha256\s*:\s*)?"
     r"(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b|\b[\w-]+(?:\.[\w-]+)*\."
@@ -77,20 +78,32 @@ def _handoffs(ws: Row, rec: Row, run_key: str) -> Mapping[str, Any]:
     return live_builder._handoffs(ws, rec, run_key)[0] if ok else {}
 
 
+def _unclosed_source_end(text: str, start: int, prefix: str) -> int:
+    """Where an unclosed ``(Source: ...`` span starting at ``start`` ends: at the first
+    sentence break on the same line, or at the end of that line."""
+    line_end = text.find("\n", start)
+    limit = len(text) if line_end < 0 else line_end
+    if (br := _SENTENCE_BREAK.search(text, start, limit)) is not None:
+        trimmed = prefix.rstrip()
+        if not trimmed:
+            return br.end()
+        return br.start() if trimmed.endswith((".", "!", "?")) else br.start() - 1
+    return limit
+
+
 def _strip_sources(text: str) -> str:
     """`text` without its "(Source: ...)" spans; a span ends at its balanced ")" (nested
-    parentheses included), or at its first ")" when the parentheses never balance."""
-    out, pos = [], 0
+    parentheses included), or at the sentence break / end of line when unbalanced."""
+    out: list[str] = []
+    pos = 0
     while (found := _SOURCE_OPEN.search(text, pos)) is not None:
         depth, end = 1, found.end()
-        while end < len(text) and depth:
+        while end < len(text) and text[end] != "\n" and depth:
             depth += {"(": 1, ")": -1}.get(text[end], 0)
             end += 1
-        if depth:  # unbalanced: end at the first ")" after the opener, if any
-            close = text.find(")", found.end())
-            if close < 0:
-                break
-            end = close + 1
+        prefix = "".join(out) + text[pos : found.start()]
+        if depth:
+            end = _unclosed_source_end(text, found.end(), prefix)
         out.append(text[pos : found.start()])
         pos = end
     return "".join(out) + text[pos:]

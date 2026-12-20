@@ -1,5 +1,6 @@
 """CP-1 synthesis over prior registers; model prose cannot supply numeric fields."""
 
+import sys
 from collections import OrderedDict
 from threading import Lock
 from typing import Annotated, Literal
@@ -178,10 +179,26 @@ class NarrativeReport(Contract):
 
 # Bounded memo of built catalogues, keyed by the ledger's exact canonical JSON (the string
 # `content_hash` hashes), so equal ledgers share one build and any difference misses. Values are
-# tuples of frozen `EvidenceRecord`s, so sharing them is safe; the lock guards the dict only.
+# `(tuple of frozen EvidenceRecords, serialized byte weight)`, so sharing them is safe; the lock
+# guards the dict only.
+# ponytail: 4 entries; one large CP-1 ledger JSON plus its catalogue's duplicated `record_json`
+# strings can hold tens of MiB of serialized text and ~5-8x that in Pydantic/Python objects, so a
+# 4-entry cap alone can pin hundreds of MiB RSS (`execution.py:579-581`). Cap summed serialized
+# bytes at 128 MiB alongside the 4-entry limit.
 _CATALOGUE_CACHE_SIZE = 4
-_catalogue_cache: OrderedDict[str, tuple[EvidenceRecord, ...]] = OrderedDict()
+_CATALOGUE_CACHE_MAX_BYTES = 128 * 1024 * 1024
+_catalogue_cache: OrderedDict[str, tuple[tuple[EvidenceRecord, ...], int]] = OrderedDict()
 _catalogue_lock = Lock()
+
+
+def _catalogue_entry_bytes(key: str, built: tuple[EvidenceRecord, ...]) -> int:
+    return sys.getsizeof(key) + sum(sys.getsizeof(record.record_json) for record in built)
+
+
+def clear_catalogue_cache() -> None:
+    """Clear the module-level narrative catalogue cache."""
+    with _catalogue_lock:
+        _catalogue_cache.clear()
 
 
 def _catalogue(ledger: CanonicalGapReport) -> tuple[EvidenceRecord, ...]:
@@ -191,13 +208,24 @@ def _catalogue(ledger: CanonicalGapReport) -> tuple[EvidenceRecord, ...]:
         cached = _catalogue_cache.get(key)
         if cached is not None:
             _catalogue_cache.move_to_end(key)
-            return cached
+            return cached[0]
     built = _build_catalogue(ledger)
-    with _catalogue_lock:
-        _catalogue_cache[key] = built
-        _catalogue_cache.move_to_end(key)
-        while len(_catalogue_cache) > _CATALOGUE_CACHE_SIZE:
-            _catalogue_cache.popitem(last=False)
+    size = _catalogue_entry_bytes(key, built)
+    if size <= _CATALOGUE_CACHE_MAX_BYTES:
+        with _catalogue_lock:
+            existing = _catalogue_cache.get(key)
+            if existing is not None:
+                _catalogue_cache.move_to_end(key)
+                return existing[0]
+            _catalogue_cache[key] = (built, size)
+            _catalogue_cache.move_to_end(key)
+            total_bytes = sum(entry_size for _, entry_size in _catalogue_cache.values())
+            while (
+                len(_catalogue_cache) > _CATALOGUE_CACHE_SIZE
+                or total_bytes > _CATALOGUE_CACHE_MAX_BYTES
+            ):
+                _, (_, dropped_size) = _catalogue_cache.popitem(last=False)
+                total_bytes -= dropped_size
     return built
 
 

@@ -67,3 +67,35 @@ def test_parameter_naming_no_listed_sector_gets_no_sector_cross_check():
     spec.rows[COMPLIANCE][SECTOR_ROW - 1][2] = "Max single sector (candidate's sector: Nonexistent)"
     spec.rows[COMPLIANCE][SECTOR_ROW - 1][8] = 4.0
     assert sector_issue(issues(spec)) == []
+
+
+def _with_energy_sectors(parameter: str) -> synth.Spec:
+    spec = synth.clean()
+    spec.rows["Sector_Exposure"].extend(
+        [
+            ["Clean Energy", 2.0, 2, 20.0, 18.0, "Pass"],
+            ["Energy", 3.0, 3, 20.0, 17.0, "Pass"],
+        ]
+    )
+    row = spec.rows[COMPLIANCE][SECTOR_ROW - 1]
+    row[2], row[3], row[8], row[9] = parameter, 20.0, 2.0, 18.0
+    return spec
+
+
+def test_clean_energy_only_matches_clean_energy_not_energy():
+    report = validate_portfolio_bytes(
+        "w.xlsx",
+        synth.workbook_bytes(_with_energy_sectors("Clean Energy limit 20%")),
+        run_date=RUN_DATE,
+    )
+    assert report.ok, report.issues
+
+
+def test_energy_and_clean_energy_both_match_as_ambiguous():
+    found = [
+        i
+        for i in issues(_with_energy_sectors("Energy & Clean Energy limit 20%"))
+        if (i[0], i[1]) == (COMPLIANCE, f"C{SECTOR_ROW}")
+    ]
+    assert len(found) == 1
+    assert "more than one Sector_Exposure row" in found[0][2]
