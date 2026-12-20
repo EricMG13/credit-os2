@@ -8,18 +8,23 @@ from contextlib import closing
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
+from typing import Any
 
 import pytest
 from inbox_fixtures import settings
+from library_fixtures import make_run
 from signal_app import PAGE, short_folder
 from test_auth_local_user import _served
 from test_cost_visibility_answer_key import _call, _draft, _role
 from test_run_fault_resume import _http_call, _serve_thread
 from test_run_start_service import answers_for
+from test_run_start_submissions import answers_for as sub_answers_for
+from test_run_start_submissions import upload_issuer
 
 import react_frontend
-from deploy_vii.registry import audit_id, audited
+from deploy_vii.registry import LAYER_AUDIT_IDS, audit_id, audited
 from deploy_workflow.inbox import runs
+from deploy_workflow.inbox.layout import ensure_layout
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.owners import cpos_launch
 from deploy_workflow.run_start import service, submissions
@@ -116,12 +121,43 @@ def test_cp8_public_note_wired_to_library_snapshot_scrubbing() -> None:
     assert runs_map["r1"]["changes"]["note"] == f"changes: {_PUBLIC_OVER_CAP_CHANGES}"
 
 
+def test_prepare_over_cap_cp8_into_summarise_redacts_changes_while_workflow_keeps_note(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with short_folder() as name:
+        lay = ensure_layout(Path(name))
+        sid, _ = upload_issuer(lay, tmp_path)
+        make_run(lay.engine, "prior-1", as_of="2024-12-31", pathway="covenant_refinancing")
+        monkeypatch.setattr(cpos_launch, "handoff_reservation_usd", lambda *_a: Decimal("40.00"))
+        seen_workflow: list[dict[str, Any]] = []
+        real_prepare = cpos_launch.prepare
+
+        def spy_prepare(*args: Any, **kwargs: Any) -> cpos_launch.Prepared:
+            prepared = real_prepare(*args, **kwargs)
+            seen_workflow.append(
+                json.loads((prepared.directory / "workflow.json").read_text("utf-8"))
+            )
+            return prepared
+
+        monkeypatch.setattr(submissions, "prepare", spy_prepare)
+        got = submissions._summarise(lay, sid, sub_answers_for(tmp_path))
+        assert got["error"] == ""
+        assert "CP-8" not in got["modules"]
+        assert "USD" not in got["changes"] and "40.00" not in got["changes"]
+        assert "over the cap" not in got["changes"]
+        assert "exceeds the run limit; the run is planned without CP-8" in got["changes"]
+        assert len(seen_workflow) == 1
+        workflow_note = seen_workflow[0]["changes_note"]
+        assert "USD 40.00" in workflow_note and "over the cap USD 20" in workflow_note
+
+
 def test_post_resume_filters_audit_ids_while_keeping_record_intact(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    layer_audit = sorted(LAYER_AUDIT_IDS)[0]
     audits = sorted(audit_id(m) for m in audited(tuple(cpos_launch.METHODS)))[:2]
-    assert audits
-    retained = ("CP-0", "CP-1", *audits)
+    assert audits and layer_audit == "CP-5QL1"
+    retained = ("CP-0", "CP-1", *audits, layer_audit)
     record = _resumed_record(retained)
     with short_folder() as name, closing(Scheduler(settings(Path(name)))) as scheduler:
         monkeypatch.setattr(
@@ -145,8 +181,9 @@ def test_post_resume_filters_audit_ids_while_keeping_record_intact(
 
 
 def test_react_frontend_post_resume_filters_audit_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    layer_audit = sorted(LAYER_AUDIT_IDS)[0]
     audits = sorted(audit_id(m) for m in audited(tuple(cpos_launch.METHODS)))[:2]
-    retained = ("CP-0", "CP-1", *audits)
+    retained = ("CP-0", "CP-1", *audits, layer_audit)
     record = _resumed_record(retained)
     with short_folder() as name:
         root, web, accounts = (Path(name) / d for d in ("root", "web", "accounts"))

@@ -142,9 +142,10 @@ _EMAIL_RE = re.compile(
     r"(?<![^\s@＠<>])[^\s@＠<>]+[@＠]"
     r"(?:(?:(?:[^\W_]|[-\u00ad])+[.\uff0e\u3002\u2024\uff61])+"
     r"(?:(?:[^\W\d_]|\u00ad){2,}|xn--[A-Za-z0-9-]{2,})(?![^\W_]|[-\u00ad])"
-    r"|[\[\uff3b]\u00ad?(?:(?i:[I\uff29\uff49]\u00ad?[P\uff30\uff50]\u00ad?[v\uff36\uff56]\u00ad?"
-    r"[6\uff16]\u00ad?[:\uff1a]))?"
-    r"[0-9A-Fa-f\uff10-\uff19\uff21-\uff26\uff41-\uff46:.\uff1a\uff0e\u00ad]+[\]\uff3d])"
+    r"|[\[\uff3b]\u00ad*(?:(?i:[I\uff29\uff49]\u00ad*[P\uff30\uff50]\u00ad*[v\uff36\uff56]\u00ad*"
+    r"[6\uff16]\u00ad*[:\uff1a]))?"
+    r"[0-9A-Fa-f\uff10-\uff19\uff21-\uff26\uff41-\uff46:.\uff1a\uff0e"
+    r"\u3002\u2024\uff61\u00ad]+[\]\uff3d])"
 )
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")

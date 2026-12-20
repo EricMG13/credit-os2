@@ -8,10 +8,9 @@ manifest (`cases/earnings/`) is not in this repository.
 
 from __future__ import annotations
 
-import functools
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Mapping
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Literal
@@ -35,7 +34,7 @@ from deploy_vii.contracts import (
 from deploy_vii.execution import Attempt
 from deploy_vii.prose import tokenize
 from deploy_vii.report_view import scale_label
-from deploy_workflow.earnings import EarningsDeltaReport
+from deploy_workflow.earnings import EarningsDeltaPoint, EarningsDeltaReport
 
 _ERRORS = frozenset(
     {
@@ -431,37 +430,166 @@ def _require_register_claims(producer: Module, report: EarningsDeltaReport) -> N
 _GROWTH_ONLY_REASONS = ("ZERO_DENOMINATOR", "NEGATIVE_DENOMINATOR")
 
 
-def _delta_without_growth_tokens[**P](compose: Callable[P, Module]) -> Callable[P, Module]:
-    """A composer whose delta facts do not state why the growth is missing: `point.reason` names
-    ZERO_DENOMINATOR or NEGATIVE_DENOMINATOR for the growth only, so a known delta carries
-    neither (its limitation is None when nothing else remains); the growth fact keeps them."""
-
-    @functools.wraps(compose)
-    def composed(*args: P.args, **kwargs: P.kwargs) -> Module:
-        module = compose(*args, **kwargs)
-        facts: list[Fact] = []
-        for f in module.facts:
-            if (
-                f.fact_id.startswith("cp1b:T1B.1:")
-                and f.fact_id.endswith(":delta")
-                and f.status == "known"
-            ):
-                facts.append(f.model_copy(update={"limitation": _delta_reason(f.limitation)}))
-            else:
-                facts.append(f)
-        return Module.model_validate_json(
-            module.model_copy(update={"facts": tuple(facts)}).model_dump_json()
-        )
-
-    return composed
-
-
 def _delta_reason(reason: str | None) -> str | None:
     kept = [r for r in (reason or "").split("; ") if r and r not in _GROWTH_ONLY_REASONS]
     return "; ".join(kept) or None
 
 
-def compose_delta(
+def _build_period_fact(
+    point: EarningsDeltaPoint,
+    original: Fact | None,
+    period_id: str,
+    common: dict[str, Any],
+) -> Fact:
+    if original is None:
+        return Fact(
+            **common,
+            amount=None,
+            status="missing",
+            unit=point.unit,
+            currency=point.currency,
+            scale=point.scale,
+            period=period_id,
+            limitation="COMPARATIVE_NOT_SUPPLIED",
+        )
+    fact = original.model_copy(
+        update={**common, "period": period_id, "calculation_id": None, "formula": None}
+    )
+    return Fact.model_validate_json(fact.model_dump_json())
+
+
+def _build_calculated_fact(
+    point: EarningsDeltaPoint,
+    basis: str,
+    citations: tuple[Citation, ...],
+    period_pair: str,
+    common: dict[str, Any],
+) -> Fact:
+    table_id = str(common["table_id"])
+    field = str(common["field"])
+    measure = str(common["row_id"])
+    growth = field == "growth"
+    status = point.growth_status if growth else point.delta_status
+    nongrowth = growth and status == "not_applicable"
+    unit = (
+        "PERCENT"
+        if growth
+        else "pp"
+        if point.delta_unit == "PERCENTAGE_POINTS"
+        else point.delta_unit
+    )
+    formula = (
+        "(current - prior) / prior"
+        if growth
+        else "100 * (current - prior)"
+        if measure == "ebitda_margin"
+        else "current - prior"
+    )
+    prior_id, _, current_id = period_pair.partition("->")
+    calc_id = None if nongrowth else f"cp1b-calc:{prior_id}:{current_id}:{measure}:{field}"
+    limitation = (
+        "GROWTH_NOT_APPLICABLE"
+        if nongrowth
+        else _delta_reason(point.reason)
+        if table_id == "T1B.1" and not growth and status == "known"
+        else point.reason
+    )
+    return Fact(
+        **common,
+        amount=point.growth if growth else point.delta,
+        status=status,
+        unit=unit,
+        currency=None if growth or unit == "pp" else point.currency,
+        scale=Decimal(1) if growth or unit == "pp" else point.scale,
+        period=period_pair,
+        basis=basis,
+        citations=citations,
+        value_class="calculated",
+        calculation_id=calc_id,
+        calculation_status=status,
+        formula=None if nongrowth else formula,
+        limitation=limitation,
+    )
+
+
+def _build_numeric_tables(
+    producer: Module,
+    report: EarningsDeltaReport,
+    lineage: Mapping[str, OperandLineage],
+    pair: str,
+) -> tuple[list[Fact], list[ReportTable]]:
+    gap = report.prior_basis_id is None
+    prior_word = _period_word(report.prior_period_id)
+    current_word = _period_word(report.current_period_id)
+    opening = _opening_word(report)
+    headings = {
+        "prior": _period_heading(producer, report.prior_period_id, "prior", gap),
+        "current": _period_heading(producer, report.current_period_id, "current", False),
+        "delta": "Change (native unit; margin pp)",
+        "growth": "Growth (%)",
+    }
+    noun = _period_noun(report.current_period_id).title()
+    table_limit = (
+        (
+            f"Missing selected {prior_word} comparison basis; current {current_word} values "
+            f"remain known; {opening} balance data exists; this is not a claim that balance data "
+            f"is unavailable; {opening} is not silently aliased to requested {prior_word} income "
+            "basis; Whole-million monetary display; exact canonical values remain in "
+            "facts/passports"
+        )
+        if gap
+        else (
+            "Whole-million monetary display; exact canonical values remain in facts/passports; "
+            f"{noun} earnings use own-period values; leverage uses its selected trailing basis"
+        )
+    )
+    facts_by_id = {f.fact_id: f for f in producer.facts}
+    points = {p.measure_id: p for p in report.points}
+    facts: list[Fact] = []
+    tables: list[ReportTable] = []
+    currency = _report_currency(report)
+    for table_id, title, columns, measures in _numeric_rows(_money_unit(currency)):
+        rows: list[TableRow] = []
+        for measure, label in measures:
+            point = points[measure]
+            prior = facts_by_id.get(point.prior_fact_id) if point.prior_fact_id else None
+            current = facts_by_id[point.current_fact_id]
+            basis = _canonical(lineage[measure].model_dump(mode="json"))
+            cites = _citations(tuple(f for f in (prior, current) if f is not None))
+            ids: list[str] = []
+            for field in columns:
+                fid = f"cp1b:{table_id}:{measure}:{field}"
+                common: dict[str, Any] = {
+                    "fact_id": fid,
+                    "table_id": table_id,
+                    "row_id": measure,
+                    "field": field,
+                    "label": f"{label} · {field}",
+                    "decimals": None,
+                }
+                if field in {"prior", "current"}:
+                    original = prior if field == "prior" else current
+                    pid = report.prior_period_id if field == "prior" else report.current_period_id
+                    fact = _build_period_fact(point, original, pid, common)
+                else:
+                    fact = _build_calculated_fact(point, basis, cites, pair, common)
+                facts.append(fact)
+                ids.append(fid)
+            rows.append(TableRow(row_id=measure, label=label, fact_ids=tuple(ids)))
+        tables.append(
+            ReportTable(
+                table_id=table_id,
+                title=title,
+                row_header="Measure",
+                columns=tuple(TableColumn(field=f, label=headings[f]) for f in columns),
+                rows=tuple(rows),
+                limitation=table_limit,
+            )
+        )
+    return facts, tables
+
+
+def compose_delta(  # noqa: PLR0913 - public 7-arg signature pinned by owners/cp1b and tests
     producer: Module,
     report: EarningsDeltaReport,
     operands: tuple[OperandLineage, ...],
@@ -481,120 +609,11 @@ def compose_delta(
         _period_word(report.current_period_id),
     )
     facts_by_id = {f.fact_id: f for f in producer.facts}
-    points = {p.measure_id: p for p in report.points}
     lineage = {p.measure_id: p for p in operands}
     pair = f"{report.prior_period_id}->{report.current_period_id}"
-    headings = {
-        "prior": _period_heading(producer, report.prior_period_id, "prior", gap),
-        "current": _period_heading(producer, report.current_period_id, "current", False),
-        "delta": "Change (native unit; margin pp)",
-        "growth": "Growth (%)",
-    }
     opening = _opening_word(report)
-    table_limit = (
-        f"Missing selected {prior_word} comparison basis; current {current_word} values remain known; "
-        f"{opening} balance data exists; this is not a claim that balance data is unavailable; "
-        f"{opening} is not silently aliased to requested {prior_word} income basis; "
-        "Whole-million monetary display; exact canonical values remain in facts/passports"
-        if gap
-        else "Whole-million monetary display; exact canonical values remain in facts/passports; "
-        f"{_period_noun(report.current_period_id).title()} earnings use own-period values; "
-        "leverage uses its selected trailing basis"
-    )
-    facts: list[Fact] = []
-    tables = []
     currency = _report_currency(report)
-    for table_id, title, columns, measures in _numeric_rows(_money_unit(currency)):
-        rows = []
-        for measure, label in measures:
-            point = points[measure]
-            prior = facts_by_id.get(point.prior_fact_id) if point.prior_fact_id else None
-            current = facts_by_id[point.current_fact_id]
-            ids = []
-            for field in columns:
-                fid = f"cp1b:{table_id}:{measure}:{field}"
-                common: dict[str, Any] = {
-                    "fact_id": fid,
-                    "table_id": table_id,
-                    "row_id": measure,
-                    "field": field,
-                    "label": f"{label} · {field}",
-                    "decimals": None,
-                }
-                if field in {"prior", "current"}:
-                    original = prior if field == "prior" else current
-                    if original is None:
-                        fact = Fact(
-                            **common,
-                            amount=None,
-                            status="missing",
-                            unit=point.unit,
-                            currency=point.currency,
-                            scale=point.scale,
-                            period=report.prior_period_id,
-                            limitation="COMPARATIVE_NOT_SUPPLIED",
-                        )
-                    else:
-                        fact = original.model_copy(
-                            update={
-                                **common,
-                                "period": report.prior_period_id
-                                if field == "prior"
-                                else report.current_period_id,
-                                "calculation_id": None,
-                                "formula": None,
-                            }
-                        )
-                        fact = Fact.model_validate_json(fact.model_dump_json())
-                else:
-                    growth = field == "growth"
-                    status = point.growth_status if growth else point.delta_status
-                    nongrowth = growth and status == "not_applicable"
-                    unit = (
-                        "PERCENT"
-                        if growth
-                        else "pp"
-                        if point.delta_unit == "PERCENTAGE_POINTS"
-                        else point.delta_unit
-                    )
-                    formula = (
-                        "(current - prior) / prior"
-                        if growth
-                        else "100 * (current - prior)"
-                        if measure == "ebitda_margin"
-                        else "current - prior"
-                    )
-                    fact = Fact(
-                        **common,
-                        amount=point.growth if growth else point.delta,
-                        status=status,
-                        unit=unit,
-                        currency=None if growth or unit == "pp" else point.currency,
-                        scale=Decimal(1) if growth or unit == "pp" else point.scale,
-                        period=pair,
-                        basis=_canonical(lineage[measure].model_dump(mode="json")),
-                        citations=_citations(tuple(f for f in (prior, current) if f is not None)),
-                        value_class="calculated",
-                        calculation_id=None
-                        if nongrowth
-                        else f"cp1b-calc:{report.prior_period_id}:{report.current_period_id}:{measure}:{field}",
-                        calculation_status=status,
-                        formula=None if nongrowth else formula,
-                        limitation="GROWTH_NOT_APPLICABLE" if nongrowth else point.reason,
-                    )
-                facts.append(fact)
-                ids.append(fid)
-            rows.append(TableRow(row_id=measure, label=label, fact_ids=tuple(ids)))
-        tables.append(
-            ReportTable(
-                table_id=table_id,
-                title=title,
-                row_header="Measure",
-                columns=tuple(TableColumn(field=f, label=headings[f]) for f in columns),
-                rows=tuple(rows),
-                limitation=table_limit,
-            )
-        )
+    facts, tables = _build_numeric_tables(producer, report, lineage, pair)
     evidence = {
         "producer_module_id": "CP-1",
         "producer_sha256": producer.content_hash(),
@@ -612,13 +631,20 @@ def compose_delta(
         if fid is not None
     )
     shared_citations = _citations(all_selected)
+    noun = _period_noun(report.current_period_id)
     assessments = (
         (
             "missing" if gap else "known",
             None
             if gap
-            else f"The selected {report.prior_period_id} to {report.current_period_id} own-{_period_noun(report.current_period_id)} earnings comparison is flat; no causal-driver inference is supported.",
-            f"COMPARATIVE_NOT_SUPPLIED: requested {prior_word} comparison basis is absent; current {current_word} values remain known."
+            else (
+                f"The selected {report.prior_period_id} to {report.current_period_id} "
+                f"own-{noun} earnings comparison is flat; no causal-driver inference is supported."
+            ),
+            (
+                f"COMPARATIVE_NOT_SUPPLIED: requested {prior_word} comparison basis is absent; "
+                f"current {current_word} values remain known."
+            )
             if gap
             else None,
             "analyst_judgment",
@@ -627,14 +653,16 @@ def compose_delta(
         (
             "missing",
             None,
-            "DRIVER_EVIDENCE_NOT_SUPPLIED: no price, volume, FX or other causal-driver evidence is supplied by the selected authorized CP1 inputs.",
+            "DRIVER_EVIDENCE_NOT_SUPPLIED: no price, volume, FX or other causal-driver "
+            "evidence is supplied by the selected authorized CP1 inputs.",
             "analyst_judgment",
             (),
         ),
         (
             "missing",
             None,
-            "GUIDANCE_NOT_SUPPLIED: no management-guidance evidence is supplied by the selected authorized CP1 inputs.",
+            "GUIDANCE_NOT_SUPPLIED: no management-guidance evidence is supplied "
+            "by the selected authorized CP1 inputs.",
             "analyst_judgment",
             (),
         ),
@@ -648,7 +676,10 @@ def compose_delta(
         (
             "missing",
             None,
-            f"COMPARATIVE_NOT_SUPPLIED: requested {prior_word} leverage comparison basis is absent; current {current_word} leverage remains valid."
+            (
+                f"COMPARATIVE_NOT_SUPPLIED: requested {prior_word} leverage comparison basis is "
+                f"absent; current {current_word} leverage remains valid."
+            )
             if gap
             else _leverage_gap(report),
             "analyst_judgment",
@@ -657,7 +688,7 @@ def compose_delta(
         ("known", _canonical(evidence), None, "normalized", shared_citations),
         ("known", "\n".join(own_limits), None, "normalized", ()),
     )
-    rows = []
+    rows: list[TableRow] = []
     for (rid, label), (assessment_status, text, limitation, value_class, citations) in zip(
         _ASSESSMENT_ROWS, assessments, strict=True
     ):
@@ -691,9 +722,20 @@ def compose_delta(
         )
     )
     text = (
-        "Current earnings observations: {cp1b:T1B.1:revenue:current|MILLIONS} {cp1b:T1B.1:ebitda:current|MILLIONS}. Requested prior income comparison is unavailable [cp1b:T1B.1:revenue:prior] [cp1b:T1B.1:revenue:delta] [cp1b:T1B.1:revenue:growth]."
+        (
+            "Current earnings observations: "
+            "{cp1b:T1B.1:revenue:current|MILLIONS} {cp1b:T1B.1:ebitda:current|MILLIONS}. "
+            "Requested prior income comparison is unavailable "
+            "[cp1b:T1B.1:revenue:prior] [cp1b:T1B.1:revenue:delta] [cp1b:T1B.1:revenue:growth]."
+        )
         if gap
-        else "Flat sequential earnings comparison: {cp1b:T1B.1:revenue:delta|MILLIONS} {cp1b:T1B.1:ebitda:delta|MILLIONS} {cp1b:T1B.1:adjusted_ebitda:delta|MILLIONS}. Current balance observations: {cp1b:T1B.2:cash_closing:current|MILLIONS} {cp1b:T1B.2:total_debt:current|MILLIONS} {cp1b:T1B.2:net_debt:current|MILLIONS}."
+        else (
+            "Flat sequential earnings comparison: "
+            "{cp1b:T1B.1:revenue:delta|MILLIONS} {cp1b:T1B.1:ebitda:delta|MILLIONS} "
+            "{cp1b:T1B.1:adjusted_ebitda:delta|MILLIONS}. Current balance observations: "
+            "{cp1b:T1B.2:cash_closing:current|MILLIONS} {cp1b:T1B.2:total_debt:current|MILLIONS} "
+            "{cp1b:T1B.2:net_debt:current|MILLIONS}."
+        )
     )
     reference_ids = tuple(run.text for run in tokenize(text) if run.kind != "text")
     owned = {f.fact_id: f for f in facts}
@@ -701,9 +743,16 @@ def compose_delta(
         claim_id="cp1b-comparison",
         text=text,
         citations=_citations(tuple(owned[fid] for fid in reference_ids)),
-        limitation=f"COMPARATIVE_NOT_SUPPLIED: requested {prior_word} income and comparison basis are absent; current {current_word} values remain known. {opening} balance data is not an income comparator."
+        limitation=(
+            f"COMPARATIVE_NOT_SUPPLIED: requested {prior_word} income and comparison basis are "
+            f"absent; current {current_word} values remain known. {opening} balance data is not an "
+            "income comparator."
+        )
         if gap
-        else "Flat sequential earnings only; causal drivers, management guidance and prior-year income are not supplied. The prior trailing-leverage comparison is unavailable.",
+        else (
+            "Flat sequential earnings only; causal drivers, management guidance and prior-year "
+            "income are not supplied. The prior trailing-leverage comparison is unavailable."
+        ),
     )
     return Module(
         run_id=run.run_id,
@@ -719,9 +768,6 @@ def compose_delta(
         claims=(claim,),
         limitations=own_limits,
     )
-
-
-compose_delta = _delta_without_growth_tokens(compose_delta)
 
 
 # The frozen earnings owner runtime (EarningsWorkflow and its transport) followed here; removed.

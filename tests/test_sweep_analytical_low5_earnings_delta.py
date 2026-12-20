@@ -20,11 +20,13 @@ PERIODS = {
 }
 
 
-def _period_facts(pid: str) -> list[Fact]:
-    start, end, quarter = PERIODS[pid]
+def _period_facts(pid: str, kind: str = "QUARTER") -> list[Fact]:
+    start, end, quarter = (
+        PERIODS[pid] if pid in PERIODS else ("2025-01-01", "2025-12-31", "not_applicable")
+    )
     text = {
         "period_id": pid,
-        "period_type": "QUARTER",
+        "period_type": kind,
         "fiscal_year": "2025",
         "fiscal_quarter": quarter,
         "start_date": start,
@@ -43,14 +45,16 @@ def _period_facts(pid: str) -> list[Fact]:
             field=f,
             period=pid,
             basis=SCOPE,
-            text=text[f],
+            status="not_applicable" if f == "fiscal_quarter" and kind == "FY" else "known",
+            limitation="ANNUAL_PERIOD" if f == "fiscal_quarter" and kind == "FY" else None,
+            text=None if f == "fiscal_quarter" and kind == "FY" else text[f],
         )
         for f in _PERIOD_FIELDS
     ]
 
 
-def _column(pid: str) -> str:
-    payload = "".join(f"{len(p)}:{p}" for p in ("historical", f"Q:{pid}"))
+def _column(pid: str, prefix: str = "Q") -> str:
+    payload = "".join(f"{len(p)}:{p}" for p in ("historical", f"{prefix}:{pid}"))
     return "model-basis:" + hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -66,8 +70,12 @@ def _measure_facts(
     measure: str,
     vals: dict[tuple[str, str], D | None],
     lim: str = "Four quarters are required",
+    periods: Mapping[str, tuple[str, str, str]] = PERIODS,
+    current_lim: str | None = None,
 ) -> list[Fact]:
     unit, currency, scale = _unit(measure)
+    last_pid = tuple(periods)[-1]
+    prefix = "Q" if last_pid.startswith("q") else "FY"
     out = [
         Fact(
             fact_id=f"m-{measure}",
@@ -76,22 +84,23 @@ def _measure_facts(
             row_id=measure,
             field="field_1",
             text=measure,
-            period="q2-2025",
+            period=last_pid,
             basis=SCOPE,
         )
     ]
-    for pid, (start, end, _) in PERIODS.items():
+    for pid, (start, end, _) in periods.items():
         amount = vals.get((measure, pid), D(1))
+        known_lim = current_lim if pid == last_pid else None
         out.append(
             Fact(
                 fact_id=f"v-{measure}-{pid}",
                 label=measure,
                 table_id="T4.10",
                 row_id=measure,
-                field=_column(pid),
+                field=_column(pid, prefix),
                 amount=amount,
                 status="known" if amount is not None else "missing",
-                limitation=None if amount is not None else lim,
+                limitation=known_lim if amount is not None else lim,
                 unit=unit,
                 currency=currency,
                 scale=scale,
@@ -102,22 +111,7 @@ def _measure_facts(
     return out
 
 
-def _facts(
-    prior: Mapping[str, D | None],
-    current: Mapping[str, D | None],
-    lim: str = "Four quarters are required",
-) -> dict[str, Fact]:
-    vals: dict[tuple[str, str], D | None] = {
-        ("total_leverage_reported", "q1-2025"): None,
-        ("net_leverage_reported", "q1-2025"): None,
-    }
-    for measure, amount in prior.items():
-        vals[(measure, "q1-2025")] = amount
-        vals[(measure, "q2-2025")] = current[measure]
-    facts = [f for pid in PERIODS for f in _period_facts(pid)]
-    for measure in _MEASURES:
-        m_lim = lim if measure in prior else "Four quarters are required"
-        facts += _measure_facts(measure, vals, m_lim)
+def _compose(facts: list[Fact], prior_id: str, current_id: str) -> dict[str, Fact]:
     module = Module(
         run_id="r1",
         issuer_id="i1",
@@ -132,7 +126,7 @@ def _facts(
         claims=(),
         limitations=(),
     )
-    report = build_earnings_delta_in(cp1_view(module), "q1-2025", "q2-2025", "USD")
+    report = build_earnings_delta_in(cp1_view(module), prior_id, current_id, "USD")
     attempt = SimpleNamespace(number=1, inputs=())
     run = SimpleNamespace(
         run_id="r1", issuer_id="i1", as_of=module.as_of, method_version="deploy-v-r14"
@@ -140,6 +134,35 @@ def _facts(
     limits = _own_limits(report, owner=True)
     out = compose_delta(module, report, _operands(module, report), (), limits, attempt, run)
     return {f.fact_id: f for f in out.facts}
+
+
+def _facts(
+    prior: Mapping[str, D | None],
+    current: Mapping[str, D | None],
+    lim: str = "Four quarters are required",
+    current_lims: Mapping[str, str] | None = None,
+) -> dict[str, Fact]:
+    vals: dict[tuple[str, str], D | None] = {
+        ("total_leverage_reported", "q1-2025"): None,
+        ("net_leverage_reported", "q1-2025"): None,
+    }
+    for measure, amount in prior.items():
+        vals[(measure, "q1-2025")] = amount
+        vals[(measure, "q2-2025")] = current[measure]
+    facts = [f for pid in PERIODS for f in _period_facts(pid)]
+    for measure in _MEASURES:
+        m_lim = lim if measure in prior else "Four quarters are required"
+        c_lim = (current_lims or {}).get(measure)
+        facts += _measure_facts(measure, vals, m_lim, current_lim=c_lim)
+    return _compose(facts, "q1-2025", "q2-2025")
+
+
+def _gap_facts(current_lims: Mapping[str, str]) -> dict[str, Fact]:
+    fy = {"fy-2025": ("2025-01-01", "2025-12-31", "not_applicable")}
+    facts = _period_facts("fy-2025", "FY")
+    for measure in _MEASURES:
+        facts += _measure_facts(measure, {}, periods=fy, current_lim=current_lims.get(measure))
+    return _compose(facts, "fy-2024", "fy-2025")
 
 
 def test_zero_prior_delta_has_no_growth_limitation_and_growth_keeps_it() -> None:
@@ -159,30 +182,20 @@ def test_negative_prior_delta_has_no_growth_limitation_and_growth_keeps_it() -> 
     assert (growth.status, growth.limitation) == ("missing", "NEGATIVE_DENOMINATOR")
 
 
-def test_unsettled_delta_keeps_limitation() -> None:
-    t1b1_zero = _facts({"revenue": None}, {"revenue": D(1)}, "ZERO_DENOMINATOR; missing prior")
-    rev_delta = t1b1_zero["cp1b:T1B.1:revenue:delta"]
-    assert (rev_delta.status, rev_delta.limitation) == (
-        "missing",
-        "ZERO_DENOMINATOR; missing prior",
-    )
-    t1b1_neg = _facts({"ebitda": None}, {"ebitda": D(1)}, "NEGATIVE_DENOMINATOR; missing prior")
-    ebitda_delta = t1b1_neg["cp1b:T1B.1:ebitda:delta"]
-    assert (ebitda_delta.status, ebitda_delta.limitation) == (
-        "missing",
-        "NEGATIVE_DENOMINATOR; missing prior",
-    )
-    facts = _facts({"net_debt": None}, {"net_debt": D(1)}, "ZERO_DENOMINATOR; missing prior")
-    net_debt_delta = facts["cp1b:T1B.2:net_debt:delta"]
-    assert (net_debt_delta.status, net_debt_delta.limitation) == (
-        "missing",
-        "ZERO_DENOMINATOR; missing prior",
-    )
-    neg_facts = _facts(
-        {"net_debt": None}, {"net_debt": D(1)}, "NEGATIVE_DENOMINATOR; missing prior"
-    )
-    neg_delta = neg_facts["cp1b:T1B.2:net_debt:delta"]
-    assert (neg_delta.status, neg_delta.limitation) == (
-        "missing",
-        "NEGATIVE_DENOMINATOR; missing prior",
-    )
+def test_compose_delta_is_not_rebound_and_unsettled_delta_keeps_limitation() -> None:
+    assert not hasattr(compose_delta, "__wrapped__")
+    for measure, token in (("revenue", "ZERO_DENOMINATOR"), ("ebitda", "NEGATIVE_DENOMINATOR")):
+        gap = _gap_facts({measure: f"{token}; missing prior"})[f"cp1b:T1B.1:{measure}:delta"]
+        assert (gap.status, gap.limitation) == (
+            "missing",
+            f"COMPARATIVE_NOT_SUPPLIED; {token}; missing prior",
+        )
+    for token in ("ZERO_DENOMINATOR", "NEGATIVE_DENOMINATOR"):
+        delta = _facts({"net_debt": None}, {"net_debt": D(1)}, f"{token}; missing prior")[
+            "cp1b:T1B.2:net_debt:delta"
+        ]
+        assert (delta.status, delta.limitation) == ("missing", f"{token}; missing prior")
+    kept = _facts(
+        {"net_debt": D(1)}, {"net_debt": D(1)}, current_lims={"net_debt": "ZERO_DENOMINATOR; keep"}
+    )["cp1b:T1B.2:net_debt:delta"]
+    assert (kept.status, kept.limitation) == ("known", "ZERO_DENOMINATOR; keep")
