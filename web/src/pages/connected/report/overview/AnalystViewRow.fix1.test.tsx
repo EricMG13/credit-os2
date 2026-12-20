@@ -231,10 +231,11 @@ describe("a dialog opens with its text box focused", () => {
 describe("in-flight guards and deterministic note ordering", () => {
   function serveDeferred(reply: InputsReply = empty) {
     let resolveWrite!: (reply: Response) => void;
+    let current = reply;
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url === "/auth/me")
         return Promise.resolve(Response.json({ account: { id: 1, profile_type: "analyst" } }));
-      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(reply));
+      if ((init?.method ?? "GET") === "GET") return Promise.resolve(Response.json(current));
       return new Promise<Response>((resolve) => {
         resolveWrite = resolve;
       });
@@ -242,7 +243,8 @@ describe("in-flight guards and deterministic note ordering", () => {
     vi.stubGlobal("fetch", fetchMock);
     return {
       fetchMock,
-      resolve: (body: object, status = 200) => {
+      resolve: (body: object, status = 200, nextReply?: InputsReply) => {
+        if (nextReply !== undefined) current = nextReply;
         resolveWrite(Response.json(body, { status }));
       },
     };
@@ -266,7 +268,7 @@ describe("in-flight guards and deterministic note ordering", () => {
     fireEvent.click(button);
     expect(button).toBeDisabled();
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
-    resolve({ ...mark(true), id: 1 });
+    resolve({ ...mark(true), id: 1 }, 200, { ...empty, reviewed: [mark(true)] });
     expect(await screen.findByText(/reviewed this run/)).toBeVisible();
   });
 

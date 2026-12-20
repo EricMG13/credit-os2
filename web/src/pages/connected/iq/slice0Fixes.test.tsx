@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
@@ -57,7 +58,7 @@ describe("B08-08 and B08-17: Library marks retry and useIqInputs retry", () => {
   });
 
   it("automatically retries /connected/context with bounded backoff without manual retry", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -84,7 +85,10 @@ describe("B08-08 and B08-17: Library marks retry and useIqInputs retry", () => {
     act(() => {
       window.dispatchEvent(new Event("online"));
     });
-    await vi.advanceTimersByTimeAsync(0);
+    await act(async () => {
+      await setImmediate();
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(result.current).toBe(true);
   });

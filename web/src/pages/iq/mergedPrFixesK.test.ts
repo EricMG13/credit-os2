@@ -7,6 +7,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const empty = () => Response.json({ events: [], lastSeq: 1, more: false });
@@ -131,13 +132,16 @@ it("backs off 1 s, 2 s, 4 s when batch.more is false with only stale events", as
 });
 
 it("polls immediately without backoff when an empty poll returns after 24.9 s", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockImplementationOnce(
       () =>
         new Promise<Response>((resolve) => {
           setTimeout(() => {
+            now = 24_900;
             resolve(empty());
           }, 24_900);
         }),
