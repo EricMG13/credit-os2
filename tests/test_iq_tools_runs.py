@@ -73,7 +73,7 @@ def _make_deps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> iq_tools.Tool
     root = tmp_path.resolve()
     accounts, files = root / "accounts", root / "files"
     for directory in (accounts, files):
-        directory.mkdir(exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o700)
     return iq_tools.ToolDeps(
         layout=Layout(root / "library"),
