@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 import sys
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,11 +23,17 @@ from deploy_workflow.iq import chat, files, holds
 from deploy_workflow.iq.chat import Session, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runner import Runner
-from deploy_workflow.iq.runtime import Runtime
-from deploy_workflow.iq.spend import Spend, month_of
+from deploy_workflow.iq.runtime import (
+    Runtime,
+    RuntimeDied,
+    RuntimeUnavailable,
+    Seat,
+    SeatUnavailable,
+)
+from deploy_workflow.iq.spend import LabelWouldRise, Refused, Sent, Spend, month_of
 
 from . import iq
-from .iq_tools import ToolDeps
+from .iq_tools import ToolDeps, pins_for
 
 MAX_BODY = 64 * 1024
 MAX_TEXT = 32_000
@@ -33,9 +41,12 @@ SYSTEM: Final[str] = (
     "You are IQ, a credit research assistant. Answer clearly from the supplied "
     "evidence and tools, citing sources, runs, and as-of dates when used."
 )
+_LOG = logging.getLogger(__name__)
+_SEAT_CHECK_S = 10.0
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
 _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
 _SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
+_SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
@@ -328,6 +339,122 @@ def _post_session_read(
     return http_base.Reply(200, payload)
 
 
+_SEND_ERRORS: Final[Mapping[type[Exception], str]] = MappingProxyType(
+    {
+        chat.Closed: "session_closed",
+        chat.Running: "answer_running",
+        LabelWouldRise: "label_would_rise",
+        holds.ModelUnavailable: "model_unavailable",
+    }
+)
+
+
+def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], bool]:
+    body = _parse_json_object(raw)
+    rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
+    accept_private = body.get("acceptPrivate", False)
+    if (
+        isinstance(rev, bool)
+        or not isinstance(rev, int)
+        or text is None
+        or not isinstance(accept_private, bool)
+    ):
+        raise _error("invalid_request")
+    if "topicIds" not in body:
+        return rev, text, (), accept_private
+    raw_topics = body["topicIds"]
+    if isinstance(raw_topics, list) and all(isinstance(t, str) for t in raw_topics):
+        return rev, text, tuple(t for t in raw_topics if isinstance(t, str)), accept_private
+    raise _error("invalid_request")
+
+
+def _resolve_pins(deps: Deps, topic_ids: tuple[str, ...]) -> tuple[chat.Pin, ...]:
+    if not topic_ids:
+        return ()
+    if (resolved := pins_for(deps.tools.layout, topic_ids)) is not None:
+        return resolved
+    if iq._library(deps.tools.layout).status != "ready":
+        raise _error("library_unavailable")
+    raise _error("unknown_topic")
+
+
+def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
+    if deps.runtime.unusable(account_id):
+        raise _error("runtime_unavailable")
+    if config_id not in holds.MODELS:
+        raise _error("model_unavailable")
+    future: Future[Seat] | None = None
+    try:
+        future = deps.runtime.run(deps.runtime.seat(account_id, config_id))
+        return future.result(timeout=_SEAT_CHECK_S).prompt_tokens
+    except SeatUnavailable:
+        raise _error("model_unavailable") from None
+    except RuntimeUnavailable as error:
+        _LOG.warning("IQ runtime unavailable (%s).", error.reason)
+        raise _error("runtime_unavailable") from None
+    except (RuntimeDied, RuntimeError, TimeoutError) as error:
+        if isinstance(error, TimeoutError) and future is not None:
+            future.cancel()
+        _LOG.warning("IQ runtime unavailable (%s).", type(error).__name__)
+        raise _error("runtime_unavailable") from None
+
+
+def _reserve_message(
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    send_args: tuple[int, str, tuple[chat.Pin, ...], bool, int | None],
+) -> tuple[Sent | Refused, int, int]:
+    rev, text, pins, accept_private, seat_tokens = send_args
+    now = deps.clock()
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        try:
+            result = deps.spend.send(
+                db,
+                found,
+                rev=rev,
+                text=text,
+                pins=pins,
+                private_pick=False,
+                accept_private=accept_private,
+                seat_tokens=seat_tokens,
+                now=now,
+            )
+        except chat.RevConflict:
+            cur = _session_reply(
+                db, chat.session(db, found.id), deps.spend, deps.tools.accounts, now, owner=True
+            )
+            msg = CODES["revision_conflict"][1]
+            conflict = {"error": "revision_conflict", "message": msg, "current": cur}
+            raise http_base.Reply(409, conflict) from None
+        except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
+            raise _error(_SEND_ERRORS[type(error)]) from None
+        return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+
+
+def _post_session_messages(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "write")
+    rev, text, topic_ids, accept_private = _parse_message_body(raw)
+    pins = _resolve_pins(deps, topic_ids)
+    seat_tokens = _check_seat(deps, account.id, found.model)
+    send_args = (rev, text, pins, accept_private, seat_tokens)
+    result, new_rev, last_seq = _reserve_message(deps, account, session_id, send_args)
+    deps.waiters.bump(session_id)
+    if isinstance(result, Refused):
+        if result.status == 413:
+            raise _error("will_not_fit")
+        return http_base.Reply(
+            402, {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+        )
+    deps.runner.start(session_id, result.answer.id)
+    out = {"rev": new_rev, "messageId": result.answer.id, "lastSeq": last_seq}
+    return http_base.Reply(202, out)
+
+
 def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
@@ -342,6 +469,8 @@ def _dispatch(
         return _get_session(deps, account, match[1])
     elif (match := _SESSION_READ_ROUTE.fullmatch(path)) and handler.command == "POST":
         return _post_session_read(deps, account, match[1], raw)
+    elif (match := _SESSION_MESSAGES_ROUTE.fullmatch(path)) and handler.command == "POST":
+        return _post_session_messages(deps, account, match[1], raw)
     raise _error("not_found")
 
 
