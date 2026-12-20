@@ -1,20 +1,37 @@
 import { Fragment } from "react";
 import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
 import type { SessionReply } from "./api";
+
+type ChatMessage = SessionReply["messages"][number];
 
 const REPLACED_FLAG = "file replaced";
 const roleLabel = (role: string) =>
   role === "analyst" ? "You" : role === "assistant" ? "IQ" : "Note";
 
+function precedingPrompt(messages: readonly ChatMessage[], index: number): string | null {
+  for (let pos = index - 1; pos >= 0; pos -= 1) {
+    const prior = messages[pos];
+    if (prior?.role === "analyst") return prior.body.trim() || null;
+  }
+  return null;
+}
+
 export function MessageList({
   messages,
+  busy = false,
+  onRetry,
 }: {
-  messages: readonly SessionReply["messages"][number][];
+  messages: readonly ChatMessage[];
+  busy?: boolean;
+  onRetry?: (prompt: string) => void;
 }) {
   return (
     <ol aria-label="Messages" className="flex flex-col gap-4">
-      {messages.map((message) => {
+      {messages.map((message, messageIndex) => {
         const cites = !message.draft && message.cites.length > 0 ? message.cites : [];
+        const interrupted = message.state === "interrupted";
+        const retryPrompt = interrupted && onRetry ? precedingPrompt(messages, messageIndex) : null;
         return (
           <li key={message.id} className="cs-ops-card flex flex-col gap-2 shadow-none">
             <div className="flex flex-wrap items-center gap-2">
@@ -22,8 +39,23 @@ export function MessageList({
                 {roleLabel(message.role)}
               </span>
               {message.draft && <Badge size="sm" color="sky">Draft</Badge>}
+              {interrupted && <Badge size="sm" color="warning">Interrupted</Badge>}
             </div>
             <p className="whitespace-pre-wrap text-body text-[var(--cs-ink)]">{message.body}</p>
+            {retryPrompt !== null && onRetry && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  color="secondary"
+                  isDisabled={busy}
+                  onPress={() => {
+                    onRetry(retryPrompt);
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
             {message.flags.includes(REPLACED_FLAG) && (
               <p role="note" className="text-small font-medium text-[var(--color-warning-text)]">
                 A file this answer used was replaced
