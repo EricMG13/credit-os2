@@ -1,7 +1,7 @@
 name: iq proof
 
 # On demand or scoped PRs: inputs.sha / PR head executes commit code on the runner.
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('iq proof {0} {1}', inputs.script, inputs.sha) || format('iq proof pr #{0} {1}', github.event.pull_request.number, github.event.pull_request.head.sha) }}
+run-name: "iq proof ${{ inputs.script || github.ref_name }} ${{ inputs.sha || github.event.pull_request.head.sha || github.sha }}"
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ on:
       - '.github/workflows/iq-proof.yml'
 
 concurrency:
-  group: ${{ github.workflow }}/${{ github.event_name == 'workflow_dispatch' && format('{0}/{1}', inputs.sha, inputs.script) || github.ref }}
+  group: "${{ github.workflow }}/${{ github.event_name == 'workflow_dispatch' && format('dispatch/{0}/{1}', inputs.sha, inputs.script) || format('pr/{0}', github.event.pull_request.number) }}"
   cancel-in-progress: true
 
 permissions:
@@ -143,12 +143,18 @@ jobs:
               [[ ! -L "web/scripts/$name" && -f "web/scripts/$name" ]] || return 1
               [[ "$(realpath -e -- "web/scripts/$name")" == "$SCRIPTS_DIR/$name" ]] || return 1
             }
-            diff_files=$(git diff --name-only "$BASE" "$HEAD" -- web/scripts)
-            while IFS= read -r rel; do
+            force_all=false
+            git merge-base "$BASE" "$HEAD" >/dev/null
+            while IFS= read -r -d '' rel; do
               [[ -n "$rel" && "$rel" == web/scripts/* && "$rel" != web/scripts/*/* ]] || continue
+              if [[ "$rel" == "web/scripts/iq-proof-harness.mjs" || "$rel" == "web/scripts/iq-proof-steps.mjs" ]]; then
+                force_all=true
+                continue
+              fi
               is_valid_script "${rel#web/scripts/}" && selected+=("${rel#web/scripts/}")
-            done <<< "$diff_files"
-            if (( ${#selected[@]} == 0 )); then
+            done < <(git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- web/scripts)
+            if [[ "$force_all" == true ]] || (( ${#selected[@]} == 0 )); then
+              selected=()
               for path in web/scripts/*.mjs; do
                 [[ -e "$path" ]] || continue
                 is_valid_script "${path#web/scripts/}" && selected+=("${path#web/scripts/}")
@@ -214,8 +220,13 @@ jobs:
             echo "=== Running web/scripts/$SCRIPT ==="
             node "web/scripts/$SCRIPT"
           done
-      - name: upload IQ proof artifacts
+      - name: verify no symlinks in proof-artifacts
         if: always() && steps.select.outputs.has_scripts == 'true'
+        id: check_artifacts
+        run: |
+          [[ -z "$(find proof-artifacts -type l 2>/dev/null)" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
+      - name: upload IQ proof artifacts
+        if: always() && steps.select.outputs.has_scripts == 'true' && steps.check_artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: iq-proof-pr-${{ github.event.pull_request.head.sha }}
