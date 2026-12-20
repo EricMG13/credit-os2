@@ -1,6 +1,7 @@
 """GitHub Copilot SDK adapter: one isolated SDK session per module exchange.
 
-The parsing half is ``deploy_workflow.model.copilot``. Only ``real_client`` imports the SDK.
+The parsing half is ``deploy_workflow.model.copilot``. Only ``real_client`` and
+``deploy_workflow.iq.runtime._sdk_bindings`` import the SDK.
 """
 
 from __future__ import annotations
@@ -92,7 +93,8 @@ from deploy_workflow.model.turn import (
 #
 # One isolated SDK session per module exchange (invocation digest). The adapter's own thread runs
 # an asyncio loop; ``complete`` is synchronous and submits one coroutine per call. The SDK is
-# imported only by ``real_client``; everything above it talks to ``ClientLike``/``SessionLike``.
+# imported only by ``real_client`` and ``deploy_workflow.iq.runtime._sdk_bindings``; everything
+# above it talks to ``ClientLike``/``SessionLike``.
 
 REJECT = "reject"  # the one permission verdict: ``real_client`` maps it to the SDK's reject result
 _ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\s\\/:()'\"<>]+[\\/])+[^\s\\/:()'\"<>]*")
@@ -274,7 +276,7 @@ class _SdkClient:
 
 
 def real_client(options: ClientOptions) -> ClientLike:
-    """The only place the SDK is imported."""
+    """The module adapter's SDK import site (IQ uses ``iq.runtime._sdk_bindings``)."""
     from copilot import CopilotClient, RuntimeConnection, Tool, ToolResult
     from copilot.generated.rpc import PermissionDecisionReject
 
@@ -520,8 +522,8 @@ def _long_price_problem(
     if listing is None:
         return "the seat lists no long-tier prices"
     prices, tier = listing
-    batch = prices.get("batchSize")
-    if type(batch) is not int or batch <= 0:
+    batch = _positive_limit(prices, "batchSize")
+    if batch is None:
         return "the seat's price batchSize is not a positive integer"
     for name in ("inputPrice", "outputPrice"):
         if name not in tier:
@@ -534,12 +536,14 @@ def _long_price_problem(
 def _default_price_problem(
     models: list[dict[str, Any]], model: str, top: tuple[Decimal, Decimal]
 ) -> str | None:
-    """Why the seat's listed default-tier prices are over the hold's rates, else None (also where
-    the seat lists none or no usable batch size)."""
+    """Why the seat's listed default-tier prices are over the hold's rates or lack a usable
+    batch size, else None (where the seat lists no ``billing.tokenPrices``)."""
     prices = _token_prices(models, model)
-    batch = None if prices is None else prices.get("batchSize")
-    if prices is None or type(batch) is not int or batch <= 0:
+    if prices is None:
         return None
+    batch = _positive_limit(prices, "batchSize")
+    if batch is None:
+        return "the seat's price batchSize is not a positive integer"
     return _price_over_rates(prices, "default-tier", batch, top)
 
 
