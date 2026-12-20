@@ -182,7 +182,8 @@ export function CommandMenus(p: {
     if (ref) {
       ref.current = (a) => {
         if (!open || (!enabled.length && a !== "close")) return false;
-        const i = Math.max(0, enabled.findIndex((x) => x.id === activeId));
+        const idx = enabled.findIndex((x) => x.id === activeId);
+        const i = idx < 0 ? 0 : idx;
         if (a === "close") setDismissed(p.text);
         else if (a === "pick") pickEntry(enabled[i]);
         else {
