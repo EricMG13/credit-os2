@@ -129,7 +129,7 @@ async function withPage(context, errors, fn, allowMcp409 = false) {
   page.on("console", (m) => {
     const url = m.location().url ?? "";
     const ok = allowMcp409 && m.text().includes("409") && url.includes("/mcp-servers");
-    if (m.type() === "error" && !ok) errors.push(`console.error: ${m.text()}`);
+    if (m.type() === "error" && !ok) errors.push(`console.error (${url}): ${m.text()}`);
   });
   try {
     return await fn(page);
