@@ -23,6 +23,7 @@ const baseSess: SessionReply = {
 };
 const urlOf = (i: RequestInfo | URL) =>
   typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
+const up = () => undefined;
 const pending = () => new Promise<Response>(() => undefined);
 const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
 const pick = (el: HTMLElement, name: string, type = "text/plain") => {
@@ -40,7 +41,7 @@ function headersOf(init?: RequestInit): HeadersSeen {
 }
 function serveChat(
   sessions: SessionReply[],
-  onFile: (h: HeadersSeen, n: number) => Response | Promise<Response>,
+  onFile: (h: HeadersSeen, n: number) => Promise<Response>,
 ) {
   let gets = 0;
   let posts = 0;
@@ -105,7 +106,7 @@ describe("AttachFile (1a-8, R-17)", () => {
     serveChat([], () =>
       json({ error: "unmarked", message: "The file needs a public or private mark." }, 400),
     );
-    render(<AttachFile sessionId={SID} rev={1} files={[]} onUploaded={vi.fn<() => void>()} />);
+    render(<AttachFile sessionId={SID} rev={1} files={[]} onUploaded={up} />);
     attachFromForm("unmarked.txt", "Public file");
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("The file needs a public or private mark.")).toBeVisible();
@@ -142,20 +143,30 @@ describe("AttachFile (1a-8, R-17)", () => {
   });
 
   it("R-17 navigates to /iq when Start a separate chat is chosen", async () => {
-    const navigate = vi.fn<(path: string) => void>();
+    const nav = vi.fn<(path: string) => void>();
     serveChat([], () => json({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409));
-    render(
-      <AttachFile
-        sessionId={SID}
-        rev={2}
-        files={[]}
-        onUploaded={vi.fn<() => void>()}
-        onNavigate={navigate}
-      />,
-    );
+    render(<AttachFile sessionId={SID} rev={2} files={[]} onUploaded={up} onNavigate={nav} />);
     attachFromForm("deal.txt", "Private file");
     fireEvent.click(within(await screen.findByRole("dialog")).getByText("Start a separate chat"));
-    expect(navigate).toHaveBeenCalledWith("/iq");
+    expect(nav).toHaveBeenCalledWith("/iq");
+  });
+
+  it("R-17 keeps original X-IQ-Rev when rev advances before confirming", async () => {
+    const revs: (string | null)[] = [];
+    serveChat([], (h, n) => {
+      revs.push(h.rev);
+      return n === 1
+        ? json({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409)
+        : json({ id: 30, rev: 9 }, 201);
+    });
+    const { rerender } = render(<AttachFile sessionId={SID} rev={2} files={[]} onUploaded={up} />);
+    attachFromForm("q.txt", "Private file");
+    const btn = await screen.findByRole("button", { name: "Turn this chat private" });
+    rerender(<AttachFile sessionId={SID} rev={9} files={[]} onUploaded={up} />);
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(revs).toEqual(["2", "2"]);
+    });
   });
 
   it("R-17 replaces an attached row sending X-IQ-Replaces and X-IQ-Rev", async () => {

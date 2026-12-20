@@ -7,7 +7,7 @@ import { isFailure, LABEL_WOULD_RISE_NOTICE } from "./refusals";
 
 type AttachedFile = SessionReply["files"][number];
 type FileMark = "public" | "private";
-type Pending = { file: File; mark: FileMark | ""; replaces?: number };
+type Pending = { file: File; mark: FileMark | ""; rev: number; replaces?: number };
 const MARKS = ["public", "private"] as const;
 
 function UploadForm(p: {
@@ -114,12 +114,18 @@ export function AttachFile(p: {
   const baseId = useId();
   const busy = Boolean(p.disabled) || uploading;
 
-  async function runUpload(file: File, mark: FileMark | "", replaces?: number, accept = false) {
+  async function runUpload(
+    file: File,
+    mark: FileMark | "",
+    replaces?: number,
+    accept = false,
+    rev = p.rev,
+  ) {
     const token = epochRef.current;
     setUploading(true);
     setErrorMessage(null);
     try {
-      const reply = await attachFile(p.sessionId, file, file.name, mark, p.rev, replaces, accept);
+      const reply = await attachFile(p.sessionId, file, file.name, mark, rev, replaces, accept);
       if (epochRef.current !== token) return;
       setPending(null);
       if (replaces === undefined) setResetCount((n) => n + 1);
@@ -128,7 +134,7 @@ export function AttachFile(p: {
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       if (isFailure(error) && error.status === 409 && error.error === "label_would_rise") {
-        setPending({ file, mark, replaces });
+        setPending({ file, mark, rev, replaces });
         return;
       }
       setPending(null);
@@ -146,7 +152,8 @@ export function AttachFile(p: {
     else window.history.pushState(null, "", "/iq");
   };
   const confirm = () => {
-    if (pending && !uploading) void runUpload(pending.file, pending.mark, pending.replaces, true);
+    if (!pending || busy) return;
+    void runUpload(pending.file, pending.mark, pending.replaces, true, pending.rev);
   };
   return (
     <section aria-labelledby={`${baseId}-h`} className="cs-ops-card flex flex-col gap-4">
@@ -187,7 +194,7 @@ export function AttachFile(p: {
                   </Button>
                 )}
               </div>
-              {replacingId === row.id && (
+              {row.state !== "replaced" && replacingId === row.id && (
                 <UploadForm
                   busy={busy}
                   replaceId={row.id}
@@ -217,10 +224,10 @@ export function AttachFile(p: {
             </h3>
             <p className="text-body text-[var(--cs-ink)]">{LABEL_WOULD_RISE_NOTICE}</p>
             <div className="flex justify-end gap-2">
-              <Button size="sm" color="secondary" isDisabled={uploading} onPress={startSeparate}>
+              <Button size="sm" color="secondary" isDisabled={busy} onPress={startSeparate}>
                 Start a separate chat
               </Button>
-              <Button size="sm" isDisabled={uploading} onPress={confirm}>
+              <Button size="sm" isDisabled={busy} onPress={confirm}>
                 Turn this chat private
               </Button>
             </div>

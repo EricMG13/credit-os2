@@ -34,7 +34,7 @@ const urlOf = (i: RequestInfo | URL) =>
   typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
 const pending = () => new Promise<Response>(() => undefined);
 const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
-function serveRead(onRead: (body: { reason: string }) => Response | Promise<Response>) {
+function serveRead(onRead: (body: { reason: string }) => Promise<Response>) {
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>((input, init) => {

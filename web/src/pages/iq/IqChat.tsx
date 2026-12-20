@@ -501,8 +501,11 @@ export function IqChat({
       const files = prev.files.map((row) =>
         row.id === r.replaces ? { ...row, state: "replaced" } : row,
       );
-      files.push({ id: r.id, name: r.name, mark: r.mark, state: r.state });
-      return { ...prev, rev: r.rev, label: r.mark === "private" ? "private" : prev.label, files };
+      if (!files.some((row) => row.id === r.id)) {
+        files.push({ id: r.id, name: r.name, mark: r.mark, state: r.state });
+      }
+      const rev = Math.max(prev.rev, r.rev);
+      return { ...prev, rev, label: r.mark === "private" ? "private" : prev.label, files };
     });
     handleReload();
   }
