@@ -40,9 +40,7 @@ def _mint_extra_admin(accounts_dir: Path, name: str, email: str) -> tuple[accoun
     now = datetime.now(UTC)
     first, last = name.split()
     with closing(accounts.open_db(accounts_dir)) as db:
-        acct = make_account(
-            db, name, email, "admin", given_name=first, family_name=last, now=now
-        )
+        acct = make_account(db, name, email, "admin", given_name=first, family_name=last, now=now)
         return acct, sessions.mint_session(db, acct.id, now=now)
 
 
@@ -93,7 +91,7 @@ def iq_service(tmp_path: Path) -> Iterator[Callable[..., Case]]:
     (web / "assets").mkdir(parents=True)
     (web / "index.html").write_text(
         '<html><head><meta http-equiv="Content-Security-Policy" '
-        'content="connect-src \'none\'"></head><body></body></html>',
+        "content=\"connect-src 'none'\"></head><body></body></html>",
         encoding="utf-8",
     )
     with ExitStack() as cleanup:
@@ -439,9 +437,11 @@ def test_every_ensure_returns_before_recover(
         target = str(args[0]) if args else ""
         if target.endswith(iq_store.FILE) or f"{iq_store.FILE}?" in target:
             conn.set_trace_callback(
-                lambda sql: timeline.append(("sql_write", sql))
-                if sql.lstrip().upper().startswith(_WRITES)
-                else None
+                lambda sql: (
+                    timeline.append(("sql_write", sql))
+                    if sql.lstrip().upper().startswith(_WRITES)
+                    else None
+                )
             )
         return conn
 

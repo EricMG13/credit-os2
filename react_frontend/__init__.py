@@ -41,9 +41,9 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.iq import install, schema_1b, session_locks
 from deploy_workflow.iq import chat as iq_chat_model
 from deploy_workflow.iq import holds as iq_holds
+from deploy_workflow.iq import install, schema_1b, session_locks
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq import spend as iq_spend
