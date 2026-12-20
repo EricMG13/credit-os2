@@ -1659,71 +1659,68 @@ describe("Pre-merge fix round 1", () => {
     expect(sensitivity.textContent).not.toMatch(/adverse|upside|skew/i);
   });
 
-  it(
-    "B07-F10 suppresses sliver bars and better/worse words when a side rounds to the same text as Base",
-    () => {
-      const f = (n: number) => figures([n, n, n], [n, n, n]);
-      const s: Record<string, Series> = { "r-rev": f(100), "r-ebitda": f(1000), "r-tax": f(0) };
-      const byId: Record<string, Series> = { ...s, "r-cfo": f(4), "r-capex": f(4), "r-fcf": f(0) };
-      const mult = (v: number) => `${v.toFixed(2)}x`;
-      const nl = figures([2.504, 2.504, 2.504], [4.5, 4.5, 4.5]);
-      const opt = { editable: false, formatKind: "multiple" } as const;
-      const base = { revenue: "100", ebitda: "1000", tax_wc: "0", cfo: "4", capex: "4", fcf: "0" };
-      const bs = { closing_cash: "100", closing_debt: "2604", net_debt: "2504" };
-      draw(false, (m) => {
-        m.sections = [
-          ...m.sections.map((sec) => ({
-            ...sec,
-            rows:
-              sec.title === "Balance sheet"
-                ? [
-                    row("r-cash", "Cash", f(100)),
-                    row("r-debt", "Total debt", f(2604)),
-                    row("r-nd", "Net debt", f(2504)),
-                  ]
-                : sec.rows.map((r) => {
-                    const series = byId[r.id];
-                    return series ? row(r.id, r.label, series) : r;
-                  }),
-          })),
-          {
-            id: "cm",
-            title: "Credit metrics",
-            rows: [
-              row("r-ltm-eb", "LTM Adj. EBITDA", f(1000), { editable: false }),
-              row("r-nl", "Net leverage", nl, opt, mult),
-            ],
-          },
-        ];
-        Object.assign(m.forecastEngine, {
-          anchor_period_id: "LTM",
-          anchor_revenue: "100",
-          anchor_closing_debt: "2604",
-          anchor_closing_cash: "100",
-          anchor_undrawn: "100",
-          base_years: m.forecastEngine.base_years.map((y) => ({ ...y, ...base, ...bs })),
-        });
+  it("B07-F10 suppresses sliver bars and better/worse words when a side rounds to the same text as Base", () => {
+    const f = (n: number) => figures([n, n, n], [n, n, n]);
+    const s: Record<string, Series> = { "r-rev": f(100), "r-ebitda": f(1000), "r-tax": f(0) };
+    const byId: Record<string, Series> = { ...s, "r-cfo": f(4), "r-capex": f(4), "r-fcf": f(0) };
+    const mult = (v: number) => `${v.toFixed(2)}x`;
+    const nl = figures([2.504, 2.504, 2.504], [4.5, 4.5, 4.5]);
+    const opt = { editable: false, formatKind: "multiple" } as const;
+    const base = { revenue: "100", ebitda: "1000", tax_wc: "0", cfo: "4", capex: "4", fcf: "0" };
+    const bs = { closing_cash: "100", closing_debt: "2604", net_debt: "2504" };
+    draw(false, (m) => {
+      m.sections = [
+        ...m.sections.map((sec) => ({
+          ...sec,
+          rows:
+            sec.title === "Balance sheet"
+              ? [
+                  row("r-cash", "Cash", f(100)),
+                  row("r-debt", "Total debt", f(2604)),
+                  row("r-nd", "Net debt", f(2504)),
+                ]
+              : sec.rows.map((r) => {
+                  const series = byId[r.id];
+                  return series ? row(r.id, r.label, series) : r;
+                }),
+        })),
+        {
+          id: "cm",
+          title: "Credit metrics",
+          rows: [
+            row("r-ltm-eb", "LTM Adj. EBITDA", f(1000), { editable: false }),
+            row("r-nl", "Net leverage", nl, opt, mult),
+          ],
+        },
+      ];
+      Object.assign(m.forecastEngine, {
+        anchor_period_id: "LTM",
+        anchor_revenue: "100",
+        anchor_closing_debt: "2604",
+        anchor_closing_cash: "100",
+        anchor_undrawn: "100",
+        base_years: m.forecastEngine.base_years.map((y) => ({ ...y, ...base, ...bs })),
       });
-      click("Cases");
-      const panel = screen.getByRole("complementary", { name: /Scenarios/ });
-      expect(within(panel).getByText("Base 2.50x")).toBeVisible();
-      const capexRow = within(panel)
-        .getByText(/^Capex % rev/, { selector: "span" })
-        .closest("div")?.parentElement;
-      if (!capexRow) throw new Error("Capex % rev row not found");
-      const header = capexRow.firstElementChild;
-      if (!header) throw new Error("Capex % rev header not found");
-      const [left = "", right = ""] = header.textContent.split("·");
-      expect(left).toContain("2.50x");
-      expect(left).not.toMatch(/\bbetter\b|\bworse\b/);
-      expect(right).toContain("2.51x");
-      expect(right).toMatch(/\bworse\b/);
-      const rowBars = capexRow.querySelectorAll('[data-tornado-bar="true"]');
-      expect(rowBars).toHaveLength(1);
-      expect(rowBars[0]?.getAttribute("style")).toContain("left: 50%");
-      expect(rowBars[0]).toHaveClass("bg-pastel-red-ink");
-    },
-  );
+    });
+    click("Cases");
+    const panel = screen.getByRole("complementary", { name: /Scenarios/ });
+    expect(within(panel).getByText("Base 2.50x")).toBeVisible();
+    const capexRow = within(panel)
+      .getByText(/^Capex % rev/, { selector: "span" })
+      .closest("div")?.parentElement;
+    if (!capexRow) throw new Error("Capex % rev row not found");
+    const header = capexRow.firstElementChild;
+    if (!header) throw new Error("Capex % rev header not found");
+    const [left = "", right = ""] = header.textContent.split("·");
+    expect(left).toContain("2.50x");
+    expect(left).not.toMatch(/\bbetter\b|\bworse\b/);
+    expect(right).toContain("2.51x");
+    expect(right).toMatch(/\bworse\b/);
+    const rowBars = capexRow.querySelectorAll('[data-tornado-bar="true"]');
+    expect(rowBars).toHaveLength(1);
+    expect(rowBars[0]?.getAttribute("style")).toContain("left: 50%");
+    expect(rowBars[0]).toHaveClass("bg-pastel-red-ink");
+  });
 
   it("L5: supports Ctrl+Y for Redo alongside Ctrl+Shift+Z and exposes updated tooltips", () => {
     draw();
