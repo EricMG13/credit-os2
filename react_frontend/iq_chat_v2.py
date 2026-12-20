@@ -395,4 +395,4 @@ def reply(
     with deps.store.read() as db, _iq_errors():
         if chat.session(db, sid).owner_id != acct.id:
             raise LookupError
-    return fn(deps, acct, sid, iq_chat._read_write_body(h))
+    return cast("http_base.Reply", fn(deps, acct, sid, iq_chat._read_write_body(h)))

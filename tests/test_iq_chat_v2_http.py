@@ -89,17 +89,17 @@ def _chk_catalog(c: Case, wl_id: str, sa: str, mp: pytest.MonkeyPatch) -> None:
     for qs, fld, exp in ("EXQ", "key", [Q]), ("XP%20Alias", "key", [P]):
         assert [x[fld] for x in _j(c, f"GET /topics?q={qs}")["issuers"]] == exp
     assert [x["name"] for x in _j(c, "GET /topics?q=NR%20Alias")["issuers"]] == ["Example NR"]
-    by_t = {"sector:software": (P,), "industry:tech": (P, Q)}
+    by_t = {"sector:Software": (P,), "industry:Tech": (P, Q)}
     cat = topic_keys.Catalogue(("Tech",), ("Software",))
     mem_r = iq_topics.Membership(by_t, (), cat, "ready", False)
     with mp.context() as m:
         m.setattr(iq_topics, "members", lambda *_a: mem_r)
         tp2 = _j(c, "GET /topics")
-        s_it = [{"key": "sector:software", "name": "Software", "count": 1}]
-        i_it = [{"key": "industry:tech", "name": "Tech", "count": 2}]
+        s_it = [{"key": "sector:Software", "name": "Software", "count": 1}]
+        i_it = [{"key": "industry:Tech", "name": "Tech", "count": 2}]
         assert tp2["sectors"] == {"status": "ready", "items": s_it}
         assert tp2["industries"] == {"status": "ready", "items": i_it}
-        pl = {"skills": ["earnings-refresh"], "topics": ["sector:software", "industry:tech"]}
+        pl = {"skills": ["earnings-refresh"], "topics": ["sector:Software", "industry:Tech"]}
         _j(c, f"POST /sessions/{sa}/chains/plan", pl | {"mode": "auto", "evidence": "use_files"})
     for ep, st in ("/skills?stage=9", 400), ("/skills?stage=%C2%B2", 400), ("/picker", 200):
         _j(c, f"GET {ep}", want=st)
