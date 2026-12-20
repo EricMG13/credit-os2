@@ -181,7 +181,8 @@ export function CommandMenus(p: {
         if (!open || (!enabled.length && a !== "close")) return false;
         if (a === "close") setDismissed(p.text);
         else {
-          const i = Math.max(0, enabled.findIndex((x) => x.id === activeId));
+          const idx = enabled.findIndex((x) => x.id === activeId);
+          const i = idx < 0 ? 0 : idx;
           if (a === "pick") pickEntry(enabled[i]);
           else {
             const d = a === "next" ? 1 : enabled.length - 1;
@@ -230,7 +231,11 @@ export function CommandMenus(p: {
           ))}
         </ul>
       )}
-      {!hide && cur?.err && <p role="alert" className={ERR}>{cur.err}</p>}
+      {!hide && cur?.err && (
+        <p role="alert" className={ERR}>
+          {cur.err}
+        </p>
+      )}
       {!hide && empty && (
         <p role="status" className="text-small text-[var(--cs-ink-secondary)]">
           No matching options
