@@ -124,13 +124,42 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
       since: null,
       remedy: "raise",
     });
-    render(<IqChat sessionId={SID} />);
+    const { container } = render(<IqChat sessionId={SID} />);
     await screen.findByRole("textbox");
     sendQuestion("Check cash");
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("Stopped")).toBeVisible();
+    expect(within(alert).getByText("monthly budget")).toBeVisible();
     expect(within(alert).getByText("An Admin can raise the budget")).toBeVisible();
     expect(getBudgetCalls()).toBe(1);
+    expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
+  });
+
+  it("does not guess a stopped remedy when the budget check fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    mockFetch((input) => {
+      const url = urlOf(input);
+      if (url === `/connected/iq/sessions/${SID}`) return json(sess());
+      if (url === `/connected/iq/sessions/${SID}/messages`) {
+        return json(
+          { error: "stopped", cause: "monthly budget", message: "Sending is stopped." },
+          402,
+        );
+      }
+      if (url === "/connected/iq/budget") return json({ message: "Unavailable" }, 500);
+      return pending();
+    });
+    const { container } = render(<IqChat sessionId={SID} />);
+    await screen.findByRole("textbox");
+    sendQuestion("Check leverage");
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("Stopped")).toBeVisible();
+    expect(within(alert).getByText("monthly budget")).toBeVisible();
+    expect(within(alert).getByText("Could not check which action is needed.")).toBeVisible();
+    expect(within(alert).queryByText("An Admin can raise the budget")).toBeNull();
+    expect(within(alert).queryByText("An Admin can clear this")).toBeNull();
+    expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
+    expect(warn).toHaveBeenCalled();
   });
 
   it("T-8 draws dearer-model sentences while keeping account state OK and zero money", async () => {
@@ -286,6 +315,66 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     await screen.findByRole("textbox");
     sendQuestion("Next turn");
     expect(await screen.findByText(message)).toBeVisible();
+  });
+
+  it("does not reuse an earlier prompt across a blank analyst turn on Retry", async () => {
+    const data = sess({
+      rev: 5,
+      lastSeq: 5,
+      messages: [
+        msg({ id: 1, seq: 1, role: "analyst", body: "Earlier question" }),
+        msg({ id: 2, seq: 2, role: "assistant", body: "Earlier answer" }),
+        msg({ id: 3, seq: 3, role: "analyst", body: "   " }),
+        msg({ id: 4, seq: 4, role: "assistant", body: "Partial reply", state: "interrupted" }),
+      ],
+    });
+    serveStopped(data, sess().budget);
+    render(<IqChat sessionId={SID} />);
+    expect(await screen.findByText("Interrupted")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("keeps created session and updates budget when a first turn on /iq is stopped", async () => {
+    const navigate = vi.fn<(path: string) => void>();
+    let createCalls = 0;
+    let sendCalls = 0;
+    mockFetch((input) => {
+      const url = urlOf(input);
+      if (url === "/connected/iq/sessions") {
+        createCalls += 1;
+        return json({ id: SID, label: "public", rev: 1 }, 201);
+      }
+      if (url === `/connected/iq/sessions/${SID}/messages`) {
+        sendCalls += 1;
+        if (sendCalls === 1) {
+          return json(
+            { error: "stopped", cause: "monthly budget", message: "Sending is stopped." },
+            402,
+          );
+        }
+        return json({ rev: 2, messageId: 10, lastSeq: 1 }, 202);
+      }
+      if (url === "/connected/iq/budget") {
+        return json({
+          percent: 100,
+          state: "Stopped",
+          cause: "monthly budget",
+          since: "2026-12-20T00:00:00Z",
+          remedy: "clear",
+        });
+      }
+      return pending();
+    });
+    render(<IqChat navigate={navigate} />);
+    sendQuestion("First question");
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("An Admin can clear this")).toBeVisible();
+    const budgetGroup = screen.getByRole("group", { name: "Account budget" });
+    expect(within(budgetGroup).getByText("Stopped")).toBeVisible();
+    expect(navigate).toHaveBeenCalledWith(`/iq/s/${SID}`);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sendCalls).toBe(2));
+    expect(createCalls).toBe(1);
   });
 
   it.each([

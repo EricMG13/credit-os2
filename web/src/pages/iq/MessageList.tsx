@@ -12,7 +12,7 @@ const roleLabel = (role: string) =>
 function precedingPrompt(messages: readonly ChatMessage[], index: number): string | null {
   for (let pos = index - 1; pos >= 0; pos -= 1) {
     const prior = messages[pos];
-    if (prior?.role === "analyst" && prior.body.trim()) return prior.body.trim();
+    if (prior?.role === "analyst") return prior.body.trim() || null;
   }
   return null;
 }

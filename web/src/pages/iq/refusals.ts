@@ -4,7 +4,7 @@ type BudgetState = SessionReply["budget"];
 
 export type Notice =
   | { kind: "reload" }
-  | { kind: "stopped"; cause: string | null; remedy: "clear" | "raise" }
+  | { kind: "stopped"; cause: string | null; remedy: "clear" | "raise" | null }
   | { kind: "stopped_dearer_model" }
   | { kind: "continue"; title: string }
   | { kind: "message"; text: string };
@@ -44,14 +44,11 @@ export function isPageMissingFailure(failure: Failure): boolean {
 }
 
 export function stoppedNotice(failure: Failure, budget: BudgetState): Notice {
-  if (budget.remedy === "clear") {
-    return { kind: "stopped", cause: failure.cause ?? budget.cause, remedy: "clear" };
-  }
-  if (budget.remedy === "raise") {
-    return { kind: "stopped", cause: failure.cause ?? budget.cause, remedy: "raise" };
+  if (budget.remedy === "clear" || budget.remedy === "raise") {
+    return { kind: "stopped", cause: failure.cause ?? budget.cause, remedy: budget.remedy };
   }
   if (budget.state !== "Stopped") return { kind: "stopped_dearer_model" };
-  return { kind: "stopped", cause: failure.cause ?? budget.cause, remedy: "raise" };
+  return { kind: "stopped", cause: failure.cause ?? budget.cause, remedy: null };
 }
 
 export function immediateNotice(failure: Failure): Notice {

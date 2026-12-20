@@ -30,6 +30,7 @@ import {
 
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type ChatMessage = SessionReply["messages"][number];
+type CreatedSession = Awaited<ReturnType<typeof createSession>>;
 type SessionLoad =
   | { ok: true; id: string; session: SessionReply }
   | { ok: false; id: string; failure: Failure };
@@ -56,6 +57,26 @@ function makeTurn(
   return { ...base, id, seq, role, body, state: draft ? "saved" : "complete", draft };
 }
 
+function sessionFromCreated(created: CreatedSession): SessionReply {
+  return {
+    id: created.id,
+    label: created.label,
+    state: "open",
+    rev: created.rev,
+    lastSeq: 0,
+    messages: [],
+    files: [],
+    budget: EMPTY_BUDGET,
+    adminReads: [],
+  };
+}
+
+function stoppedRemedyText(remedy: "clear" | "raise" | null): string {
+  if (remedy === "clear") return "An Admin can clear this";
+  if (remedy === "raise") return "An Admin can raise the budget";
+  return "Could not check which action is needed.";
+}
+
 function budgetBadgeColor(state: SessionReply["budget"]["state"]) {
   if (state === "Stopped") return "error";
   return state === "Warning" ? "warning" : "success";
@@ -70,8 +91,7 @@ function RefusalBanner({ notice }: { notice: Notice }) {
     );
   }
   if (notice.kind === "stopped") {
-    const remedyText =
-      notice.remedy === "clear" ? "An Admin can clear this" : "An Admin can raise the budget";
+    const remedyText = stoppedRemedyText(notice.remedy);
     return (
       <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
         <p className="text-body font-semibold text-[var(--color-error-text)]">Stopped</p>
@@ -229,19 +249,23 @@ export function IqChat({
     setNotice(immediateNotice(failure));
   }, []);
 
-  async function applySendFailure(error: unknown, token: number) {
+  async function applySendFailure(
+    error: unknown,
+    token: number,
+    fallbackSession?: SessionReply,
+  ): Promise<boolean> {
     if (!isFailure(error)) {
       console.warn("IQ chat request failed", error);
       setNotFound(true);
-      return;
+      return false;
     }
     if (error.error === "iq_unavailable") {
       setIqOff({ reason: error.reason });
-      return;
+      return false;
     }
     if (isPageMissingFailure(error)) {
       setNotFound(true);
-      return;
+      return false;
     }
     if (error.error === "revision_conflict") {
       const current = error.current;
@@ -250,39 +274,56 @@ export function IqChat({
         setDeltas((prev) => prev.filter((item) => item.seq > current.lastSeq));
         if (!current.messages.some((msg) => msg.draft)) setStopping(false);
       } else {
-        handleReload();
+        if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+        const reloadId = activeId ?? fallbackSession?.id;
+        if (reloadId) {
+          setReloadReq((prev) => ({
+            id: reloadId,
+            nonce: prev?.id === reloadId ? prev.nonce + 1 : 0,
+          }));
+        }
       }
       setNotice({ kind: "reload" });
-      return;
+      return true;
     }
     if (error.error === "stopped") {
       try {
         const budget = await getBudget();
-        if (epochRef.current !== token) return;
-        setSession((prev) => (prev ? { ...prev, budget } : prev));
+        if (epochRef.current !== token) return false;
+        setSession((prev) => {
+          const base = prev ?? fallbackSession;
+          return base ? { ...base, budget } : null;
+        });
         setNotice(stoppedNotice(error, budget));
+        return true;
       } catch (budgetError: unknown) {
-        if (epochRef.current !== token) return;
+        if (epochRef.current !== token) return false;
         if (isFailure(budgetError) && budgetError.error === "iq_unavailable") {
           setIqOff({ reason: budgetError.reason });
-        } else if (isFailure(budgetError) && isPageMissingFailure(budgetError)) {
-          setNotFound(true);
-        } else {
-          console.warn("IQ budget reload failed", budgetError);
-          setNotice({ kind: "stopped", cause: error.cause ?? null, remedy: "raise" });
+          return false;
         }
+        if (isFailure(budgetError) && isPageMissingFailure(budgetError)) {
+          setNotFound(true);
+          return false;
+        }
+        console.warn("IQ budget reload failed", budgetError);
+        if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+        setNotice({ kind: "stopped", cause: error.cause ?? null, remedy: null });
+        return true;
       }
-      return;
     }
+    if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
     setNotice(immediateNotice(error));
+    return true;
   }
 
   async function sendTurn(text: string, clearComposer = true) {
     const token = epochRef.current;
     setSending(true);
     setNotice(null);
+    let created: CreatedSession | null = null;
     try {
-      const created = !session?.id ? await createSession() : null;
+      created = !session?.id ? await createSession() : null;
       if (epochRef.current !== token) return;
       const nextId = created?.id ?? session?.id;
       const rev = created?.rev ?? session?.rev;
@@ -312,7 +353,12 @@ export function IqChat({
       if (created) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
-      await applySendFailure(error, token);
+      const fallbackSession = created ? sessionFromCreated(created) : undefined;
+      const kept = await applySendFailure(error, token, fallbackSession);
+      if (created && kept && epochRef.current === token) {
+        setJustCreatedId(created.id);
+        navigate(`/iq/s/${encodeURIComponent(created.id)}`);
+      }
     } finally {
       if (epochRef.current === token) setSending(false);
     }
