@@ -12,7 +12,8 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from types import MappingProxyType
+from typing import Any, Literal
 from urllib.parse import SplitResult, parse_qs
 
 from deploy_workflow import http_base
@@ -81,6 +82,7 @@ class Library:
     status: Literal["ready", "absent", "blocked", "unreadable"]
     runs: tuple[RunRef, ...]
     checked: bool
+    run_keys: Mapping[str, str] = MappingProxyType({})
 
     @property
     def private_runs(self) -> frozenset[str]:
@@ -133,7 +135,9 @@ def _begin_library(db: sqlite3.Connection, admitted: admission.AdmissionFilter) 
         meta = library_store.read_meta(db)
         marker = meta.get("case_kind_checked_by")
         checked = bool(marker) and marker == meta.get("publisher_code_digest")
-        return Library("ready", tuple(_run_ref(row, checked=checked) for row in rows), checked)
+        runs = tuple(_run_ref(row, checked=checked) for row in rows)
+        keys = MappingProxyType({str(row["folder"]): str(row["run_key"]) for row in rows})
+        return Library("ready", runs, checked, keys)
     except (library_store.LibraryStoreError, sqlite3.Error) as error:
         _LOG.warning("IQ library unavailable: unreadable (%s)", error)
         return Library("unreadable", (), False)
@@ -162,7 +166,10 @@ def _library_session(layout: Layout) -> Iterator[tuple[Library, sqlite3.Connecti
             yield library, db if library.status == "ready" else None
         finally:
             if db.in_transaction:
-                db.execute("ROLLBACK")
+                try:
+                    db.execute("ROLLBACK")
+                except sqlite3.Error as error:
+                    _LOG.warning("IQ library rollback failed (%s).", type(error).__name__)
 
 
 def _library(layout: Layout) -> Library:
@@ -334,32 +341,38 @@ def _follower(row: InputRow, agrees: bool, viewer: _View) -> ReplyBody:
     }
 
 
-def _read_model_call(db: sqlite3.Connection, run: RunRef) -> model_call.ModelCall | None:
+def _cp6_sections(
+    payload: dict[str, Any], output: dict[str, Any] | None
+) -> list[dict[str, Any]] | None:
+    if output is None or output.get("parseError"):
+        return None
+    sha256 = output.get("sha256")
+    handoffs = payload.get("handoffs")
+    if not isinstance(sha256, str) or not sha256 or not isinstance(handoffs, dict):
+        return None
+    sections = handoffs.get(sha256)
+    if not isinstance(sections, list) or library_cards._blocked(output, sections):
+        return None
+    return sections
+
+
+def _read_model_call(
+    db: sqlite3.Connection, run: RunRef, run_key: str
+) -> model_call.ModelCall | None:
+    if run.label != "public":
+        return None
     payload = library_store.get_run_payload(db, run.folder)
     if payload is None:
         return None
     run_record = payload.get("run")
-    modules = run_record.get("modules") if isinstance(run_record, dict) else None
-    if (
-        not isinstance(run_record, dict)
-        or not isinstance(modules, dict)
-        or not isinstance(modules.get("CP-6"), dict)
-    ):
+    if not isinstance(run_record, dict):
         return None
-    output = library_cards._designated_output(payload, run_record, run.folder, "CP-6")
-    sha256 = output.get("sha256") if output is not None else None
-    handoffs = payload.get("handoffs")
-    if (
-        output is None
-        or output.get("parseError")
-        or not isinstance(sha256, str)
-        or not sha256
-        or not isinstance(handoffs, dict)
-        or sha256 not in handoffs
-    ):
+    modules = run_record.get("modules")
+    if not isinstance(modules, dict) or not isinstance(modules.get("CP-6"), dict):
         return None
-    sections = handoffs[sha256]
-    if not isinstance(sections, list) or library_cards._blocked(output, sections):
+    output = library_cards._designated_output(payload, run_record, run_key, "CP-6")
+    sections = _cp6_sections(payload, output)
+    if sections is None:
         return None
     return model_call.read_call(
         sections, portfolio=run_record.get("pathway") == "portfolio_decision"
@@ -389,7 +402,7 @@ def _comparison(grade: str, call: model_call.ModelCall | None) -> ReplyBody:
 
 
 def _leading_reply(
-    db: sqlite3.Connection, run: RunRef, rows: list[InputRow], viewer: _View
+    db: sqlite3.Connection, run: RunRef, rows: list[InputRow], viewer: _View, run_key: str
 ) -> ReplyBody | None:
     lead = leading.leading([row for row in rows if row.state == "published"])
     withdrawn_recs = [
@@ -406,7 +419,7 @@ def _leading_reply(
         }
     by_id = {row.id: row for row in rows if row.kind == "recommendation"}
     leader_row = by_id[lead.leader.id]
-    call = _read_model_call(db, run)
+    call = _read_model_call(db, run, run_key)
     return {
         "leader": _published_rec(leader_row, viewer),
         "comparison": _comparison(leader_row.grade or "", call),
@@ -427,6 +440,7 @@ def _get_inputs(deps: Deps, url: SplitResult, account: Account) -> http_base.Rep
         withdrawn = [row for row in rows if row.kind in _NOTE_KINDS and row.state == "withdrawn"]
         reviews = sorted(_reviews(run, rows, snap), key=_input_order, reverse=True)
         can_write = _can_write(account)
+        run_key = library.run_keys.get(run.folder, run.folder)
         return http_base.Reply(
             200,
             {
@@ -436,7 +450,7 @@ def _get_inputs(deps: Deps, url: SplitResult, account: Account) -> http_base.Rep
                 "notes": [_published(row, viewer) for row in notes],
                 "withdrawn": [_withdrawn(row, viewer) for row in withdrawn],
                 "reviewed": [_reviewed(row, viewer) for row in reviews],
-                "leading": _leading_reply(db, run, rows, viewer),
+                "leading": _leading_reply(db, run, rows, viewer, run_key),
             },
         )
 
@@ -457,7 +471,10 @@ def _badge(mark: inputs.Mark, viewer: _View) -> ReplyBody:
 
 
 def _model_calls(
-    db: sqlite3.Connection, issuers: Mapping[str, inputs.Issuer], snap: Snapshot
+    db: sqlite3.Connection,
+    issuers: Mapping[str, inputs.Issuer],
+    snap: Snapshot,
+    run_keys: Mapping[str, str],
 ) -> dict[str, model_call.ModelCall | None]:
     calls: dict[str, model_call.ModelCall | None] = {}
     recs_by_topic: dict[int, set[str]] = defaultdict(set)
@@ -470,8 +487,11 @@ def _model_calls(
         if not rec_runs:
             continue
         for index, run in enumerate(group.runs):
+            if run.label != "public":
+                continue
             if (index == 0 or run.folder in rec_runs) and run.folder not in calls:
-                calls[run.folder] = _read_model_call(db, run)
+                run_key = run_keys.get(run.folder, run.folder)
+                calls[run.folder] = _read_model_call(db, run, run_key)
     return calls
 
 
@@ -480,7 +500,7 @@ def _get_marks(deps: Deps, account: Account) -> http_base.Reply:
         snap = deps.store.snapshot(library.private_runs)
         viewer = _view(deps, account, library)
         issuers = inputs.issuers(library.runs)
-        calls = _model_calls(db, issuers, snap)
+        calls = _model_calls(db, issuers, snap, library.run_keys)
         latest = {
             run.folder: issuer.runs[0].folder for issuer in issuers.values() for run in issuer.runs
         }

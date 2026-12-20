@@ -4,19 +4,25 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 import zlib
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
+import pytest
 from library_fixtures import make_run
-from test_iq_http_answer_key import _badge, _ok, _read_replies, service
+from test_iq_http_answer_key import NOW, Case, _badge, _ok, _read_replies
 
 from deploy_workflow import update_library
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from react_frontend import iq as iq_routes
 
 DIGEST = "d" * 64
 EARLY = "2025-10-02T09:00:00+00:00"
@@ -36,6 +42,50 @@ class _Spec:
     pathway: str = "credit_snapshot"
     case_kind: str | None = "public"
     cp6_md: str | None = None
+
+
+@pytest.fixture(name="app")
+def _app_fixture(tmp_path: Path, monkeypatch: Any) -> Any:
+    web = tmp_path / "web"
+    (web / "assets").mkdir(parents=True)
+    csp = '<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
+    (web / "index.html").write_text(f"<html><head>{csp}</head><body></body></html>")
+    monkeypatch.setattr(iq_routes, "_now", lambda: NOW)
+    with ExitStack() as cleanup:
+
+        def start(scenario: str | None = "base", *, listen: bool = True) -> Case:
+            temp_dir = None if os.name == "nt" else "/tmp"
+            base = cleanup.enter_context(TemporaryDirectory(dir=temp_dir))
+            folder = tmp_path / f"accounts-{Path(base).name}"
+            case = Case(Layout(Path(base)), folder, web, cleanup.enter_context(ExitStack()))
+            if scenario is not None:
+                case.publish(scenario)
+            return case.serve() if listen else case
+
+        yield start
+
+
+def _spy_payload(monkeypatch: Any) -> list[str]:
+    real_payload, seen = library_store.get_run_payload, []
+
+    def spy(db: sqlite3.Connection, folder: str) -> dict[str, Any] | None:
+        seen.append(folder)
+        return real_payload(db, folder)
+
+    monkeypatch.setattr(library_store, "get_run_payload", spy)
+    return seen
+
+
+def _comp(
+    kind: str, code: str | None = None, val: str | None = None, word: str | None = None
+) -> dict[str, Any]:
+    if kind == "none":
+        return NONE_COMP
+    if kind == "agrees":
+        t = f"Agrees with the model: {word}"
+        return {"kind": kind, "direction": code, "text": t, "computed": True}
+    t = f"Differs from the model: analyst {word}, model {val}"
+    return {"kind": kind, "analyst": code, "modelValue": val, "text": t, "computed": True}
 
 
 def _cp6(body: str, *, heading: str = "Action bias", bottom: str = "Committee view.") -> str:
@@ -75,9 +125,8 @@ def _publish(case: Any, specs: list[_Spec], *, checked: bool = True) -> None:
 
 def _patch_cp6_output(case: Any, folder: str, **changes: Any) -> None:
     with closing(sqlite3.connect(case.library_path)) as db, db:
-        row = db.execute(
-            "SELECT payload_zlib FROM run_payloads WHERE folder=?", (folder,)
-        ).fetchone()
+        q = "SELECT payload_zlib FROM run_payloads WHERE folder=?"
+        row = db.execute(q, (folder,)).fetchone()
         payload = json.loads(zlib.decompress(row[0]))
         cp6_id = payload["run"]["modules"]["CP-6"]["default"]
         if changes.pop("drop_handoff", False):
@@ -89,13 +138,11 @@ def _patch_cp6_output(case: Any, folder: str, **changes: Any) -> None:
 
 def _insert_rec(case: Any, folder: str, grade: str | None, **opts: Any) -> int:
     with closing(sqlite3.connect(case.library_path)) as db:
-        row = db.execute(
-            "SELECT issuer_key, as_of, delivery_sha256, case_kind FROM runs WHERE folder = ?",
-            (folder,),
-        ).fetchone()
-    default_key = opts.get("issuer_key", "id:xp")
-    key, as_of, digest, case_kind = row or (default_key, "2025-03-31", DIGEST, "public")
-    author_id = case.sessions[opts.get("who", "a")][0].id
+        q = "SELECT issuer_key, as_of, delivery_sha256, case_kind FROM runs WHERE folder = ?"
+        row = db.execute(q, (folder,)).fetchone()
+    dkey = opts.get("issuer_key", "id:xp")
+    key, as_of, digest, case_kind = row or (dkey, "2025-03-31", DIGEST, "public")
+    author_id = opts.get("author_id", case.sessions[opts.get("who", "a")][0].id)
     wb = opts.get("withdrawn_by")
     wb_id = case.sessions[wb][0].id if wb is not None else None
     wat = LATE if wb_id is not None else None
@@ -109,38 +156,25 @@ def _insert_rec(case: Any, folder: str, grade: str | None, **opts: Any) -> int:
             "topic_id, kind, author_id, grade, run_id, run_as_of, run_digest, run_case_kind,"
             " label, state, committed_at, rev, withdrawn_by, withdrawn_at, withdrawn_reason"
         )
-        vals = (
-            topic[0],
-            author_id,
-            grade,
-            folder,
-            as_of,
-            digest,
-            case_kind,
-            opts.get("label", "public"),
-            opts.get("state", "published"),
-            opts.get("committed_at", EARLY),
-            wb_id,
-            wat,
-            opts.get("withdrawn_reason"),
-        )
-        sql = (
-            f"INSERT INTO inputs ({cols})"
-            " VALUES (?, 'recommendation', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?) RETURNING id"
-        )
-        return int(db.execute(sql, vals).fetchone()[0])
+        head = (topic[0], "recommendation", author_id, grade, folder, as_of, digest, case_kind)
+        mid = (opts.get("label", "public"), opts.get("state", "published"))
+        tail = (opts.get("committed_at", EARLY), 1, wb_id, wat, opts.get("withdrawn_reason"))
+        sql = f"INSERT INTO inputs ({cols}) VALUES ({','.join('?' * 15)}) RETURNING id"
+        return int(db.execute(sql, head + mid + tail).fetchone()[0])
 
 
-def test_5a_all_nine_action_biases_over_http(service: Any) -> None:
+def test_5a_all_nine_action_biases_over_http(app: Any) -> None:
     ow_uw = ("Add / Increase", "Overweight", "Reduce / Trim", "Exit", "Avoid", "Underweight")
     mw = ("Starter Position", "Core Hold", "Neutral")
     biases = [(b, True) for b in ow_uw] + [(b, False) for b in mw]
-    case = service(None, listen=False)
-    specs = [
-        _Spec(f"R{i}", f"X{i}", f"Ex {i}", cp6_md=_cp6(f"Final Action Bias: {b}."))
-        for i, (b, _) in enumerate(biases, 1)
-    ]
-    _publish(case, specs)
+    case = app(None, listen=False)
+    _publish(
+        case,
+        [
+            _Spec(f"R{i}", f"X{i}", f"Ex {i}", cp6_md=_cp6(f"Final Action Bias: {b}."))
+            for i, (b, _) in enumerate(biases, 1)
+        ],
+    )
     case.serve()
     for i in range(1, len(biases) + 1):
         _insert_rec(case, f"R{i}", "MW")
@@ -153,27 +187,33 @@ def test_5a_all_nine_action_biases_over_http(service: Any) -> None:
         assert marks["runs"][folder] == _badge(
             "recommendation", "a", differs=differs, latestRun=folder
         )
-        comp = case.overview(folder)["leading"]["comparison"]
         expected = (
-            {
-                "kind": "differs",
-                "analyst": "MW",
-                "modelValue": bias,
-                "text": f"Differs from the model: analyst Market weight, model {bias}",
-                "computed": True,
-            }
+            _comp("differs", "MW", bias, "Market weight")
             if differs
-            else {
-                "kind": "agrees",
-                "direction": "MW",
-                "text": "Agrees with the model: Market weight",
-                "computed": True,
-            }
+            else _comp("agrees", "MW", word="Market weight")
         )
-        assert comp == expected
+        assert case.overview(folder)["leading"]["comparison"] == expected
 
 
-def test_5b_non_comparable_cp6_returns_no_model_call(service: Any) -> None:
+def test_5a_curated_run_key_reads_cp6_model_call(app: Any) -> None:
+    case, f = app(None, listen=False), "tdg-guidance-001"
+    _publish(case, [_Spec(f, "TDG", "TransDigm Group", cp6_md=_cp6(HOLD_MD))])
+    with closing(sqlite3.connect(case.library_path)) as db:
+        row = db.execute("SELECT run_key FROM runs WHERE folder = ?", (f,)).fetchone()
+        q = "SELECT payload_zlib FROM run_payloads WHERE folder = ?"
+        raw = db.execute(q, (f,)).fetchone()[0]
+    payload = json.loads(zlib.decompress(raw))
+    cp6_id = payload["run"]["modules"]["CP-6"]["default"]
+    assert row == ("tdg-guidance",) and payload["outputs"][cp6_id]["run"] == "tdg-guidance"
+    case.serve()
+    _insert_rec(case, f, "Modest OW")
+    marks = case.marks()
+    assert marks["issuers"][f]["differs"] is True and marks["runs"][f]["differs"] is True
+    comp = case.overview(f)["leading"]["comparison"]
+    assert comp == _comp("differs", "OW", "Core Hold", "Overweight")
+
+
+def test_5b_non_comparable_cp6_returns_no_model_call(app: Any) -> None:
     sizing = _cp6("Final Sizing Posture: Include.", heading="Portfolio posture")
     cases = (
         ("B1", "credit_snapshot", _cp6(WATCH_MD), None),
@@ -190,12 +230,14 @@ def test_5b_non_comparable_cp6_returns_no_model_call(service: Any) -> None:
         ("B12", "credit_snapshot", _cp6("No bias line recorded."), None),
         ("B13", "credit_snapshot", _cp6(f"{HOLD_MD}\n\nFinal Action Bias: Avoid."), None),
     )
-    case = service(None, listen=False)
-    specs = [
-        _Spec(f, f"X{i}", f"I {i}", pathway=pw, cp6_md=md)
-        for i, (f, pw, md, _) in enumerate(cases, 1)
-    ]
-    _publish(case, specs)
+    case = app(None, listen=False)
+    _publish(
+        case,
+        [
+            _Spec(f, f"X{i}", f"I {i}", pathway=pw, cp6_md=md)
+            for i, (f, pw, md, _) in enumerate(cases, 1)
+        ],
+    )
     for folder, _, _, patch in cases:
         if patch is not None:
             _patch_cp6_output(case, folder, **patch)
@@ -209,7 +251,7 @@ def test_5b_non_comparable_cp6_returns_no_model_call(service: Any) -> None:
         assert comp == NONE_COMP and "computed" not in comp
 
 
-def test_5d_section_6_2_worked_examples_byte_for_byte(service: Any) -> None:
+def test_5d_section_6_2_worked_examples_byte_for_byte(app: Any) -> None:
     starter = _cp6("Final Action Bias: Starter Position.")
     examples = (
         ("E1", "Modest UW", _cp6(HOLD_MD), True, "differs", "UW", "Core Hold", "Underweight"),
@@ -217,39 +259,22 @@ def test_5d_section_6_2_worked_examples_byte_for_byte(service: Any) -> None:
         ("E3", "Modest OW", starter, True, "differs", "OW", "Starter Position", "Overweight"),
         ("E4", "MW", starter, False, "agrees", "MW", None, "Market weight"),
     )
-    case = service(None, listen=False)
-    specs = [
-        _Spec(f, f"X{i}", f"Ex {i}", cp6_md=md) for i, (f, _, md, *_) in enumerate(examples, 1)
-    ]
-    _publish(case, specs)
+    case = app(None, listen=False)
+    _publish(
+        case,
+        [_Spec(f, f"X{i}", f"Ex {i}", cp6_md=md) for i, (f, _, md, *_) in enumerate(examples, 1)],
+    )
     case.serve()
     for folder, grade, *_ in examples:
         _insert_rec(case, folder, grade)
     marks = case.marks()
     for folder, _, _, differs, kind, code, model_val, word in examples:
         assert marks["issuers"][folder]["differs"] is differs
-        if kind == "none":
-            expected: dict[str, Any] = NONE_COMP
-        elif kind == "agrees":
-            expected = {
-                "kind": "agrees",
-                "direction": code,
-                "text": f"Agrees with the model: {word}",
-                "computed": True,
-            }
-        else:
-            expected = {
-                "kind": "differs",
-                "analyst": code,
-                "modelValue": model_val,
-                "text": f"Differs from the model: analyst {word}, model {model_val}",
-                "computed": True,
-            }
-        assert case.overview(folder)["leading"]["comparison"] == expected
+        assert case.overview(folder)["leading"]["comparison"] == _comp(kind, code, model_val, word)
 
 
-def test_5e_order1_leader_followers_replaced_withdrawn_and_disabled(service: Any) -> None:
-    case = service(None, listen=False)
+def test_5e_order1_leader_followers_replaced_withdrawn_and_disabled(app: Any) -> None:
+    case = app(None, listen=False)
     _publish(case, [_Spec("P2", "XP", "Example P", cp6_md=_cp6(HOLD_MD))])
     case.serve()
     _ok(case.add("P2", "Note on P2", who="a"))
@@ -278,25 +303,20 @@ def test_5e_order1_leader_followers_replaced_withdrawn_and_disabled(service: Any
     assert lead["leader"]["id"] == tie_high and lead["leader"]["grade"] == "Strong OW"
     assert "text" not in lead["leader"] and "figuresUnchecked" not in lead["leader"]
     assert [f["id"] for f in lead["followers"]] == [tie_low, ow_id]
-    assert lead["followers"][0]["agrees"] is False
-    assert lead["followers"][0]["label"] == "Differs: Modest UW, Analyst A"
-    assert lead["followers"][1]["agrees"] is True
-    assert lead["followers"][1]["label"] == "Agrees: Modest OW, Analyst A"
+    f0, f1 = lead["followers"]
+    assert f0["agrees"] is False and f0["label"] == "Differs: Modest UW, Analyst A"
+    assert f1["agrees"] is True and f1["label"] == "Agrees: Modest OW, Analyst A"
     assert [w["id"] for w in lead["withdrawn"]] == [gone_id]
     w0 = lead["withdrawn"][0]
     assert "grade" not in w0 and "text" not in w0
     assert w0["reason"] == "superseded" and w0["withdrawnBy"]["name"] == "Desk Admin"
 
 
-def test_5e_empty_withdrawn_only_and_missing_run(service: Any) -> None:
-    case = service(None, listen=False)
-    _publish(
-        case,
-        [
-            _Spec("E0", "XE", "Ex E", cp6_md=_cp6(HOLD_MD)),
-            _Spec("W0", "XW", "Ex W", cp6_md=_cp6(HOLD_MD)),
-        ],
-    )
+def test_5e_empty_withdrawn_only_and_missing_run(app: Any) -> None:
+    case = app(None, listen=False)
+    e0 = _Spec("E0", "XE", "Ex E", cp6_md=_cp6(HOLD_MD))
+    w0 = _Spec("W0", "XW", "Ex W", cp6_md=_cp6(HOLD_MD))
+    _publish(case, [e0, w0])
     case.serve()
     _insert_rec(
         case, "W0", "MW", who="a", state="withdrawn", withdrawn_by="a", withdrawn_reason="retracted"
@@ -318,20 +338,16 @@ def test_5e_empty_withdrawn_only_and_missing_run(service: Any) -> None:
     assert e0_lead["runAsOf"] == "2025-03-31"
 
 
-def test_5f_and_5g_row_5_2_cases(service: Any) -> None:
+def test_5f_and_5g_row_5_2_cases(app: Any) -> None:
     cases = (
         ("P2", WATCH_MD, HOLD_MD, False, True, False),
         ("P1", HOLD_MD, WATCH_MD, True, False, True),
     )
     for rec_run, p1_md, p2_md, dashed, p2_diff, needs in cases:
-        case = service(None, listen=False)
-        _publish(
-            case,
-            [
-                _Spec("P1", "XP", "Example P", as_of="2025-06-30", cp6_md=_cp6(p1_md)),
-                _Spec("P2", "XP", "Example P", as_of="2025-09-30", cp6_md=_cp6(p2_md)),
-            ],
-        )
+        case = app(None, listen=False)
+        p1 = _Spec("P1", "XP", "Example P", as_of="2025-06-30", cp6_md=_cp6(p1_md))
+        p2 = _Spec("P2", "XP", "Example P", as_of="2025-09-30", cp6_md=_cp6(p2_md))
+        _publish(case, [p1, p2])
         case.serve()
         _insert_rec(case, rec_run, "Modest UW")
         marks = case.marks()
@@ -348,27 +364,23 @@ def test_5f_and_5g_row_5_2_cases(service: Any) -> None:
         )
         assert marks["runs"]["P1"] == expected_p1
         june, sept = case.overview("P1")["leading"], case.overview("P2")["leading"]
-        expected_as_of = "2025-09-30" if rec_run == "P2" else "2025-06-30"
-        assert june["leader"]["runAsOf"] == expected_as_of
-        assert sept["leader"]["runAsOf"] == expected_as_of
+        exp_as_of = "2025-09-30" if rec_run == "P2" else "2025-06-30"
+        assert june["leader"]["runAsOf"] == exp_as_of and sept["leader"]["runAsOf"] == exp_as_of
         assert june["leader"]["onThisRun"] is (rec_run == "P1")
         assert sept["leader"]["onThisRun"] is (rec_run == "P2")
-        rec_overview, other_overview = (sept, june) if rec_run == "P2" else (june, sept)
-        assert rec_overview["comparison"]["kind"] == "differs"
-        assert other_overview["comparison"] == NONE_COMP
+        rec_ov, other_ov = (sept, june) if rec_run == "P2" else (june, sept)
+        assert rec_ov["comparison"]["kind"] == "differs" and other_ov["comparison"] == NONE_COMP
 
 
-def test_5j_and_5k_d1016_private_label_and_case_kind_isolation(service: Any) -> None:
+def test_5j_and_5k_d1016_private_label_and_case_kind_isolation(app: Any) -> None:
     specs = [
         _Spec("P1", "XP", "Example P", as_of="2025-06-30", cp6_md=_cp6(HOLD_MD)),
         _Spec("P2", "XP", "Example P", as_of="2025-09-30", cp6_md=_cp6(HOLD_MD)),
-        _Spec(
-            "Q1", "XQ", "Example Q", case_kind="private", cp6_md=_cp6("Final Action Bias: Avoid.")
-        ),
+        _Spec("Q1", "XQ", "Ex Q", case_kind="private", cp6_md=_cp6("Final Action Bias: Avoid.")),
         _Spec("N1", "XN", "Example N", case_kind=None, cp6_md=_cp6(HOLD_MD)),
         _Spec("U1", "XU", "Example U", case_kind="synthetic", cp6_md=_cp6(HOLD_MD)),
     ]
-    left, right = service(None, listen=False), service(None, listen=False)
+    left, right = app(None, listen=False), app(None, listen=False)
     for case in (left, right):
         _publish(case, specs)
         case.serve()
@@ -385,7 +397,7 @@ def test_5j_and_5k_d1016_private_label_and_case_kind_isolation(service: Any) -> 
     routes = ("P1", "P2", "Q1", "N1", "U1")
     assert _read_replies(left, routes) == _read_replies(right, routes)
 
-    unchecked = service(None, listen=False)
+    unchecked = app(None, listen=False)
     _publish(unchecked, [specs[3]], checked=False)
     unchecked.serve()
     _insert_rec(unchecked, "N1", "MW", label="private", committed_at=EARLY)
@@ -393,18 +405,27 @@ def test_5j_and_5k_d1016_private_label_and_case_kind_isolation(service: Any) -> 
     assert unchecked.overview("N1")["leading"] is None
 
 
-def test_5l_5m_reader_fail_closed_single_tx_lazy_and_d1474(
-    service: Any, monkeypatch: Any, caplog: Any
-) -> None:
-    case = service(None, listen=False)
-    _publish(
-        case,
-        [
-            _Spec("P1", "XP", "Example P", as_of="2025-06-30", cp6_md=_cp6(WATCH_MD)),
-            _Spec("P2", "XP", "Example P", as_of="2025-09-30", cp6_md=_cp6(HOLD_MD)),
-            _Spec("R1", "XR", "Example R", cp6_md=_cp6(HOLD_MD)),
-        ],
-    )
+def test_5j_private_run_not_unpacked_for_public_rec(app: Any, monkeypatch: Any) -> None:
+    case = app(None, listen=False)
+    p1 = _Spec("P1", "XP", "Ex P", as_of="2025-06-30", cp6_md=_cp6(HOLD_MD))
+    p2 = _Spec("P2", "XP", "Ex P", case_kind="private", cp6_md=_cp6("Final Action Bias: Avoid."))
+    _publish(case, [p1, p2])
+    case.serve()
+    _insert_rec(case, "P1", "MW")
+    seen = _spy_payload(monkeypatch)
+    marks = case.marks()
+    assert seen == ["P1"] and not marks["issuers"]["P2"]["differs"]
+    assert not marks["runs"]["P2"]["differs"]
+    seen.clear()
+    assert case.overview("P2")["leading"]["comparison"] == NONE_COMP and seen == []
+
+
+def test_5l_5m_reader_fail_closed(app: Any, monkeypatch: Any, caplog: Any) -> None:
+    case = app(None, listen=False)
+    p1 = _Spec("P1", "XP", "Example P", as_of="2025-06-30", cp6_md=_cp6(WATCH_MD))
+    p2 = _Spec("P2", "XP", "Example P", as_of="2025-09-30", cp6_md=_cp6(HOLD_MD))
+    r1 = _Spec("R1", "XR", "Example R", cp6_md=_cp6(HOLD_MD))
+    _publish(case, [p1, p2, r1])
     case.serve()
     _ok(case.add("R1", "Net debt is $450m", who="a"))
     _insert_rec(case, "P1", "Modest UW", who="a", committed_at=EARLY)
@@ -420,20 +441,12 @@ def test_5l_5m_reader_fail_closed_single_tx_lazy_and_d1474(
         assert word not in json.dumps(r1_view).lower()
 
     real_payload = library_store.get_run_payload
-    seen: list[str] = []
-
-    def spy_payload(db: sqlite3.Connection, folder: str) -> dict[str, Any] | None:
-        seen.append(folder)
-        return real_payload(db, folder)
-
-    monkeypatch.setattr(library_store, "get_run_payload", spy_payload)
+    seen = _spy_payload(monkeypatch)
     case.marks()
     assert sorted(seen) == ["P1", "P2"]
     seen.clear()
-    case.overview("R1")
-    assert seen == []
-    case.overview("P1")
-    assert seen == ["P1"]
+    assert case.overview("R1") and seen == []
+    assert case.overview("P1") and seen == ["P1"]
 
     interleaved = False
 
@@ -445,13 +458,18 @@ def test_5l_5m_reader_fail_closed_single_tx_lazy_and_d1474(
         return real_payload(db, folder)
 
     monkeypatch.setattr(library_store, "get_run_payload", racing_payload)
-    assert case.overview("P2")["leading"]["comparison"]["kind"] == "differs"
-    assert interleaved
+    assert case.overview("P2")["leading"]["comparison"]["kind"] == "differs" and interleaved
 
     monkeypatch.undo()
-    _insert_rec(case, "R1", "Hold", who="a", committed_at=LATE)
-    with caplog.at_level(logging.ERROR):
-        caplog.clear()
-        assert case.call("GET", "/marks")[0] == 500
-        assert case.call("GET", "/inputs?run=R1")[0] == 500
-    assert any(r.exc_info for r in caplog.records)
+    bad_id = _insert_rec(case, "R1", "MW", author_id=999, committed_at=LATE)
+    for err_cls in (KeyError, ValueError):
+        with caplog.at_level(logging.ERROR):
+            caplog.clear()
+            assert case.call("GET", "/marks")[0] == 500
+            assert case.call("GET", "/inputs?run=R1")[0] == 500
+        assert any(r.exc_info and r.exc_info[0] is err_cls for r in caplog.records)
+        with closing(sqlite3.connect(case.iq_path)) as db, db:
+            db.execute(
+                "UPDATE inputs SET author_id=?, grade='Hold' WHERE id=?",
+                (case.sessions["a"][0].id, bad_id),
+            )
