@@ -583,3 +583,18 @@ def test_r79_copy_order_and_concurrent_openers(folder, monkeypatch):
         assert race_calls == [(sub_live, _BACKUP)] and _meta(sub_live)["schema_version"] == "2"
         assert [p.name for p in sub.iterdir() if "before-" in p.name] == [_BACKUP]
         assert _ro_all(sub_live, "SELECT * FROM inputs ORDER BY id") == _V1_INPUT_ROWS
+
+
+def test_store_init_preserves_uncheckpointed_wal_pages(folder):
+    Store(folder)
+    live = folder / FILE
+    with install.connect(live, "ro", preserve_wal=True) as db:
+        assert str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+    chat_store.ChatStore(folder)
+    before = live.read_bytes()
+    Store(folder)
+    assert live.read_bytes() == before
+    with install.connect(live, "ro", preserve_wal=True) as db:
+        db.execute("BEGIN")
+        assert install.installed(db, live, chat_store.CHAT)
+        assert str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"

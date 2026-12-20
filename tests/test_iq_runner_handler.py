@@ -218,7 +218,8 @@ def test_a_call_for_another_session_id_is_unproven(make_rig):
 def test_the_pre_tool_hook_denies_at_the_cap_and_after_a_stop_request(make_rig):
     r, answer, _ = _nine_calls_rig(make_rig)
     assert r.wait(answer).state == "capped"
-    assert r.clients[0].sessions[0].hook_outputs == [None] * 7 + [{"permissionDecision": "deny"}]
+    deny = {"permissionDecision": "deny"}
+    assert r.clients[0].sessions[0].hook_outputs == [None] * 7 + [deny] * 2
 
     steps = (
         scripted.TurnStart("t1"),

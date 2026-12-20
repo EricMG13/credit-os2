@@ -165,7 +165,11 @@ def _wire_client(
     exe = tmp_path / "copilot-runtime"
     exe.touch()
     ruling = tmp_path / "ruling.md"
-    ruling.write_text(f"lifts: live-provider-pause\nby: u\ndate: 2026-12-20\nconfigs: {LUNA}\n")
+    ruling.write_text(
+        f"lifts: live-provider-pause\nby: user\ndate: 2026-12-20\nconfigs: {LUNA}\nscope: iq\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(adapter, "LIVE_RULINGS_ROOT", tmp_path)
     orig = adapter.check_ruling
     monkeypatch.setattr(adapter, "check_ruling", lambda c, _p, **kw: orig(c, ruling, **kw))
     server = _WireServer()
