@@ -6,12 +6,14 @@ import logging
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Mapping
-from contextlib import closing
+from collections import defaultdict
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from types import MappingProxyType
+from typing import Any, Literal
 from urllib.parse import SplitResult, parse_qs
 
 from deploy_workflow import http_base
@@ -19,12 +21,12 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import inputs
+from deploy_workflow.iq import direction, inputs, leading, model_call
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot
 
-from . import admission, market
+from . import admission, library_cards, market
 
 PREFIX = "/connected/iq"
 MAX_BODY = 16 * 1024
@@ -34,6 +36,12 @@ _FOLDER = re.compile(r"[\w. -]+")
 _WITHDRAW = re.compile(r"/inputs/([^/]+)/withdraw")
 _ASSIGN = re.compile(r"/unmatched/([^/]+)/assign")
 _NOT_FOUND = "not_found"
+_NOTE_KINDS = ("note", "research")
+_DIRECTION_WORDS: dict[direction.Direction, str] = {
+    "OW": "Overweight",
+    "MW": "Market weight",
+    "UW": "Underweight",
+}
 _MESSAGES = {
     "body_length_required": "A request body needs Content-Length.",
     "body_too_large": "A request body is at most 16 KiB.",
@@ -74,6 +82,7 @@ class Library:
     status: Literal["ready", "absent", "blocked", "unreadable"]
     runs: tuple[RunRef, ...]
     checked: bool
+    run_keys: Mapping[str, str] = MappingProxyType({})
 
     @property
     def private_runs(self) -> frozenset[str]:
@@ -115,29 +124,57 @@ def _run_ref(row: Mapping[str, str | None], *, checked: bool) -> RunRef:
     )
 
 
-def _library(layout: Layout) -> Library:
+def _begin_library(db: sqlite3.Connection, admitted: admission.AdmissionFilter) -> Library:
+    try:
+        db.execute("BEGIN")
+        rows = library_store.list_runs(
+            db,
+            exclude_folders=admitted.unfinished,
+            exclude_unreadable_stems=admitted.unreadable_stems,
+        )
+        meta = library_store.read_meta(db)
+        marker = meta.get("case_kind_checked_by")
+        checked = bool(marker) and marker == meta.get("publisher_code_digest")
+        runs = tuple(_run_ref(row, checked=checked) for row in rows)
+        keys = MappingProxyType({str(row["folder"]): str(row["run_key"]) for row in rows})
+        return Library("ready", runs, checked, keys)
+    except (library_store.LibraryStoreError, sqlite3.Error) as error:
+        _LOG.warning("IQ library unavailable: unreadable (%s)", error)
+        return Library("unreadable", (), False)
+
+
+@contextmanager
+def _library_session(layout: Layout) -> Iterator[tuple[Library, sqlite3.Connection | None]]:
     if not admission.has_library_db(layout):
         _LOG.warning("IQ library unavailable: absent")
-        return Library("absent", (), False)
+        yield Library("absent", (), False), None
+        return
     try:
         admitted = admission.admitted_filter(layout)
         if admitted.state_blocked:
             _LOG.warning("IQ library unavailable: blocked")
-            return Library("blocked", (), False)
-        with closing(admission.open_library_ro(layout)) as db:
-            db.execute("BEGIN")
-            rows = library_store.list_runs(
-                db,
-                exclude_folders=admitted.unfinished,
-                exclude_unreadable_stems=admitted.unreadable_stems,
-            )
-            meta = library_store.read_meta(db)
-        marker = meta.get("case_kind_checked_by")
-        checked = bool(marker) and marker == meta.get("publisher_code_digest")
-        return Library("ready", tuple(_run_ref(row, checked=checked) for row in rows), checked)
+            yield Library("blocked", (), False), None
+            return
+        db = admission.open_library_ro(layout)
     except (library_store.LibraryStoreError, sqlite3.Error) as error:
         _LOG.warning("IQ library unavailable: unreadable (%s)", error)
-        return Library("unreadable", (), False)
+        yield Library("unreadable", (), False), None
+        return
+    with closing(db):
+        library = _begin_library(db, admitted)
+        try:
+            yield library, db if library.status == "ready" else None
+        finally:
+            if db.in_transaction:
+                try:
+                    db.execute("ROLLBACK")
+                except sqlite3.Error as error:
+                    _LOG.warning("IQ library rollback failed (%s).", type(error).__name__)
+
+
+def _library(layout: Layout) -> Library:
+    with _library_session(layout) as (library, _):
+        return library
 
 
 def _require_library(layout: Layout) -> Library:
@@ -145,6 +182,14 @@ def _require_library(layout: Layout) -> Library:
     if library.status != "ready":
         raise _error(409, "library_unavailable")
     return library
+
+
+@contextmanager
+def _require_library_session(layout: Layout) -> Iterator[tuple[Library, sqlite3.Connection]]:
+    with _library_session(layout) as (library, db):
+        if library.status != "ready" or db is None:
+            raise _error(409, "library_unavailable")
+        yield library, db
 
 
 def _find_run(library: Library, value: object) -> RunRef | None:
@@ -278,29 +323,136 @@ def _can_write(account: Account) -> bool:
     return account.profile_type in {"analyst", "admin"}
 
 
-def _get_inputs(deps: Deps, url: SplitResult, account: Account) -> http_base.Reply:
-    library = _require_library(deps.layout)
-    values = parse_qs(url.query, keep_blank_values=True).get("run", [])
-    run = _require_run(library, values[0] if len(values) == 1 else None)
-    issuer = inputs.issuer_of(run.folder, library.runs)
-    snap = deps.store.snapshot(library.private_runs)
-    rows = sorted(_public_inputs(snap, issuer.key), key=_input_order, reverse=True)
-    viewer = _view(deps, account, library, run.folder)
-    notes = [row for row in rows if row.kind != "reviewed" and row.state == "published"]
-    withdrawn = [row for row in rows if row.kind != "reviewed" and row.state == "withdrawn"]
-    reviews = sorted(_reviews(run, rows, snap), key=_input_order, reverse=True)
-    can_write = _can_write(account)
-    return http_base.Reply(
-        200,
-        {
-            "run": {"folder": run.folder, "asOf": run.as_of, "latest": run == issuer.runs[0]},
-            "canWrite": can_write,
-            "canNote": can_write and run.label == "public",
-            "notes": [_published(row, viewer) for row in notes],
-            "withdrawn": [_withdrawn(row, viewer) for row in withdrawn],
-            "reviewed": [_reviewed(row, viewer) for row in reviews],
-        },
+def _published_rec(row: InputRow, viewer: _View) -> ReplyBody:
+    return _reviewed(row, viewer) | {
+        "runAsOf": row.run_as_of,
+        "runAvailable": row.run_id in viewer.folders,
+        "onThisRun": row.run_id == viewer.folder,
+        "grade": row.grade,
+    }
+
+
+def _follower(row: InputRow, agrees: bool, viewer: _View) -> ReplyBody:
+    verb = "Agrees" if agrees else "Differs"
+    author_name = viewer.names[row.author_id]
+    return _published_rec(row, viewer) | {
+        "agrees": agrees,
+        "label": f"{verb}: {row.grade}, {author_name}",
+    }
+
+
+def _cp6_sections(
+    payload: dict[str, Any], output: dict[str, Any] | None
+) -> list[dict[str, Any]] | None:
+    if output is None or output.get("parseError"):
+        return None
+    sha256 = output.get("sha256")
+    handoffs = payload.get("handoffs")
+    if not isinstance(sha256, str) or not sha256 or not isinstance(handoffs, dict):
+        return None
+    sections = handoffs.get(sha256)
+    if not isinstance(sections, list) or library_cards._blocked(output, sections):
+        return None
+    return sections
+
+
+def _read_model_call(
+    db: sqlite3.Connection, run: RunRef, run_key: str
+) -> direction.ModelCall | None:
+    if run.label != "public":
+        return None
+    payload = library_store.get_run_payload(db, run.folder)
+    if payload is None:
+        return None
+    run_record = payload.get("run")
+    if not isinstance(run_record, dict):
+        return None
+    modules = run_record.get("modules")
+    if not isinstance(modules, dict) or not isinstance(modules.get("CP-6"), dict):
+        return None
+    output = library_cards._designated_output(payload, run_record, run_key, "CP-6")
+    sections = _cp6_sections(payload, output)
+    if sections is None:
+        return None
+    return model_call.read_call(
+        sections, portfolio=run_record.get("pathway") == "portfolio_decision"
     )
+
+
+def _comparison(grade: str, call: direction.ModelCall | None) -> ReplyBody:
+    outcome = direction.compare(grade, call)
+    if isinstance(outcome, direction.NoModelCall):
+        return {"kind": "none", "text": "No model call to compare"}
+    if isinstance(outcome, direction.Agrees):
+        word = _DIRECTION_WORDS[outcome.direction]
+        return {
+            "kind": "agrees",
+            "direction": outcome.direction,
+            "text": f"Agrees with the model: {word}",
+            "computed": True,
+        }
+    word = _DIRECTION_WORDS[outcome.analyst]
+    return {
+        "kind": "differs",
+        "analyst": outcome.analyst,
+        "modelValue": outcome.model_value,
+        "text": f"Differs from the model: analyst {word}, model {outcome.model_value}",
+        "computed": True,
+    }
+
+
+def _leading_reply(
+    db: sqlite3.Connection, run: RunRef, rows: list[InputRow], viewer: _View, run_key: str
+) -> ReplyBody | None:
+    lead = leading.leading([row for row in rows if row.state == "published"])
+    withdrawn_recs = [
+        row for row in rows if row.kind == "recommendation" and row.state == "withdrawn"
+    ]
+    if lead is None and not withdrawn_recs:
+        return None
+    if lead is None:
+        return {
+            "leader": None,
+            "comparison": None,
+            "followers": [],
+            "withdrawn": [_withdrawn(row, viewer) for row in withdrawn_recs],
+        }
+    by_id = {row.id: row for row in rows if row.kind == "recommendation"}
+    leader_row = by_id[lead.leader.id]
+    call = _read_model_call(db, run, run_key)
+    return {
+        "leader": _published_rec(leader_row, viewer),
+        "comparison": _comparison(leader_row.grade or "", call),
+        "followers": [_follower(by_id[f.row.id], f.agrees, viewer) for f in lead.others],
+        "withdrawn": [_withdrawn(row, viewer) for row in withdrawn_recs],
+    }
+
+
+def _get_inputs(deps: Deps, url: SplitResult, account: Account) -> http_base.Reply:
+    with _require_library_session(deps.layout) as (library, db):
+        values = parse_qs(url.query, keep_blank_values=True).get("run", [])
+        run = _require_run(library, values[0] if len(values) == 1 else None)
+        issuer = inputs.issuer_of(run.folder, library.runs)
+        snap = deps.store.snapshot(library.private_runs)
+        rows = sorted(_public_inputs(snap, issuer.key), key=_input_order, reverse=True)
+        viewer = _view(deps, account, library, run.folder)
+        notes = [row for row in rows if row.kind in _NOTE_KINDS and row.state == "published"]
+        withdrawn = [row for row in rows if row.kind in _NOTE_KINDS and row.state == "withdrawn"]
+        reviews = sorted(_reviews(run, rows, snap), key=_input_order, reverse=True)
+        can_write = _can_write(account)
+        run_key = library.run_keys.get(run.folder, run.folder)
+        return http_base.Reply(
+            200,
+            {
+                "run": {"folder": run.folder, "asOf": run.as_of, "latest": run == issuer.runs[0]},
+                "canWrite": can_write,
+                "canNote": can_write and run.label == "public",
+                "notes": [_published(row, viewer) for row in notes],
+                "withdrawn": [_withdrawn(row, viewer) for row in withdrawn],
+                "reviewed": [_reviewed(row, viewer) for row in reviews],
+                "leading": _leading_reply(db, run, rows, viewer, run_key),
+            },
+        )
 
 
 def _badge(mark: inputs.Mark, viewer: _View) -> ReplyBody:
@@ -309,30 +461,64 @@ def _badge(mark: inputs.Mark, viewer: _View) -> ReplyBody:
         if mark.author_id is not None
         else {"name": None, "initials": None}
     )
-    return {"kind": mark.kind, "dashed": mark.dashed, "others": mark.others, **author}
+    return {
+        "kind": mark.kind,
+        "dashed": mark.dashed,
+        "others": mark.others,
+        "differs": mark.differs,
+        **author,
+    }
+
+
+def _model_calls(
+    db: sqlite3.Connection,
+    issuers: Mapping[str, inputs.Issuer],
+    snap: Snapshot,
+    run_keys: Mapping[str, str],
+) -> dict[str, direction.ModelCall | None]:
+    calls: dict[str, direction.ModelCall | None] = {}
+    recs_by_topic: dict[int, set[str]] = defaultdict(set)
+    for row in snap.inputs:
+        if row.kind == "recommendation" and row.state == "published" and row.label == "public":
+            recs_by_topic[row.topic_id].add(row.run_id)
+    for key, group in issuers.items():
+        topic = inputs.topic_for(key, snap)
+        rec_runs = recs_by_topic.get(topic.id) if topic is not None else None
+        if not rec_runs:
+            continue
+        for index, run in enumerate(group.runs):
+            if run.label != "public":
+                continue
+            if (index == 0 or run.folder in rec_runs) and run.folder not in calls:
+                run_key = run_keys.get(run.folder, run.folder)
+                calls[run.folder] = _read_model_call(db, run, run_key)
+    return calls
 
 
 def _get_marks(deps: Deps, account: Account) -> http_base.Reply:
-    library = _require_library(deps.layout)
-    snap = deps.store.snapshot(library.private_runs)
-    viewer = _view(deps, account, library)
-    issuers = inputs.issuers(library.runs)
-    latest = {
-        run.folder: issuer.runs[0].folder for issuer in issuers.values() for run in issuer.runs
-    }
-    return http_base.Reply(
-        200,
-        {
-            "issuers": {
-                item.latest: {**_badge(item.mark, viewer), "has": item.has, "needs": item.needs}
-                for item in inputs.issuer_marks(library.runs, snap).values()
+    with _require_library_session(deps.layout) as (library, db):
+        snap = deps.store.snapshot(library.private_runs)
+        viewer = _view(deps, account, library)
+        issuers = inputs.issuers(library.runs)
+        calls = _model_calls(db, issuers, snap, library.run_keys)
+        latest = {
+            run.folder: issuer.runs[0].folder for issuer in issuers.values() for run in issuer.runs
+        }
+        return http_base.Reply(
+            200,
+            {
+                "issuers": {
+                    item.latest: {**_badge(item.mark, viewer), "has": item.has, "needs": item.needs}
+                    for item in inputs.issuer_marks(library.runs, snap, model_calls=calls).values()
+                },
+                "runs": {
+                    folder: {**_badge(mark, viewer), "latestRun": latest[folder]}
+                    for folder, mark in inputs.run_marks(
+                        library.runs, snap, model_calls=calls
+                    ).items()
+                },
             },
-            "runs": {
-                folder: {**_badge(mark, viewer), "latestRun": latest[folder]}
-                for folder, mark in inputs.run_marks(library.runs, snap).items()
-            },
-        },
-    )
+        )
 
 
 def _add(deps: Deps, run: RunRef, library: Library, new: iq_store.NewInput) -> tuple[Row, bool]:
