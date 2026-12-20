@@ -45,6 +45,7 @@ from deploy_workflow.iq import chat as iq_chat_model
 from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
 from deploy_workflow.iq import install, schema_1b, session_locks
+from deploy_workflow.iq import queue_schema as iq_queue_schema
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq import spend as iq_spend
@@ -1624,6 +1625,7 @@ def _open_iq(
         chat_store = ChatStore(accounts)
         install.ensure(accounts, schema_1b.FAMILY)
         install.ensure(accounts, iq_forks.FAMILY)
+        install.ensure(accounts, iq_queue_schema.FAMILY)
         return iq_routes.Deps(store, layout, accounts, desk), chat_store
     except iq_store.StoreRefused as error:
         logging.getLogger(__name__).error("IQ store refused: %s", error)
