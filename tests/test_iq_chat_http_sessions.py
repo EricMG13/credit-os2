@@ -37,7 +37,6 @@ from react_frontend import iq_chat, iq_tools
 IQ = "/connected/iq"
 UNKNOWN_HEX = "0" * 32
 ACTIVE: set[str] = {"1a-31"}
-CALLERS: tuple[str, ...] = tuple(f.name for f in fields(MatrixRow)[3:])
 
 type Outcome = tuple[int, str | None] | None
 
@@ -59,6 +58,9 @@ class MatrixRow:
     demoted_owner: Outcome
     unknown_id: Outcome
     iq_off: Outcome
+
+
+CALLERS: tuple[str, ...] = tuple(f.name for f in fields(MatrixRow)[3:])
 
 
 def _open_iq_row(tag: str, method: str, route: str, ok_status: int) -> MatrixRow:
@@ -346,7 +348,8 @@ def _seed_matrix_state(case: Case, admin_key: str) -> str:
 def _seed_open_stop(case: Case, account_id: int) -> int:
     with ChatStore(case.folder).write() as db:
         existing = db.execute(
-            "SELECT id FROM stops WHERE account_id = ? AND state = 'open' LIMIT 1",
+            "SELECT id FROM stops WHERE account_id = ? AND cause = 'charge above its hold' "
+            "AND month IS NULL AND state = 'open' LIMIT 1",
             (account_id,),
         ).fetchone()
         if existing is not None:
