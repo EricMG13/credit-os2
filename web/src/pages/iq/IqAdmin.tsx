@@ -40,7 +40,6 @@ function IqOffState({ reason }: { reason?: string }) {
           <p className="text-small text-[var(--cs-ink-secondary)]">{reasonSentence}</p>
         )}
       </section>
-      <McpServers readOnly={readOnly} />
     </AdminFrame>
   );
 }
@@ -50,7 +49,9 @@ function LoadErrorState({ message, onRetry }: { message: string; onRetry: () => 
     <AdminFrame>
       <section role="alert" className="cs-ops-card flex flex-col items-start gap-3 shadow-none">
         <p className="text-body text-[var(--color-error-text)]">{message}</p>
-        <Button type="button" size="sm" color="secondary" onPress={onRetry}>Retry</Button>
+        <Button type="button" size="sm" color="secondary" onPress={onRetry}>
+          Retry
+        </Button>
       </section>
     </AdminFrame>
   );
@@ -152,11 +153,21 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
             >
               <thead>
                 <tr className={HEADER_ROW}>
-                  <th scope="col" className="py-2 pr-3 font-medium">Analyst</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Cause</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Month</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Opened</th>
-                  <th scope="col" className="py-2 pl-3 font-medium">Action</th>
+                  <th scope="col" className="py-2 pr-3 font-medium">
+                    Analyst
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Cause
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Month
+                  </th>
+                  <th scope="col" className="px-3 py-2 font-medium">
+                    Opened
+                  </th>
+                  <th scope="col" className="py-2 pl-3 font-medium">
+                    Action
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--cs-border)]">
@@ -210,7 +221,6 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
           </div>
         )}
       </section>
-      <McpServers readOnly={readOnly} />
     </AdminFrame>
   );
 }

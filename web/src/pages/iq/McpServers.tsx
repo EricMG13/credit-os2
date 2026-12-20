@@ -103,9 +103,13 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
 
   return (
     <section aria-labelledby="iq-mcp-title" className="cs-ops-card flex flex-col gap-4">
-      <h2 id="iq-mcp-title" className="text-h4 font-semibold text-[var(--cs-ink)]">MCP servers</h2>
+      <h2 id="iq-mcp-title" className="text-h4 font-semibold text-[var(--cs-ink)]">
+        MCP servers
+      </h2>
       {actionError !== null && (
-        <p role="alert" className="text-small text-[var(--color-error-text)]">{actionError}</p>
+        <p role="alert" className="text-small text-[var(--color-error-text)]">
+          {actionError}
+        </p>
       )}
       <form
         className="flex flex-wrap items-end gap-3"
@@ -175,27 +179,29 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
                         {priv ? "Private" : "Public"}
                       </Badge>
                     </td>
-                    <td className="flex flex-wrap items-center gap-2 py-2.5 pl-3">
-                      <input
-                        value={reason}
-                        aria-label={`Reason to remove ${row.name}`}
-                        placeholder="Reason to remove"
-                        onChange={(e) => {
-                          setReasons((p) => ({ ...p, [row.id]: e.target.value }));
-                        }}
-                        className={`${FIELD} w-48`}
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        color="secondary"
-                        isDisabled={!reason.trim() || submittingIds.has(row.id)}
-                        onPress={() => {
-                          void handleRemove(row);
-                        }}
-                      >
-                        Remove
-                      </Button>
+                    <td className="py-2.5 pl-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          value={reason}
+                          aria-label={`Reason to remove ${row.name}`}
+                          placeholder="Reason to remove"
+                          onChange={(e) => {
+                            setReasons((p) => ({ ...p, [row.id]: e.target.value }));
+                          }}
+                          className={`${FIELD} w-48`}
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          color="secondary"
+                          isDisabled={!reason.trim() || submittingIds.has(row.id)}
+                          onPress={() => {
+                            void handleRemove(row);
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 );

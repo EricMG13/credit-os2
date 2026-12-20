@@ -72,9 +72,7 @@ def _seed_1b(accounts_dir: Path, admin_id: int, now: datetime) -> str:
     return created.id
 
 
-def _serve(
-    root: Path, accounts: Path, web: Path | None, port: int, admin: tuple[int, str]
-) -> None:
+def _serve(root: Path, accounts: Path, web: Path | None, port: int, admin: tuple[int, str]) -> None:
     admin_id, token = admin
     for key in (
         "OPENAI_API_KEY",
@@ -86,7 +84,12 @@ def _serve(
         os.environ.pop(key, None)
     factory = iq_scripted_runtime.factory(lambda _text: iq_scripted_runtime.Script([]))
     with make_server(
-        root, web=web, port=port, environ={}, sign_in=True, accounts_dir=accounts,
+        root,
+        web=web,
+        port=port,
+        environ={},
+        sign_in=True,
+        accounts_dir=accounts,
         iq_client_factory=factory,
     ) as server:
         session_id = _seed_1b(accounts, admin_id, datetime.now(UTC))

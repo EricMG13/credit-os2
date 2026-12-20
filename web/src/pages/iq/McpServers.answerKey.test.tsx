@@ -129,7 +129,7 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
       });
     });
     expect(await screen.findByText("research")).toBeVisible();
-    expect(screen.getByText("Private")).toBeVisible();
+    expect(within(screen.getByRole("table")).getByText("Private")).toBeVisible();
     expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
   });
 
@@ -182,7 +182,12 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
       expect(screen.queryByText("alpha")).toBeNull();
     });
     expect(b2).toBeDisabled();
-    rem2.resolve(Response.json({ error: "revision_conflict", message: "Changed elsewhere." }, 409));
+    rem2.resolve(
+      Response.json(
+        { error: "revision_conflict", message: "Changed elsewhere." },
+        { status: 409 },
+      ),
+    );
     expect(await screen.findByText("Changed elsewhere.")).toBeVisible();
     expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
   });

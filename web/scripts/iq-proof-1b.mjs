@@ -49,7 +49,13 @@ async function startSeedService(resources) {
       new Promise((_, rej) => (timer = setTimeout(() => rej(new Error("seed timeout")), 30000))),
       exited.then((c) => Promise.reject(new Error(`seed exited (${c}). ${stderr}`))),
     ]);
-    const parsed = JSON.parse(line);
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      // A JSON parser's error can quote the session token in a truncated announcement.
+      throw new Error("Invalid JSON from the IQ 1b proof service");
+    }
     assert.match(parsed?.endpoint ?? "", /^http:\/\/127\.0\.0\.1:\d+\/$/u);
     assert.match(parsed?.token ?? "", /^[\w-]{43}$/u);
     assert.match(parsed?.sessionId ?? "", /^[0-9a-f]{32}$/u);
@@ -75,9 +81,14 @@ async function prepareOutDir() {
 
 async function checkThemeContrast(page, route) {
   for (const theme of ["dark", "dim", "light"]) {
-    await page.evaluate((t) => {
+    await page.evaluate(async (t) => {
       localStorage.setItem("credit-os:theme", t);
       document.documentElement.setAttribute("data-theme", t);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      for (const a of document.getAnimations()) {
+        if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish();
+      }
+      await new Promise((r) => requestAnimationFrame(r));
     }, theme);
     const problems = await page.evaluate((active) => {
       const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -158,9 +169,12 @@ async function verifyMemory(context, endpoint, outDir, errors) {
     await finishRoute(p, "/iq/memory", outDir, "1b-memory.png");
     const pubItem = p.getByRole("listitem").filter({ hasText: pub });
     await btn(pubItem, "Edit").click();
+    const editingItem = p
+      .getByRole("listitem")
+      .filter({ has: p.getByRole("textbox", { name: "Memory text", exact: true }) });
     const edited = "Example P covenants tighten above 4.25x net leverage.";
-    await pubItem.getByRole("textbox").fill(edited);
-    await btn(pubItem, "Save").click();
+    await editingItem.getByRole("textbox", { name: "Memory text", exact: true }).fill(edited);
+    await btn(editingItem, "Save").click();
     await has(p, edited);
     await btn(p.getByRole("listitem").filter({ hasText: edited }), "Remove").click();
     await p.getByText(edited, { exact: true }).waitFor({ state: "detached" });
@@ -188,12 +202,17 @@ async function verifySession(context, endpoint, sid, outDir, errors) {
 
 async function verifyAdminNoMcp(context, endpoint, outDir, errors) {
   await run(await openGuarded(context, null, errors, true), async (page) => {
-    const mcpReply = page.waitForResponse(
-      (res) => new URL(res.url()).pathname === "/connected/iq/admin/mcp-servers",
-    );
+    const mcpReply = page
+      .waitForResponse((res) => new URL(res.url()).pathname === "/connected/iq/admin/mcp-servers")
+      .then(
+        (res) => ({ ok: true, res }),
+        (error) => ({ ok: false, error }),
+      );
     await page.goto(new URL("/iq/admin", endpoint).href);
     await park(page);
-    assert.equal((await mcpReply).status(), 409);
+    const outcome = await mcpReply;
+    if (!outcome.ok) throw outcome.error;
+    assert.equal(outcome.res.status(), 409);
     await Promise.all([
       page.getByRole("heading", { level: 1, name: "IQ administration", exact: true }).waitFor(),
       has(page, "No active stops."),
@@ -222,10 +241,24 @@ await context.addCookies([
   { name: "credit_os_session", value: token, url: endpoint, httpOnly: true },
 ]);
 const errors = [];
-await runGuarded(async () => {
-  await verifyMemory(context, endpoint, outDir, errors);
-  await verifySession(context, endpoint, sessionId, outDir, errors);
-  await verifyAdminNoMcp(context, endpoint, outDir, errors);
-}, [guard]);
+await runGuarded(
+  async () => {
+    await verifyMemory(context, endpoint, outDir, errors);
+    await verifySession(context, endpoint, sessionId, outDir, errors);
+    await verifyAdminNoMcp(context, endpoint, outDir, errors);
+  },
+  [
+    guard,
+    {
+      assertOffline() {
+        assert.equal(
+          proxy.attempts.length,
+          0,
+          `Non-loopback proxy requests attempted: ${JSON.stringify(proxy.attempts)}`,
+        );
+      },
+    },
+  ],
+);
 assert.deepEqual(errors, [], "Expected zero browser console or page errors");
 console.log(`PASS iq-proof-1b (${outDir})`);
