@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from deploy_workflow.accounts import store as accounts
+from deploy_workflow.iq import topic_keys
 
 FILE = "iq.db"
 SCHEMA_VERSION = 2
@@ -131,9 +132,9 @@ class InputRow:
     kind: str
     author_id: int
     text: str | None
-    run_id: str
+    run_id: str | None
     run_as_of: str | None
-    run_digest: str
+    run_digest: str | None
     run_case_kind: str | None
     label: str
     state: str
@@ -150,9 +151,9 @@ class NewInput:
     kind: str
     author_id: int
     text: str | None
-    run_id: str
+    run_id: str | None
     run_as_of: str | None
-    run_digest: str
+    run_digest: str | None
     run_case_kind: str | None
     label: str
 
@@ -352,10 +353,32 @@ def _topic_for(db: sqlite3.Connection, key: str) -> Topic | None:
 
 
 def _make_topic(db: sqlite3.Connection, key: str) -> Topic:
+    kind = topic_keys.kind_of(key)
     row = db.execute(
-        "INSERT INTO topics (key, rev, kind) VALUES (?, 0, 'issuer') RETURNING id", (key,)
+        "INSERT INTO topics (key, rev, kind) VALUES (?, 0, ?) RETURNING id", (key, kind)
     ).fetchone()
     return Topic(row[0], key, 0)
+
+
+def _require_issuer_key(key: str) -> None:
+    if topic_keys.kind_of(key) != "issuer":
+        raise ValueError("Only issuer topics can be moved.")
+
+
+def _validate_add(key: str, new: NewInput) -> None:
+    topic_kind = topic_keys.kind_of(key)
+    if topic_kind == "issuer":
+        if new.run_id is None or new.run_digest is None:
+            raise ValueError("The run reference and digest are required.")
+    elif topic_kind in ("sector", "industry"):
+        run_fields = (new.run_id, new.run_as_of, new.run_digest, new.run_case_kind)
+        if any(field is not None for field in run_fields):
+            raise ValueError("A sector or industry input cannot carry a run reference.")
+        if new.kind == "reviewed":
+            raise ValueError("A sector or industry topic cannot hold a reviewed mark.")
+    else:
+        raise ValueError("Unknown topic kind.")
+    _checked_text(new.text)
 
 
 class Store:
@@ -459,11 +482,7 @@ class Store:
             return Snapshot(topics, inputs, tuple(RunMark(**dict(row)) for row in marks))
 
     def add(self, key: str, new: NewInput, *, now: datetime) -> tuple[InputRow, bool]:
-        run_id: object = new.run_id
-        run_digest: object = new.run_digest
-        if run_id is None or run_digest is None:
-            raise ValueError("The run reference and digest are required.")
-        _checked_text(new.text)
+        _validate_add(key, new)
         with self._write() as db:
             if new.kind == "reviewed":
                 existing = db.execute(
@@ -510,11 +529,13 @@ class Store:
         reason: str,
         now: datetime,
     ) -> Topic:
+        _require_issuer_key(target_key)
         with self._write() as db:
             found = db.execute("SELECT id, key, rev FROM topics WHERE id = ?", (source,)).fetchone()
             if found is None:
                 raise Missing("The source topic does not exist.")
             origin = Topic(*found)
+            _require_issuer_key(origin.key)
             dest = _topic_for(db, target_key)
             current = None if dest is None else (dest.id, dest.rev)
             if origin.rev != source_rev or target != current:

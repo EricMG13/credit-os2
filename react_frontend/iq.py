@@ -479,7 +479,12 @@ def _model_calls(
     calls: dict[str, direction.ModelCall | None] = {}
     recs_by_topic: dict[int, set[str]] = defaultdict(set)
     for row in snap.inputs:
-        if row.kind == "recommendation" and row.state == "published" and row.label == "public":
+        if (
+            row.kind == "recommendation"
+            and row.state == "published"
+            and row.label == "public"
+            and row.run_id is not None
+        ):
             recs_by_topic[row.topic_id].add(row.run_id)
     for key, group in issuers.items():
         topic = inputs.topic_for(key, snap)
