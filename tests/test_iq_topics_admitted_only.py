@@ -306,3 +306,36 @@ def test_r74_a_signal_link_under_a_key_only_the_whole_library_makes_is_not_read(
         assert not [i for i in identities if i.key == "id:x"]
         assert not [i for i in identities if "Example T" in (i.name, *i.aliases)]
     assert len(ident) == 3
+
+
+def test_b18_f11_members_reads_signal_db_without_writes_or_mkdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    absent = tmp_path / "absent"
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk_absent = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    got_absent = iq_topics.members(issuers, desk_absent, P_PUB, absent)
+    assert got_absent.status == "ready"
+    assert not absent.exists()
+
+    live = tmp_path / "live"
+    with closing(signal_store.open_db(live)) as db:
+        one = signal_issuers.add_issuer(
+            db, signal_issuers.Form("Example P", ("Signal Alias",)), "Example Admin"
+        )
+        signal_issuers.set_library_key(db, one, "id:p")
+    signal_dir = live / "signal"
+    db_file = signal_dir / "signal.db"
+    open_calls = _wrap(monkeypatch, signal_store, "open_db")
+    desk_live = _desk_of(B1, **{"id:p": (FIGI1, ("example p", "p", "signal alias"))})
+    signal_dir.chmod(0o555)
+    db_file.chmod(0o444)
+    try:
+        got = iq_topics.members(issuers, desk_live, P_PUB, live)
+    finally:
+        signal_dir.chmod(0o700)
+        db_file.chmod(0o600)
+    assert got.by_topic == A1_BY_P
+    assert any(kwargs.get("read_only") is True for _, kwargs, _ in open_calls)
+    assert not (signal_dir / "signal.db-wal").exists()
+    assert not (signal_dir / "signal.db-shm").exists()

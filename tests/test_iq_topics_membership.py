@@ -262,3 +262,35 @@ def test_issuer_name_counts_only_when_a_run_records_a_name() -> None:
     assert got.by_topic["sector:Sector A1"] == ("id:p",)
     row = (_row(2, "Other Name", A1),)
     assert _members({"id:p": issuer}, _desk(_snap(*row))).by_topic == got.by_topic
+
+
+def test_b14_f9_catalogue_excludes_control_character_entries() -> None:
+    rows = (
+        _row(2, "Example P", {"Industry": "Industry\nA", "Sector": "Sector\tA1"}),
+        _row(3, "Example Q", A1),
+    )
+    got = _members({"id:p": ISSUERS["id:p"], "id:q": ISSUERS["id:q"]}, _desk(_snap(*rows)))
+    assert got.catalogue == topic_keys.Catalogue(("Industry A",), ("Sector A1",))
+
+    bad_only = (_row(2, "Example P", {"Industry": "Bad\x00Ind", "Sector": "Bad\rSec"}),)
+    empty = _members({"id:p": ISSUERS["id:p"]}, _desk(_snap(*bad_only)))
+    assert empty.catalogue == topic_keys.Catalogue((), ())
+
+
+def test_b14_f10_membership_by_topic_is_immutable() -> None:
+    unavailable = iq_topics.members(ISSUERS, None, None, None)
+    ready = _members({"id:p": ISSUERS["id:p"]}, _desk(_snap(*ROWS[:1])))
+    for mapping in (iq_topics._UNAVAILABLE.by_topic, unavailable.by_topic, ready.by_topic):
+        with pytest.raises(TypeError):
+            cast("dict[str, Any]", mapping)["x"] = ("id:p",)
+
+
+def test_b18_f14_empty_runs_issuer_is_marked_unplaceable() -> None:
+    empty = inputs.Issuer("id:empty", "Example Empty", ())
+    issuers = {"id:empty": empty, "id:p": ISSUERS["id:p"]}
+    publication = _pub_of({"id:p": ISSUERS["id:p"]})
+    admitted = iq_topics._admitted_publication(publication, issuers)
+    _, unplaceable = iq_topics._place(issuers, admitted, _snap(*ROWS[:1]), {})
+    assert "id:empty" in unplaceable
+    got = iq_topics.members(issuers, _desk(_snap(*ROWS[:1])), publication, None)
+    assert got.by_topic == {"industry:Industry A": ("id:p",), "sector:Sector A1": ("id:p",)}

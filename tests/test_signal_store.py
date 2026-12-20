@@ -429,3 +429,19 @@ def test_the_service_names_the_remedy_when_it_cannot_open_the_store(tmp_path):
     said = str(refused.value)
     assert said.startswith(f"cannot open the store under {tmp_path}: the store at schema version 5")
     assert "delete the development store" in said
+
+
+def test_open_db_read_only_refuses_writes_and_does_not_create(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with pytest.raises(StoreError):
+        open_db(missing, read_only=True)
+    assert not missing.exists()
+
+    open_db(tmp_path).close()
+    ro = open_db(tmp_path, read_only=True)
+    try:
+        assert ro.execute("SELECT COUNT(*) FROM sources").fetchone()[0] == 0
+        with pytest.raises(sqlite3.OperationalError):
+            ro.execute("INSERT INTO meta(key, value) VALUES('k', 'v')")
+    finally:
+        ro.close()

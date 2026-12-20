@@ -10,6 +10,7 @@ import re
 import sqlite3
 import stat
 import string
+import sys
 import time
 import unicodedata
 from collections.abc import Callable, Iterator, Sequence
@@ -989,13 +990,52 @@ def _enable_wal(db: sqlite3.Connection) -> None:
         raise StoreError(f"could not enable WAL mode; database reports {mode!r}")
 
 
-def open_db(root: Path) -> sqlite3.Connection:
-    """Open (creating if needed) `<root>/signal/signal.db` and apply migrations; StoreError for a
-    store this build's migrations did not make (``_check_made_here``)."""
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _is_non_writable_dir(directory: Path) -> bool:
+    if sys.platform == "win32":
+        return False
+    st_rdonly = int(getattr(os, "ST_RDONLY", 0))
+    if st_rdonly and (os.statvfs(directory).f_flag & st_rdonly):
+        return True
+    return (stat.S_IMODE(directory.lstat().st_mode) & 0o222) == 0
+
+
+def _read_only_query(path: Path) -> str:
+    has_sidecars = any(
+        path.with_name(f"{path.name}-{suffix}").exists(follow_symlinks=False)
+        for suffix in ("wal", "shm")
+    )
+    if has_sidecars or os.access(path.parent, os.W_OK) or not _is_non_writable_dir(path.parent):
+        return "mode=ro"
+    return "mode=ro&immutable=1"
+
+
+def _open_read_only(folder: Path, path: Path) -> sqlite3.Connection:
+    if not path.is_file():
+        raise StoreError(f"there is no signal store at {path}")
+    abs_path = Path(os.path.abspath(path))
+    uri = f"{abs_path.as_uri()}?{_read_only_query(abs_path)}"
+    db = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA foreign_keys=ON")
+        _check_made_here(db, folder)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+def open_db(root: Path, *, read_only: bool = False) -> sqlite3.Connection:
+    """Open (creating if needed unless `read_only=True`) `<root>/signal/signal.db` and apply
+    migrations; StoreError for a store this build's migrations did not make (``_check_made_here``).
+    """
     folder = root / "signal"
-    folder.mkdir(mode=0o700, exist_ok=True)
     path = folder / "signal.db"
+    if read_only:
+        return _open_read_only(folder, path)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700, exist_ok=True)
     if os.name != "nt":
         # SQLite copies the database mode to new WAL and shared-memory sidecars.
         with suppress(FileExistsError):
