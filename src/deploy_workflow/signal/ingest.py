@@ -337,7 +337,7 @@ def health(db: sqlite3.Connection, source_id: int, now: datetime) -> Health:
     newest = db.execute(_NEWEST, {"source": source_id}).fetchone()[0]
     last_item = None if newest is None else datetime.fromisoformat(newest)
     weeks = _per_week(db, source_id, now)
-    previous = last_check(db, source_id)
+    previous = last_check(db, source_id, as_of=now)
     if previous is None:
         return Health("never checked", None, last_item, weeks, "")
     checked = datetime.fromisoformat(previous["at"])

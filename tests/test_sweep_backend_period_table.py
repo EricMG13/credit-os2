@@ -47,3 +47,19 @@ def test_an_ordinary_table_is_unchanged() -> None:
     )
     assert [p.label for p in found] == ["FY2024", "Q1 2025"]
     assert [x["period"] for x in left] == ["YTD"]
+
+
+def test_whitespace_padded_matching_end_dates_do_not_conflict() -> None:
+    found, left = cp.from_period_table(
+        _sections(("FY2025", "a", "2025-12-31"), ("FY2025", "b", "2025-12-31 "))
+    )
+    assert found == [cp.Period("FY2025", "FY", date(2025, 12, 31))]
+    assert left == []
+
+
+def test_valid_and_unparseable_end_dates_still_conflict() -> None:
+    found, left = cp.from_period_table(
+        _sections(("FY2025", "a", "2025-12-31"), ("FY2025", "b", "not-a-date"))
+    )
+    assert found == []
+    assert left == [{"period": "FY2025", "reason": "end date conflicting"}]

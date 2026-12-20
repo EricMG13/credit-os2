@@ -3002,7 +3002,7 @@ def _named_finding(
         actual = ranked[goal.rank - 1] if goal.rank <= len(ranked) else None
         if not any(folded(s) == folded(name) for s in found.sectors):
             problem = f"names the sector {name}, which no holding is in"
-        elif actual is not None and folded(actual) != folded(name):
+        elif found.value and actual is not None and folded(actual) != folded(name):
             problem = (
                 f"names {name} as the {_ordinal(goal.rank)}largest sector; in the holdings it is "
                 f"{actual} ({pct(share(found.sectors[actual], found.value))})"

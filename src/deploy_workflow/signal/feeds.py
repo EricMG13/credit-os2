@@ -340,8 +340,8 @@ def _atom_entry(entry: ET.Element) -> Entry | None:
     stamp = _text(entry, f"{_ATOM}published") or _text(entry, f"{_ATOM}updated")
     date = _iso_date(stamp) if stamp else None
     title_node = entry.find(f"{_ATOM}title")
-    title = _text(entry, f"{_ATOM}title")
-    if title_node is not None and title_node.get("type") == "html":
+    title = "".join(title_node.itertext()).strip() if title_node is not None else ""
+    if title_node is not None and (title_node.get("type") or "").lower() == "html":
         title = plain_html(title)  # type="html" is escaped markup: read it as text
     return _make(
         " ".join(title.split()),

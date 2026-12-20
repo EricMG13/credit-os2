@@ -31,7 +31,9 @@ class LoopState(Protocol):
     market_error: str | None
     logo_error: str | None
 
-    def ai_status(self, db: sqlite3.Connection, now: datetime) -> ai_gate.Status: ...
+    def ai_status(
+        self, db: sqlite3.Connection, now: datetime, purpose: str | None = None
+    ) -> ai_gate.Status: ...
 
     def shown_ai_status(self, db: sqlite3.Connection, now: datetime) -> ai_gate.Status: ...
 
