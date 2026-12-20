@@ -68,7 +68,7 @@ def valid_person(person: object) -> Person:
     if not isinstance(person, Person):
         raise values.InvalidValue("people")
     _account_id(person.id, "people")
-    if person.profile_type not in _PROFILES:
+    if type(person.profile_type) is not str or person.profile_type not in _PROFILES:
         raise values.InvalidValue("people")
     if not isinstance(person.disabled, bool):
         raise values.InvalidValue("people")

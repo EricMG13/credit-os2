@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-20 — IQ Slice 2 Task 2-5c fidelity & Batches #1–#5 (`iq/all`, D-IQ-01/D-IQ-02)
+
+- **Scope:** Merged verified IQ PRs across Batches #1–#5 (`#1107`, `#1108`, `#1114`, `#1115`, `#1117`, `#1119`, `#1121`, `#1122`, `#1129`, `#1132`, `#1138`, `#1139`, `#1143`, `#1145`, `#1146`, `#1147`, `#1148`, `#1149`, `#1150`, `#1151`, `#1152`, `#1153`, `#1154`, `#1155`, `#1156`, `#1157`, `#1158`, `#1159`, `#1160`, `#1161`, `#1162`, `#1163`, `#1166`) onto `iq/all` (`D-IQ-01` Gemini-only routes, `D-IQ-02` GitHub Actions CI only; Slot A Codex/Astra/Claude seat and `mutmut` G-6 are named gaps).
+- **2-5c (`#1146`, heads `f32daefc5`/`f467602e7`) Fidelity & Impeccable:** Dual review PASS (`mx-precise` + `mx-adversary` `0H/0M`). Live cloud Chrome `iq-proof.yml` (`50614194229` on `f32daefc5`, plus re-run on `f467602e7` after `#1142` sync) passed `web/scripts/iq-proof-order1.mjs` (`15/15` checks). All 5 real Chrome PNG captures inspected (`order1-library-marks.png`, `order1-overview-p2-differs.png`, `order1-overview-s1-agrees.png`, `order1-overview-p1-none.png`, `order1-overview-reader.png`): Library `w-20` mark slot keeps `Total lev` column alignment invariant (`0px` shift), differs amber triangle / agrees plain text / no-mark / reader 0-button invariants hold, Impeccable visual critique PASS (zero Markdown bleed, zero IQ spending `$`/`USD`), WCAG AA contrast verified across Light/Dark/Dim (`text >= 14.25:1`, `border >= 3.80:1`, amber triangle `>= 4.57:1`).
+- **Not verified:** Local pytest/vitest/Playwright (`D-IQ-02` prohibits heavy local runs), mutation testing (`G-6`), and cross-vendor Slot A reviews (`D-IQ-01`).
+
 ## 2026-12-19 — IQ slice 0 ledger (iq/all)
 
 - task=iq-s0-3 agent=mx-feature route=claude/sonnet-5.5/medium/standard fix-rounds=3 gates-first-pass=y
@@ -946,45 +952,3 @@ Reviews:
 - Fix round 1 closed all three, and the scoped Opus re-review found them CLOSED.
 
 Ledger: `task=614-review-fixes agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y`
-
-## 2026-12-12 — Factory gaps Plan 3, R-D545: restore bound to its canary start digest (finding #3, owner-approved)
-
-Branch `claude/fg3-d545-restore-binding`, off main. Answer keys `a789d11d6` (reviewer-built; only the K3.20(d) seeds amended, on owner approval). Build and fix 1 `ed374333f`. Main `d1cf272ea` merged in `ae0ba75aa`.
-
-**What it adds:**
-- A restore with no canary reviews names its canary with the pair `canary_decision_id` and `canary_trial_sha256`.
-- `restore_trial` checks two things inside `BEGIN IMMEDIATE`: the `canary-start` reason, and the `applied_trials` row.
-- Every exported restore manifest carries the trial's own binding.
-- The observer re-reads the binding under the lock.
-
-**Task reviews:**
-- `mx-precise` (Opus, high): PASS, one Low (L1).
-- Sol xhigh: R-D545-01 Medium. A reviewed restore export carried no decision, so it could clear a foreign canary with the same route.
-- `mx-adversary`: PASS, one Low (ADV-1, a binding read before the lock).
-- Fix 1 closed R-D545-01, ADV-1 and L1. The scoped Opus re-review found all CLOSED.
-
-**Finish steps:**
-- Confidence review: nothing to fix.
-- Tournament: skipped, every changed function is under 15 lines.
-- Sweep discover: one register row, nothing to repair.
-
-**Pre-merge (D539) on `ae0ba75aa`:**
-- Fable 5.2 high `mx-architect` (adversarial-reviewer): PASS, 3 Low.
-- Codex gpt-6.3-astra high: PASS, 1 Low.
-- Gemini gemini-4-neon-xhigh: PASS, 4 Low.
-
-All Lows are test-strength or documentation items, parked for the end batch.
-
-**Gates on `ae0ba75aa`, outside the sandbox, all exit 0:**
-- 402 dev, 159 sweep and 66 done-gate tests passed.
-- Quality and security: 0 findings.
-- Repo rules 33 passed; gitleaks over tracked files and PR history both clean.
-
-**Ledger lines:**
-- R-D545 keys: agent=reviewer route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a
-- R-D545: agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
-
-**Not verified:**
-- Live-ledger behaviour.
-- Manifests exported before this PR (with a lone `canary_decision_id`) are refused until re-exported.
-- Two observers racing on the same restore.

@@ -703,3 +703,37 @@ def test_the_scripted_factory_cannot_build_a_provider_client() -> None:
         "copilot.generated.session_events"
     }
     assert "real_client" not in source
+
+
+@_run
+async def test_pre_tool_deny_skips_handler_unless_enforce_hook_deny_is_false() -> None:
+    deny = AsyncMock(return_value={"permissionDecision": "deny"})
+    handler = AsyncMock(return_value="reply")
+    events = _Events()
+    client = _client(scripted.Call("c1", "find_issuer", {}), scripted.Idle())
+    session = await events.answer(client, tools=[_tool(handler)], hooks={"on_pre_tool_use": deny})
+    handler.assert_not_awaited()
+    assert events.of("external_tool.requested") == []
+    assert session.answered == {}
+    assert session.requests == 1
+    assert session.hook_outputs == [{"permissionDecision": "deny"}]
+
+    observe_events = _Events()
+    observe_client = _client(
+        scripted.Call("c1", "find_issuer", {}),
+        scripted.Idle(),
+        script_options={"enforce_hook_deny": False},
+    )
+    observe_session = await observe_events.answer(
+        observe_client, tools=[_tool(handler)], hooks={"on_pre_tool_use": deny}
+    )
+    handler.assert_awaited_once()
+    assert len(observe_events.of("external_tool.requested")) == 1
+    assert observe_session.answered == {"c1": "reply"}
+
+
+@_run
+async def test_unknown_tool_name_raises_descriptive_key_error() -> None:
+    session = await _client().create_session(tools=[])
+    with pytest.raises(KeyError, match="Unknown scripted tool 'missing_tool'"):
+        await session._call(scripted.Call("c1", "missing_tool", {}), "t1")

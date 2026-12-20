@@ -457,10 +457,10 @@ def test_the_iq_record_lifts_the_pause_for_the_five_configurations(
         "copilot-opus-high",
     )
     for config in lifted:
-        result = adapter.check_ruling(config, runtime.IQ_RULING)
+        result = adapter.check_ruling(config, runtime.IQ_RULING, scope="iq")
         assert result.date == datetime.date(2026, 12, 18)
     with pytest.raises(adapter.LivePauseInForce):
-        adapter.check_ruling("copilot-terra-high", runtime.IQ_RULING)
+        adapter.check_ruling("copilot-terra-high", runtime.IQ_RULING, scope="iq")
     with pytest.raises(runtime.RuntimeUnavailable) as caught:
         runtime.check_live("copilot-terra-high", launch_env, tmp_path)
     assert caught.value.reason == "pause_in_force"

@@ -19,6 +19,7 @@ from deploy_workflow.iq.signal_carry import Holder
 
 MAX_TEXT = 2000
 _MAX_INTEGER = 2**63 - 1
+_MAX_SAFE_JSON_ID = 2**53 - 1
 _LOGGER = logging.getLogger(__name__)
 _BLOCKED_CATEGORIES = frozenset({"Cc", "Cf", "Cs"})
 _State = Literal["active", "removed"]
@@ -228,7 +229,7 @@ def _append(db: sqlite3.Connection, row: MemoryRow, now: datetime) -> MemoryRow:
 
 def _allocate_id(db: sqlite3.Connection) -> int:
     for _ in range(8):
-        candidate = secrets.randbelow(_MAX_INTEGER) + 1
+        candidate = secrets.randbelow(_MAX_SAFE_JSON_ID) + 1
         used = db.execute("SELECT 1 FROM memory_revs WHERE memory_id = ?", (candidate,)).fetchone()
         if used is None:
             return candidate

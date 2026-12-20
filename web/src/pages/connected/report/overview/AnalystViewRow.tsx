@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
 import { readAccount } from "../../account";
 import {
@@ -8,7 +10,9 @@ import {
   postInput,
   useIqInputs,
   withdrawInput,
+  type Comparison,
   type InputsReply,
+  type LeadingBlock,
   type PublishedInput,
   type WithdrawnInput,
 } from "../../iq/api";
@@ -28,13 +32,13 @@ type Open = { kind: "note" } | { kind: "withdraw"; target: Target };
 
 const day = (at: string) => asOfDate(at.slice(0, 10));
 
-function runLine(note: PublishedInput) {
-  if (!note.runAvailable) {
-    return note.runAsOf === null
+function runLine(entry: Pick<PublishedInput, "runAvailable" | "runAsOf">) {
+  if (!entry.runAvailable) {
+    return entry.runAsOf === null
       ? "run no longer available"
-      : `run no longer available (${asOfDate(note.runAsOf)})`;
+      : `run no longer available (${asOfDate(entry.runAsOf)})`;
   }
-  return note.runAsOf === null ? null : `written on the run of ${asOfDate(note.runAsOf)}`;
+  return entry.runAsOf === null ? null : `written on the run of ${asOfDate(entry.runAsOf)}`;
 }
 
 function Withdraw({ label, onPress }: { label: string; onPress: () => void }) {
@@ -101,13 +105,106 @@ type WithdrawControl = (
   optional: boolean,
 ) => ReactNode;
 
+function compareInputsDesc(a: PublishedInput, b: PublishedInput): number {
+  if (a.committedAt !== b.committedAt) {
+    return a.committedAt < b.committedAt ? 1 : -1;
+  }
+  if (typeof a.id === "number" && typeof b.id === "number") {
+    return b.id - a.id;
+  }
+  // reply.notes only contains integer InputRow.id values (`react_frontend/iq.py:290-292`).
+  const aId = String(a.id);
+  const bId = String(b.id);
+  return aId === bId ? 0 : aId < bId ? 1 : -1;
+}
+
+function ComparisonLine({ comparison }: { comparison: Comparison }) {
+  if (comparison.kind === "none") {
+    return <p className="text-small text-text-small-strong">{comparison.text}</p>;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-small text-text-primary">
+      {comparison.kind === "differs" ? (
+        <span className="inline-flex shrink-0 text-pastel-amber-ink">
+          <StatusShape shape="triangle" />
+        </span>
+      ) : null}
+      <span>{comparison.text}</span>
+      <Badge size="sm" color="gray" className="bg-surface-card text-text-small-strong">
+        computed
+      </Badge>
+    </div>
+  );
+}
+
+const LEADER_CLS = "border border-border-control bg-surface-inverse text-text-on-action ring-0";
+
+function LeadingSection({ leading }: { leading: LeadingBlock }) {
+  const { leader, comparison, followers, withdrawn } = leading;
+  const leaderRun = leader === null ? null : runLine(leader);
+  const divider = "border-t border-border-subtle pt-2.5";
+  const metaRow = "flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-small-strong";
+  return (
+    <div
+      className={cx(
+        "flex flex-col gap-3 rounded-ds-sm border border-border-subtle",
+        "bg-surface-subtle p-3",
+      )}
+    >
+      {leader === null ? null : (
+        <div className="flex flex-col gap-1.5">
+          <div className={metaRow}>
+            <Badge size="sm" color="gray" className={LEADER_CLS}>
+              {leader.grade}
+            </Badge>
+            <span className="font-medium text-text-primary">{leader.author.name}</span>
+            <span>{day(leader.committedAt)}</span>
+            {leaderRun === null ? null : <span>{leaderRun}</span>}
+          </div>
+          {comparison === null ? null : <ComparisonLine comparison={comparison} />}
+        </div>
+      )}
+      {followers.length === 0 ? null : (
+        <ul className={cx("flex flex-col gap-1.5", leader !== null && divider)}>
+          {followers.map((item) => {
+            const run = runLine(item);
+            return (
+              <li key={item.id} className={metaRow}>
+                <span className="font-medium text-text-primary">{item.label}</span>
+                <span>{day(item.committedAt)}</span>
+                {run === null ? null : <span>{run}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {withdrawn.length === 0 ? null : (
+        <ul
+          className={cx(
+            "flex flex-col gap-2",
+            (leader !== null || followers.length > 0) && divider,
+          )}
+        >
+          {withdrawn.map((item) => (
+            <WithdrawnLine key={item.id} item={item} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawControl }) {
-  const notes = [...reply.notes].sort((a, b) => b.committedAt.localeCompare(a.committedAt));
-  if (notes.length + reply.reviewed.length + reply.withdrawn.length === 0) {
+  const notes = [...reply.notes].sort(compareInputsDesc);
+  const l = reply.leading;
+  const leading =
+    l && (l.leader !== null || l.followers.length > 0 || l.withdrawn.length > 0) ? l : null;
+  if (!leading && notes.length + reply.reviewed.length + reply.withdrawn.length === 0) {
     return <p className="text-small text-text-secondary">No analyst has commented yet</p>;
   }
   return (
     <div className="flex flex-col gap-4">
+      {leading === null ? null : <LeadingSection leading={leading} />}
       {notes.length === 0 ? null : (
         <ul className="flex flex-col gap-3">
           {notes.map((note) => (
@@ -142,6 +239,15 @@ function Block({ folder }: { folder: string }) {
   const account = useResource(readAccount);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const reviewingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (inputs.error) console.error("Analyst views could not be loaded:", inputs.error);
   }, [inputs.error]);
@@ -156,8 +262,14 @@ function Block({ folder }: { folder: string }) {
     inputs.retry();
   };
   const review = () => {
+    if (reviewing || reviewingRef.current) return;
+    reviewingRef.current = true;
+    setReviewing(true);
     setNotice(null);
     void settle(() => postInput({ kind: "reviewed", run: folder })).then((outcome) => {
+      reviewingRef.current = false;
+      if (!mountedRef.current) return;
+      setReviewing(false);
       if (outcome.kind === "refused") setNotice(outcome.text);
       else done(outcome);
     });
@@ -207,6 +319,7 @@ function Block({ folder }: { folder: string }) {
                 <Button
                   color="secondary"
                   size="sm"
+                  isDisabled={reviewing}
                   aria-pressed={reply.reviewed.some((mark) => mark.mine)}
                   onPress={review}
                 >
@@ -245,6 +358,7 @@ function Block({ folder }: { folder: string }) {
       ) : null}
       {open?.kind === "withdraw" ? (
         <WithdrawDialog
+          key={String(open.target.id)}
           title={open.target.title}
           reasonOptional={open.target.optionalReason}
           send={(reason) => sendWithdraw(open.target, reason)}
@@ -260,5 +374,5 @@ function Block({ folder }: { folder: string }) {
 
 /** The Overview's "Analyst view" tile; not drawn while analyst inputs are not known to be on. */
 export function AnalystViewRow({ folder }: { folder: string }) {
-  return useIqInputs() === true ? <Block folder={folder} /> : null;
+  return useIqInputs() === true ? <Block key={folder} folder={folder} /> : null;
 }
