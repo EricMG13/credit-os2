@@ -150,6 +150,23 @@ class Refused:
 
 
 @dataclass(frozen=True)
+class Summary:
+    prompt: chat.Message
+    answer: chat.Message
+    hold: Hold
+
+
+@dataclass(frozen=True)
+class NoSummary:
+    reason: Literal["no_copy", "too_long"]
+
+
+@dataclass(frozen=True)
+class SummaryRefused:
+    cause: str
+
+
+@dataclass(frozen=True)
 class Stop:
     id: int
     account_id: int
@@ -465,6 +482,47 @@ def _open_stop(
                    AND state = 'open'
            )""",
         {"account": account_id, "cause": cause, "month": month, "at": at},
+    )
+
+
+def _insert_hold(
+    db: sqlite3.Connection,
+    current: chat.Session,
+    message_id: int,
+    settings: Settings,
+    sizing: tuple[str, int, Decimal],
+) -> Hold:
+    month, context_tokens, amount = sizing
+    (hold_id,) = db.execute(
+        """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
+                              context_tokens, usd, state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'held') RETURNING id""",
+        (
+            current.owner_id,
+            message_id,
+            month,
+            current.model,
+            settings.cap,
+            settings.allowance,
+            context_tokens,
+            money_text(amount),
+        ),
+    ).fetchone()
+    db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, message_id))
+    return Hold(
+        id=hold_id,
+        account_id=current.owner_id,
+        message_id=message_id,
+        month=month,
+        model=current.model,
+        cap=settings.cap,
+        allowance=settings.allowance,
+        context_tokens=context_tokens,
+        usd=amount,
+        settled_usd=None,
+        first_settled_at=None,
+        state="held",
+        forced=False,
     )
 
 
@@ -832,38 +890,55 @@ class Spend:
             analyst, answer = chat.add_turn(
                 db, current, text=text, pins=pins, raise_private=raise_private, now=now
             )
-            (hold_id,) = db.execute(
-                """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
-                                      context_tokens, usd, state)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'held') RETURNING id""",
-                (
-                    current.owner_id,
-                    answer.id,
-                    month,
-                    current.model,
-                    settings.cap,
-                    settings.allowance,
-                    context_tokens,
-                    money_text(amount),
-                ),
-            ).fetchone()
-            db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, answer.id))
-            hold = Hold(
-                id=hold_id,
-                account_id=current.owner_id,
-                message_id=answer.id,
-                month=month,
-                model=current.model,
-                cap=settings.cap,
-                allowance=settings.allowance,
-                context_tokens=context_tokens,
-                usd=amount,
-                settled_usd=None,
-                first_settled_at=None,
-                state="held",
-                forced=False,
+            hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
+            return Sent(analyst, replace(answer, hold_id=hold.id), hold)
+
+    def reserve_summary(
+        self,
+        db: sqlite3.Connection,
+        s: chat.Session,
+        *,
+        rev: int,
+        seat_tokens: int | None,
+        now: datetime,
+    ) -> Summary | NoSummary | SummaryRefused:
+        """Reserve a continuation summary inside the caller's BEGIN IMMEDIATE transaction."""
+        current = chat.session(db, s.id)
+        if rev != current.rev:
+            raise chat.RevConflict(current.rev)
+        running = db.execute(
+            "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
+            (s.id, *chat.RUNNING),
+        ).fetchone()
+        if running is not None:
+            raise chat.Running("An answer is running.")
+        if not current.sdk_session_id:
+            return NoSummary("no_copy")
+
+        context_tokens = holds.ceiling(seat_tokens)
+        context_bytes = current.context_bytes + len(chat.SUMMARY_PROMPT.encode("utf-8"))
+        if not holds.fits(current.model, context_bytes, context_tokens):
+            return NoSummary("too_long")
+
+        settings = self.settings(db)
+        amount = holds.hold(current.model, settings.cap, settings.allowance, call=self._call)
+        month = month_of(now)
+        cause = self._budget_refusal(db, current.owner_id, month, amount)
+        if cause is not None:
+            return SummaryRefused(cause)
+
+        with chat._savepoint(db):
+            prompt, answer = chat.add_turn(
+                db,
+                current,
+                text=chat.SUMMARY_PROMPT,
+                pins=(),
+                raise_private=False,
+                kind="summary",
+                now=now,
             )
-            return Sent(analyst, replace(answer, hold_id=hold_id), hold)
+            hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
+            return Summary(prompt, replace(answer, hold_id=hold.id), hold)
 
     def finish(  # noqa: PLR0913 - signature fixed by plan Task 17
         self,
