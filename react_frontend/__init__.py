@@ -146,10 +146,16 @@ def _calls_without_costs(calls: list[Any]) -> list[Any]:
 
 
 def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
-    """Replace the shared execution record in each enriched evidence mapping."""
+    """Replace the shared execution record and scrub cost figures in each run mapping."""
     for record in runs.values():
         if not isinstance(record, dict):
             continue
+        changes = record.get("changes")
+        if isinstance(changes, dict) and isinstance(changes.get("note"), str):
+            record["changes"] = {
+                **changes,
+                "note": service.visible_changes_note(changes["note"]),
+            }
         evidence = record.get("evidence")
         if not isinstance(evidence, dict):
             continue

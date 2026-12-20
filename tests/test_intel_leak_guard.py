@@ -113,3 +113,28 @@ def test_cpnews_host_constructed_window_dates_do_not_match_protected_prose(
     )
 
     assert queries == (expected,)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("M\u115fNPI", "blocked_private_marker"),
+        ("Debt\u1160domain", "blocked_private_marker"),
+        ("Private\u3164investor", "blocked_private_marker"),
+        ("L\uffa0OR", "blocked_private_marker"),
+        ("user@[IPv6:2001:db8::1]", "blocked_email_address"),
+        ("user@bank\u3002com", "blocked_email_address"),
+    ],
+)
+def test_leak_guard_blocks_hangul_fillers_and_ipv6_email_literals(text: str, expected: str) -> None:
+    assert lg.check_outbound_text(text) == expected
+
+
+def test_leak_guard_blocks_hangul_filler_split_protected_prose() -> None:
+    assert (
+        lg.check_outbound_text(
+            "Funding\u3164notes FY24",
+            protected_prose=("Funding notes FY24",),
+        )
+        == "blocked_protected_prose"
+    )
