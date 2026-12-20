@@ -79,18 +79,24 @@ _STUB_BODY_RATIO = 4
 _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 
 
-def _fold_for_screen(text: str) -> str:
-    """NFKC-fold and drop control, format and combining marks (screen view only).
+# Hangul default-ignorable fillers (Lo category, so Unicode C/M checks miss them).
+HANGUL_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
 
-    Mirrors leak_guard._strip_invisible; not imported because leak_guard imports this module.
-    """
+
+def strip_invisible(text: str, *, separator: str = "") -> str:
+    """NFKC-fold and strip or replace combining marks, controls, format chars, and fillers."""
     nfkd = unicodedata.normalize("NFKD", text)
     kept = "".join(
-        ch
+        ch if (cat[0] != "C" or ch in "\t\n\r") and ch not in HANGUL_FILLERS else separator
         for ch in nfkd
-        if (cat := unicodedata.category(ch))[0] != "M" and (cat[0] != "C" or ch in "\t\n\r")
+        if (cat := unicodedata.category(ch))[0] != "M"
     )
     return unicodedata.normalize("NFKC", kept)
+
+
+def _fold_for_screen(text: str) -> str:
+    """NFKC-fold and strip invisible, combining, and filler characters (screen view only)."""
+    return strip_invisible(text)
 
 
 _BOIL_RE = re.compile(
@@ -127,9 +133,9 @@ _ROSTER_PHONE_RE = re.compile(
 # domain, or an IP-literal domain; each is removed like the ASCII form (ANALYTICAL-Q-015).
 _EMAIL_RE = re.compile(
     r"(?<![^\s@＠<>])[^\s@＠<>]+[@＠]"
-    r"(?:(?:(?:[^\W_]|[-\u00ad])+\.)+"
+    r"(?:(?:(?:[^\W_]|[-\u00ad])+[.\uff0e\u3002\u2024\uff61])+"
     r"(?:(?:[^\W\d_]|\u00ad){2,}|xn--[A-Za-z0-9-]{2,})(?![^\W_]|[-\u00ad])"
-    r"|\[[0-9A-Fa-f:.]+\])"
+    r"|\[(?:(?i:IPv6:))?[0-9A-Fa-f:.]+\])"
 )
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")
@@ -362,7 +368,7 @@ class _HTML(HTMLParser):
             stripped = data.lstrip()
             if not stripped:
                 return
-            if _FW_LINE_RE.match(_ZW_RE.sub("", stripped)):
+            if _FW_LINE_RE.match(_fold_for_screen(stripped)):
                 if not self._forward_out or not self._forward_out[-1].endswith("\n"):
                     self._forward_out.append("\n")
                 data = stripped
@@ -626,8 +632,17 @@ def _check_inline_fwd_view(sender: str, subject: str, screen: str) -> None:
 
 
 def _check_inline_fwd(sender: str, raw_subj: str, raw_screen: str) -> None:
-    for rep in ("", " "):
-        _check_inline_fwd_view(sender, _ZW_RE.sub(rep, raw_subj), _ZW_RE.sub(rep, raw_screen))
+    views = (
+        (_ZW_RE.sub("", raw_subj), _ZW_RE.sub("", raw_screen)),
+        (_ZW_RE.sub(" ", raw_subj), _ZW_RE.sub(" ", raw_screen)),
+        (_fold_for_screen(raw_subj), _fold_for_screen(raw_screen)),
+        (
+            strip_invisible(raw_subj, separator=" "),
+            strip_invisible(raw_screen, separator=" "),
+        ),
+    )
+    for subj, screen in dict.fromkeys(views):
+        _check_inline_fwd_view(sender, subj, screen)
 
 
 def sanitize_eml_bytes(
@@ -666,6 +681,7 @@ def sanitize_eml_bytes(
         _NORM_WS_RE.sub(" ", raw_screen),
         _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_screen)),
         _NORM_WS_RE.sub(" ", _fold_for_screen(raw_screen)),
+        _NORM_WS_RE.sub(" ", strip_invisible(raw_screen, separator=" ")),
     )
     if any(_PRIV_RE.search(v) for v in views):
         raise QuarantineError("QUARANTINE_PRIVATE_MARKER")

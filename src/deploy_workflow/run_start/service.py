@@ -197,6 +197,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PathwayId
+from deploy_vii.registry import is_audit_id
 from deploy_workflow import http_base
 from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.http_base import Body, Reply, refuse
@@ -728,6 +729,8 @@ class Handler(http_base.Handler):
         result = self._service.scheduler.issue_summary(sid, answers, actor)
         if isinstance(result.get("error"), str) and result["error"]:
             result["error"] = self._visible_error(result["error"])
+        if isinstance(result.get("changes"), str) and result["changes"]:
+            result["changes"] = self._visible_error(result["changes"])
         if result.get("digest"):
             result["copilot_verified"] = self._service.scheduler.model_available(
                 result["model"], result["effort"]
@@ -871,7 +874,7 @@ class Handler(http_base.Handler):
             "run": record.id,
             "status": record.status,
             "resumed_from": record.resumed_from,
-            "retained_modules": list(record.retained_modules),
+            "retained_modules": [m for m in record.retained_modules if not is_audit_id(m)],
             "cap": record.cap,
         }
         raise Reply(200, answer if self.may_see_costs() else without_costs(answer))

@@ -1556,17 +1556,26 @@ def _cp8_hold(  # noqa: PLR0913 - the sizes of CP-8's first request
         f"CP-8's first request (about {size:,} request bytes, estimated from the earlier run's "
         "handoff sizes because this run's are not written yet)"
     )
+    over_cap = False
     try:
         hold = handoff_reservation_usd(config, size, output_limit(config))
     except ContextTooLong as error:
         problem = f"{words} is over the model's context ({error})"
+        public_problem = f"{words} is over the model's context"
     else:
         if hold <= cap:
             return hold
+        over_cap = True
         problem = f"{words} would hold up to USD {hold:.2f}, over the cap USD {cap}"
+        public_problem = f"{words} exceeds the run limit"
     if frozen:
+        if over_cap:
+            raise LaunchCostRefused(f"--cap: {problem}")
         raise LaunchRefused(f"--cap: {problem}")
-    raise _Cp8DoesNotFit(f"changes: not compared: {problem}; the run is planned without CP-8")
+    raise _Cp8DoesNotFit(
+        f"changes: not compared: {problem}; the run is planned without CP-8",
+        public_note=f"changes: not compared: {public_problem}; the run is planned without CP-8",
+    )
 
 
 def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved choice
@@ -1784,9 +1793,10 @@ class _Cp8DoesNotFit(Exception):
     """CP-8 cannot be planned (its first request would hold more than the cap, or its pack cannot
     be built); ``prepare`` plans the run without it."""
 
-    def __init__(self, note: str) -> None:
+    def __init__(self, note: str, *, public_note: str | None = None) -> None:
         super().__init__(note)
         self.note = note
+        self.public_note = note if public_note is None else public_note
 
 
 def _cp8_request_bytes(

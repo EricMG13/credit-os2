@@ -147,3 +147,10 @@ def test_negative_prior_delta_has_no_growth_limitation_and_growth_keeps_it() -> 
     delta, growth = facts["cp1b:T1B.1:ebitda:delta"], facts["cp1b:T1B.1:ebitda:growth"]
     assert (delta.status, delta.amount, delta.limitation) == ("known", D(0), None)
     assert (growth.status, growth.limitation) == ("missing", "NEGATIVE_DENOMINATOR")
+
+
+def test_compose_delta_is_not_rebound_and_unsettled_delta_keeps_limitation() -> None:
+    assert not hasattr(compose_delta, "__wrapped__")
+    facts = _facts({}, {})
+    lev_delta = facts["cp1b:T1B.2:total_leverage_reported:delta"]
+    assert (lev_delta.status, lev_delta.limitation) == ("missing", "Four quarters are required")

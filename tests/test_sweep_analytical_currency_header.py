@@ -53,6 +53,15 @@ def test_book_currency_header_still_accepted(book: str, header: str) -> None:
         ("USD", "$ in millions, nok sek and Sek ordinary words", True),
         ("USD", "in millions, amounts in yen", False),
         ("SEK", "SEK millions", True),
+        ("USD", "CNH millions", False),
+        ("CNH", "CNH millions", True),
+        ("USD", "MXN millions", False),
+        ("USD", "PLN millions", False),
+        ("USD", "CZK millions", False),
+        ("USD", "HUF millions", False),
+        ("USD", "TRY millions", False),
+        ("USD", "ZAR millions", False),
+        ("USD", "try to reconcile, USD millions", True),
     ],
 )
 def test_yen_sign_and_whole_uppercase_codes(book: str, header: str, expected: bool) -> None:

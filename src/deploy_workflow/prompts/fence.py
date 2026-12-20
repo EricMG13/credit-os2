@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from deploy_vii.live.prompts import DELIMITERS, PromptError, block
 from deploy_workflow.context import RunContext
+from deploy_workflow.intel.sanitize import HANGUL_FILLERS as _FILLERS
 
 __all__ = [
     "LESS_THAN_LOOKALIKES",
@@ -77,8 +78,7 @@ _DETECTION_FOLDS = {
 }
 _FOLD_TO_LESS_THAN = str.maketrans(_DETECTION_FOLDS)
 
-# Invisible but not Unicode Cf/Mn/Me: the Hangul fillers render as nothing (default-ignorable).
-_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
+# Hangul fillers (``HANGUL_FILLERS`` from ``intel.sanitize``) render as nothing.
 # Control characters (Cc) a model reads past; tab and every character ``str.splitlines`` breaks
 # on are real layout and stay.
 _LAYOUT_CONTROLS = frozenset("\t\n\r\v\f\x1c\x1d\x1e\x85")

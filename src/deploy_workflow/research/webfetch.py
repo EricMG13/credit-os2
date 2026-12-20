@@ -478,15 +478,15 @@ def _visible_text(text: str, content_type: str) -> str:
     return "".join(parser.parts)
 
 
-def _first_published(text: str) -> date | None:
-    """The date of the first ``Published:`` line, None when absent or not a calendar date."""
-    match = _PUBLISHED_LINE.search(text)
-    if match:
+def _latest_published(text: str) -> date | None:
+    """The latest valid calendar date across all ``Published:`` lines, or None."""
+    valid_dates: list[date] = []
+    for match in _PUBLISHED_LINE.finditer(text):
         try:
-            return date.fromisoformat(match.group(1))
+            valid_dates.append(date.fromisoformat(match.group(1)))
         except ValueError:
-            return None  # not a calendar date (2025-02-30)
-    return None
+            continue  # not a calendar date (2025-02-30)
+    return max(valid_dates, default=None)
 
 
 def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | None, str | None]:
@@ -505,7 +505,7 @@ def locate_published(headers: Mapping[str, str], body: bytes) -> tuple[date | No
     content_type = next((v for k, v in headers.items() if k.lower() == "content-type"), "")
     found = [
         d
-        for d in (_first_published(text), _first_published(_visible_text(text, content_type)))
+        for d in (_latest_published(text), _latest_published(_visible_text(text, content_type)))
         if d is not None
     ]
     if found:

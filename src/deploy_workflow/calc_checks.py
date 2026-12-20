@@ -22,7 +22,7 @@ from decimal import (
     DivisionUndefined,
     localcontext,
 )
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from deploy_workflow.prose_checks import _strip_comments
 
@@ -384,23 +384,43 @@ def _unit_flags(stated: _StatedResult, unit_text: str) -> tuple[bool, bool]:
     return is_pct, is_bps
 
 
-def _explicit_scale(parsed: _ParsedExpr, factor: Decimal) -> bool:
-    """True when the formula itself multiplies by ``factor`` or divides by ``1 / factor``."""
-    for node in ast.walk(parsed.tree):
-        if not isinstance(node, ast.BinOp):
-            continue
-        operands: tuple[ast.expr, ...]
-        if isinstance(node.op, ast.Mult):
-            operands = (node.left, node.right)
-            want = factor
-        elif isinstance(node.op, ast.Div):
-            operands = (node.right,)
-            want = Decimal(1) / factor
+def _is_factor(node: ast.expr, env: dict[str, Decimal], want: Decimal) -> bool:
+    return isinstance(node, ast.Name) and env.get(node.id) == want
+
+
+def _scale_kind(
+    node: ast.AST, env: dict[str, Decimal], factor: Decimal
+) -> Literal["explicit", "interior", "none"]:
+    """Classify ``factor`` scaling in ``node`` as ``'explicit'``, ``'interior'``, or ``'none'``.
+
+    Top-level (or additive) ``* factor``, ``factor *``, or ``/ (1 / factor)`` is ``'explicit'``:
+    the formula already scales to percent/bps regardless of magnitude (even when ``|x| < 1``).
+    A ``factor`` multiplier inside a division numerator (``100 * a / b``) is ``'interior'``:
+    ambiguous with a literal operand (``100 * 0.065 / 260 = 2.5%`` vs
+    ``100 * 2,891 / 60,981 = 4.74 != 474%``), so rescaling is suppressed only when ``|x| >= 1``.
+    """
+    if isinstance(node, ast.Expression):
+        return _scale_kind(node.body, env, factor)
+    if isinstance(node, ast.UnaryOp):
+        return _scale_kind(node.operand, env, factor)
+    kind: Literal["explicit", "interior", "none"] = "none"
+    if isinstance(node, ast.BinOp):
+        if isinstance(node.op, ast.Div):
+            if _is_factor(node.right, env, Decimal(1) / factor):
+                kind = "explicit"
+            elif _scale_kind(node.left, env, factor) != "none":
+                kind = "interior"
+        elif isinstance(node.op, ast.Mult) and (
+            _is_factor(node.left, env, factor) or _is_factor(node.right, env, factor)
+        ):
+            kind = "explicit"
         else:
-            continue
-        if any(isinstance(op, ast.Name) and parsed.env.get(op.id) == want for op in operands):
-            return True
-    return False
+            sides = (_scale_kind(node.left, env, factor), _scale_kind(node.right, env, factor))
+            if "explicit" in sides:
+                kind = "explicit"
+            elif "interior" in sides:
+                kind = "interior"
+    return kind
 
 
 def _quantize_matches(candidate: Decimal, stated: _StatedResult, prec: int) -> bool:
@@ -493,9 +513,8 @@ def _evaluate_and_compare(
 ) -> str | None:
     prec = min(_MAX_PREC, max(_MIN_PREC, parsed.total_digits + stated.places + 12))
     is_pct, is_bps = _unit_flags(stated, unit_text)
-    # A formula that already scales by 100 / 10000 is never also rescaled by the checker.
-    explicit_pct = _explicit_scale(parsed, Decimal(100))
-    rescale_bps = is_bps and not _explicit_scale(parsed, Decimal(10000))
+    pct_scale = _scale_kind(parsed.tree, parsed.env, Decimal(100))
+    bps_scale = _scale_kind(parsed.tree, parsed.env, Decimal(10000))
     try:
         with localcontext(Context(prec=prec, Emax=_EXP_BOUND, Emin=-_EXP_BOUND)):
             computed = _eval_ast(parsed.tree, parsed.env)
@@ -507,9 +526,14 @@ def _evaluate_and_compare(
     except DecimalException:
         # Fail-open on overflow/InvalidOperation beyond Emax=1000 (div-by-zero caught above).
         return None
-    # A literal 100 whose result is still a fraction (|x| < 1) did not produce a percent
-    # figure, so reading it as fraction -> percent stays allowed (100 * 0.065 / 260 = 2.5%).
-    rescale_pct = is_pct and not (explicit_pct and abs(computed) >= 1)
+    # Top-level scaling (* 100, / 0.01, * 10000, / 0.0001) already yields percent/bps at any
+    # magnitude, including sub-1% results. Interior scaling in a division numerator
+    # (100 * a / b) is ambiguous with a literal 100 operand (100 * 0.065 / 260 = 2.5% vs
+    # 100 * 2,891 / 60,981 = 4.74 != 474%), so it suppresses rescaling only when |computed| >= 1.
+    has_pct = pct_scale == "explicit" or (pct_scale == "interior" and abs(computed) >= 1)
+    has_bps = bps_scale == "explicit" or (bps_scale == "interior" and abs(computed) >= 1)
+    rescale_pct = is_pct and not has_pct
+    rescale_bps = is_bps and not has_bps
     try:
         if _matches_stated(computed, stated, rescale_pct, rescale_bps, prec):
             return None

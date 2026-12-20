@@ -32,6 +32,11 @@ _TAIL = "Issuer upgraded to B1 on the new term loan facility."
         "bo\u200eb@bank.com",
         "bob@bank.рф",
         "bob@[10.0.0.1]",
+        "bob@[IPv6:2001:db8::1]",
+        "bob@bank\uff0ecom",
+        "bob@bank\u3002com",
+        "bob@bank\u2024com",
+        "bob@bank\uff61com",
     ],
 )
 def test_address_removed_like_ascii(address: str) -> None:
