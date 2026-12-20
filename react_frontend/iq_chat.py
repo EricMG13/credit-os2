@@ -63,6 +63,7 @@ _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _DIGITS = re.compile(r"[0-9]+")
 _POSITIVE_ID = re.compile(r"[1-9][0-9]{0,18}", re.ASCII)
 _LIMIT_USD = re.compile(r"(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?", re.ASCII)
+_PERCENT = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,2})?", re.ASCII)
 _SESSION_ID = re.compile(r"[0-9a-f]{32}")
 _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
 _SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
@@ -72,6 +73,7 @@ _SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
 _SESSION_FILES_ROUTE = re.compile(r"/sessions/([^/]+)/files")
 _ADMIN_STOP_CLEAR_ROUTE = re.compile(r"/admin/stops/([^/]+)/clear")
 _ADMIN_BUDGET_ROUTE = re.compile(r"/admin/budgets/([^/]+)")
+_ADMIN_HOLD_SETTLE_ROUTE = re.compile(r"/admin/holds/([^/]+)/settle")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
@@ -933,8 +935,8 @@ def _post_admin_stop_clear(
     return http_base.Reply(200, {"id": cleared.id, "state": cleared.state})
 
 
-def _parse_limit_usd(value: object) -> Decimal:
-    if not isinstance(value, str) or not _LIMIT_USD.fullmatch(value):
+def _parse_decimal(value: object, pattern: re.Pattern[str]) -> Decimal:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
         raise _error("invalid_amount")
     amount = Decimal(value)
     if amount <= 0:
@@ -950,7 +952,7 @@ def _put_admin_budget(
     if target_id not in {acct.id for acct in _accounts_ro(deps.tools.accounts)}:
         raise _error("not_found")
     body = _parse_strict_json(raw, frozenset({"limitUsd", "model"}))
-    limit = _parse_limit_usd(body.get("limitUsd"))
+    limit = _parse_decimal(body.get("limitUsd"), _LIMIT_USD)
     model = body.get("model", holds.DEFAULT_MODEL)
     if not isinstance(model, str):
         raise _error("invalid_request")
@@ -994,19 +996,53 @@ def _put_admin_settings(deps: Deps, account: Account, raw: bytes | None) -> http
     return http_base.Reply(200, {"cap": saved.cap, "allowance": saved.allowance})
 
 
+def _post_admin_hold_settle(
+    deps: Deps, account: Account, raw_id: str, raw: bytes | None
+) -> http_base.Reply:
+    _require_admin(account)
+    hold_id = _parse_positive_id(raw_id)
+    body = _parse_strict_json(raw, frozenset({"reason", "percent"}))
+    reason = iq._text(body.get("reason"), 500)
+    if reason is None:
+        raise _error("reason_required")
+    percent = _parse_decimal(body.get("percent"), _PERCENT)
+    now = deps.clock()
+    with deps.store.write() as db:
+        try:
+            settled = deps.spend.admin_settle(
+                db, hold_id, percent, actor_id=account.id, reason=reason, now=now
+            )
+        except chat.Missing:
+            raise _error("not_found") from None
+        except ValueError as err:
+            message = str(err)
+            if "Only an unknown hold" in message:
+                raise _error("not_found") from None
+            if "percent" in message or "charges seen" in message:
+                raise _error("invalid_amount") from None
+            if "reason" in message:
+                raise _error("reason_required") from None
+            raise
+    return http_base.Reply(200, {"holdId": settled.id, "state": settled.state})
+
+
 def _dispatch_admin(
     path: str, method: str, deps: Deps, account: Account, raw: bytes | None
 ) -> http_base.Reply | None:
-    if path == "/budget" and method == "GET":
+    if method == "GET" and path == "/budget":
         return _get_budget(deps, account)
-    if path == "/admin/stops" and method == "GET":
+    if method == "GET" and path == "/admin/stops":
         return _get_admin_stops(deps, account)
-    if method == "POST" and (match := _ADMIN_STOP_CLEAR_ROUTE.fullmatch(path)):
-        return _post_admin_stop_clear(deps, account, match[1], raw)
-    if path == "/admin/settings" and method == "PUT":
+    if method == "PUT" and path == "/admin/settings":
         return _put_admin_settings(deps, account, raw)
-    if method == "PUT" and (match := _ADMIN_BUDGET_ROUTE.fullmatch(path)):
-        return _put_admin_budget(deps, account, match[1], raw)
+    param_routes = (
+        ("POST", _ADMIN_STOP_CLEAR_ROUTE, _post_admin_stop_clear),
+        ("PUT", _ADMIN_BUDGET_ROUTE, _put_admin_budget),
+        ("POST", _ADMIN_HOLD_SETTLE_ROUTE, _post_admin_hold_settle),
+    )
+    for route_method, pattern, handler in param_routes:
+        if method == route_method and (match := pattern.fullmatch(path)):
+            return handler(deps, account, match[1], raw)
     return None
 
 
