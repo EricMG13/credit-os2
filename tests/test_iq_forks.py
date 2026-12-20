@@ -725,7 +725,7 @@ def test_a_pending_fork_is_failed_at_start_up(
             p.setattr(forks, "fail_pending", lambda s, *, now: (ev.append("fp"), of(s, now=now))[1])
             with react_frontend.make_server(root, **srv_kw):
                 pass
-        assert ev == ["chat", "iq1b", "iq1bfork", "recover", "fp"]
+        assert ev == ["chat", "iq1b", "iq1bfork", "iq1bqueue", "recover", "fp"]
         with chats.read() as db:
             q = "SELECT state, error_code FROM forks WHERE id = 1"
             assert tuple(db.execute(q).fetchone()) == ("failed", "start_up_interrupted")
