@@ -192,10 +192,10 @@ def pre_tool_guard(
             raise ValueError("hook_policy_for_required")
         with install.connect(deps.db_path) as db:
             return _decide_in_db(db, deps, turn, call, has_args=has_args)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 -- PD-8: pre-tool fails closed
         try:
             safelog.error_frames(_LOG, "pre_tool_guard", error)
-        except Exception:
+        except Exception:  # noqa: BLE001 -- fail closed: log failure unloggable
             return _deny()
         return _deny()
 
@@ -208,7 +208,7 @@ def pre_mcp_breach(
     def hook(_data: Mapping[str, Any], _context: Mapping[str, str]) -> None:
         try:
             _LOG.error("IQ pre-MCP hook breach detected")
-        except Exception:
+        except Exception:  # noqa: BLE001 -- fail closed: log failure unloggable
             # Log sink failure must not suppress breach termination or break the hook return.
             return
         finally:

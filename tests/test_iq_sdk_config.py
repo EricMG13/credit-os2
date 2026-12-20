@@ -410,9 +410,8 @@ def test_a_hook_only_refusal_is_logged_once(
 
     fixed = UUID("00000000-0000-0000-0000-0000000000aa")
     monkeypatch.setattr(sdk_config, "uuid4", lambda: fixed)
-    assert sdk_config.pre_tool_guard(
-        deps, sid(1), 9, {"toolName": "web_search", "toolArgs": {"query": "SecretCo filing"}}
-    ) == DENY
+    blocked = {"toolName": "web_search", "toolArgs": {"query": "SecretCo filing"}}
+    assert sdk_config.pre_tool_guard(deps, sid(1), 9, blocked) == DENY
     assert sdk_config.pre_tool_guard(deps, sid(1), 9, call) == DENY
     assert len(_outbound_rows(db_path)) == 2
     monkeypatch.undo()
