@@ -1,11 +1,10 @@
 """One POST per call to an approved outside MCP server (spec 2026-07-28); no retry."""
 
-import base64
 import json
 import logging
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -15,8 +14,10 @@ from deploy_workflow.research import webfetch
 
 PROTOCOL = "2026-07-28"
 MAX_REPLY = 256 * 1024
-READ_TIMEOUT_S = 10.0
+SOCKET_TIMEOUT_S = 10.0
+READ_TIMEOUT_S = SOCKET_TIMEOUT_S
 TOTAL_TIMEOUT_S = 30.0
+MAX_MCP_NAME_BYTES = outbound.MAX_MCP_NAME_BYTES
 LEFT_OUT = "Tools not listed because each needs a request header this client does not send: {n}"
 MORE = "This server has more tools. Only its first page is listed."
 
@@ -27,8 +28,6 @@ _META = {
 }
 _JSON = "application/json"
 _STREAM = "text/event-stream"
-_SENTINEL_START = "=?base64?"
-_SENTINEL_END = "?="
 _ANNOTATION = "x-mcp-header"
 Code = Literal["fetch_refused", "unsupported_reply", "rpc_error", "bad_reply"]
 
@@ -57,27 +56,21 @@ def _canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def mcp_name(tool: str) -> str:
-    plain = (
-        tool != ""
-        and all(" " <= ch <= "~" for ch in tool)
-        and tool[0] != " "
-        and tool[-1] != " "
-        and not (tool.startswith(_SENTINEL_START) and tool.endswith(_SENTINEL_END))
-    )
-    if plain:
-        return tool
-    encoded = base64.b64encode(tool.encode("utf-8")).decode("ascii")
-    return f"{_SENTINEL_START}{encoded}{_SENTINEL_END}"
+def _canonical_reply(value: object) -> str:
+    encoded = _canonical(value)
+    if len(encoded.encode("utf-8")) > MAX_REPLY:
+        raise McpRefused("bad_reply")
+    return encoded
+
+
+mcp_name = outbound.mcp_name
 
 
 def _post(
     server: Server, wire: Wire, method: str, params: dict[str, Any]
 ) -> tuple[str, bytes, str | None]:
-    request_id = wire.new_id()
-    payload = _canonical(
-        {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-    ).encode("utf-8")
+    if not isinstance(server, Server) or server.state != "approved":
+        raise McpRefused("fetch_refused")
     headers = {
         "Accept": f"{_JSON}, {_STREAM}",
         "Accept-Encoding": "identity",
@@ -86,6 +79,10 @@ def _post(
     }
     if method == "tools/call":
         headers["Mcp-Name"] = mcp_name(params["name"])
+    request_id = wire.new_id()
+    payload = _canonical(
+        {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+    ).encode("utf-8")
     sent = None
     try:
         sent = webfetch.post_json(
@@ -95,7 +92,7 @@ def _post(
             resolver=wire.resolver,
             connect=wire.connect,
             cap=MAX_REPLY,
-            connect_timeout=READ_TIMEOUT_S,
+            connect_timeout=SOCKET_TIMEOUT_S,
             total_timeout=TOTAL_TIMEOUT_S,
             clock=wire.clock,
             headers=headers,
@@ -165,10 +162,14 @@ def _is_response(message: dict[str, Any]) -> bool:
 
 
 def _message(text: str) -> dict[str, Any]:
-    message = json.loads(text)
-    if type(message) is not dict or not outbound.json_value(message):
-        raise McpRefused("bad_reply")
-    return message
+    try:
+        message = json.loads(text, object_pairs_hook=outbound.unique_json_object)
+    except ValueError:
+        pass
+    else:
+        if type(message) is dict and outbound.json_value(message):
+            return message
+    raise McpRefused("bad_reply")
 
 
 def _response(body: bytes, content_type: str | None, request_id: str) -> dict[str, Any]:
@@ -218,7 +219,7 @@ def _listing(result: dict[str, Any]) -> str:
         notes.append(LEFT_OUT.format(n=len(tools) - len(kept)))
     if cursor is not None:
         notes.append(MORE)
-    return _canonical({"notes": notes, "tools": kept})
+    return _canonical_reply({"notes": notes, "tools": kept})
 
 
 def _read(body: bytes, content_type: str | None, request_id: str, method: str) -> str:
@@ -228,7 +229,7 @@ def _read(body: bytes, content_type: str | None, request_id: str, method: str) -
             return _listing(result)
         if type(result.get("content")) is not list:
             raise McpRefused("bad_reply")
-        return _canonical(result)
+        return _canonical_reply(result)
     except (ValueError, RecursionError):
         pass
     raise McpRefused("bad_reply")
@@ -247,8 +248,8 @@ def _encodable(tool: object) -> bool:
     if type(tool) is not str:
         return False
     try:
-        tool.encode("utf-8")
-    except UnicodeEncodeError:
+        mcp_name(tool)
+    except ValueError:
         return False
     return True
 
@@ -263,7 +264,7 @@ def _serialisable(arguments: object) -> bool:
     return True
 
 
-def call_tool(server: Server, wire: Wire, tool: str, arguments: Mapping[str, object]) -> str:
+def call_tool(server: Server, wire: Wire, tool: str, arguments: dict[str, object]) -> str:
     if not _encodable(tool) or not _serialisable(arguments):
         raise ValueError("bad_request")
     return _request(
