@@ -90,7 +90,7 @@ class _Rig:
 
     def send_plain(self, text: str) -> spend.Sent:
         with self.store.write() as db:
-            s = self.session
+            s = chat.session(db, self.session.id)
             res = self.spend.send(db, s, rev=s.rev, text=text, seat_tokens=None, now=NOW, **_P_KW)
             assert isinstance(res, spend.Sent)
             return res
