@@ -430,15 +430,16 @@ class Runner:
         live.sent = True
         if self._swap(live, connected):
             try:
-                live.send_id = await self._beside_terminated(
-                    live, connected.session.send(live.prompt)
-                )
+                await self._beside_terminated(live, self._send(live, connected.session))
             except RuntimeDied:
                 live.latch(live.death())
             except SdkFailure as failure:
                 _LOG.warning("IQ send failed (%s).", failure.type_name)
                 live.latch(_End("failed", failure.type_name))
         await asyncio.shield(live.end)  # a cancel must not cancel the shared end (R22-25)
+
+    async def _send(self, live: _Live, session: IqSession) -> None:
+        live.send_id = await session.send(live.prompt)
 
     async def _settle_idle_aborts(self, live: _Live, connected: _Connected) -> bool:
         while self._idle_held.get(live.session_id) or live.session_id in self._idle_abort:
