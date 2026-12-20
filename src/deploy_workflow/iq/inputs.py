@@ -246,7 +246,11 @@ def unmatched(library: Sequence[RunRef], snap: Snapshot) -> Unmatched:
     matched: dict[str, IssuerTopic | None] = {}
     for key in groups:
         topic = topic_for(key, snap)
-        matched[key] = IssuerTopic(topic.id, topic.rev, counts[topic.id]) if topic else None
+        matched[key] = (
+            IssuerTopic(topic.id, topic.rev, counts[topic.id])
+            if topic and topic.id in counts
+            else None
+        )
     return Unmatched(tuple(unassigned), matched)
 
 
