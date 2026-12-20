@@ -40,6 +40,7 @@ def v2_service(iq_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch)
         with chat_store.ChatStore(c.folder).write() as db:
             sp.set_budget(db, aid, Decimal(limit), "copilot-luna-xhigh", actor_id=aid, now=NOW)
         return c.serve(scripts=scripts) if listen else c
+
     return start
 
 

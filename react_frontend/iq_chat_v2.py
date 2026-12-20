@@ -30,7 +30,8 @@ _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
 _LEAF_RX = re.compile(r"/sessions/([^/]+)/(evidence-check|view-first|chains(?:/plan)?|run-drafts)")
 _CONT_RX = re.compile(r"/sessions/([^/]+)/chains/([^/]+)/continue")
 _ATTACH_RX = re.compile(r"/sessions/([^/]+)/run-drafts/([^/]+)/attach")
-__r, _e, _j, Deps = http_base.Reply, iq_chat._error, iq_chat._parse_json_object, iq_chat.Deps
+_r, _e, _j = http_base.Reply, iq_chat._error, iq_chat._parse_json_object
+Deps = iq_chat.Deps
 
 
 def is_v2_path(path: str) -> bool:
@@ -348,8 +349,8 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
     inm, ilbl = _draft_issuer(d, ik)
     with d.store.write() as db, _iq_errors():
         req = rh.DraftRequest(s, a.id, ik, inm, p, fids, ilbl, qr)
-        res = rh.create_or_reopen_draft(db, req, now=d.clock())
-    return _r(201 if res.created else 200, _draft_dict(res.draft))
+        out = rh.create_or_reopen_draft(db, req, now=d.clock())
+    return _r(201 if out.created else 200, _draft_dict(out.draft))
 
 
 def _route(method: str, sub: str) -> tuple[str, Any]:
