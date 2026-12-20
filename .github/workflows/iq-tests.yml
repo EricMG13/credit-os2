@@ -1,0 +1,113 @@
+name: iq targeted tests
+
+run-name: "iq tests ${{ github.event.pull_request.head.sha || github.sha }}"
+
+on:
+  pull_request:
+    paths:
+      - 'src/deploy_workflow/iq/**'
+      - 'react_frontend/iq*.py'
+      - 'proof/iq_*.py'
+      - 'tests/test_iq_*.py'
+      - '.github/workflows/iq-tests.yml'
+
+concurrency:
+  group: "${{ github.workflow }}/pr/${{ github.event.pull_request.number }}"
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  iq-tests:
+    name: IQ targeted pytest (PR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: select changed IQ pytest files
+        id: select
+        shell: bash
+        env:
+          LC_ALL: C
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "base sha must be 40 lowercase hex characters" >&2; exit 1; }
+          [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "head sha must be 40 lowercase hex characters" >&2; exit 1; }
+          git merge-base "$BASE" "$HEAD" >/dev/null
+          [[ ! -L tests && -d tests ]] || { echo "missing or symlinked tests directory" >&2; exit 1; }
+          WORKSPACE_REAL=$(realpath -e -- "$GITHUB_WORKSPACE")
+          [[ "$(realpath -e -- tests)" == "$WORKSPACE_REAL/tests" ]] || { echo "tests escapes workspace" >&2; exit 1; }
+          selected=()
+          add_test() {
+            local p="$1" x
+            [[ "$p" =~ ^tests/test_iq_[a-z0-9_]+\.py$ ]] || return 0
+            [[ ! -L "$p" && -f "$p" ]] || { echo "missing or symlinked IQ test file: $p" >&2; exit 1; }
+            [[ "$(realpath -e -- "$p")" == "$WORKSPACE_REAL/$p" ]] || { echo "IQ test file escapes workspace: $p" >&2; exit 1; }
+            for x in ${selected[@]+"${selected[@]}"}; do [[ "$x" == "$p" ]] && return 0; done
+            selected+=("$p")
+          }
+          tmp_diff=$(mktemp)
+          trap 'rm -f "$tmp_diff"' EXIT
+          git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- tests > "$tmp_diff"
+          changed_tests=false
+          while IFS= read -r -d '' rel; do
+            [[ -n "$rel" ]] || continue
+            before=${#selected[@]}
+            add_test "$rel"
+            (( ${#selected[@]} > before )) && changed_tests=true
+          done < "$tmp_diff"
+          core_diff=$(git diff --name-only "$BASE...$HEAD" -- src/deploy_workflow/iq/store.py src/deploy_workflow/iq/thesis.py src/deploy_workflow/iq/workflows_schema.py src/deploy_workflow/iq/install.py)
+          if [[ -n "$core_diff" ]]; then
+            for core_test in tests/test_iq_store_v2.py tests/test_iq_thesis.py tests/test_iq_install_family.py; do
+              add_test "$core_test"
+            done
+          fi
+          wf_diff=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" -- .github/workflows/iq-tests.yml)
+          if [[ "$changed_tests" == false ]] && [[ -n "$wf_diff" ]]; then
+            add_test "tests/test_iq_install_family.py"
+          fi
+          if (( ${#selected[@]} == 0 )); then
+            echo "has_tests=false" >> "$GITHUB_OUTPUT"
+            echo "files=" >> "$GITHUB_OUTPUT"
+            echo "No matching IQ pytest files selected; skipping."
+            exit 0
+          fi
+          files_joined=$(IFS=' '; printf '%s' "${selected[*]}")
+          echo "has_tests=true" >> "$GITHUB_OUTPUT"
+          echo "files=$files_joined" >> "$GITHUB_OUTPUT"
+          echo "Selected IQ pytest files: $files_joined"
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        if: steps.select.outputs.has_tests == 'true'
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      - name: install locked Python dev dependencies
+        if: steps.select.outputs.has_tests == 'true'
+        run: uv sync --frozen --group dev
+      - name: run selected IQ pytest files
+        if: steps.select.outputs.has_tests == 'true'
+        shell: bash
+        env:
+          LC_ALL: C
+          CI: "true"
+          FILES: ${{ steps.select.outputs.files }}
+        run: |
+          [[ ! -L tests && -d tests ]] || { echo "missing or symlinked tests directory" >&2; exit 1; }
+          WORKSPACE_REAL=$(realpath -e -- "$GITHUB_WORKSPACE")
+          [[ "$(realpath -e -- tests)" == "$WORKSPACE_REAL/tests" ]] || { echo "tests escapes workspace" >&2; exit 1; }
+          read -r -a file_list <<< "$FILES"
+          (( ${#file_list[@]} > 0 )) || { echo "no test files passed to runner" >&2; exit 1; }
+          validated=()
+          for f in "${file_list[@]}"; do
+            [[ "$f" =~ ^tests/test_iq_[a-z0-9_]+\.py$ ]] || { echo "invalid test path: $f" >&2; exit 1; }
+            [[ ! -L "$f" && -f "$f" ]] || { echo "missing or symlinked test file: $f" >&2; exit 1; }
+            [[ "$(realpath -e -- "$f")" == "$WORKSPACE_REAL/$f" ]] || { echo "test file escapes workspace: $f" >&2; exit 1; }
+            validated+=("$f")
+          done
+          uv run --no-sync pytest -ra --strict-markers -p no:cacheprovider -m "not live and not browser and not slow" -- "${validated[@]}"
