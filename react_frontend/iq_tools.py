@@ -16,7 +16,7 @@ from typing import Any, Final
 
 from deploy_workflow import docx_text, html_text, pptx_text
 from deploy_workflow.accounts import store as account_store
-from deploy_workflow.accounts.watchlists import Forbidden, WatchlistError, WatchlistStore
+from deploy_workflow.accounts.watchlists import Forbidden, WatchlistStore
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import files, inputs, runner
@@ -49,14 +49,10 @@ _UTF8_TEXT_SUFFIXES = frozenset(
     {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".log"}
 )
 _SUPPORTED_SUFFIXES = _UTF8_TEXT_SUFFIXES | frozenset({".docx", ".pptx", ".html", ".htm"})
-_UNREADABLE_FILE = (
-    (files.DamagedFile, EOFError, OSError, RecursionError, RuntimeError)
-    + (SyntaxError, UnicodeDecodeError, ValueError, zipfile.BadZipFile, zlib.error)
-)
-_WATCHLIST_ERRORS = (
-    (account_store.StoreError, Forbidden, WatchlistError)
-    + (sqlite3.Error, OSError, OverflowError)
-)
+_IO_FILE_ERRORS = (files.DamagedFile, EOFError, OSError, UnicodeDecodeError, ValueError)
+_PARSE_FILE_ERRORS = (RecursionError, RuntimeError, SyntaxError, zipfile.BadZipFile, zlib.error)
+_UNREADABLE_FILE = _IO_FILE_ERRORS + _PARSE_FILE_ERRORS
+_WATCHLIST_ERRORS = (Forbidden, ValueError, sqlite3.Error, OSError, OverflowError)
 
 
 def _obj_schema(props: Mapping[str, Any], *required: str) -> dict[str, Any]:
@@ -586,14 +582,34 @@ def _match_watchlist_item(
     return {"text": raw_item, "issuer": None}, False
 
 
-def _active_watchlists(deps: ToolDeps, account_id: int) -> list[dict[str, Any]] | None:
-    db_path = deps.accounts / "accounts.db"
-    if not deps.accounts.is_absolute() or db_path.is_symlink() or not db_path.is_file():
+def _read_active_account(accounts_dir: Path, account_id: int) -> account_store.Account | None:
+    db_path = accounts_dir / "accounts.db"
+    if not accounts_dir.is_absolute() or accounts_dir.is_symlink():
         return None
+    if db_path.is_symlink() or not db_path.is_file():
+        return None
+    if account_store._IS_WINDOWS:
+        account_store._check_windows_folder(accounts_dir)
+    else:
+        account_store._check_private(accounts_dir, "the account store's folder")
+        account_store._check_no_acl(accounts_dir, "the account store's folder")
+        account_store._check_private(db_path, "the account store")
+        account_store._check_no_acl(db_path, "the account store")
+    with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=30)) as db:
+        db.row_factory = sqlite3.Row
+
+        def _verify() -> None:
+            account_store._check_made_here(db, db_path)
+            if account_store._made_by(db)[0] < len(account_store.MIGRATIONS):
+                raise account_store.StoreError(f"the account store {db_path} is not migrated")
+
+        account_store._retry_locked(_verify)
+        return account_store.account_by_id(db, account_id)
+
+
+def _active_watchlists(deps: ToolDeps, account_id: int) -> list[dict[str, Any]] | None:
     try:
-        with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=30)) as db:
-            db.row_factory = sqlite3.Row
-            account = account_store.account_by_id(db, account_id)
+        account = _read_active_account(deps.accounts, account_id)
         return None if account is None or account.disabled else deps.watchlists.list_for(account)
     except _WATCHLIST_ERRORS as error:
         _LOG.warning("IQ watchlists unavailable (%s).", type(error).__name__)

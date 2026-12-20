@@ -192,32 +192,13 @@ def test_every_tool_is_declared_inbound(tmp_path: Path, monkeypatch: pytest.Monk
 def _assert_no_forbidden_ast() -> None:
     source = Path(__file__).resolve().parents[1] / "react_frontend" / "iq_tools.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
-    bad_mods = (
-        "socket",
-        "urllib",
-        "http",
-        "httpx",
-        "requests",
-        "aiohttp",
-        "run_start",
-        "scheduler",
-    )
+    bad_mods = "socket urllib http httpx requests aiohttp run_start scheduler".split()
     for mod in _walk_imports(tree):
         assert not any(bad in mod for bad in bad_mods), f"forbidden import: {mod}"
-    bad_names = {
-        "summary",
-        "submit",
-        "resume",
-        "issue_summary",
-        "issue_resume_preview",
-        "resume_preview",
-        "inspect_resume",
-        "stage_resume_files",
-        "_summary",
-        "_submit",
-        "_resume",
-        "_resume_preview",
-    }
+    bad_names = set(
+        "summary submit resume issue_summary issue_resume_preview resume_preview"
+        " inspect_resume stage_resume_files _summary _submit _resume _resume_preview".split()
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             assert node.attr not in bad_names, f"forbidden attr: {node.attr}"
@@ -411,19 +392,30 @@ def test_my_watchlists_leaves_out_private_issuers_in_a_public_session(
     with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
         db.execute(sql)
     mix = json.loads(tool.run({}, _ctx(account_id=account.id, label="public")).text)
-    assert mix["omittedPrivate"] == 1 and mix["watchlists"][0]["items"] == []
+    assert mix["omittedPrivate"] == 1
+    assert mix["watchlists"][0]["items"] == [{"text": "Example Q", "issuer": None}]
+    assert "Example P" not in json.dumps(mix) and "id:xq" not in json.dumps(mix)
 
 
 def test_my_watchlists_accounts_ro(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     deps = _make_deps(tmp_path, monkeypatch)
     iq_seed.publish(deps.layout, "base")
     acct = _add_account(deps.accounts, "Analyst One", "a1@example.test")
+    db_path = deps.accounts / "accounts.db"
     with closing(account_store.open_db(deps.accounts, create=False)) as db:
         assert db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
-    res = _tool(deps, "my_watchlists").run({}, _ctx(account_id=acct.id, label="public"))
+    tool = _tool(deps, "my_watchlists")
+    res = tool.run({}, _ctx(account_id=acct.id, label="public"))
     assert json.loads(res.text)["watchlists"] == []
-    with closing(sqlite3.connect(deps.accounts / "accounts.db")) as db:
+    with closing(sqlite3.connect(db_path)) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    if os.name != "nt":
+        db_path.chmod(0o666)
+        assert tool.run({}, _ctx(account_id=acct.id)).text == iq_tools._WATCHLISTS_UNAVAILABLE
+        db_path.chmod(0o600)
+    with closing(sqlite3.connect(db_path)) as db, db:
+        db.execute("UPDATE meta SET value='99' WHERE key='schema_version'")
+    assert tool.run({}, _ctx(account_id=acct.id)).text == iq_tools._WATCHLISTS_UNAVAILABLE
 
 
 def test_read_attached_file_reads_its_own_sessions_attached_file(
