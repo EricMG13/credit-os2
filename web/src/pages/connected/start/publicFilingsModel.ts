@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getPublicDocuments,
   getPublicFilings,
@@ -179,6 +179,12 @@ export function startingSelection(listing: PublicFilings) {
 const failed = (what: string, failure: unknown) =>
   `${what} ${asSentence(errorText(failure))}`.trim();
 
+function dropLoading(previous: Record<string, DocumentsState>): Record<string, DocumentsState> {
+  const entries = Object.entries(previous);
+  if (entries.every(([, value]) => value.state !== "loading")) return previous;
+  return Object.fromEntries(entries.filter(([, value]) => value.state !== "loading"));
+}
+
 /**
  * The Documents step's SEC filings: find the registrant, list its filings up to the as-of date,
  * choose filings or single documents, and fetch them into the draft. `fetchAll` is the form's
@@ -207,6 +213,7 @@ export function usePublicFilings({
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<PublicMatch[]>();
   const [registrant, setRegistrant] = useState<PublicMatch>();
+  const [chooseEpoch, setChooseEpoch] = useState(0);
   const [listing, setListing] = useState<PublicFilings>();
   const [filter, setFilter] = useState<FilingFilter>("suggested");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -219,6 +226,43 @@ export function usePublicFilings({
   const [result, setResult] = useState("");
   const listed = useRef("");
   const selectionGeneration = useRef(0);
+  const mountedRef = useRef(true);
+  const searchControllerRef = useRef<AbortController | null>(null);
+  const filingsControllerRef = useRef<AbortController | null>(null);
+  const docControllersRef = useRef<Map<string, AbortController> | null>(null);
+
+  const abortDocControllers = useCallback(() => {
+    const docs = docControllersRef.current;
+    if (!docs || docs.size === 0) return;
+    const pendingDocs = [...docs.values()];
+    docs.clear();
+    for (const controller of pendingDocs) {
+      controller.abort();
+    }
+  }, []);
+
+  const abortPending = useCallback(
+    (options?: { resetListed?: boolean }) => {
+      selectionGeneration.current += 1;
+      if (options?.resetListed) listed.current = "";
+      const pendingSearch = searchControllerRef.current;
+      searchControllerRef.current = null;
+      const pendingFilings = filingsControllerRef.current;
+      filingsControllerRef.current = null;
+      abortDocControllers();
+      pendingSearch?.abort();
+      pendingFilings?.abort();
+    },
+    [abortDocControllers],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortPending();
+    };
+  }, [abortPending]);
 
   useEffect(() => {
     if (!open || status) return;
@@ -235,20 +279,28 @@ export function usePublicFilings({
     };
   }, [open, status]);
 
+  const registrantCik = registrant?.cik;
+
   // A registrant's filings are listed for the as-of date shown; a new date lists them again.
   useEffect(() => {
-    if (!registrant || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return;
-    const wanted = `${registrant.cik}/${asOf}`;
+    if (!registrantCik || !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) return;
+    const wanted = `${registrantCik}/${asOf}/${String(chooseEpoch)}`;
     if (listed.current === wanted) return;
+    abortPending();
+    setDocuments(dropLoading);
+    setProgress(undefined);
     listed.current = wanted;
     let current = true;
-    let pending = true;
+    const controller = new AbortController();
+    filingsControllerRef.current = controller;
     setWorking("Listing the filings…");
     setProblem("");
-    getPublicFilings(registrant.cik, asOf).then(
+    getPublicFilings(registrantCik, asOf, controller.signal).then(
       (got) => {
-        pending = false;
-        if (!current) return;
+        if (filingsControllerRef.current === controller) filingsControllerRef.current = null;
+        if (!current || controller.signal.aborted || !mountedRef.current) return;
+        selectionGeneration.current += 1;
+        abortDocControllers();
         setListing(got);
         setResult("");
         setSelected(startingSelection(got));
@@ -258,37 +310,62 @@ export function usePublicFilings({
         setWorking("");
       },
       (failure: unknown) => {
-        pending = false;
-        if (!current) return;
+        if (filingsControllerRef.current === controller) filingsControllerRef.current = null;
+        if (!current || controller.signal.aborted || !mountedRef.current) return;
+        selectionGeneration.current += 1;
+        abortDocControllers();
         listed.current = "";
         setListing(undefined);
+        setSelected(new Set());
+        setDocuments({});
+        setExpanded(new Set());
+        setOutcomes({});
         setWorking("");
         setProblem(failed("The filings could not be listed.", failure));
       },
     );
     return () => {
       current = false;
-      // A listing dropped before it answered (the date or the registrant changed) is not waited
-      // for: the next date lists again, even the same one, and nothing stays "Listing…".
-      if (pending) {
-        listed.current = "";
-        setWorking("");
-      }
+      // Drop every in-flight request (filings, search, documents) and clear transient state so
+      // changing as-of (including valid -> invalid -> same valid) never leaves entries wedged.
+      abortPending({ resetListed: true });
+      setDocuments(dropLoading);
+      setWorking("");
+      setProgress(undefined);
     };
-  }, [registrant, asOf]);
+  }, [registrantCik, asOf, chooseEpoch, abortPending, abortDocControllers]);
 
   function search() {
     const text = query.trim();
     if (!text || working) return;
+    const prior = searchControllerRef.current;
+    const controller = new AbortController();
+    searchControllerRef.current = controller;
+    prior?.abort();
+    const generation = selectionGeneration.current;
     setWorking("Searching…");
     setProblem("");
-    searchPublicFilers(text).then(
+    searchPublicFilers(text, controller.signal).then(
       (got) => {
+        if (searchControllerRef.current === controller) searchControllerRef.current = null;
+        if (
+          controller.signal.aborted ||
+          generation !== selectionGeneration.current ||
+          !mountedRef.current
+        )
+          return;
         setMatches(got.matches);
         setWorking("");
         if (got.matches.length === 0) setProblem(`No issuer matched “${text}”.`);
       },
       (failure: unknown) => {
+        if (searchControllerRef.current === controller) searchControllerRef.current = null;
+        if (
+          controller.signal.aborted ||
+          generation !== selectionGeneration.current ||
+          !mountedRef.current
+        )
+          return;
         setWorking("");
         setProblem(failed("The search failed.", failure));
       },
@@ -296,16 +373,26 @@ export function usePublicFilings({
   }
 
   function choose(match: PublicMatch) {
-    listed.current = "";
+    abortPending({ resetListed: true });
+    setWorking("");
+    setProgress(undefined);
     setRegistrant(match);
+    setChooseEpoch((epoch) => epoch + 1);
     setMatches(undefined);
     setListing(undefined);
+    setSelected(new Set());
+    setDocuments({});
+    setExpanded(new Set());
+    setOutcomes({});
+    setResult("");
+    setProblem("");
     setFilter("suggested");
   }
 
   function changeRegistrant() {
-    selectionGeneration.current += 1;
-    listed.current = "";
+    abortPending({ resetListed: true });
+    setWorking("");
+    setProgress(undefined);
     setRegistrant(undefined);
     setListing(undefined);
     setSelected(new Set());
@@ -319,20 +406,42 @@ export function usePublicFilings({
   async function loadDocuments(accession: string) {
     if (!listing) return undefined;
     const generation = selectionGeneration.current;
+    const controllers = (docControllersRef.current ??= new Map<string, AbortController>());
+    const prior = controllers.get(accession);
+    const controller = new AbortController();
+    controllers.set(accession, controller);
+    prior?.abort();
     setDocuments((previous) => ({ ...previous, [accession]: { state: "loading" } }));
     try {
-      const got = await getPublicDocuments(listing.cik, accession, listing.as_of);
-      if (generation !== selectionGeneration.current) return undefined;
+      const got = await getPublicDocuments(
+        listing.cik,
+        accession,
+        listing.as_of,
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        generation !== selectionGeneration.current ||
+        !mountedRef.current
+      )
+        return undefined;
       setDocuments((previous) => ({ ...previous, [accession]: { state: "loaded", listing: got } }));
       return got;
     } catch (failure) {
-      if (generation !== selectionGeneration.current) return undefined;
+      if (
+        controller.signal.aborted ||
+        generation !== selectionGeneration.current ||
+        !mountedRef.current
+      )
+        return undefined;
       const said = failed("The documents could not be listed.", failure);
       setDocuments((previous) => ({
         ...previous,
         [accession]: { state: "failed", problem: said },
       }));
       return undefined;
+    } finally {
+      if (controllers.get(accession) === controller) controllers.delete(accession);
     }
   }
 
@@ -351,14 +460,19 @@ export function usePublicFilings({
 
   async function addSelected() {
     if (!listing) return;
+    const generation = selectionGeneration.current;
+    const stale = () => generation !== selectionGeneration.current || !mountedRef.current;
     setProblem("");
     setResult("");
     setWorking("Listing the earnings releases…");
     let loaded = documents;
     for (const accession of asksFor(listing, selected, loaded).waiting) {
+      if (stale()) return;
       const got = await loadDocuments(accession);
+      if (stale()) return;
       if (got) loaded = { ...loaded, [accession]: { state: "loaded", listing: got } };
     }
+    if (stale()) return;
     const { asks, waiting, without } = asksFor(listing, selected, loaded);
     const missing = [
       waiting.length
@@ -381,6 +495,7 @@ export function usePublicFilings({
     setWorking("Fetching from the SEC…");
     try {
       ran = await fetchAll(asks, (ask, outcome) => {
+        if (stale()) return;
         done += 1;
         if ("name" in outcome) added.add(documentKey(ask.accession, ask.document));
         setProgress({ done, total: asks.length });
@@ -390,11 +505,14 @@ export function usePublicFilings({
         }));
       });
     } finally {
-      setWorking("");
-      setProgress(undefined);
-      // What was added is no longer chosen, so a second Add fetches only what is left.
-      setSelected((previous) => withoutAdded(previous, listing, loaded, added));
+      if (!stale()) {
+        setWorking("");
+        setProgress(undefined);
+        // What was added is no longer chosen, so a second Add fetches only what is left.
+        setSelected((previous) => withoutAdded(previous, listing, loaded, added));
+      }
     }
+    if (stale()) return;
     // The form runs one action at a time: one already running took the draft, and nothing ran.
     if (!ran) setProblem("Nothing was added: another action was running. Add again.");
     else if (done > 0) setResult(addedWords(added.size, done - added.size));
