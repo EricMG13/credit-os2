@@ -50,6 +50,10 @@ it.each([
   ["Results ref: data/issuer_2026.xlsx", "Results"],
   ["Event (see: filing.html)", "Event"],
   ["Event per news_pack:np-002.", "Event."],
+  ["Event per news_pack:np-002/a", "See Evidence"],
+  ["Event (news_pack:np-002/a)", "See Evidence"],
+  ["Event per news_pack:np-002:other", "See Evidence"],
+  ["Event per news_pack:..", "See Evidence"],
 ])("removes the whole reference from %s", (event, expected) => {
   const calendar = buildCalendar([entry(event)], "nb-run");
   expect(calendar.rows[0]?.cells[3]).toBe(expected);

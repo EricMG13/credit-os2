@@ -279,31 +279,32 @@ it("B07-F09 groups the inline delete prompt with Confirm delete and Cancel", asy
 it(
   "D1587 returns focus to Delete after a failed delete when activeElement sits on the enclosing dialog",
   async () => {
-  let failDelete: () => void = () => undefined;
-  setup((_url, init) =>
-    init?.method === "DELETE"
-      ? new Promise<Response>((_, reject) => {
-          failDelete = () => {
-            reject(new Error("delete failed"));
-          };
-        })
-      : json({ screens: [view] }),
-  );
-  const q = await menu();
-  const dialog = screen.getByRole("dialog", { name: "Saved views" });
-  click("Delete", q);
-  click("Confirm delete", q);
-  act(() => {
-    dialog.focus();
-  });
-  expect(dialog).toHaveFocus();
-  act(() => {
-    failDelete();
-  });
-  await waitFor(() => {
-    expect(q.getByRole("button", { name: "Delete" })).toHaveFocus();
-  });
-});
+    let failDelete: () => void = () => undefined;
+    setup((_url, init) =>
+      init?.method === "DELETE"
+        ? new Promise<Response>((_, reject) => {
+            failDelete = () => {
+              reject(new Error("delete failed"));
+            };
+          })
+        : json({ screens: [view] }),
+    );
+    const q = await menu();
+    const dialog = screen.getByRole("dialog", { name: "Saved views" });
+    click("Delete", q);
+    click("Confirm delete", q);
+    act(() => {
+      dialog.focus();
+    });
+    expect(dialog).toHaveFocus();
+    act(() => {
+      failDelete();
+    });
+    await waitFor(() => {
+      expect(q.getByRole("button", { name: "Delete" })).toHaveFocus();
+    });
+  },
+);
 
 it(
   "D1587 returns focus to Delete after Cancel while busy when activeElement is on the dialog, and clears returnFocus if focus moved",

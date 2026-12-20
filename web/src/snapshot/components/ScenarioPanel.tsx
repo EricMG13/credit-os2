@@ -351,7 +351,8 @@ export function ScenarioPanel({
                       bar,
                       baseVal,
                     );
-                    const baseFmt = baseVal !== null ? fmtCaseValue(metricMeta.unit, baseVal) : null;
+                    const baseFmt =
+                      baseVal !== null ? fmtCaseValue(metricMeta.unit, baseVal) : null;
                     const leftPrintedSame =
                       leftBarVal !== null &&
                       baseFmt !== null &&

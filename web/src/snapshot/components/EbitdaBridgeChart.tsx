@@ -168,6 +168,7 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
       : (bridge.gapReason ?? "EBITDA bridge unavailable");
   const gap = <Empty>{gapText}</Empty>;
   const ok = data.length > 0 && bridge.gapReason === null;
+  const pad = data.some((step) => step.amount < 0) ? { bottom: 20 } : undefined;
   return (
     <ChartPanel
       title={`EBITDA bridge${bridge.unit === null ? "" : ` (${bridge.unit})`}`}
@@ -178,7 +179,7 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
             <Legend />
             <div className={CHART_HEIGHT}>
               <ResponsiveContainer width="100%" height="100%" minWidth={240} minHeight={220}>
-                <BarChart data={data} margin={{ top: 24, right: 12, bottom: 20, left: 4 }}>
+                <BarChart data={data} margin={{ top: 24, right: 12, bottom: 8, left: 4 }}>
                   <CartesianGrid stroke={GRID} vertical={false} />
                   <XAxis
                     dataKey="label"
@@ -186,7 +187,7 @@ export function EbitdaBridgeChart({ bridge }: { bridge: SnapshotPayload["ebitdaB
                     tickFormatter={compact}
                     padding={{ left: 16, right: 16 }}
                   />
-                  <YAxis tick={AXIS} width={44} />
+                  <YAxis tick={AXIS} width={44} padding={pad} />
                   <Tooltip />
                   <Bar
                     dataKey="range"

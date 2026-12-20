@@ -468,18 +468,19 @@ describe("M2 invalid state coverage (B07-F13)", () => {
   it(
     "invite 422 with unrecognised error shows unreachable without marking any field invalid",
     async () => {
-    stubFetch(() => reply(422, { error: "other" }));
-    openInvite();
-    fill(EMAIL, address());
-    fill(INVITE_CODE, "ABCD-EFGH-JKLM");
-    fill(NEW_PASSCODE, generated(16));
-    press(copy.invite.button);
-    await expectMessage(copy.messages.unreachable);
-    for (const label of [EMAIL, INVITE_CODE, NEW_PASSCODE]) {
-      expect(field(label)).not.toHaveAttribute("aria-invalid");
-      expect(describedBy(field(label))).not.toContain("front-alert");
-    }
-  });
+      stubFetch(() => reply(422, { error: "other" }));
+      openInvite();
+      fill(EMAIL, address());
+      fill(INVITE_CODE, "ABCD-EFGH-JKLM");
+      fill(NEW_PASSCODE, generated(16));
+      press(copy.invite.button);
+      await expectMessage(copy.messages.unreachable);
+      for (const label of [EMAIL, INVITE_CODE, NEW_PASSCODE]) {
+        expect(field(label)).not.toHaveAttribute("aria-invalid");
+        expect(describedBy(field(label))).not.toContain("front-alert");
+      }
+    },
+  );
 
   it("403 refusal sets no aria-invalid and links no input to the alert", async () => {
     stubFetch(() => reply(403, { error: "forbidden" }));

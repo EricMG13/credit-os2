@@ -78,10 +78,14 @@ describe("EbitdaBridgeChart negative labels, guards, and table sign parity (B07-
     expect(negTotal).toBeDefined();
     expect(posAddBack).toBeDefined();
     // Reported EBITDA (-40) sits below -27.7 in SVG space; placing its label below the bar puts
-    // its y coordinate strictly below the +12.3 label (instead of above 0).
-    expect(Number(negTotal?.getAttribute("y"))).toBeGreaterThan(
-      Number(posAddBack?.getAttribute("y")),
-    );
+    // its y coordinate strictly below the +12.3 label and clear of the X-axis line and tick text.
+    const negY = Number(negTotal?.getAttribute("y"));
+    const xAxis = region.querySelector(".recharts-xAxis");
+    const axisY = Number(xAxis?.querySelector(".recharts-cartesian-axis-line")?.getAttribute("y1"));
+    const tick = xAxis?.querySelector(".recharts-cartesian-axis-tick-value");
+    expect(negY).toBeGreaterThan(Number(posAddBack?.getAttribute("y")));
+    expect(negY).toBeLessThan(axisY);
+    expect(negY).toBeLessThan(Number(tick?.getAttribute("y")) - 12);
 
     const content = seen.labelContent;
     expect(content).not.toBeNull();

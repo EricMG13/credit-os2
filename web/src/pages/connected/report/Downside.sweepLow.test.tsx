@@ -66,16 +66,12 @@ it.each([
   "n.m. (negative EBITDA)",
   "n.m. — negative EBITDA",
 ])("keeps the written words of %s", (written) => {
-    const data = downsideView(entry(written));
-    if (!data) throw new Error("scenario matrix rejected");
-    render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
-    const row = within(screen.getByRole("region", { name: "Downside scenarios" })).getByRole(
-      "row",
-      {
-        name: /^Cover/,
-      },
-    );
-    expect(within(row).getByText(written)).toBeVisible();
-    expect(within(row).getAllByText("–").length).toBeGreaterThan(0);
-  },
-);
+  const data = downsideView(entry(written));
+  if (!data) throw new Error("scenario matrix rejected");
+  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+  const row = within(screen.getByRole("region", { name: "Downside scenarios" })).getByRole("row", {
+    name: /^Cover/,
+  });
+  expect(within(row).getByText(written)).toBeVisible();
+  expect(within(row).getAllByText("–").length).toBeGreaterThan(0);
+});

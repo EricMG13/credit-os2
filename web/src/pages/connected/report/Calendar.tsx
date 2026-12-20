@@ -59,6 +59,9 @@ const EVENT_INLINE_PORTAL_HOSTS =
 const EVENT_INLINE_BALANCED = String.raw`[^\s()>\]]*(?:\([^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)[^\s()>\]]*)*`;
 const EVENT_INLINE_URI = String.raw`(?:(?:https?:\/\/|www\.|mailto:\s*|blob:\s*)${EVENT_INLINE_BALANCED}|${EVENT_INLINE_PORTAL_HOSTS}(?::\d+)?(?:[/?#]${EVENT_INLINE_BALANCED})?(?![A-Za-z0-9-]))`;
 const CITATION_LEAD_IN = "per|from|in|see|ref";
+const NEWS_PACK_TOKEN_RE = /(?<![A-Za-z0-9])(?:[a-z0-9]+_)?news_pack:(?:\s*[^\s,;|)\]]+)?/gi;
+const NEWS_PACK_INLINE_RE =
+  /^(?:[a-z0-9]+_)?news_pack:(?:\s*[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)?$/i;
 const EVENT_INLINE_CITATION = new RegExp(
   String.raw`(?<![A-Za-z0-9])(?:[a-z0-9]+_)?(?:news_pack:(?:\s*[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)?|web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI})`,
   "i",
@@ -86,6 +89,12 @@ function hasBalancedDelimiters(text: string) {
   return parens === 0 && brackets === 0;
 }
 
+function hasUnstrippedNewsPack(text: string) {
+  return [...text.matchAll(NEWS_PACK_TOKEN_RE)].some(
+    (m) => !NEWS_PACK_INLINE_RE.test(m[0].endsWith(".") ? m[0].slice(0, -1) : m[0]),
+  );
+}
+
 /** A reference in a status keeps the lane before it, so the lane still reads (`isHistoricalStatus`). */
 function eventDisplay(cells: string[]) {
   return cells.map((value, index) => {
@@ -109,7 +118,7 @@ function eventDisplay(cells: string[]) {
       return lane ? `${lane} — See Evidence` : "See Evidence";
     }
     if (index === 3) {
-      if (UNSAFE_INLINE_SCHEME.test(text)) return "See Evidence";
+      if (UNSAFE_INLINE_SCHEME.test(text) || hasUnstrippedNewsPack(text)) return "See Evidence";
       const name = text
         .replace(EVENT_INLINE_REFERENCE, "")
         .replace(EMPTY_BRACKET_RE, "")

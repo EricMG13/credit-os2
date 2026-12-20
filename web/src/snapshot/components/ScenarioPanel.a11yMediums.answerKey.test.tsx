@@ -383,99 +383,104 @@ describe("M8 tornado better/worse words follow the drawn bar colour", () => {
   it(
     "B07-F10 suppresses sliver bars and better/worse words when a side rounds to the same text as Base",
     () => {
-    const model = directionalModel();
-    const rev = [100, 100, 100];
-    const ebitda = [1000, 1000, 1000];
-    const debt = [2604, 2604, 2604];
-    const cash = [100, 100, 100];
-    const netDebt = [2504, 2504, 2504];
-    const capex = [4, 4, 4];
-    const cfo = [4, 4, 4];
-    const fcf = [0, 0, 0];
-    model.sections = [
-      {
-        id: "Income statement",
-        title: "Income statement",
-        rows: [
-          row("r-rev", "Revenue", figures(rev, rev)),
-          row("r-ebitda", "Adj. EBITDA", figures(ebitda, ebitda)),
-        ],
-      },
-      {
-        id: "Cash flow",
-        title: "Cash flow",
-        rows: [
-          row("r-int", "Cash interest", INTEREST),
-          row("r-tax", "Cash taxes and working capital, combined", figures([0, 0, 0], [0, 0, 0])),
-          row("r-cfo", "CFO", figures(cfo, cfo)),
-          row("r-capex", "Capex and intangibles", figures(capex, capex)),
-          row("r-fcf", "FCF", figures(fcf, fcf)),
-        ],
-      },
-      {
-        id: "Balance sheet",
-        title: "Balance sheet",
-        rows: [
-          row("r-cash", "Cash", figures(cash, cash)),
-          row("r-debt", "Total debt", figures(debt, debt)),
-          row("r-nd", "Net debt", figures(netDebt, netDebt)),
-        ],
-      },
-      {
-        id: "cm",
-        title: "Credit metrics",
-        rows: [
-          row("r-ltm-eb", "LTM Adj. EBITDA", figures(ebitda, ebitda), { editable: false }),
-          row(
-            "r-nl",
-            "Net leverage",
-            figures([2.504, 2.504, 2.504], [4.5, 4.5, 4.5]),
-            { editable: false, formatKind: "multiple" },
-            multiple,
-          ),
-          row(
-            "r-ic",
-            "Interest cover",
-            figures([16.67, 16.67, 16.67], [3.0, 3.0, 3.0]),
-            { editable: false, formatKind: "multiple" },
-            multiple,
-          ),
-        ],
-      },
-    ];
-    const engine = model.forecastEngine;
-    engine.anchor_revenue = "100";
-    engine.anchor_closing_debt = "2604";
-    engine.anchor_closing_cash = "100";
-    engine.base_years = engine.base_years.map((y, i) => ({
-      ...y,
-      revenue: String(rev[i]),
-      ebitda: String(ebitda[i]),
-      tax_wc: "0",
-      cfo: String(cfo[i]),
-      capex: String(capex[i]),
-      fcf: String(fcf[i]),
-      closing_cash: String(cash[i]),
-      closing_debt: String(debt[i]),
-      net_debt: String(netDebt[i]),
-    }));
+      const model = directionalModel();
+      const rev = [100, 100, 100];
+      const ebitda = [1000, 1000, 1000];
+      const debt = [2604, 2604, 2604];
+      const cash = [100, 100, 100];
+      const netDebt = [2504, 2504, 2504];
+      const capex = [4, 4, 4];
+      const cfo = [4, 4, 4];
+      const fcf = [0, 0, 0];
+      model.sections = [
+        {
+          id: "Income statement",
+          title: "Income statement",
+          rows: [
+            row("r-rev", "Revenue", figures(rev, rev)),
+            row("r-ebitda", "Adj. EBITDA", figures(ebitda, ebitda)),
+          ],
+        },
+        {
+          id: "Cash flow",
+          title: "Cash flow",
+          rows: [
+            row("r-int", "Cash interest", INTEREST),
+            row(
+              "r-tax",
+              "Cash taxes and working capital, combined",
+              figures([0, 0, 0], [0, 0, 0]),
+            ),
+            row("r-cfo", "CFO", figures(cfo, cfo)),
+            row("r-capex", "Capex and intangibles", figures(capex, capex)),
+            row("r-fcf", "FCF", figures(fcf, fcf)),
+          ],
+        },
+        {
+          id: "Balance sheet",
+          title: "Balance sheet",
+          rows: [
+            row("r-cash", "Cash", figures(cash, cash)),
+            row("r-debt", "Total debt", figures(debt, debt)),
+            row("r-nd", "Net debt", figures(netDebt, netDebt)),
+          ],
+        },
+        {
+          id: "cm",
+          title: "Credit metrics",
+          rows: [
+            row("r-ltm-eb", "LTM Adj. EBITDA", figures(ebitda, ebitda), { editable: false }),
+            row(
+              "r-nl",
+              "Net leverage",
+              figures([2.504, 2.504, 2.504], [4.5, 4.5, 4.5]),
+              { editable: false, formatKind: "multiple" },
+              multiple,
+            ),
+            row(
+              "r-ic",
+              "Interest cover",
+              figures([16.67, 16.67, 16.67], [3.0, 3.0, 3.0]),
+              { editable: false, formatKind: "multiple" },
+              multiple,
+            ),
+          ],
+        },
+      ];
+      const engine = model.forecastEngine;
+      engine.anchor_revenue = "100";
+      engine.anchor_closing_debt = "2604";
+      engine.anchor_closing_cash = "100";
+      engine.base_years = engine.base_years.map((y, i) => ({
+        ...y,
+        revenue: String(rev[i]),
+        ebitda: String(ebitda[i]),
+        tax_wc: "0",
+        cfo: String(cfo[i]),
+        capex: String(capex[i]),
+        fcf: String(fcf[i]),
+        closing_cash: String(cash[i]),
+        closing_debt: String(debt[i]),
+        net_debt: String(netDebt[i]),
+      }));
 
-    const panel = casesPanel(model);
-    expect(within(panel).getByText("Base 2.50x")).toBeVisible();
-    const capexRow = within(panel)
-      .getByText(/^Capex % rev/, { selector: "span" })
-      .closest("div")?.parentElement;
-    if (!capexRow) throw new Error("Capex % rev row not found");
-    // Left side is 2.501 -> rounds to 2.50x (same as Base): no bar, no "better".
-    // Right side is 2.507 -> rounds to 2.51x (differs from Base): red bar, "worse".
-    const { left, right } = sidesOf(capexRow);
-    expect(left).toContain("2.50x");
-    expect(left).not.toMatch(/\bbetter\b|\bworse\b/);
-    expect(right).toContain("2.51x");
-    expect(right).toMatch(/\bworse\b/);
-    const rowBars = capexRow.querySelectorAll('[data-tornado-bar="true"]');
-    expect(rowBars).toHaveLength(1);
-    expect(rowBars[0]?.getAttribute("style")).toContain("left: 50%");
-    expect(rowBars[0]).toHaveClass(RED);
-  });
+      const panel = casesPanel(model);
+      expect(within(panel).getByText("Base 2.50x")).toBeVisible();
+      const capexRow = within(panel)
+        .getByText(/^Capex % rev/, { selector: "span" })
+        .closest("div")?.parentElement;
+      if (!capexRow) throw new Error("Capex % rev row not found");
+      // Left side is 2.501 -> rounds to 2.50x (same as Base): no bar, no "better".
+      // Right side is 2.507 -> rounds to 2.51x (differs from Base): red bar, "worse".
+      const { left, right } = sidesOf(capexRow);
+      expect(left).toContain("2.50x");
+      expect(left).not.toMatch(/\bbetter\b|\bworse\b/);
+      expect(right).toContain("2.51x");
+      expect(right).toMatch(/\bworse\b/);
+      const rowBars = capexRow.querySelectorAll('[data-tornado-bar="true"]');
+      expect(rowBars).toHaveLength(1);
+      expect(rowBars[0]?.getAttribute("style")).toContain("left: 50%");
+      expect(rowBars[0]).toHaveClass(RED);
+    },
+  );
 });
