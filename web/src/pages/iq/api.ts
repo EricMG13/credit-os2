@@ -35,7 +35,7 @@ type MessageReply = {
   pins: { key: string; run: string; digest: string; label: Label }[];
   flags: string[];
 };
-type BudgetReply = {
+export type BudgetReply = {
   percent: number | null;
   state: "OK" | "Warning" | "Stopped";
   cause: string | null;
@@ -184,7 +184,7 @@ export function searchIssuers(
 export function getBudget(): Promise<BudgetReply> {
   return call("/connected/iq/budget");
 }
-type AdminStopsReply = {
+export type AdminStopsReply = {
   stops: {
     id: number;
     account: { id: number; name: string };

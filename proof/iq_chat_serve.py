@@ -3,23 +3,26 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import logging
 import os
 import signal
+import sqlite3
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from itertools import count
 from pathlib import Path
 from types import FrameType
-from typing import TextIO
+from typing import Any, TextIO
 
 from deploy_workflow.accounts import invites, sessions, store
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, holds
 from deploy_workflow.iq import runtime as iq_runtime
@@ -27,10 +30,11 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import ClientFactory, ClientRequest, IqClient
 from deploy_workflow.iq.spend import Sent, Spend, Usage
+from deploy_workflow.model import pricing
 from deploy_workflow.model.copilot_adapter import ClientOptions
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import _is_inside, make_server
+from react_frontend import _is_inside, iq_chat, iq_tools, make_server
 
 _LOG = logging.getLogger(__name__)
 _MARKER = ".iq-chat-proof-root"
@@ -38,7 +42,18 @@ _ACCOUNTS_MARKER = ".iq-proof-accounts"
 _TEST_PRICE = Decimal("1.00")
 _NANO_PER_USD = 100_000_000_000
 _MAX_HOLD_SEED = Decimal("16.00")
-_JOURNEYS = ("1a-1", "1a-2", "1a-5", "1a-10", "1a-7")
+_CONTINUE_SLACK_BYTES = 120
+_JOURNEYS = (
+    "1a-1",
+    "1a-2",
+    "1a-5",
+    "1a-10",
+    "1a-7",
+    "1a-16",
+    "continue",
+    "continue-empty",
+    "attach",
+)
 _ACCOUNTS = (
     ("admin", "Example", "Admin", "admin"),
     ("admin2", "Second", "Admin", "admin"),
@@ -61,6 +76,7 @@ class _ServeConfig:
     port: int
     journey: str
     tokens: dict[str, str]
+    base_bytes: int = 0
 
 
 def _test_price(config: str) -> Decimal:
@@ -107,39 +123,112 @@ def _mint_accounts(accounts_dir: Path) -> tuple[dict[str, str], int]:
     return tokens, admin_id
 
 
-def _seed_spending(accounts_dir: Path, admin_id: int, journey: str) -> None:
+@dataclass(frozen=True)
+class _SeedTurn:
+    prompt: str
+    usages: tuple[Usage, ...]
+    reply_text: str = ""
+    now: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+def _base_bytes(root: Path, accounts: Path) -> int:
+    deps = iq_tools.ToolDeps(
+        Layout(root),
+        accounts,
+        WatchlistStore(accounts),
+        iq_store.Store(accounts),
+        ChatStore(accounts),
+        accounts,
+    )
+    defs = [
+        {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
+        for tool in iq_tools.tools(deps)
+    ]
+    tools_json = json.dumps(defs, sort_keys=True, separators=(",", ":"))
+    return len(iq_chat.SYSTEM.encode("utf-8")) + len(tools_json.encode("utf-8"))
+
+
+def _seed_turn(db: sqlite3.Connection, spend: Spend, sess: chat.Session, turn: _SeedTurn) -> None:
+    sent = spend.send(
+        db,
+        sess,
+        rev=sess.rev,
+        text=turn.prompt,
+        pins=(),
+        private_pick=False,
+        accept_private=False,
+        seat_tokens=None,
+        now=turn.now,
+    )
+    if not isinstance(sent, Sent):
+        raise TypeError("Unable to seed prior IQ chat turn.")
+    gen = chat.acquire_generation(db, sent.answer.id)
+    if gen is None or not chat.begin_send(db, sent.answer.id, gen, holds.CAP, now=turn.now):
+        raise RuntimeError("Unable to authorise seeded IQ chat turn.")
+    if turn.reply_text:
+        chat.append_text(db, sent.answer.id, turn.reply_text, now=turn.now)
+    for usage in turn.usages:
+        spend.record_usage(db, sess.id, usage, generation=gen, now=turn.now)
+    spend.finish(db, sent.answer.id, "complete", now=turn.now)
+
+
+def _seed_prior_spend(db: sqlite3.Connection, spend: Spend, admin_id: int, now: datetime) -> None:
+    remaining = Decimal("90.00")
+    idx = 0
+    while remaining > Decimal(0):
+        chunk = min(remaining, _MAX_HOLD_SEED)
+        sess = chat.new_session(db, admin_id, holds.DEFAULT_MODEL, context_bytes=100, now=now)
+        usage = Usage(f"seed-{idx}", chunk, int(chunk * _NANO_PER_USD), 10, 10, "stop")
+        _seed_turn(db, spend, sess, _SeedTurn("prior", (usage,), now=now))
+        remaining -= chunk
+        idx += 1
+
+
+def _seed_spending(accounts_dir: Path, admin_id: int, journey: str, base_bytes: int = 0) -> None:
     now = datetime.now(UTC)
     limit = Decimal("100.00")
-    remaining = Decimal("90.00") if journey == "1a-2" else Decimal(0)
     iq_store.Store(accounts_dir)
     spend = Spend(call=_test_price)
     with ChatStore(accounts_dir).write() as db:
         spend.set_budget(db, admin_id, limit, holds.DEFAULT_MODEL, actor_id=admin_id, now=now)
-        idx = 0
-        while remaining > Decimal(0):
-            chunk = min(remaining, _MAX_HOLD_SEED)
+        if journey == "1a-2":
+            _seed_prior_spend(db, spend, admin_id, now)
+        elif journey == "1a-16":
             sess = chat.new_session(db, admin_id, holds.DEFAULT_MODEL, context_bytes=100, now=now)
-            sent = spend.send(
-                db,
-                sess,
-                rev=sess.rev,
-                text="prior",
-                pins=(),
-                private_pick=False,
-                accept_private=False,
-                seat_tokens=None,
+            usages = (
+                Usage("seed-unk-1", Decimal("1.00"), _NANO_PER_USD, 10, 10, "stop"),
+                Usage("seed-unk-2", None, None, 10, 10, "stop"),
+            )
+            _seed_turn(db, spend, sess, _SeedTurn("Unknown hold seed", usages, now=now))
+        elif journey == "continue-empty":
+            sess = chat.new_session(
+                db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes, now=now
+            )
+            chat.archive(db, sess.id)
+        elif journey == "attach":
+            sess = chat.new_session(
+                db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes, now=now
+            )
+            usage = Usage("seed-attach-0", Decimal("1.00"), _NANO_PER_USD, 10, 10, "stop")
+            turn = _SeedTurn(
+                "What is a covenant?",
+                (usage,),
+                reply_text="A covenant sets borrower terms.",
                 now=now,
             )
-            if not isinstance(sent, Sent):
-                raise TypeError("Unable to seed prior IQ chat spending.")
-            gen = chat.acquire_generation(db, sent.answer.id)
-            if gen is None or not chat.begin_send(db, sent.answer.id, gen, holds.CAP, now=now):
-                raise RuntimeError("Unable to authorise seeded IQ chat turn.")
-            usage = Usage(f"seed-{idx}", chunk, int(chunk * _NANO_PER_USD), 10, 10, "stop")
-            spend.record_usage(db, sess.id, usage, generation=gen, now=now)
-            spend.finish(db, sent.answer.id, "complete", now=now)
-            remaining -= chunk
-            idx += 1
+            _seed_turn(db, spend, sess, turn)
+
+
+def _catalogue_for(journey: str, base_bytes: int) -> list[dict[str, Any]]:
+    catalogue = copy.deepcopy(scripted.DEFAULT_CATALOGUE)
+    if journey not in ("continue", "continue-empty"):
+        return catalogue
+    limit_bytes = base_bytes + len(chat.SUMMARY_PROMPT.encode("utf-8")) + _CONTINUE_SLACK_BYTES
+    luna = next(row for row in catalogue if row["id"] == "gpt-6-luna")
+    luna["capabilities"]["limits"]["max_prompt_tokens"] = pricing.handoff_input_bound(
+        holds.DEFAULT_MODEL, limit_bytes
+    )
+    return catalogue
 
 
 def _script_selector() -> Callable[[str], scripted.Script]:
@@ -152,12 +241,29 @@ def _script_selector() -> Callable[[str], scripted.Script]:
                 scripted.Delta("in a credit agreement "),
                 scripted.Delta("that sets borrower terms."),
             ],
-            100_000_000_000,
+            _NANO_PER_USD,
         ),
+        "Summarize Example P": (
+            [
+                scripted.TurnStart("t1"),
+                scripted.Call("c1", "run_findings", {"folder": "P2"}),
+                scripted.Delta("Example P findings reviewed."),
+            ],
+            _NANO_PER_USD,
+        ),
+        "Summarize Example Q": (
+            [
+                scripted.TurnStart("t1"),
+                scripted.Call("c1", "run_findings", {"folder": "Q1"}),
+                scripted.Delta("Example Q findings reviewed."),
+            ],
+            _NANO_PER_USD,
+        ),
+        "First": ([scripted.Delta("First answer.")], _NANO_PER_USD),
         "over the hold": ([scripted.Delta("This answer exceeded the hold.")], 1_750_000_000_000),
         "slow": (
             [scripted.Delta("Partial "), scripted.Barrier("slow"), scripted.Delta("answer.")],
-            100_000_000_000,
+            _NANO_PER_USD,
         ),
     }
 
@@ -166,7 +272,16 @@ def _script_selector() -> Callable[[str], scripted.Script]:
             return scripted.Script([])
         with lock:
             req_id = f"r-{next(request_ids)}"
-        steps, nano = presets.get(text, ([scripted.Delta("Scripted answer.")], 100_000_000_000))
+        if text == chat.SUMMARY_PROMPT:
+            return scripted.Script(
+                [
+                    scripted.TurnStart("t1"),
+                    scripted.Delta("Key findings: covenants hold."),
+                    scripted.Charge(req_id, _NANO_PER_USD),
+                    scripted.Idle(),
+                ]
+            )
+        steps, nano = presets.get(text, ([scripted.Delta("Scripted answer.")], _NANO_PER_USD))
         return scripted.Script([*steps, scripted.Charge(req_id, nano), scripted.Idle()])
 
     return select
@@ -174,8 +289,9 @@ def _script_selector() -> Callable[[str], scripted.Script]:
 
 def _tracked_factory(
     scripts: Callable[[str], scripted.Script],
+    catalogue: list[dict[str, Any]],
 ) -> tuple[ClientFactory, Callable[[str], None]]:
-    inner = scripted.factory(scripts)
+    inner = scripted.factory(scripts, catalogue=catalogue)
     lock = threading.Lock()
     clients: list[scripted.ScriptedClient] = []
     released: set[str] = set()
@@ -210,18 +326,22 @@ def _watch_stdin(stdin: TextIO, release: Callable[[str], None]) -> None:
         _LOG.warning("IQ chat proof stdin reader stopped (%s).", type(error).__name__)
 
 
-def _prepare(root: Path, accounts: Path, journey: str) -> dict[str, str]:
+def _prepare(root: Path, accounts: Path, journey: str) -> tuple[dict[str, str], int]:
     (root / _MARKER).touch(mode=0o600, exist_ok=False)
     iq_seed.publish(Layout(root), "base")
     tokens, admin_id = _mint_accounts(accounts)
-    _seed_spending(accounts, admin_id, journey)
-    return tokens
+    base_bytes = (
+        _base_bytes(root, accounts) if journey in ("continue", "continue-empty", "attach") else 0
+    )
+    _seed_spending(accounts, admin_id, journey, base_bytes)
+    return tokens, base_bytes
 
 
 def _serve(config: _ServeConfig, stdin: TextIO) -> None:
     for key in _CLEAR_ENV_KEYS:
         os.environ.pop(key, None)
-    factory, release = _tracked_factory(_script_selector())
+    catalogue = _catalogue_for(config.journey, config.base_bytes)
+    factory, release = _tracked_factory(_script_selector(), catalogue)
     previous_call = holds.worst_case_call
     original_check_live = iq_runtime.check_live
     holds.worst_case_call = _test_price
@@ -295,8 +415,8 @@ def main(argv: Sequence[str] | None = None, *, stdin: TextIO | None = None) -> N
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGTERM, _interrupt)
     try:
-        tokens = _prepare(root, accounts, args.journey)
-        config = _ServeConfig(root, accounts, args.web, args.port, args.journey, tokens)
+        tokens, base_bytes = _prepare(root, accounts, args.journey)
+        config = _ServeConfig(root, accounts, args.web, args.port, args.journey, tokens, base_bytes)
         _serve(config, sys.stdin if stdin is None else stdin)
     except KeyboardInterrupt:
         return

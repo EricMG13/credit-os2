@@ -1,0 +1,809 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
+import { Skeleton } from "@/components/gap/Skeleton";
+import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { useResource } from "../connected/useResource";
+import {
+  continueChat,
+  createSession,
+  getBudget,
+  getEvents,
+  getSession,
+  sendMessage,
+  stopAnswer,
+  useEvents,
+  type Failure,
+  type SessionReply,
+} from "./api";
+import { AdminRead } from "./AdminRead";
+import { AttachFile } from "./AttachFile";
+import { BudgetMeter } from "./BudgetMeter";
+import { Composer } from "./Composer";
+import { IssuerPicker, type PickerIssuer } from "./IssuerPicker";
+import { MessageList } from "./MessageList";
+import { PrivateCard } from "./PrivateCard";
+import {
+  IQ_OFF_TITLE,
+  OPENING_EMPTY_NOTICE,
+  OPENING_SUMMARY_NOTICE,
+  RELOAD_NOTICE,
+  SUMMARISING_NOTICE,
+  T8_HEADLINE,
+  T8_REMEDY,
+  continuedSessionId,
+  immediateNotice,
+  iqOffReason,
+  isFailure,
+  isPageMissingFailure,
+  openingKindFromNotice,
+  stoppedNotice,
+  type Notice,
+  type OpeningKind,
+} from "./refusals";
+
+type DeltaChunk = { seq: number; messageId: number; body: string };
+type ChatMessage = SessionReply["messages"][number];
+type CreatedSession = Awaited<ReturnType<typeof createSession>>;
+type PendingPrivate = {
+  sessionId: string;
+  rev: number;
+  text: string;
+  topicIds: readonly string[];
+  clearComposer: boolean;
+  created: boolean;
+};
+type SessionLoad =
+  { ok: true; id: string; session: SessionReply } | { ok: false; id: string; failure: Failure };
+
+const EMPTY_BUDGET: SessionReply["budget"] = {
+  percent: null,
+  state: "OK",
+  cause: null,
+  since: null,
+  remedy: null,
+};
+const defaultNavigate = (path: string) => {
+  window.history.pushState(null, "", path);
+};
+
+function makeTurn(
+  id: number,
+  seq: number,
+  role: string,
+  body: string,
+  draft: boolean,
+): ChatMessage {
+  const base = { kind: "turn", cause: null, cites: [], pins: [], flags: [] };
+  return { ...base, id, seq, role, body, state: draft ? "saved" : "complete", draft };
+}
+
+function sessionFromCreated(created: CreatedSession): SessionReply {
+  return {
+    id: created.id,
+    label: created.label,
+    state: "open",
+    rev: created.rev,
+    lastSeq: 0,
+    messages: [],
+    files: [],
+    budget: EMPTY_BUDGET,
+    adminReads: [],
+  };
+}
+
+function stoppedRemedyText(remedy: "clear" | "raise" | null): string {
+  if (remedy === "clear") return "An Admin can clear this";
+  if (remedy === "raise") return "An Admin can raise the budget";
+  return "Could not check which action is needed.";
+}
+
+function RefusalBanner({ notice }: { notice: Notice }) {
+  if (notice.kind === "reload") {
+    return (
+      <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
+        <p className="text-body font-medium text-[var(--cs-ink)]">{RELOAD_NOTICE}</p>
+      </div>
+    );
+  }
+  if (notice.kind === "stopped") {
+    const remedyText = stoppedRemedyText(notice.remedy);
+    return (
+      <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
+        <p className="text-body font-semibold text-[var(--color-error-text)]">Stopped</p>
+        {notice.cause !== null && notice.cause !== "" && (
+          <p className="text-small text-[var(--cs-ink)]">{notice.cause}</p>
+        )}
+        <p className="text-small text-[var(--cs-ink-secondary)]">{remedyText}</p>
+      </div>
+    );
+  }
+  if (notice.kind === "stopped_dearer_model") {
+    return (
+      <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
+        <p className="text-body font-semibold text-[var(--color-error-text)]">{T8_HEADLINE}</p>
+        <p className="text-small text-[var(--cs-ink-secondary)]">{T8_REMEDY}</p>
+      </div>
+    );
+  }
+  if (notice.kind === "continue") {
+    return (
+      <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
+        <p className="text-body font-medium text-[var(--cs-ink)]">{notice.title}</p>
+      </div>
+    );
+  }
+  return (
+    <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
+      <p className="text-body text-[var(--color-error-text)]">{notice.text}</p>
+    </div>
+  );
+}
+
+function SessionPoller(p: {
+  sessionId: string;
+  lastSeq: number;
+  onDelta: (seq: number, messageId: number, body: string) => void;
+  onNotice: (body: string) => void;
+  onReload: () => void;
+  onError: (failure: Failure) => void;
+}) {
+  useEvents(p.sessionId, p.lastSeq, {
+    onEvent: (ev) => {
+      if (ev.kind === "delta" && ev.messageId !== null) p.onDelta(ev.seq, ev.messageId, ev.body);
+      if (ev.kind === "notice") p.onNotice(ev.body);
+    },
+    onReload: p.onReload,
+    onError: p.onError,
+  });
+  return null;
+}
+
+export function IqChat({
+  sessionId,
+  readOnly = false,
+  navigate = defaultNavigate,
+}: {
+  sessionId?: string;
+  readOnly?: boolean;
+  navigate?: (path: string) => void;
+}) {
+  const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
+  const epochRef = useRef(0);
+  useEffect(() => {
+    return () => {
+      epochRef.current += 1;
+    };
+  }, [sessionId]);
+  const [prevSessionId, setPrevSessionId] = useState(sessionId);
+  const [session, setSession] = useState<SessionReply | null>(null);
+  const [syncedValue, setSyncedValue] = useState<SessionLoad | null>(null);
+  const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [continuing, setContinuing] = useState(false);
+  const [summarisingState, setSummarisingState] = useState(false);
+  const [continueRefused, setContinueRefused] = useState(false);
+  const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
+  const [composerText, setComposerText] = useState("");
+  const [pickedIssuers, setPickedIssuers] = useState<readonly PickerIssuer[]>([]);
+  const [pendingPrivate, setPendingPrivate] = useState<PendingPrivate | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [adminReadNeeded, setAdminReadNeeded] = useState(false);
+  const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [reloadReq, setReloadReq] = useState<{ id: string; nonce: number } | null>(() =>
+    sessionId ? { id: sessionId, nonce: 0 } : null,
+  );
+
+  if (prevSessionId !== sessionId) {
+    setPrevSessionId(sessionId);
+    setJustCreatedId(null);
+    if (!sessionId || sessionId !== justCreatedId) {
+      setSession(null);
+      setSyncedValue(null);
+      setDeltas([]);
+      setSending(false);
+      setStopping(false);
+      setContinuing(false);
+      setSummarisingState(false);
+      setContinueRefused(false);
+      setOpeningNotice(null);
+      setComposerText("");
+      setPickedIssuers([]);
+      setPendingPrivate(null);
+      setNotFound(false);
+      setAdminReadNeeded(false);
+      setIqOff(null);
+      setNotice(null);
+      setReloadReq(sessionId ? { id: sessionId, nonce: 0 } : null);
+    }
+  }
+
+  const loadSession = useCallback(async (): Promise<SessionLoad | null> => {
+    if (!reloadReq) return null;
+    try {
+      return { ok: true, id: reloadReq.id, session: await getSession(reloadReq.id) };
+    } catch (error: unknown) {
+      if (isFailure(error)) return { ok: false, id: reloadReq.id, failure: error };
+      throw error;
+    }
+  }, [reloadReq]);
+  const resource = useResource(loadSession, { keepPreviousValue: true });
+  const loaded = resource.value;
+  if (reloadReq !== null && loaded && loaded.id === reloadReq.id && loaded !== syncedValue) {
+    setSyncedValue(loaded);
+    if (loaded.ok) {
+      setSession(loaded.session);
+      setDeltas((prev) => prev.filter((item) => item.seq > loaded.session.lastSeq));
+      if (!loaded.session.messages.some((msg) => msg.draft)) setStopping(false);
+      if (!loaded.session.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
+        setSummarisingState(false);
+      }
+    } else if (loaded.failure.error === "iq_unavailable") {
+      setIqOff({ reason: loaded.failure.reason });
+    } else if (loaded.failure.status === 403 && loaded.failure.error === "read_not_logged") {
+      setAdminReadNeeded(true);
+    } else {
+      setNotFound(true);
+    }
+  }
+
+  const activeId = session?.id ?? sessionId;
+  const hasOpeningMessage = session?.messages.some((msg) => msg.kind === "opening") ?? false;
+  const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
+  const summarising =
+    summarisingState ||
+    (session?.messages.some((msg) => msg.kind === "summary" && msg.draft) ?? false);
+  const running =
+    sending || (session?.messages.some((msg) => msg.kind !== "summary" && msg.draft) ?? false);
+  const canContinue =
+    session !== null &&
+    (session.state === "archived" || session.state === "closed" || continueRefused);
+  const checkOpeningForId =
+    session && session.messages.length === 0 && session.lastSeq > 0 && openingNotice === null
+      ? session.id
+      : null;
+
+  useEffect(() => {
+    if (!checkOpeningForId) return;
+    const controller = new AbortController();
+    void getEvents(checkOpeningForId, 0, 0, controller.signal)
+      .then((batch) => {
+        if (controller.signal.aborted) return;
+        for (const ev of batch.events) {
+          if (ev.kind !== "notice") continue;
+          const kind = openingKindFromNotice(ev.body);
+          if (kind !== null) {
+            setOpeningNotice(kind);
+            return;
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) console.warn("IQ opening notice check failed", error);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [checkOpeningForId]);
+  const renderedMessages = useMemo(
+    () =>
+      (session?.messages ?? []).map((message) => {
+        const extra = deltas
+          .filter((d) => d.messageId === message.id && d.seq > (session?.lastSeq ?? 0))
+          .slice()
+          .sort((a, b) => a.seq - b.seq)
+          .map((d) => d.body)
+          .join("");
+        return extra ? { ...message, body: `${message.body}${extra}` } : message;
+      }),
+    [session, deltas],
+  );
+
+  const handleDelta = useCallback((seq: number, messageId: number, body: string) => {
+    setDeltas((prev) =>
+      prev.some((i) => i.seq === seq) ? prev : [...prev, { seq, messageId, body }],
+    );
+  }, []);
+  const handleNotice = useCallback(
+    (body: string) => {
+      const destId = continuedSessionId(body);
+      if (destId !== null) {
+        navigate(`/iq/s/${encodeURIComponent(destId)}`);
+        return;
+      }
+      const opening = openingKindFromNotice(body);
+      if (opening !== null) setOpeningNotice(opening);
+    },
+    [navigate],
+  );
+  const handleReload = useCallback(() => {
+    if (activeId) setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, [activeId]);
+  const handleEventError = useCallback((failure: Failure) => {
+    if (failure.error === "iq_unavailable") {
+      setIqOff({ reason: failure.reason });
+      return;
+    }
+    if (isPageMissingFailure(failure)) {
+      setNotFound(true);
+      return;
+    }
+    setNotice(immediateNotice(failure));
+  }, []);
+
+  async function applySendFailure(
+    error: unknown,
+    token: number,
+    fallbackSession?: SessionReply,
+  ): Promise<boolean> {
+    if (!isFailure(error)) {
+      console.warn("IQ chat request failed", error);
+      setNotFound(true);
+      return false;
+    }
+    if (error.error === "iq_unavailable") {
+      setIqOff({ reason: error.reason });
+      return false;
+    }
+    if (isPageMissingFailure(error)) {
+      setNotFound(true);
+      return false;
+    }
+    if (error.error === "revision_conflict") {
+      const current = error.current;
+      if (current) {
+        setSession(current);
+        setDeltas((prev) => prev.filter((item) => item.seq > current.lastSeq));
+        if (!current.messages.some((msg) => msg.draft)) setStopping(false);
+        if (!current.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
+          setSummarisingState(false);
+        }
+      } else {
+        if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+        const reloadId = activeId ?? fallbackSession?.id;
+        if (reloadId) {
+          setReloadReq((prev) => ({
+            id: reloadId,
+            nonce: prev?.id === reloadId ? prev.nonce + 1 : 0,
+          }));
+        }
+      }
+      setNotice({ kind: "reload" });
+      return true;
+    }
+    if (error.error === "stopped") {
+      try {
+        const budget = await getBudget();
+        if (epochRef.current !== token) return false;
+        setSession((prev) => {
+          const base = prev ?? fallbackSession;
+          return base ? { ...base, budget } : null;
+        });
+        setNotice(stoppedNotice(error, budget));
+        return true;
+      } catch (budgetError: unknown) {
+        if (epochRef.current !== token) return false;
+        if (isFailure(budgetError) && budgetError.error === "iq_unavailable") {
+          setIqOff({ reason: budgetError.reason });
+          return false;
+        }
+        if (isFailure(budgetError) && isPageMissingFailure(budgetError)) {
+          setNotFound(true);
+          return false;
+        }
+        console.warn("IQ budget reload failed", budgetError);
+        if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+        setNotice({ kind: "stopped", cause: error.cause ?? null, remedy: null });
+        return true;
+      }
+    }
+    if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+    if (error.error === "will_not_fit" || error.error === "session_closed") {
+      setContinueRefused(true);
+    }
+    setNotice(immediateNotice(error));
+    return true;
+  }
+
+  function applySentTurn(
+    nextId: string,
+    text: string,
+    sent: { rev: number; messageId: number; lastSeq: number },
+    opts: {
+      clearComposer: boolean;
+      createdLabel?: SessionReply["label"];
+      forcePrivate?: boolean;
+      navigateToCreated?: boolean;
+    },
+  ) {
+    setPendingPrivate(null);
+    setContinueRefused(false);
+    if (opts.navigateToCreated) setJustCreatedId(nextId);
+    if (opts.clearComposer) {
+      setComposerText((prev) => (prev.trim() === text ? "" : prev));
+      setPickedIssuers([]);
+    }
+    setSession((prev) => {
+      const msgs = prev?.messages ?? [];
+      const fallbackLabel = prev?.label ?? opts.createdLabel ?? "public";
+      const label = opts.forcePrivate ? "private" : fallbackLabel;
+      return {
+        id: nextId,
+        label,
+        state: "open",
+        rev: sent.rev,
+        lastSeq: Math.max(prev?.lastSeq ?? 0, sent.lastSeq),
+        messages: [
+          ...msgs,
+          makeTurn(-sent.messageId, msgs.length + 1, "analyst", text, false),
+          makeTurn(sent.messageId, msgs.length + 2, "assistant", "", true),
+        ],
+        files: prev?.files ?? [],
+        budget: prev?.budget ?? EMPTY_BUDGET,
+        adminReads: prev?.adminReads ?? [],
+      };
+    });
+    if (opts.navigateToCreated) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
+  }
+
+  async function sendTurn(text: string, clearComposer = true) {
+    const token = epochRef.current;
+    const topicIds = clearComposer ? pickedIssuers.map((item) => item.key) : [];
+    setSending(true);
+    setNotice(null);
+    let created: CreatedSession | null = null;
+    let sentRev: number | undefined;
+    try {
+      created = !session?.id ? await createSession() : null;
+      if (epochRef.current !== token) return;
+      const nextId = created?.id ?? session?.id;
+      const rev = created?.rev ?? session?.rev;
+      if (!nextId || rev === undefined) return;
+      sentRev = rev;
+      const sent = await sendMessage(nextId, {
+        rev,
+        text,
+        ...(topicIds.length > 0 ? { topicIds } : {}),
+      });
+      if (epochRef.current !== token) return;
+      applySentTurn(nextId, text, sent, {
+        clearComposer,
+        createdLabel: created?.label,
+        navigateToCreated: created !== null,
+      });
+    } catch (error: unknown) {
+      if (epochRef.current !== token) return;
+      const fallbackSession = created ? sessionFromCreated(created) : undefined;
+      if (
+        isFailure(error) &&
+        error.status === 409 &&
+        error.error === "label_would_rise" &&
+        sentRev !== undefined
+      ) {
+        const targetId = created?.id ?? session?.id;
+        if (targetId) {
+          if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+          setPendingPrivate({
+            sessionId: targetId,
+            rev: sentRev,
+            text,
+            topicIds,
+            clearComposer,
+            created: created !== null,
+          });
+          return;
+        }
+      }
+      const kept = await applySendFailure(error, token, fallbackSession);
+      if (created && kept && epochRef.current === token) {
+        setJustCreatedId(created.id);
+        navigate(`/iq/s/${encodeURIComponent(created.id)}`);
+      }
+    } finally {
+      if (epochRef.current === token) setSending(false);
+    }
+  }
+
+  async function confirmPrivate() {
+    if (!pendingPrivate || sending) return;
+    const current = pendingPrivate;
+    const token = epochRef.current;
+    setSending(true);
+    setNotice(null);
+    try {
+      const sent = await sendMessage(current.sessionId, {
+        rev: current.rev,
+        text: current.text,
+        ...(current.topicIds.length > 0 ? { topicIds: [...current.topicIds] } : {}),
+        acceptPrivate: true,
+      });
+      if (epochRef.current !== token) return;
+      applySentTurn(current.sessionId, current.text, sent, {
+        clearComposer: current.clearComposer,
+        forcePrivate: true,
+        navigateToCreated: current.created,
+      });
+    } catch (error: unknown) {
+      if (epochRef.current !== token) return;
+      setPendingPrivate(null);
+      const kept = await applySendFailure(error, token);
+      if (current.created && kept && epochRef.current === token) {
+        setJustCreatedId(current.sessionId);
+        navigate(`/iq/s/${encodeURIComponent(current.sessionId)}`);
+      }
+    } finally {
+      if (epochRef.current === token) setSending(false);
+    }
+  }
+
+  function startSeparateChat() {
+    const wasCreatedInline = pendingPrivate?.created ?? false;
+    setPendingPrivate(null);
+    setNotice(null);
+    if (wasCreatedInline && !sessionId) {
+      setSession(null);
+      setDeltas([]);
+      setComposerText("");
+      setPickedIssuers([]);
+    }
+    navigate("/iq");
+  }
+
+  function handlePickIssuer(issuer: PickerIssuer, tokenStart: number, tokenEnd: number) {
+    setPickedIssuers((prev) =>
+      prev.some((item) => item.key === issuer.key) ? prev : [...prev, issuer],
+    );
+    setComposerText((prev) => {
+      const before = prev.slice(0, tokenStart);
+      const after = prev.slice(tokenEnd);
+      if (before.trim() === "" && after === "") return "";
+      return `${before}${after}`;
+    });
+  }
+
+  function handleRemoveIssuer(key: string) {
+    setPickedIssuers((prev) => prev.filter((item) => item.key !== key));
+  }
+
+  async function stopTurn() {
+    if (!activeId || stopping) return;
+    const token = epochRef.current;
+    setStopping(true);
+    try {
+      await stopAnswer(activeId);
+    } catch (error: unknown) {
+      if (epochRef.current !== token) return;
+      setStopping(false);
+      if (isFailure(error) && error.error === "iq_unavailable") {
+        setIqOff({ reason: error.reason });
+        return;
+      }
+      if (isFailure(error) && isPageMissingFailure(error)) {
+        setNotFound(true);
+        return;
+      }
+      console.warn("IQ stop failed", error);
+      setNotice(
+        isFailure(error)
+          ? immediateNotice(error)
+          : { kind: "message", text: "Could not stop the answer." },
+      );
+    }
+  }
+
+  async function handleContinue() {
+    if (!session || continuing || summarising || running || stopping) return;
+    const token = epochRef.current;
+    setContinuing(true);
+    setNotice(null);
+    try {
+      const reply = await continueChat(session.id, session.rev);
+      if (epochRef.current !== token) return;
+      if ("id" in reply) {
+        setContinueRefused(false);
+        navigate(`/iq/s/${encodeURIComponent(reply.id)}`);
+        return;
+      }
+      setSummarisingState(true);
+      setSession((prev) =>
+        prev ? { ...prev, rev: reply.rev, lastSeq: Math.max(prev.lastSeq, reply.lastSeq) } : prev,
+      );
+    } catch (error: unknown) {
+      if (epochRef.current !== token) return;
+      await applySendFailure(error, token);
+    } finally {
+      if (epochRef.current === token) setContinuing(false);
+    }
+  }
+
+  function handleFileUploaded(
+    r: SessionReply["files"][number] & { rev: number; replaces?: number },
+  ) {
+    setSession((prev) => {
+      if (!prev) return prev;
+      const files = prev.files.map((row) =>
+        row.id === r.replaces ? { ...row, state: "replaced" } : row,
+      );
+      if (!files.some((row) => row.id === r.id)) {
+        files.push({ id: r.id, name: r.name, mark: r.mark, state: r.state });
+      }
+      const rev = Math.max(prev.rev, r.rev);
+      return { ...prev, rev, label: r.mark === "private" ? "private" : prev.label, files };
+    });
+    handleReload();
+  }
+
+  function handleAttachError(failure: Failure): boolean {
+    const pageError =
+      failure.error === "iq_unavailable" ||
+      isPageMissingFailure(failure) ||
+      failure.error === "revision_conflict";
+    if (!pageError) return false;
+    void applySendFailure(failure, epochRef.current);
+    return true;
+  }
+
+  if (notFound || resource.error) return <PageNotFound readOnly={readOnly} />;
+  if (iqOff !== null) {
+    const reasonSentence = iqOffReason(iqOff.reason);
+    return (
+      <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6">
+        <header className="cs-ops-header items-center">
+          <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">IQ</h1>
+        </header>
+        <section
+          role="alert"
+          aria-label="IQ unavailable"
+          className="cs-ops-card flex flex-col gap-2 shadow-none"
+        >
+          <p className="text-body font-semibold text-[var(--cs-ink)]">{IQ_OFF_TITLE}</p>
+          {reasonSentence !== null && (
+            <p className="text-small text-[var(--cs-ink-secondary)]">{reasonSentence}</p>
+          )}
+        </section>
+      </div>
+    );
+  }
+  if (adminReadNeeded && sessionId) {
+    return <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
+  }
+  if (sessionId && !session && !sending) {
+    return (
+      <div role="status" aria-label="Loading chat" className="cs-ops-page mx-auto w-full max-w-4xl">
+        <Skeleton lines={3} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6">
+      <header className="cs-ops-header items-center">
+        <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">IQ</h1>
+        {session && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
+              {session.label === "private" ? "Private" : "Public"}
+            </Badge>
+            <BudgetMeter budget={session.budget} />
+          </div>
+        )}
+      </header>
+      {effectiveOpening !== null && (
+        <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
+          <p className="text-small text-[var(--cs-ink-secondary)]">
+            {effectiveOpening === "summary" ? OPENING_SUMMARY_NOTICE : OPENING_EMPTY_NOTICE}
+          </p>
+        </div>
+      )}
+      {session && renderedMessages.length > 0 && (
+        <MessageList
+          messages={renderedMessages}
+          busy={running || stopping || continuing || summarising}
+          onRetry={(prompt) => {
+            void sendTurn(prompt, false);
+          }}
+        />
+      )}
+      {summarising && (
+        <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
+          <p className="text-body font-medium text-[var(--cs-ink)]">{SUMMARISING_NOTICE}</p>
+        </div>
+      )}
+      {notice !== null && <RefusalBanner notice={notice} />}
+      {pendingPrivate !== null && (
+        <PrivateCard
+          busy={sending}
+          onAcceptPrivate={() => {
+            void confirmPrivate();
+          }}
+          onStartSeparate={startSeparateChat}
+        />
+      )}
+      {canContinue && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            color="secondary"
+            isDisabled={continuing || summarising || running || stopping}
+            onPress={() => {
+              void handleContinue();
+            }}
+          >
+            Continue in a new chat
+          </Button>
+        </div>
+      )}
+      <Composer
+        running={running}
+        stopping={stopping}
+        disabled={continuing || summarising || pendingPrivate !== null}
+        value={composerText}
+        onChange={setComposerText}
+        onSend={(text) => {
+          void sendTurn(text);
+        }}
+        onStop={
+          session
+            ? () => {
+                void stopTurn();
+              }
+            : undefined
+        }
+      />
+      <IssuerPicker
+        text={composerText}
+        picked={pickedIssuers}
+        disabled={running || stopping || continuing || summarising || pendingPrivate !== null}
+        onPick={handlePickIssuer}
+        onRemove={handleRemoveIssuer}
+        onSessionError={(failure) => {
+          handleAttachError(failure);
+        }}
+      />
+      {session && (
+        <AttachFile
+          key={session.id}
+          sessionId={session.id}
+          rev={session.rev}
+          files={session.files}
+          disabled={continuing || summarising || pendingPrivate !== null}
+          onUploaded={handleFileUploaded}
+          onSessionError={handleAttachError}
+          onNavigate={navigate}
+        />
+      )}
+      {session && session.adminReads.length > 0 && (
+        <section aria-labelledby="iq-admin-reads-title" className="cs-ops-card flex flex-col gap-3">
+          <h2 id="iq-admin-reads-title" className="text-h4 font-semibold text-[var(--cs-ink)]">
+            Admin reads
+          </h2>
+          <ul className="flex flex-col gap-2">
+            {session.adminReads.map((entry, idx) => (
+              <li
+                key={`${entry.name}-${entry.at}-${String(idx)}`}
+                className="flex flex-wrap items-baseline justify-between gap-4 text-small"
+              >
+                <span className="font-medium text-[var(--cs-ink)]">{entry.name}</span>
+                <span className="text-[var(--cs-ink-secondary)]">{entry.reason}</span>
+                <time dateTime={entry.at} className="text-xs text-[var(--cs-ink-secondary)]">
+                  {entry.at}
+                </time>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {session && (
+        <SessionPoller
+          sessionId={session.id}
+          lastSeq={session.lastSeq}
+          onDelta={handleDelta}
+          onNotice={handleNotice}
+          onReload={handleReload}
+          onError={handleEventError}
+        />
+      )}
+    </div>
+  );
+}

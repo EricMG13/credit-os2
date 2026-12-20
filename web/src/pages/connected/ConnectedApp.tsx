@@ -19,6 +19,8 @@ import {
   AccountSettings,
   Coverage,
   HelpPage,
+  IqAdmin,
+  IqChat,
   ReportLibrary,
   ReportReader,
   RunActivity,
@@ -57,12 +59,14 @@ const LIBRARY: Section = { area: "library", href: "/" };
 const COVERAGE: Section = { area: "coverage", href: "/coverage" };
 const RUNS: Section = { area: "run", href: "/runs" };
 const SIGNAL: Section = { area: "signal", href: "/signal" };
+const IQ: Section = { area: "iq", href: "/iq" };
 const ADMIN: Section = { area: "admin", href: "/admin" };
 
 /** Help and account information are available in every connected mode. */
 function sectionsFor(signal: boolean, admin: boolean): Section[] {
   const sections = [COVERAGE, LIBRARY, RUNS];
   if (signal) sections.push(SIGNAL);
+  if (admin) sections.push(IQ);
   return [...sections, ...UTILITY_AREAS, ...(admin ? [ADMIN] : [])];
 }
 
@@ -97,6 +101,7 @@ function areaOf(route: Route): Area | null {
     route.kind === "admin"
   )
     return route.kind;
+  if (route.kind === "iq" || route.kind === "iq-session" || route.kind === "iq-admin") return "iq";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
@@ -113,9 +118,20 @@ function routeTitle(route: Route) {
   if (route.kind === "run") return "Run progress";
   if (route.kind === "report") return "Credit report";
   if (route.kind === "signal") return "Signal";
+  if (route.kind === "iq" || route.kind === "iq-session") return "IQ";
+  if (route.kind === "iq-admin") return "IQ administration";
   if (route.kind === "coverage") return "Coverage";
   if (route.kind === "missing") return "Page not found";
   return "Library";
+}
+
+function isAdminRoute(route: Route): boolean {
+  return (
+    route.kind === "admin" ||
+    route.kind === "iq" ||
+    route.kind === "iq-session" ||
+    route.kind === "iq-admin"
+  );
 }
 
 function CurrentPage({
@@ -143,7 +159,7 @@ function CurrentPage({
   admin: boolean;
   adminPending: boolean;
 }) {
-  if (route.kind === "admin" && adminPending) return <LoadingPage />;
+  if (isAdminRoute(route) && adminPending) return <LoadingPage />;
   if (route.kind === "settings")
     return (
       <AccountSettings
@@ -176,6 +192,20 @@ function CurrentPage({
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
+  if (readOnly && (route.kind === "iq" || route.kind === "iq-session"))
+    return <PageNotFound readOnly={readOnly} />;
+  if (route.kind === "iq" || route.kind === "iq-session")
+    return (
+      <IqChat
+        sessionId={route.kind === "iq-session" ? route.id : undefined}
+        readOnly={readOnly}
+        navigate={navigate}
+      />
+    );
+  if (route.kind === "iq-admin") {
+    if (readOnly || (signedIn && !admin)) return <PageNotFound readOnly={readOnly} />;
+    return <IqAdmin readOnly={readOnly} />;
+  }
   if (route.kind === "signal") return <SignalLive />;
   return <PageNotFound readOnly={readOnly} />;
 }
@@ -245,17 +275,40 @@ export function ConnectedApp({
   const [preview, setPreview] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [accountRestores, setAccountRestores] = useState(0);
+  const [prevPath, setPrevPath] = useState(path);
+  const [spaPath, setSpaPath] = useState<string | null>(null);
+  if (prevPath !== path) {
+    setPrevPath(path);
+    setSpaPath(null);
+  }
   const adminAccess = useAdminAccess(signedIn, accountRestores);
   const admin = adminAccess === "admin";
-  const routed = routeOf(path, hasSignal, signedIn);
-  // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
-  const route: Route =
-    routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
+  const routed = routeOf(spaPath ?? path, hasSignal, signedIn);
+  // With sign-in on, /admin, /iq and /iq/admin are page-not-found for any non-Admin profile.
+  const isAdminOnly = isAdminRoute(routed);
+  const route: Route = isAdminOnly && adminAccess === "other" ? { kind: "missing" } : routed;
+  const navigateIq =
+    navigate === assign
+      ? (nextPath: string) => {
+          window.history.pushState(null, "", nextPath);
+          setSpaPath(nextPath);
+        }
+      : navigate;
   const params = new URLSearchParams(search);
   const prior = params.get("from");
   const draftIssuer = params.get("issuer");
   // While the profile read is pending /admin shows the loading page, so it takes no console title.
-  const title = route.kind === "admin" && adminAccess === "loading" ? "Loading" : routeTitle(route);
+  const title = isAdminOnly && adminAccess === "loading" ? "Loading" : routeTitle(route);
+  useEffect(() => {
+    if (spaPath === null) return;
+    const onPopState = () => {
+      setSpaPath(window.location.pathname);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [spaPath]);
   useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
@@ -338,7 +391,7 @@ export function ConnectedApp({
               draftIssuer={draftIssuer}
               mode={mode}
               readOnly={readOnly}
-              navigate={navigate}
+              navigate={route.kind === "iq" || route.kind === "iq-session" ? navigateIq : navigate}
               signIn={signIn}
               signedIn={signedIn}
               signal={hasSignal}

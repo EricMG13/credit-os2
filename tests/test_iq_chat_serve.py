@@ -287,6 +287,74 @@ def test_a_barrier_is_released_from_standard_input(tmp_path: Path) -> None:
         assert finished["body"] == "Partial answer."
 
 
+def test_slice_1a_extended_journeys_seed_expected_state(tmp_path: Path) -> None:
+    with _run_proof_server(tmp_path / "j16", "1a-16") as (_, ann16, port16):
+        st, stops, raw = _request(port16, "GET", f"{IQ}/admin/stops", ann16["tokens"]["admin2"])
+        assert st == 200 and len(stops["unknown"]) == 1, raw
+        assert stops["unknown"][0]["seenPercent"] == "6.25"
+
+    with _run_proof_server(tmp_path / "jce", "continue-empty") as (_, ann_ce, port_ce):
+        tok = ann_ce["tokens"]["admin"]
+        st, listed, raw = _request(port_ce, "GET", f"{IQ}/sessions", tok)
+        assert st == 200 and len(listed["sessions"]) == 1, raw
+        sid = listed["sessions"][0]["id"]
+        assert listed["sessions"][0]["state"] == "archived"
+        c_st, c_body, c_raw = _request(
+            port_ce, "POST", f"{IQ}/sessions/{sid}/continue", tok, {"rev": 1}
+        )
+        assert c_st == 201 and "id" in c_body, c_raw
+
+    with _run_proof_server(tmp_path / "jat", "attach") as (_, ann_at, port_at):
+        tok, tok2 = ann_at["tokens"]["admin"], ann_at["tokens"]["admin2"]
+        st, listed, raw = _request(port_at, "GET", f"{IQ}/sessions", tok)
+        assert st == 200 and len(listed["sessions"]) == 1, raw
+        sid = listed["sessions"][0]["id"]
+        assert listed["sessions"][0]["label"] == "public"
+        r_st, r_body, r_raw = _request(port_at, "GET", f"{IQ}/sessions/{sid}", tok2)
+        assert r_st == 403 and r_body["error"] == "read_not_logged", r_raw
+
+
+def test_summarize_scripts_start_turn_before_tool_call() -> None:
+    from proof import iq_chat_serve
+
+    selector = iq_chat_serve._script_selector()
+    for prompt in ("Summarize Example P", "Summarize Example Q"):
+        steps = selector(prompt).steps
+        turn_idx = next(i for i, s in enumerate(steps) if isinstance(s, scripted.TurnStart))
+        call_idx = next(i for i, s in enumerate(steps) if isinstance(s, scripted.Call))
+        assert turn_idx < call_idx
+
+
+def test_continue_journey_seeds_state(tmp_path: Path) -> None:
+    from deploy_workflow.iq import chat
+    from deploy_workflow.iq.chat_store import ChatStore
+    from proof import iq_chat_serve
+
+    catalogue = iq_chat_serve._catalogue_for("continue", 500)
+    luna = next(row for row in catalogue if row["id"] == "gpt-6-luna")
+    assert luna["capabilities"]["limits"]["max_prompt_tokens"] < 1_050_000
+
+    with _run_proof_server(tmp_path / "jcont", "continue") as (_, ann, port):
+        tok = ann["tokens"]["admin"]
+        st_b, budget, raw_b = _request(port, "GET", f"{IQ}/budget", tok)
+        assert st_b == 200 and budget["state"] == "OK" and budget["percent"] == 0, raw_b
+        st_s, created, raw_s = _request(port, "POST", f"{IQ}/sessions", tok, {})
+        assert st_s == 201, raw_s
+        sid = created["id"]
+        msg_ep = f"{IQ}/sessions/{sid}/messages"
+        st_m, _, raw_m = _request(port, "POST", msg_ep, tok, {"rev": 1, "text": "First"})
+        assert st_m == 202, raw_m
+        finished = _wait_message_state(port, sid, tok, "complete")
+        assert finished["body"] == "First answer."
+        with ChatStore(tmp_path / "jcont" / "accounts-continue").read() as db:
+            assert chat.session(db, sid).sdk_session_id
+        st_p, sess_body, raw_p = _request(port, "GET", f"{IQ}/sessions/{sid}", tok)
+        assert st_p == 200, raw_p
+        big_req = {"rev": sess_body["rev"], "text": "x" * 250}
+        st_big, big_body, big_raw = _request(port, "POST", msg_ep, tok, big_req)
+        assert st_big == 413 and big_body["error"] == "will_not_fit", big_raw
+
+
 def test_it_is_imported_by_nothing_in_the_app() -> None:
     offenders: list[str] = []
     for folder in ("src", "react_frontend"):

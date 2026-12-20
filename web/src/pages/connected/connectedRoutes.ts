@@ -54,6 +54,8 @@ export const ReportReader = page(() => import("./ReportLibrary").then((file) => 
 export const RunActivity = page(() => import("./RunActivity").then((file) => file.RunActivity));
 export const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
 export const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
+export const IqChat = page(() => import("../iq/IqChat").then((file) => file.IqChat));
+export const IqAdmin = page(() => import("../iq/IqAdmin").then((file) => file.IqAdmin));
 export const SignalLive = page(() =>
   import("../signal/live/SignalLive").then((file) => file.SignalLive),
 );
@@ -72,6 +74,7 @@ function reportFolder(path: string) {
 }
 
 const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
+const IQ_SESSION = /^\/iq\/s\/([0-9a-f]{32})\/?$/;
 
 export type Route =
   | { kind: "workspace" | "settings" | "help"; signal: boolean }
@@ -83,6 +86,9 @@ export type Route =
   | { kind: "run"; id: string }
   | { kind: "report"; id: string }
   | { kind: "start" }
+  | { kind: "iq" }
+  | { kind: "iq-session"; id: string }
+  | { kind: "iq-admin" }
   | { kind: "signal" }
   | { kind: "missing" };
 
@@ -98,6 +104,10 @@ export function routeOf(path: string, signal: boolean, signedIn = false): Route 
   if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
   if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
   if (path === "/start" || path === "/start/") return { kind: "start" };
+  if (path === "/iq" || path === "/iq/") return { kind: "iq" };
+  if (path === "/iq/admin" || path === "/iq/admin/") return { kind: "iq-admin" };
+  const iqSession = IQ_SESSION.exec(path)?.[1];
+  if (iqSession) return { kind: "iq-session", id: iqSession };
   if (signal && (path === "/signal" || path === "/signal/")) return { kind: "signal" };
   const run = RUN.exec(path)?.[1];
   if (run) return { kind: "run", id: run };
@@ -141,6 +151,8 @@ export function preloadPage(
   if (route.kind === "start") return StartRun.ask().catch(unloaded);
   if (route.kind === "run-list") return RunActivity.ask().catch(unloaded);
   if (route.kind === "run") return RunProgress.ask().catch(unloaded);
+  if (route.kind === "iq" || route.kind === "iq-session") return IqChat.ask().catch(unloaded);
+  if (route.kind === "iq-admin") return IqAdmin.ask().catch(unloaded);
   if (route.kind === "signal") return SignalLive.ask().catch(unloaded);
   return Promise.resolve();
 }

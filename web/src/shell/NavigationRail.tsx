@@ -4,6 +4,7 @@ import {
   BarChartSquare02,
   BookOpen01,
   Cube01,
+  MessageChatSquare,
   Pin01,
   PlayCircle,
   Shield01,
@@ -31,6 +32,7 @@ const PRIMARY_AREAS = [
   { area: "library", label: "Library", href: "/", icon: BookOpen01 },
   { area: "signal", label: "Signal", href: "/signal", icon: Signal01 },
   { area: "run", label: "Runs", href: "/runs", icon: PlayCircle },
+  { area: "iq", label: "IQ", href: "/iq", icon: MessageChatSquare },
   { area: "model", label: "Model", href: "#/model", icon: Cube01 },
 ] as const;
 const ADMIN = { area: "admin", label: "Admin", href: "/admin", icon: Shield01 } as const;
@@ -50,7 +52,9 @@ export function railLinks(sections?: readonly Section[]) {
       return section ? [{ ...item, ...section, label: section.label ?? item.label }] : [];
     });
   return {
-    primary: sections ? links(PRIMARY_AREAS) : PRIMARY_AREAS.filter(({ area }) => area !== "model"),
+    primary: sections
+      ? links(PRIMARY_AREAS)
+      : PRIMARY_AREAS.filter(({ area }) => area !== "model" && area !== "iq"),
     utilities: links(UTILITY_AREAS),
     admin: links([ADMIN]),
   };
