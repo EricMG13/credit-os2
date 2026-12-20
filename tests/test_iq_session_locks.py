@@ -128,8 +128,13 @@ def _assert_concurrent_waiter_cleanup(locks: SessionLocks, session_id: str) -> N
         release_1.set()
     try:
         assert entered_2.wait(_TIMEOUT)
-        assert seen_by_2 == [shared_entry] and locks._entries.get(session_id) is shared_entry
-        assert shared_entry.count == 1
+        _join(t1)
+        _wait_for_count(locks, session_id, 1)
+        with locks._guard:
+            current_entry = locks._entries.get(session_id)
+            current_count = shared_entry.count
+        assert seen_by_2 == [shared_entry] and current_entry is shared_entry
+        assert current_count == 1
     finally:
         release_2.set()
     _join(t1, t2)
