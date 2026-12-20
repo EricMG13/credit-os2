@@ -9,7 +9,7 @@ import re
 import sqlite3
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -54,6 +54,12 @@ def _sdk() -> Iterator[None]:
 
 def _category(error: Exception) -> str:
     return error.type_name if isinstance(error, SdkFailure) else type(error).__name__
+
+
+def _opt_str(value: Any, *, allow_empty: bool = False) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return value if allow_empty or value else None
 
 
 def _safe_cause(type_name: str) -> str:
@@ -163,14 +169,15 @@ class _Live:
         return _End("failed", NOT_SENT, dead=True)
 
     def identity(self) -> Identity:
-        interaction = self.users.get(self.send_id) if self.send_id is not None else None
+        send_id = self.send_id
+        interaction = self.users.get(send_id) if send_id is not None else None
         turns = frozenset(
             t
-            for t, i in self.starts
+            for t, i in tuple(self.starts)
             if t is not None and interaction is not None and i == interaction
         )
-        calls = frozenset(c for c, t in self.announced if c is not None and t in turns)
-        return Identity(self.generation, self.send_id, interaction, turns, calls)
+        calls = frozenset(c for c, t in tuple(self.announced) if c is not None and t in turns)
+        return Identity(self.generation, send_id, interaction, turns, calls)
 
 
 @dataclass
@@ -218,9 +225,10 @@ class Runner:
         self._track(task, self._done)
 
     def identity_of(self, session_id: str) -> Identity | None:
-        if (live := self._latest.get(session_id)) is not None:
-            return live.identity()
-        return self._identities.get(session_id)
+        with self._lock:
+            if (live := self._latest.get(session_id)) is not None:
+                return live.identity()
+            return self._identities.get(session_id)
 
     def _track(self, task: Any, callback: Callable[[Any], None] | None = None) -> None:
         with self._lock:
@@ -237,10 +245,12 @@ class Runner:
             error_frames(_LOG, "IQ runner stopped", error)
 
     def _record_identity(self, live: _Live) -> None:
-        self._identities[live.session_id] = live.identity()
-        self._identities.move_to_end(live.session_id)
-        while len(self._identities) > _MAX_IDENTITIES:
-            self._identities.popitem(last=False)
+        identity = live.identity()
+        with self._lock:
+            self._identities[live.session_id] = identity
+            self._identities.move_to_end(live.session_id)
+            while len(self._identities) > _MAX_IDENTITIES:
+                self._identities.popitem(last=False)
 
     async def _run(self, session_id: str, message_id: int) -> None:
         try:
@@ -269,8 +279,9 @@ class Runner:
                 if row is None:
                     raise chat.Missing("The message has no hold.")
                 live = _Live(message_id, row[0], generation, *row[1:])
-                self._latest[live.session_id] = live
-                self._identities.pop(live.session_id, None)
+                with self._lock:
+                    self._latest[live.session_id] = live
+                    self._identities.pop(live.session_id, None)
                 return live
         with self.store.read() as db:
             row = db.execute(
@@ -297,11 +308,14 @@ class Runner:
                 await self._enforced(live)
             finally:
                 try:
-                    self._record_identity(live)
-                    self._last_act(live.message_id, live.session_id, live.outcome())
+                    try:
+                        self._record_identity(live)
+                    finally:
+                        self._last_act(live.message_id, live.session_id, live.outcome())
                 finally:
-                    if self._latest.get(live.session_id) is live:
-                        del self._latest[live.session_id]
+                    with self._lock:
+                        if self._latest.get(live.session_id) is live:
+                            del self._latest[live.session_id]
                     live.prompt = ""
                     # Retired clients and completed tasks are collectable.
                     live.session = live.fresh = live.watch = live.client = None
@@ -332,9 +346,10 @@ class Runner:
         live.sent = True
         if self._swap(live, connected):
             try:
-                live.send_id = await self._beside_terminated(
+                raw_send_id = await self._beside_terminated(
                     live, connected.session.send(live.prompt)
                 )
+                live.send_id = _opt_str(raw_send_id)
             except RuntimeDied:
                 live.latch(live.death())
             except SdkFailure as failure:
@@ -467,10 +482,9 @@ class Runner:
         elif kind == "assistant.turn_start":
             self._record_turn_start(live, data)
         elif kind == "assistant.message":
-            for request in data.get("toolRequests") or ():
-                live.announced.append((request.get("toolCallId"), data.get("turnId")))
+            self._record_assistant_message(live, data)
         elif kind == "tool.execution_start":
-            live.announced.append((data.get("toolCallId"), data.get("turnId")))
+            self._record_tool_start(live, data)
         elif live.sent and (kind == "session.idle" or (kind == "abort" and live.early)):
             live.latch(_End("complete"))
         elif kind == "session.error":
@@ -478,17 +492,35 @@ class Runner:
 
     @staticmethod
     def _record_user(live: _Live, data: dict[str, Any]) -> None:
-        message_id = data.get("messageId")
-        if isinstance(message_id, str) and message_id:
-            interaction = data.get("interactionId")
-            live.users[message_id] = interaction if isinstance(interaction, str) else None
+        if (message_id := _opt_str(data.get("messageId"))) is not None:
+            live.users[message_id] = _opt_str(data.get("interactionId"), allow_empty=True)
 
     @staticmethod
     def _record_turn_start(live: _Live, data: dict[str, Any]) -> None:
-        live.starts.append((data.get("turnId"), data.get("interactionId")))
+        if (turn_id := _opt_str(data.get("turnId"))) is not None:
+            live.starts.append((turn_id, _opt_str(data.get("interactionId"), allow_empty=True)))
         live.turn_starts += 1
         if live.turn_starts != live.requests:
             _LOG.warning("IQ turn start differs from the request count (turn_start_mismatch).")
+
+    @staticmethod
+    def _record_assistant_message(live: _Live, data: dict[str, Any]) -> None:
+        turn_id = _opt_str(data.get("turnId"))
+        requests = data.get("toolRequests")
+        if turn_id is None or not isinstance(requests, (list, tuple)):
+            return
+        for request in requests:
+            if not isinstance(request, Mapping):
+                continue
+            if (call_id := _opt_str(request.get("toolCallId"))) is not None:
+                live.announced.append((call_id, turn_id))
+
+    @staticmethod
+    def _record_tool_start(live: _Live, data: dict[str, Any]) -> None:
+        call_id = _opt_str(data.get("toolCallId"))
+        turn_id = _opt_str(data.get("turnId"))
+        if call_id is not None and turn_id is not None:
+            live.announced.append((call_id, turn_id))
 
     @staticmethod
     def _record_session_error(live: _Live, data: dict[str, Any]) -> None:
@@ -566,7 +598,8 @@ class Runner:
         return True
 
     async def _stop(self, session_id: str, message_id: int) -> None:
-        live = self._latest.get(session_id)
+        with self._lock:
+            live = self._latest.get(session_id)
         if live is not None and live.message_id == message_id:
             self._early(live, _End("stopped"))
 
@@ -638,15 +671,13 @@ class Runner:
         """Mark the client terminated, which wakes every runner with SDK calls on its client,
         then terminate the runtime if the client is still hosted. Each runner ends its own
         message (V-2)."""
-        gone: asyncio.Event | None = None
-        if client is not None:
-            gone = self._terminated.setdefault(client, asyncio.Event())
-            gone.set()
+        target = client if client is not None else self.runtime.pending_client(account)
+        if target is None:
+            _LOG.warning("IQ runtime already closed (unacknowledged end).")
+            return
+        gone = self._terminated.setdefault(target, asyncio.Event())
+        gone.set()
         try:
-            target = client if client is not None else self.runtime.pending_client(account)
-            if target is None:
-                _LOG.warning("IQ runtime already closed (unacknowledged end).")
-                return
             was_hosted = self.runtime.has_client(account, target)
             if not await self.runtime.terminate(account, client=target):
                 _LOG.warning("IQ runtime termination failed (unacknowledged end).")
@@ -655,8 +686,8 @@ class Runner:
             else:
                 _LOG.warning("IQ runtime already closed (unacknowledged end).")
         finally:
-            if gone is not None and self._terminated.get(client) is gone:
-                del self._terminated[client]
+            if self._terminated.get(target) is gone:
+                del self._terminated[target]
 
     async def _beside_terminated[T](self, live: _Live, call: Coroutine[Any, Any, T]) -> T:
         """Await an SDK call beside the client's terminated event (V-2); a woken runner waits
