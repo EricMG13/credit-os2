@@ -258,7 +258,10 @@ def test_two_months_stops_are_listed_with_their_months(admin_service: Callable[.
     scripts = {
         "Spend 16": scripted.Script(
             [scripted.Delta("Done."), scripted.Charge("r1", 16 * NANO_ONE), scripted.Idle()]
-        )
+        ),
+        "Spend 16 feb": scripted.Script(
+            [scripted.Delta("Done."), scripted.Charge("r2", 16 * NANO_ONE), scripted.Idle()]
+        ),
     }
     case = admin_service(listen=False, test_price=True, clock_ref=clock)
     admin_id = case.sessions["admin"][0].id
@@ -272,7 +275,7 @@ def test_two_months_stops_are_listed_with_their_months(admin_service: Callable[.
 
     clock[0] = feb
     _seed_settled(case, admin_id, "84.00", now=feb)
-    assert _send(case, sid, 3, "Spend 16")[0] == 202
+    assert _send(case, sid, 3, "Spend 16 feb")[0] == 202
     _wait_complete(case, sid)
 
     st, payload, raw = case.call("GET", "/admin/stops", who="admin2")

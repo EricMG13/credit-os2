@@ -216,6 +216,7 @@ class _Live:
     sent: bool = False
     lost: bool = False
     closed: bool = False
+    needs_idle_abort: bool = False
     requests: int = 1
     turn_starts: int = 0
     send_id: str | None = None
@@ -525,12 +526,18 @@ class Runner:
         live.send_id = _opt_str(await session.send(live.prompt))
 
     async def _settle_idle_aborts(self, live: _Live, connected: _Connected) -> bool:
-        while self._idle_held.get(live.session_id) or live.session_id in self._idle_abort:
-            if self._idle_held.get(live.session_id):
+        while True:
+            with self._lock:
+                needs_abort = live.needs_idle_abort
+                if needs_abort:
+                    live.needs_idle_abort = False
+            held = bool(self._idle_held.get(live.session_id))
+            if not (needs_abort or held or live.session_id in self._idle_abort):
+                return True
+            if needs_abort or held:
                 self._start_idle_abort(live.session_id, connected.session)
             if not await self._wait_idle_abort(live):
                 return False
-        return True
 
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | _Retry | None:
         """Create or resume the SDK session, or reuse the one made on this same client."""
@@ -680,6 +687,23 @@ class Runner:
             for tool in self.tools
         )
 
+    def _idle_abort_if_stale(self, session_id: str, session: IqSession) -> None:
+        with self._lock:
+            live = self._latest.get(session_id)
+            if live is not None and not live.closed and live.session is session:
+                return
+        self._start_idle_abort(session_id, session)
+
+    def _schedule_idle_abort(
+        self, loop: asyncio.AbstractEventLoop, session_id: str, session: IqSession
+    ) -> None:
+        try:
+            loop.call_soon_threadsafe(self._idle_abort_if_stale, session_id, session)
+        except RuntimeError:
+            if not loop.is_closed():
+                raise
+            _LOG.warning("IQ pre-tool stale idle abort reached a closed event loop.")
+
     def _hooks(self, session_id: str, holder: list[IqSession | None]) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
         deps = sdk_config.HookDeps(
@@ -693,12 +717,16 @@ class Runner:
             try:
                 bound = holder[0]
                 live = self._latest_of(session_id)
+                if bound is None or live is None or live.closed or live.session is not bound:
+                    if bound is None:
+                        if live is not None and not live.end.done():
+                            with self._lock:
+                                live.needs_idle_abort = True
+                    else:
+                        self._schedule_idle_abort(loop, session_id, bound)
+                    return {"permissionDecision": "deny"}
                 if (
-                    bound is None
-                    or live is None
-                    or live.closed
-                    or live.early is not None
-                    or live.session is not bound
+                    live.early is not None
                     or not isinstance(context, Mapping)
                     or context.get("session_id") != bound.session_id
                 ):

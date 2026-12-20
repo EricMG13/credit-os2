@@ -326,6 +326,7 @@ def test_transport_loss_after_authorisation_on_a_resumed_session(make_rig):
     ans1, sdk_id = _completed_chat(make_rig, "First", scripted.TurnStart("t1"), scripted.Idle())
     s2 = (scripted.TurnStart("t2"), scripted.Charge("r2", base.ONE, "stop"), scripted.Dies())
     r2 = _recovered(make_rig, {"Second": base.script(*s2)})
+    before_total = r2.total()
     ans2 = r2.go("Second", ans1.session_id)
     done = r2.wait(ans2)
     r2.until(lambda: r2.clients[0]._closed)
@@ -335,7 +336,7 @@ def test_transport_loss_after_authorisation_on_a_resumed_session(make_rig):
     assert r2.states(ans2) == ["saved", "sending", "interrupted"]
     assert r2.hold(ans2)[1:] == ("unknown", None, 1)
     assert base._charge(r2, "r2") == (r2.hold(ans2)[0], 0, Decimal("1.00"))
-    assert r2.total() == Decimal("16.00")
+    assert r2.total() == before_total + Decimal("16.00")
 
 
 def test_a_send_after_a_stop_during_resume_gets_its_usage(make_rig, monkeypatch):
