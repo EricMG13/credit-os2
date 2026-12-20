@@ -1615,8 +1615,10 @@ def _iq_chat_deps(
     watchlists: WatchlistStore | None,
     runtime_cfg: tuple[iq_runtime.ClientFactory, Mapping[str, str]],
 ) -> iq_chat.Deps | iq_routes.Off | None:
-    if not isinstance(iq_deps, iq_routes.Deps) or chat_store is None:
+    if not isinstance(iq_deps, iq_routes.Deps):
         return iq_deps
+    if chat_store is None:
+        return None
     factory, environment = runtime_cfg
     rt = resources.enter_context(
         closing(iq_runtime.Runtime(factory, iq_deps.accounts, environment))

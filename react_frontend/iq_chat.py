@@ -46,8 +46,10 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "answer_running": (409, "An answer is running. Stop it to send another."),
         "label_would_rise": (
             409,
-            "Reading this will turn the chat private, and it cannot be made public again. "
-            "You can start a separate chat instead.",
+            (
+                "Reading this will turn the chat private, and it cannot be made public again. "
+                "You can start a separate chat instead."
+            ),
         ),
         "model_unavailable": (409, "The selected model is not available."),
         "runtime_unavailable": (409, "The AI runtime is unavailable right now."),
