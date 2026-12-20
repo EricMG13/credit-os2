@@ -92,9 +92,7 @@ class IqClient(Protocol):
     async def list_models(self) -> list[dict[str, Any]]: ...
     async def create_session(self, **options: Any) -> IqSession: ...
     async def resume_session(self, session_id: str, **options: Any) -> IqSession: ...
-    async def fork_session(
-        self, session_id: str, to_event_id: str, **options: Any
-    ) -> IqSession: ...
+    async def fork_session(self, session_id: str, evt_id: str, **options: Any) -> IqSession: ...
     async def stop(self) -> None: ...
     async def force_stop(self) -> None: ...
     def on_close(self, handler: Callable[[], None]) -> None: ...
@@ -140,11 +138,11 @@ _SDK_LOG_FILTER = _SdkLogFilter()
 _SDK_LOG_LOCK = Lock()
 
 
-def _sdk_bindings() -> tuple[ModuleType, type[Exception], type[Any], type[Any]]:
+def _sdk_bindings() -> tuple[ModuleType, type[Exception], type[Any]]:
     # The same lazy imports serve client construction and the standalone option builder.
     import copilot
     from copilot._jsonrpc import ProcessExitedError
-    from copilot.generated.rpc import PermissionDecisionReject, SessionsForkRequest
+    from copilot.generated.rpc import PermissionDecisionReject
 
     with _SDK_LOG_LOCK:
         logger = logging.getLogger("copilot")
@@ -161,7 +159,7 @@ def _sdk_bindings() -> tuple[ModuleType, type[Exception], type[Any], type[Any]]:
             ):
                 logging.getLogger(f"copilot.{suffix}").addFilter(_SDK_LOG_FILTER)
             logger.addFilter(_SDK_LOG_FILTER)
-    return copilot, ProcessExitedError, PermissionDecisionReject, SessionsForkRequest
+    return copilot, ProcessExitedError, PermissionDecisionReject
 
 
 class _ClientOptionsDict(dict[str, Any]):
@@ -172,7 +170,7 @@ class _ClientOptionsDict(dict[str, Any]):
 
 
 def client_options(options: ClientOptions) -> dict[str, Any]:
-    sdk, _, _, _ = _sdk_bindings()
+    sdk, _, _ = _sdk_bindings()
     return _ClientOptionsDict(
         connection=sdk.RuntimeConnection.for_stdio(path=options.runtime),
         github_token=options.token,
@@ -269,19 +267,31 @@ class _SdkSession:
             await self._raw.disconnect()
 
 
+def _check_forked_id(value: Any) -> str:
+    try:
+        if isinstance(value, str) and value and value == value.strip() and "\x00" not in value:
+            value.encode("utf-8")
+            return value
+    except UnicodeEncodeError:
+        pass
+    raise ValueError("Invalid forked SDK session id.")
+
+
+async def _best_effort_disconnect(raw: Any) -> None:
+    try:
+        await raw.disconnect()
+    except Exception as error:  # noqa: BLE001 -- best-effort cleanup before raising
+        log.warning("IQ fork session cleanup failed (%s).", type(error).__name__)
+
+
 class _SdkIqClient:
     def __init__(
-        self,
-        sdk: _SdkClient,
-        request: ClientRequest,
-        process_exited: type[Exception],
-        fork_request: type[Any] | None = None,
+        self, sdk: _SdkClient, request: ClientRequest, process_exited: type[Exception]
     ) -> None:
         self._sdk = sdk
         self._raw = sdk._client
         self._request = request
         self._process_exited = process_exited
-        self._fork_request = fork_request
         self._transport = _Transport(process_exited)
         self._rpc: Any = None
         self._close_handlers: list[Callable[[], None]] = []
@@ -398,6 +408,8 @@ class _SdkIqClient:
         return _SdkSession(raw, transport)
 
     async def fork_session(self, session_id: str, to_event_id: str, **options: Any) -> IqSession:
+        from copilot.generated.rpc import SessionsForkRequest
+
         self._require_active()
         self._check_session(options)
         if self._raw._client is None:
@@ -406,20 +418,22 @@ class _SdkIqClient:
         rpc, transport = self._rpc, self._transport
         if rpc is None or self._raw._client is not rpc or transport.closed:
             raise RuntimeDied("The IQ runtime connection closed.")
-        self._check_session(options)
-        if self._fork_request is None:
-            _, _, _, self._fork_request = _sdk_bindings()
-        req = self._fork_request(session_id=session_id, to_event_id=to_event_id)
+        req = SessionsForkRequest(session_id=session_id, to_event_id=to_event_id)
         with transport.classify():
             forked = await self._raw.rpc.sessions.fork(req)
+            forked_id = _check_forked_id(forked.session_id)
         self._require_active()
         if self._raw._client is not rpc or transport.closed:
             raise RuntimeDied("The IQ runtime connection closed.")
         self._check_session(options)
-        sdk_options = self._sdk._session_options(options)
+        sdk_options = self._sdk._session_options(dict(options))
+        sdk_options["continue_pending_work"] = False
         with transport.classify():
-            raw: IqSession = await self._raw.resume_session(forked.session_id, **sdk_options)
-        self._require_active()
+            raw: IqSession = await self._raw.resume_session(forked_id, **sdk_options)
+        if self._retired or raw.session_id != forked_id:
+            await _best_effort_disconnect(raw)
+            self._require_active()
+            raise ValueError("Mismatched forked SDK session id.")
         return _SdkSession(raw, transport)
 
     async def stop(self) -> None:
@@ -435,10 +449,10 @@ class _SdkIqClient:
 
 def real_client(request: ClientRequest) -> IqClient:
     options = check_live(request.config_id, request.environ, request.home)
-    sdk, process_exited, reject, fork_request = _sdk_bindings()
+    sdk, process_exited, reject = _sdk_bindings()
     raw = sdk.CopilotClient(**client_options(options))
     client = _SdkClient(raw, sdk.Tool, sdk.ToolResult, reject)
-    return _SdkIqClient(client, request, process_exited, fork_request)
+    return _SdkIqClient(client, request, process_exited)
 
 
 def seat(models: list[dict[str, Any]], config_id: str) -> Seat:

@@ -10,17 +10,8 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from deploy_workflow.accounts.store import Account, utc_text
-from deploy_workflow.iq import (
-    chat,
-    drafts,
-    gates,
-    install,
-    outbound,
-    runtime,
-    safelog,
-    session_locks,
-    signal_carry,
-)
+from deploy_workflow.iq import chat, drafts, gates, install, outbound, runtime, safelog
+from deploy_workflow.iq import session_locks, signal_carry
 from deploy_workflow.iq.chat import Label
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import Runtime
@@ -181,15 +172,18 @@ def _validate_request(req: ForkRequest) -> None:
     if not isinstance(req, ForkRequest):
         raise ForkError("bad_ask")
     if req.kind in ("edit", "regenerate"):
-        bad_id = type(req.source_message_id) is not int or req.source_message_id <= 0
-        if bad_id or req.after_event_id is not None:
+        mid = req.source_message_id
+        if type(mid) is not int or not (0 < mid < (1 << 63)) or req.after_event_id is not None:
             raise ForkError("bad_ask")
         return
-    if req.kind != "branch" or req.source_message_id is not None:
-        raise ForkError("bad_ask")
     evt = req.after_event_id
-    if type(evt) is not str or not evt or "\x00" in evt:
+    if req.kind != "branch" or req.source_message_id is not None or type(evt) is not str:
         raise ForkError("bad_ask")
+    try:
+        if not evt or "\x00" in evt or not evt.encode("utf-8"):
+            raise ForkError("bad_ask")
+    except UnicodeEncodeError:
+        raise ForkError("bad_ask") from None
 
 
 def _query_one(db: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> Any:
@@ -211,28 +205,21 @@ def boundary_of(db: sqlite3.Connection, req: ForkRequest) -> str:
     anchor_seq = _query_one(
         db,
         "SELECT m.seq FROM fork_message_events AS fme JOIN messages AS m ON m.id = fme.message_id "
-        "WHERE m.session_id = ? AND fme.sdk_event_id = ?",
+        "WHERE m.session_id = ? AND fme.sdk_event_id = ? ORDER BY m.seq DESC LIMIT 1",
         (req.source_session_id, req.after_event_id),
     )
-    return str(
-        _query_one(
-            db,
-            "SELECT fme.sdk_event_id FROM messages AS m JOIN fork_message_events AS fme "
-            "ON fme.message_id = m.id WHERE m.session_id = ? AND m.seq > ? "
-            "ORDER BY m.seq ASC LIMIT 1",
-            (req.source_session_id, anchor_seq),
-        )
+    next_sql = (
+        "SELECT fme.sdk_event_id FROM messages AS m JOIN fork_message_events AS fme "
+        "ON fme.message_id = m.id WHERE m.session_id = ? AND m.seq > ? "
+        "ORDER BY m.seq ASC LIMIT 1"
     )
+    return str(_query_one(db, next_sql, (req.source_session_id, anchor_seq)))
 
 
 def _check_actor_owns(deps: ForkDeps, actor: Account, session_id: str) -> None:
-    bad = (
-        not isinstance(actor, Account)
-        or actor.disabled is not False
-        or type(actor.id) is not int
-        or actor.id <= 0
-    )
-    if bad or not outbound.is_session_id(session_id):
+    bad = not isinstance(actor, Account) or actor.disabled is not False
+    sid_ok = outbound.is_session_id(session_id)
+    if bad or type(actor.id) is not int or actor.id <= 0 or not sid_ok:
         raise chat.Missing("The chat does not exist.")
     with deps.store.read() as db:
         if chat.session(db, session_id).owner_id != actor.id:
@@ -250,16 +237,22 @@ def _create_pending(
             raise ForkError("closed")
         if source.sdk_session_id is None:
             raise ForkError("bad_ask")
+        q = "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?) LIMIT 1"
+        if db.execute(q, (source.id, *chat.RUNNING)).fetchone() is not None:
+            raise ForkError("bad_ask")
         to_event_id = boundary_of(db, req)
         target = chat.new_session(
-            db, actor.id, source.model, context_bytes=source.context_bytes,
-            label=source.label, source_id=source.id, now=now,
+            db,
+            actor.id,
+            source.model,
+            context_bytes=source.context_bytes,
+            label=source.label,
+            source_id=source.id,
+            now=now,
         )
         at = utc_text(now)
-        vals = (
-            source.id, target.id, actor.id, req.kind,
-            req.source_message_id, to_event_id, source.label, at, at,
-        )
+        base = (source.id, target.id, actor.id, req.kind)
+        vals = (*base, req.source_message_id, to_event_id, source.label, at, at)
         row: sqlite3.Row | None = db.execute(
             "INSERT INTO forks (source_session_id, target_session_id, owner_id, kind, "
             "source_message_id, boundary_event_id, source_label, state, error_code, "
@@ -278,29 +271,41 @@ def _create_pending(
 def _mark_failed(store: ChatStore, fork_id: int, *, now: datetime) -> None:
     with store.write() as db:
         db.execute(
-            "UPDATE forks SET state='failed', error_code='fork_failed', updated_at=? WHERE id=?",
+            "UPDATE forks SET state = 'failed', error_code = 'fork_failed', "
+            "updated_at = ? WHERE id = ? AND state = 'pending'",
             (utc_text(now), fork_id),
         )
 
 
+def _deny_tool(_data: Any, _context: Any) -> dict[str, str]:
+    return {"permissionDecision": "deny"}
+
+
 async def _fork_and_settle(
-    deps: ForkDeps, actor_id: int, pending: tuple[int, chat.Session, str, str],
-    options: dict[str, Any], now: datetime,
+    deps: ForkDeps,
+    actor_id: int,
+    pending: tuple[int, chat.Session, str, str],
+    options: dict[str, Any],
+    now: datetime,
 ) -> None:
     fork_id, target, sdk_source_id, to_event_id = pending
     client = await deps.runtime.client_for(actor_id, target.model)
     forked = await client.fork_session(sdk_source_id, to_event_id, **options)
     try:
+        if forked.session_id == sdk_source_id:
+            raise ValueError("Fork returned source SDK session id.")
         with deps.store.write() as db:
+            q = "SELECT 1 FROM sessions WHERE sdk_session_id = ? LIMIT 1"
+            if db.execute(q, (forked.session_id,)).fetchone() is not None:
+                raise ValueError("Fork returned existing SDK session id.")
             chat.set_fork_sdk_session(db, target.id, forked.session_id)
-            db.execute(
-                "UPDATE forks SET state = 'ready', updated_at = ? WHERE id = ?",
-                (utc_text(now), fork_id),
-            )
+            q = "UPDATE forks SET state='ready', updated_at=? WHERE id=? AND state='pending'"
+            if db.execute(q, (utc_text(now), fork_id)).rowcount != 1:
+                raise RuntimeError("fork not pending")
     finally:
         try:
             await forked.disconnect()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 -- disconnect fail-open; fork state settled
             safelog.error_frames(_LOG, "IQ fork disconnect failed", error)
 
 
@@ -311,13 +316,18 @@ def fork(deps: ForkDeps, actor: Account, req: ForkRequest, *, now: datetime) -> 
     _check_actor_owns(deps, actor, req.source_session_id)
     pending = _create_pending(deps, actor, req, now)
     fork_id, target, _, _ = pending
-    options = runtime.session_options(target.model, (), deps.system, {}, lambda _event: None)
+    failed = False
     try:
+        options = runtime.resume_options(
+            target.model, (), deps.system, {"on_pre_tool_use": _deny_tool}, lambda _event: None
+        )
         deps.runtime.run(_fork_and_settle(deps, actor.id, pending, options, now)).result()
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 -- fork failures settle pending row as fork_failed
         safelog.error_frames(_LOG, "IQ fork failed", error)
         _mark_failed(deps.store, fork_id, now=now)
-        raise ForkError("fork_failed") from None
+        failed = True
+    if failed:
+        raise ForkError("fork_failed")
     return ForkRecord(
         fork_id, req.source_session_id, target.id, req.kind, "ready", target.label, None
     )
@@ -325,10 +335,8 @@ def fork(deps: ForkDeps, actor: Account, req: ForkRequest, *, now: datetime) -> 
 
 def is_offered(db: sqlite3.Connection, session_id: str) -> bool:
     """Return True unless the session is a fork whose state is not ready."""
-    row: sqlite3.Row | None = db.execute(
-        "SELECT 1 FROM forks WHERE target_session_id = ? AND state <> 'ready'", (session_id,)
-    ).fetchone()
-    return row is None
+    q = "SELECT 1 FROM forks WHERE target_session_id = ? AND state <> 'ready'"
+    return db.execute(q, (session_id,)).fetchone() is None
 
 
 def offered_sessions(db: sqlite3.Connection, owner_id: int) -> tuple[chat.Session, ...]:
@@ -339,15 +347,11 @@ def offered_sessions(db: sqlite3.Connection, owner_id: int) -> tuple[chat.Sessio
 def fail_pending(store: ChatStore, *, now: datetime) -> int:
     """Mark any pending fork rows failed on startup, writing nothing if none exist."""
     with store.read() as db:
-        has_pending: sqlite3.Row | None = db.execute(
-            "SELECT 1 FROM forks WHERE state = 'pending' LIMIT 1"
-        ).fetchone()
-    if has_pending is None:
-        return 0
+        if db.execute("SELECT 1 FROM forks WHERE state = 'pending' LIMIT 1").fetchone() is None:
+            return 0
     with store.write() as db:
-        updated = db.execute(
+        sql = (
             "UPDATE forks SET state = 'failed', error_code = 'start_up_interrupted', "
-            "updated_at = ? WHERE state = 'pending'",
-            (utc_text(now),),
+            "updated_at = ? WHERE state = 'pending'"
         )
-        return updated.rowcount
+        return db.execute(sql, (utc_text(now),)).rowcount

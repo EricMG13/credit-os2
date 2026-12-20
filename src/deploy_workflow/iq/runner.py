@@ -950,6 +950,10 @@ class Runner:
     ) -> None:
         if type(send_id) is not str or not send_id or "\x00" in send_id:
             return
+        try:
+            send_id.encode("utf-8")
+        except UnicodeEncodeError:
+            return
         has_table: sqlite3.Row | None = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fork_message_events'"
         ).fetchone()
@@ -958,12 +962,16 @@ class Runner:
         row: sqlite3.Row | None = db.execute(
             """SELECT id FROM messages
                WHERE session_id = ?
-                 AND seq = (SELECT seq - 1 FROM messages WHERE id = ?)
+                 AND seq = (SELECT seq - 1 FROM messages WHERE id = ? AND session_id = ?)
                  AND role = 'analyst'""",
-            (session_id, message_id),
+            (session_id, message_id, session_id),
         ).fetchone()
-        if row is not None:
-            forks.record_message_event(db, int(row[0]), send_id)
+        if row is None:
+            return
+        aid = int(row[0])
+        q = "SELECT 1 FROM fork_message_events WHERE message_id = ? LIMIT 1"
+        if db.execute(q, (aid,)).fetchone() is None:
+            forks.record_message_event(db, aid, send_id)
 
     def _last_act(
         self, message_id: int, session_id: str, end: _End, send_id: str | None = None
