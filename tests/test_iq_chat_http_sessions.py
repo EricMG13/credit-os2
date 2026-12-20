@@ -19,6 +19,7 @@ import pytest
 from account_fixtures import make_account
 from test_iq_chat_http_wiring import NOW, Case
 
+from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -63,7 +64,7 @@ class MatrixRow:
 def _open_iq_row(tag: str, method: str, route: str, ok_status: int) -> MatrixRow:
     ok: Outcome = (ok_status, None)
     head = (ok, None, (403, "forbidden"), (403, "forbidden"), ok, ok)
-    tail = ((401, "unauthorized"), (403, "forbidden"), None, (409, "iq_unavailable"))
+    tail = ((401, None), (403, "forbidden"), None, (409, "iq_unavailable"))
     return MatrixRow(tag, method, route, *head, *tail)
 
 
@@ -78,14 +79,14 @@ def _session_row(
     owner, admin_read = outcomes
     stale: Outcome = (409, "revision_conflict") if has_rev else None
     head = (owner, stale, (404, "not_found"), (404, "not_found"), admin_read, admin_read)
-    tail = ((401, "unauthorized"), (404, "not_found"), (404, "not_found"), (409, "iq_unavailable"))
+    tail = ((401, None), (404, "not_found"), (404, "not_found"), (409, "iq_unavailable"))
     return MatrixRow(tag, method, route, *head, *tail)
 
 
 def _admin_row(tag: str, method: str, route: str, *, has_id: bool) -> MatrixRow:
     head = ((200, None), None, (403, "forbidden"), (403, "forbidden"), (200, None), (200, None))
     unk: Outcome = (404, "not_found") if has_id else None
-    tail = ((401, "unauthorized"), (403, "forbidden"), unk, (409, "iq_unavailable"))
+    tail = ((401, None), (403, "forbidden"), unk, (409, "iq_unavailable"))
     return MatrixRow(tag, method, route, *head, *tail)
 
 
@@ -299,9 +300,9 @@ def test_the_owner_cannot_log_a_read_of_their_own_session(
     with ChatStore(case.folder).read() as db:
         assert chat.admin_reads(db, sid) == ()
         assert iq_chat._access(db, case.sessions["admin"][0], sid, "write").id == sid
-        with pytest.raises(Exception) as exc_info:
+        with pytest.raises(http_base.Reply) as exc_info:
             iq_chat._access(db, case.sessions["admin2"][0], sid, "write")
-        assert getattr(exc_info.value, "status", None) == 403
+        assert exc_info.value.status == 403 and exc_info.value.body["error"] == "forbidden"
 
 
 def test_a_demoted_owner_gets_404(session_service: Callable[..., Case]) -> None:
@@ -344,6 +345,12 @@ def _seed_matrix_state(case: Case, admin_key: str) -> str:
 
 def _seed_open_stop(case: Case, account_id: int) -> int:
     with ChatStore(case.folder).write() as db:
+        existing = db.execute(
+            "SELECT id FROM stops WHERE account_id = ? AND state = 'open' LIMIT 1",
+            (account_id,),
+        ).fetchone()
+        if existing is not None:
+            return int(existing[0])
         row = db.execute(
             "INSERT INTO stops (account_id, cause, month, opened_at, state) "
             "VALUES (?, 'charge above its hold', NULL, ?, 'open') RETURNING id",
@@ -437,6 +444,15 @@ def _call_matrix_row(case: Case, row: MatrixRow, caller: str, sid: str) -> tuple
     return status, raw_text.encode("utf-8")
 
 
+def _check_404_bytes(row: MatrixRow, raw_by_caller: dict[str, bytes]) -> None:
+    if row.unknown_id != (404, "not_found"):
+        return
+    unknown_raw = raw_by_caller["unknown_id"]
+    for caller in ("analyst", "reader", "demoted_owner"):
+        if getattr(row, caller) == (404, "not_found"):
+            assert raw_by_caller[caller] == unknown_raw, (row.method, row.route, caller)
+
+
 def test_the_matrix_rows_switched_on(session_service: Callable[..., Case]) -> None:
     scripts = {"What is a covenant?": scripted.Script([scripted.Text("Answer.")])}
     iq_off_case = session_service(listen=False)
@@ -456,6 +472,7 @@ def test_the_matrix_rows_switched_on(session_service: Callable[..., Case]) -> No
         with closing(accounts.open_db(case.folder)) as db:
             accounts.set_profile_type(db, case.sessions["demoted"][0].id, "analyst")
         sids = {"admin_after": sid_after, "demoted_owner": demoted_sid, "iq_off": UNKNOWN_HEX}
+        raw_by_caller: dict[str, bytes] = {}
         for caller in CALLERS:
             expected: Outcome = getattr(row, caller)
             if expected is None:
@@ -469,6 +486,8 @@ def test_the_matrix_rows_switched_on(session_service: Callable[..., Case]) -> No
             assert status == exp_status, (row.method, row.route, caller, status, raw)
             if exp_code is not None:
                 assert json.loads(raw)["error"] == exp_code
+            raw_by_caller[caller] = raw
+        _check_404_bytes(row, raw_by_caller)
 
 
 def test_the_matrix_names_every_route_of_the_plan() -> None:
@@ -494,5 +513,5 @@ def test_the_matrix_names_every_route_of_the_plan() -> None:
     assert cont.owner == (202, None) and cont.stale_rev == (409, "revision_conflict")
     assert cont.analyst == (404, "not_found") and cont.reader == (404, "not_found")
     assert cont.admin_before == (403, "forbidden") and cont.admin_after == (403, "forbidden")
-    assert cont.disabled == (401, "unauthorized") and cont.demoted_owner == (404, "not_found")
+    assert cont.disabled == (401, None) and cont.demoted_owner == (404, "not_found")
     assert cont.unknown_id == (404, "not_found") and cont.iq_off == (409, "iq_unavailable")

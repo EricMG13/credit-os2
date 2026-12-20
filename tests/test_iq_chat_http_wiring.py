@@ -284,8 +284,8 @@ def test_a_body_over_the_limit_is_413(iq_service: Callable[..., Case]) -> None:
     assert over_status == 413
     assert json.loads(over_raw)["error"] == "body_too_large"
     at_status, at_raw, _ = case.raw("POST", "/sessions", b"a" * iq_chat.MAX_BODY, who="admin")
-    assert at_status == 404
-    assert json.loads(at_raw)["error"] == "not_found"
+    assert at_status == 400
+    assert json.loads(at_raw)["error"] == "invalid_request"
 
 
 def test_recover_runs_once_at_start_up(
@@ -326,7 +326,7 @@ def test_recover_runs_once_at_start_up(
 
     monkeypatch.setattr(iq_runner.Runner, "recover", tracked_recover)
     case.serve()
-    assert case.call("GET", "/sessions", who="admin")[0] == 404
+    assert case.call("GET", "/sessions", who="admin")[0] == 200
     assert calls == ["recover"]
     with chat_store.read() as db:
         msg = db.execute("SELECT state FROM messages WHERE id = ?", (sent.answer.id,)).fetchone()

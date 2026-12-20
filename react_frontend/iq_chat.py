@@ -126,12 +126,12 @@ def _access(
 ) -> Session:
     if not _SESSION_ID.fullmatch(session_id):
         raise _error("not_found")
+    if not may_open_iq(account):
+        raise _error("not_found")
     try:
         found = chat.session(db, session_id)
     except chat.Missing:
         raise _error("not_found") from None
-    if not may_open_iq(account):
-        raise _error("not_found")
     if found.owner_id == account.id:
         if operation == "admin_read":
             raise _error("forbidden")
