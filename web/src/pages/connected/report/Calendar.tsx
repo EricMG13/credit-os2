@@ -59,11 +59,13 @@ const EVENT_INLINE_PORTAL_HOSTS =
 const EVENT_INLINE_BALANCED = String.raw`[^\s()>\]]*(?:\([^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)[^\s()>\]]*)*`;
 const EVENT_INLINE_URI = String.raw`(?:(?:https?:\/\/|www\.|mailto:\s*|blob:\s*)${EVENT_INLINE_BALANCED}|${EVENT_INLINE_PORTAL_HOSTS}(?::\d+)?(?:[/?#]${EVENT_INLINE_BALANCED})?(?![A-Za-z0-9-]))`;
 const CITATION_LEAD_IN = "per|from|in|see|ref";
+const NEWS_PACK_CLAUSE_DELIM = String.raw`[,;)\]]`;
 const NEWS_PACK_TOKEN_RE = /(?<![A-Za-z0-9])(?:[a-z0-9]+_)?news_pack:(?:\s*[^\s,;|)\]]+)?/gi;
 const NEWS_PACK_INLINE_SOURCE = String.raw`(?:[a-z0-9]+_)?news_pack:(?:\s*[A-Za-z0-9_-](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)?`;
 const NEWS_PACK_INLINE_RE = new RegExp(`^${NEWS_PACK_INLINE_SOURCE}$`, "i");
+const NEWS_PACK_TRAILING_DOT_RE = new RegExp(String.raw`^\s*(?:${NEWS_PACK_CLAUSE_DELIM}|$)`);
 const EVENT_INLINE_CITATION = new RegExp(
-  String.raw`(?<![A-Za-z0-9])(?:${NEWS_PACK_INLINE_SOURCE}(?:\.(?=\s*[)\]]))?|(?:[a-z0-9]+_)?(?:web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI}))`,
+  String.raw`(?<![A-Za-z0-9])(?:${NEWS_PACK_INLINE_SOURCE}(?:\.(?=\s*${NEWS_PACK_CLAUSE_DELIM}))?|(?:[a-z0-9]+_)?(?:web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI}))`,
   "i",
 );
 const EVENT_INLINE_REFERENCE = new RegExp(
@@ -90,9 +92,13 @@ function hasBalancedDelimiters(text: string) {
 }
 
 function hasUnstrippedNewsPack(text: string) {
-  return [...text.matchAll(NEWS_PACK_TOKEN_RE)].some(
-    (m) => !NEWS_PACK_INLINE_RE.test(m[0].endsWith(".") ? m[0].slice(0, -1) : m[0]),
-  );
+  return [...text.matchAll(NEWS_PACK_TOKEN_RE)].some((m) => {
+    const token = m[0];
+    if (!token.endsWith(".")) return !NEWS_PACK_INLINE_RE.test(token);
+    const after = text.slice(m.index + token.length);
+    const bare = NEWS_PACK_TRAILING_DOT_RE.test(after) ? token.slice(0, -1) : token;
+    return !NEWS_PACK_INLINE_RE.test(bare);
+  });
 }
 
 /** A reference in a status keeps the lane before it, so the lane still reads (`isHistoricalStatus`). */

@@ -65,6 +65,8 @@ it.each([
   "n.m.",
   "n.m. (negative EBITDA)",
   "n.m. — negative EBITDA",
+  "n.m.-negative EBITDA",
+  "n.m./n.a.",
 ])("keeps the written words of %s", (written) => {
   const data = downsideView(entry(written));
   if (!data) throw new Error("scenario matrix rejected");
