@@ -178,6 +178,16 @@ function parseFailure<Current>(
   return undefined;
 }
 
+export class IqRequestError extends RequestError {
+  constructor(
+    message: string,
+    status: number,
+    readonly hasJsonError = false,
+  ) {
+    super(message, status);
+  }
+}
+
 async function requestIq<Reply, Current = never>(
   route: string,
   init: RequestInit,
@@ -191,12 +201,13 @@ async function requestIq<Reply, Current = never>(
       const failure = parseFailure(body, isCurrent);
       if (failure) return failure;
     } else if (typeof body.error === "string") {
-      throw new RequestError(body.error, response.status);
+      throw new IqRequestError(body.error, response.status, true);
     }
   }
-  throw new RequestError(
+  throw new IqRequestError(
     `The service could not complete this request (${String(response.status)}).`,
     response.status,
+    false,
   );
 }
 
@@ -244,24 +255,106 @@ export const assignTopic = (id: number, body: AssignBody) =>
     isMoveRevision,
   );
 
+const CAPABILITY_RETRY_BASE_MS = 1000;
+const CAPABILITY_RETRY_MAX_MS = 8000;
+const CAPABILITY_MAX_RETRIES = 3;
+
 let capability: boolean | undefined;
 let capabilityRead: Promise<boolean | undefined> | undefined;
+let capabilityRetries = 0;
+let capabilityRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let onlineListening = false;
+const capabilityListeners = new Set<(value: boolean | undefined) => void>();
+
+function clearCapabilityRetry() {
+  if (capabilityRetryTimer !== undefined) {
+    clearTimeout(capabilityRetryTimer);
+    capabilityRetryTimer = undefined;
+  }
+}
+
+function onCapabilityOnline() {
+  if (capability !== undefined || capabilityListeners.size === 0) return;
+  capabilityRetries = 0;
+  clearCapabilityRetry();
+  void readCapability();
+}
+
+function syncCapabilitySubscriptions() {
+  const want = capabilityListeners.size > 0 && capability === undefined;
+  if (typeof window !== "undefined") {
+    if (want && !onlineListening) {
+      window.addEventListener("online", onCapabilityOnline);
+      onlineListening = true;
+    } else if (!want && onlineListening) {
+      window.removeEventListener("online", onCapabilityOnline);
+      onlineListening = false;
+    }
+  }
+  if (capabilityListeners.size === 0) {
+    clearCapabilityRetry();
+  }
+}
+
+function scheduleCapabilityRetry() {
+  if (
+    capability !== undefined ||
+    capabilityRead !== undefined ||
+    capabilityRetryTimer !== undefined ||
+    capabilityListeners.size === 0 ||
+    capabilityRetries >= CAPABILITY_MAX_RETRIES
+  ) {
+    return;
+  }
+  const delay = Math.min(
+    CAPABILITY_RETRY_MAX_MS,
+    CAPABILITY_RETRY_BASE_MS * 2 ** capabilityRetries,
+  );
+  capabilityRetries += 1;
+  capabilityRetryTimer = setTimeout(() => {
+    capabilityRetryTimer = undefined;
+    if (capability === undefined && capabilityListeners.size > 0) {
+      void readCapability();
+    }
+  }, delay);
+}
 
 /** Test-only: forgets the cached analyst-inputs capability so the next mount reads it again. */
 export function resetIqCapabilityForTests() {
   capability = undefined;
   capabilityRead = undefined;
+  capabilityRetries = 0;
+  clearCapabilityRetry();
+  capabilityListeners.clear();
+  syncCapabilitySubscriptions();
 }
 
 function readCapability() {
-  capabilityRead ??= getContext(new AbortController().signal)
-    .then(({ iqInputs }) => (capability = iqInputs))
-    .catch((error: unknown) => {
-      console.error("Could not load the analyst inputs capability", error);
-      capabilityRead = undefined;
-      // The failure is logged above and undefined keeps the IQ block hidden.
-      return undefined;
-    });
+  if (capabilityRead === undefined) {
+    clearCapabilityRetry();
+    const pending: Promise<boolean | undefined> = getContext(new AbortController().signal)
+      .then(({ iqInputs }) => {
+        if (capabilityRead !== pending) return iqInputs;
+        capability = iqInputs;
+        capabilityRetries = 0;
+        clearCapabilityRetry();
+        syncCapabilitySubscriptions();
+        capabilityListeners.forEach((listener) => {
+          listener(iqInputs);
+        });
+        return iqInputs;
+      })
+      .catch((error: unknown) => {
+        console.error("Could not load the analyst inputs capability", error);
+        if (capabilityRead === pending) {
+          capabilityRead = undefined;
+          scheduleCapabilityRetry();
+        }
+        // The failure is logged above and undefined keeps the IQ block hidden.
+        return undefined;
+      });
+    capabilityRead = pending;
+  }
   return capabilityRead;
 }
 
@@ -269,11 +362,24 @@ export function useIqInputs(): boolean | undefined {
   const [enabled, setEnabled] = useState(capability);
   useEffect(() => {
     let mounted = true;
-    void readCapability().then((value) => {
+    const listener = (value: boolean | undefined) => {
       if (mounted) setEnabled(value);
-    });
+    };
+    if (
+      capabilityListeners.size === 0 &&
+      capability === undefined &&
+      capabilityRead === undefined &&
+      capabilityRetryTimer === undefined
+    ) {
+      capabilityRetries = 0;
+    }
+    capabilityListeners.add(listener);
+    syncCapabilitySubscriptions();
+    void (capability !== undefined ? Promise.resolve(capability) : readCapability()).then(listener);
     return () => {
       mounted = false;
+      capabilityListeners.delete(listener);
+      syncCapabilitySubscriptions();
     };
   }, []);
   return enabled;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { StatusShape } from "@/components/status/shapes";
@@ -105,6 +105,19 @@ type WithdrawControl = (
   optional: boolean,
 ) => ReactNode;
 
+function compareInputsDesc(a: PublishedInput, b: PublishedInput): number {
+  if (a.committedAt !== b.committedAt) {
+    return a.committedAt < b.committedAt ? 1 : -1;
+  }
+  if (typeof a.id === "number" && typeof b.id === "number") {
+    return b.id - a.id;
+  }
+  // reply.notes only contains integer InputRow.id values (`react_frontend/iq.py:290-292`).
+  const aId = String(a.id);
+  const bId = String(b.id);
+  return aId === bId ? 0 : aId < bId ? 1 : -1;
+}
+
 function ComparisonLine({ comparison }: { comparison: Comparison }) {
   if (comparison.kind === "none") {
     return <p className="text-small text-text-small-strong">{comparison.text}</p>;
@@ -182,7 +195,7 @@ function LeadingSection({ leading }: { leading: LeadingBlock }) {
 }
 
 function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawControl }) {
-  const notes = [...reply.notes].sort((a, b) => b.committedAt.localeCompare(a.committedAt));
+  const notes = [...reply.notes].sort(compareInputsDesc);
   const l = reply.leading;
   const leading =
     l && (l.leader !== null || l.followers.length > 0 || l.withdrawn.length > 0) ? l : null;
@@ -226,6 +239,15 @@ function Block({ folder }: { folder: string }) {
   const account = useResource(readAccount);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const reviewingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (inputs.error) console.error("Analyst views could not be loaded:", inputs.error);
   }, [inputs.error]);
@@ -240,8 +262,14 @@ function Block({ folder }: { folder: string }) {
     inputs.retry();
   };
   const review = () => {
+    if (reviewing || reviewingRef.current) return;
+    reviewingRef.current = true;
+    setReviewing(true);
     setNotice(null);
     void settle(() => postInput({ kind: "reviewed", run: folder })).then((outcome) => {
+      reviewingRef.current = false;
+      if (!mountedRef.current) return;
+      setReviewing(false);
       if (outcome.kind === "refused") setNotice(outcome.text);
       else done(outcome);
     });
@@ -291,6 +319,7 @@ function Block({ folder }: { folder: string }) {
                 <Button
                   color="secondary"
                   size="sm"
+                  isDisabled={reviewing}
                   aria-pressed={reply.reviewed.some((mark) => mark.mine)}
                   onPress={review}
                 >
@@ -329,6 +358,7 @@ function Block({ folder }: { folder: string }) {
       ) : null}
       {open?.kind === "withdraw" ? (
         <WithdrawDialog
+          key={String(open.target.id)}
           title={open.target.title}
           reasonOptional={open.target.optionalReason}
           send={(reason) => sendWithdraw(open.target, reason)}
@@ -344,5 +374,5 @@ function Block({ folder }: { folder: string }) {
 
 /** The Overview's "Analyst view" tile; not drawn while analyst inputs are not known to be on. */
 export function AnalystViewRow({ folder }: { folder: string }) {
-  return useIqInputs() === true ? <Block folder={folder} /> : null;
+  return useIqInputs() === true ? <Block key={folder} folder={folder} /> : null;
 }

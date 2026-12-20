@@ -215,7 +215,10 @@ def _view(deps: Deps, account: Account, library: Library, folder: str | None = N
 
 
 def _author(account_id: int, viewer: _View) -> dict[str, str]:
-    name = viewer.names[account_id]
+    name = viewer.names.get(account_id)
+    if name is None:
+        _LOG.warning("IQ author account missing: %s", account_id)
+        name = "Former account"
     return {"name": name, "initials": inputs.initials(name)}
 
 
@@ -239,7 +242,7 @@ def _published(row: InputRow, viewer: _View) -> ReplyBody:
         "runAvailable": row.run_id in viewer.folders,
         "onThisRun": row.run_id == viewer.folder,
         "text": row.text,
-        "figuresUnchecked": inputs.has_figures(row.text or ""),
+        "figuresUnchecked": row.kind != "reviewed" and inputs.has_figures(row.text or ""),
     }
 
 

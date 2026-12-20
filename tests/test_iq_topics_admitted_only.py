@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -306,3 +307,108 @@ def test_r74_a_signal_link_under_a_key_only_the_whole_library_makes_is_not_read(
         assert not [i for i in identities if i.key == "id:x"]
         assert not [i for i in identities if "Example T" in (i.name, *i.aliases)]
     assert len(ident) == 3
+
+
+def test_b18_f11_members_reads_signal_db_without_writes_or_mkdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    absent = tmp_path / "absent"
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk_absent = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    got_absent = iq_topics.members(issuers, desk_absent, P_PUB, absent)
+    assert got_absent.status == "ready"
+    assert not absent.exists()
+
+    live = tmp_path / "live"
+    with closing(signal_store.open_db(live)) as db:
+        one = signal_issuers.add_issuer(
+            db, signal_issuers.Form("Example P", ("Signal Alias",)), "Example Admin"
+        )
+        signal_issuers.set_library_key(db, one, "id:p")
+    signal_dir = live / "signal"
+    db_file = signal_dir / "signal.db"
+    open_calls = _wrap(monkeypatch, signal_store, "open_db")
+    desk_live = _desk_of(B1, **{"id:p": (FIGI1, ("example p", "p", "signal alias"))})
+    signal_dir.chmod(0o555)
+    db_file.chmod(0o444)
+    try:
+        got = iq_topics.members(issuers, desk_live, P_PUB, live)
+    finally:
+        signal_dir.chmod(0o700)
+        db_file.chmod(0o600)
+    assert got.by_topic == A1_BY_P
+    assert open_calls and all(kwargs.get("read_only") is True for _, kwargs, _ in open_calls)
+    assert not (signal_dir / "signal.db-wal").exists()
+    assert not (signal_dir / "signal.db-shm").exists()
+
+
+def test_b18_f11_toctou_signal_db_appearing_never_triggers_rw_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    race = tmp_path / "race"
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    real_open_db = signal_store.open_db
+    real_issuer_identities = market.issuer_identities
+    seen_roots: list[Path | None] = []
+    open_calls = _wrap(monkeypatch, signal_store, "open_db")
+
+    def race_issuer_identities(
+        publication: Any, signal_root: Path | None, pinned: Any = ()
+    ) -> tuple[market.MarketIssuer, ...]:
+        seen_roots.append(signal_root)
+        if not (race / "signal" / "signal.db").exists():
+            with closing(real_open_db(race)) as db:
+                one = signal_issuers.add_issuer(
+                    db, signal_issuers.Form("Example P"), "Example Admin"
+                )
+                signal_issuers.set_library_key(db, one, "id:p")
+        return real_issuer_identities(publication, signal_root, pinned=pinned)
+
+    monkeypatch.setattr(market, "issuer_identities", race_issuer_identities)
+    got = iq_topics.members(issuers, desk, P_PUB, race)
+    assert got.status == "ready"
+    assert got.by_topic == A1_BY_P
+    assert seen_roots == [None]
+    assert open_calls == []
+
+
+def test_pre_v7_released_signal_store_returns_zero_links_without_migration(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "signal"
+    folder.mkdir()
+    with closing(sqlite3.connect(folder / "signal.db")) as db:
+        db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.executescript(signal_store.MIGRATIONS[0] + signal_store.MIGRATIONS[1])
+        db.execute("INSERT INTO meta VALUES('schema_version', '2')")
+        db.commit()
+
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    got = iq_topics.members(issuers, desk, P_PUB, tmp_path)
+    assert got.status == "ready"
+    assert got.by_topic == A1_BY_P
+    assert not (folder / "signal.db-wal").exists()
+    assert not (folder / "signal.db-shm").exists()
+    with closing(sqlite3.connect(folder / "signal.db")) as db:
+        rows = db.execute("SELECT key, value FROM meta").fetchall()
+    assert rows == [("schema_version", "2")]
+
+
+def test_corrupt_v7_signal_store_missing_issuers_fails_closed(tmp_path: Path) -> None:
+    folder = tmp_path / "signal"
+    folder.mkdir()
+    with closing(sqlite3.connect(folder / "signal.db")) as db:
+        db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        for script in signal_store.MIGRATIONS[:7]:
+            db.executescript(script)
+        db.execute("INSERT INTO meta VALUES('schema_version', '7')")
+        db.execute("INSERT INTO meta VALUES('schema_hash', ?)", (signal_store.scripts_hash(7),))
+        db.execute("DROP TABLE issuers")
+        db.commit()
+
+    issuers = _library(_rr("fp", "Example P", "p"))
+    desk = _desk_of(B1, **{"id:p": (FIGI1, P_NAMES)})
+    got = iq_topics.members(issuers, desk, P_PUB, tmp_path)
+    assert got.status == "unavailable"

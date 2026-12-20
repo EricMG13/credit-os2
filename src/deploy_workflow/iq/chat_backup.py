@@ -33,3 +33,6 @@ __all__ = [
 def verified_copy(live: Path) -> Path:
     """Back up the committed live database while the installer holds its write lock."""
     return install.verified_copy(live, BACKUP)
+
+
+install._register_default_copy(verified_copy, BACKUP)

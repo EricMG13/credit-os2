@@ -401,3 +401,39 @@ def test_subagent_and_replayed_tool_call_ids_are_unproven(make_rig):
     ):
         done, _ = _inject_at_barrier(make_rig, step, make_inv)
         assert (done.state, done.cause) == ("stopped", "a tool call from an earlier answer")
+
+
+def test_unbarriered_tool_call_sees_send_id_and_identity(make_rig, monkeypatch):
+    seen_at_gate = []
+    real_gate = runner.Runner._tool_gate
+
+    def spy_gate(self, live, tool, invocation):
+        seen_at_gate.append(live.identity())
+        return real_gate(self, live, tool, invocation)
+
+    monkeypatch.setattr(runner.Runner, "_tool_gate", spy_gate)
+
+    steps = (scripted.TurnStart("t1"), scripted.Call("c1", "find_issuer", {}), scripted.Idle())
+    r = make_rig({"Example question": base.script(*steps)}, tools=(_tool(),))
+    answer = _go(r)
+    done = r.wait(answer)
+    assert done.state == "complete"
+    identity = r.runner.identity_of(answer.session_id)
+    assert identity is not None
+    assert identity.send_id == "u1"
+    assert identity.calls == frozenset({"c1"})
+    assert seen_at_gate == [identity]
+
+    unannounced = (
+        scripted.TurnStart("t1"),
+        scripted.Call("c1", "find_issuer", {}, announced=False),
+        scripted.Idle(),
+    )
+    r2 = make_rig({"Example question": base.script(*unannounced)}, tools=(_tool(),))
+    ans2 = _go(r2)
+    done2 = r2.wait(ans2)
+    assert (done2.state, done2.cause) == ("stopped", runner.UNPROVEN)
+    assert len(seen_at_gate) == 2
+    assert seen_at_gate[1].send_id == "u1"
+    assert seen_at_gate[1].turns == frozenset({"t1"})
+    assert seen_at_gate[1].calls == frozenset()

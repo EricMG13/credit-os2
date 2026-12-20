@@ -16,6 +16,7 @@ from time import monotonic
 from types import MappingProxyType, ModuleType
 from typing import Any, Final, Literal, Protocol, cast
 
+from deploy_workflow.iq import sdk_config
 from deploy_workflow.model import adapter, pricing
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.model.copilot_adapter import (
@@ -363,6 +364,9 @@ class _SdkIqClient:
         if self._raw._client is None:
             await self.start()
             self._check_session(options)
+        options = sdk_config.apply_restrictions(
+            options, sdk_config.empty_config_dir(self._request.home)
+        )
         transport = self._transport
         with transport.classify():
             raw = cast(IqSession, await self._sdk.create_session(**options))
@@ -383,6 +387,9 @@ class _SdkIqClient:
         if metadata is None:
             raise SessionNotFound("The IQ runtime session was not found.")
         self._check_session(options)
+        options = sdk_config.apply_restrictions(
+            options, sdk_config.empty_config_dir(self._request.home)
+        )
         sdk_options = self._sdk._session_options(options)
         with transport.classify():
             raw: IqSession = await self._raw.resume_session(session_id, **sdk_options)

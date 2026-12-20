@@ -280,7 +280,7 @@ def _comparison_failure(
             matches = places >= 2 and written == computed.quantize(written)
     except ZeroDivisionError:
         return "division_by_zero"
-    except decimal.InvalidOperation:
+    except (decimal.InvalidOperation, decimal.Overflow):
         return "not_computable"
     return None if matches else "recomputed_differs"
 
@@ -398,6 +398,8 @@ def quantities_in(text: str, words: Sequence[str]) -> tuple[Quantity, ...]:
     quantities = []
     for match in re.finditer(r"\S+", text):
         token = match[0]
+        # Intentionally wider than ASCII `_NUMBER`: `str.isdigit()` catches non-ASCII numeral
+        # scripts (e.g. Arabic-Indic digits) in prose so unpinned figures cannot slip past sign-off.
         if any(character.isdigit() for character in token):
             left_trimmed = token.lstrip(_EDGE_PUNCTUATION)
             start = match.start() + len(token) - len(left_trimmed)
