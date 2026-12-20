@@ -44,11 +44,12 @@ DDL: tuple[str, ...] = (
     "CREATE INDEX forks_by_source ON forks(source_session_id);",
     "CREATE INDEX forks_by_owner_state ON forks(owner_id, state);",
     """CREATE TRIGGER forks_no_replacement BEFORE INSERT ON forks
-WHEN EXISTS (
-    SELECT 1 FROM forks WHERE id = NEW.id OR target_session_id = NEW.target_session_id
-)
 BEGIN
-    SELECT RAISE(ABORT, 'row already exists');
+    SELECT RAISE(ABORT, 'new fork must be pending') WHERE NEW.state <> 'pending';
+    SELECT RAISE(ABORT, 'row already exists')
+    WHERE EXISTS (
+        SELECT 1 FROM forks WHERE id = NEW.id OR target_session_id = NEW.target_session_id
+    );
 END;""",
     """CREATE TRIGGER forks_positive_rowid AFTER INSERT ON forks
 WHEN NEW.rowid <= 0

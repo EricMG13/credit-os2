@@ -25,7 +25,7 @@ from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
 from react_frontend import iq as iq_routes
 
-DIGEST = "5fc4ba533a986bcdfb7caccc389079bcea246484c7679c2c04fa1afe74f87f35"
+DIGEST = "43f191e1924f3f861d062b73bc7839ea225aecbec69f5c795ac01396fdc0021d"
 NOW = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
 _REAL_CONNECT = sqlite3.connect
 _WRITES = ("INSERT", "UPDATE", "CREATE", "REPLACE", "DELETE", "DROP", "ALTER", "BEGIN IMMEDIATE")
@@ -182,6 +182,16 @@ def _assert_forks_triggers(db: sqlite3.Connection, sids: tuple[str, ...], msg_id
     _refuses_integrity(db, repl, (101, s_src, s_tgt2, msg_id, at, at))
     _refuses_integrity(db, repl, (102, s_src, s_tgt1, msg_id, at, at))
     _refuses_integrity(db, repl, (0, s_src, s_tgt2, msg_id, at, at))
+    direct_state = (
+        "INSERT INTO forks (id, source_session_id, target_session_id, owner_id, kind, "
+        "source_message_id, boundary_event_id, source_label, state, error_code, "
+        "created_at, updated_at) "
+        "VALUES (?, ?, ?, 1, 'edit', ?, 'evt-0', 'public', ?, ?, ?, ?)"
+    )
+    _refuses_integrity(db, direct_state, (104, s_src, s_tgt3, msg_id, "ready", None, at, at))
+    _refuses_integrity(
+        db, direct_state, (105, s_src, s_tgt3, msg_id, "failed", "fork_failed", at, at)
+    )
     _refuses_integrity(db, "UPDATE forks SET state = 'pending' WHERE id = 101")
 
     for col, bad_val in (
@@ -312,6 +322,8 @@ def test_set_fork_sdk_session_sets_once_on_fresh_session(tmp_path: Path) -> None
         chat.add_turn(db, turned, text="Hello", pins=(), raise_private=False, now=NOW)
         started = chat.new_session(db, 1, "copilot-luna-xhigh", context_bytes=0, now=NOW)
         db.execute("UPDATE sessions SET generation = 1 WHERE id = ?", (started.id,))
+        archived = chat.new_session(db, 1, "copilot-luna-xhigh", context_bytes=0, now=NOW)
+        chat.archive(db, archived.id)
 
     with chats.write() as db:
         chat.set_fork_sdk_session(db, fresh.id, "sdk-fork-1")
@@ -329,8 +341,17 @@ def test_set_fork_sdk_session_sets_once_on_fresh_session(tmp_path: Path) -> None
         assert chat.session(db, started.id).sdk_session_id is None
 
         with pytest.raises(chat.Missing):
+            chat.set_fork_sdk_session(db, archived.id, "sdk-1")
+        assert chat.session(db, archived.id).sdk_session_id is None
+
+        with pytest.raises(chat.Missing):
             chat.set_fork_sdk_session(db, uuid4().hex, "sdk-fork-5")
-        for bad_sdk in ("", "   ", "sdk\x001"):
+        bad_sids: tuple[Any, ...] = ("", "a\x00b", 123, None)
+        for bad_sid in bad_sids:
+            with pytest.raises(chat.Missing):
+                chat.set_fork_sdk_session(db, bad_sid, "sdk-fork-6")
+        bad_sdks: tuple[Any, ...] = ("", "   ", "  sdk-1  ", "sdk\x001", "\ud800", 123)
+        for bad_sdk in bad_sdks:
             with pytest.raises(ValueError):
                 chat.set_fork_sdk_session(db, started.id, bad_sdk)
 
