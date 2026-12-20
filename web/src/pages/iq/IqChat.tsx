@@ -54,8 +54,7 @@ type PendingPrivate = {
   created: boolean;
 };
 type SessionLoad =
-  | { ok: true; id: string; session: SessionReply }
-  | { ok: false; id: string; failure: Failure };
+  { ok: true; id: string; session: SessionReply } | { ok: false; id: string; failure: Failure };
 
 const EMPTY_BUDGET: SessionReply["budget"] = {
   percent: null,
