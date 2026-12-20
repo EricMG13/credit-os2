@@ -6,9 +6,10 @@ import json
 import os
 import socket
 import sqlite3
+from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -65,6 +66,10 @@ def test_pins_for_reads_one_view(tmp_path: Path) -> None:
     )
     assert iq_tools.pins_for(layout, ("id:xp", "id:xq")) == expected
     assert iq_tools.pins_for(layout, ("id:xp", "id:unknown")) is None
+    assert iq_tools.pins_for(layout, cast(Any, "id:xp")) is None
+    assert iq_tools.pins_for(layout, cast(Any, b"id:xp")) is None
+    assert iq_tools.pins_for(layout, cast(Any, 123)) is None
+    assert iq_tools.pins_for(layout, cast(Any, ("id:xp", 123))) is None
 
 
 def test_one_read_transaction_per_view(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,7 +86,7 @@ def test_one_read_transaction_per_view(tmp_path: Path, monkeypatch: pytest.Monke
 
         def trace(sql: str) -> None:
             statements.append(sql)
-            if not published and "run_payloads" in sql:
+            if not published and "FROM runs" in sql:
                 published.append(True)
                 iq_seed.publish(target, "same-day")
 
@@ -102,6 +107,9 @@ def test_one_read_transaction_per_view(tmp_path: Path, monkeypatch: pytest.Monke
     assert first is not None
     assert first.ref.folder == "P2"
     assert first.ref.digest == P2_DIGEST
+    assert first.row["folder"] == "P2"
+    assert isinstance(first.payload, Mapping)
+    assert first.payload["run"]["folder"] == "P2"
     assert {ref.folder for ref in first.admitted} == {"P1", "P2", "Q1", "N1", "U1"}
 
     second = iq_tools.view(layout, "P2")
@@ -213,3 +221,83 @@ def test_find_issuer_opens_no_connection(tmp_path: Path, monkeypatch: pytest.Mon
     assert "Example P" in pub.text
     assert priv.label == "private"
     assert "Example Q" in priv.text
+
+
+def test_find_issuer_validates_args_and_query_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import iq_tools
+
+    deps = _make_deps(tmp_path, monkeypatch)
+    iq_seed.publish(deps.layout, "base")
+    tool = iq_tools.lookup_tools(deps)[0]
+    ctx = ToolContext(account_id=1, session_id="s1", label="public", pinned=())
+
+    assert tool.run(cast(Any, "bad"), ctx).text == "Invalid arguments."
+    assert tool.run({"query": 123}, ctx).text == "Query must be a string."
+    assert tool.run({"query": "x" * 201}, ctx).text == "Query is too long."
+    at_limit = tool.run({"query": "x" * 200}, ctx)
+    assert at_limit.label == "public"
+    assert json.loads(at_limit.text)["issuers"] == []
+
+
+def test_find_issuer_mixed_excludes_private_latest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import iq_tools
+
+    deps = _make_deps(tmp_path, monkeypatch)
+    iq_seed.publish(deps.layout, "mixed")
+    tool = iq_tools.lookup_tools(deps)[0]
+
+    public_ctx = ToolContext(account_id=1, session_id="s1", label="public", pinned=())
+    pub = tool.run({}, public_ctx)
+    assert pub.label == "public"
+    assert "Example M" not in pub.text
+    assert json.loads(tool.run({"query": "Example M"}, public_ctx).text)["issuers"] == []
+
+    private_ctx = ToolContext(account_id=1, session_id="s2", label="private", pinned=())
+    priv = tool.run({}, private_ctx)
+    assert priv.label == "private"
+    priv_rows = json.loads(priv.text)["issuers"]
+    assert ("id:xm", "Example M", "M2", "2025-09-30") in [
+        (r["key"], r["name"], r["folder"], r["as_of"]) for r in priv_rows
+    ]
+
+
+def test_find_issuer_reverse_mixed_never_leaks_private_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from react_frontend import iq_tools
+
+    deps = _make_deps(tmp_path, monkeypatch)
+    iq_seed.publish(deps.layout, "mixed")
+    updates = (
+        ("private", "XM", "Alpha Confidential", "Alpha Confidential", "M1"),
+        ("public", "XM", "Zebra Public", "Zebra Public", "M2"),
+        ("private", "SECRET42", "Shared Public", "Shared Public", "P1"),
+        ("public", None, "Shared Public", "Shared Public", "P2"),
+    )
+    with closing(library_store.open_db(deps.layout.engine / "library")) as db, db:
+        db.executemany(
+            "UPDATE runs SET case_kind=?, issuer_id=?, issuer_name=?, recorded_name=? "
+            "WHERE folder=?",
+            updates,
+        )
+    tool = iq_tools.lookup_tools(deps)[0]
+    public_ctx = ToolContext(account_id=1, session_id="s1", label="public", pinned=())
+
+    pub = tool.run({}, public_ctx)
+    assert pub.label == "public"
+    assert "Alpha Confidential" not in pub.text
+    assert "secret42" not in pub.text.casefold()
+    rows = [(r["key"], r["name"], r["folder"], r["as_of"]) for r in json.loads(pub.text)["issuers"]]
+    assert rows == [
+        ("id:xn", "Example N", "N1", "2025-09-30"),
+        ("name:Shared Public", "Shared Public", "P2", "2025-09-30"),
+        ("id:xm", "Zebra Public", "M2", "2025-09-30"),
+    ]
+    assert json.loads(tool.run({"query": "alpha"}, public_ctx).text)["issuers"] == []
+    assert json.loads(tool.run({"query": "secret42"}, public_ctx).text)["issuers"] == []
+    zebra_rows = json.loads(tool.run({"query": "zebra"}, public_ctx).text)["issuers"]
+    assert [r["name"] for r in zebra_rows] == ["Zebra Public"]

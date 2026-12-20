@@ -26,6 +26,7 @@ NOT_PINNED = "That run is not pinned to this chat."
 
 _LOG = logging.getLogger(__name__)
 _LIBRARY_UNAVAILABLE = "The library cannot be read right now."
+_MAX_QUERY_LENGTH = 200
 _FIND_ISSUER_PARAMETERS: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -65,9 +66,7 @@ def _run_ref(row: Mapping[str, Any], *, checked: bool) -> RunRef:
     name = row["issuer_name"] if recorded is None else recorded
     folder, digest = row["folder"], row["delivery_sha256"]
     if not isinstance(folder, str) or not isinstance(digest, str):
-        raise library_store.LibraryStoreError(
-            "The published run is missing its folder or digest."
-        )
+        raise library_store.LibraryStoreError("The published run is missing its folder or digest.")
     case_kind = row["case_kind"]
     return RunRef(
         folder=folder,
@@ -82,14 +81,13 @@ def _run_ref(row: Mapping[str, Any], *, checked: bool) -> RunRef:
 
 
 def _read_admitted(
-    db: sqlite3.Connection, admitted: admission.AdmissionFilter
+    db: sqlite3.Connection, admitted: admission.AdmissionFilter, meta: Mapping[str, str]
 ) -> tuple[RunRef, ...]:
     rows = library_store.list_runs(
         db,
         exclude_folders=admitted.unfinished,
         exclude_unreadable_stems=admitted.unreadable_stems,
     )
-    meta = library_store.read_meta(db)
     marker = meta.get("case_kind_checked_by")
     checked = bool(marker) and marker == meta.get("publisher_code_digest")
     return tuple(_run_ref(row, checked=checked) for row in rows)
@@ -103,14 +101,15 @@ def _read_snapshot[T](
         _LOG.warning("IQ library unavailable: absent")
         return None
     try:
-        admitted = admission.admitted_filter(layout)
-        if admitted.state_blocked:
-            _LOG.warning("IQ library unavailable: blocked")
-            return None
         with closing(admission.open_library_ro(layout)) as db:
             db.execute("BEGIN")
             try:
-                refs = _read_admitted(db, admitted)
+                meta = library_store.read_meta(db)
+                admitted = admission.admitted_filter(layout)
+                if admitted.state_blocked:
+                    _LOG.warning("IQ library unavailable: blocked")
+                    return None
+                refs = _read_admitted(db, admitted, meta)
                 return reader(db, refs)
             finally:
                 if db.in_transaction:
@@ -140,6 +139,12 @@ def view(layout: Layout, folder: str | None) -> RunView | None:
 
 def pins_for(layout: Layout, keys: Sequence[str]) -> tuple[Pin, ...] | None:
     """Resolve issuer keys to pins on each issuer's latest admitted run in one snapshot."""
+    if (
+        isinstance(keys, (str, bytes))
+        or not isinstance(keys, Sequence)
+        or any(not isinstance(k, str) for k in keys)
+    ):
+        return None
 
     def build_pins(_db: sqlite3.Connection, refs: tuple[RunRef, ...]) -> tuple[Pin, ...] | None:
         groups = inputs.issuers(refs)
@@ -165,25 +170,54 @@ def _issuer_entry(issuer: inputs.Issuer, ref: RunRef) -> dict[str, str | None]:
     }
 
 
-def _find_issuer_run(layout: Layout, args: Mapping[str, Any], ctx: runner.ToolContext) -> Labelled:
+def _parse_query(args: Mapping[str, Any]) -> str | Labelled:
+    if not isinstance(args, Mapping):
+        return Labelled("Invalid arguments.", "public")
     raw_query = args.get("query")
-    if raw_query is not None and not isinstance(raw_query, str):
+    if raw_query is None:
+        return ""
+    if not isinstance(raw_query, str):
         return Labelled("Query must be a string.", "public")
-    query = raw_query.strip().casefold() if isinstance(raw_query, str) else ""
-    refs = _read_snapshot(layout, lambda _db, admitted: admitted)
-    if refs is None:
-        return Labelled(_LIBRARY_UNAVAILABLE, "public")
-    groups = inputs.issuers(refs)
+    if len(raw_query) > _MAX_QUERY_LENGTH:
+        return Labelled("Query is too long.", "public")
+    return raw_query.strip().casefold()
+
+
+def _visible_issuers(
+    refs: tuple[RunRef, ...], *, include_private: bool
+) -> list[tuple[inputs.Issuer, RunRef]]:
+    all_groups = inputs.issuers(refs)
     latest = inputs.latest_runs(refs)
     by_folder = {ref.folder: ref for ref in refs}
-    include_private = ctx.label == "private"
-    entries: list[dict[str, str | None]] = []
-    result_label: Label = "public"
-    for key in sorted(groups, key=lambda item: (groups[item].name.casefold(), item)):
-        issuer = groups[key]
+    public_by_folder: dict[str, inputs.Issuer] = {}
+    if not include_private:
+        public_refs = tuple(ref for ref in refs if ref.label == "public")
+        public_by_folder = {
+            run.folder: issuer
+            for issuer in inputs.issuers(public_refs).values()
+            for run in issuer.runs
+        }
+    visible: list[tuple[inputs.Issuer, RunRef]] = []
+    for key, all_issuer in all_groups.items():
         ref = by_folder[latest[key]]
         if not include_private and ref.label != "public":
             continue
+        issuer = all_issuer if include_private else public_by_folder[ref.folder]
+        visible.append((issuer, ref))
+    visible.sort(key=lambda item: (item[0].name.casefold(), item[0].key))
+    return visible
+
+
+def _find_issuer_run(layout: Layout, args: Mapping[str, Any], ctx: runner.ToolContext) -> Labelled:
+    query = _parse_query(args)
+    if isinstance(query, Labelled):
+        return query
+    refs = _read_snapshot(layout, lambda _db, admitted: admitted)
+    if refs is None:
+        return Labelled(_LIBRARY_UNAVAILABLE, "public")
+    entries: list[dict[str, str | None]] = []
+    result_label: Label = "public"
+    for issuer, ref in _visible_issuers(refs, include_private=ctx.label == "private"):
         if query and query not in issuer.name.casefold() and query not in issuer.key.casefold():
             continue
         if ref.label != "public":
