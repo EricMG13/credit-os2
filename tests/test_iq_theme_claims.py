@@ -168,6 +168,7 @@ def test_r49_corrupt_claim_row_raises_version_id_only(db_path: Path) -> None:
         ),
         ("UPDATE theme_claims SET body = CAST(X'534543524554FF' AS TEXT)", 0),
         ("UPDATE theme_claims SET issuer_key = CAST(X'534543524554FF' AS TEXT)", 0),
+        ("UPDATE theme_claims SET position = CAST(X'534543524554FF' AS TEXT)", 0),
         (f"{acc}'{{\"statement\":\"\\ud800\",\"accepted_by\":null}}'", 2),
         (f"{acc}'{{\"statement\":\"s\",\"statement\":\"x\",\"accepted_by\":null}}'", 2),
         *((f"{acc}'{{\"statement\":\"s\",\"accepted_by\":{c}}}'", 2) for c in ("NaN", "Infinity")),
@@ -183,7 +184,8 @@ def test_r49_corrupt_claim_row_raises_version_id_only(db_path: Path) -> None:
             db.execute("DELETE FROM theme_claims")
             theme_claims.save(db, 42, SAMPLE_ROWS)
         with closing(sqlite3.connect(db_path)) as db, db:
-            db.execute("PRAGMA ignore_check_constraints = ON")
+            if "position = CAST" not in sql:
+                db.execute("PRAGMA ignore_check_constraints = ON")
             db.execute(f"{sql} WHERE version_id = 42 AND position = ?", (position,))
         with (
             closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)) as ro,
@@ -336,6 +338,8 @@ def test_r48_r49_savepoint_dup_id_and_recursion_error(db_path: Path) -> None:
         )
         with pytest.raises(sqlite3.IntegrityError):
             theme_claims.save(db, 1, SAMPLE_ROWS)
+        with pytest.raises(sqlite3.OperationalError, match="no such savepoint"):
+            db.execute("RELEASE SAVEPOINT iq_theme_claims_save")
         db.execute(
             "INSERT OR REPLACE INTO theme_drawn (version_id, draft, body)"
             " VALUES (7, 'd1', CAST(X'534543524554FF' AS TEXT))"
