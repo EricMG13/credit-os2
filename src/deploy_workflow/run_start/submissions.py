@@ -737,8 +737,10 @@ def _place(
             os.replace(temp_path, target)
             if carried is not None:
                 try:
+                    carried.stored_name = stored
                     carried.placed = _identity(target)
                 except OSError:
+                    carried.stored_name = None
                     target.unlink(missing_ok=True)  # still ours: the lock is held
                     raise
         except (NotADirectoryError, FileExistsError) as error:
@@ -841,6 +843,7 @@ class _Carried(io.BufferedReader):
     ``add_file`` take its five positional arguments only."""
 
     placed: tuple[int, int, int, int] | None = None
+    stored_name: str | None = None
 
 
 def open_regular(path: Path, size: int | None = None) -> _Carried:
@@ -1017,13 +1020,18 @@ def carry(
         for name in names:
             _refuse_links(source, name.split("/"))
             with open_regular(source / name, wanted[name]) as handle:
+                stored: str | None = None
                 try:
                     stored = add_file(layout, sid, name, handle, wanted[name])
-                    if handle.placed is None:  # set by _place; never absent after a copy
-                        raise Refused(f"{stored!r} was stored without its identity")
-                    made.append((stored, handle.placed))
                 except _Taken:
                     kept.append("/".join(_parts(name)))
+                finally:
+                    if handle.placed is not None:
+                        made.append(
+                            (stored or handle.stored_name or "/".join(_parts(name)), handle.placed)
+                        )
+                if stored is not None and handle.placed is None:
+                    raise Refused(f"{stored!r} was stored without its identity")
     except BaseException:
         _roll_back(layout, sid, made)
         raise

@@ -9,11 +9,14 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import ntpath
 import os
+import shutil
 import sqlite3
 import stat
 import sys
+import tempfile
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -42,6 +45,7 @@ RESERVED_DISPLAY_NAMES = frozenset({"before accounts"})
 
 RELATIVE_FOLDER = "the account store's folder must be an absolute path"
 _JOINERS = "\u200c\u200d"  # needed to spell Persian and other scripts; kept in names
+_LOG = logging.getLogger(__name__)
 
 
 class StoreError(ValueError):
@@ -313,6 +317,8 @@ def _dump(db: sqlite3.Connection) -> str:
 def _fsync_path(path: Path) -> None:
     # Windows needs write access to flush a file; elsewhere read-only is enough.
     flags = (os.O_RDWR if _IS_WINDOWS else os.O_RDONLY) | getattr(os, "O_BINARY", 0)
+    if not _IS_WINDOWS:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
     try:
         os.fsync(descriptor)
@@ -320,19 +326,67 @@ def _fsync_path(path: Path) -> None:
         os.close(descriptor)
 
 
-def _accept_existing_backup(backup: Path, db: sqlite3.Connection) -> None:
+def _check_backup_stat(info: os.stat_result, live_dev_ino: tuple[int, int]) -> None:
+    if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) == live_dev_ino:
+        raise StoreError(_BACKUP_MISMATCH)
+    if not _IS_WINDOWS and (info.st_mode & _OTHERS_ANY or info.st_uid != os.geteuid()):
+        raise StoreError(_BACKUP_MISMATCH)
+
+
+def _check_existing_backup_file(live: Path, backup: Path) -> tuple[int, int]:
+    info = backup.lstat()
+    live_info = live.stat()
+    if not stat.S_ISREG(live_info.st_mode):
+        raise StoreError(_BACKUP_MISMATCH)
+    live_dev_ino = (live_info.st_dev, live_info.st_ino)
+    _check_backup_stat(info, live_dev_ino)
+    if not _IS_WINDOWS and sys.platform.startswith("linux"):
+        _check_no_acl(backup, "the earlier copy of the account store")
+    return live_dev_ino
+
+
+def _copy_backup_to_temp(backup: Path, live_dev_ino: tuple[int, int], destination: Path) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    if not _IS_WINDOWS:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(backup, flags)
+    try:
+        _check_backup_stat(os.fstat(descriptor), live_dev_ino)
+        with os.fdopen(descriptor, "rb") as source:
+            descriptor = -1
+            header = source.read(100)
+            if (
+                len(header) < 100
+                or header[:16] != b"SQLite format 3\x00"
+                or header[18:20] != b"\x01\x01"
+            ):
+                raise StoreError(_BACKUP_MISMATCH)
+            with destination.open("wb") as sink:
+                sink.write(header)
+                shutil.copyfileobj(source, sink)
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) -> None:
     """Accept `backup` only when it is a private regular file equal in content to the live store."""
     try:
-        info = backup.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise StoreError(_BACKUP_MISMATCH)
-        if not _IS_WINDOWS and (info.st_mode & _OTHERS_ANY or info.st_uid != os.geteuid()):
-            raise StoreError(_BACKUP_MISMATCH)
-        copy = sqlite3.connect(f"{backup.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
-        try:
-            same = _dump(copy) == _dump(db)
-        finally:
-            copy.close()
+        live_dev_ino = _check_existing_backup_file(live, backup)
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = backup.with_name(backup.name + suffix)
+            if sidecar.exists(follow_symlinks=False) or sidecar.is_symlink():
+                raise StoreError(_BACKUP_MISMATCH)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            snapshot = Path(tmpdir) / "backup.db"
+            _copy_backup_to_temp(backup, live_dev_ino, snapshot)
+            with closing(
+                sqlite3.connect(f"{snapshot.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
+            ) as copy:
+                mode = copy.execute("PRAGMA journal_mode").fetchone()
+                if mode is None or str(mode[0]).lower() != "delete":
+                    raise StoreError(_BACKUP_MISMATCH)
+                same = _dump(copy) == _dump(db)
     except (OSError, sqlite3.Error) as exc:
         raise StoreError(_BACKUP_MISMATCH) from exc
     if not same:
@@ -362,6 +416,21 @@ def _copy_live_store(live: Path, destination: sqlite3.Connection) -> None:
         raise StoreError(f"{_COPY_FAILED}: the copy is not a single file")
 
 
+def _create_staged_backup(staged: Path) -> None:
+    try:
+        descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError as exc:
+        raise _copy_error(exc) from exc
+    try:
+        os.close(descriptor)
+    except OSError as exc:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError as unlink_exc:
+            _LOG.warning("could not remove staged backup %s (%s)", staged, unlink_exc)
+        raise _copy_error(exc) from exc
+
+
 def _backup_before_destructive(db: sqlite3.Connection) -> None:
     """Under the write lock, copy the store to `accounts.db.before-v4` (the live file's mode)
     before migration 4 drops passcodes, and make the copy durable. An existing copy is accepted
@@ -379,8 +448,8 @@ def _backup_before_destructive(db: sqlite3.Connection) -> None:
         return  # a store with no accounts or passcodes (a fresh install) has nothing to lose
     live = Path(live_name)
     backup = live.with_name(f"{live.name}.before-v{_BACKUP_BEFORE_VERSION}")
-    if backup.exists() or backup.is_symlink():
-        _accept_existing_backup(backup, db)
+    if backup.exists(follow_symlinks=False) or backup.is_symlink():
+        _accept_existing_backup(live, backup, db)
         try:
             _fsync_path(backup)
             platform_io.fsync_directory(backup.parent)
@@ -388,12 +457,7 @@ def _backup_before_destructive(db: sqlite3.Connection) -> None:
             raise _copy_error(exc) from exc
         return
     staged = backup.with_name(f".{backup.name}-{os.getpid()}-{time.monotonic_ns()}.tmp")
-    try:
-        descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.close(descriptor)
-    except OSError as exc:
-        staged.unlink(missing_ok=True)
-        raise _copy_error(exc) from exc
+    _create_staged_backup(staged)
     try:
         with closing(sqlite3.connect(staged, timeout=_BUSY_SECONDS)) as destination:
             _copy_live_store(live, destination)
@@ -403,7 +467,7 @@ def _backup_before_destructive(db: sqlite3.Connection) -> None:
         try:
             os.link(staged, backup)
         except FileExistsError:
-            _accept_existing_backup(backup, db)
+            _accept_existing_backup(live, backup, db)
         platform_io.fsync_directory(backup.parent)
     except (OSError, sqlite3.Error) as exc:
         raise _copy_error(exc) from exc

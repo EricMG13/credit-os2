@@ -21,9 +21,9 @@ const statusLabel = {
 type AdminDetails = {
   email: string;
   state: keyof typeof statusLabel;
-  expiry: { source: string; label: string } | null;
+  expiry: { source: string; label: string | null } | null;
 };
-type Invite = { name: string; code: string; expires: string };
+type Invite = { name: string; code: string; expires: string | null };
 type Account = {
   id: number;
   display_name: string;
@@ -136,8 +136,9 @@ function readDetails(value: Record<string, unknown>): AdminDetails | null {
     return { email, state, expiry: null };
   }
   if (typeof expires !== "string") throw new UnreadableAccounts();
+  const trimmed = expires.trim();
   // An expiry the strict format rejects shows as the service sent it; one row must not hide the directory.
-  const label = formatAccountTime(expires) ?? expires;
+  const label = trimmed === "" ? null : (formatAccountTime(trimmed) ?? trimmed);
   return { email, state, expiry: { source: expires, label } };
 }
 
@@ -250,8 +251,11 @@ function InviteCode({
             {invite.code}
           </p>
           <p className="text-small text-text-secondary">
-            Valid until {invite.expires}. It works once and cannot be shown again. Pass it to{" "}
-            {invite.name} yourself: Credit OS sends no email.
+            {invite.expires === null
+              ? "Invite expiry unavailable."
+              : `Valid until ${invite.expires}.`}{" "}
+            It works once and cannot be shown again. Pass it to {invite.name} yourself: Credit OS
+            sends no email.
           </p>
           {copied !== null && (
             <p role="status" className="text-small">
@@ -748,9 +752,15 @@ export function AccountsSection({
                         }
                         className="max-w-full rounded-ds-sm wrap-anywhere whitespace-normal"
                       >
-                        {account.details.expiry === null
-                          ? statusLabel[account.details.state]
-                          : `Invited · until ${account.details.expiry.label}`}
+                        {account.details.expiry === null ? (
+                          statusLabel[account.details.state]
+                        ) : account.details.expiry.label === null ? (
+                          <>
+                            Invited · <span>Invite expiry unavailable</span>
+                          </>
+                        ) : (
+                          `Invited · until ${account.details.expiry.label}`
+                        )}
                       </Badge>
                     ) : account.disabled ? (
                       "Disabled"

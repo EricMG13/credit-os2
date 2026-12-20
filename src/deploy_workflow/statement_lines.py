@@ -32,8 +32,8 @@ from deploy_vii.source_context import SourceContextReview
 from deploy_vii.statement_extract import (
     ExtractedLabelPart,
     ExtractedTable,
-    _is_period_label,
     extract_statement_lines,
+    is_period_label,
 )
 
 _NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
@@ -60,6 +60,8 @@ _VALUEISH = re.compile(r"[$€£(−-]*\d[\d,.]*[-)]*|[$€£()—–-]|\([$€�
 _OPEN_SIGN = re.compile(r"\([$€£]")
 # A note-reference cell (`5`, `5,6`, `12,13`) in the notes position, before the value columns.
 _NOTE_REF = re.compile(r"\d{1,2}(?:,\d{1,2})*")
+_NOTE_HEADER = re.compile(r"Notes?", re.IGNORECASE)
+_PIPE = re.compile(r"[ \t]*\|[ \t]*")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _DAY = r"\d\d?"
 _WORD = re.compile(r"[A-Za-z]+")
@@ -170,33 +172,98 @@ def _value_columns(header: str) -> int | None:
     return count if count >= 2 else None
 
 
+def _parens_balanced(text: str) -> bool:
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
+def _is_month_token(token: str) -> bool:
+    return token.strip("(),.:;") in _MONTHS
+
+
+def _is_day_token(tokens: list[str], index: int) -> bool:
+    cleaned = tokens[index].strip(",.")
+    if not re.fullmatch(r"\d{1,2}", cleaned) or not 1 <= int(cleaned) <= 31:
+        return False
+    if index > 0 and _is_month_token(tokens[index - 1]):
+        return True
+    if index + 1 >= len(tokens) or not _is_month_token(tokens[index + 1]):
+        return False
+    if index > 0 and _NOTE_HEADER.fullmatch(tokens[index - 1].strip("(),.:;")):
+        return False
+    return index + 2 >= len(tokens) or not re.fullmatch(r"\d{1,2}", tokens[index + 2].strip(",."))
+
+
+def _has_only_period_tokens(tokens: list[str]) -> bool:
+    for index, token in enumerate(tokens):
+        cleaned = token.strip("(),.:;")
+        if any(ch.isdigit() for ch in cleaned) and not _is_day_token(tokens, index):
+            return False
+    return True
+
+
 def _sets_columns(line: str) -> bool:
     """Whether a header-like `line` may set the table's value-column count: the count comes only
     from a line the extractor itself reads as a header line (`_header_cells` accepts it and the
-    label before its trailing years passes DVII's `_is_period_label`)."""
+    label before its trailing years is empty or passes DVII's `is_period_label` with words)."""
     if _header_cells(line) is None:
         return False
     tokens = line.split()
     while tokens and _YEAR.fullmatch(tokens[-1]):
         tokens.pop()
-    return _is_period_label(" ".join(tokens))
+    if not tokens:
+        return True
+    label = " ".join(tokens)
+    if not _parens_balanced(label):
+        return False
+    inner = label
+    while inner.startswith("(") and inner.endswith(")") and _parens_balanced(inner[1:-1]):
+        inner = inner[1:-1].strip()
+    if inner.startswith("(") and inner.endswith(")"):
+        return False
+    if not _WORD.findall(inner) or not is_period_label(inner):
+        return False
+    return _has_only_period_tokens(tokens)
 
 
-def _unreadable_cells(line: str, columns: int | None = None) -> list[str]:
+def _has_note_column(header: str) -> bool:
+    respaced = respace(_PIPE.sub("  ", header))
+    cells = [cell.strip() for cell in re.split(r"\s{2,}", respaced) if cell.strip()]
+    while cells and _YEAR.fullmatch(cells[-1]):
+        cells.pop()
+    if not cells:
+        return False
+    if len(cells) == 1:
+        # Single-space `convert_html` headers join a trailing `Note`/`Notes` column onto the lead.
+        return _NOTE_HEADER.fullmatch(cells[0].split()[-1]) is not None
+    return any(_NOTE_HEADER.fullmatch(cell) for cell in cells)
+
+
+def _unreadable_cells(
+    line: str, columns: int | None = None, *, note_column: bool = False
+) -> list[str]:
     """The trailing value cells of a line that the extractor cannot read (`_UNREADABLE`), in line
     order; empty for any other line. One such cell is enough: `(250 )` or `−45` is a value.
 
-    `columns` cells (not tokens) are the table's value columns, from its header. A cell before
-    them that is wholly a note reference (`_NOTE_REF`) is not checked; every other cell is checked
-    against all `_UNREADABLE_FORMS` (ANALYTICAL-Q-006-r2, r3)."""
-    tokens = line.split(" ")
+    `columns` cells (not tokens) are the table's value columns, from its header. When the header
+    declares a `Note`/`Notes` column, a cell before them that is wholly a note reference
+    (`_NOTE_REF`) is not checked; every other cell is checked against all `_UNREADABLE_FORMS`
+    (ANALYTICAL-Q-006-r2, r3)."""
+    tokens = [tok for tok in _PIPE.sub(" ", line).split(" ") if tok]
     _, values = _split(tokens)
     found = [cell for cell in reversed(values) if _UNREADABLE.search(cell)]
     start = len(tokens)
     while start > 0 and _VALUEISH.fullmatch(tokens[start - 1]):
         start -= 1
     cells = _cells(tokens[start:])
-    notes = len(cells) - columns if columns is not None else 0
+    notes = len(cells) - columns if note_column and columns is not None else 0
     run = " ".join(
         cell for i, cell in enumerate(cells) if not (i < notes and _NOTE_REF.fullmatch(cell))
     )
@@ -233,6 +300,19 @@ def _range_of(item: str) -> tuple[int, int]:
     return int(match.group(1)), int(match.group(2))
 
 
+def _update_column_state(
+    line: str, columns: int | None, has_notes: bool, cleared: bool
+) -> tuple[int | None, bool, bool]:
+    if not _is_header(line):
+        return columns, has_notes, cleared
+    found = _value_columns(line) if _sets_columns(line) else None
+    if cleared or columns not in (None, found):
+        return None, False, True
+    if found is None:
+        return None, False, False
+    return found, _has_note_column(line), False
+
+
 def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> ExtractedTable:
     """The table of the range `item` (`line:N-M`) of a line source: each span's text respaced,
     joined by newlines and extracted as one text, each row rebased to its own `line:K`, and its
@@ -241,6 +321,7 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
     first, last = _range_of(item)
     texts = []
     columns: int | None = None
+    has_notes = False
     cleared = False
     for number in range(first, last + 1):
         span = spans.get(number)
@@ -248,19 +329,12 @@ def line_table(spans: Mapping[int, Span], item: str, source_id: str) -> Extracte
             raise ToolError(f"line:{number} is not a located span of {source_id}")
         if "\n" in span.text:
             raise ToolError(f"line:{number} of {source_id} holds a newline and cannot be ranged")
-        if _is_header(span.text):
-            # Only a line DVII reads as a header (its period-label rule) sets the count; a
-            # header-like line it rejects (`2023 2022 Change`), a data row such as `Maturity in
-            # June 2024 2025`, or a count that disagrees with the one held clears it for the rest
-            # of the range, so every cell is checked (fail closed).
-            found = _value_columns(span.text) if _sets_columns(span.text) else None
-            if cleared or columns not in (None, found):
-                columns, cleared = None, True
-            elif found is None:
-                columns = None
-            else:
-                columns = found
-        if unreadable := _unreadable_cells(span.text, columns):
+        # Only a line DVII reads as a header (its period-label rule) sets the count; a
+        # header-like line it rejects (`2023 2022 Change`), a data row such as `Maturity in
+        # June 2024 2025`, or a count that disagrees with the one held clears it for the rest
+        # of the range, so every cell is checked (fail closed).
+        columns, has_notes, cleared = _update_column_state(span.text, columns, has_notes, cleared)
+        if unreadable := _unreadable_cells(span.text, columns, note_column=has_notes):
             # Fail closed: the extractor would drop the line (or read it without these cells)
             # and a negative row such as an operating loss would vanish without a flag.
             cells = ", ".join(repr(cell) for cell in unreadable)

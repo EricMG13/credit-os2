@@ -79,6 +79,19 @@ function preparationStatus(context: RuntimeContext, signIn: boolean, readOnly: b
   return name ? `Allowed (${name})` : "Analyst name required";
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isModelMap(value: unknown): value is Record<string, string[]> {
+  return (
+    isRecord(value) &&
+    Object.values(value).every(
+      (efforts) => Array.isArray(efforts) && efforts.every((effort) => typeof effort === "string"),
+    )
+  );
+}
+
 /**
  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
  * runtime metadata, configured pathways, model configuration, and session permissions.
@@ -107,16 +120,8 @@ export function AdminConsole({
     getContext(controller.signal, signIn)
       .then((result) => {
         if (controller.signal.aborted) return;
-        const models = result.copilotModels ?? {};
-        if (
-          typeof models !== "object" ||
-          Array.isArray(models) ||
-          !Object.values(models).every(
-            (efforts) =>
-              Array.isArray(efforts) && efforts.every((effort) => typeof effort === "string"),
-          )
-        )
-          throw new Error("Configured models could not be read.");
+        const models: unknown = result.copilotModels === undefined ? {} : result.copilotModels;
+        if (!isModelMap(models)) throw new Error("Configured models could not be read.");
         setContext({ status: "ready", models, runAccess: result.runAccess });
       })
       .catch((failure: unknown) => {

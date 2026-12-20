@@ -75,10 +75,57 @@ def test_range_starting_with_a_data_row_sets_no_columns() -> None:
 
 
 @pytest.mark.parametrize(
-    "header", ["Year ended 31 December 2023 2022", "Year ended December 31, 2025 2024"]
+    "header", ["Year ended 31 December Notes 2023 2022", "Note Year ended December 31, 2025 2024"]
 )
 def test_period_label_header_sets_two_columns_so_note_ref_is_exempt(header: str) -> None:
     line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Year ended 31 December 2023 2022",
+        "Year ended December 31, 2025 2024",
+        "In millions, except note per share 2023 2022",
+        "12,5 2023 2022",
+        "12,5 Notes 2023 2022",
+        "(note 5) 2023 2022",
+        "(note 5) Notes 2023 2022",
+        "(note 5) Notes Year ended 31 December 2023 2022",
+        "(note 5) Year ended 31 December 2023 2022",
+        "Note 5 Year ended 31 December 2023 2022",
+        "(5) Note December 31, 2023 2022",
+        "Note 12 December 31, 2023 2022",
+        "(foo bar) Notes 2023 2022",
+        "(foo) (bar) 2023 2022",
+    ],
+)
+def test_non_notes_or_invalid_period_headers_do_not_exempt_note_ref(header: str) -> None:
+    with pytest.raises(ToolError, match=r"line:2 of s1"):
+        line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "Operating loss  ( 50)  1,100",
+        "Operating loss | ( 50) | 1,100",
+        "Operating loss  \u221245  1,100",
+        "Operating loss | \u221245 | 1,100",
+        "Operating loss  (\u00a31,234)  1,100",
+    ],
+)
+def test_unreadable_cells_with_double_spaces_or_pipes_are_refused(row: str) -> None:
+    with pytest.raises(ToolError, match=r"line:2 of s1"):
+        line_table(_spans(["Year ended 31 December 2023 2022", row]), "line:1-2", "s1")
+
+
+def test_is_period_label_is_public_on_statement_extract() -> None:
+    from deploy_vii.statement_extract import _is_period_label, is_period_label
+
+    assert is_period_label is _is_period_label
+    assert is_period_label("") and is_period_label("Year ended December 31,")
+    assert not is_period_label("Senior Notes")
 
 
 @pytest.mark.parametrize("header", ["Senior Notes 2030 2032", "£m 2023 2022"])
