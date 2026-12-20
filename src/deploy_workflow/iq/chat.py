@@ -22,6 +22,7 @@ SUMMARY_PROMPT: Final[str] = (
 _SAVEPOINT = "iq_chat_write"
 _MAX_EVENTS = 500
 _MAX_WAITERS = 4
+_MAX_GLOBAL_WAITERS = 12
 _MAX_GENERATIONS = 1024
 _MAX_SQLITE_INTEGER = (1 << 63) - 1
 _CONTEXT_BYTES_ERROR = (
@@ -382,7 +383,7 @@ class Waiters:
     def enter(self, account_id: int) -> bool:
         with self._condition:
             count = self._accounts.get(account_id, 0)
-            if count >= _MAX_WAITERS:
+            if count >= _MAX_WAITERS or sum(self._accounts.values()) >= _MAX_GLOBAL_WAITERS:
                 return False
             self._accounts[account_id] = count + 1
             return True

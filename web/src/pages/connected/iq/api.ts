@@ -35,6 +35,30 @@ export type WithdrawnInput = {
   reason: string | null;
 };
 
+export type Comparison =
+  | { kind: "none"; text: string }
+  | { kind: "agrees"; direction: string; text: string; computed: true }
+  | { kind: "differs"; analyst: string; modelValue: string; text: string; computed: true };
+
+export type PublishedRecommendation = ReviewedInput & {
+  runAsOf: string | null;
+  runAvailable: boolean;
+  onThisRun: boolean;
+  grade: string;
+};
+
+export type FollowerRecommendation = PublishedRecommendation & {
+  agrees: boolean;
+  label: string;
+};
+
+export type LeadingBlock = {
+  leader: PublishedRecommendation | null;
+  comparison: Comparison | null;
+  followers: FollowerRecommendation[];
+  withdrawn: WithdrawnInput[];
+};
+
 export type InputsReply = {
   run: { folder: string; asOf: string | null; latest: boolean };
   canWrite: boolean;
@@ -42,14 +66,16 @@ export type InputsReply = {
   notes: PublishedInput[];
   withdrawn: WithdrawnInput[];
   reviewed: ReviewedInput[];
+  leading?: LeadingBlock | null;
 };
 
 type Badge = {
-  kind: "note" | "reviewed" | null;
+  kind: "recommendation" | "note" | "reviewed" | null;
   initials: string | null;
   name: string | null;
   dashed: boolean;
   others: number;
+  differs?: boolean;
 };
 
 export type IssuerMark = Badge & { has: boolean; needs: boolean };
