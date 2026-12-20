@@ -20,7 +20,7 @@ ChainMode = Literal["auto", "guided", "grill"]
 _MODES = frozenset({"auto", "guided", "grill"})
 _OUTCOMES = frozenset({"use_run", "use_run_with_gap", "use_files", "draft_run"})
 _BAD_C = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
-_PCT_RE = re.compile(r"[0-9]{1,500}\.[0-9]%")
+_PCT_RE = re.compile(r"(?:0|[1-9][0-9]{0,498})\.[0-9]%")
 _P_KEYS = ("planKey", "mode", "thesisVersionId", "evidenceOutcome", "holdPercent", "fitsBudget")
 _C_PREFIX = ("id", "sessionId", "ownerId", "planKey", "mode", "thesisVersionId")
 _C_KEYS = (*_C_PREFIX, "evidenceOutcome", "state", "rev", "createdAt", "updatedAt")
@@ -159,6 +159,8 @@ def hold_percent_text(planned_usd: Decimal, budget_usd: Decimal | None) -> str |
 
 
 def _vtopic(raw: object) -> str:
+    if type(raw) is not str:
+        raise TypeError("topic must be a string.")
     text = view_first._vtext(raw, "topic")
     if any(unicodedata.category(ch) in _BAD_C for ch in text):
         raise ValueError("topic contains control or separator characters.")
@@ -184,6 +186,8 @@ def _expand_steps(
     prev_all: tuple[int, ...] = ()
     prev_by_topic: dict[str, int] = {}
     for raw_sid in skill_ids:
+        if type(raw_sid) is not str:
+            raise TypeError("skill_id must be a string.")
         sk = _require_skill(view_first._vtext(raw_sid, "skill_id"))
         next_by_topic: dict[str, int] = {}
         for topic in clean_topics:
@@ -204,17 +208,25 @@ def _plan_key(
     return hashlib.sha256(raw).hexdigest()
 
 
+def _check_meta(mode: object, outcome: object, tv_id: object) -> int | None:
+    if type(mode) is not str or mode not in _MODES:
+        raise ValueError("Invalid chain mode.")
+    if type(outcome) is not str or outcome not in _OUTCOMES:
+        raise ValueError("Invalid evidence outcome.")
+    return None if tv_id is None else view_first._pint(tv_id, "thesis_version_id")
+
+
 def plan_chain(spec: ChainSpec) -> PlannedChain:
     """Validate and deterministically expand skills and topics into a chain plan."""
-    if not all(isinstance(x, tuple | list) for x in (spec.skill_ids, spec.topics)):
+    if not all(type(x) in (tuple, list) for x in (spec.skill_ids, spec.topics)):
         raise TypeError("skill_ids and topics must be tuples or lists of strings.")
-    if spec.mode not in _MODES or spec.evidence_outcome not in _OUTCOMES or not spec.skill_ids:
-        raise ValueError("Invalid chain mode, evidence outcome, or empty skills.")
-    tv_raw = spec.thesis_version_id
-    tv_id = None if tv_raw is None else view_first._pint(tv_raw, "thesis_version_id")
-    topics = tuple(dict.fromkeys(_vtopic(t) for t in spec.topics))
+    raw_skills, raw_topics = tuple(spec.skill_ids), tuple(spec.topics)
+    if not raw_skills:
+        raise ValueError("At least one skill is required.")
+    tv_id = _check_meta(spec.mode, spec.evidence_outcome, spec.thesis_version_id)
+    topics = tuple(dict.fromkeys(_vtopic(t) for t in raw_topics))
     step_pct = hold_percent_text(spec.per_step_usd, spec.budget_usd)
-    steps = _expand_steps(spec.skill_ids, topics, step_pct)
+    steps = _expand_steps(raw_skills, topics, step_pct)
     tot, bgt = Fraction(spec.per_step_usd) * len(steps), spec.budget_usd
     hold_pct = _pct_from_frac(tot, bgt) if bgt is not None and bgt > 0 else None
     fits = bgt is not None and bgt > 0 and tot <= Fraction(bgt)
@@ -222,60 +234,71 @@ def plan_chain(spec: ChainSpec) -> PlannedChain:
     return PlannedChain(key, spec.mode, tv_id, spec.evidence_outcome, steps, hold_pct, fits)
 
 
-def _validate_step(pos: int, st: object) -> None:
-    if not isinstance(st, PlannedStep):
-        raise TypeError("Each step must be a PlannedStep.")
-    if not all(isinstance(x, tuple | list) for x in (st.depends_on, st.required_points)):
-        raise TypeError("Step depends_on and required_points must be tuples or lists.")
-    if type(st.idx) is not int or st.idx != pos:
-        raise ValueError("Invalid step index.")
-    if any(type(d) is not int or not 0 <= d < pos for d in st.depends_on):
-        raise ValueError("Invalid step dependency.")
-    if any(not isinstance(pt, str) for pt in st.required_points):
-        raise TypeError("required_points entries must be strings.")
-    _require_skill(view_first._vtext(st.skill_id, "skill_id"))
-    _vtopic(st.topic_key)
-
-
-def _check_pct(raw: object) -> str | None:
+def _pct_tenths(raw: object) -> int | None:
     if raw is None:
         return None
-    if not isinstance(raw, str) or not _PCT_RE.fullmatch(raw):
-        raise ValueError("Invalid hold percentage.")
-    return raw
+    if not isinstance(raw, str) or type(raw) is not str or not _PCT_RE.fullmatch(raw):
+        raise ValueError("Invalid hold percent.")
+    return int(raw[:-3]) * 10 + int(raw[-2])
 
 
-def _validate_plan(plan: PlannedChain) -> None:
-    if not isinstance(plan, PlannedChain) or not isinstance(plan.steps, tuple | list):
-        raise TypeError("plan must be a PlannedChain with tuple or list steps.")
-    bad_meta = (
-        plan.mode not in _MODES
-        or plan.evidence_outcome not in _OUTCOMES
-        or not plan.steps
-        or type(plan.fits_budget) is not bool
-    )
-    if bad_meta:
+def _check_budget_fit(plan: PlannedChain, step_pct: str | None, n_steps: int) -> None:
+    h_t, s_t = _pct_tenths(plan.hold_percent), _pct_tenths(step_pct)
+    if (h_t is None) != (s_t is None):
+        raise ValueError("Inconsistent hold percent.")
+    if h_t is None or s_t is None:
+        if plan.fits_budget:
+            raise ValueError("Inconsistent fits_budget.")
+        return
+    lo = 0 if s_t == 0 else n_steps * (s_t - 1) + 1
+    hi = 0 if s_t == 0 else n_steps * s_t
+    if not lo <= h_t <= hi or plan.fits_budget is not (h_t <= 1000):
+        raise ValueError("Inconsistent hold percent or fits_budget.")
+
+
+def _validate_step(pos: int, st: object) -> PlannedStep:
+    if not isinstance(st, PlannedStep) or type(st) is not PlannedStep:
+        raise TypeError("Each step must be a PlannedStep.")
+    if not all(type(x) in (tuple, list) for x in (st.depends_on, st.required_points)):
+        raise TypeError("Step depends_on and required_points must be tuples or lists.")
+    deps, pts = tuple(st.depends_on), tuple(st.required_points)
+    if type(st.idx) is not int or st.idx != pos:
+        raise ValueError("Invalid step index.")
+    if any(type(d) is not int or not 0 <= d < pos for d in deps):
+        raise ValueError("Invalid step dependency.")
+    if type(st.skill_id) is not str or type(st.topic_key) is not str:
+        raise TypeError("skill_id and topic_key must be strings.")
+    if any(type(pt) is not str for pt in pts):
+        raise TypeError("required_points entries must be strings.")
+    _pct_tenths(st.step_hold_percent)
+    _require_skill(view_first._vtext(st.skill_id, "skill_id"))
+    _vtopic(st.topic_key)
+    return PlannedStep(st.idx, st.skill_id, st.topic_key, deps, pts, st.step_hold_percent)
+
+
+def _validate_plan(plan: PlannedChain) -> tuple[PlannedStep, ...]:
+    if not isinstance(plan, PlannedChain) or type(plan) is not PlannedChain:
+        raise TypeError("plan must be a PlannedChain.")
+    if type(plan.steps) not in (tuple, list):
+        raise TypeError("plan.steps must be a tuple or list.")
+    raw_steps = tuple(plan.steps)
+    if not raw_steps or type(plan.fits_budget) is not bool:
         raise ValueError("Invalid chain plan.")
-    if plan.thesis_version_id is not None:
-        view_first._pint(plan.thesis_version_id, "thesis_version_id")
-    for pos, st in enumerate(plan.steps):
-        _validate_step(pos, st)
-    _check_pct(plan.hold_percent)
-    step_pct = _check_pct(plan.steps[0].step_hold_percent)
-    topics = tuple(dict.fromkeys(s.topic_key for s in plan.steps))
+    _check_meta(plan.mode, plan.evidence_outcome, plan.thesis_version_id)
+    steps = tuple(_validate_step(pos, st) for pos, st in enumerate(raw_steps))
+    step_pct = steps[0].step_hold_percent
+    _check_budget_fit(plan, step_pct, len(steps))
+    topics = tuple(dict.fromkeys(s.topic_key for s in steps))
     m = len(topics)
-    if len(plan.steps) % m != 0:
+    if len(steps) % m != 0:
         raise ValueError("Steps do not form a complete skill-topic matrix.")
-    exp = _expand_steps(tuple(s.skill_id for s in plan.steps[::m]), topics, step_pct)
-    if any(
-        (s.idx, s.skill_id, s.topic_key, tuple(s.depends_on), tuple(s.required_points)) != e[:5]
-        or s.step_hold_percent != e.step_hold_percent
-        for s, e in zip(plan.steps, exp, strict=True)
-    ):
+    exp = _expand_steps(tuple(s.skill_id for s in steps[::m]), topics, step_pct)
+    if steps != exp:
         raise ValueError("Steps do not match canonical expansion.")
-    expected = _plan_key(plan.steps, plan.mode, plan.thesis_version_id, plan.evidence_outcome)
-    if not isinstance(plan.plan_key, str) or plan.plan_key != expected:
+    expected = _plan_key(steps, plan.mode, plan.thesis_version_id, plan.evidence_outcome)
+    if type(plan.plan_key) is not str or plan.plan_key != expected:
         raise ValueError("Invalid plan key.")
+    return steps
 
 
 def _step_base(s: PlannedStep | ChainStep) -> dict[str, Any]:
@@ -285,9 +308,17 @@ def _step_base(s: PlannedStep | ChainStep) -> dict[str, Any]:
 
 def plan_to_dict(plan: PlannedChain) -> dict[str, Any]:
     """Serialize a validated chain plan without any USD/currency fields."""
-    _validate_plan(plan)
-    out: dict[str, Any] = dict(zip(_P_KEYS, plan[:2] + plan[2:4] + plan[5:7], strict=True))
-    out["steps"] = [_step_base(s) | {"stepHoldPercent": s.step_hold_percent} for s in plan.steps]
+    steps = _validate_plan(plan)
+    meta = (
+        plan.plan_key,
+        plan.mode,
+        plan.thesis_version_id,
+        plan.evidence_outcome,
+        plan.hold_percent,
+        plan.fits_budget,
+    )
+    out: dict[str, Any] = dict(zip(_P_KEYS, meta, strict=True))
+    out["steps"] = [_step_base(s) | {"stepHoldPercent": s.step_hold_percent} for s in steps]
     return out
 
 

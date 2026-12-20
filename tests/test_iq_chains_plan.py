@@ -22,6 +22,18 @@ class _SubDec(Decimal):
     pass
 
 
+class _EvilStr(str):
+    pass
+
+
+class _FakeLenList(list[str]):
+    def __len__(self) -> int:
+        return 1
+
+    def __bool__(self) -> bool:
+        return True
+
+
 def _no_money(payload: dict[str, object]) -> None:
     raw = json.dumps(payload)
     assert "$" not in raw and "USD" not in raw and not any(k in raw for k in _MONEY_KEYS)
@@ -38,7 +50,7 @@ def test_hold_percent_vectors_and_bounds() -> None:
     assert hpt(_D("17.208"), _D(100)) == "17.3%" and hpt(_D("229.44"), _D(500)) == "45.9%"
     assert hpt(_D(112), _D(100)) == "112.0%" and hpt(_D(10), None) is None
     assert hpt(_D(10), _D(0)) is None and hpt(_D(10), _D(-1)) is None
-    assert (hpt(_D("1e200"), _D("1e-200")) or "").endswith(".0%")
+    assert hpt(_D("1e200"), _D("1e-200")) == f"1{'0' * 402}.0%"
     with pytest.raises(ValueError):
         hpt(_D(-1), _D(100))
     bads = (_D("1e201"), _D("1e1000000"), _D("1e-1000000"), _D("NaN"), _D("Infinity"))
@@ -138,6 +150,45 @@ def test_validate_plan_and_plan_to_dict_guards() -> None:
             cp._validate_plan(bad)
         with pytest.raises(TypeError):
             cp.plan_to_dict(bad)
+
+
+def test_budget_fit_and_subclass_guards() -> None:
+    q = _PC(_SC(_S2, _TP, "auto", _D(12), _D(100)))
+    q_none = _PC(_SC(_S2, _TP, "auto", _D(12), None))
+    q_over = _PC(_SC(_S2, _TP, "auto", _D(28), _D(100)))
+    q_1001 = _PC(_SC(_S2, _TP, "auto", _D("12.34"), _D("49.35")))
+    q_1000 = _PC(_SC(_S2, _TP, "auto", _D(25), _D(100)))
+    q_tiny = _PC(_SC(_S2, _TP, "auto", _D("0.1"), _D(100)))
+    q_huge = _PC(_SC(_S2, _TP, "auto", _D("999.9"), _D(100)))
+    q_one = _PC(_SC(_EQ, ("example-p",), "auto", _D(1), _D(100)))
+    s0, s1, s2, s3 = q.steps
+    bad_v = (
+        q_none._replace(fits_budget=True),
+        q_over._replace(fits_budget=True),
+        q_1001._replace(fits_budget=True),
+        q._replace(fits_budget=False),
+        q_1000._replace(fits_budget=False),
+        q._replace(hold_percent=None, fits_budget=False),
+        q_none._replace(hold_percent="48.0%"),
+        q_tiny._replace(hold_percent="12.0%"),
+        q_huge._replace(hold_percent="0.0%"),
+        q_one._replace(hold_percent="99.0%"),
+        q._replace(hold_percent="0048.0%"),
+        q._replace(hold_percent="00.0%"),
+        q._replace(hold_percent="9" * 500 + ".0%"),
+        q._replace(steps=tuple(s._replace(step_hold_percent="012.0%") for s in q.steps)),
+        q._replace(plan_key=_EvilStr(q.plan_key)),
+        q._replace(mode=_EvilStr("auto")),
+        q._replace(steps=(s0._replace(step_hold_percent=_EvilStr("12.0%")), s1, s2, s3)),
+        q._replace(steps=(s0, s1._replace(step_hold_percent=_EvilStr("12.0%")), s2, s3)),
+    )
+    for bad in bad_v:
+        with pytest.raises(ValueError):
+            cp._validate_plan(bad)
+        with pytest.raises(ValueError):
+            cp.plan_to_dict(bad)
+    with pytest.raises(TypeError):
+        _PC(_SC(_FakeLenList(), _TP, "auto", _D(12), _D(100)))
 
 
 def test_chain_and_advance_serialization() -> None:
