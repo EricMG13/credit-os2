@@ -15,9 +15,7 @@ from deploy_workflow.iq.direction import (
 )
 
 
-def _strip_fenced(
-    lines: list[tuple[int, str]], fenced: bool
-) -> tuple[list[tuple[int, str]], bool]:
+def _strip_fenced(lines: list[tuple[int, str]], fenced: bool) -> tuple[list[tuple[int, str]], bool]:
     """Drop fence markers and fenced lines, carrying `fenced` across blocks."""
     kept: list[tuple[int, str]] = []
     for number, line in lines:
@@ -30,18 +28,20 @@ def _strip_fenced(
 
 
 def _findings_lines(sections: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
-    """Return `(heading, line)` pairs for sentence lines inside `## Findings` H3 blocks."""
+    """Return `(heading, line)` pairs for sentence lines inside `## Findings` H3 and subsections."""
     out: list[tuple[str, str]] = []
-    parent = h3_heading = ""
+    parent = ""
+    h3_heading: str | None = None
     fenced = False
     for section in sections:
         level = int(section["level"])
         heading = str(section["heading"]).strip()
-        if level <= 2:
-            parent = heading if level == 2 else ""
-            h3_heading = ""
-        elif level == 3:
-            h3_heading = heading if parent == "Findings" else ""
+        if not fenced:
+            if level <= 2:
+                parent = heading if level == 2 else ""
+                h3_heading = None
+            elif level == 3:
+                h3_heading = heading if parent == "Findings" else None
         for block in section.get("blocks", ()):
             if block.get("type") != "text":
                 continue
@@ -50,7 +50,7 @@ def _findings_lines(sections: Sequence[Mapping[str, Any]]) -> list[tuple[str, st
             kept, fenced = _strip_fenced(
                 [(start + index, line) for index, line in enumerate(lines)], fenced
             )
-            if not h3_heading or not kept:
+            if h3_heading is None or not kept:
                 continue
             for item in prose_checks._sentence_lines(kept):
                 if item.text.strip():

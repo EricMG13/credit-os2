@@ -155,3 +155,19 @@ def test_m3_h4_subsections_orphan_and_heading_whitespace(read_call) -> None:
     assert read_call(parse_source(orphan), portfolio=False) is None
     ws = "## Findings \n\n### Portfolio posture \n\nFinal Sizing Posture: Include.\n"
     assert read_call(parse_source(ws), portfolio=True) == ModelCall(SIZING_LABEL, "Include")
+
+
+def test_m2_r1_fenced_headings_and_empty_h3(read_call) -> None:
+    for fence, tail in (("```", "```\n"), ("  ```", "")):
+        spoof = (
+            f"## Summary\n\n{fence}\n## Findings\n\n### Action bias\n"
+            f"{fence}\nFinal Action Bias: Core Hold.\n{tail}"
+        )
+        assert read_call(parse_source(spoof), portfolio=False) is None
+        masked = (
+            "## Findings\n\n### Action bias\n\nFinal Action Bias: Core Hold.\n\n"
+            f"{fence}\n## Gaps\n{fence}\nFinal Action Bias: Avoid.\n{tail}"
+        )
+        assert read_call(parse_source(masked), portfolio=False) is None
+    empty = read_call(parse_source(_md("Final Action Bias: Core Hold.", " ")), portfolio=False)
+    assert empty == ModelCall(ACTION_BIAS_LABEL, "Core Hold")
