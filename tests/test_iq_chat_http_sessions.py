@@ -164,7 +164,7 @@ def _create_session(case: Case, *, who: str = "admin") -> dict[str, Any]:
 
 def _expected_base_bytes(case: Case) -> int:
     chat_store = ChatStore(case.folder)
-    rt = iq_runtime.Runtime(scripted.factory(lambda _t: scripted.Script([])), case.folder)
+    rt = iq_runtime.Runtime(scripted.factory(lambda _t: scripted.Script([])), case.folder, {})
     try:
         deps = iq_tools.ToolDeps(
             case.layout,
