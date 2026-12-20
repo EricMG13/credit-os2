@@ -815,11 +815,20 @@ def _parse_continue_body(raw: bytes | None) -> int:
 
 
 def _reserve_continue(
-    deps: Deps, account: Account, session_id: str, rev: int, seat_tokens: int | None
-) -> tuple[http_base.Reply, int | None, str]:
+    deps: Deps, account: Account, session_id: str, attempt: tuple[int, int | None, bool]
+) -> tuple[http_base.Reply | None, int | None, str, str]:
+    rev, seat_tokens, seat_checked = attempt
     now = deps.clock()
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
+        current = chat.session(db, found.id)
+        if not seat_checked and current.sdk_session_id and current.rev == rev:
+            running = db.execute(
+                "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
+                (found.id, *chat.RUNNING),
+            ).fetchone()
+            if running is None:
+                return None, None, "", current.model
         try:
             result = deps.spend.reserve_summary(
                 db, found, rev=rev, seat_tokens=seat_tokens, now=now
@@ -832,7 +841,7 @@ def _reserve_continue(
             raise _error("model_unavailable") from None
         if isinstance(result, SummaryRefused):
             body = {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
-            return http_base.Reply(402, body), None, ""
+            return http_base.Reply(402, body), None, "", ""
         if isinstance(result, NoSummary):
             budget = deps.spend.budget(db, found.owner_id, month_of(now))
             model = budget[1] if budget is not None else found.model
@@ -845,17 +854,21 @@ def _reserve_continue(
                 now=now,
             )
             dest_body = {"id": dest.id, "label": dest.label, "rev": dest.rev}
-            return http_base.Reply(201, dest_body), None, dest.id
+            return http_base.Reply(201, dest_body), None, dest.id, ""
         new_rev = chat.session(db, found.id).rev
         last_seq = chat.last_seq(db, found.id)
         reply = http_base.Reply(
             202, {"messageId": result.answer.id, "rev": new_rev, "lastSeq": last_seq}
         )
-        return reply, result.answer.id, ""
+        return reply, result.answer.id, "", ""
 
 
 def _post_session_continue(
-    deps: Deps, account: Account, session_id: str, raw: bytes | None
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    raw: bytes | None,
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
@@ -865,8 +878,20 @@ def _post_session_continue(
         found = _access(db, account, session_id, "write")
         if found.rev != rev:
             raise _conflict_reply(db, deps, account, found.id, now)
-    seat_tokens = _check_seat(deps, account.id, found.model) if found.sdk_session_id else None
-    reply, message_id, dest_id = _reserve_continue(deps, account, session_id, rev, seat_tokens)
+    live, seat_tokens, seat_checked = account, None, False
+    model: str | None = found.model if found.sdk_session_id else None
+    for _ in range(2):
+        if model is not None:
+            seat_tokens = _check_seat(deps, live.id, model)
+            live = _live_account(handler, deps, live)
+            seat_checked = True
+        reply, message_id, dest_id, model = _reserve_continue(
+            deps, live, session_id, (rev, seat_tokens, seat_checked)
+        )
+        if reply is not None:
+            break
+    if reply is None:
+        raise RuntimeError("continue retry exhausted")
     if reply.status != 402:
         deps.waiters.bump(session_id)
     if dest_id:
@@ -877,7 +902,11 @@ def _post_session_continue(
 
 
 def _dispatch_session_post(
-    path: str, deps: Deps, account: Account, raw: bytes | None
+    handler: http_base.Handler,
+    path: str,
+    deps: Deps,
+    account: Account,
+    raw: bytes | None,
 ) -> http_base.Reply | None:
     if match := _SESSION_READ_ROUTE.fullmatch(path):
         return _post_session_read(deps, account, match[1], raw)
@@ -886,7 +915,7 @@ def _dispatch_session_post(
     if match := _SESSION_STOP_ROUTE.fullmatch(path):
         return _post_session_stop(deps, account, match[1], raw)
     if match := _SESSION_CONTINUE_ROUTE.fullmatch(path):
-        return _post_session_continue(deps, account, match[1], raw)
+        return _post_session_continue(handler, deps, account, match[1], raw)
     return None
 
 
@@ -1137,7 +1166,7 @@ def _dispatch(
     elif method == "GET":
         out = _dispatch_session_get(handler, path, url, deps, account)
     elif method == "POST":
-        out = _dispatch_session_post(path, deps, account, raw)
+        out = _dispatch_session_post(handler, path, deps, account, raw)
     if out is None:
         out = _dispatch_admin(path, method, deps, account, raw)
     if out is not None:
