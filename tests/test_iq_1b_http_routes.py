@@ -146,9 +146,10 @@ def test_1b_3_queries_route_shows_each_logged_query(
 ) -> None:
     case = iq_service(listen=False)
     s1_id, s2_id, a2 = _seed_two_admin_sessions(case)
+    admin_id = case.sessions["admin"][0].id
     with ChatStore(case.folder).write() as db:
         s_priv = chat.new_session(
-            db, case.sessions["admin"][0].id, "copilot-luna-xhigh", 100, label="private", now=NOW
+            db, admin_id, "copilot-luna-xhigh", context_bytes=100, label="private", now=NOW
         )
     policy = outbound.Policy(outbound.Guard(), None)
     search_q = outbound.Query("web_search", "web_search", "Example P leverage", None, None)
@@ -174,9 +175,7 @@ def test_1b_3_queries_route_shows_each_logged_query(
             (s1_id, "q-3", "raw query never rebuilt", "Verbatim log sentence", LATER.isoformat()),
         ).lastrowid
         db.commit()
-        outbound.authorise(
-            db, outbound.Turn(s2_id, None, "q-o"), search_q, now=NOW, policy=policy
-        )
+        outbound.authorise(db, outbound.Turn(s2_id, None, "q-o"), search_q, now=NOW, policy=policy)
     case.serve()
 
     st, raw, hdrs = case.raw("GET", f"/sessions/{s1_id}/queries", who="admin")
@@ -386,9 +385,9 @@ def test_mcp_admin_only_and_no_secret_stored(
     assert cf_body["current"] == {"id": created["id"], "rev": 2, "state": "removed"}
 
     rm_bytes = json.dumps({"rev": 1, "reason": "missing"}).encode("utf-8")
-    _assert_404_byte_identical(
-        case, "POST", "/admin/mcp-servers/999999/remove", "/admin/mcp-servers/abc/remove", rm_bytes
-    )
+    for bad_id in ("abc", "01", "0", "-1", "9223372036854775808"):
+        ep = f"/admin/mcp-servers/{bad_id}/remove"
+        _assert_404_byte_identical(case, "POST", "/admin/mcp-servers/999999/remove", ep, rm_bytes)
     assert case.call("DELETE", "/admin/mcp-servers", {}, who="admin")[0] == 405
     assert case.call("GET", rm_ep, who="admin")[0] == 405
     assert case.call("GET", f"/admin/mcp-servers/{created['id']}", who="admin")[0] == 404

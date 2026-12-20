@@ -36,7 +36,7 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "invalid_request": (400, "Invalid request."),
         "invalid_text": (400, "Enter a plain-text memory between 1 and 2,000 characters."),
         "label_lowered": (400, "A private memory cannot be lowered to public."),
-        "bad_url": (400, "Enter a public HTTPS URL with no port, query, or fragment."),
+        "bad_url": (400, "Enter a public HTTPS URL on port 443 with no query or fragment."),
         "bad_name": (400, "Enter a plain-text server name."),
         "bad_label": (400, "Choose a public or private label."),
         "name_taken": (400, "A server with that name already exists."),
@@ -117,7 +117,12 @@ def _revision_field(value: object) -> int:
 
 
 def _positive_id(raw_id: str) -> int:
-    if 1 <= len(raw_id) <= 19 and raw_id.isascii() and raw_id.isdecimal():
+    if (
+        1 <= len(raw_id) <= 19
+        and not raw_id.startswith("0")
+        and raw_id.isascii()
+        and raw_id.isdecimal()
+    ):
         number = int(raw_id)
         if 1 <= number <= _MAX_SQLITE_INT:
             return number
@@ -291,7 +296,7 @@ def _list_mcp_servers(deps: Deps) -> http_base.Reply:
 
 
 def _new_server(body: dict[str, object]) -> mcp_servers.NewServer:
-    if set(body) - {"name", "url", "label"} or not {"name", "url", "label"} <= body.keys():
+    if body.keys() != {"name", "url", "label"}:
         raise _error("invalid_request")
     name, url, label = body["name"], body["url"], body["label"]
     if not isinstance(name, str):
