@@ -219,14 +219,14 @@ def _ensure_session_folder(folder: Path, session_id: str) -> Path:
 
 def _publish(store: ChatStore, folder: Path, session_id: str, data: bytes, sha256: str) -> None:
     """Put the bytes at their content address and sync the folder."""
-    place = _ensure_session_folder(folder, session_id)
-    final = place / sha256
     try:
-        staged = _write_temporary(place, data)
-    except FileNotFoundError:
-        # A concurrent sweep can remove an aged empty session folder before mkstemp runs.
         place = _ensure_session_folder(folder, session_id)
         staged = _write_temporary(place, data)
+    except FileNotFoundError:
+        # A concurrent sweep can remove an aged empty session folder before lstat or mkstemp runs.
+        place = _ensure_session_folder(folder, session_id)
+        staged = _write_temporary(place, data)
+    final = place / sha256
     try:
         if not os.path.lexists(final) or not _intact(final, data, sha256):
             if os.path.lexists(final) and _referenced(store, session_id, sha256):
@@ -432,7 +432,7 @@ def sweep_unreferenced(store: ChatStore, folder: Path) -> int:
     """Sweep under the write lock; the caller must hold no write transaction (waits 30 s)."""
     root = folder / FILES
     try:
-        if not root.is_dir() or root.is_symlink():
+        if root.is_symlink() or not root.is_dir():
             return 0
         with store.write() as db:
             rows = db.execute("SELECT session_id, sha256 FROM files")

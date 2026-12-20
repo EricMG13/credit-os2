@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sqlite3
+import stat
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from iq_install_fixtures import (
@@ -19,9 +22,9 @@ from iq_install_fixtures import (
     sql,
 )
 
-from deploy_workflow.iq import alerts_schema, chat, files, install, spend
+from deploy_workflow.iq import alerts_schema, chat, chat_backup, files, install, spend
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.store import Store
+from deploy_workflow.iq.store import FILE, NewInput, Store, StoreRefused
 
 NOW = datetime(2026, 12, 17, 9, tzinfo=UTC)
 MODEL = "copilot-luna-xhigh"
@@ -43,10 +46,28 @@ def chat_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ChatStore:
     return ChatStore(tmp_path)
 
 
-def _make_stale_backup(live: Path) -> Path:
-    backup = install.verified_copy(live, PROBE_BACKUP)
+def _make_stale_backup(live: Path, name: str = PROBE_BACKUP) -> Path:
+    backup = install.verified_copy(live, name)
     sql(live, "INSERT INTO meta VALUES ('stale_note', 'updated')")
     return backup
+
+
+def _live_digests(live: Path) -> dict[str, str]:
+    with closing(sqlite3.connect(f"{live.as_uri()}?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        return install.table_digests(db)
+
+
+def _spy_digests(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls = [0]
+    real_digests = install.table_digests
+
+    def count(db: sqlite3.Connection) -> dict[str, str]:
+        calls[0] += 1
+        return real_digests(db)
+
+    monkeypatch.setattr(install, "table_digests", count)
+    return calls
 
 
 def _attach(
@@ -82,20 +103,16 @@ def test_stale_backup_stays_intact_if_staging_replacement_fails(
     assert backup.read_bytes() == prior
 
 
-def test_stale_backup_replacement_computes_digests_once_and_swaps_atomically(
-    live: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("use_chat_store", [False, True])
+def test_stale_backup_replacement_computes_digests_three_times_and_swaps_atomically(
+    live: Path, monkeypatch: pytest.MonkeyPatch, use_chat_store: bool
 ) -> None:
-    backup = _make_stale_backup(live)
+    name = chat_backup.BACKUP if use_chat_store else PROBE_BACKUP
+    backup = _make_stale_backup(live, name)
     prior = backup.read_bytes()
-    digest_calls = 0
-    real_digests = install.table_digests
+    calls = _spy_digests(monkeypatch)
     real_replace = os.replace
     saw_replace: list[bool] = []
-
-    def count_digests(db: sqlite3.Connection) -> dict[str, str]:
-        nonlocal digest_calls
-        digest_calls += 1
-        return real_digests(db)
 
     def spy_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
         if Path(dst) == backup:
@@ -103,14 +120,21 @@ def test_stale_backup_replacement_computes_digests_once_and_swaps_atomically(
             saw_replace.append(intact)
         real_replace(src, dst)
 
-    monkeypatch.setattr(install, "table_digests", count_digests)
     monkeypatch.setattr(os, "replace", spy_replace)
-    install.ensure(live.parent, probe())
-
-    # 1: live in _verified_copy, 2: old backup (_BackupStale), 3: staged replacement.
-    assert digest_calls == 3
+    ChatStore(live.parent) if use_chat_store else install.ensure(live.parent, probe())
+    assert calls == [3]
     assert saw_replace == [True]
     assert backup.read_bytes() != prior
+    assert not list(live.parent.glob(f".{name}.stale-*"))
+
+
+def test_chat_store_matching_backup_computes_digests_twice(
+    live: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat_backup.verified_copy(live)
+    calls = _spy_digests(monkeypatch)
+    ChatStore(live.parent)
+    assert calls == [2]
 
 
 def test_stale_backup_custom_copy_restores_on_failure_and_replaces_on_success(live: Path) -> None:
@@ -130,17 +154,65 @@ def test_stale_backup_custom_copy_restores_on_failure_and_replaces_on_success(li
     assert not list(live.parent.glob(f".{PROBE_BACKUP}.stale-*"))
 
 
+def test_custom_copy_move_aside_and_restore_fsync_and_errors(
+    live: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup = _make_stale_backup(live)
+    prior = backup.read_bytes()
+    syncs: list[Path] = []
+    real_sync = install.platform_io.fsync_directory
+    real_replace = os.replace
+
+    def failing_copy(_live: Path) -> Path:
+        raise install.CopyFailed("synthetic copy failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            install.platform_io, "fsync_directory", lambda p: syncs.append(p) or real_sync(p)
+        )
+        with pytest.raises(install.CopyFailed, match="synthetic copy failure"):
+            install.ensure(live.parent, probe(), copy=failing_copy)
+    assert syncs.count(live.parent) == 2
+
+    def fail_sync(_path: Path) -> None:
+        raise OSError(errno.EIO, "io error", str(live))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(install.platform_io, "fsync_directory", fail_sync)
+        with pytest.raises(install.CopyFailed, match="made or verified"):
+            install.ensure(live.parent, probe(), copy=failing_copy)
+    assert backup.read_bytes() == prior and not list(live.parent.glob(f".{PROBE_BACKUP}.stale-*"))
+
+    def fail_restore(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        if Path(dst) == backup:
+            raise PermissionError(13, "denied", str(backup))
+        real_replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_restore)
+        with pytest.raises(install.CopyFailed, match="made or verified"):
+            install.ensure(live.parent, probe(), copy=failing_copy)
+    for leftover in live.parent.glob(f".{PROBE_BACKUP}.stale-*"):
+        real_replace(leftover, backup)
+
+    wal = backup.with_name(PROBE_BACKUP + "-wal")
+    with pytest.raises(install.CopyFailed, match="standalone"):
+        install.ensure(
+            live.parent,
+            probe(),
+            copy=lambda _p: wal.write_bytes(b"wal") and (_ for _ in ()).throw(RuntimeError()),
+        )
+    wal.unlink(missing_ok=True)
+
+
 def test_corrupt_or_unreadable_backup_raises_copy_failed_before_custom_copy(live: Path) -> None:
     backup = live.with_name(PROBE_BACKUP)
     backup.write_bytes(b"not a sqlite file")
     backup.chmod(0o600)
     calls: list[Path] = []
-
     with pytest.raises(install.CopyFailed):
         install.ensure(live.parent, probe(), copy=lambda p: calls.append(p) or backup)
-    assert calls == []
-    assert backup.read_bytes() == b"not a sqlite file"
-
+    assert calls == [] and backup.read_bytes() == b"not a sqlite file"
     if os.name != "nt":
         backup.unlink()
         backup = _make_stale_backup(live)
@@ -168,19 +240,15 @@ def test_backup_check_oserror_does_not_leak_path(
     with pytest.raises(install.CopyFailed, match="not the family's backup") as caught:
         install.ensure(live.parent, probe(), copy=lambda p: install.verified_copy(p, PROBE_BACKUP))
     assert caught.value.__cause__ is None
-    assert str(live.parent) not in str(caught.value)
-    assert str(live.parent) not in caplog.text
+    assert str(live.parent) not in str(caught.value) and str(live.parent) not in caplog.text
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX O_NOFOLLOW")
-def test_verify_and_sync_file_open_with_o_nofollow(
+def test_verify_and_sync_file_nofollow_symlink_and_eloop(
     live: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     backup = install.verified_copy(live, PROBE_BACKUP)
-    with closing(sqlite3.connect(f"{live.as_uri()}?mode=ro", uri=True)) as db:
-        db.execute("BEGIN")
-        expected = install.table_digests(db)
-
+    expected = _live_digests(live)
     seen_flags: list[int] = []
     real_open = os.open
 
@@ -189,15 +257,89 @@ def test_verify_and_sync_file_open_with_o_nofollow(
             seen_flags.append(flags)
         return real_open(path, flags, mode)
 
-    monkeypatch.setattr(os, "open", spy_open)
-    install._verify(backup, live, expected)
-    install._sync_file(backup)
-    assert len(seen_flags) == 2
-    assert all(flags & os.O_NOFOLLOW for flags in seen_flags)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", spy_open)
+        install._verify(backup, live, expected)
+        install._sync_file(backup)
+    assert len(seen_flags) == 2 and all(flags & os.O_NOFOLLOW for flags in seen_flags)
+
+    link = live.with_name("link-backup.db")
+    link.symlink_to(backup)
+    with pytest.raises(install.CopyFailed):
+        install._verify(link, live, expected)
+    with pytest.raises(install.CopyFailed):
+        install._sync_file(link)
+
+    def raise_eloop(path: str | os.PathLike[str], flags: int, mode: int = 0o777) -> int:
+        if Path(path) == backup:
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(os, "open", raise_eloop)
+    with pytest.raises(install.CopyFailed):
+        install._verify(backup, live, expected)
+    with pytest.raises(install.CopyFailed):
+        install._sync_file(backup)
+
+
+def test_verify_guards_identity_single_connection_and_reparse_point(
+    live: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backup = install.verified_copy(live, PROBE_BACKUP)
+    expected = _live_digests(live)
+    real_rw = install._read_write
+    wal = backup.with_name(backup.name + "-wal")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(install, "_readonly", lambda _p: (_ for _ in ()).throw(AssertionError("ro")))
+        install._verify(backup, live, expected)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(install, "_read_write", lambda p: wal.write_bytes(b"wal") and real_rw(p))
+        with pytest.raises(install.CopyFailed, match="standalone"):
+            install._verify(backup, live, expected)
+    wal.unlink()
+
+    if os.name != "nt":
+
+        def swap_inode(path: Path) -> sqlite3.Connection:
+            path.unlink()
+            path.write_bytes(b"swapped")
+            path.chmod(0o600)
+            return real_rw(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(install, "_read_write", swap_inode)
+            with pytest.raises(install.CopyFailed, match="separate regular file"):
+                install._verify(backup, live, expected)
+
+    real_lstat = Path.lstat
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+    def fake_lstat(self: Path) -> object:
+        if self == backup:
+            return SimpleNamespace(st_mode=stat.S_IFREG | 0o600, st_file_attributes=reparse)
+        return real_lstat(self)
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(Path, "lstat", fake_lstat)
+    with pytest.raises(install.CopyFailed, match="separate regular file"):
+        install._open_regular(backup, os.O_RDONLY)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX folder permissions")
+def test_verified_copy_refuses_unprivate_parent_folder(live: Path) -> None:
+    live.parent.chmod(0o755)
+    try:
+        with pytest.raises(StoreRefused) as caught:
+            install.verified_copy(live, PROBE_BACKUP)
+        assert caught.value.reason == "not_private"
+    finally:
+        live.parent.chmod(0o700)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks")
-def test_accepted_journal_check_uses_follow_symlinks_false(
+def test_accepted_journal_check_uses_follow_symlinks_false_and_scrubs_oserror(
     live: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hand_install_probe(live)
@@ -211,20 +353,32 @@ def test_accepted_journal_check_uses_follow_symlinks_false(
         wal_link.unlink(missing_ok=True)
         return real_connect(path, mode, preserve_wal=preserve_wal)
 
-    monkeypatch.setattr(install, "connect", spy_connect)
-    assert install._accepted(live, probe()) is True
+    with monkeypatch.context() as patch:
+        patch.setattr(install, "connect", spy_connect)
+        assert install._accepted(live, probe()) is True
     assert modes == ["ro"]
 
+    real_exists = Path.exists
 
-def test_family_freezes_mutable_ddl_and_rejects_string_ddl() -> None:
+    def fail_wal(self: Path, *, follow_symlinks: bool = True) -> bool:
+        if self.name == f"{FILE}-wal":
+            raise PermissionError(13, "denied", str(live))
+        return real_exists(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "exists", fail_wal)
+    with pytest.raises(StoreRefused) as caught:
+        install._accepted(live, probe())
+    assert caught.value.reason == "cannot_open" and str(live.parent) not in str(caught.value)
+
+
+def test_family_freezes_mutable_ddl_and_rejects_non_sequence_ddl() -> None:
     mutable = list(PROBE_DDL)
     family = install.Family(name="probe", version=1, ddl=mutable)
     mutable.append("CREATE TABLE added_later (x INTEGER)")
-    assert isinstance(family.ddl, tuple)
-    assert family.ddl == PROBE_DDL
-
-    with pytest.raises(TypeError):
-        install.Family(name="probe", version=1, ddl="CREATE TABLE probe_a (x)")
+    assert isinstance(family.ddl, tuple) and family.ddl == PROBE_DDL
+    for bad in ("CREATE TABLE a (x)", bytearray(b"CREATE TABLE a (x)"), {"a": 1}, {"a"}):
+        with pytest.raises(TypeError):
+            install.Family(name="probe", version=1, ddl=bad)
 
 
 def test_require_writable_handles_missing_sqlite_errorcode(live: Path) -> None:
@@ -253,7 +407,6 @@ def test_stored_bytes_preserves_damaged_file_exception(
         session = chat.new_session(db, 1, MODEL, context_bytes=0, label="public", now=NOW)
     stored = _attach(chat_store, tmp_path, session.id, session.rev)
     (tmp_path / files.FILES / session.id / stored.sha256).write_bytes(b"corrupted")
-
     with pytest.raises(files.DamagedFile):
         files.stored_bytes(tmp_path, stored)
     bad = files.StoredFile(
@@ -275,10 +428,9 @@ def test_attach_prechecks_label_and_replacement_before_writing_bytes(
     pub_f = _attach(chat_store, tmp_path, other_s.id, other_s.rev, data=b"other")
     _attach(chat_store, tmp_path, other_s.id, other_s.rev + 1, data=b"other2", replaces=pub_f.id)
 
-    def fail_store(*_args: object) -> None:
-        raise AssertionError("bytes written before precheck")
-
-    monkeypatch.setattr(files, "_store_bytes", fail_store)
+    monkeypatch.setattr(
+        files, "_store_bytes", lambda *_a: (_ for _ in ()).throw(AssertionError("early write"))
+    )
     with pytest.raises(spend.LabelWouldRise):
         _attach(chat_store, tmp_path, pub_s.id, pub_s.rev, mark="private")
     with pytest.raises(files.MarkLowered):
@@ -290,29 +442,42 @@ def test_attach_prechecks_label_and_replacement_before_writing_bytes(
     assert not (tmp_path / files.FILES / pub_s.id).exists()
 
 
+@pytest.mark.parametrize("stage", ["lstat", "mkstemp"])
 def test_publish_retries_when_sweep_removes_aged_empty_session_folder(
-    tmp_path: Path, chat_store: ChatStore, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, chat_store: ChatStore, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
     with chat_store.write() as db:
         session = chat.new_session(db, 1, MODEL, context_bytes=0, label="public", now=NOW)
-    (tmp_path / files.FILES / session.id).mkdir(parents=True)
-    real_write = files._write_temporary
+    place = tmp_path / files.FILES / session.id
+    place.mkdir(parents=True)
     raced = False
+    if stage == "lstat":
+        real_lstat = os.lstat
 
-    def race_rmdir(folder: Path, data: bytes) -> Path:
-        nonlocal raced
-        if not raced:
-            raced = True
-            os.rmdir(folder)
-        return real_write(folder, data)
+        def race_lstat(path: str | os.PathLike[str]) -> os.stat_result:
+            nonlocal raced
+            if not raced and Path(path) == place:
+                raced = True
+                os.rmdir(place)
+            return real_lstat(path)
 
-    monkeypatch.setattr(files, "_write_temporary", race_rmdir)
+        monkeypatch.setattr(files.os, "lstat", race_lstat)
+    else:
+        real_write = files._write_temporary
+
+        def race_write(folder: Path, data: bytes) -> Path:
+            nonlocal raced
+            if not raced:
+                raced = True
+                os.rmdir(folder)
+            return real_write(folder, data)
+
+        monkeypatch.setattr(files, "_write_temporary", race_write)
     stored = _attach(chat_store, tmp_path, session.id, session.rev)
-    assert raced is True
-    assert files.stored_bytes(tmp_path, stored) == b"Example P"
+    assert raced is True and files.stored_bytes(tmp_path, stored) == b"Example P"
 
 
-def test_sweep_tolerates_vanishing_dir_stat_and_scrubs_root_oserror(
+def test_sweep_tolerates_vanishing_dir_stat_scrubs_oserror_and_skips_symlink(
     tmp_path: Path, chat_store: ChatStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with chat_store.write() as db:
@@ -349,11 +514,29 @@ def test_sweep_tolerates_vanishing_dir_stat_and_scrubs_root_oserror(
     def fail_is_dir(_self: Path) -> bool:
         raise PermissionError(13, "denied", secret)
 
-    monkeypatch.setattr(Path, "is_dir", fail_is_dir)
-    with pytest.raises(OSError) as raised:
-        files.sweep_unreferenced(chat_store, tmp_path)
-    assert raised.value.errno == 13
-    assert secret not in str(raised.value)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "is_dir", fail_is_dir)
+        with pytest.raises(OSError) as raised:
+            files.sweep_unreferenced(chat_store, tmp_path)
+    assert raised.value.errno == 13 and secret not in str(raised.value)
+
+    if os.name != "nt":
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        root = tmp_path / files.FILES
+        for item in list(root.iterdir()):
+            item.rmdir()
+        root.rmdir()
+        root.symlink_to(outside, target_is_directory=True)
+        real_is_dir = Path.is_dir
+
+        def fail_if_followed(self: Path) -> bool:
+            if self == root:
+                raise PermissionError(13, "denied", str(outside))
+            return real_is_dir(self)
+
+        monkeypatch.setattr(Path, "is_dir", fail_if_followed)
+        assert files.sweep_unreferenced(chat_store, tmp_path) == 0
 
 
 @pytest.mark.parametrize(
@@ -375,8 +558,7 @@ def test_flag_answers_ignores_boolean_file_id(tmp_path: Path, chat_store: ChatSt
         _, answer = chat.add_turn(db, current, text="Q", pins=(), raise_private=False, now=NOW)
         cites = json.dumps([{"source": "s", "run": None, "as_of": None, "file_id": True}])
         db.execute(
-            "UPDATE messages SET state = 'complete', cites = ? WHERE id = ?",
-            (cites, answer.id),
+            "UPDATE messages SET state = 'complete', cites = ? WHERE id = ?", (cites, answer.id)
         )
         rev_before = chat.session(db, session.id).rev
 
@@ -388,8 +570,7 @@ def test_flag_answers_ignores_boolean_file_id(tmp_path: Path, chat_store: ChatSt
         notices = db.execute(
             "SELECT body FROM events WHERE session_id = ? AND kind = 'notice'", (session.id,)
         ).fetchall()
-    assert files.REPLACED_FLAG not in flags
-    assert notices == []
+    assert files.REPLACED_FLAG not in flags and notices == []
 
 
 def test_alerts_schema_cut_rejects_unterminated_sql() -> None:

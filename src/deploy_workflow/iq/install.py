@@ -10,7 +10,7 @@ import re
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,9 +61,11 @@ def _table_digest(cursor: sqlite3.Cursor, table: str) -> str:
         "SELECT * FROM pragma_foreign_key_list(?, 'main') ORDER BY id, seq",
         (table,),
     ).fetchall()
-    # Only quoted schema identifiers are substituted into the query.
-    query = " ".join(("SELECT *", "FROM", "main." + _identifier(table), "ORDER BY", order))
-    return _digest(foreign_keys, cursor.execute(query))
+    # Reviewed B608 (B09a-17): table and order are double-quoted identifiers via _identifier().
+    return _digest(
+        foreign_keys,
+        cursor.execute(f"SELECT * FROM main.{_identifier(table)} ORDER BY {order}"),
+    )
 
 
 def table_digests(db: sqlite3.Connection) -> dict[str, str]:
@@ -113,9 +115,8 @@ def _require_writable(db: sqlite3.Connection) -> None:
     if row is None:
         raise CopyFailed("The IQ backup holds no table to check.")
     try:
-        # Only a quoted schema identifier is substituted into the statement.
-        statement = " ".join(("DELETE FROM", "main." + _identifier(row[0]), "WHERE 0"))
-        db.execute(statement)
+        # Reviewed B608 (B09a-17): the table name is double-quoted via _identifier().
+        db.execute(f"DELETE FROM main.{_identifier(row[0])} WHERE 0")
     except sqlite3.OperationalError as error:
         if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_READONLY:
             raise
@@ -123,11 +124,17 @@ def _require_writable(db: sqlite3.Connection) -> None:
     db.rollback()
 
 
-def _open_regular_readonly(path: Path, live: Path) -> int:
-    lstat = path.lstat()
+def _check_regular_lstat(lstat: os.stat_result) -> None:
     if not stat.S_ISREG(lstat.st_mode):
         raise CopyFailed("The IQ backup must be a separate regular file.")
-    flags = os.O_RDONLY | platform_io.flags("O_NOFOLLOW", "O_BINARY", "O_NONBLOCK")
+    attrs = getattr(lstat, "st_file_attributes", 0)
+    if os.name == "nt" and attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise CopyFailed("The IQ backup must be a separate regular file.")
+
+
+def _open_regular(path: Path, access: int) -> tuple[int, os.stat_result]:
+    _check_regular_lstat(path.lstat())
+    flags = access | platform_io.flags("O_NOFOLLOW", "O_BINARY", "O_NONBLOCK")
     try:
         fd = os.open(path, flags)
     except OSError as error:
@@ -136,54 +143,69 @@ def _open_regular_readonly(path: Path, live: Path) -> int:
         raise
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or os.path.samestat(st, live.stat()):
+        after = path.lstat()
+        _check_regular_lstat(after)
+        if not stat.S_ISREG(st.st_mode) or not os.path.samestat(st, after):
             raise CopyFailed("The IQ backup must be a separate regular file.")
         if os.name != "nt" and stat.S_IMODE(st.st_mode) & 0o077:
             raise CopyFailed("The IQ backup must be private.")
     except BaseException:
         os.close(fd)
         raise
-    return fd
+    return fd, st
+
+
+def _open_regular_readonly(path: Path, live: Path) -> tuple[int, os.stat_result]:
+    fd, st = _open_regular(path, os.O_RDONLY)
+    try:
+        if os.path.samestat(st, live.stat()):
+            raise CopyFailed("The IQ backup must be a separate regular file.")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, st
+
+
+def _check_identity(path: Path, fd_stat: os.stat_result) -> None:
+    lstat = path.lstat()
+    _check_regular_lstat(lstat)
+    if not os.path.samestat(lstat, fd_stat):
+        raise CopyFailed("The IQ backup must be a separate regular file.")
+    if os.name != "nt" and stat.S_IMODE(lstat.st_mode) & 0o077:
+        raise CopyFailed("The IQ backup must be private.")
+    _require_no_sidecars(path)
 
 
 def _verify(path: Path, live: Path, expected: dict[str, str]) -> None:
-    fd = _open_regular_readonly(path, live)
+    fd, fd_stat = _open_regular_readonly(path, live)
     try:
         _require_no_sidecars(path)
         # SQLite can create WAL sidecars even when the database is opened read-only.
         with os.fdopen(fd, "rb", closefd=False) as handle:
             header = handle.read(100)
+        if not header.startswith(b"SQLite format 3\x00") or header[18:20] != b"\x01\x01":
+            raise CopyFailed("The IQ backup must be a standalone SQLite file.")
+        # Python's sqlite3.connect URI opens cannot pass SQLITE_OPEN_NOFOLLOW; keeping the
+        # O_NOFOLLOW fd open pins the inode and samestat(lstat, fstat(fd)) guards the open.
+        _check_identity(path, fd_stat)
+        # A read-write connection checks CHECK constraints (read-only skips them on SQLite 3.53.1)
+        # and runs only read queries; DELETE mode leaves no sidecar.
+        with closing(_read_write(path)) as db:
+            _check_identity(path, fd_stat)
+            _require_writable(db)
+            if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                raise CopyFailed("The IQ backup failed its integrity check.")
+            db.execute("BEGIN")
+            _require_delete(db, "PRAGMA journal_mode")
+            if table_digests(db) != expected:
+                raise _BackupStale("The IQ backup does not match the live store.")
     finally:
         os.close(fd)
-    if not header.startswith(b"SQLite format 3\x00") or header[18:20] != b"\x01\x01":
-        raise CopyFailed("The IQ backup must be a standalone SQLite file.")
-    # A read-only connection skips CHECK-constraint violations on SQLite 3.53.1; the copy
-    # is checked read-write (reading only, DELETE mode leaves no sidecar), never the live file.
-    with closing(_read_write(path)) as db:
-        _require_writable(db)
-        if db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
-            raise CopyFailed("The IQ backup failed its integrity check.")
-    with closing(_readonly(path)) as db:
-        db.execute("BEGIN")
-        _require_delete(db, "PRAGMA journal_mode")
-        if table_digests(db) != expected:
-            raise _BackupStale("The IQ backup does not match the live store.")
 
 
 def _sync_file(path: Path) -> None:
-    flags = os.O_RDWR | platform_io.flags("O_NOFOLLOW", "O_BINARY", "O_NONBLOCK")
+    fd, _ = _open_regular(path, os.O_RDWR)
     try:
-        fd = os.open(path, flags)
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise CopyFailed("The IQ backup must be a separate regular file.") from None
-        raise
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise CopyFailed("The IQ backup must be a separate regular file.")
-        if os.name != "nt" and stat.S_IMODE(st.st_mode) & 0o077:
-            raise CopyFailed("The IQ backup must be private.")
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -264,6 +286,9 @@ def _stage_copy(
 def _verified_copy(live: Path, backup_name: str, *, replace_stale: bool) -> Path:
     backup = live.with_name(backup_name)
     try:
+        store._check_folder(live.parent)
+        if live.is_symlink():
+            raise store.StoreRefused("not_private", "The IQ store is a symlink.")
         with closing(_readonly(live)) as source:
             source.execute("BEGIN")
             expected = table_digests(source)
@@ -293,6 +318,18 @@ def _verified_copy(live: Path, backup_name: str, *, replace_stale: bool) -> Path
 def verified_copy(live: Path, backup_name: str) -> Path:
     """Back up the committed live database while the installer holds its write lock."""
     return _verified_copy(live, backup_name, replace_stale=False)
+
+
+_DEFAULT_VERIFIED_COPY = verified_copy
+_DEFAULT_COPIES: dict[str, Callable[[Path], Path]] = {}
+
+
+def _register_default_copy(copy: Callable[[Path], Path], backup_name: str) -> None:
+    _DEFAULT_COPIES[backup_name] = copy
+
+
+def _use_default_copy(copy: Callable[[Path], Path], backup_name: str) -> bool:
+    return verified_copy is _DEFAULT_VERIFIED_COPY and _DEFAULT_COPIES.get(backup_name) is copy
 
 
 _CANNOT_OPEN = "The IQ store could not be opened."
@@ -387,7 +424,7 @@ class Family:
     names: frozenset[str] = field(init=False)
 
     def __post_init__(self) -> None:
-        if isinstance(self.ddl, str | bytes):
+        if not isinstance(self.ddl, Sequence) or isinstance(self.ddl, str | bytes | bytearray):
             raise TypeError("A family ddl is a sequence of SQL statements.")
         ddl = tuple(self.ddl)
         object.__setattr__(self, "ddl", ddl)
@@ -490,11 +527,13 @@ def _log_failure(family: Family, error: sqlite3.Error) -> None:
 
 def _accepted(live: Path, family: Family) -> bool:
     # Inspect beside an existing journal without replaying it on a refused open.
-    journal = any(sidecar.exists(follow_symlinks=False) for sidecar in _sidecars(live))
     try:
+        journal = any(sidecar.exists(follow_symlinks=False) for sidecar in _sidecars(live))
         with connect(live, "ro" if journal else "rw", preserve_wal=True) as db, db:
             db.execute("BEGIN")
             return installed(db, live, family)
+    except OSError:
+        raise store.StoreRefused("cannot_open", _CANNOT_OPEN) from None
     except sqlite3.Error as error:
         if (getattr(error, "sqlite_errorcode", 0) & 0xFF) in store._OPEN_ERRORS:
             raise store.StoreRefused("cannot_open", _CANNOT_OPEN) from None
@@ -541,14 +580,20 @@ def _move_aside(backup: Path) -> Path:
             prefix=f".{backup.name}.stale-", suffix=".tmp", dir=backup.parent
         )
         aside = Path(name)
+        moved = False
         try:
             os.close(fd)
             os.replace(backup, aside)
+            moved = True
+            platform_io.fsync_directory(backup.parent)
         except BaseException:
-            aside.unlink(missing_ok=True)
+            if moved:
+                os.replace(aside, backup)
+            else:
+                aside.unlink(missing_ok=True)
             raise
     except OSError as error:
-        _LOG.warning("IQ stale backup removal failed (%s, %s)", type(error).__name__, error.errno)
+        _LOG.warning("IQ stale backup move failed (%s, %s)", type(error).__name__, error.errno)
         raise CopyFailed("The IQ backup could not be made or verified.") from None
     return aside
 
@@ -556,11 +601,15 @@ def _move_aside(backup: Path) -> Path:
 def _finish_aside(aside: Path, expected: Path, *, replaced: bool) -> None:
     if not replaced:
         try:
+            _require_no_sidecars(expected)
             os.replace(aside, expected)
+            _require_no_sidecars(expected)
+            platform_io.fsync_directory(expected.parent)
         except OSError as error:
             _LOG.warning(
                 "IQ stale backup restore failed (%s, %s)", type(error).__name__, error.errno
             )
+            raise CopyFailed("The IQ backup could not be made or verified.") from None
         return
     try:
         aside.unlink(missing_ok=True)
@@ -584,7 +633,7 @@ def _copy_replacing_stale(live: Path, family: Family, copy: Callable[[Path], Pat
 
 def _acquire_backup(live: Path, family: Family, copy: Callable[[Path], Path] | None) -> None:
     expected = live.with_name(family.backup)
-    if copy is None:
+    if copy is None or _use_default_copy(copy, family.backup):
         try:
             has_backup = expected.exists(follow_symlinks=False)
         except OSError as error:
