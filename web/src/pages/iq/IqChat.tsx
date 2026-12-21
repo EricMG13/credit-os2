@@ -288,6 +288,7 @@ export function IqChat({
   const chains = session && wf.chains?.id === session.id ? wf.chains.items : [];
   const runDrafts = session && wf.drafts?.id === session.id ? wf.drafts.items : [];
   const wfSid = session?.id ?? null;
+  const wfKey = session ? session.rev + session.lastSeq : 0;
   useEffect(() => {
     if (!wfSid) return;
     const ac = new AbortController();
@@ -308,7 +309,7 @@ export function IqChat({
     return () => {
       ac.abort();
     };
-  }, [wfSid, session ? session.rev + session.lastSeq : 0]);
+  }, [wfSid, wfKey]);
   const hasOpeningMessage = session?.messages.some((msg) => msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
   const summarising =
