@@ -332,6 +332,11 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
 
     search_out = tools.web_search("Acme Peer outlook")
     assert not search_out.startswith("ERROR:"), search_out
+    payload = net.post_requests[0][3]
+    assert payload is not None
+    body = json.loads(payload)
+    assert body["query"] == "Acme Peer outlook"
+    assert body["max_results"] == 8
     assert lookup.is_discovered(search_url)
     fetched_search = retained(lookup.fetch_page(search_url))
     assert fetched_search.trust_tier == "tier2_open"
@@ -549,10 +554,12 @@ def test_real_subprocess_pdf_extraction_retains_sidecar_neutralises_and_checks_q
 
     # Secret env vars are stripped by _safe_subprocess_env().
     monkeypatch.setenv("CREDIT_OS_SEARCH_API_KEY", "secret-search-key")
+    monkeypatch.setenv("TAVILY_API_KEY", "secret-tavily-key")
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "ghu_secret_token")
     monkeypatch.setenv("DEPLOY_WORKFLOW_SEC_USER_AGENT", "Acme legal@acme.invalid")
     safe_env = pdf_extract._safe_subprocess_env()
     assert "CREDIT_OS_SEARCH_API_KEY" not in safe_env
+    assert "TAVILY_API_KEY" not in safe_env
     assert "COPILOT_GITHUB_TOKEN" not in safe_env
     assert "DEPLOY_WORKFLOW_SEC_USER_AGENT" not in safe_env
     assert safe_env["PYTHONNOUSERSITE"] == "1"

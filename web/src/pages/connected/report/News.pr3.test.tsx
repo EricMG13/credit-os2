@@ -208,7 +208,12 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
     expect(container.textContent).not.toMatch(/\b\d{4}-\d{2}-\d{2}\b/);
   });
 
-  it.each(["TAVILY_API_KEY is not set", "search_api_unconfigured: search disabled"])(
+  it.each([
+    "TAVILY_API_KEY is not set",
+    "search_api_unconfigured: search disabled",
+    "unsupported CREDIT_OS_SEARCH_PROVIDER; supported providers: tavily",
+    "unsupported CREDIT_OS_TAVILY_SEARCH_DEPTH; supported depths: advanced, basic",
+  ])(
     "N-02: distinguishes unconfigured search (%s) from active policy refusals without leaking backend names",
     (unconfiguredNote) => {
       const { run, view } = buildNewsFixture({
@@ -228,6 +233,8 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
       expect(text).toContain("Live news search was not configured for this run");
       expect(text).toContain("Filing scope covers SEC filings through 30 Sep 2026.");
       expect(text).not.toContain("CREDIT_OS_SEARCH_API_KEY");
+      expect(text).not.toContain("CREDIT_OS_SEARCH_PROVIDER");
+      expect(text).not.toContain("CREDIT_OS_TAVILY_SEARCH_DEPTH");
       expect(text).not.toContain("TAVILY_API_KEY");
       expect(text).not.toContain("search_api_unconfigured");
       expect(text).not.toContain("every query was refused");

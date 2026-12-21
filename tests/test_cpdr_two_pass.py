@@ -638,7 +638,7 @@ def test_read_cap_caps_search_tools_without_hitting_network_once_full(
         lookup_runtime=rt,
     )
     executor(_cpdr_base_task())
-    assert net.post_requests == []
+    assert net.connections == []
     assert sig_calls == []
     tool_msgs = [m.text for m in adapter.requests[1].messages if m.role == "tool"]
     assert tool_msgs == [READS_FULL, READS_FULL, READS_FULL]
@@ -693,6 +693,7 @@ def test_read_cap_caps_search_tools_without_hitting_network_once_full(
         lookup_runtime=rt2,
     )
     executor2(_cpdr_base_task())
+    assert len(net2.connections) == 1
     assert len(net2.post_requests) == 1  # only the 1st call hit the network
     assert sig_calls2 == []  # 3rd call never ran after 1st exceeded read_cap
     tool_msgs2 = [m.text for m in adapter2.requests[1].messages if m.role == "tool"]
@@ -1173,7 +1174,7 @@ def test_refused_sec_and_web_searches_do_not_pollute_depth_tracker(tmp_path: Pat
         "ERROR:"
     )
     assert tools.call("web_search", {"query": "Northbridge covenant breach"}).startswith("ERROR:")
-    assert net.post_requests == []
+    assert net.connections == []
     assert tracker.search_queries == []
     assert tracker.bear_case_searched is False
 

@@ -201,6 +201,9 @@ class WebSearchClient:
         **options: Unpack[_SearchOptions],
     ) -> None:
         """Keep the legacy redirect argument for callers; Tavily POST always refuses redirects."""
+        extra = set(options) - {"topic", "search_depth"}
+        if extra:
+            raise TypeError(f"unexpected search option(s): {', '.join(sorted(extra))}")
         topic: Literal["general", "news"] = options.get("topic", "general")
         if topic not in SUPPORTED_TOPICS:
             raise ValueError(f"unsupported search topic {topic!r}")
@@ -272,7 +275,8 @@ class WebSearchClient:
         record, body = self._dispatch(prepared, denylist)
         if record.reason is not None or body is None:
             reason = record.reason or "tavily search returned no body"
-            return Refused(Redactor.from_environ(self._runtime.env).text(reason))
+            reason = Redactor.from_environ(self._runtime.env).text(reason)
+            return Refused(Redactor((prepared.key,)).text(reason))
         return self._parse_response(prepared, body, denylist)
 
     def _dispatch(
