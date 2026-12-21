@@ -4,6 +4,23 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-20 — React Best Practices audit Waves 1–3 (#1187, #1188, #1192, #1189, #1190, #1191, #1185; base `6425b1d98`, D-05, D-08, D-09)
+
+- **Scope:** seven disjoint `web/`-only PRs on base `6425b1d98`: Wave 2-1 `#1187` (merged `d2abab17a`: pure `eventRecords.ts` extraction, Geist font preloads), Wave 2-2 `#1188` (merged `d45c4409d`: pure `calendarData.ts` extraction; D-09 line-9 `vi.mock` path update only in `overviewFixes.answerKey.test.tsx`), Wave 2-3 `#1192` (merged `abac78282`: lazy `NotificationsPanel` + error boundary), Wave 1A `#1189` (merged `381e5b9ae`: `GapPattern` cycle break, nav-shell memoization, `AccountControl` `AbortController`, passive scroll listeners), Wave 1B `#1190` (merged `3879096f3`: SEC public-filings `AbortSignal` + concurrency fencing), and this integration PR combining Wave 1C `#1191` (`78f0702c4`: hoisted `SignalLibraryProvider`, stable `CopyToast`, hardened `ConnectedLoadBoundary`, `uniqueKey.ts`) and Wave 3 `#1185` (`31083e745`: deferred search/filter memoization, memoized contexts, GPU spinner wrappers, React 19 `ref`, `parts.tsx` `lastWidth` guard).
+- **Reviews & Named Gaps:** owner-mandated Gemini-only execution (`D-05`, `D-08`, `D-09`); `mx-advisor` plan critiques, same-vendor Gemini `mx-precise` (plus `mx-invariants` on `#1190`), `confidence-review` + `rewrite-tournament` (`mx-autonomous`), static sweep, and Gemini Combined Pass 2 (`mx-architect`; plus Gemini `security-review` on Wave 1) passed; scoped `mx-precise` merge re-reviews passed on each sequential update. Named gaps (owner-disposed): Claude `/code-review`, Codex Combined Pass 1, Claude D539 seat, Claude `mx-adversary`/`/security-review` (sensitive `#1190`, borderline `#1189`/`#1191`), `tools/pr_combined_check.py` (waived for `web/`-only diffs on green CI), Edge proofs, `pytest -m browser`, live interactive Impeccable overlay, bell-click (`#1192`), live SEC abort interleavings (`#1190`), and `HOME` logins readable under `env -i`.
+- **Fidelity:** GitHub Actions `checks.yml` 14/14 PASS on every landed PR (`50634454772` att 2, `50666163667`, `50670174861`, `50690963896` att 2 after transient `connected-proof.mjs:2215` CDP navigation race, `50697941808`, plus this integration PR) and visual PNG audits of retained CI artifacts.
+- `task=wave2-2a-part1 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=0 gates-first-pass=n/a` (PR #1187)
+- `task=wave2-2b agent=mx-scaffold route=gemini/gemini-4-hydrogen/low/flash fix-rounds=0 gates-first-pass=n/a` (PR #1187)
+- `task=wave2-2a-part2 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=0 gates-first-pass=n/a` (PR #1188)
+- `task=wave2-2c agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=2 gates-first-pass=n/a` (PR #1192)
+- `task=wave1-s1 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=1 gates-first-pass=n/a` (PR #1189)
+- `task=wave1-s3 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=0 gates-first-pass=n/a` (PR #1189)
+- `task=wave1-s2 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=2 gates-first-pass=n` (PR #1190)
+- `task=wave1-s4 agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=1 gates-first-pass=n/a` (PR #1191)
+- `task=wave3-3a agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=0 gates-first-pass=n/a` (PR #1185)
+- `task=wave3-3b agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=1 gates-first-pass=n` (PR #1185)
+- `task=wave3-3c agent=mx-feature route=gemini/gemini-4-carbon/medium/pro fix-rounds=1 gates-first-pass=n` (PR #1185)
+
 ## 2026-12-19 — Frontend accessibility Mediums M1–M9 (#1096, base `63cb07eb2`, D1567–D1576, D1586)
 
 - **Scope:** the nine Medium findings of the 2026-12-19 frontend audit (ui-ux-pro-max rules, DESIGN.md wins): gap cells keep the dash and add a screen-reader reason (M1); sign-in fields marked invalid and tied to the alert only for field problems (M2); Market file and RV history status regions always mounted (M3, M4); compact activity feed in a log region (M5); inline delete confirmation for watchlists and saved views, focus to Cancel (M6); Snapshot bridge legend and signed labels in Edit, Reader and print (M7); tornado better/worse words where a bar is green or red (M8); Unread as text beside the dot (M9). Visible change outside the rows: empty handoff-table cells and blank module-record cards now draw `–` (MissingMark, DESIGN.md:28) where they drew `—` (`ReportContent.tsx:530`, `ModuleRecords.tsx:175`).
