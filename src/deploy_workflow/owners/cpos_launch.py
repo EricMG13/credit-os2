@@ -2908,6 +2908,16 @@ def _ocr_segments(
             yield cell, row_src if col_index > 0 else None
 
 
+def _citation_ends(segment: str, index: KeyIndex) -> dict[int, int]:
+    """Map each `scan()` citation start offset in `segment` to its regex match end."""
+    ends: dict[int, int] = {}
+    for match in index.pattern.finditer(segment):
+        spelled = match.groupdict().get("key")
+        offset = len(spelled) - len(spelled.lstrip()) if isinstance(spelled, str) else 0
+        ends[match.start() + offset] = match.end()
+    return ends
+
+
 def _scan_ocr_segment(
     segment: str,
     index: KeyIndex,
@@ -2918,6 +2928,7 @@ def _scan_ocr_segment(
     marked, groups = _ocr_marks(segment)
     if marked:
         return
+    ends = _citation_ends(segment, index) if groups else {}
     row_key = Resolved(row_src, None, row_src) if row_src else None
     for pos, loc in scan(segment, index, row_key=row_key):
         if loc["kind"] != "issuer_page":
@@ -2926,7 +2937,8 @@ def _scan_ocr_segment(
         first = loc["page"]
         if target is None or first is None or target not in ocr_pages:
             continue
-        if any(start <= pos < end for start, end in groups):
+        end_pos = ends.get(pos, pos + 1)
+        if any(start < end_pos <= end for start, end in groups):
             continue
         span = range(first, (loc["page_end"] or first) + 1)
         flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}

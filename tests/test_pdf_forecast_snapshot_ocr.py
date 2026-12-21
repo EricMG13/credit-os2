@@ -283,15 +283,37 @@ def test_ocr_marker_is_scoped_to_its_parenthetical_citation(
         ("(AR (2025) [final]+.pdf, page 2)", ("AR (2025) [final]+.pdf",)),
         ("(see (annual.pdf, page 2; read by OCR))", ()),
         ("annual.pdf, page 2 (read by OCR)", ("annual.pdf",)),
+        ("(Annual Report; Revised.pdf, page 2; read by OCR)", ()),
+        ("(annual.pdf, page 2; Annual Report; Revised.pdf, page 2; read by OCR)", ("annual.pdf",)),
+        (
+            "(Annual Report; Revised.pdf, page 2; other.pdf, page 1; read by OCR)",
+            ("Annual Report; Revised.pdf",),
+        ),
     ],
 )
 def test_ocr_marks_only_the_preceding_item_in_each_balanced_group(
     monkeypatch: pytest.MonkeyPatch, citation: str, flagged: tuple[str, ...]
 ) -> None:
-    ocr_pages = {"annual.pdf": {2}, "other.pdf": {1}, "AR (2025) [final]+.pdf": {2}}
+    ocr_pages = {
+        "annual.pdf": {2},
+        "other.pdf": {1},
+        "AR (2025) [final]+.pdf": {2},
+        "Annual Report; Revised.pdf": {2},
+    }
     monkeypatch.setattr(cpos_launch, "_ocr_pages", lambda task: ocr_pages)
     task = SimpleNamespace(prior_issues=None, sources=dict.fromkeys(ocr_pages, b""))
     issues = cpos_launch._ocr_citation_issues(task, f"| Notes | {citation} |")
     assert len(issues) == len(flagged)
     for issue, name in zip(issues, flagged, strict=True):
         assert issue.startswith(f"`{name}` page 2 was read by OCR,")
+
+
+def test_parenthetical_ocr_marker_applies_to_bare_row_source_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cpos_launch, "_ocr_pages", lambda task: {PDF: frozenset({2})})
+    task = SimpleNamespace(prior_issues=None, sources={PDF: b""})
+    row = f"| {PDF} | (page 2; read by OCR) |"
+    assert cpos_launch._ocr_citation_issues(task, row) == ()
+    (issue,) = cpos_launch._ocr_citation_issues(task, f"| {PDF} | (page 2) |")
+    assert issue.startswith(f"`{PDF}` page 2 was read by OCR,")
