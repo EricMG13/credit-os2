@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Tab, TabList, TabPanel, Tabs } from "./tabs";
 
 function renderTabs(orientation: "horizontal" | "vertical" = "horizontal") {
@@ -66,4 +66,28 @@ describe.each(["horizontal", "vertical"] as const)("Tabs, %s", (orientation) => 
     }
     expect(selected).not.toHaveClass("text-secondary");
   });
+});
+
+it("offsets horizontal underline focus rings outward and keeps vertical rings inset", () => {
+  const focusByKeyboard = (tab: HTMLElement) => {
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => {
+      tab.focus();
+    });
+  };
+
+  const first = renderTabs("horizontal");
+  const horizontalTab = screen.getByRole("tab", { name: "Overview" });
+  focusByKeyboard(horizontalTab);
+  expect(horizontalTab).toHaveAttribute("data-focus-visible", "true");
+  expect(horizontalTab).toHaveClass("outline-2", "outline-offset-2");
+  expect(horizontalTab).not.toHaveClass("-outline-offset-2");
+  first.unmount();
+
+  renderTabs("vertical");
+  const verticalTab = screen.getByRole("tab", { name: "Overview" });
+  focusByKeyboard(verticalTab);
+  expect(verticalTab).toHaveAttribute("data-focus-visible", "true");
+  expect(verticalTab).toHaveClass("outline-2", "-outline-offset-2");
+  expect(verticalTab).not.toHaveClass("outline-offset-2");
 });
