@@ -45,13 +45,6 @@ def _positive_id(value: object, field_name: str = "monitor_id") -> int:
     return number
 
 
-def _validate_monitor_binding(monitor: Monitor, state: MonitorState) -> None:
-    _positive_id(monitor.id, "monitor_id")
-    if state.monitor_id is not None:
-        if _positive_id(state.monitor_id, "monitor_id") != monitor.id:
-            raise values.InvalidValue("monitor")
-
-
 @dataclass(frozen=True)
 class MonitorState:
     rev: int
@@ -70,14 +63,14 @@ class MonitorState:
         values.revision(self.rev)
         if self.monitor_id is not None:
             _positive_id(self.monitor_id, "monitor_id")
-        for field in ("last_attempt_at", "last_success_at", "next_expected_at", "open_gap"):
-            value = getattr(self, field)
+        for attr in ("last_attempt_at", "last_success_at", "next_expected_at", "open_gap"):
+            value = getattr(self, attr)
             if value is not None:
-                object.__setattr__(self, field, values.aware_utc(value, field))
-        for field in ("last_data_date", "next_data_from"):
-            value = getattr(self, field)
+                object.__setattr__(self, attr, values.aware_utc(value, attr))
+        for attr in ("last_data_date", "next_data_from"):
+            value = getattr(self, attr)
             if value is not None:
-                values.plain_date(value, field)
+                values.plain_date(value, attr)
         if self.last_value is not None:
             values.decimal_text(self.last_value, "last_value")
         if self.last_condition is not None and type(self.last_condition) is not bool:
@@ -116,6 +109,13 @@ class _Event:
     previous_value: str | None = None
     breached: bool | None = None
     gap: datetime | None = None
+
+
+def _validate_monitor_binding(monitor: Monitor, state: MonitorState) -> None:
+    _positive_id(monitor.id, "monitor_id")
+    if state.monitor_id is not None:
+        if _positive_id(state.monitor_id, "monitor_id") != monitor.id:
+            raise values.InvalidValue("monitor")
 
 
 def initial_state(monitor: Monitor, feed: Feed) -> MonitorState:
