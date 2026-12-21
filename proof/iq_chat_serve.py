@@ -210,6 +210,7 @@ def _write_rv_xlsx(path: Path) -> None:
         "Ranking",
         "Ratings",
         "Maturity",
+        "Bid",
     )
     rows = (
         cols,
@@ -223,6 +224,7 @@ def _write_rv_xlsx(path: Path) -> None:
             "1L Sr. Secd",
             "B2 / B",
             "2030-06-15",
+            "99.25",
         ),
         (
             "Example Q",
@@ -234,6 +236,7 @@ def _write_rv_xlsx(path: Path) -> None:
             "1L Sr. Secd",
             "B1 / B+",
             "2031-06-15",
+            "98.50",
         ),
     )
     row_xml = []
@@ -266,9 +269,7 @@ def _write_rv_xlsx(path: Path) -> None:
         zf.writestr("xl/worksheets/sheet1.xml", sheet)
 
 
-def _seed_2_7(
-    root: Path, accounts: Path, admin_id: int, base_bytes: int, now: datetime
-) -> None:
+def _seed_2_7(root: Path, accounts: Path, admin_id: int, base_bytes: int, now: datetime) -> None:
     with closing(signal_store.open_db(root)) as sdb:
         exp = signal_issuers.Form("Example P", ("ExP Holdings",), library_key="id:xp")
         signal_issuers.add_issuer(sdb, exp, "Example Admin")
@@ -291,37 +292,40 @@ def _seed_2_7(
     install.ensure(accounts, thesis.FAMILY)
     install.ensure(accounts, workflows_schema.FAMILY)
     chat_store = ChatStore(accounts)
+    model = holds.DEFAULT_MODEL
     with chat_store.write() as db:
         priv = chat.new_session(
-            db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes,
-            now=now - timedelta(seconds=2),
+            db, admin_id, model, context_bytes=base_bytes, now=now - timedelta(seconds=2)
         )
         chat.archive(db, priv.id)
         idea = thesis.create_idea(
             db, owner_id=admin_id, title="Example P 1L", topic_ids=(1,), now=now
         )
         idea, tv1 = thesis.add_version(
-            db, idea.id, rev=idea.rev, actor_id=admin_id, text="Initial view.",
-            issuers=("id:xp",), now=now,
+            db, idea.id, rev=idea.rev, actor_id=admin_id, text="V1.", issuers=("id:xp",), now=now
         )
         thesis.add_version(
-            db, idea.id, rev=idea.rev, actor_id=admin_id, text="Updated view.",
-            issuers=("id:xp",), now=now,
+            db, idea.id, rev=idea.rev, actor_id=admin_id, text="V2.", issuers=("id:xp",), now=now
         )
         ch_sess = chat.new_session(
-            db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes,
-            now=now - timedelta(seconds=1),
+            db, admin_id, model, context_bytes=base_bytes, now=now - timedelta(seconds=1)
         )
         spec = cp.ChainSpec(
-            ("tear-sheet",), ("id:xp",), "auto", _TEST_PRICE, Decimal("100.00"),
-            thesis_version_id=tv1.id,
+            ("tear-sheet",), ("id:xp",), "auto", _TEST_PRICE, Decimal("100.00"), tv1.id
         )
         plan = cp.plan_chain(spec)
         chains.start_chain(db, session_id=ch_sess.id, owner_id=admin_id, plan=plan, now=now)
     files.attach(
-        chat_store, accounts, priv.id, rev=priv.rev, name="secret-m.txt",
-        data=b"Leverage target: 42.75x\n", mark="private", replaces=None,
-        accept_private=True, now=now,
+        chat_store,
+        accounts,
+        priv.id,
+        rev=priv.rev,
+        name="secret-m.txt",
+        data=b"Leverage target: 42.75x\n",
+        mark="private",
+        replaces=None,
+        accept_private=True,
+        now=now,
     )
 
 
@@ -531,7 +535,7 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
     holds.worst_case_call = _test_price
     iq_runtime.check_live = _scripted_check_live
     if config.journey == "2-7":
-        iq_runtime.REPORTED_ERRORS = frozenset({"scripted_error"})
+        setattr(iq_runtime, "REPORTED_ERRORS", frozenset({"scripted_error"}))
     try:
         with make_server(
             config.root,
@@ -561,7 +565,7 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
                 server.shutdown()
                 worker.join()
     finally:
-        iq_runtime.REPORTED_ERRORS = original_errors
+        setattr(iq_runtime, "REPORTED_ERRORS", original_errors)
         iq_runtime.check_live = original_check_live
         holds.worst_case_call = previous_call
 

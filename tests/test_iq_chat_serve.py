@@ -358,9 +358,8 @@ def test_2_7_journey_seeds_topics_drift_and_private_warning(tmp_path: Path) -> N
         assert (nr["hasRun"], nr["badge"], nr["key"]) == (False, "No run", "name:Example Z")
         assert len(topics["watchlists"]) == 1 and topics["watchlists"][0]["name"] == "Core Credit"
         assert topics["sectors"]["status"] == "ready" and len(topics["sectors"]["items"]) >= 1
-        assert (
-            topics["industries"]["status"] == "ready" and len(topics["industries"]["items"]) >= 1
-        )
+        ind = topics["industries"]
+        assert ind["status"] == "ready" and len(ind["items"]) >= 1
         assert topics["markets"] == {
             "available": False,
             "reason": "market_topics_disabled",

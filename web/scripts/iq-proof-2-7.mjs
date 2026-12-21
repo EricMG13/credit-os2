@@ -102,18 +102,25 @@ async function verifyPlainAndMenus(page, endpoint, outDir) {
   await box.fill("/");
   const sList = page.getByRole("listbox", { name: "Stage skills", exact: true });
   await has(sList, "/0 Setup", "/1 Triage", "/2 Frame", "/3 Analysis", "/4 Challenge");
-  await has(sList, "/5 Output", "/6 Monitor", "Slice 3", "Sign-off is switched off.");
+  await has(sList, "/5 Output", "/6 Monitor", "Sub-agent skills arrive in Slice 3.");
+  await has(sList, "Sign-off is switched off.");
   const bull = sList.getByRole("option", { name: /Bull And Bear/u }).first();
   assert.equal(await bull.getAttribute("aria-disabled"), "true");
   await box.press("ArrowDown");
   await box.press("Tab");
   const chips = page.getByRole("list", { name: "Selected topics", exact: true });
   await chips.waitFor();
-  await chips.getByRole("button", { name: /^Remove /u }).first().click();
+  await chips
+    .getByRole("button", { name: /^Remove /u })
+    .first()
+    .click();
 
   await box.fill("@ExP Holdings");
   const tList = page.getByRole("listbox", { name: "Matching topics", exact: true });
-  await tList.getByRole("option", { name: /Example P.*2025-09-30/u }).first().waitFor();
+  await tList
+    .getByRole("option", { name: /Example P.*2025-09-30/u })
+    .first()
+    .waitFor();
 
   await box.fill("Compare @");
   await has(tList, "Issuers", "Watchlists", "Sectors", "Industries", "Markets");
@@ -176,6 +183,11 @@ async function verifyEvidenceAndDraft(page, endpoint, outDir) {
 }
 
 async function verifyChainsAndViewFirst(page, endpoint, outDir) {
+  const sessReply = await page.context().request.get(new URL("/connected/iq/sessions", endpoint));
+  assert.equal(sessReply.status(), 200);
+  const openSess = (await sessReply.json()).sessions.find((s) => s.state === "open");
+  assert.ok(openSess, "Seeded drift chain session exists");
+
   await openIq(page, endpoint);
   await pickMenu(page, "/5 tear", "Stage skills", /Tear Sheet/u);
   await pickMenu(page, "@ExP Holdings", "Matching topics", /Example P/u);
@@ -193,10 +205,6 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
   const vfCard = page.getByRole("region", { name: "View-first notes", exact: true });
   await vfCard.waitFor();
 
-  const sessReply = await page.context().request.get(new URL("/connected/iq/sessions", endpoint));
-  assert.equal(sessReply.status(), 200);
-  const openSess = (await sessReply.json()).sessions.find((s) => s.state === "open");
-  assert.ok(openSess, "Seeded drift chain session exists");
   await goto(page, new URL(`/iq/s/${openSess.id}`, endpoint).href);
   const seededCh = page.getByRole("region", { name: "Chain", exact: true });
   await has(seededCh, "Auto", "Queued", "written against version 1");
@@ -281,9 +289,9 @@ async function verifyPrivateWarning(page, endpoint, outDir) {
   await has(page, "Checked 42.75 leverage reference.");
   assert.equal(page.url(), createdUrl, "Send anyway reuses auto-created session");
   const sid = createdUrl.split("/").pop();
-  const reply = await page.context().request.get(
-    new URL(`/connected/iq/sessions/${sid}`, endpoint).href,
-  );
+  const reply = await page
+    .context()
+    .request.get(new URL(`/connected/iq/sessions/${sid}`, endpoint).href);
   assert.equal(reply.status(), 200);
   const analystMsg = (await reply.json()).messages.find((m) => m.body === "Check 42.75");
   assert.ok(analystMsg?.flags.includes("private_figure_warning"));
