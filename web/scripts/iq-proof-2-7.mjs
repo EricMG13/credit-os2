@@ -183,14 +183,7 @@ async function verifyEvidenceAndDraft(page, endpoint, outDir) {
   await finishRoute(page, "/iq#2-7-evidence", outDir, "2-7-evidence-draft.png");
 }
 
-async function verifyChainsAndViewFirst(page, endpoint, outDir) {
-  const sessReply = await page
-    .context()
-    .request.get(new URL("/connected/iq/sessions", endpoint).href);
-  assert.equal(sessReply.status(), 200);
-  const openSess = (await sessReply.json()).sessions.find((s) => s.state === "open");
-  assert.ok(openSess, "Seeded drift chain session exists");
-
+async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await openIq(page, endpoint);
   await pickMenu(page, "/5 tear", "Stage skills", /Tear Sheet/u);
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
@@ -208,7 +201,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
   const vfCard = page.getByRole("region", { name: "View-first notes", exact: true });
   await vfCard.waitFor();
 
-  await goto(page, new URL(`/iq/s/${openSess.id}`, endpoint).href);
+  await goto(page, new URL(`/iq/s/${seededId}`, endpoint).href);
   const seededCh = page.getByRole("region", { name: "Chain", exact: true });
   await has(seededCh, "Auto", "Queued", "written against version 1");
   await btn(seededCh, "Re-run").waitFor();
@@ -318,9 +311,15 @@ const page = await openPage(context, errors, ALLOW_409);
 
 try {
   await runGuarded(async () => {
+    const initReply = await page
+      .context()
+      .request.get(new URL("/connected/iq/sessions", server.endpoint).href);
+    assert.equal(initReply.status(), 200);
+    const seededSess = (await initReply.json()).sessions.find((s) => s.state === "open");
+    assert.ok(seededSess, "Seeded drift chain session exists");
     await verifyPlainAndMenus(page, server.endpoint, outDir);
     await verifyEvidenceAndDraft(page, server.endpoint, outDir);
-    await verifyChainsAndViewFirst(page, server.endpoint, outDir);
+    await verifyChainsAndViewFirst(page, server.endpoint, outDir, seededSess.id);
     await verifyPrivateWarning(page, server.endpoint, outDir);
   }, [guard]);
 } finally {
