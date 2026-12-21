@@ -509,12 +509,17 @@ def _make_live() -> runner._Live:
     )
 
 
+_CLIENT_SENTINEL = SimpleNamespace(name="client")
+
+
 def test_client_for_runs_on_runner_task_and_protects_client_from_idle_retirement(rig: Any) -> None:
     r = rig({"q": _script(scripted.Barrier("b"), scripted.Idle())}, idle_s=0.0)
     ans = r.go("q")
     r.until(lambda: "b" in r.clients[0]._barriers)
+    hosted: Any = None
 
     async def check_idle_protection() -> None:
+        nonlocal hosted
         hosted = r.host._clients[1]
         assert len(hosted.users) == 1
         (user,) = hosted.users
@@ -526,34 +531,39 @@ def test_client_for_runs_on_runner_task_and_protects_client_from_idle_retirement
     r.clients[0].release("b")
     assert r.wait(ans).state == "complete"
     _drain(r)
+    assert hosted is not None and not hosted.users
 
 
-def test_client_for_direct_cancel_preserves_external_cancel_and_same_tick_completion(
-    rig: Any, monkeypatch: MP
+def _direct_act(
+    name: str, live: runner._Live, gate: asyncio.Future[Any], task: asyncio.Task[tuple[Any, int]]
 ) -> None:
-    r = rig({"q": _script(scripted.Idle())})
-    sentinel = SimpleNamespace(name="client")
-    mode = "wait"
+    if name == "ready_first":
+        gate.set_result(_CLIENT_SENTINEL)
+    if name == "cancel_first":
+        task.cancel()
+    live.latch(runner._End("stopped"))
+    if name == "latch_first":
+        gate.set_result(_CLIENT_SENTINEL)
+    elif name in ("latch_cancel", "swallow_ext"):
+        task.cancel("EXT")
+
+
+async def _run_direct_case(
+    r: Any, monkeypatch: MP, case_name: str, *, swallow: bool = False
+) -> asyncio.Task[tuple[Any, int]]:
     entered = asyncio.Event()
-    gate: asyncio.Future[Any] | None = None
-    expected_task: asyncio.Task[Any] | None = None
-    live_ref: list[runner._Live | None] = [None]
+    gate: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+    expected: asyncio.Task[tuple[Any, int]] | None = None
 
     async def fake_client_for(_self: runtime.Runtime, _aid: int, _cid: str) -> Any:
-        assert asyncio.current_task() is expected_task
-        if mode == "swallow_on_end":
-            assert live_ref[0] is not None
-            live_ref[0].latch(runner._End("stopped"))
-            try:
-                await asyncio.sleep(0)
-            except asyncio.CancelledError:
-                return sentinel
-            return sentinel
+        assert asyncio.current_task() is expected
         entered.set()
-        assert gate is not None
-        return await gate
-
-    monkeypatch.setattr(runtime.Runtime, "client_for", fake_client_for)
+        try:
+            return await gate
+        except asyncio.CancelledError:
+            if swallow:
+                return _CLIENT_SENTINEL
+            raise
 
     async def run_direct(live: runner._Live) -> tuple[Any, int]:
         me = asyncio.current_task()
@@ -562,56 +572,44 @@ def test_client_for_direct_cancel_preserves_external_cancel_and_same_tick_comple
         await asyncio.sleep(0)
         return got, me.cancelling()
 
-    async def verify_all() -> None:
-        nonlocal mode, gate, expected_task
-        loop = asyncio.get_running_loop()
+    monkeypatch.setattr(runtime.Runtime, "client_for", fake_client_for)
+    live = _make_live()
+    expected = asyncio.create_task(run_direct(live))
+    await entered.wait()
+    _direct_act(case_name, live, gate, expected)
+    return expected
 
-        def spawn() -> tuple[runner._Live, asyncio.Task[tuple[Any, int]]]:
-            nonlocal gate, expected_task
-            entered.clear()
-            gate = loop.create_future()
-            live = _make_live()
-            live_ref[0] = live
-            expected_task = asyncio.create_task(run_direct(live))
-            return live, expected_task
 
-        for order in ("ready_first", "latch_first"):
-            mode = "wait"
-            live, task = spawn()
-            await entered.wait()
-            assert gate is not None
-            if order == "ready_first":
-                gate.set_result(sentinel)
-                live.latch(runner._End("stopped"))
-            else:
-                live.latch(runner._End("stopped"))
-                gate.set_result(sentinel)
+def test_client_for_direct_same_tick_and_swallow_on_end(rig: Any, monkeypatch: MP) -> None:
+    r = rig({"q": _script(scripted.Idle())})
+
+    async def verify() -> None:
+        cases: tuple[tuple[str, bool, Any], ...] = (
+            ("ready_first", False, _CLIENT_SENTINEL),
+            ("latch_first", False, None),
+            ("unacquired", False, None),
+            ("swallow_solo", True, _CLIENT_SENTINEL),
+        )
+        for name, swallow, expected in cases:
+            task = await _run_direct_case(r, monkeypatch, name, swallow=swallow)
             got, cancelling = await task
             await asyncio.sleep(0)
-            assert cancelling == 0 and task.cancelling() == 0
-            assert got is (sentinel if order == "ready_first" else None)
+            assert got is expected and cancelling == 0 and task.cancelling() == 0
 
-        mode = "swallow_on_end"
-        _, task_s = spawn()
-        assert await task_s == (sentinel, 0) and task_s.cancelling() == 0
+    r.host.run(verify()).result(base.WAIT)
+    _drain(r)
 
-        mode = "wait"
-        for order in ("latch_first", "cancel_first"):
-            live_e, task_e = spawn()
-            await entered.wait()
-            if order == "latch_first":
-                live_e.latch(runner._End("stopped"))
-                task_e.cancel()
-            else:
-                task_e.cancel()
-                live_e.latch(runner._End("stopped"))
+
+def test_client_for_direct_cancel_preserves_external_cancel(rig: Any, monkeypatch: MP) -> None:
+    r = rig({"q": _script(scripted.Idle())})
+
+    async def verify() -> None:
+        cases = (("latch_cancel", False), ("cancel_first", False), ("swallow_ext", True))
+        for name, swallow in cases:
+            task = await _run_direct_case(r, monkeypatch, name, swallow=swallow)
             with pytest.raises(asyncio.CancelledError):
-                await task_e
+                await task
+            assert task.cancelling() == 1
 
-        live_end, task_end = spawn()
-        await entered.wait()
-        live_end.latch(runner._End("stopped"))
-        assert await task_end == (None, 0) and task_end.cancelling() == 0
-
-    r.host.run(verify_all()).result(base.WAIT)
+    r.host.run(verify()).result(base.WAIT)
     _drain(r)

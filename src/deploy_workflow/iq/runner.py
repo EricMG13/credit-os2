@@ -129,13 +129,15 @@ def _cancel_all(waiters: set[asyncio.Future[None]] | None) -> None:
 
 
 async def _drain_self_cancel(task: asyncio.Task[Any]) -> None:
+    """Clear a pending self-cancellation if `client_for` exited before raising CancelledError."""
     try:
         await asyncio.sleep(0)
     except asyncio.CancelledError:
         if task.uncancel() > 0:
             raise
     else:
-        task.uncancel()
+        if task.uncancel() > 0:
+            raise asyncio.CancelledError
 
 
 def _track_wait(live: _Live, task: asyncio.Future[Any] | None) -> None:
