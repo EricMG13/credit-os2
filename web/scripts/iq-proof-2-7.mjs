@@ -184,7 +184,9 @@ async function verifyEvidenceAndDraft(page, endpoint, outDir) {
 }
 
 async function verifyChainsAndViewFirst(page, endpoint, outDir) {
-  const sessReply = await page.context().request.get(new URL("/connected/iq/sessions", endpoint));
+  const sessReply = await page
+    .context()
+    .request.get(new URL("/connected/iq/sessions", endpoint).href);
   assert.equal(sessReply.status(), 200);
   const openSess = (await sessReply.json()).sessions.find((s) => s.state === "open");
   assert.ok(openSess, "Seeded drift chain session exists");
