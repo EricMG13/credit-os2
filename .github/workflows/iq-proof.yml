@@ -19,6 +19,7 @@ on:
       - 'web/scripts/iq-proof-*.mjs'
       - 'web/scripts/iq-chat-proof.mjs'
       - 'proof/iq_*.py'
+      - 'web/src/pages/iq/**'
       - 'web/src/pages/connected/iq/**'
       - 'web/src/pages/connected/report/overview/AnalystViewRow.tsx'
       - 'react_frontend/iq*.py'
@@ -46,8 +47,8 @@ jobs:
           SCRIPT: ${{ inputs.script }}
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
-          [[ "$SCRIPT" =~ ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$ ]] || { echo 'script must match ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$' >&2; exit 1; }
-          [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+          [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" && "$SCRIPT" != "iq-chat-proof.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$' >&2; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.sha }}
@@ -58,8 +59,8 @@ jobs:
           LC_ALL: C
           SCRIPT: ${{ inputs.script }}
         run: |
-          [[ "$SCRIPT" =~ ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$ ]] || { echo 'script must match ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$' >&2; exit 1; }
-          [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+          [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" && "$SCRIPT" != "iq-chat-proof.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+          [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$' >&2; exit 1; }
           [[ ! -L web && ! -L web/scripts && ! -L "web/scripts/$SCRIPT" && -f "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
           [[ "$(realpath -e -- "web/scripts/$SCRIPT")" == "$(realpath -e -- "$GITHUB_WORKSPACE")/web/scripts/$SCRIPT" ]] || { echo "proof script escapes workspace: web/scripts/$SCRIPT" >&2; exit 1; }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -89,16 +90,23 @@ jobs:
           (
             export LC_ALL=C
             [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
-            [[ "$SCRIPT" =~ ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$ ]] || { echo 'script must match ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$' >&2; exit 1; }
-            [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+            [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" && "$SCRIPT" != "iq-chat-proof.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+            [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || { echo 'script must match ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$' >&2; exit 1; }
             [[ ! -L web && ! -L web/scripts && ! -L "web/scripts/$SCRIPT" && -f "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
             [[ "$(realpath -e -- "web/scripts/$SCRIPT")" == "$(realpath -e -- "$GITHUB_WORKSPACE")/web/scripts/$SCRIPT" ]] || { echo "proof script escapes workspace: web/scripts/$SCRIPT" >&2; exit 1; }
             [[ ! -L proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "symlinked proof-artifacts directory" >&2; exit 1; }
           )
           mkdir -p proof-artifacts/iq-proof
           node "web/scripts/$SCRIPT"
-      - name: upload IQ proof artifacts
+      - name: verify no symlinks in proof-artifacts
         if: always() && steps.validate.outcome == 'success'
+        id: check_artifacts
+        run: |
+          [[ ! -L proof-artifacts && -d proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "missing, non-directory, or symlinked proof-artifacts directory" >&2; exit 1; }
+          symlinks=$(find -P proof-artifacts -type l) || { echo "find failed under proof-artifacts" >&2; exit 1; }
+          [[ -z "$symlinks" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
+      - name: upload IQ proof artifacts
+        if: always() && steps.validate.outcome == 'success' && steps.check_artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: iq-proof-${{ inputs.script }}-${{ inputs.sha }}
@@ -138,26 +146,52 @@ jobs:
             [[ "$SCRIPTS_DIR" == "$WORKSPACE_REAL/web/scripts" ]] || { echo "web/scripts escapes workspace" >&2; exit 1; }
             is_valid_script() {
               local name="$1"
-              [[ "$name" =~ ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$ ]] || return 1
-              [[ "$name" != "iq-proof-harness.mjs" && "$name" != "iq-proof-steps.mjs" ]] || return 1
+              [[ "$name" != "iq-proof-harness.mjs" && "$name" != "iq-proof-steps.mjs" && "$name" != "iq-chat-proof.mjs" ]] || return 1
+              [[ "$name" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || return 1
               [[ ! -L "web/scripts/$name" && -f "web/scripts/$name" ]] || return 1
               [[ "$(realpath -e -- "web/scripts/$name")" == "$SCRIPTS_DIR/$name" ]] || return 1
             }
+            add_script() {
+              local name="$1" x
+              is_valid_script "$name" || return 1
+              for x in ${selected[@]+"${selected[@]}"}; do [[ "$x" == "$name" ]] && return 0; done
+              selected+=("$name")
+            }
             force_all=false
             git merge-base "$BASE" "$HEAD" >/dev/null
+            tmp_diff=$(mktemp)
+            trap 'rm -f "$tmp_diff"' EXIT
+            git diff --name-only --no-renames --diff-filter=ACMRTD -z "$BASE...$HEAD" -- web/scripts web/src/pages/iq > "$tmp_diff"
             while IFS= read -r -d '' rel; do
-              [[ -n "$rel" && "$rel" == web/scripts/* && "$rel" != web/scripts/*/* ]] || continue
+              [[ -n "$rel" ]] || continue
               if [[ "$rel" == "web/scripts/iq-proof-harness.mjs" || "$rel" == "web/scripts/iq-proof-steps.mjs" ]]; then
                 force_all=true
                 continue
               fi
-              is_valid_script "${rel#web/scripts/}" && selected+=("${rel#web/scripts/}")
-            done < <(git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- web/scripts)
+              if [[ "$rel" == "web/scripts/iq-chat-proof.mjs" ]]; then
+                for target in iq-proof-1a.mjs iq-proof-2-7.mjs; do
+                  add_script "$target" || { echo "invalid target proof script: $target" >&2; exit 1; }
+                done
+                continue
+              fi
+              if [[ "$rel" == web/src/pages/iq/* ]]; then
+                for target in iq-proof-1a.mjs iq-proof-1b.mjs iq-proof-2-7.mjs; do
+                  add_script "$target" || { echo "invalid target proof script: $target" >&2; exit 1; }
+                done
+                continue
+              fi
+              [[ "$rel" == web/scripts/* && "$rel" != web/scripts/*/* ]] || continue
+              if is_valid_script "${rel#web/scripts/}"; then
+                add_script "${rel#web/scripts/}"
+              fi
+            done < "$tmp_diff"
             if [[ "$force_all" == true ]] || (( ${#selected[@]} == 0 )); then
               selected=()
               for path in web/scripts/*.mjs; do
                 [[ -e "$path" ]] || continue
-                is_valid_script "${path#web/scripts/}" && selected+=("${path#web/scripts/}")
+                if is_valid_script "${path#web/scripts/}"; then
+                  add_script "${path#web/scripts/}"
+                fi
               done
             fi
           fi
@@ -212,8 +246,8 @@ jobs:
           read -r -a script_list <<< "$SCRIPTS"
           (( ${#script_list[@]} > 0 )) || { echo "no scripts passed to runner" >&2; exit 1; }
           for SCRIPT in "${script_list[@]}"; do
-            [[ "$SCRIPT" =~ ^(iq-proof-[a-z0-9]+(-[a-z0-9]+)*|iq-chat-proof)\.mjs$ ]] || { echo "invalid script name: $SCRIPT" >&2; exit 1; }
-            [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+            [[ "$SCRIPT" != "iq-proof-harness.mjs" && "$SCRIPT" != "iq-proof-steps.mjs" && "$SCRIPT" != "iq-chat-proof.mjs" ]] || { echo "helper module is not a proof script: $SCRIPT" >&2; exit 1; }
+            [[ "$SCRIPT" =~ ^iq-proof-[a-z0-9]+(-[a-z0-9]+)*\.mjs$ ]] || { echo "invalid script name: $SCRIPT" >&2; exit 1; }
             [[ ! -L "web/scripts/$SCRIPT" && -f "web/scripts/$SCRIPT" ]] || { echo "missing or symlinked proof script: web/scripts/$SCRIPT" >&2; exit 1; }
             [[ "$(realpath -e -- "web/scripts/$SCRIPT")" == "$WORKSPACE_REAL/web/scripts/$SCRIPT" ]] || { echo "proof script escapes workspace: web/scripts/$SCRIPT" >&2; exit 1; }
             [[ ! -L proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "symlinked proof-artifacts directory" >&2; exit 1; }
@@ -224,7 +258,9 @@ jobs:
         if: always() && steps.select.outputs.has_scripts == 'true'
         id: check_artifacts
         run: |
-          [[ -z "$(find proof-artifacts -type l 2>/dev/null)" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
+          [[ ! -L proof-artifacts && -d proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "missing, non-directory, or symlinked proof-artifacts directory" >&2; exit 1; }
+          symlinks=$(find -P proof-artifacts -type l) || { echo "find failed under proof-artifacts" >&2; exit 1; }
+          [[ -z "$symlinks" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
       - name: upload IQ proof artifacts
         if: always() && steps.select.outputs.has_scripts == 'true' && steps.check_artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
