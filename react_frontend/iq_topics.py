@@ -271,6 +271,32 @@ def _pinned_signal_identities(signal_root: Path) -> tuple[MarketIssuer, ...]:
         )
 
 
+def read_signal_issuers(
+    signal_root: Path | None, groups: Mapping[str, inputs.Issuer]
+) -> tuple[dict[str, tuple[str | None, tuple[str, ...]]], list[signal_issuers.Issuer]]:
+    """Read pinned Signal metadata and unlinked Signal issuers strictly read-only."""
+    if signal_root is None or not (signal_root / "signal" / "signal.db").is_file():
+        return {}, []
+    try:
+        pins = _pinned_signal_identities(signal_root)
+        pmap = {p.key: (p.ticker or None, p.aliases) for p in pins}
+        with closing(signal_store.open_db(signal_root, read_only=True)) as sdb:
+            r = sdb.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+            old = r is not None and int(r[0]) < _ISSUERS_SCHEMA_VERSION
+            s_all = [] if old else list(signal_issuers.every(sdb))
+        seen = {x.name.casefold() for x in groups.values()}
+        unlinked: list[signal_issuers.Issuer] = []
+        for iss in sorted(s_all, key=lambda x: x.name.casefold()):
+            linked = bool(iss.library_key and iss.library_key in groups)
+            if not linked and iss.name.casefold() not in seen:
+                seen.add(iss.name.casefold())
+                unlinked.append(iss)
+        return pmap, unlinked
+    except (sqlite3.Error, OSError, StoreError) as err:
+        _LOG.warning("Signal identities unavailable (%s).", type(err).__name__)
+        return {}, []
+
+
 def _read_identities(
     admitted: AdmittedPublication, signal_root: Path | None
 ) -> tuple[MarketIssuer, ...] | None:

@@ -172,6 +172,7 @@ def _send_step(
         private_pick=req.private_pick,
         accept_private=req.accept_private,
         seat_tokens=req.seat_tokens,
+        flags=req.flags,
         now=now,
     )
     if isinstance(sent, spend.Refused):

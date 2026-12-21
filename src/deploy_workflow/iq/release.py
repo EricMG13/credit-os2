@@ -227,10 +227,12 @@ def release_result(
         if result.origin not in ("host", "sandbox"):
             raise ValueError("invalid tool result origin")
         cites = _result_cites(result)
-        substituted = not labels._files_are_current(db, session_id, cites)
+        current = chat.session(db, session_id)
+        substituted = not labels._files_are_current(
+            db, session_id, cites, session_label=current.label
+        )
         text = labels.FILE_REPLACED if substituted else result.text
         label: chat.Label = "public" if substituted else result.label
-        current = chat.session(db, session_id)
         if label != "public" and current.label == "public":
             return labels.Held(labels.LABEL_CAUSE)
         size = len(text.encode("utf-8"))
