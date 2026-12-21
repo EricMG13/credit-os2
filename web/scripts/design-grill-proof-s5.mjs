@@ -309,9 +309,8 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       assert.ok((await tbl.locator('[data-heatmap="div--2"]').count()) >= 1);
       assert.ok((await tbl.locator('[data-heatmap="seq-3"]').count()) >= 1);
       assert.doesNotMatch(await ws.innerText(), /\bcomputed\b/i);
-      const titles = await ws
-        .locator("[title]:visible")
-        .evaluateAll((els) => els.map((e) => e.title));
+      const titled = ws.locator("[title]:visible");
+      const titles = await titled.evaluateAll((els) => els.map((e) => e.title));
       assert.doesNotMatch(titles.join("\n"), /\bcomputed\b/i);
       const panelId = await activeHeat.getAttribute("aria-controls");
       assert.ok(panelId);

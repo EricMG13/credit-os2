@@ -110,8 +110,8 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     expect(fullFin).toHaveAttribute("aria-selected", "true");
 
     const heat = screen.getByRole("button", { name: "Heatmap" });
-    expect([screen.queryByRole("button", { name: "Display" }), heat.className.includes("shadow-")])
-      .toEqual([null, false]);
+    expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+    expect(heat.className).not.toContain("shadow-");
     expect(heat).toHaveClass("min-h-8", "shrink-0", "border-border-hairline");
     expect(heat.querySelectorAll("svg")).toHaveLength(2);
     fireEvent.click(heat);
@@ -154,8 +154,8 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     const attr = (c: Element | null | undefined) => c?.getAttribute("data-heatmap") ?? null;
     const g = (c: Element | null | undefined) => c?.classList.contains("bg-pastel-green-fill");
     expect([low, high, ow, rt].map(attr)).toEqual(["div-2", "div--2", null, "div-2"]);
-    expect([g(low), g(rt), /Rank 1 of 5 \(1 = best\)/.test(low?.getAttribute("title") ?? "")])
-      .toEqual([true, true, true]);
+    const r1 = /Rank 1 of 5 \(1 = best\)/.test(low?.getAttribute("title") ?? "");
+    expect([g(low), g(rt), r1]).toEqual([true, true, true]);
     const rtW = within(rt as HTMLElement);
     expect(rtW.getByText("15 Jun 2025")).not.toHaveClass("text-text-small-strong");
     const trigger = rtW.getByRole("button", { name: /BB\+.*15 Jun 2025/ });

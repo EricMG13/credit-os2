@@ -6,8 +6,9 @@ import type { QueryRow } from "./workbenchTypes";
 
 export type HeatmapMode = "off" | "relative";
 type Scale = "lower" | "higher" | "sequential";
-const mk = (step: string, rank: number, count: number, tooltip: string, cl?: string, bg?: string) =>
-  ({ className: cl, backgroundColor: bg, step, rank, count, tooltip });
+function mk(step: string, rank: number, count: number, tip: string, cl?: string, bg?: string) {
+  return { className: cl, backgroundColor: bg, step, rank, count, tooltip: tip };
+}
 type CellStyle = ReturnType<typeof mk>;
 const s = (v: string) => new Set(v.split("|"));
 const NON_NEG = s("cp1.ratio.net_lev|cp1.ratio.gross_lev|cp1.ratio.debt_to_cap|cp1.ratio.int_cov");
@@ -95,7 +96,8 @@ export function computeScreenerHeatmap(p: {
       return Boolean(x && y && compareDecimal(x.val, y.val) === 0);
     };
     if (same(0, n - 1)) continue;
-    for (let i = 0; i < n; ) {
+    let i = 0;
+    while (i < n) {
       let j = i + 1;
       while (j < n && same(i, j)) j += 1;
       const styled = styleFor(scale, i + j - 1, 2 * (n - 1), i, j, label);
