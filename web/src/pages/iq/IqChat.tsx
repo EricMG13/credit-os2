@@ -499,9 +499,7 @@ export function IqChat({
     setWf((w) => {
       const ev = w.ev && w.ev.topicsKey === nextTopicsKey ? w.ev : null;
       const plan =
-        w.plan && (w.plan.topicsKey === null || w.plan.topicsKey === nextTopicsKey)
-          ? w.plan
-          : null;
+        w.plan && (w.plan.topicsKey === null || w.plan.topicsKey === nextTopicsKey) ? w.plan : null;
       return ev === w.ev && plan === w.plan ? w : { ...w, ev, plan };
     });
   }
