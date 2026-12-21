@@ -152,6 +152,13 @@ def _serialize_row(row: object) -> tuple[str, str, str, str, str | None, str | N
     return claim_id, kind, body, row.issuer_key, row.metric, row.period_kind, end_text
 
 
+def _ensure_claim_sets_table(db: sqlite3.Connection) -> None:
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'theme_claim_sets'"
+    ).fetchone():
+        db.execute("CREATE TABLE theme_claim_sets (version_id INTEGER PRIMARY KEY)")
+
+
 def save(
     db: sqlite3.Connection,
     version_id: int,
@@ -166,15 +173,27 @@ def save(
     prepared = [_serialize_row(row) for row in rows]
     if len({item[0] for item in prepared}) != len(prepared):
         raise ValueError("Duplicate claim id.")
-    if db.execute("SELECT 1 FROM theme_claims WHERE version_id = ? LIMIT 1", (vid,)).fetchone():
-        raise ValueError("Claims already saved for this version.")
     db.execute("SAVEPOINT iq_theme_claims_save")
     try:
-        db.executemany(
-            "INSERT INTO theme_claims (version_id, position, claim_id, kind, body,"
-            " issuer_key, metric, period_kind, period_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [(vid, position, *fields) for position, fields in enumerate(prepared)],
+        _ensure_claim_sets_table(db)
+        already = (
+            db.execute(
+                "SELECT 1 FROM theme_claim_sets WHERE version_id = ? LIMIT 1", (vid,)
+            ).fetchone()
+            or db.execute(
+                "SELECT 1 FROM theme_claims WHERE version_id = ? LIMIT 1", (vid,)
+            ).fetchone()
         )
+        if already:
+            raise ValueError("Claims already saved for this version.")
+        db.execute("INSERT INTO theme_claim_sets (version_id) VALUES (?)", (vid,))
+        if prepared:
+            db.executemany(
+                "INSERT INTO theme_claims (version_id, position, claim_id, kind, body,"
+                " issuer_key, metric, period_kind, period_end)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(vid, position, *fields) for position, fields in enumerate(prepared)],
+            )
     except BaseException:
         if db.in_transaction:
             db.execute("ROLLBACK TO SAVEPOINT iq_theme_claims_save")

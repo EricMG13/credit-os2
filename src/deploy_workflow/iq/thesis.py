@@ -31,6 +31,7 @@ DDL: tuple[str, ...] = (
             n INTEGER NOT NULL CHECK (n >= 1),
             text TEXT NOT NULL,
             issuers TEXT NOT NULL,
+            topic_ids TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL,
             UNIQUE (idea_id, n)
         )
@@ -117,6 +118,21 @@ def versions(db: sqlite3.Connection, idea_id: int) -> tuple[ThesisVersion, ...]:
         ThesisVersion(row[0], row[1], row[2], row[3], tuple(json.loads(row[4])), row[5])
         for row in rows
     )
+
+
+def version_topics(db: sqlite3.Connection, version_id: int) -> tuple[int, ...]:
+    """Return the immutable topic IDs snapshotted when ``version_id`` was written."""
+    if not _positive_id(version_id):
+        raise LookupError("Thesis version not found.")
+    row = db.execute(
+        "SELECT topic_ids FROM thesis_versions WHERE id = ?", (version_id,)
+    ).fetchone()
+    if row is None:
+        raise LookupError("Thesis version not found.")
+    loaded = json.loads(row[0])
+    if not isinstance(loaded, list) or not all(_positive_id(topic) for topic in loaded):
+        raise InvalidValue("topic_ids")
+    return tuple(loaded)
 
 
 def _require_transaction(db: sqlite3.Connection) -> None:
@@ -230,10 +246,17 @@ def add_version(  # noqa: PLR0913 - signature fixed by plan Task 4
     keys = _issuer_list(issuers)
     updated = _update(db, current, now)
     row = db.execute(
-        "INSERT INTO thesis_versions (idea_id, n, text, issuers, created_at)"
-        " SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM thesis_versions WHERE idea_id = ?"
+        "INSERT INTO thesis_versions (idea_id, n, text, issuers, topic_ids, created_at)"
+        " SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ?, ? FROM thesis_versions WHERE idea_id = ?"
         " RETURNING id, n",
-        (current.id, text, json.dumps(keys), updated.updated_at, current.id),
+        (
+            current.id,
+            text,
+            json.dumps(keys),
+            json.dumps(current.topic_ids),
+            updated.updated_at,
+            current.id,
+        ),
     ).fetchone()
     return updated, ThesisVersion(row[0], current.id, row[1], text, keys, updated.updated_at)
 

@@ -176,7 +176,10 @@ def _send_step(
         now=now,
     )
     if isinstance(sent, spend.Refused):
-        if step.state != "stopped":
+        can_refresh = (
+            step.cause != "interrupted" and sent.cause != "interrupted" and step.cause != sent.cause
+        )
+        if step.state != "stopped" or can_refresh:
             db.execute(_UP_ST_C, ("stopped", sent.cause, ch.id, step.idx))
         ch_st, res_st, cause, a_id, h_id = "stopped", "refused", sent.cause, None, None
     else:
