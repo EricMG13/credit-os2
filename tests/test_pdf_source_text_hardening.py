@@ -57,6 +57,25 @@ def test_conflicting_hashed_source_register_rejects_inline_filename(
     assert chip["kind"] == "gap" and "different hashes" in chip["reason"]
 
 
+def test_two_column_conflicting_hashed_source_register_rejects_inline_filename(
+    sources: Path, launch: s1.Launch
+) -> None:
+    name = "annual0.pdf"
+    digest = _sha(s1._write_pdf(sources, name))
+    header = "### T2 — Source register\n\n| File | sha256 |\n| --- | --- |\n"
+    valid = f"| {name} | {digest} |\n"
+    conflict = f"| {name} | {'0' * 64} |\n"
+    run = launch().directory
+    with reuse(Derived()):
+        (verified,) = s1._published_chips(run, header + valid, name)
+        (gap,) = s1._published_chips(run, header + conflict + valid, name)
+    assert verified["hash_matches_inventory"] is True
+    assert gap["kind"] == "gap"
+    assert gap["reason"] == "two inventory keys hold this file with different hashes"
+    assert gap["excerpt"] is None
+    assert gap["hash_matches_inventory"] is None
+
+
 def test_source_text_reason_keeps_permission_error_type(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

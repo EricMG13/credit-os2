@@ -25,6 +25,7 @@ from deploy_workflow.module_display_names import PATHWAY_MODULE_NAMES
 EXCERPT = 600
 NOT_SUPPLIED = "Not supplied"
 NO_PAGE = "no page"
+HASH_CONFLICT = "two inventory keys hold this file with different hashes"
 NUMBER = re.compile(r"[-−]?\d[\d,]*(?:\.\d+)?")
 QUOTE = re.compile(r"“([^”]+)”")
 BRACKET = re.compile(r"\[(CP-[0-9A-Z]+):\s*([A-Z]\d{1,2}(?:\s*[,;]\s*[A-Z]\d{1,2})*)\s*\]")
@@ -162,8 +163,7 @@ class KeyIndex(NamedTuple):
         word = " ".join(written.split())
         if word in self.exact:
             target = self.exact[word]
-            ambiguous = "two inventory keys hold this file with different hashes"
-            return Resolved(target, ambiguous if target is None else None, word)
+            return Resolved(target, HASH_CONFLICT if target is None else None, word)
         candidates = self.prefixes.get(word, ())
         if not candidates:
             if re.fullmatch(WEB_KEY, word):
@@ -175,11 +175,14 @@ class KeyIndex(NamedTuple):
             fits = ", ".join(repr(c) for c in candidates)
             note = f"alias '{word}' fits {fits}; {MODULE_NAMES['CP-0']} roles leave {left}"
             return Resolved(None, note, word)
-        skipped = [c for c in candidates if c != chosen[0]]
-        note = f"alias '{word}' → '{chosen[0]}'"
+        key = chosen[0]
+        if self.exact[" ".join(key.split())] is None:
+            return Resolved(None, HASH_CONFLICT, word)
+        skipped = [c for c in candidates if c != key]
+        note = f"alias '{word}' → '{key}'"
         if skipped:
             note += f" ({', '.join(skipped)} marked alternate in {MODULE_NAMES['CP-0']})"
-        return Resolved(chosen[0], note, word)
+        return Resolved(key, note, word)
 
 
 # A listed file name ("report.pdf") is whole: no file-name character, nor a word and a space, may
@@ -195,11 +198,12 @@ FILE_START = r"(?<![\w.\-/\s])\s*"
 def key_index(
     keys: tuple[str, ...],
     alternates: frozenset[str] = frozenset(),
-    file_keys: tuple[tuple[str, str | None], ...] = (),
+    aliases: tuple[tuple[str, str | None], ...] = (),
 ) -> KeyIndex:
     """The page-citation pattern for one run: keys are the inventory's, longest first, exact. A key
     that ends in an extension (``FILE_KEY``), whichever inventory section it came from, takes the
-    strict start of ``FILE_START`` and registers no word-prefix alias; any other key keeps both."""
+    strict start of ``FILE_START`` and registers no word-prefix alias; any other key keeps both.
+    Aliases add filename bindings or mark a phrase ambiguous when the target is None."""
     exact: dict[str, str | None] = {}
     prefixes: dict[str, list[str]] = {}
     for key in keys:
@@ -211,8 +215,8 @@ def key_index(
             continue
         for n in range(1, len(words)):
             prefixes.setdefault(" ".join(words[:n]), []).append(key)
-    for file, target in file_keys:
-        phrase = " ".join(file.split())
+    for alias, target in aliases:
+        phrase = " ".join(alias.split())
         if target is None:
             exact[phrase] = None
         else:
@@ -332,8 +336,9 @@ def basis_file_locators(
             result.append(locator("gap", page=first, page_end=last, label=label, note=note))
         elif (key := files[file]) is None:
             label = f"{file} p.{span} · ambiguous"
-            note = "two inventory keys hold this file with different hashes"
-            result.append(locator("gap", page=first, page_end=last, label=label, note=note))
+            result.append(
+                locator("gap", page=first, page_end=last, label=label, note=HASH_CONFLICT)
+            )
         else:
             result.append(locator("issuer_page", source=key, page=first, page_end=last))
     return result
@@ -507,9 +512,11 @@ def _inventory_tables(
 
 
 class Inventory(dict[str, tuple[str, str]]):
-    """key -> (file, sha256), with the keys CP-0's roles mark alternate."""
+    """key -> (file, sha256), with alternate keys and contradictory file and key hashes."""
 
     alternates: frozenset[str] = frozenset()
+    conflicts: frozenset[str] = frozenset()
+    conflicting_keys: frozenset[str] = frozenset()
 
 
 LISTED_SOURCE = re.compile(r"^[-*] (?P<file>\S.*?) (?P<sha>[0-9a-fA-F]{64})\s*$")
@@ -551,21 +558,34 @@ def inventory(
     result = Inventory()
     result.alternates = inventory_alternates(cp0_sections)
     filenames: dict[str, tuple[str, str]] = {}
+    conflicts: set[str] = set()
+    conflicting_keys: set[str] = set()
     for columns, rows in _inventory_tables(cp0_sections):
         last = max(columns.file, columns.key, columns.sha)
         for cells in rows:
             if len(cells) <= last or not (file := _table_cell(cells[columns.file])):
                 continue
             key = _table_cell(cells[columns.key]) or file
-            result[key] = entry = (file, _table_cell(cells[columns.sha]))
+            sha = _table_cell(cells[columns.sha])
+            previous = result.get(key)
+            if previous is not None and (
+                key in conflicting_keys or normal_hash(previous[1]) != normal_hash(sha)
+            ):
+                conflicts.update((previous[0], file))
+                conflicting_keys.add(key)
+            result[key] = entry = (file, sha)
             if columns.register:
-                filenames.setdefault(file, entry)
+                registered = filenames.setdefault(file, entry)
+                if normal_hash(registered[1]) != normal_hash(sha):
+                    conflicts.add(file)
     for file, entry in filenames.items():
         result.setdefault(file, entry)
     named = {file for file, _ in result.values()}
     for file, sha in sources_rows(cp0_sections):
         if file not in named and file not in result and (available is None or file in available):
             result[file] = (file, sha)
+    result.conflicts = frozenset(conflicts)
+    result.conflicting_keys = frozenset(conflicting_keys)
     return result
 
 
@@ -822,7 +842,9 @@ class Pages:
     ) -> None:
         self.inv = inv
         self.news_pack_ids = news_pack_ids
-        self.files: dict[str, str | None] = {}
+        conflicts: frozenset[str] = getattr(inv, "conflicts", frozenset())
+        conflicting_keys: frozenset[str] = getattr(inv, "conflicting_keys", frozenset())
+        self.files: dict[str, str | None] = {file: None for file in sorted(conflicts)}
         for key, (file, sha) in inv.items():
             kept = self.files.setdefault(file, key)
             if kept is not None and normal_hash(inv[kept][1]) != normal_hash(sha):
@@ -832,7 +854,10 @@ class Pages:
             for file, key in self.files.items()
             if (key is None or file not in inv) and FILE_KEY.search(file)
         )
-        self.index = key_index(tuple(inv), getattr(inv, "alternates", frozenset()), file_keys)
+        blocked_keys = tuple((key, None) for key in sorted(conflicting_keys))
+        self.index = key_index(
+            tuple(inv), getattr(inv, "alternates", frozenset()), file_keys + blocked_keys
+        )
         self.folder = run_dir / "source-text"
         raw, _, _ = _workflow_bytes(run_dir) if workflow is None else workflow
         record = _workflow_record(raw)
@@ -1074,7 +1099,9 @@ class RunChips:
         self.inv = inv
         self.news_pack_ids = news_pack_ids
         alternates: frozenset[str] = getattr(inv, "alternates", frozenset())
-        self.inventory = (tuple(inv.items()), tuple(sorted(alternates)))
+        conflicts: frozenset[str] = getattr(inv, "conflicts", frozenset())
+        conflicting_keys: frozenset[str] = getattr(inv, "conflicting_keys", frozenset())
+        self.inventory = (tuple(inv.items()), alternates, conflicts, conflicting_keys)
         self.states: dict[str, SourceState] = {}
         self.workflow = _workflow_bytes(run_dir)
 
