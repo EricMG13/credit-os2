@@ -5,7 +5,9 @@ from zipfile import ZipFile
 
 import pytest
 
+from tests import test_repo_rules
 from tests.test_package_react_windows import package_react_windows, validate_source
+from tests.test_repo_rules import is_credential_file
 
 _PLACEHOLDER = b"window.DATA = null;\n"
 _OUTPUTS = (
@@ -82,3 +84,58 @@ def test_validate_source_keeps_non_credential_lookalikes(entry):
     with ZipFile(payload, "w") as source:
         source.writestr(entry, "fine")
         validate_source(source)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("src/secret.pfx", True),
+        ("keys/truststore.jks", True),
+        ("keys/id_ed25519", True),
+        ("keys/id_ed25519.pub", True),
+        ("keys/id_ecdsa", True),
+        ("keys/id_ecdsa.pub", True),
+        ("keys/id_dsa", True),
+        ("keys/id_dsa.pub", True),
+        (".netrc", True),
+        ("sub/.npmrc", True),
+        ("sub/.pypirc", True),
+        ("ID_ED25519", True),
+        ("deploy/CERT.PFX", True),
+        ("src/secret.p12", True),
+        ("keys/id_rsa", True),
+        ("keys/id_rsa.pub", True),
+        ("src/credentials.json", True),
+        ("a/credentials.prod.json", True),
+        ("private/a.txt", True),
+        (".copilot-home/t", True),
+        (".env", True),
+        (".ENV", True),
+        ("web/.env.local", True),
+        ("sub/.env.prod", True),
+        (".env.example", False),
+        ("web/.env.example", False),
+        ("sub/.ENV.EXAMPLE", False),
+        ("tests/fixtures/credentials_schema.json", False),
+        ("src/x/id_rsa_test.py", False),
+        ("src/x/id_ed25519_test.py", False),
+        ("src/private.py", False),
+        ("docs/env.md", False),
+    ],
+)
+def test_credential_archive_filter_matches_repo_rules(path: str, expected: bool) -> None:
+    archive_unsafe = package_react_windows._is_unsafe_archive_path(
+        path, is_symlink=False, reject_web_dist=True
+    )
+    assert is_credential_file(path) is expected
+    assert archive_unsafe is expected
+
+
+def test_credential_constants_match_repo_rules() -> None:
+    assert set(package_react_windows.CREDENTIAL_SUFFIXES) == set(
+        test_repo_rules._CREDENTIAL_SUFFIXES
+    )
+    assert package_react_windows.CREDENTIAL_SUFFIXES == test_repo_rules._CREDENTIAL_SUFFIXES
+    assert package_react_windows.CREDENTIAL_DIRS == test_repo_rules._CREDENTIAL_DIRS
+    assert package_react_windows.CREDENTIAL_SSH_KEYS == test_repo_rules._CREDENTIAL_SSH_KEYS
+    assert package_react_windows.CREDENTIAL_NAMES == test_repo_rules._CREDENTIAL_FILENAMES

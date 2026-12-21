@@ -127,3 +127,24 @@ def test_declared_wide_charset_without_bom_or_nul_is_ignored(charset: str) -> No
     body = b"<html><body>\n<p>\nPublished: 2027-01-05\n</p></body></html>"
     headers = {"Content-Type": f"text/html; charset={charset}"}
     assert webfetch.locate_published(headers, body) == (date(2027, 1, 5), webfetch.SOURCE_BODY)
+
+
+def test_earlier_or_invalid_published_line_does_not_mask_post_cutoff_date() -> None:
+    earlier_then_later = b"Published: 2025-01-10\nBody\nPublished: 2027-01-05\n"
+    assert webfetch.locate_published({}, earlier_then_later) == (
+        date(2027, 1, 5),
+        webfetch.SOURCE_BODY,
+    )
+    invalid_then_later = b"Published: 2025-02-30\nBody\nPublished: 2027-01-05\n"
+    assert webfetch.locate_published({}, invalid_then_later) == (
+        date(2027, 1, 5),
+        webfetch.SOURCE_BODY,
+    )
+    html_earlier_then_later = (
+        b"<html><body><div>Published: 2025-01-10</div>"
+        b"<div>Published: 2027-01-05</div></body></html>"
+    )
+    assert webfetch.locate_published(HTML, html_earlier_then_later) == (
+        date(2027, 1, 5),
+        webfetch.SOURCE_BODY,
+    )

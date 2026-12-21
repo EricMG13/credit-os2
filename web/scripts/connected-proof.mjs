@@ -53,6 +53,7 @@ import {
 } from "./parallel-run-fixture.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { proofBrowsers } from "./proof-browsers.mjs";
+import { parseProofShard } from "./proof-shard.mjs";
 import {
   assertManifestMatches,
   builtBundleHashes,
@@ -64,16 +65,7 @@ import {
 
 // CREDIT_OS_PROOF_SHARD="i/n" runs every n-th test (round-robin by registration order). Each test
 // starts its own service and browser, so the tests share no state; unset runs all of them.
-const [shardIndex, shardCount] = (process.env.CREDIT_OS_PROOF_SHARD ?? "1/1")
-  .split("/")
-  .map(Number);
-assert.ok(
-  Number.isInteger(shardIndex) &&
-    Number.isInteger(shardCount) &&
-    shardIndex >= 1 &&
-    shardIndex <= shardCount,
-  "CREDIT_OS_PROOF_SHARD must look like 2/4",
-);
+const [shardIndex, shardCount] = parseProofShard();
 let registeredTests = 0;
 const test = (...args) =>
   registeredTests++ % shardCount === shardIndex - 1 ? nodeTest(...args) : undefined;

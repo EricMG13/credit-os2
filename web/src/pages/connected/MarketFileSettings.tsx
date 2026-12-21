@@ -1144,8 +1144,8 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
         >
           Purge stored RV history
         </Button>
-        <Feedback message={message} error={error} />
       </div>
+      <Feedback message={message} error={error} />
       <p className="text-small text-text-small-strong">
         Changes to retention take effect immediately.
       </p>

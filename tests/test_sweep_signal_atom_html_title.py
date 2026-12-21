@@ -16,10 +16,9 @@ def _title(attrs: str, text: str) -> str:
     return parse_feed(body)[0].title
 
 
-def test_html_title_reads_as_plain_text() -> None:
-    assert (
-        _title(' type="html"', "Moody&amp;#8217;s &lt;b&gt;cuts&lt;/b&gt;") == "Moody\u2019s cuts"
-    )
+@pytest.mark.parametrize("attrs", [' type="html"', ' type="HTML"'])
+def test_html_title_reads_as_plain_text(attrs: str) -> None:
+    assert _title(attrs, "Moody&amp;#8217;s &lt;b&gt;cuts&lt;/b&gt;") == "Moody\u2019s cuts"
 
 
 @pytest.mark.parametrize("attrs", ["", ' type="text"'])

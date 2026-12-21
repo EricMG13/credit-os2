@@ -21,19 +21,44 @@ function nameSentence(names: readonly string[]) {
   return names.length < 2 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
 }
 
+/** Whether two module arrays carry the same ids, regardless of order. */
+function sameModules(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.every((id, at) => id === right[at]);
+}
+
 /**
  * The modules of a custom selection: every module the analyst may choose, by reader name, with what
  * it answers and what it needs first. The rules add what a chosen module needs, say why, and hold
  * the two every run opens with. Three presets set the choice.
+ *
+ * `view.chooseModules` must update `view.modules` with the emitted ids (order may be normalized):
+ * external replacements to a different module set clear `phaseAdded`, while an ignored call or an
+ * external reset to the identical module set cannot be distinguished without a reset revision.
  */
-export function CustomPicker({ view }: { view: IntakeView }) {
+export function CustomPicker({ view }: { view: Pick<IntakeView, "modules" | "chooseModules"> }) {
   const prefix = useId();
   const done = complete(view.modules);
   // Parents only a phase tick put in the list: they return to "Added" when its last phase is cleared.
   const [phaseAdded, setPhaseAdded] = useState<ReadonlySet<string>>(new Set());
-  const choose = (modules: string[]) => {
-    setPhaseAdded(new Set());
+  const [prevModules, setPrevModules] = useState(view.modules);
+  const [lastEmitted, setLastEmitted] = useState<readonly string[]>(view.modules);
+  if (view.modules !== prevModules) {
+    setPrevModules(view.modules);
+    if (!sameModules(view.modules, lastEmitted)) {
+      setLastEmitted(view.modules);
+      if (phaseAdded.size > 0) setPhaseAdded(new Set());
+    }
+  }
+  const emit = (modules: string[], nextPhaseAdded: ReadonlySet<string>) => {
+    setPhaseAdded(nextPhaseAdded);
+    setLastEmitted(modules);
     view.chooseModules(modules);
+  };
+  const choosePreset = (modules: string[]) => {
+    emit(modules, new Set());
   };
   return (
     <fieldset className="grid min-w-0 gap-3 lg:col-span-2">
@@ -48,7 +73,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
             color="secondary"
             size="sm"
             onPress={() => {
-              choose([...preset.modules]);
+              choosePreset([...preset.modules]);
             }}
           >
             {preset.name}
@@ -84,7 +109,13 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                         (id) => id !== module.id && !phaseIds.includes(id),
                       );
                       if (event.target.checked) next.push(module.id);
-                      choose(next);
+                      let nextPhaseAdded = phaseAdded;
+                      if (phaseAdded.has(module.id)) {
+                        const trimmed = new Set(phaseAdded);
+                        trimmed.delete(module.id);
+                        nextPhaseAdded = trimmed;
+                      }
+                      emit(next, nextPhaseAdded);
                     }}
                   />
                   {moduleName(module.id, NAME)}
@@ -116,8 +147,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
                         aria-describedby={`${prefix}-${String(at)}-phase-${String(phaseAt)}`}
                         onChange={() => {
                           const next = togglePhase(view.modules, module.id, phase.id, phaseAdded);
-                          setPhaseAdded(phaseAddedAfter(view.modules, next, module.id, phaseAdded));
-                          view.chooseModules(next);
+                          emit(next, phaseAddedAfter(view.modules, next, module.id, phaseAdded));
                         }}
                       />
                       {phase.name}

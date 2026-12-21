@@ -5,8 +5,13 @@ describe("LoadingIndicator", () => {
   it("is a status region named by its label, with the spinner drawing hidden", () => {
     render(<LoadingIndicator label="Waiting for the first module" />);
     const region = screen.getByRole("status", { name: "Waiting for the first module" });
-    expect(region.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-    expect(region.querySelector("svg")).toHaveClass("animate-spin");
+    const svg = region.querySelector("svg");
+    expect(svg).toHaveAttribute("aria-hidden", "true");
+    expect(svg).not.toHaveClass("animate-spin");
+    const wrapper = svg?.parentElement;
+    expect(wrapper?.tagName).toBe("SPAN");
+    expect(wrapper).toHaveAttribute("aria-hidden", "true");
+    expect(wrapper).toHaveClass("animate-spin");
   });
 
   it("keeps the label in the region as text a screen reader can announce (D-43)", () => {

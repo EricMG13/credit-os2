@@ -194,4 +194,19 @@ describe("scroll on a route change", () => {
     await follow(CHANGES);
     expect(offset()).toBe(0);
   });
+
+  it("registers #main's scroll listener as passive", () => {
+    const addSpy = vi.spyOn(HTMLElement.prototype, "addEventListener");
+    try {
+      open(OVERVIEW);
+      const main = screen.getByRole("main");
+      expect(main.id).toBe("main");
+      const scrollCalls = addSpy.mock.calls.filter(
+        (args, index) => addSpy.mock.contexts[index] === main && args[0] === "scroll",
+      );
+      expect(scrollCalls.map(([, , options]) => options)).toEqual([{ passive: true }]);
+    } finally {
+      addSpy.mockRestore();
+    }
+  });
 });

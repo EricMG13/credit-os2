@@ -25,22 +25,44 @@ const run = {
   reason: "",
 };
 
-function serve(body: unknown, status = 200) {
+type RouteReply = { body: unknown; status?: number } | (() => Response | Promise<Response>);
+let unexpectedFetchUrls: string[] = [];
+
+function serveRoutes(routes: Record<string, RouteReply>) {
+  const table = new Map(Object.entries(routes));
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (new URL(url, "http://localhost").pathname === "/connected/reports") {
-        return Promise.resolve(Response.json({ reports: [] }));
+      const { pathname } = new URL(url, "http://localhost");
+      const reply = table.get(pathname);
+      if (!reply) {
+        unexpectedFetchUrls.push(pathname);
+        return Promise.reject(new Error(`Unexpected fetch URL: ${pathname}`));
       }
-      return Promise.resolve(Response.json(body, { status }));
+      if (typeof reply === "function") {
+        return Promise.resolve(reply());
+      }
+      return Promise.resolve(Response.json(reply.body, { status: reply.status ?? 200 }));
     }),
   );
 }
 
+function serve(body: unknown, status = 200) {
+  serveRoutes({
+    [`/connected/activity/${ID}`]: { body, status },
+    "/connected/activity": { body, status },
+    "/connected/reports":
+      status >= 200 && status < 300 ? { body: { reports: [] }, status } : { body, status },
+  });
+}
+
 afterEach(() => {
+  const unexpected = unexpectedFetchUrls;
+  unexpectedFetchUrls = [];
   cleanup();
   vi.unstubAllGlobals();
+  expect(unexpected).toEqual([]);
 });
 
 describe("Run progress layout", () => {
@@ -825,5 +847,25 @@ describe("Run activity: what is in flight leads the page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "1 run record could not be read and is not listed.",
     );
+  });
+
+  it("propagates non-200 status to /connected/reports and rejects unexpected URLs", async () => {
+    serve({ error: "unavailable" }, 503);
+    const reportsReply = await fetch("/connected/reports");
+    expect(reportsReply.status).toBe(503);
+    await expect(fetch("/connected/unexpected")).rejects.toThrow(
+      "Unexpected fetch URL: /connected/unexpected",
+    );
+    expect(unexpectedFetchUrls).toEqual(["/connected/unexpected"]);
+    unexpectedFetchUrls = [];
+  });
+
+  it("surfaces the completed-runs warning when /connected/reports returns non-200", async () => {
+    serveRoutes({
+      "/connected/activity": { body: base },
+      "/connected/reports": { body: { error: "unavailable" }, status: 503 },
+    });
+    render(<ConnectedApp path="/runs" mode="live" />);
+    expect(await screen.findByText("Completed runs could not be loaded")).toBeVisible();
   });
 });

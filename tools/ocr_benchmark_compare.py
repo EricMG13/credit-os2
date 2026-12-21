@@ -1028,13 +1028,50 @@ def run_repo_checks_on_handoffs(
     }
 
 
+def _validate_workflow_json(workflow_path: Path, run_dir: Path) -> str | None:
+    if not workflow_path.is_file():
+        return f"compare: run has no workflow.json: {run_dir}"
+    try:
+        parsed = json.loads(workflow_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        return f"compare: cannot read workflow.json in {run_dir}: {exc}"
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return f"compare: invalid workflow.json in {run_dir}: {exc}"
+    if not isinstance(parsed, dict):
+        return f"compare: workflow.json must be a JSON object in {run_dir}"
+    return None
+
+
+def _validate_calls_jsonl(calls_path: Path, run_dir: Path) -> str | None:
+    if not calls_path.is_file():
+        return f"compare: run has no live/calls.jsonl: {run_dir}"
+    has_dict_row = False
+    try:
+        with calls_path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                parsed = json.loads(line)
+                if isinstance(parsed, dict):
+                    has_dict_row = True
+    except OSError as exc:
+        return f"compare: cannot read live/calls.jsonl in {run_dir}: {exc}"
+    except json.JSONDecodeError as exc:
+        return f"compare: invalid live/calls.jsonl in {run_dir}: {exc}"
+    if not has_dict_row:
+        return f"compare: run has empty live/calls.jsonl: {run_dir}"
+    return None
+
+
 def compare_input_refusal(run_dirs: Sequence[Path], module_golden: Path | None) -> str | None:
     """Why the comparison cannot honestly run, or None: a missing input is not a zero-cost run."""
     for run_dir in run_dirs:
         if not run_dir.is_dir():
             return f"compare: run is not a directory: {run_dir}"
-        if not (run_dir / "live" / "calls.jsonl").is_file():
-            return f"compare: run has no live/calls.jsonl: {run_dir}"
+        if reason := _validate_workflow_json(run_dir / "workflow.json", run_dir):
+            return reason
+        if reason := _validate_calls_jsonl(run_dir / "live" / "calls.jsonl", run_dir):
+            return reason
     if module_golden is not None and not module_golden.is_file():
         return f"compare: --module-golden is not a file: {module_golden}"
     return None

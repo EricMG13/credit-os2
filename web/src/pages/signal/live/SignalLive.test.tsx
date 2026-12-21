@@ -58,7 +58,8 @@ describe("arriving", () => {
     await title("For you");
     expect(headlines()).toEqual([CORVANE]);
     expect(service.signalCalls()).toEqual([READ]);
-    const [path, init] = vi.mocked(fetch).mock.calls[0] ?? [];
+    const [path, init] =
+      vi.mocked(fetch).mock.calls.find(([url]) => url === "/signal/api/snapshot?format=2") ?? [];
     expect(path).toBe("/signal/api/snapshot?format=2");
     expect(init).toMatchObject({ cache: "no-store" });
     expect(init?.signal).toBeInstanceOf(AbortSignal);

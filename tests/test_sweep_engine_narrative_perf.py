@@ -128,3 +128,28 @@ def test_two_ledgers_interleaved_never_share_a_result(inputs):
     assert validate_narrative_review(mixed, review) == (
         "Narrative catalogue differs from its prior registers",
     )
+
+
+def test_catalogue_cache_evicts_by_byte_budget_and_clears(inputs, count_adds, monkeypatch):
+    other = _other_ledger(inputs)
+    narrative.clear_catalogue_cache()
+    assert len(narrative._catalogue_cache) == 0
+
+    first = narrative._catalogue(inputs.ledger)
+    first_size = narrative._catalogue_entry_bytes(inputs.ledger.model_dump_json(), first)
+    monkeypatch.setattr(narrative, "_CATALOGUE_CACHE_MAX_BYTES", first_size + 1)
+
+    narrative.clear_catalogue_cache()
+    assert narrative._catalogue(inputs.ledger) == first
+    assert len(narrative._catalogue_cache) == 1
+
+    second = narrative._catalogue(other)
+    assert len(narrative._catalogue_cache) == 1
+    assert narrative._catalogue_cache[other.model_dump_json()][0] == second
+
+    del count_adds[:]
+    assert narrative._catalogue(inputs.ledger) == first
+    assert len(count_adds) == len(first)
+
+    narrative.clear_catalogue_cache()
+    assert len(narrative._catalogue_cache) == 0

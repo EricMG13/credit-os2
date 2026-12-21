@@ -105,22 +105,25 @@ def from_period_table(sections: list[dict[str, Any]]) -> tuple[list[Period], lis
         return [], [{"period": None, "reason": NO_END}]
     found: list[Period] = []
     left: list[dict[str, Any]] = []
-    ends: dict[str, set[str]] = {}
+    ends: dict[str, set[date | str]] = {}
     for row in chosen[0]["rows"]:
-        ends.setdefault(row["cells"][0], set()).add(row["cells"][2])
-    for label, texts in ends.items():
+        cell = row["cells"][2].strip()
+        parsed = _end(cell)
+        ends.setdefault(row["cells"][0], set()).add(parsed if parsed is not None else cell)
+    for label, values in ends.items():
         kind = label_kind(label)
-        end = _end(next(iter(texts)))
         if kind is None:
             left.append({"period": label, "reason": NO_KIND})
         elif kind in NOT_GROUPED:
             left.append({"period": label, "reason": f"{kind} periods are not grouped"})
-        elif len(texts) > 1:
+        elif len(values) > 1:
             left.append({"period": label, "reason": "end date conflicting"})
-        elif end is None:
-            left.append({"period": label, "reason": NO_END})
         else:
-            found.append(Period(label, kind, end))
+            end = next(iter(values))
+            if not isinstance(end, date):
+                left.append({"period": label, "reason": NO_END})
+            else:
+                found.append(Period(label, kind, end))
     return found, left
 
 

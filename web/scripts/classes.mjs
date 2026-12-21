@@ -152,6 +152,15 @@ function sourceFiles(dir) {
   });
 }
 
+export function readFolderCss(folder) {
+  const found = readdirSync(folder).filter((name) => name.endsWith(".css"));
+  found.sort();
+  if (found.length === 0) {
+    throw new Error(`no .css file in ${folder}: run \`npm run build\``);
+  }
+  return found.map((name) => readFileSync(path.join(folder, name), "utf8")).join("\n");
+}
+
 // One message per class with no rule; an empty list means every class is covered. `allowed` lists
 // strings that are not classes, each with its reason in the caller.
 export function classProblems(srcDir, css, allowed) {

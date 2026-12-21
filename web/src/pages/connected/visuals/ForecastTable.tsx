@@ -1,4 +1,5 @@
 import { displayNumber } from "@/utils/displayNumber";
+import { uniqueKey } from "@/utils/uniqueKey";
 import { formatForecastCellValue } from "./forecastCellFormat";
 import { Fragment, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -173,82 +174,92 @@ function ForecastRows({
   source?: ForecastSource;
   evidenceOnlyQualifications?: boolean;
 }) {
+  const seenRows = new Map<string, number>();
   return (
     <tbody>
-      {rows.map((row, index) => (
-        <Fragment key={index}>
-          {row.band && rows[index - 1]?.band !== row.band && (
-            <tr className="bg-surface-subtle">
-              <th colSpan={grid.columns.length + 1} className="px-3 py-2 text-left">
-                {row.band}
-              </th>
-            </tr>
-          )}
-          <tr
-            data-trace-item={source ? true : undefined}
-            className={`border-b border-border-hairline ${row.total ? "font-semibold" : ""}`}
-          >
-            <th
-              scope="row"
-              className="sticky left-0 w-48 min-w-36 max-w-48 bg-surface-card px-3 py-2 text-left wrap-anywhere whitespace-normal sm:w-64 sm:max-w-64"
-            >
-              {row.label}
-              {source?.(row.label, { row: row.label })}
-            </th>
-            {row.cells.map((cell, position) => (
-              <ForecastCell
-                key={position}
-                cell={cell}
-                kind={row.kind}
-                rowUnit={word(cell.reportingUnit) || row.writtenUnit || ""}
-                showReason={expanded && unpopulated(row)}
-                evidenceOnlyQualifications={evidenceOnlyQualifications}
-              />
-            ))}
-          </tr>
-          {/^(?:Interest|Interest coverage(?: \(.*\))?)$/i.test(row.label) &&
-            interestBasis.map((text) => (
-              <tr
-                key={text}
-                data-trace-item={source ? true : undefined}
-                className="bg-surface-subtle"
-              >
-                <th
-                  scope="row"
-                  className="sticky left-0 bg-surface-subtle px-3 py-2 text-left text-small font-medium"
-                >
-                  {row.label} basis
+      {rows.map((row, index) => {
+        const seenCells = new Map<string, number>();
+        return (
+          <Fragment key={uniqueKey(seenRows, `${row.band}|${row.label}`)}>
+            {row.band && rows[index - 1]?.band !== row.band && (
+              <tr className="bg-surface-subtle">
+                <th colSpan={grid.columns.length + 1} className="px-3 py-2 text-left">
+                  {row.band}
                 </th>
-                <td colSpan={grid.columns.length} className="px-3 py-2">
-                  <div
-                    className={`${TRACE_HOST} flex max-w-prose items-start gap-2 text-small text-text-secondary`}
-                  >
-                    <p>
-                      {containsReference(text)
-                        ? "See Evidence for the recorded interest basis."
-                        : readerText(text)}
-                    </p>
-                    {source?.(`${row.label} basis`, { recordedQualification: text })}
-                  </div>
-                </td>
               </tr>
-            ))}
-        </Fragment>
-      ))}
+            )}
+            <tr
+              data-trace-item={source ? true : undefined}
+              className={`border-b border-border-hairline ${row.total ? "font-semibold" : ""}`}
+            >
+              <th
+                scope="row"
+                className="sticky left-0 w-48 min-w-36 max-w-48 bg-surface-card px-3 py-2 text-left wrap-anywhere whitespace-normal sm:w-64 sm:max-w-64"
+              >
+                {row.label}
+                {source?.(row.label, { row: row.label })}
+              </th>
+              {row.cells.map((cell, position) => {
+                const column = grid.columns[position];
+                const cellBase = column ? `${column.group}|${column.label}` : String(position);
+                return (
+                  <ForecastCell
+                    key={uniqueKey(seenCells, cellBase)}
+                    cell={cell}
+                    kind={row.kind}
+                    rowUnit={word(cell.reportingUnit) || row.writtenUnit || ""}
+                    showReason={expanded && unpopulated(row)}
+                    evidenceOnlyQualifications={evidenceOnlyQualifications}
+                  />
+                );
+              })}
+            </tr>
+            {/^(?:Interest|Interest coverage(?: \(.*\))?)$/i.test(row.label) &&
+              interestBasis.map((text) => (
+                <tr
+                  key={text}
+                  data-trace-item={source ? true : undefined}
+                  className="bg-surface-subtle"
+                >
+                  <th
+                    scope="row"
+                    className="sticky left-0 bg-surface-subtle px-3 py-2 text-left text-small font-medium"
+                  >
+                    {row.label} basis
+                  </th>
+                  <td colSpan={grid.columns.length} className="px-3 py-2">
+                    <div
+                      className={`${TRACE_HOST} flex max-w-prose items-start gap-2 text-small text-text-secondary`}
+                    >
+                      <p>
+                        {containsReference(text)
+                          ? "See Evidence for the recorded interest basis."
+                          : readerText(text)}
+                      </p>
+                      {source?.(`${row.label} basis`, { recordedQualification: text })}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+          </Fragment>
+        );
+      })}
     </tbody>
   );
 }
 
 function ForecastColumns({ grid }: { grid: Grid }) {
+  const seenGroups = new Map<string, number>();
+  const seenColumns = new Map<string, number>();
   return (
     <thead className="border-b-2 border-border-hairline">
       <tr>
         <th scope="col" rowSpan={2} className="px-3 py-2 text-left">
           Line item
         </th>
-        {columnGroups(grid).map((group, index) => (
+        {columnGroups(grid).map((group) => (
           <th
-            key={index}
+            key={uniqueKey(seenGroups, group.label)}
             scope="colgroup"
             colSpan={group.span}
             className="px-3 py-2 text-center whitespace-nowrap"
@@ -258,9 +269,9 @@ function ForecastColumns({ grid }: { grid: Grid }) {
         ))}
       </tr>
       <tr>
-        {grid.columns.map((column, index) => (
+        {grid.columns.map((column) => (
           <th
-            key={index}
+            key={uniqueKey(seenColumns, `${column.group}|${column.label}`)}
             scope="col"
             className="px-3 py-2 text-right whitespace-nowrap"
             title={column.start && column.end ? `${column.start} to ${column.end}` : undefined}
@@ -350,15 +361,17 @@ function TableQualifications({
   source?: ForecastSource;
 }) {
   if (!bound.length && !footerInterest.length) return null;
+  const seenPeriod = new Map<string, number>();
+  const seenInterest = new Map<string, number>();
   return (
     <ul aria-label="Qualifications" className="grid gap-2">
-      {bound.map(({ label, text }, at) => (
-        <li key={`period-${String(at)}`}>
+      {bound.map(({ label, text }) => (
+        <li key={`period|${uniqueKey(seenPeriod, `${label}|${text}`)}`}>
           <Qualification text={text} label={`${label} period qualification`} source={source} />
         </li>
       ))}
-      {footerInterest.map((text, at) => (
-        <li key={`interest-${String(at)}`}>
+      {footerInterest.map((text) => (
+        <li key={`interest|${uniqueKey(seenInterest, text)}`}>
           <Qualification text={text} label="Interest basis qualification" source={source} />
         </li>
       ))}
@@ -469,15 +482,22 @@ export function ForecastTable({
     limits,
     evidenceOnlyQualifications,
   );
+  const seenUnbound = new Map<string, number>();
+  const seenFooterInterest = new Map<string, number>();
   return (
     <div className="grid min-w-0 gap-3">
-      {unbound.map((text, at) => (
-        <Qualification key={at} text={text} label="Base-period qualification" source={source} />
+      {unbound.map((text) => (
+        <Qualification
+          key={`period|${uniqueKey(seenUnbound, text)}`}
+          text={text}
+          label="Base-period qualification"
+          source={source}
+        />
       ))}
       {!interestShown &&
-        footerInterest.map((text, at) => (
+        footerInterest.map((text) => (
           <Qualification
-            key={at}
+            key={`interest|${uniqueKey(seenFooterInterest, text)}`}
             text={text}
             label="Interest basis qualification"
             source={source}

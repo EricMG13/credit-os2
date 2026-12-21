@@ -13,6 +13,16 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 RETIRED_PROVIDER = "en" + "tra"
 RETIRED_PACKAGE = "ms" + "al"
+_ALLOWED_AUDIT_PACKAGE_LINE = f'RETIRED_PACKAGE = "{RETIRED_PACKAGE}"'
+
+
+def _is_allowed_k6_1_hit(hit: str) -> bool:
+    parts = hit.split(":", 2)
+    return (
+        len(parts) == 3
+        and parts[0] == "tests/test_final_audit_tools.py"
+        and parts[2] == _ALLOWED_AUDIT_PACKAGE_LINE
+    )
 
 
 @pytest.mark.parametrize(
@@ -20,7 +30,7 @@ RETIRED_PACKAGE = "ms" + "al"
     [
         (
             f"{RETIRED_PROVIDER}|{RETIRED_PACKAGE}",
-            ("-w", "-i", "-E"),
+            ("-n", "-w", "-i", "-E"),
             (
                 "src",
                 "react_frontend",
@@ -56,7 +66,14 @@ def test_retired_identity_names_are_absent(
         check=False,
         timeout=60,
     )
-    assert result.returncode == 1, result.stdout or result.stderr
+    assert result.returncode in (0, 1), result.stderr
+    matches = result.stdout.splitlines()
+    if pattern.startswith(RETIRED_PROVIDER):
+        remaining = [hit for hit in matches if not _is_allowed_k6_1_hit(hit)]
+        assert len(matches) - len(remaining) <= 1, matches
+    else:
+        remaining = matches
+    assert remaining == [], "\n".join(remaining)
 
 
 def test_retired_package_is_absent_from_lock() -> None:

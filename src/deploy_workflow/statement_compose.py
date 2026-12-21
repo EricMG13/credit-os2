@@ -323,11 +323,18 @@ def _currency_matches(book_currency: str, text: str) -> bool:
             ("BRL", r"\b(?i:BRL)\b|\bR\$"),
             ("INR", r"\b(?i:INR)\b|₹"),
             ("CNY", r"\b(?i:CNY|RMB)\b"),
+            ("CNH", r"\b(?i:CNH)\b"),
+            ("MXN", r"\b(?i:MXN)\b"),
+            ("PLN", r"\b(?i:PLN)\b"),
+            ("CZK", r"\b(?i:CZK)\b"),
+            ("HUF", r"\b(?i:HUF)\b"),
+            ("TRY", r"\bTRY\b"),
+            ("ZAR", r"\b(?i:ZAR)\b"),
         )
         if re.search(pattern, text)
     }
     if "¥" in text:  # the yen and the yuan share one sign: it states either book's own currency
-        declared.add(book_currency if book_currency in ("JPY", "CNY") else "JPY")
+        declared.add(book_currency if book_currency in ("JPY", "CNY", "CNH") else "JPY")
     if book_currency and not declared and _BARE_DOLLAR.search(text):
         return book_currency == "USD"
     return not declared or declared == {book_currency}

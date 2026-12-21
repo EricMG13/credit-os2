@@ -197,6 +197,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PathwayId
+from deploy_vii.registry import is_audit_id
 from deploy_workflow import http_base
 from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.http_base import Body, Reply, refuse
@@ -280,6 +281,11 @@ _LEGACY_SOURCE_NAME = re.compile(
     re.IGNORECASE,
 )
 
+_CP8_HOLD_CLAUSE = re.compile(
+    r"\bwould hold up to USD\s+[\d,]+(?:\.\d+)?,\s*over the cap USD\s+[\d,]+(?:\.\d+)?",
+    re.IGNORECASE,
+)
+
 
 def visible_cost_error(message: str) -> str:
     """Return a figure-free refusal when ``message`` exposes a cost or cap refusal."""
@@ -289,6 +295,14 @@ def visible_cost_error(message: str) -> str:
         # Only the filename in a known, leading source diagnostic is exempt. Check its detail.
         check = _LEGACY_SOURCE_NAME.sub("", message, count=1)
     return _LIMIT_ERROR if check is None or _COST_REFUSAL.search(check) else message
+
+
+def visible_changes_note(message: str) -> str:
+    """Return a figure-free CP-8 comparison note when ``message`` exposes hold or cap figures."""
+    if _CP8_HOLD_CLAUSE.search(message):
+        scrubbed = _CP8_HOLD_CLAUSE.sub("exceeds the run limit", message)
+        return scrubbed if not _COST_REFUSAL.search(scrubbed) else _LIMIT_ERROR
+    return visible_cost_error(message)
 
 
 def requires_preparer(method: str, path: str) -> bool:
@@ -668,6 +682,9 @@ class Handler(http_base.Handler):
     def _visible_error(self, message: str) -> str:
         return message if self.may_see_costs() else visible_cost_error(message)
 
+    def _visible_changes(self, message: str) -> str:
+        return message if self.may_see_costs() else visible_changes_note(message)
+
     def _guarded(self, action: Any, *, hide_cost_error: bool = False) -> Any:
         """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id or
         standing portfolio), a standing portfolio that is busy a 409."""
@@ -728,6 +745,8 @@ class Handler(http_base.Handler):
         result = self._service.scheduler.issue_summary(sid, answers, actor)
         if isinstance(result.get("error"), str) and result["error"]:
             result["error"] = self._visible_error(result["error"])
+        if isinstance(result.get("changes"), str) and result["changes"]:
+            result["changes"] = self._visible_changes(result["changes"])
         if result.get("digest"):
             result["copilot_verified"] = self._service.scheduler.model_available(
                 result["model"], result["effort"]
@@ -871,7 +890,7 @@ class Handler(http_base.Handler):
             "run": record.id,
             "status": record.status,
             "resumed_from": record.resumed_from,
-            "retained_modules": list(record.retained_modules),
+            "retained_modules": [m for m in record.retained_modules if not is_audit_id(m)],
             "cap": record.cap,
         }
         raise Reply(200, answer if self.may_see_costs() else without_costs(answer))

@@ -53,8 +53,6 @@ def test_a_summary_that_fits_is_unchanged():
 
 
 def _state(producers, statuses):
-    from deploy_vii.registry import dependencies  # noqa: F401
-
     pathway = rv.pathways()[0]
     spec = rv._Spec("T", "CP-1", "dense", producers)
     return rv._honest_state(spec, statuses, pathway)

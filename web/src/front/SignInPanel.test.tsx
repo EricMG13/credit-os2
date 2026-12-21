@@ -439,3 +439,68 @@ describe("after the account is confirmed", () => {
     expect(screen.getByRole("button", { name: copy.signIn.waiting })).toBeDisabled();
   });
 });
+
+const describedBy = (input: HTMLElement) =>
+  (input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+
+function expectUnmarkedFields(labels: string[]) {
+  for (const label of labels) {
+    expect(field(label)).not.toHaveAttribute("aria-invalid");
+    expect(describedBy(field(label))).not.toContain("front-alert");
+  }
+}
+
+async function submitInvite422(error: string, message: string) {
+  stubFetch(() => reply(422, { error }));
+  openInvite();
+  fill(NEW_PASSCODE, generated(16));
+  fill(INVITE_CODE, "ABCD-EFGH-JKLM");
+  fill(EMAIL, address());
+  press(copy.invite.button);
+  await expectMessage(message);
+}
+
+async function submitSignInExpecting(message: string) {
+  render(<SignInPanel onSignedIn={vi.fn()} />);
+  fillSignIn();
+  press(copy.signIn.button);
+  await expectMessage(message);
+  expectUnmarkedFields([EMAIL, PASSCODE]);
+}
+
+describe("M2 invalid state coverage (B07-F13)", () => {
+  it.each([
+    ["passcode too short", copy.messages.passcodeShort],
+    ["passcode too long", copy.messages.passcodeLong],
+  ])("invite 422 (%s) marks New passcode invalid and focuses it", async (error, words) => {
+    await submitInvite422(error, words);
+    const passcode = field(NEW_PASSCODE);
+    expect(passcode).toHaveFocus();
+    expect(passcode).toHaveAttribute("aria-invalid", "true");
+    expect(describedBy(passcode)).toEqual(expect.arrayContaining(["front-hint", "front-alert"]));
+    expectUnmarkedFields([EMAIL, INVITE_CODE]);
+  });
+
+  it("invite 422 with unrecognised error shows unreachable without marking any field invalid", async () => {
+    await submitInvite422("other", copy.messages.unreachable);
+    expectUnmarkedFields([EMAIL, INVITE_CODE, NEW_PASSCODE]);
+  });
+
+  it("403 refusal sets no aria-invalid and links no input to the alert", async () => {
+    stubFetch(() => reply(403, { error: "forbidden" }));
+    await submitSignInExpecting(copy.messages.forbidden403);
+    expect(field(PASSCODE)).toHaveFocus();
+  });
+
+  it("no-reply sets no aria-invalid and focuses the submit button", async () => {
+    stubFetch(() => Promise.reject(new TypeError("network")));
+    await submitSignInExpecting(copy.messages.unreachable);
+    expect(screen.getByRole("button", { name: copy.signIn.button })).toHaveFocus();
+  });
+
+  it("cookieNotKept sets no aria-invalid and focuses Passcode", async () => {
+    stubFetch((call) => (call.path === "/auth/me" ? me(null) : signedIn()));
+    await submitSignInExpecting(copy.messages.cookieNotKept);
+    expect(field(PASSCODE)).toHaveFocus();
+  });
+});

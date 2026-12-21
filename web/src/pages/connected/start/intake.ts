@@ -304,7 +304,11 @@ export type IntakeView = {
   changeEffort: (value: string) => void;
   changeTurns: (value: string) => void;
   toggleModule: (code: string, checked: boolean) => void;
-  /** A custom selection's chosen modules, set whole (a preset); the rules complete them. */
+  /**
+   * A custom selection's chosen modules, set whole (a preset or picker edit); the rules complete
+   * them. Must update `modules` with the emitted ids (order may be normalized); `CustomPicker`
+   * reconciles external resets by comparing `modules` against its last emission.
+   */
   chooseModules: (modules: string[]) => void;
 };
 

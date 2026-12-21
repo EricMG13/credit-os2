@@ -351,12 +351,22 @@ export function ScenarioPanel({
                       bar,
                       baseVal,
                     );
+                    const baseFmt =
+                      baseVal !== null ? fmtCaseValue(metricMeta.unit, baseVal) : null;
+                    const leftPrintedSame =
+                      leftBarVal !== null &&
+                      baseFmt !== null &&
+                      fmtCaseValue(metricMeta.unit, leftBarVal) === baseFmt;
+                    const rightPrintedSame =
+                      rightBarVal !== null &&
+                      baseFmt !== null &&
+                      fmtCaseValue(metricMeta.unit, rightBarVal) === baseFmt;
                     const leftPct =
-                      leftBarVal !== null && baseVal !== null && maxDist > 0
+                      !leftPrintedSame && leftBarVal !== null && baseVal !== null && maxDist > 0
                         ? Math.min(50, ((baseVal - leftBarVal) / maxDist) * 50)
                         : 0;
                     const rightPct =
-                      rightBarVal !== null && baseVal !== null && maxDist > 0
+                      !rightPrintedSame && rightBarVal !== null && baseVal !== null && maxDist > 0
                         ? Math.min(50, ((rightBarVal - baseVal) / maxDist) * 50)
                         : 0;
                     const leftTone =

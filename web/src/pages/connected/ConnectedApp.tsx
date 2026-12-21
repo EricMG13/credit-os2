@@ -1,4 +1,11 @@
-import { Suspense, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import {
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
@@ -334,32 +341,36 @@ export function ConnectedApp({
     preview: preview || mode === "synthetic",
     hasSignal,
   });
-  const quickItems: PaletteDestination[] = [
-    {
-      id: "nav-landing",
-      label: "Platform overview",
-      href: "/landing",
-      group: "Destinations",
-      detail: readOnly ? "Published reports and Coverage" : "Published reports and run counts",
-    },
-    ...(signedIn
-      ? [
-          {
-            id: "nav-workspace",
-            label: "Workspace",
-            href: "/workspace",
-            group: "Destinations" as const,
-            detail: "Desk status and destinations",
-          },
-        ]
-      : []),
-    ...globalItems,
-  ];
+  const sections = useMemo(() => sectionsFor(hasSignal, admin), [hasSignal, admin]);
+  const quickItems = useMemo<PaletteDestination[]>(
+    () => [
+      {
+        id: "nav-landing",
+        label: "Platform overview",
+        href: "/landing",
+        group: "Destinations",
+        detail: readOnly ? "Published reports and Coverage" : "Published reports and run counts",
+      },
+      ...(signedIn
+        ? [
+            {
+              id: "nav-workspace",
+              label: "Workspace",
+              href: "/workspace",
+              group: "Destinations" as const,
+              detail: "Desk status and destinations",
+            },
+          ]
+        : []),
+      ...globalItems,
+    ],
+    [readOnly, signedIn, globalItems],
+  );
   return (
     <CleanShell
       current={areaOf(route)}
       bleed={bleed}
-      sections={sectionsFor(hasSignal, admin)}
+      sections={sections}
       symbol="/symbol.svg"
       quickItems={quickItems}
       paletteNotice={paletteNotice}

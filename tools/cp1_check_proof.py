@@ -150,11 +150,12 @@ def main() -> int:
         parser.error("a HANDOFF.md path or --instructions DIR is required")
     try:
         found = check_handoffs(args.handoffs)
+        if args.instructions is not None:
+            report_sizes(args.instructions.resolve())
     except OSError as error:
-        print(f"{error.filename or 'handoff'}: {error.strerror or error}", file=sys.stderr)
+        fallback = str(args.instructions) if args.instructions is not None else "handoff"
+        print(f"{error.filename or fallback}: {error.strerror or error}", file=sys.stderr)
         return 2
-    if args.instructions is not None:
-        report_sizes(args.instructions.resolve())
     return 1 if found else 0
 
 

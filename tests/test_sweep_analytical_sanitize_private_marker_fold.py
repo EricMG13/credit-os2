@@ -32,6 +32,11 @@ def _mk(body: str) -> bytes:
         "Private inv\u00adestor note",
         "\uff2c\uff2f\uff32 note",
         "L\u00adOR note",
+        "M\u115fNPI attached",
+        "Debt\u1160domain",
+        "Private\u3164investor note",
+        "L\uffa0OR note",
+        "see\u3164MNPI",
     ],
 )
 def test_private_marker_variants_quarantined(text: str) -> None:

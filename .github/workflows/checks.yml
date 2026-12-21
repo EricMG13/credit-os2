@@ -123,7 +123,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           if [[ -z "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- web src react_frontend apps \
-              proof .github/workflows/checks.yml \
+              proof pyproject.toml uv.lock .github/workflows/checks.yml \
               tests/credit_snapshot_case.py tests/library_fixtures.py tests/fixtures/credit_snapshot \
               tests/fixtures/live_2026_11_15 tests/fixtures/live_2026_11_25; then
             echo "connected=true" >> "$GITHUB_OUTPUT"
@@ -196,7 +196,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
-      - name: static checks and both browser proofs passed
+      - name: static checks and browser proofs passed
         env:
           STATIC: ${{ needs.web-static.result }}
           BROWSERS: ${{ needs.web-browser.result }}

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountControl } from "./AccountControl";
 
@@ -98,5 +98,45 @@ describe("AccountControl", () => {
     expect(screen.queryByLabelText("Access passcode")).toBeNull();
     expect(screen.queryByRole("button", { name: "Use passcode" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+  });
+
+  it("aborts the /auth/me request on unmount and ignores late settle", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const outcome of ["resolve", "reject"] as const) {
+      const signals: (AbortSignal | null | undefined)[] = [];
+      const pending: {
+        resolve: ((value: Response) => void) | undefined;
+        reject: ((reason?: unknown) => void) | undefined;
+      } = { resolve: undefined, reject: undefined };
+      const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        if (requestPath(input) === "/auth/me") {
+          signals.push(init?.signal);
+          return new Promise<Response>((resolve, reject) => {
+            pending.resolve = resolve;
+            pending.reject = reject;
+          });
+        }
+        throw new Error(`Unexpected request ${requestPath(input)}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const { unmount } = render(<AccountControl navigate={vi.fn()} />);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const signal = signals[0];
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal?.aborted).toBe(false);
+
+      unmount();
+      expect(signal?.aborted).toBe(true);
+
+      await act(async () => {
+        if (outcome === "resolve") pending.resolve?.(response(reader));
+        else pending.reject?.(new DOMException("Aborted", "AbortError"));
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      });
+    }
+    expect(consoleError).not.toHaveBeenCalled();
   });
 });

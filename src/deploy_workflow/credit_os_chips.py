@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, cast
 
 from deploy_workflow.derived import derived
-from deploy_workflow.module_display_names import MODULE_NAMES, PATHWAY_MODULE_NAMES
+from deploy_workflow.module_display_names import MODULE_NAMES as _BASE_MODULE_NAMES
+from deploy_workflow.module_display_names import PATHWAY_MODULE_NAMES
 
 EXCERPT = 600
 NOT_SUPPLIED = "Not supplied"
@@ -67,9 +68,27 @@ BASIS_TRAJECTORY = re.compile(
 BASIS_EARLIER_RUN = re.compile(r"[A-Za-z][A-Za-z ,'&/-]* \((?P<code>CP-[0-9A-Z]+)\), earlier run")
 
 
+# Reader display names for absorbed phases and CP-MODEL (matching `web/src/pages/connected/api.ts`
+# `MODULE_NAMES`); kept here so `module_display_names.MODULE_NAMES` (the launcher prompt list)
+# remains unchanged.
+_READER_EXTRA_NAMES: dict[str, str] = {
+    "CP-1E": "Adjusted debt",
+    "CP-2B": "Event and catalyst risk",
+    "CP-2C": "Sponsor and governance",
+    "CP-2F": "Environmental, social and governance risks",
+    "CP-3A": "Instrument priority and recovery",
+    "CP-3B": "Portfolio fit",
+    "CP-5A": "Cross-module audit",
+    "CP-6A": "Portfolio posture",
+    "CP-MODEL": "Cash flow model",
+}
+MODULE_NAMES: dict[str, str] = {**_BASE_MODULE_NAMES, **_READER_EXTRA_NAMES}
+
+
 def module_names(pathway: str | None = None) -> dict[str, str]:
-    """The module names a run of ``pathway`` is sent and shown: ``MODULE_NAMES`` with that
-    pathway's variants; for any other pathway (or none) exactly ``MODULE_NAMES``."""
+    """The reader display names shown for a run of ``pathway`` (not launcher prompt names):
+    ``MODULE_NAMES`` with that pathway's variants; for any other pathway (or none) exactly
+    ``MODULE_NAMES``."""
     return {**MODULE_NAMES, **PATHWAY_MODULE_NAMES.get(pathway or "", {})}
 
 

@@ -102,6 +102,45 @@ describe("Limitations page", () => {
     spy.mockRestore();
   });
 
+  it("preserves disclosure state by item identity when a new limitation is prepended", () => {
+    const itemB = {
+      title: "Limitation B",
+      label: "Data",
+      text: "Details for limitation B.",
+      trace: ADDRESS,
+    };
+    const itemA = {
+      title: "Limitation A",
+      label: "Data",
+      text: "Details for limitation A.",
+      trace: ADDRESS,
+    };
+    const initial = edited(["runs", 0, "limitations", "items"], [itemB]);
+    const updated = edited(["runs", 0, "limitations", "items"], [itemA, itemB]);
+    const { rerender } = renderAt(initial);
+
+    const bCard = must(screen.getByText("Limitation B").closest("details"));
+    expect(bCard.open).toBe(true);
+    // Collapsible starts open by default; collapsing B distinguishes identity from index.
+    fireEvent.click(must(bCard.querySelector("summary")));
+    expect(bCard.open).toBe(false);
+
+    rerender(
+      <App
+        result={{
+          kind: "ok",
+          data: { schema: "credit-os-data/1", issuers: [], model: updated },
+        }}
+      />,
+    );
+
+    const aCard = must(screen.getByText("Limitation A").closest("details"));
+    const bCardAfter = must(screen.getByText("Limitation B").closest("details"));
+    expect(bCardAfter).toBe(bCard);
+    expect(bCardAfter.open).toBe(false);
+    expect(aCard.open).toBe(true);
+  });
+
   it("takes the Library crumb's address from the slice", () => {
     renderAt(edited(["runs", 0, "links", "library"], "#/library-home"));
     const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));

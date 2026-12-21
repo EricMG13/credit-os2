@@ -42,9 +42,10 @@ function signedIn(
   });
 }
 
-function accountRoutes(service: ReturnType<typeof serve>) {
+/** Stubs `/auth/accounts` and `/auth/me`; `meId` defaults to 2 (`Rae Reader`) for reader checks. */
+function accountRoutes(service: ReturnType<typeof serve>, meId = 2) {
   service.replies.set(ACCOUNTS, () => Response.json(DIRECTORY));
-  service.replies.set(ME, () => Response.json({ account: { id: 2 } }));
+  service.replies.set(ME, () => Response.json({ account: { id: meId } }));
 }
 
 describe("authenticated Settings sections", () => {

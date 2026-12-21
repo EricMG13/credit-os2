@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, type ReactNode } from "react";
 import { MissingMark } from "@/components/gap/MissingValue";
 import { cx } from "@/utils/cx";
-import { GapPattern } from "../../../overview/figureParts";
+import { GapPattern } from "./GapPattern";
 import { useFigureWidth } from "../useWidth";
 import { LINE, SIZE, svgId, textWidth, wrap } from "./text";
 

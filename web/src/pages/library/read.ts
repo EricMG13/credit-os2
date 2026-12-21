@@ -1868,7 +1868,11 @@ function readHeads(o: Rec, key: string, path: string, width: number | null): str
 
 /** Exactly five non-empty heads: the length is checked, so the tuple type holds. */
 function readFive(o: Rec, key: string, path: string): FiveHeads {
-  return readHeads(o, key, path, 5) as unknown as FiveHeads;
+  const [a, b, c, d, e] = readHeads(o, key, path, 5);
+  if (a === undefined || b === undefined || c === undefined || d === undefined || e === undefined) {
+    throw new SliceError(child(path, key), "5 column heads");
+  }
+  return [a, b, c, d, e];
 }
 
 /** A module's span: the module is one the run holds and the state is that module's own. */
