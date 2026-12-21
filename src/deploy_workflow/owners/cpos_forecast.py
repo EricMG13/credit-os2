@@ -643,10 +643,8 @@ def _declined(document: dict[str, object], source: str) -> None:
     limits = document.get("scope_limits")
     why = limits[0] if isinstance(limits, list) and limits and isinstance(limits[0], str) else ""
     why = why if len(why) <= 200 else why[:197] + "..."
-    message = (
-        f"{source}: the handoff gives no forecast drivers, so no forecast was computed"
-        + (f" ({why})" if why else "")
-    )
+    tail = f" ({why})" if why else ""
+    message = f"{source}: the handoff gives no forecast drivers, so no forecast was computed{tail}"
     if source == "CP-1":
         raise _Layer1Declined(message, document)
     raise ValueError(message)

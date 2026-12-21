@@ -177,8 +177,8 @@ def _layer1_declined_block() -> str:
     }
     inputs = {
         "schema_version": "cpos-forecast-inputs/1",
-        "base": dict.fromkeys(cp2g.OPERAND_METRIC, {"amount": None, "reason": reason}),
-        "base_drivers": dict.fromkeys(cp2g.DRIVERS, driver),
+        "base": {key: {"amount": None, "reason": reason} for key in cp2g.OPERAND_METRIC},
+        "base_drivers": {key: driver for key in cp2g.DRIVERS},
         "downside_shock": None,
         "years": [
             {"year": year, "start": f"{year - 1}-10-01", "end": f"{year}-09-30"}

@@ -79,19 +79,18 @@ def test_driver_input_bounds_match_the_forecast_schema(name: str, minimum: str) 
 def test_signed_tax_wc_inflow_increases_exact_forecast_cash_flow() -> None:
     payload = {name: _driver([value] * 3) for name, value in DRIVER_VALUES.items()}
     base = cp2g.BaseDrivers.model_validate_json(json.dumps(payload))
-    opening = dict.fromkeys(BASE, "0") | dict(revenue="1000", debt="400", cash="100", undrawn="50")
+    stated = {"revenue": "1000", "debt": "400", "cash": "100", "undrawn": "50"}
+    opening = dict.fromkeys(BASE, "0") | stated
     operands = cp2g.Operands(**{name: cp2g.Val(Decimal(value)) for name, value in opening.items()})
     drivers = cp2g.Drivers.from_submission(base)
     first = cp2g.forecast(operands=operands, drivers=drivers, shock=None).years[0]
-    expected = (Decimal("-20"), Decimal("200"), Decimal("150"))
+    expected = (Decimal(-20), Decimal(200), Decimal(150))
     assert (first.tax_wc.amount, first.cfo.amount, first.fcf.amount) == expected
 
 
 def _layer1_issues(block: str, *, fresh: bool = True) -> tuple[str, ...]:
-    instructions = cpos_launch_prompts.LAYER1_FORECAST_BLOCK.encode() if fresh else b"Legacy."
-    task = SimpleNamespace(
-        module_id="CP-1", instructions=instructions, handoffs={}, prior_issues=None
-    )
+    inst = cpos_launch_prompts.LAYER1_FORECAST_BLOCK.encode() if fresh else b"Legacy."
+    task = SimpleNamespace(module_id="CP-1", instructions=inst, handoffs={}, prior_issues=None)
     handoff = _cp1_doc("", key="", head="Figures in USD millions.\n\n").replace("__BLOCK__", block)
     return cpos_launch._forecast_issues(task, handoff)
 
@@ -104,10 +103,7 @@ def _layer1_issues(block: str, *, fresh: bool = True) -> tuple[str, ...]:
         layer1_block(
             scale=1,
             currency="USD",
-            base={
-                name: _operand("1234" if name == "revenue" else value, name)
-                for name, value in BASE.items()
-            },
+            base={k: _operand("1234" if k == "revenue" else v, k) for k, v in BASE.items()},
         ),
         layer1_block(),
         layer1_block(scale=1),

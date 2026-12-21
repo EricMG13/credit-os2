@@ -664,9 +664,7 @@ FORECAST_BLOCK = (
     'decimal places (a ratio of 0.48022670 is written "0.4802"); the `dividends` and '
     '`debt_repayment` values are amounts in the block\'s unit (with `"scale": 1000`, 20 '
     'million is `"20000"`, at most one decimal place) and every other driver is a ratio and is '
-    "never scaled. "
-    + FORECAST_RATIO_BOUNDS
-    + "`category` is exactly one of "
+    f"never scaled. {FORECAST_RATIO_BOUNDS}`category` is exactly one of "
     f"{', '.join(f'`{c}`' for c in get_args(Category))}. When the method gives no forecast "
     "(for example a blocked dependency), still write the block, with every driver's `values` as "
     "`[null, null, null]`. `downside_shock` is "
