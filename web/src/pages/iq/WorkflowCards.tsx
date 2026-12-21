@@ -16,6 +16,7 @@ export type WorkflowAction =
 
 type Props = {
   busy?: boolean;
+  locked?: boolean;
   evidence?: V2.EvidenceReply | null;
   plan?: V2.ChainPlanReply | null;
   chains?: readonly V2.ChainReply[];
@@ -90,24 +91,29 @@ const toNode = (s: Steps[number]) => {
 };
 
 export function WorkflowCards(p: Props) {
-  const { busy = false, evidence: ev = null, plan = null, chains = [], runDrafts: rds = [] } = p;
-  const { viewFirstTarget: vf = null, privateWarning: warn = null, workflowError: err = null } = p;
+  const { busy = false, locked = false, evidence: ev = null, plan = null, chains = [] } = p;
+  const { runDrafts: rds = [], viewFirstTarget: vf = null, privateWarning: warn = null } = p;
+  const { workflowError: err = null } = p;
   const r = p.ready ?? null;
   if (!ev && !plan && !chains.length && !rds.length && !vf && !warn && !err && !r) return null;
+  const wfDis = busy || locked;
   const evC: BadgeColors =
     ev?.outcome === "use_run" ? "success" : ev?.outcome === "use_run_with_gap" ? "warning" : "gray";
-  const btn = (l: string, a: WorkflowAction, sec = false, dis = false) => (
-    <Button
-      size="sm"
-      color={sec ? "secondary" : "primary"}
-      isDisabled={busy || dis}
-      onPress={() => {
-        p.onAction(a);
-      }}
-    >
-      {l}
-    </Button>
-  );
+  const btn = (l: string, a: WorkflowAction, sec = false, dis = false) => {
+    const isWarn = a.kind === "warn_send" || a.kind === "warn_cancel";
+    return (
+      <Button
+        size="sm"
+        color={sec ? "secondary" : "primary"}
+        isDisabled={(isWarn ? busy : wfDis) || dis}
+        onPress={() => {
+          p.onAction(a);
+        }}
+      >
+        {l}
+      </Button>
+    );
+  };
   const pipe = (label: string, steps: Steps, st?: V2.ChainStepState) => (
     <Pipeline
       label={label}
@@ -132,7 +138,7 @@ export function WorkflowCards(p: Props) {
           <select
             aria-label="Chain mode"
             value={r.mode}
-            disabled={busy}
+            disabled={wfDis}
             className={`${CTL} px-2 py-1 text-xs`}
             onChange={(e) => {
               p.onAction({ kind: "mode", mode: e.target.value as V2.ChainMode });
@@ -169,7 +175,7 @@ export function WorkflowCards(p: Props) {
             ? `This message contains ${String(warn.matchedCount)} ` +
               `figure${warn.matchedCount === 1 ? "" : "s"} `
             : "This message may contain figures "}
-          that also appear in your private files.
+          that also {warn.matchedCount === 1 ? "appears" : "appear"} in your private files.
           {warn.scanIncomplete ? " Only the most recent private files were checked." : ""}
         </Alert>
       )}
@@ -262,12 +268,12 @@ export function WorkflowCards(p: Props) {
               {VF.map(([pt, label]) => (
                 <label key={pt} className={`flex flex-col gap-1 font-medium ${SUB}`}>
                   {label}
-                  <input name={pt} required={req.includes(pt)} disabled={busy} className={INP} />
+                  <input name={pt} required={req.includes(pt)} disabled={wfDis} className={INP} />
                 </label>
               ))}
             </div>
             <div className="flex justify-end">
-              <Button type="submit" size="sm" isDisabled={busy}>
+              <Button type="submit" size="sm" isDisabled={wfDis}>
                 Save view-first
               </Button>
             </div>

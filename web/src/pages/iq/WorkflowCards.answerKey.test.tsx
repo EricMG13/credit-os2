@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type * as V2 from "./apiV2";
 import { IqChat } from "./IqChat";
@@ -177,5 +177,184 @@ describe("WorkflowCards (2-7e)", () => {
     expect(sess).toHaveBeenCalledTimes(2);
     expect(bodies).toHaveLength(3);
     expect(bodies[2]).toEqual({ rev: 1, text: msg, acknowledgePrivateWarning: true });
+  });
+
+  it("PM-6 & grammar: locks non-warning actions and renders singular 1 figure copy", () => {
+    const onAction = vi.fn();
+    const { rerender } = render(
+      <WorkflowCards
+        locked
+        ready={{ mode: "auto", skills: SKS }}
+        evidence={NO_RUN}
+        plan={PLAN}
+        chains={[{ ...CHAIN, thesisDrift: drift }]}
+        viewFirstTarget={{ chainId: CID, missingPoints: ["direction"] }}
+        privateWarning={{ matchedCount: 1, scanIncomplete: false }}
+        onAction={onAction}
+      />,
+    );
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "This message contains 1 figure that also appears in your private files.",
+    );
+    for (const b of [
+      "Check evidence",
+      "Plan workflow",
+      "Draft a new run",
+      "Work from files (no run)",
+      "Start",
+      "Re-run",
+      "Continue",
+      "Save view-first",
+    ]) {
+      expect(btn(b)).toBeDisabled();
+    }
+    expect(screen.getByRole("combobox", { name: "Chain mode" })).toBeDisabled();
+    expect(btn("Send anyway")).toBeEnabled();
+    expect(btn("Cancel")).toBeEnabled();
+    rerender(
+      <WorkflowCards
+        privateWarning={{ matchedCount: 0, scanIncomplete: true }}
+        onAction={onAction}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This message may contain figures that also appear in your private files. " +
+        "Only the most recent private files were checked.",
+    );
+  });
+
+  it("PM-6: keeps workflow actions disabled and routes wf.priv safely with warn open", async () => {
+    const msgs: unknown[] = [];
+    const contCalls: unknown[] = [];
+    const sess = H.makeSession({
+      rev: 2,
+      lastSeq: 3,
+      messages: [
+        H.makeMessage({ id: 1, seq: 1, role: "analyst", body: "Check debt" }),
+        H.makeMessage({ id: 2, seq: 2, body: "Partial", state: "interrupted" }),
+      ],
+    });
+    const warn = { error: "private_figure_warning", matchedCount: 1, scanIncomplete: false };
+    H.mockFetch((input, init) => {
+      const u = H.urlOf(input);
+      if (u === base) return jr(sess);
+      if (u.startsWith("/connected/iq/skills")) return jr({ skills: SKS });
+      if (u.startsWith("/connected/iq/topics")) return jr(TP);
+      if (u === `${base}/chains`) return jr({ chains: [CHAIN] });
+      if (u === `${base}/run-drafts`) return jr({ drafts: [] });
+      if (u === `${base}/chains/plan`) return jr(PLAN);
+      if (u === `${base}/messages`) {
+        const body = H.parseRequestBody(init) as { acknowledgePrivateWarning?: boolean };
+        msgs.push(body);
+        return body.acknowledgePrivateWarning
+          ? jr({ rev: 3, messageId: 9, lastSeq: 4 }, 202)
+          : jr(warn, 409);
+      }
+      if (u === `${base}/chains/${CID}/continue`) {
+        const n = contCalls.push(H.parseRequestBody(init));
+        return n === 1
+          ? jr({ error: "label_would_rise", message: "Rise" }, 409)
+          : jr({ status: "running", messageId: 10, chain: { ...CHAIN, state: "running" } });
+      }
+      return H.pendingResponse();
+    });
+    render(<IqChat sessionId={H.TEST_SID} />);
+    expect(await screen.findByRole("button", { name: "Continue" })).toBeEnabled();
+    ch(screen.getByRole("textbox"), "/");
+    fireEvent.click(await screen.findByRole("option", { name: /eq/ }));
+    ch(screen.getByRole("textbox"), "@");
+    fireEvent.click(await screen.findByRole("option", { name: /Example P/ }));
+    click("Plan workflow");
+    expect(await screen.findByRole("button", { name: "Start" })).toBeEnabled();
+    click("Continue");
+    expect(await screen.findByRole("button", { name: "Turn this chat private" })).toBeEnabled();
+    click("Retry");
+    expect(await screen.findByText(/1 figure that also appears/)).toBeVisible();
+    expect(btn("Continue")).toBeDisabled();
+    expect(btn("Start")).toBeDisabled();
+    expect(btn("Send anyway")).toBeEnabled();
+    expect(btn("Cancel")).toBeEnabled();
+    click("Turn this chat private");
+    await waitFor(() => {
+      expect(contCalls).toHaveLength(2);
+    });
+    expect(contCalls[1]).toEqual({ rev: 2, acceptPrivate: true });
+    expect(msgs).toHaveLength(1);
+    click("Send anyway");
+    await waitFor(() => {
+      expect(msgs).toHaveLength(2);
+    });
+    expect(msgs[1]).toMatchObject({ text: "Check debt", acknowledgePrivateWarning: true });
+  });
+
+  it("PM-7: reloads session and updates Public badge on running continueChain", async () => {
+    let gets = 0;
+    const reloadGate = H.makeDeferred();
+    const contCalls: unknown[] = [];
+    const runningChain = { ...CHAIN, rev: 3, state: "running" as const };
+    H.mockFetch((input, init) => {
+      const u = H.urlOf(input);
+      if (u === base) {
+        gets += 1;
+        return gets === 1 ? jr(H.makeSession({ label: "public", rev: 1 })) : reloadGate.promise;
+      }
+      if (u.startsWith("/connected/iq/skills")) return jr({ skills: [] });
+      if (u.startsWith("/connected/iq/topics")) return jr(TP);
+      if (u === `${base}/chains`) return jr({ chains: [CHAIN] });
+      if (u === `${base}/run-drafts`) return jr({ drafts: [] });
+      if (u === `${base}/chains/${CID}/continue`) {
+        const n = contCalls.push(H.parseRequestBody(init));
+        return n === 1
+          ? jr({ error: "label_would_rise", message: "Rise" }, 409)
+          : jr({ status: "running", messageId: 99, chain: runningChain });
+      }
+      return H.pendingResponse();
+    });
+    render(<IqChat sessionId={H.TEST_SID} />);
+    await screen.findByRole("button", { name: "Continue" });
+    expect(screen.getByText("Public")).toBeVisible();
+    click("Continue");
+    await screen.findByRole("button", { name: "Turn this chat private" });
+    click("Turn this chat private");
+    await waitFor(() => {
+      expect(gets).toBe(2);
+    });
+    expect(contCalls[1]).toEqual({ rev: 2, acceptPrivate: true });
+    expect(screen.getByText("Private")).toBeVisible();
+    expect(screen.queryByText("Public")).toBeNull();
+    reloadGate.resolve(
+      Response.json(
+        H.makeSession({
+          label: "private",
+          rev: 2,
+          lastSeq: 2,
+          messages: [H.makeMessage({ id: 99, seq: 2, state: "saved", draft: true })],
+        }),
+      ),
+    );
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("L-4: updates chain card and shows Continue in a new chat on 413 will_not_fit", async () => {
+    const stoppedChain = { ...CHAIN, rev: 3, state: "stopped" as const, steps: [S("stopped")] };
+    H.mockFetch((input) => {
+      const u = H.urlOf(input);
+      if (u === base) return jr(H.makeSession());
+      if (u.startsWith("/connected/iq/skills")) return jr({ skills: [] });
+      if (u.startsWith("/connected/iq/topics")) return jr(TP);
+      if (u === `${base}/chains`) return jr({ chains: [CHAIN] });
+      if (u === `${base}/run-drafts`) return jr({ drafts: [] });
+      if (u === `${base}/chains/${CID}/continue`) {
+        return jr({ error: "will_not_fit", message: "Too long.", chain: stoppedChain }, 413);
+      }
+      return H.pendingResponse();
+    });
+    render(<IqChat sessionId={H.TEST_SID} />);
+    await screen.findByRole("button", { name: "Continue" });
+    click("Continue");
+    expect(await screen.findByRole("button", { name: "Continue in a new chat" })).toBeEnabled();
+    const list = screen.getByRole("list", { name: "Chain progress" });
+    expect(within(list).getByText("Stopped")).toBeVisible();
   });
 });

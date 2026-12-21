@@ -112,8 +112,9 @@ export const startChain = (s: string, b: ChainReq & { acceptPrivate?: boolean })
 export const listChains = (s: string, signal?: AbortSignal) =>
   call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
 type ContReq = { rev: number; confirmStepIdx?: number; acceptPrivate?: boolean };
+type ContinueChainReply = { status: string; chain: ChainReply; messageId?: number | null };
 export const continueChain = (s: string, c: string, b: ContReq) =>
-  post<{ status: string; chain: ChainReply }>(u(s, `chains/${encodeURIComponent(c)}/continue`), b);
+  post<ContinueChainReply>(u(s, `chains/${encodeURIComponent(c)}/continue`), b);
 export const createRunDraft = (s: string, b: { issuerKey: string; purpose: string }) =>
   post<RunDraftReply>(u(s, "run-drafts"), b);
 export const listRunDrafts = (s: string, signal?: AbortSignal) =>
