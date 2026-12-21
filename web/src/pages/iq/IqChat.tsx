@@ -200,6 +200,8 @@ export function IqChat({
 }) {
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const epochRef = useRef(0);
+  const topicVerRef = useRef(0);
+  const inflightRef = useRef<"send" | "wf" | null>(null);
   useEffect(() => {
     return () => {
       epochRef.current += 1;
@@ -232,8 +234,6 @@ export function IqChat({
   const [pendingPrivate, setPendingPrivate] = useState<PendingPrivate | null>(null);
   const [wf, setWf] = useState<WfState>(INIT_WF);
   const wfVerRef = useRef({ chains: 0, drafts: 0 });
-  const topicVerRef = useRef(0);
-  const inflightRef = useRef<"send" | "wf" | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [adminReadNeeded, setAdminReadNeeded] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
@@ -858,7 +858,7 @@ export function IqChat({
       shouldNav = true;
     } finally {
       if (epochRef.current === tok) {
-        if (inflightRef.current === "wf") inflightRef.current = null;
+        inflightRef.current = null;
         put({ busy: false });
         if (shouldNav && created) {
           const cs = created;

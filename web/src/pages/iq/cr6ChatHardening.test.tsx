@@ -92,7 +92,9 @@ describe("CR6 IQ chat hardening", () => {
     await pickCmd("@", /Issuer Beta/);
     expect(evRegion()).toBeNull();
     click("Plan workflow");
-    await waitFor(() => expect(planBodies).toHaveLength(2));
+    await waitFor(() => {
+      expect(planBodies).toHaveLength(2);
+    });
     const multiPlan = planBodies[1] as { topics?: string[]; evidenceOutcome?: unknown };
     expect(multiPlan.topics).toEqual(["id:a", "id:b"]);
     expect(multiPlan.evidenceOutcome).toBeUndefined();
@@ -118,7 +120,9 @@ describe("CR6 IQ chat hardening", () => {
     click("Remove Issuer Alpha");
     await pickCmd("@", /Issuer Beta/);
     createGate.resolve(Response.json({ id: H.TEST_SID, label: "public", rev: 1 }, { status: 201 }));
-    await waitFor(() => expect(nav).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`));
+    await waitFor(() => {
+      expect(nav).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`);
+    });
     expect(evCalls).toBe(0);
     expect(evRegion()).toBeNull();
   });
@@ -149,7 +153,9 @@ describe("CR6 IQ chat hardening", () => {
     expect(box).toBeDisabled();
     expect(box).toHaveValue("Secret 42.5");
     click("Send anyway");
-    await waitFor(() => expect(sentBodies).toHaveLength(2));
+    await waitFor(() => {
+      expect(sentBodies).toHaveLength(2);
+    });
     expect(sentBodies[1]).toEqual({
       rev: 1,
       text: "Secret 42.5",
@@ -207,7 +213,9 @@ describe("CR6 IQ chat hardening", () => {
 
     view.rerender(<IqChat navigate={nav} />);
     H.sendChatPrompt("New chat prompt");
-    await waitFor(() => expect(nav).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(nav).toHaveBeenCalledTimes(2);
+    });
     expect(createCalls).toBe(2);
     expect(nav).toHaveBeenLastCalledWith(`/iq/s/${SID2}`);
     await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled());
@@ -257,7 +265,9 @@ describe("CR6 IQ chat hardening", () => {
     expect(screen.getAllByText("Check ratio")).toHaveLength(1);
     expect(screen.queryByText("Draft")).toBeNull();
     H.sendChatPrompt("Follow-up");
-    await waitFor(() => expect(sentRevs).toEqual([1, 3]));
+    await waitFor(() => {
+      expect(sentRevs).toEqual([1, 3]);
+    });
   });
 
   it("CR6-06: clears stopping on stopped=false and ignores stale rev=1 reload", async () => {
@@ -296,7 +306,9 @@ describe("CR6 IQ chat hardening", () => {
 
     H.sendChatPrompt("Accepted turn");
     click("Stop");
-    await waitFor(() => expect(gets).toBe(3));
+    await waitFor(() => {
+      expect(gets).toBe(3);
+    });
     sendGates[1]?.resolve(Response.json({ rev: 2, messageId: 10, lastSeq: 2 }, { status: 202 }));
     expect(await screen.findByText("Accepted turn")).toBeVisible();
     expect(screen.getByText("Draft")).toBeVisible();
