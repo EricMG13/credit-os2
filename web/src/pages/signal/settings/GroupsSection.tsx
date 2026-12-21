@@ -55,7 +55,7 @@ const MEMBERS: readonly FormField[] = [
 
 /** What a form is for: a new group (no group), or one of a group's own. */
 type Purpose = "members" | "onboarding" | "rename" | "delete" | "topics" | "moderate";
-type Form = { open: boolean; group: SignalSettingsGroup | null; purpose: Purpose };
+type Form = { open: boolean; groupId: string | null; purpose: Purpose };
 type Sent = Promise<string | null>;
 /** The parts of the form dialog that differ by purpose. */
 type FormParts = {
@@ -71,7 +71,8 @@ const typed = (values: FormValues, key: string) => (values.text[key] ?? "").trim
 const modeOf = (values: FormValues) =>
   ONBOARDING_MODES.find((mode) => mode.id === values.text["onboarding"])?.id ?? "none";
 
-function onboardingFields(group?: SignalSettingsGroup): FormField[] {
+function onboardingFields(group?: SignalSettingsGroup, seenBy?: string): FormField[] {
+  const membersOnly = (seenBy ?? group?.visibility) === VISIBILITY[1].label;
   return [
     {
       key: "description",
@@ -85,15 +86,19 @@ function onboardingFields(group?: SignalSettingsGroup): FormField[] {
       kind: "choice",
       label: "Sign-up onboarding",
       hint: "Sign-up onboarding applies to groups set to Visible to everyone.",
-      options:
-        group?.visibility === VISIBILITY[1].label ? [ONBOARDING_MODES[0]] : ONBOARDING_MODES,
-      value: group?.onboardingMode ?? "none",
+      options: membersOnly ? [ONBOARDING_MODES[0]] : ONBOARDING_MODES,
+      value: membersOnly ? "none" : (group?.onboardingMode ?? "none"),
     },
   ];
 }
 
 function useMemberDirectory(open: boolean) {
   const [names, setNames] = useState<string[]>([]);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setNames([]);
+  }
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
@@ -116,7 +121,7 @@ function useMemberDirectory(open: boolean) {
       controller.abort();
     };
   }, [open]);
-  return names;
+  return open ? names : [];
 }
 
 /** Which topics post their new stories into the group: every topic by name, the group's own switched on. */
@@ -166,12 +171,16 @@ function topicsForm(
 /** The form a service's New group (`group` null) and a row's Edit members, Topics, Rename and Delete open. */
 function GroupForm({
   form,
+  group,
+  effectiveVisibility,
   topics,
   topicsHref,
   onClose,
   onGone,
 }: {
   form: Form;
+  group: SignalSettingsGroup | null;
+  effectiveVisibility?: string;
   topics: SignalSettingsTopic[];
   topicsHref: string;
   onClose: () => void;
@@ -179,15 +188,19 @@ function GroupForm({
 }) {
   const actions = useSignalActions();
   const viewer = useContext(SignalViewerContext);
-  const { group, purpose } = form;
-  const directory = useMemberDirectory(
+  const { purpose } = form;
+  const directoryOpen =
     actions !== null &&
-      viewer?.profileType !== undefined &&
-      form.open &&
-      purpose === "members" &&
-      group !== null,
-  );
-  if (actions === null || (purpose === "moderate" && viewer?.profileType !== "admin")) {
+    viewer?.profileType !== undefined &&
+    form.open &&
+    purpose === "members" &&
+    group !== null;
+  const directory = useMemberDirectory(directoryOpen);
+  if (
+    actions === null ||
+    (form.groupId !== null && group === null) ||
+    (purpose === "moderate" && viewer?.profileType !== "admin")
+  ) {
     return null;
   }
   const sent = (request: Parameters<typeof actions.write>[0]): Sent =>
@@ -240,21 +253,24 @@ function GroupForm({
                   ...MEMBERS,
                 ],
           action: "Save members",
-          send: (values) =>
-            members(
-              group.id,
-              typed(values, "add") || typed(values, "account"),
-              typed(values, "remove"),
-            ),
+          send: (values) => {
+            const picked = typed(values, "account");
+            const chosen = directory.includes(picked) ? picked : "";
+            return members(group.id, typed(values, "add") || chosen, typed(values, "remove"));
+          },
         };
-      case "onboarding":
+      case "onboarding": {
+        const membersOnly = (effectiveVisibility ?? group.visibility) === VISIBILITY[1].label;
         return {
           title: `Onboarding for ${group.name}`,
-          fields: onboardingFields(group),
+          fields: onboardingFields(group, effectiveVisibility),
           action: "Save onboarding",
-          send: (values) =>
-            sent(writes.groupOnboarding(group.id, modeOf(values), typed(values, "description"))),
+          send: (values) => {
+            const mode = membersOnly ? "none" : modeOf(values);
+            return sent(writes.groupOnboarding(group.id, mode, typed(values, "description")));
+          },
         };
+      }
       case "rename":
         return {
           title: `Rename ${group.name}`,
@@ -455,13 +471,13 @@ function Management({
 export function GroupsSection({
   groups,
   topics,
-  writer = true,
+  writer,
   topicsHref,
   visibility,
   onVisibility,
 }: {
   groups: SignalSettingsGroup[];
-  writer?: boolean;
+  writer: boolean;
   /** Settings' topics, which a group's Topics form lists by name. */
   topics: SignalSettingsTopic[];
   /** Settings, Topics: where a topic is made. */
@@ -472,22 +488,27 @@ export function GroupsSection({
   const off = useSampleOff(REASON_ID);
   const page = usePageWrite();
   const [seeding, setSeeding] = useState(false);
+  const seedingRef = useRef(false);
   const seed = async () => {
-    if (page === null || seeding) return;
+    if (page === null || seedingRef.current) return;
+    seedingRef.current = true;
     setSeeding(true);
     try {
       await page.send(writes.seedStarterGroups());
     } finally {
+      seedingRef.current = false;
       setSeeding(false);
     }
   };
   // A deleted group's row goes with its Delete: New group then takes focus.
   const first = useRef<HTMLButtonElement>(null);
   const opener = useOpener(() => first.current);
-  const [form, setForm] = useState<Form>({ open: false, group: null, purpose: "members" });
-  const open = (group: SignalSettingsGroup | null, purpose: Purpose = "members") => {
+  const [form, setForm] = useState<Form>({ open: false, groupId: null, purpose: "members" });
+  const liveGroup =
+    form.groupId === null ? null : (groups.find((group) => group.id === form.groupId) ?? null);
+  const open = (groupId: string | null, purpose: Purpose = "members") => {
     opener.remember();
-    setForm({ open: true, group, purpose });
+    setForm({ open: true, groupId, purpose });
   };
   return (
     <Section
@@ -522,8 +543,10 @@ export function GroupsSection({
             Sample data: groups and their members cannot be changed here.
           </SampleReason>
           <GroupForm
-            key={form.group === null ? "new" : `${form.purpose} ${form.group.id}`}
+            key={form.groupId === null ? "new" : `${form.purpose} ${form.groupId}`}
             form={form}
+            group={liveGroup}
+            effectiveVisibility={liveGroup === null ? undefined : visibility(liveGroup)}
             topics={topics}
             topicsHref={topicsHref}
             onClose={() => {
@@ -548,7 +571,7 @@ export function GroupsSection({
                 onVisibility(group, value);
               }}
               onOpen={(purpose) => {
-                open(group, purpose);
+                open(group.id, purpose);
               }}
             />
           ))}

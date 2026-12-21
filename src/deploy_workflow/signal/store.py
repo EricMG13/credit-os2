@@ -684,6 +684,15 @@ _MIGRATION_15 = """
 ALTER TABLE groups ADD COLUMN onboarding_mode TEXT NOT NULL DEFAULT 'none'
     CHECK (onboarding_mode IN ('none', 'selectable', 'auto_join'));
 ALTER TABLE groups ADD COLUMN description TEXT NOT NULL DEFAULT '';
+CREATE TRIGGER groups_onboarding_visibility_insert BEFORE INSERT ON groups
+WHEN NEW.visibility != 'everyone' AND NEW.onboarding_mode != 'none' BEGIN
+    SELECT RAISE(ABORT, 'only groups visible to everyone can be offered at sign-up');
+END;
+CREATE TRIGGER groups_onboarding_visibility_update
+BEFORE UPDATE OF visibility, onboarding_mode ON groups
+WHEN NEW.visibility != 'everyone' AND NEW.onboarding_mode != 'none' BEGIN
+    SELECT RAISE(ABORT, 'only groups visible to everyone can be offered at sign-up');
+END;
 """
 
 MIGRATIONS = [

@@ -417,7 +417,8 @@ const CASES: Case[] = [
 const READ_AGAIN = /^GET \/signal\/api\/snapshot\?format=2(&thread=\d+)?$/;
 const sinceFirstWrite = (calls: string[]) => {
   const actions = calls.filter((call) => call !== "GET /auth/accounts");
-  return actions.slice(Math.max(0, actions.findIndex((call) => !call.startsWith(READ))));
+  const first = actions.findIndex((call) => !call.startsWith(READ));
+  return actions.slice(Math.max(0, first));
 };
 
 const drawn = (name: string) => screen.findByRole("heading", { name, hidden: true });

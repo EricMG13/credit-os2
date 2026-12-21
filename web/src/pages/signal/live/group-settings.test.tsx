@@ -7,6 +7,7 @@ import { SignalActionsContext, type SignalActions } from "../actions";
 import { GroupsSection } from "../settings/GroupsSection";
 import type { SignalSettingsRule } from "../slice";
 import { page, settled, show, withMain, type Json } from "../test-helpers";
+import { writes } from "../writes";
 import {
   content,
   currentWith,
@@ -166,6 +167,7 @@ describe("a group's row on a service", () => {
   });
 
   it("refreshes the snapshot after leaving a private group", async () => {
+    expect(writes.leaveGroup("2").fresh).toBe(true);
     const service = serve(currentWith());
     service.replies.set("POST /signal/api/groups/2/leave", () => {
       service.snapshot = currentWith((snapshot) => {
@@ -181,6 +183,40 @@ describe("a group's row on a service", () => {
     expect(screen.queryByRole("link", { name: /Shipping desk/ })).toBeNull();
   });
 
+  it("ignores a rapid double-press when leaving a private group", async () => {
+    const service = serve(currentWith());
+    const path = "POST /signal/api/groups/2/leave";
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    let calls = 0;
+    service.replies.set(path, (init) => {
+      calls += 1;
+      if (calls > 1) return refusal(404, "no group with id 2")(init);
+      service.snapshot = currentWith((snapshot) => {
+        snapshot.groups = snapshot.groups.filter((group) => group.id !== "2");
+        snapshot.channels.groups = snapshot.channels.groups.filter((group) => group.id !== "2");
+      });
+      return pending;
+    });
+    showLive("#/signal/main/group/2");
+    const leave = await screen.findByRole("button", { name: "Leave group" });
+    act(() => {
+      fireEvent.click(leave);
+      fireEvent.click(leave);
+    });
+    await waitFor(() => {
+      expect(service.writes()).toContain(path);
+    });
+    finish(Response.json({ group: "2", joined: false }));
+    const unavailable = await screen.findByText("This group does not exist or is not open to you.");
+    expect(unavailable).toBeVisible();
+    await settled();
+    expect(service.writes().filter((call) => call === path)).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("shows onboarding status, edits the description, and seeds starter groups", async () => {
     const service = await settings("groups", (snapshot) => {
       Object.assign(groupOf(snapshot, "1"), {
@@ -190,7 +226,7 @@ describe("a group's row on a service", () => {
     });
     expect(row("Leveraged credit").getByText("Auto-join")).toBeInTheDocument();
     press("Onboarding: Leveraged credit");
-    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: /^Description/ }), {
       target: { value: "Daily updates" },
     });
     press("Save onboarding");
@@ -208,17 +244,22 @@ describe("a group's row on a service", () => {
     const pending = new Promise<Response>((resolve) => {
       finish = resolve;
     });
-    service.replies.set("POST /signal/api/groups/seed-starter", () => pending);
+    const path = "POST /signal/api/groups/seed-starter";
+    service.replies.set(path, () => pending);
     const seed = screen.getByRole("button", { name: "Seed starter groups" });
-    fireEvent.click(seed);
+    act(() => {
+      fireEvent.click(seed);
+      fireEvent.click(seed);
+    });
     expect(seed).toBeDisabled();
     await waitFor(() => {
-      expect(service.writes()).toContain("POST /signal/api/groups/seed-starter");
+      expect(service.writes()).toContain(path);
     });
     finish(Response.json({ groups: ["4", "5", "6", "7", "8"] }));
     await waitFor(() => {
       expect(seed).toBeEnabled();
     });
+    expect(service.writes().filter((call) => call === path)).toHaveLength(1);
   });
 
   it("adds the account picked from the live directory", async () => {
@@ -527,6 +568,7 @@ describe("Topics", () => {
     render(
       <SignalActionsContext value={actions}>
         <GroupsSection
+          writer
           groups={[{ ...group, topics: [], rules: null }]}
           topics={[]}
           topicsHref="#/signal/main/settings/topics"
@@ -655,6 +697,78 @@ describe("group visibility optimistic updates", () => {
     fireEvent.click(selectButton(group));
     fireEvent.click(screen.getByRole("option", { name: label }));
   };
+
+  it("uses optimistic Members only visibility when opening the onboarding dialog", async () => {
+    const service = await settings("groups", (snapshot) => {
+      Object.assign(groupOf(snapshot, "1"), {
+        onboardingMode: "auto_join",
+        description: "Updates",
+      });
+    });
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const visibilityPath = "POST /signal/api/groups/1/visibility";
+    service.replies.set(visibilityPath, () => pending);
+    chooseVisibility("Leveraged credit", "Members only");
+    await waitFor(() => {
+      expect(service.writes()).toContain(visibilityPath);
+    });
+    press("Onboarding: Leveraged credit");
+    const dialog = within(screen.getByRole("dialog", { name: "Onboarding for Leveraged credit" }));
+    expect(dialog.getByRole("button", { name: /Sign-up onboarding/ })).toHaveTextContent(
+      "Not shown at sign-up",
+    );
+    press("Save onboarding");
+    service.snapshot = currentWith((snapshot) => {
+      Object.assign(groupOf(snapshot, "1"), {
+        visibility: "Members only",
+        onboardingMode: "none",
+        description: "Updates",
+      });
+    });
+    finish(Response.json({ visibility: "invited" }));
+    await waitFor(() => {
+      expect(service.writes()).toContain("POST /signal/api/groups/1/onboarding");
+    });
+    expect(JSON.parse(String(service.bodies.at(-1))) as unknown).toEqual({
+      onboarding_mode: "none",
+      description: "Updates",
+    });
+  });
+
+  it("uses refreshed Members only visibility when saving an open onboarding dialog", async () => {
+    const service = await settings("groups", (snapshot) => {
+      Object.assign(groupOf(snapshot, "1"), {
+        onboardingMode: "auto_join",
+        description: "Updates",
+      });
+    });
+    expect(content().getByText("Auto-join")).toBeVisible();
+    press("Onboarding: Leveraged credit");
+    const reads = service.reads();
+    service.snapshot = currentWith((snapshot) => {
+      Object.assign(groupOf(snapshot, "1"), {
+        visibility: "Members only",
+        onboardingMode: "none",
+        description: "Updates",
+      });
+    });
+    await lookAgain();
+    await waitFor(() => {
+      expect(service.reads()).toBeGreaterThan(reads);
+      expect(content().queryByText("Auto-join")).toBeNull();
+    });
+    press("Save onboarding");
+    await waitFor(() => {
+      expect(service.writes()).toContain("POST /signal/api/groups/1/onboarding");
+    });
+    expect(JSON.parse(String(service.bodies.at(-1))) as unknown).toEqual({
+      onboarding_mode: "none",
+      description: "Updates",
+    });
+  });
 
   it("keeps optimistic selections for two different groups visible simultaneously", async () => {
     const service = serve(currentWith());

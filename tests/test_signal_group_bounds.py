@@ -949,9 +949,7 @@ def test_one_groups_floor_never_spends_another_groups_share(db, monkeypatch):
         threads.share(db, MARA, light, threads.Item(None, f"Light {n}"), _ago(hours=n + 1))
     pages = group_view.build(db, STRANGER, NOW).settings_groups
     rows = group_view._ordered(db, [heavy, light])
-    fixed = group_view.encoded_size(pages) + sum(
-        _budget_page_cost(db, row) for row in rows
-    )
+    fixed = group_view.encoded_size(pages) + sum(_budget_page_cost(db, row) for row in rows)
     monkeypatch.setattr(group_view, "GROUP_BUDGET", fixed + 6_000)  # about 5 maximal summaries
     monkeypatch.setattr(group_view, "SUMMARY_BUDGET", 0)
     snap = _read(db, STRANGER)
@@ -1031,9 +1029,7 @@ def test_the_floor_is_paid_before_any_thread_is_upgraded_to_its_whole_note(db, m
         threads.share(db, MARA, light, threads.Item(None, "tiny"), _ago(hours=1))
     pages = group_view.build(db, STRANGER, NOW).settings_groups
     rows = group_view._ordered(db, [heavy, *lights])
-    fixed = group_view.encoded_size(pages) + sum(
-        _budget_page_cost(db, row) for row in rows
-    )
+    fixed = group_view.encoded_size(pages) + sum(_budget_page_cost(db, row) for row in rows)
 
     def sizes(main: int, spare: int) -> tuple[int, int]:
         """Bytes of the heavy group's newest thread and of a light one, as delivered."""

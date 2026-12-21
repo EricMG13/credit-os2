@@ -217,11 +217,14 @@ def create_group(  # noqa: PLR0913 -- store, actor, and four group attributes
 def seed_starter_groups(db: sqlite3.Connection, actor: User) -> list[int]:
     require_manager(actor)
     with _write_transaction(db):
-        existing = {str(row["name"]).casefold() for row in db.execute("SELECT name FROM groups")}
+        rows = db.execute("SELECT name FROM groups").fetchall()
+        existing = {str(row["name"]).casefold() for row in rows}
+        missing = [spec for spec in STARTER_GROUPS if spec[0].casefold() not in existing]
+        if len(rows) + len(missing) > MAX_GROUPS:
+            raise Conflict(f"Signal holds at most {MAX_GROUPS} groups")
         return [
             create_group(db, actor, name, "everyone", onboarding_mode=mode, description=desc)
-            for name, mode, desc in STARTER_GROUPS
-            if name.casefold() not in existing
+            for name, mode, desc in missing
         ]
 
 
@@ -288,18 +291,17 @@ def set_onboarding(
     onboarding_mode: object,
     description: object = None,
 ) -> tuple[str, str]:
+    require_manager(actor)
+    mode = _onboarding_mode(onboarding_mode)
+    cleaned_desc = None if description is None else _description(description)
     with _write_transaction(db):
-        if not is_manager(actor):
-            require_visible(db, actor.name, group_id)
-            require_manager(actor)
-        mode = _onboarding_mode(onboarding_mode)
         row = db.execute(
             "SELECT visibility, description FROM groups WHERE id=?", (group_id,)
         ).fetchone()
         if row is None:
             raise NotFound(f"no group with id {group_id}")
         _check_onboarding(row["visibility"], mode)
-        desc = str(row["description"]) if description is None else _description(description)
+        desc = str(row["description"]) if cleaned_desc is None else cleaned_desc
         db.execute(
             "UPDATE groups SET onboarding_mode=?, description=? WHERE id=?", (mode, desc, group_id)
         )
@@ -339,14 +341,19 @@ def leave_group(db: sqlite3.Connection, actor: User, group_id: int) -> None:
         )
 
 
+def _id_set(ids: Sequence[int]) -> frozenset[int]:
+    return frozenset(n for n in ids if isinstance(n, int) and not isinstance(n, bool))
+
+
 def onboarding_groups(
     db: sqlite3.Connection, *, granted_group_ids: Sequence[int] = ()
 ) -> list[dict[str, Any]]:
     """Project sign-up choices from Signal for the host's validated invite."""
+    granted_ids = _id_set(granted_group_ids)
     ranked: list[tuple[int, dict[str, Any]]] = []
     for row in db.execute("SELECT * FROM groups ORDER BY id"):
         gid, mode = int(row["id"]), str(row["onboarding_mode"])
-        granted = gid in granted_group_ids
+        granted = gid in granted_ids
         if not granted and (row["visibility"] != "everyone" or mode == "none"):
             continue
         rank = 0 if mode == "auto_join" else 1 if granted else 2
@@ -378,14 +385,16 @@ def enroll_new_member(
 ) -> list[int]:
     """Enroll a registered account in automatic, selected open, and explicitly granted groups."""
     name = _member_name(user_name)
+    selected_ids = _id_set(selected_group_ids)
+    granted_ids = _id_set(granted_group_ids)
     with _write_transaction(db):
         targets = [
             int(row["id"])
             for row in db.execute("SELECT id, visibility, onboarding_mode FROM groups ORDER BY id")
-            if row["id"] in granted_group_ids
+            if int(row["id"]) in granted_ids
             or (
                 row["visibility"] == "everyone"
-                and (row["onboarding_mode"] == "auto_join" or row["id"] in selected_group_ids)
+                and (row["onboarding_mode"] == "auto_join" or int(row["id"]) in selected_ids)
             )
         ]
         return [gid for gid in targets if _join_if_room(db, gid, name)]
