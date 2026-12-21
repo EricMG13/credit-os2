@@ -4,7 +4,7 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-12-21 — Main re-check fixes (#1214; base `928f6aad6`, D-02, D-03)
+## 2026-12-21 — Main re-check fixes (#1214, #1216, #1212, #1213; base `928f6aad6`, D-02, D-03)
 
 - **Scope:** `S1a` `#1214` (`F6`, sensitive): replaces `os.replace in os.supports_dir_fd` with `os.rename in os.supports_dir_fd` plus `O_DIRECTORY`/`O_NOFOLLOW` guards in `src/deploy_vii/execution.py` so `Execution.create` enforces `dir_fd` TOCTOU/symlink protection on Linux/macOS, with causal regression and `_cleanup_created` tests in `tests/test_sweep_engine_execution.py`.
 - **Reviews & Named Gaps:** Gemini-only execution (`D-02`, run `main-recheck-fixes-2026-12-21` rev 2); `mx-precise`, `mx-adversary`, `confidence-review` (`mx-autonomous`), and Gemini Combined Pass 2 (`mx-architect` + `adversarial-reviewer`) passed (`0 High / 0 Medium`); `rewrite-tournament` skipped (+6/-2 boolean expression). Named gaps (owner-disposed): Codex Slot A, Codex Combined Pass 1, Claude `/code-review`, Claude D539 seat, Claude `mx-adversary`/`/security-review`, standalone `/sweep`, native macOS/Windows & Edge runtimes, and `HOME` logins readable under `env -i`.
@@ -14,6 +14,8 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - `task=s1b-f7 agent=mx-feature route=gemini/gemini-4-carbon/medium/standard fix-rounds=2 gates-first-pass=n` (PR #1216)
 - **`S2` `#1212` (`F8`, analyst-visible):** replaces case-insensitive `"[a-z]"` in `_NOT_AFTER` (`react_frontend/signal_companions.py`) with fixed-width lookbehinds preserving dot-chained initials and lowercase `p.`/`v.`/`c.` while letting standalone single-letter words end unclosed `(Source: ...` spans, with 13 regression cases (`tests/test_sweep_signal_clean_nested_parens.py`); GCP `39 passed`, `quality_gate.py` 0, `lint-imports` 5/5, `checks.yml` 14/14 PASS on `cec37553f` (`50743734239` #2) + Impeccable visual PNG audit of CI Chrome `S16a`/`S16b` artifacts, Gemini `mx-precise` re-review/`confidence-review`/Combined Pass 2 `PASS` (`rewrite-tournament` skipped: +3/-2 regex; `D-02` gaps & sibling `cp3d.py:840` in `end-batch.md`).
 - `task=s2-f8 agent=mx-feature route=gemini/gemini-4-carbon/medium/standard fix-rounds=1 gates-first-pass=y` (PR #1212)
+- **`S3` `#1213` (`F3` + `F10`, tests-only):** reuses `short_root` in 5 long-`tmp_path` test suites and relaxes `O_BINARY` flag assertion across 6 test files; GCP `158 passed` under 96-char simulated `TMPDIR`, `quality_gate.py` 0, `checks.yml` 14/14 PASS on `5abdba456` (`50742270080` #1), Gemini `mx-precise`/`confidence-review`/Combined Pass 2 `PASS` (`rewrite-tournament` skipped: tests-only; `D-02` gaps & `conftest.py:105-115` in `end-batch.md`). Prior landed merges in this batch: `#1214` (`c569d0e77`, `50811066416`, `pr_combined_check` 59 passed), `#1216` (`9655118b1`, `50819865349`, `pr_combined_check` 349 passed), and `#1212` (`50cb15522`, `50837277252` #2, `pr_combined_check` 81 passed).
+- `task=s3-f3-f10 agent=mx-scaffold route=gemini/gemini-4-hydrogen/low/standard fix-rounds=0 gates-first-pass=y` (PR #1213)
 
 ## 2026-12-21 — Coverage › Screener design-grill (#1207, #1208, #1209, #1211; base `2d6224ebb`, D-CS-01, D-CS-02)
 
