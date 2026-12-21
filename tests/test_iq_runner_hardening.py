@@ -16,8 +16,9 @@ import test_iq_runner as base
 import test_iq_runner_end as end_base
 
 import proof.iq_scripted_runtime as scripted
-from deploy_workflow.iq import runner, runtime
-from deploy_workflow.iq.spend import Hold, Spend
+from deploy_workflow.iq import chat, runner, runtime
+from deploy_workflow.iq.chat import Labelled
+from deploy_workflow.iq.spend import TOO_LONG, Hold, Sent, Spend
 
 type MP = pytest.MonkeyPatch
 type Cap = pytest.LogCaptureFixture
@@ -613,3 +614,141 @@ def test_client_for_direct_cancel_preserves_external_cancel(rig: Any, monkeypatc
 
     r.host.run(verify()).result(base.WAIT)
     _drain(r)
+
+
+@pytest.mark.parametrize(
+    ("ack", "expected_hold"),
+    [("never", "unknown"), ("before_return", "settled")],
+)
+def test_cr2_01_unacked_send_failure_after_stop_forces_unknown(
+    rig: Any, monkeypatch: MP, caplog: Cap, ack: str, expected_hold: str
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    real_send, real_abort = scripted.ScriptedSession.send, scripted.ScriptedSession.abort
+    release = asyncio.Event()
+
+    async def failing_send(self: scripted.ScriptedSession, text: str) -> str:
+        await real_send(self, text)
+        await release.wait()
+        raise ValueError(base.SECRET)
+
+    async def release_on_abort(self: scripted.ScriptedSession) -> None:
+        await real_abort(self)
+        release.set()
+
+    monkeypatch.setattr(scripted.ScriptedSession, "send", failing_send)
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", release_on_abort)
+    r, ans = end_base._play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"), ack=ack)
+    r.until(lambda: r.message(ans).usage_events == 1)
+    assert r.runner.stop(ans.session_id) is True
+    done = r.wait(ans)
+    _drain(r)
+    assert (done.state, r.hold(ans)[1]) == ("stopped", expected_hold)
+    assert r.clients[0].force_stopped == (1 if ack == "never" else 0)
+    assert r.total() == Decimal("16.00" if ack == "never" else "1.00")
+    assert base.SECRET not in caplog.text
+
+
+def test_cr2_02_cancelled_abort_does_not_strand_message_or_hold(rig: Any, monkeypatch: MP) -> None:
+    async def cancelled_abort(self: scripted.ScriptedSession) -> None:
+        self.aborted += 1
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(scripted.ScriptedSession, "abort", cancelled_abort)
+    r, ans = end_base._play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"), ack="never")
+    r.until(lambda: r.message(ans).usage_events == 1)
+    assert r.runner.stop(ans.session_id) is True
+    done = r.wait(ans)
+    _drain(r)
+    assert (done.state, r.hold(ans)[1:], r.clients[0].force_stopped) == (
+        "stopped",
+        ("unknown", None, 1),
+        1,
+    )
+    assert not r.runner._latest
+
+
+def test_cr2_03_buffered_deltas_flushed_before_tool_release_ceiling(rig: Any) -> None:
+    tool = runner.Tool(
+        name="find_issuer",
+        description="Find an issuer.",
+        parameters={"type": "object", "properties": {"n": {"type": "integer"}}},
+        inbound=True,
+        run=lambda _a, _c: Labelled("ok", "public"),
+    )
+    steps = (
+        scripted.TurnStart("t1"),
+        scripted.Delta("a" * 50),
+        scripted.Call("c1", "find_issuer", {"n": 1}),
+        scripted.Barrier("b"),
+        scripted.Idle(),
+    )
+    r = rig({"q": base.script(*steps)})
+    r.runner = runner.Runner(
+        r.store,
+        r.host,
+        r.spend,
+        r.waiters,
+        system=base.SYSTEM,
+        clock=lambda: base.NOW,
+        tools=(tool,),
+    )
+    with r.store.write() as db:
+        r.spend.set_settings(db, 2, 2, actor_id=7, now=base.NOW)
+        sess = chat.new_session(db, 1, base.MODEL, context_bytes=3_137_651, now=base.NOW)
+        sent = r.spend.send(db, sess, rev=sess.rev, text="q", **base.SEND)
+    assert isinstance(sent, Sent)
+    r.runner.start(sent.answer.session_id, sent.answer.id)
+    done = r.wait(sent.answer)
+    _drain(r)
+    assert (done.state, done.cause, done.host_requests, done.body) == (
+        "stopped",
+        TOO_LONG,
+        1,
+        "a" * 50,
+    )
+    assert r.clients[0].sessions[0].answered == {}
+    with r.store.read() as db:
+        assert chat.session(db, sess.id).context_bytes == 3_137_702
+
+
+def test_cr2_04_hanging_disconnect_after_terminal_latch_terminates(
+    rig: Any, monkeypatch: MP, caplog: Cap
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(scripted.ScriptedSession, "disconnect", lambda _s: asyncio.Future())
+    r, ans = end_base._play(rig, scripted.Charge("r1", ONE), scripted.Fail("Boom", base.SECRET))
+    done = r.wait(ans)
+    _drain(r)
+    assert (done.state, r.hold(ans)[1:], r.clients[0].force_stopped) == (
+        "interrupted",
+        ("unknown", None, 1),
+        1,
+    )
+    assert base.SECRET not in caplog.text
+
+
+def test_cr2_04_stop_recovers_wedged_teardown_after_terminal_latch(
+    rig: Any, monkeypatch: MP, caplog: Cap
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    real_send, entered = scripted.ScriptedSession.send, asyncio.Event()
+
+    async def hang_after_send(self: scripted.ScriptedSession, text: str) -> str:
+        msg_id = await real_send(self, text)
+        entered.set()
+        await asyncio.Future()
+        return msg_id
+
+    monkeypatch.setattr(scripted.ScriptedSession, "send", hang_after_send)
+    r, ans = end_base._play(rig, scripted.Charge("r1", ONE), scripted.Fail("Boom", base.SECRET))
+    r.until(lambda: entered.is_set() and r.runner._latest[ans.session_id].end.done())
+    assert r.runner.stop(ans.session_id) is True
+    done = r.wait(ans)
+    _drain(r)
+    assert (done.state, r.hold(ans)[1:], r.clients[0].force_stopped) == (
+        "interrupted",
+        ("unknown", None, 1),
+        1,
+    )
+    assert base.SECRET not in caplog.text
