@@ -304,3 +304,39 @@ def test_cr4_01_unlinked_ambiguity_history_spoof_and_run_id_binding(cr1_case: An
         200,
     )
     assert (ok["state"], ok["returnedRunId"]) == ("ready", "run-p2-external")
+
+
+def test_wb5_topics_public_key_for_reverse_mixed_and_private_issuers(cr1_case: Any) -> None:
+    c = cr1_case("mixed", listen=False)
+    _seed_reverse_mixed(c)
+    c.serve()
+    topics = _j(c, "GET /topics")["issuers"]
+    shared = next(x for x in topics if x["key"] == "id:secret42")
+    assert (shared["name"], shared["publicKey"], shared["hasRun"]) == (
+        "Shared Public",
+        "name:Shared Public",
+        True,
+    )
+    assert next(x for x in topics if x["key"] == "id:xq")["publicKey"] is None
+    spub = _new(c)
+    ev = _j(c, f"POST /sessions/{spub}/evidence-check", {"issuerKey": shared["publicKey"]})
+    assert (ev["outcome"], ev["runFolder"], ev["privateInput"]) == ("use_run", "P2", False)
+    hidden = _j(c, f"POST /sessions/{spub}/evidence-check", {"issuerKey": shared["key"]})
+    assert (hidden["outcome"], hidden["runFolder"]) == ("draft_run", None)
+
+
+def test_propose_draft_rejects_colliding_library_name_with_generic_refusal(cr1_case: Any) -> None:
+    c = cr1_case()
+    sa, aid = _new(c), c.sessions["admin"][0].id
+    _, t2 = _tool_deps(c)
+    pr = {t.name: t for t in iq_tools_s2.tools(t2)}["propose_run_draft"].run
+    for raw_name in ("Example Q", "example q"):
+        req = {
+            "issuer_key": f"name:{raw_name}",
+            "issuer_name": raw_name,
+            "purpose": "credit_snapshot",
+        }
+        res = pr(req, runner.ToolContext(aid, sa, "public", ()))
+        assert res.label == "public" and res.text == "Invalid run draft request."
+    with chat_store.ChatStore(c.folder).read() as db:
+        assert not db.execute("SELECT 1 FROM iq_run_drafts WHERE session_id=?", (sa,)).fetchone()

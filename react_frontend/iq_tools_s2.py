@@ -128,14 +128,21 @@ def _check_ev(deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolCon
     return Labelled(json.dumps(body, ensure_ascii=True), lbl)
 
 
-def _issuer_run_label(layout: Layout, issuer_key: str) -> tuple[bool, str | None]:
+def _issuer_run_label(
+    layout: Layout, issuer_key: str, issuer_name: str
+) -> tuple[bool, str | None, bool]:
     refs = iq_tools._read_snapshot_admitted(layout, lambda _db, admitted, _adm: admitted)
     if refs is None:
-        return False, None
-    issuer = inputs.issuers(refs).get(issuer_key)
-    if issuer is None:
-        return True, None
-    return True, "private" if any(r.label != "public" for r in issuer.runs) else "public"
+        return False, None, False
+    groups = inputs.issuers(refs)
+    issuer = groups.get(issuer_key)
+    if issuer is not None:
+        lbl = "private" if any(r.label != "public" for r in issuer.runs) else "public"
+        return True, lbl, False
+    collides = issuer_key.startswith("name:") and any(
+        g.name.casefold() == issuer_name.casefold() for g in groups.values()
+    )
+    return True, None, collides
 
 
 def _draft_args(args: Mapping[str, Any]) -> tuple[str, str, str, tuple[int, ...], str | None]:
@@ -158,7 +165,7 @@ def _propose_draft(
         key, name, purpose, fids, reason = _draft_args(args)
     except (TypeError, ValueError):
         return Labelled("Invalid arguments.", "public")
-    ok, run_lbl = _issuer_run_label(deps.layout, key)
+    ok, run_lbl, collides = _issuer_run_label(deps.layout, key, name)
     if not ok:
         return Labelled(iq_tools._LIBRARY_UNAVAILABLE, "public")
     req = run_handoff.DraftRequest(
@@ -168,6 +175,8 @@ def _propose_draft(
         "SELECT 1 FROM files WHERE id=? AND session_id=? AND state='attached' AND mark!='public'"
     )
     try:
+        if collides:
+            raise ValueError("Colliding issuer name.")
         with deps.chats.write() as db:
             sess = chat.session(db, ctx.session_id)
             if sess.owner_id != ctx.account_id:

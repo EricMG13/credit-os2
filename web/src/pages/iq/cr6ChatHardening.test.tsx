@@ -317,4 +317,86 @@ describe("CR6 IQ chat hardening", () => {
     expect(screen.getByText("Accepted turn")).toBeVisible();
     expect(screen.getByText("Draft")).toBeVisible();
   });
+
+  it("WB-5: sends publicKey for public evidence check and key for private", async () => {
+    const evBodies: unknown[] = [];
+    const planBodies: unknown[] = [];
+    const mixedIssuer = {
+      key: "id:secret42",
+      name: "Shared Public",
+      publicKey: "name:Shared Public",
+      asOf: "2026-10-15",
+      hasRun: true,
+    };
+    const mixedTp: V2.TopicsReply = { ...TP, issuers: [mixedIssuer] };
+    const runEv: V2.EvidenceReply = {
+      outcome: "use_run",
+      label: "public",
+      offers: ["use_run"],
+      gaps: [],
+      runFolder: "P2",
+    };
+    const runPlan: V2.ChainPlanReply = {
+      ...PLAN,
+      steps: [{ ...PS, topicKey: "id:secret42" }],
+    };
+    const privBase = `/connected/iq/sessions/${SID2}`;
+    H.mockFetch((input, init) => {
+      const u = H.urlOf(input);
+      if (u.startsWith("/connected/iq/topics")) return H.jsonReply(mixedTp);
+      if (u === `${BASE}/evidence-check` || u === `${privBase}/evidence-check`) {
+        evBodies.push(H.parseRequestBody(init));
+        return H.jsonReply(runEv);
+      }
+      if (u === `${BASE}/chains/plan`) {
+        planBodies.push(H.parseRequestBody(init));
+        return H.jsonReply(runPlan);
+      }
+      if (u === privBase) return H.jsonReply(H.makeSession({ id: SID2, label: "private" }));
+      return baseRoutes(u) ?? baseRoutes(u, SID2) ?? H.pendingResponse();
+    });
+    const view = render(<IqChat sessionId={H.TEST_SID} />);
+    await screen.findByRole("textbox");
+    await pickCmd("/", /eq/);
+    await pickCmd("@", /Shared Public/);
+    click("Check evidence");
+    expect(await screen.findByRole("region", { name: "Evidence check" })).toBeVisible();
+    expect(evBodies).toEqual([{ issuerKey: "name:Shared Public" }]);
+    click("Plan workflow");
+    expect(await screen.findByRole("region", { name: "Workflow plan" })).toBeVisible();
+    expect(planBodies[0]).toMatchObject({ topics: ["id:secret42"] });
+
+    view.unmount();
+    render(<IqChat sessionId={SID2} />);
+    await screen.findByRole("textbox");
+    await pickCmd("/", /eq/);
+    await pickCmd("@", /Shared Public/);
+    click("Check evidence");
+    await waitFor(() => {
+      expect(evBodies).toHaveLength(2);
+    });
+    expect(evBodies[1]).toEqual({ issuerKey: "id:secret42" });
+  });
+
+  it("disables CommandMenus chip remove button while sendTurn is in flight", async () => {
+    const sendGate = H.makeDeferred();
+    H.mockFetch((input) => {
+      const u = H.urlOf(input);
+      if (u === `${BASE}/messages`) return sendGate.promise;
+      return baseRoutes(u) ?? H.pendingResponse();
+    });
+    render(<IqChat sessionId={H.TEST_SID} />);
+    await screen.findByRole("textbox");
+    await pickCmd("@", /Issuer Alpha/);
+    expect(btn("Remove Issuer Alpha")).toBeEnabled();
+    H.sendChatPrompt("In-flight chip check");
+    expect(btn("Remove Issuer Alpha")).toBeDisabled();
+    sendGate.resolve(
+      Response.json({ error: "runtime_unavailable", message: "Runtime off." }, { status: 409 }),
+    );
+    expect(await screen.findByText("Runtime off.")).toBeVisible();
+    await waitFor(() => {
+      expect(btn("Remove Issuer Alpha")).toBeEnabled();
+    });
+  });
 });

@@ -5,7 +5,12 @@ import { listSkills, listTopics, type SkillItem, type TopicsReply } from "./apiV
 import type { MenuAction } from "./Composer";
 import { isFailure, isPageMissingFailure } from "./refusals";
 
-export type PickedTopic = { key: string; name: string; asOf?: string | null };
+export type PickedTopic = {
+  key: string;
+  name: string;
+  asOf?: string | null;
+  publicKey?: string | null;
+};
 export type PickedSkill = SkillItem;
 type Trigger = { kind: "skill" | "topic"; stage?: number; q: string; start: number; end: number };
 type Lookup = { key: string; skills?: readonly SkillItem[]; topics?: TopicsReply; err?: string };
@@ -94,7 +99,12 @@ function buildSecs(tr: Trigger | null, cur: Lookup | null): { secs: Sec[]; empty
         title: i.name,
         meta: [i.ticker, i.hasRun ? i.asOf : null].filter(Boolean).join(" · ") || undefined,
         badge: i.hasRun && i.asOf ? undefined : (i.badge ?? "No run"),
-        pick: { key: i.key, name: i.name, asOf: i.asOf },
+        pick: {
+          key: i.key,
+          name: i.name,
+          asOf: i.asOf,
+          ...(i.publicKey !== undefined ? { publicKey: i.publicKey } : {}),
+        },
       })),
     ),
     ...gs.flatMap(([p, h, l, s]) => {

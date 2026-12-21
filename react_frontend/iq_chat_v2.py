@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -117,7 +118,8 @@ def _get_skills(url: SplitResult) -> http_base.Reply:
 def _irow(k: str, nm: str, r: Any | None, sig: Any, fb: str | None = None) -> dict[str, Any]:
     d: dict[str, Any] = {"key": k, "name": nm, "asOf": r.as_of if r else None}
     d |= {"hasRun": r is not None, "runLabel": r.label if r else None, "aliases": list(sig[1])}
-    return d | {"ticker": (sig[0] or fb) or None} | ({} if r is not None else {"badge": "No run"})
+    d |= {"ticker": (sig[0] or fb) or None, "publicKey": None}
+    return d | ({} if r is not None else {"badge": "No run"})
 
 
 def _qhit(q: str, *vals: object) -> bool:
@@ -134,8 +136,12 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
     bf = {r.folder: r for r in lib.runs}
     tk = {e["id"]: e.get("ticker") for e in pub["catalogue"]["real"]}
     pmap, unlinked = iq_topics.read_signal_issuers(deps.signal_root, groups)
+    pub_vis = iq_tools._visible_issuers(lib.runs, include_private=False)
+    counts = Counter(iss.key for iss, _ in pub_vis)
+    pub_by_folder = {ref.folder: iss.key for iss, ref in pub_vis if counts[iss.key] == 1}
     rows = [
         _irow(k, i.name, bf[latest[k]], pmap.get(k, (None, ())), tk.get(latest[k]))
+        | {"publicKey": pub_by_folder.get(latest[k])}
         for k, i in sorted(groups.items(), key=lambda x: (x[1].name.casefold(), x[0]))
     ] + [_irow(f"name:{i.name}", i.name, None, (None, i.aliases)) for i in unlinked]
     iss = [x for x in rows if _qhit(q, x["name"], x["key"], x["ticker"], *x["aliases"])]
