@@ -727,6 +727,7 @@ class _PdfStage:
     pins_trusted: bool
     converted: dict[str, bytes]
     unpinned_pdfs: frozenset[str]
+    expected_pins: Mapping[str, str]
 
 
 def _pdf_source_pages(name: str, raw: bytes, stage: _PdfStage) -> list[str]:
@@ -743,10 +744,13 @@ def _pdf_source_pages(name: str, raw: bytes, stage: _PdfStage) -> list[str]:
             seed_page_cache(name, raw, cached)
             return cached
     pages, ocr_incomplete = pages_with_status(name, raw)
-    if pin is None and (held is not None or name in stage.unpinned_pdfs):
+    expected = stage.expected_pins.get(name)
+    if expected is None and (held is not None or name in stage.unpinned_pdfs):
         return pages
     rows = _page_rows(pages) if not ocr_incomplete and _source_path_parts(name) else None
-    if pin is not None and (rows is None or pin.path != relative or _sha(rows) != pin.sha256):
+    if expected is not None and (
+        rows is None or (pin is not None and pin.path != relative) or _sha(rows) != expected
+    ):
         raise ValueError(f"cpos_launch: staged PDF source text changed for {name}")
     if rows is not None:
         stage.converted[relative] = rows
@@ -862,6 +866,29 @@ class _IssuerFileOptions(TypedDict, total=False):
     cover_only: bool
     host: bool
     unpinned_pdfs: frozenset[str]
+    pinned_pdfs: Mapping[str, str]
+
+
+def _pdf_stage(
+    directory: Path, converted: dict[str, bytes], options: _IssuerFileOptions
+) -> _PdfStage:
+    cover_only = options.get("cover_only", False)
+    held = None if cover_only else _held_manifest(directory)
+    unpinned = options.get("unpinned_pdfs", frozenset())
+    expected = dict(options.get("pinned_pdfs", {}))
+    if held is not None:
+        expected = {name: pin.sha256 for name, pin in held.source_text_pins.items()}
+    elif not cover_only:
+        staged_unpinned, staged_pins = _staged_pdf_pins(directory)
+        unpinned |= staged_unpinned
+        for name, digest in staged_pins.items():
+            if expected.setdefault(name, digest) != digest:
+                raise LaunchRefused(f"conflicting staged source text pin for {name}")
+        if conflicts := unpinned.intersection(expected):
+            raise LaunchRefused(f"conflicting staged source text pin for {min(conflicts)}")
+    return _PdfStage(
+        directory, held, _resume_pins_trusted(directory, held), converted, unpinned, expected
+    )
 
 
 def _issuer_files(
@@ -874,18 +901,12 @@ def _issuer_files(
     if not folder.is_dir():
         raise LaunchRefused(f"--sources {folder}: not a folder")
     cover_only, host = options.get("cover_only", False), options.get("host", False)
-    held = None if cover_only else _held_manifest(directory)
-    unpinned = options.get("unpinned_pdfs", frozenset())
-    if not cover_only and held is None:
-        unpinned |= _staged_unpinned_pdfs(directory)
     pinned: dict[str, HandoffInput] = {}
     converted: dict[str, bytes] = {}
     ignored: list[str] = []
     origins: dict[str, str] = {}
     covers: dict[str, Cover] = {}
-    pdf_stage = _PdfStage(
-        directory, held, _resume_pins_trusted(directory, held), converted, unpinned
-    )
+    pdf_stage = _pdf_stage(directory, converted, options)
 
     def read_pages(key: str, raw: bytes, is_html: bool) -> list[str]:
         if (
@@ -1698,24 +1719,32 @@ def _request_records(folder: Path, depth: int) -> Iterator[Path]:
             yield from _request_records(child, depth - 1)
 
 
-def _staged_unpinned_pdfs(directory: Path) -> frozenset[str]:
-    """Preserve the input schema of accepted requests staged by Resume."""
+def _staged_pdf_pins(directory: Path) -> tuple[frozenset[str], dict[str, str]]:
+    """Preserve the source-text digests and absence of pins in staged Resume requests."""
     root = directory / "requests"
     if not os.path.lexists(root):
-        return frozenset()
-    unpinned: set[str] = set()
+        return frozenset(), {}
+    seen: dict[str, str | None] = {}
     for path in _request_records(root, 2):
         if path.name != "1.request.json":
             continue
         relative = path.relative_to(directory).as_posix()
         record = json_object(read_inside(directory, relative), relative)
         sources, pins = record.get("sources"), record.get("source_text_pins", {})
-        if not isinstance(sources, dict) or not isinstance(pins, dict):
+        if (
+            not isinstance(sources, dict)
+            or not isinstance(pins, dict)
+            or any(not isinstance(digest, str) or not digest for digest in pins.values())
+        ):
             raise LaunchRefused(f"{relative}: invalid staged request sources or source text pins")
-        unpinned.update(
-            name for name in sources if name.lower().endswith(".pdf") and name not in pins
-        )
-    return frozenset(unpinned)
+        for name in sources:
+            digest = pins.get(name)
+            if seen.setdefault(name, digest) != digest:
+                raise LaunchRefused(f"{relative}: conflicting staged source text pin for {name}")
+    return (
+        frozenset(name for name, digest in seen.items() if digest is None),
+        {name: digest for name, digest in seen.items() if digest is not None},
+    )
 
 
 def _requests_agree(directory: Path, held: HandoffPlan) -> bool:
@@ -2159,6 +2188,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
     unpinned_pdfs: Collection[str] = (),
+    pinned_pdfs: Mapping[str, str] | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -2187,7 +2217,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
     scheduler's verified resume approval at launch.
 
-    ``unpinned_pdfs`` keeps the earlier manifest's unpinned PDFs during a Resume preview.
+    ``pinned_pdfs`` and ``unpinned_pdfs`` preserve the earlier PDF text pins during Resume preview.
 
     ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
     refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
@@ -2255,6 +2285,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             host_writer=host_writer,
             resume_hybrid=resume_hybrid,
             unpinned_pdfs=frozenset(unpinned_pdfs),
+            pinned_pdfs=pinned_pdfs,
             _write_stack=write_stack,
         )
 
@@ -2580,6 +2611,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
     unpinned_pdfs: frozenset[str] = frozenset(),
+    pinned_pdfs: Mapping[str, str] | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2681,7 +2713,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         phase_selection=phase_selection,
     )
     pinned, converted, ignored, covers = _issuer_files(
-        folder, context_path, directory, host=host, unpinned_pdfs=unpinned_pdfs
+        folder,
+        context_path,
+        directory,
+        host=host,
+        unpinned_pdfs=unpinned_pdfs,
+        pinned_pdfs=pinned_pdfs or {},
     )
     if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
         _validate_news_pack_for_run(sealed_pack, run)

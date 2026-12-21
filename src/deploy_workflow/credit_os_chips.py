@@ -851,7 +851,8 @@ class Pages:
         file_keys = tuple(
             (file, key)
             for file, key in self.files.items()
-            if (key is None or file not in inv) and (file in inv or FILE_KEY.search(file))
+            if (key is None or file not in inv or inv[file][0] != file)
+            and (file in inv or FILE_KEY.search(file))
         )
         blocked_keys = tuple((key, None) for key in sorted(conflicting_keys))
         self.index = key_index(
