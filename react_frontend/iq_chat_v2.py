@@ -14,12 +14,23 @@ from urllib.parse import SplitResult, parse_qs, quote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import chains, chat, evidence, files, inputs, spend, topic_keys, view_first
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.iq import (
+    chains,
+    chat,
+    evidence,
+    files,
+    holds,
+    inputs,
+    spend,
+    topic_keys,
+    view_first,
+)
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
 
-from . import iq, iq_chat, iq_tools, iq_tools_s2, iq_topics
+from . import admission, iq, iq_chat, iq_tools, iq_tools_s2, iq_topics
 
 _STATIC = frozenset({"/skills", "/topics"})
 _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
@@ -47,6 +58,13 @@ def _camel(r: Mapping[str, Any], s: Any = _CAMEL_RX.sub) -> dict[str, Any]:
     return {s(lambda m: m[1].upper(), k): [*v] if isinstance(v, tuple) else v for k, v in r.items()}
 
 
+def _send_error_code(err: Exception) -> str:
+    for cls, code in iq_chat._SEND_ERRORS.items():
+        if isinstance(err, cls):
+            return code
+    return "invalid_request"
+
+
 @contextmanager
 def _iq_errors(*, bound_409: bool = False) -> Iterator[None]:
     try:
@@ -55,8 +73,8 @@ def _iq_errors(*, bound_409: bool = False) -> Iterator[None]:
         raise
     except LookupError:
         raise _e("not_found") from None
-    except spend.LabelWouldRise:
-        raise _e("label_would_rise") from None
+    except (chat.Closed, chat.Running, spend.LabelWouldRise, holds.ModelUnavailable) as err:
+        raise _e(_send_error_code(err)) from None
     except (ValueError, TypeError) as err:
         if bound_409 and isinstance(err, ValueError) and "already" in str(err):
             raise _r(409, {"error": "draft_already_bound", "message": "Draft bound."}) from None
@@ -145,10 +163,16 @@ def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
     ikey, opts = cast("str", _str(b, "issuerKey")), [_str(b, k, req=False) for k in ks]
     q = evidence.EvidenceQuery(opts[0] or "", *opts[1:])
     with d.store.read() as db:
+        sess = chat.session(db, sid)
         ef = evidence.EvidenceFile
         sfs = [ef(f.id, f.name, f.mark, f.state, f.sha256) for f in files.files_of(db, sid)]
+    inc_priv = sess.label == "private"
     run = iq_tools._read_snapshot_admitted(
-        d.tools.layout, lambda db, refs, _a: (True, iq_tools_s2._latest_run(db, refs, ikey))
+        d.tools.layout,
+        lambda db, refs, _a: (
+            True,
+            iq_tools_s2._latest_run(db, refs, ikey, include_private=inc_priv),
+        ),
     )
     if run is None:
         raise _e("library_unavailable")
@@ -361,6 +385,58 @@ def _draft_issuer(d: Deps, ik: str) -> tuple[str, str | None]:
     raise _e("unknown_topic")
 
 
+def _read_draft_runs(
+    db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...], admitted: admission.AdmissionFilter
+) -> tuple[tuple[inputs.RunRef, ...], list[dict[str, Any]]]:
+    rows = library_store.list_runs(
+        db,
+        exclude_folders=admitted.unfinished,
+        exclude_unreadable_stems=admitted.unreadable_stems,
+    )
+    return refs, rows
+
+
+def _unlinked_issuer_matches(
+    draft: rh.RunDraft, groups: Mapping[str, inputs.Issuer], issuer: inputs.Issuer
+) -> bool:
+    if draft.issuer_key in groups or not draft.issuer_key.startswith("name:"):
+        return False
+    expected_name = draft.issuer_key.removeprefix("name:")
+    name_groups = [g for g in groups.values() if g.name == expected_name]
+    return len(name_groups) == 1 and name_groups[0].key == issuer.key
+
+
+def _matched_draft_run(
+    refs: tuple[inputs.RunRef, ...], rows: list[dict[str, Any]], rid: str, dig: str
+) -> inputs.RunRef:
+    matches = [row for row in rows if row["folder"] == rid or row.get("run_id") == rid]
+    if len(matches) != 1:
+        raise ValueError("Unknown run or digest mismatch.")
+    by_folder = {r.folder: r for r in refs}
+    matched = by_folder.get(str(matches[0]["folder"]))
+    if matched is None or matched.digest != dig:
+        raise ValueError("Unknown run or digest mismatch.")
+    return matched
+
+
+def _verify_draft_run(d: Deps, draft: rh.RunDraft, rid: str, dig: str) -> None:
+    snap = iq_tools._read_snapshot_admitted(d.tools.layout, _read_draft_runs)
+    if snap is None:
+        raise _e("library_unavailable")
+    refs, rows = snap
+    matched = _matched_draft_run(refs, rows, rid, dig)
+    groups = inputs.issuers(refs)
+    issuer = next(
+        (g for g in groups.values() if any(r.folder == matched.folder for r in g.runs)), None
+    )
+    if issuer is None:
+        raise ValueError("Run has no issuer.")
+    if issuer.key != draft.issuer_key and not _unlinked_issuer_matches(draft, groups, issuer):
+        raise ValueError("Run belongs to a different issuer.")
+    if matched.label != "public" and draft.label == "public":
+        raise ValueError("Private run cannot bind to a public draft.")
+
+
 def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) -> http_base.Reply:
     if did == "":
         with d.store.read() as db:
@@ -372,7 +448,12 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
         if not isinstance(dig, str) or len(dig) != 64:
             raise _e("invalid_request")
         with d.store.write() as db, _iq_errors(bound_409=True):
-            res = rh.record_draft_result(db, rh.DraftBindRequest(did, s, rid, dig), now=d.clock())
+            res = rh.record_draft_result(
+                db,
+                rh.DraftBindRequest(did, s, rid, dig),
+                now=d.clock(),
+                verify=lambda dr, r, g: _verify_draft_run(d, dr, r, g),
+            )
         return _r(200, _draft_dict(res))
     ik, p = cast("str", _str(b, "issuerKey")), cast("str", _str(b, "purpose", lim=80))
     fids, qr = b.get("fileIds", []), _str(b, "queueReason", req=False, lim=400)

@@ -470,7 +470,9 @@ def resolve_topic_picks(
         raise _error("library_unavailable")
     groups, latest = inputs.issuers(lib.runs), inputs.latest_runs(lib.runs)
     bf = {r.folder: r for r in lib.runs}
-    labels: dict[str, topic_keys.Label] = {k: bf[latest[k]].label for k in groups}
+    labels: dict[str, topic_keys.Label] = {
+        r.key: r.label for r in iq_topics.resolve_names(tuple(groups), groups)
+    }
     picks: list[topic_keys.Pick] = []
     mmap: dict[str, tuple[str, ...]] = {}
     mem_box: list[iq_topics.Membership] = []
@@ -589,18 +591,30 @@ def _preflight_message(
         return found, _scan_private_warning(db, deps, account.id, text, ack_warn)
 
 
+def _with_unlinked_issuers(text: str, issuers: Sequence[str], pins: Sequence[chat.Pin]) -> str:
+    pinned = {pin.key for pin in pins}
+    names = [k.removeprefix("name:") for k in issuers if k.startswith("name:") and k not in pinned]
+    missing = [n for n in names if not re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text)]
+    if not missing:
+        return text
+    return f"{text}\n\nSelected issuer (no retained run): {', '.join(missing)}"
+
+
 def _post_session_messages(
     handler: http_base.Handler, deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
     rev, text, topic_ids, accept_private, ack_warn = _parse_message_body(raw)
-    _, ps, pp = resolve_topic_picks(deps.tools, account, deps.desk, deps.signal_root, topic_ids)
+    issuers, ps, pp = resolve_topic_picks(
+        deps.tools, account, deps.desk, deps.signal_root, topic_ids
+    )
     rise = (pp or any(p.label != "public" for p in ps)) and not accept_private
     found, flags = _preflight_message(deps, account, session_id, (rev, text, rise, ack_warn))
     seat_tokens = _check_seat(deps, account.id, found.model)
     account = _live_account(handler, deps, account)
-    args = (rev, text, ps, pp, accept_private, seat_tokens, flags)
+    prompt_text = _with_unlinked_issuers(text, issuers, ps)
+    args = (rev, prompt_text, ps, pp, accept_private, seat_tokens, flags)
     result, new_rev, last_seq = _reserve_message(deps, account, session_id, args)
     deps.waiters.bump(session_id)
     if isinstance(result, Refused):

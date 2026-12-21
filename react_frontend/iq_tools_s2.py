@@ -60,12 +60,29 @@ def _txt(val: object) -> str | None:
     return val if isinstance(val, str) and val.strip() else None
 
 
+def _resolve_ref(
+    refs: tuple[inputs.RunRef, ...], issuer_key: str, *, include_private: bool
+) -> inputs.RunRef | None:
+    if include_private:
+        issuer = inputs.issuers(refs).get(issuer_key)
+        return None if issuer is None else issuer.runs[0]
+    matches = [
+        ref
+        for issuer, ref in iq_tools._visible_issuers(refs, include_private=False)
+        if issuer.key == issuer_key
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _latest_run(
-    db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...], issuer_key: str
+    db: sqlite3.Connection,
+    refs: tuple[inputs.RunRef, ...],
+    issuer_key: str,
+    *,
+    include_private: bool = True,
 ) -> evidence.EvidenceRun | None:
-    if (issuer := inputs.issuers(refs).get(issuer_key)) is None:
+    if (ref := _resolve_ref(refs, issuer_key, include_private=include_private)) is None:
         return None
-    ref = issuer.runs[0]
     payload = library_store.get_run_payload(db, ref.folder)
     raw_rec = payload.get("run") if isinstance(payload, Mapping) else None
     rec: Mapping[str, Any] = raw_rec if isinstance(raw_rec, Mapping) else {}
@@ -89,13 +106,16 @@ def _check_ev(deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolCon
         return Labelled("Invalid arguments.", "public")
     try:
         with deps.chats.read() as db:
+            sess = chat.session(db, ctx.session_id)
             stored = files.files_of(db, ctx.session_id)
-    except (account_store.StoreError, sqlite3.Error, OSError) as err:
+    except (account_store.StoreError, sqlite3.Error, OSError, chat.Missing) as err:
         _LOG.warning("IQ attached files unavailable (%s).", type(err).__name__)
         return Labelled(iq_tools._FILES_UNAVAILABLE, "public")
     ev_f = tuple(evidence.EvidenceFile(f.id, f.name, f.mark, f.state, f.sha256) for f in stored)
+    inc_priv = sess.label == "private"
     run = iq_tools._read_snapshot_admitted(
-        deps.layout, lambda db, refs, _a: (True, _latest_run(db, refs, key))
+        deps.layout,
+        lambda db, refs, _a: (True, _latest_run(db, refs, key, include_private=inc_priv)),
     )
     if run is None:
         return Labelled(iq_tools._LIBRARY_UNAVAILABLE, "public")
@@ -118,17 +138,24 @@ def _issuer_run_label(layout: Layout, issuer_key: str) -> tuple[bool, str | None
     return True, "private" if any(r.label != "public" for r in issuer.runs) else "public"
 
 
+def _draft_args(args: Mapping[str, Any]) -> tuple[str, str, str, tuple[int, ...], str | None]:
+    if not isinstance(args, Mapping):
+        raise TypeError("Invalid arguments.")
+    key, name = _req(args, "issuer_key"), _req(args, "issuer_name")
+    purpose, fids = _req(args, "purpose", 80), _fids(args)
+    reason = _s(args, "queue_reason", 400)
+    if purpose not in run_handoff.ACTIVE_PURPOSES:
+        raise ValueError("Invalid purpose.")
+    if key.startswith("name:") and (not (canon := key.removeprefix("name:")) or name != canon):
+        raise ValueError("Mismatched issuer_name.")
+    return key, name, purpose, fids, reason
+
+
 def _propose_draft(
     deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
 ) -> Labelled:
     try:
-        if not isinstance(args, Mapping):
-            raise TypeError("Invalid arguments.")
-        key, name = _req(args, "issuer_key"), _req(args, "issuer_name")
-        purpose, fids = _req(args, "purpose", 80), _fids(args)
-        reason = _s(args, "queue_reason", 400)
-        if purpose not in run_handoff.ACTIVE_PURPOSES:
-            raise ValueError("Invalid purpose.")
+        key, name, purpose, fids, reason = _draft_args(args)
     except (TypeError, ValueError):
         return Labelled("Invalid arguments.", "public")
     ok, run_lbl = _issuer_run_label(deps.layout, key)

@@ -659,6 +659,20 @@ def _admin_input(row: InputRow, viewer: _View) -> ReplyBody:
     return payload | {"kind": row.kind, "state": row.state}
 
 
+def _unmatched_issuer_topic(
+    key: str,
+    topic: inputs.IssuerTopic | None,
+    snap: iq_store.Snapshot,
+    with_inputs: set[int],
+) -> dict[str, Any] | None:
+    if topic is not None:
+        return topic._asdict()
+    stored = snap.topics.get(key)
+    if stored is None or stored.id in with_inputs:
+        return None
+    return {"id": stored.id, "rev": stored.rev, "inputs": 0}
+
+
 def _get_unmatched(deps: Deps, account: Account) -> http_base.Reply:
     _require_admin(account)
     library = _require_library(deps.layout)
@@ -667,6 +681,7 @@ def _get_unmatched(deps: Deps, account: Account) -> http_base.Reply:
     issuers = inputs.issuers(library.runs)
     viewer = _view(deps, account, library)
     topics = {topic.id: topic for topic in snap.topics.values()}
+    with_inputs = {row.topic_id for row in snap.inputs}
     selected: dict[int, list[ReplyBody]] = {topic_id: [] for topic_id in state.topics}
     for row in snap.inputs:
         if (
@@ -687,7 +702,7 @@ def _get_unmatched(deps: Deps, account: Account) -> http_base.Reply:
                     "run": issuers[key].runs[0].folder,
                     "key": key,
                     "name": issuers[key].name,
-                    "topic": None if topic is None else topic._asdict(),
+                    "topic": _unmatched_issuer_topic(key, topic, snap, with_inputs),
                 }
                 for key, topic in state.issuers.items()
             ],

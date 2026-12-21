@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, Literal, NamedTuple
@@ -174,7 +174,11 @@ def create_or_reopen_draft(
 
 
 def record_draft_result(
-    db: sqlite3.Connection, req: DraftBindRequest, *, now: datetime
+    db: sqlite3.Connection,
+    req: DraftBindRequest,
+    *,
+    now: datetime,
+    verify: Callable[[RunDraft, str, str], None] | None = None,
 ) -> RunDraft:
     """Bind a completed run and digest immutably to a draft without waking the session (D523)."""
     if not db.in_transaction:
@@ -195,6 +199,9 @@ def record_draft_result(
         if (str(row[12]), str(row[13]), str(row[9])) == (rid, req.delivery_digest, "ready"):
             return _draft(row)
         raise ValueError("Run draft result is already bound.")
+    draft = _draft(row)
+    if verify is not None:
+        verify(draft, rid, req.delivery_digest)
     at = utc_text(now)
     q_r = (
         "UPDATE iq_run_drafts SET state='ready',returned_run_id=?,delivery_digest=?,"
