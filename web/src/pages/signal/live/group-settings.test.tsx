@@ -138,7 +138,9 @@ describe("a group's row on a service", () => {
         roleLabel: "Reader",
         profileType: "reader",
       });
-      Object.assign(snapshot.groups[0], {
+      const group = snapshot.groups.find((one) => one.id === "1");
+      if (group === undefined) throw new Error("the sample holds group 1");
+      Object.assign(group, {
         isMember: false,
         canJoin: true,
         description: "Desk updates",
@@ -146,7 +148,9 @@ describe("a group's row on a service", () => {
     });
     const service = serve(draft);
     service.replies.set("POST /signal/api/groups/1/join", () => {
-      Object.assign(draft.scenes[0].snapshot.groups[0], { isMember: true, canJoin: false });
+      const group = draft.scenes[0].snapshot.groups.find((one) => one.id === "1");
+      if (group === undefined) throw new Error("the sample holds group 1");
+      Object.assign(group, { isMember: true, canJoin: false });
       return Response.json({ group: "1", joined: true });
     });
     showLive("#/signal/main/group/1");
@@ -159,6 +163,22 @@ describe("a group's row on a service", () => {
     await waitFor(() => {
       expect(service.writes()).toContain("POST /signal/api/groups/1/leave");
     });
+  });
+
+  it("refreshes the snapshot after leaving a private group", async () => {
+    const service = serve(currentWith());
+    service.replies.set("POST /signal/api/groups/2/leave", () => {
+      service.snapshot = currentWith((snapshot) => {
+        snapshot.groups = snapshot.groups.filter((group) => group.id !== "2");
+        snapshot.channels.groups = snapshot.channels.groups.filter((group) => group.id !== "2");
+      });
+      return Response.json({ group: "2", joined: false });
+    });
+    showLive("#/signal/main/group/2");
+    fireEvent.click(await screen.findByRole("button", { name: "Leave group" }));
+    const unavailable = await screen.findByText("This group does not exist or is not open to you.");
+    expect(unavailable).toBeVisible();
+    expect(screen.queryByRole("link", { name: /Shipping desk/ })).toBeNull();
   });
 
   it("shows onboarding status, edits the description, and seeds starter groups", async () => {
@@ -177,16 +197,27 @@ describe("a group's row on a service", () => {
     await waitFor(() => {
       expect(service.writes()).toContain("POST /signal/api/groups/1/onboarding");
     });
-    expect(JSON.parse(String(service.bodies[0]))).toEqual({
+    expect(JSON.parse(String(service.bodies[0])) as unknown).toEqual({
       onboarding_mode: "auto_join",
       description: "Daily updates",
     });
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    press("Seed starter groups");
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    service.replies.set("POST /signal/api/groups/seed-starter", () => pending);
+    const seed = screen.getByRole("button", { name: "Seed starter groups" });
+    fireEvent.click(seed);
+    expect(seed).toBeDisabled();
     await waitFor(() => {
       expect(service.writes()).toContain("POST /signal/api/groups/seed-starter");
+    });
+    finish(Response.json({ groups: ["4", "5", "6", "7", "8"] }));
+    await waitFor(() => {
+      expect(seed).toBeEnabled();
     });
   });
 
@@ -212,7 +243,7 @@ describe("a group's row on a service", () => {
     await waitFor(() => {
       expect(service.writes()).toContain("POST /signal/api/groups/2/members");
     });
-    expect(JSON.parse(String(service.bodies[0]))).toEqual({ name: "Lea P" });
+    expect(JSON.parse(String(service.bodies[0])) as unknown).toEqual({ name: "Lea P" });
   });
 });
 

@@ -37,13 +37,6 @@ const LINK =
 const ACTIONS = "grid basis-full grid-cols-2 gap-2 @md:flex @md:gap-x-1 @[62rem]:basis-auto";
 // In the grid each cell has a hairline outline, so the two columns read as equal buttons; in a line they are plain text buttons.
 const ACTION = "w-full ring-1 ring-secondary ring-inset @md:w-auto @md:ring-0";
-const STARTER_NAMES = [
-  "general desk",
-  "high yield & leveraged loans",
-  "investment grade",
-  "distressed & restructuring",
-  "macro & rates",
-];
 
 const NEW_GROUP: readonly FormField[] = [
   { key: "name", kind: "text", label: "Name", missing: "Enter the group's name." },
@@ -91,7 +84,7 @@ function onboardingFields(group?: SignalSettingsGroup): FormField[] {
       key: "onboarding",
       kind: "choice",
       label: "Sign-up onboarding",
-      hint: "Only groups visible to everyone can be offered at sign-up.",
+      hint: "Sign-up onboarding applies to groups set to Visible to everyone.",
       options:
         group?.visibility === VISIBILITY[1].label ? [ONBOARDING_MODES[0]] : ONBOARDING_MODES,
       value: group?.onboardingMode ?? "none",
@@ -107,16 +100,16 @@ function useMemberDirectory(open: boolean) {
     void request<unknown>("/auth/accounts", { signal: controller.signal })
       .then(readDirectory)
       .then(({ accounts }) => {
-        const active = accounts.slice(0, 1000).filter((account) => !account.disabled);
+        const active = accounts.filter((account) => !account.disabled).slice(0, 1000);
         if (!controller.signal.aborted) {
           setNames([...new Set(active.map((account) => account.display_name))]);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // Local work-PC and offline sessions continue with the display-name input.
         if (!controller.signal.aborted) {
           setNames([]);
-          console.warn("Signal account directory unavailable. Use the display-name field.");
+          console.warn("Signal account directory unavailable. Use the display-name field.", error);
         }
       });
     return () => {
@@ -215,7 +208,7 @@ function GroupForm({
         send: (values) => {
           const seen =
             VISIBILITY.find((v) => v.label === values.text["visibility"])?.key ?? "everyone";
-          const mode = modeOf(values);
+          const mode = seen === "everyone" ? modeOf(values) : "none";
           const desc = typed(values, "description");
           return sent(
             writes.group(
@@ -478,8 +471,16 @@ export function GroupsSection({
 }) {
   const off = useSampleOff(REASON_ID);
   const page = usePageWrite();
-  const names = new Set(groups.map((group) => group.name.toLowerCase()));
-  const canSeed = STARTER_NAMES.some((name) => !names.has(name));
+  const [seeding, setSeeding] = useState(false);
+  const seed = async () => {
+    if (page === null || seeding) return;
+    setSeeding(true);
+    try {
+      await page.send(writes.seedStarterGroups());
+    } finally {
+      setSeeding(false);
+    }
+  };
   // A deleted group's row goes with its Delete: New group then takes focus.
   const first = useRef<HTMLButtonElement>(null);
   const opener = useOpener(() => first.current);
@@ -495,13 +496,8 @@ export function GroupsSection({
       action={
         writer ? (
           <div className="flex flex-wrap items-center gap-2">
-            {page !== null && canSeed ? (
-              <Button
-                color="secondary"
-                onPress={() => {
-                  void page.send(writes.seedStarterGroups());
-                }}
-              >
+            {page !== null ? (
+              <Button color="secondary" isDisabled={seeding} onPress={() => void seed()}>
                 Seed starter groups
               </Button>
             ) : null}

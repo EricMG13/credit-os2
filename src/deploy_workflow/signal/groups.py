@@ -26,26 +26,11 @@ VISIBILITIES = ("everyone", "invited")
 ONBOARDING_MODES = ("none", "selectable", "auto_join")
 MAX_DESCRIPTION = 160
 STARTER_GROUPS = (
-    ("General Desk", "everyone", "auto_join", "Desk-wide credit updates and shared commentary."),
-    (
-        "High Yield & Leveraged Loans",
-        "everyone",
-        "selectable",
-        "Sub-investment-grade issuers, loans, and covenants.",
-    ),
-    (
-        "Investment Grade",
-        "everyone",
-        "selectable",
-        "Investment-grade corporate credit and primary issuance.",
-    ),
-    (
-        "Distressed & Restructuring",
-        "everyone",
-        "selectable",
-        "Special situations, LMEs, and recovery analysis.",
-    ),
-    ("Macro & Rates", "everyone", "selectable", "Central banks, rates, and macro credit drivers."),
+    ("General Desk", "auto_join", "Desk-wide credit updates and shared commentary."),
+    ("High Yield & Leveraged Loans", "selectable", "High yield issuers, loans, and covenants."),
+    ("Investment Grade", "selectable", "Corporate credit and primary issuance."),
+    ("Distressed & Restructuring", "selectable", "Special situations, LMEs, and recoveries."),
+    ("Macro & Rates", "selectable", "Central banks, rates, and macro credit drivers."),
 )
 MAX_GROUP_NAME = 60
 MAX_GROUPS = 100
@@ -182,7 +167,7 @@ def _description(raw: object) -> str:
     if not isinstance(raw, str):
         raise GroupError("a group description must be text")
     text = unicodedata.normalize("NFC", raw)
-    if len(text) > MAX_DESCRIPTION or (text and not text.isprintable()):
+    if len(text) > MAX_DESCRIPTION or not text.isprintable():
         raise GroupError(
             f"a group description must be at most {MAX_DESCRIPTION} printable characters"
         )
@@ -232,11 +217,11 @@ def create_group(  # noqa: PLR0913 -- store, actor, and four group attributes
 def seed_starter_groups(db: sqlite3.Connection, actor: User) -> list[int]:
     require_manager(actor)
     with _write_transaction(db):
-        names = {row[0] for row in db.execute("SELECT LOWER(name) FROM groups")}
+        existing = {str(row["name"]).casefold() for row in db.execute("SELECT name FROM groups")}
         return [
-            create_group(db, actor, name, visibility, onboarding_mode=mode, description=desc)
-            for name, visibility, mode, desc in STARTER_GROUPS
-            if name.lower() not in names
+            create_group(db, actor, name, "everyone", onboarding_mode=mode, description=desc)
+            for name, mode, desc in STARTER_GROUPS
+            if name.casefold() not in existing
         ]
 
 

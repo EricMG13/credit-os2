@@ -1,7 +1,6 @@
 // Every write the Signal service takes from the screens, as the request to make. Paths are the
 // service's own under its API; the live page puts them under /signal/api, which the application's
-// server answers. A path segment holds lowercase letters and digits only, as the service's route
-// table requires, which its decimal ids and the three reaction words are.
+// server answers. A path segment can contain lowercase letters, digits, and hyphens.
 import type { SignalWrite } from "./actions";
 import type { SignalGroup } from "./slice";
 
@@ -67,7 +66,12 @@ export const writes = {
   /** `seen` is the build time of the snapshot the thread was drawn from: nothing later is marked read. */
   readThread: (thread: string, seen: string | null = null) =>
     post(`/threads/${part(thread)}/read`, seen === null ? undefined : { seen }),
-  group: (name: string, visibility: string, onboardingMode?: OnboardingMode, description?: string) =>
+  group: (
+    name: string,
+    visibility: string,
+    onboardingMode?: OnboardingMode,
+    description?: string,
+  ) =>
     post("/groups", {
       name,
       visibility,
@@ -75,7 +79,11 @@ export const writes = {
       description,
     }),
   joinGroup: (group: string) => post(`/groups/${part(group)}/join`),
-  leaveGroup: (group: string) => post(`/groups/${part(group)}/leave`),
+  // Leaving a private group removes access, so the reread drops held view state.
+  leaveGroup: (group: string): SignalWrite => ({
+    ...post(`/groups/${part(group)}/leave`),
+    fresh: true,
+  }),
   groupOnboarding: (group: string, onboardingMode: OnboardingMode, description: string) =>
     post(`/groups/${part(group)}/onboarding`, { onboarding_mode: onboardingMode, description }),
   seedStarterGroups: () => post("/groups/seed-starter"),

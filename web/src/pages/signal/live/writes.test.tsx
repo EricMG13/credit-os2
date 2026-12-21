@@ -255,6 +255,7 @@ const CASES: Case[] = [
     steps: () => {
       press("New group");
       type(/^Name/, " Rates desk ");
+      choose(/Sign-up onboarding/, "Auto-join new accounts");
       choose(/Who can see it/, "Members only");
       press("Add group");
     },
@@ -772,10 +773,10 @@ describe("a reader on a service", () => {
         content()
           .getAllByRole("tab")
           .map((tab) => tab.textContent),
-      ).toEqual(["Topics", "Digests", "Notifications"]);
+      ).toEqual(["Groups", "Topics", "Digests", "Notifications"]);
     });
     expect(screen.queryByRole("button", { name: /^(New topic|Edit: )/ })).toBeNull();
-    window.location.hash = "#/signal/main/settings/groups";
+    window.location.hash = "#/signal/main/settings/thread-rules";
     expect(await screen.findByText("This section is for writers")).toBeInTheDocument();
   });
 
@@ -792,7 +793,7 @@ describe("a reader on a service", () => {
         content()
           .getAllByRole("tab")
           .map((tab) => tab.textContent),
-      ).toEqual(["Topics", "Notifications"]);
+      ).toEqual(["Groups", "Topics", "Notifications"]);
     });
     expect(screen.getByText("This section is for writers")).toBeInTheDocument();
   });

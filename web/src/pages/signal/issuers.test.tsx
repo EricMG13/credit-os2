@@ -572,7 +572,7 @@ describe("Settings, Issuers", () => {
       roleLabel: "Reader",
     });
     show("/signal/issuers/settings/issuers", reader);
-    expect(texts(page().getAllByRole("tab"))).toEqual(["Topics", "Notifications"]);
+    expect(texts(page().getAllByRole("tab"))).toEqual(["Groups", "Topics", "Notifications"]);
     expect(page().getByText("This section is for writers")).toBeInTheDocument();
     expect(page().queryByText("Tessaly Telecom")).toBeNull();
     expect(page().queryByRole("button", { name: "New issuer" })).toBeNull();

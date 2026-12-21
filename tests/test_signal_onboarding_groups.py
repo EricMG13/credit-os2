@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from signal_app import Live
@@ -12,7 +13,9 @@ from deploy_workflow.signal.identity import User
 MANAGER = User("Desk Analyst", "writer")
 
 
-def test_reader_self_service_respects_visibility_and_capacity(tmp_path, monkeypatch):
+def test_reader_self_service_respects_visibility_and_capacity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = tmp_path / "signal"
     with closing(store.open_db(root)) as db:
         groups.create_group(db, MANAGER, "Open desk", "everyone")
@@ -20,7 +23,7 @@ def test_reader_self_service_respects_visibility_and_capacity(tmp_path, monkeypa
     with Live(root, signed_in=True) as live:
         _, token = live.create_account_session("Desk Reader", "reader")
 
-        def post(group_id, verb):
+        def post(group_id: int, verb: str) -> tuple[int, object]:
             status, _, body = live.call(
                 "POST", f"/api/groups/{group_id}/{verb}", cookie=f"credit_os_session={token}"
             )
@@ -37,7 +40,7 @@ def test_reader_self_service_respects_visibility_and_capacity(tmp_path, monkeypa
             assert post(2, verb) == (404, {"error": "no group with id 2"})
 
 
-def test_schema_defaults_and_visibility_change(tmp_path):
+def test_schema_defaults_and_visibility_change(tmp_path: Path) -> None:
     with closing(store.open_db(tmp_path)) as db:
         assert store.get_meta(db, "schema_version") == "15"
         group_id = groups.create_group(db, MANAGER, "Desk", "everyone")
@@ -52,10 +55,12 @@ def test_schema_defaults_and_visibility_change(tmp_path):
             groups.set_onboarding(db, MANAGER, group_id, "selectable")
 
 
-def test_seed_and_invite_enrollment(tmp_path):
+def test_seed_and_invite_enrollment(tmp_path: Path) -> None:
     with closing(store.open_db(tmp_path)) as db:
         assert groups.seed_starter_groups(db, MANAGER) == [1, 2, 3, 4, 5]
         groups.rename_group(db, MANAGER, 1, "GENERAL DESK")
+        assert groups.seed_starter_groups(db, MANAGER) == []
+        groups.rename_group(db, MANAGER, 1, "GENERAL DEſK")
         assert groups.seed_starter_groups(db, MANAGER) == []
         granted = groups.create_group(db, MANAGER, "Granted", "invited")
         private = groups.create_group(db, MANAGER, "Private", "invited")
@@ -72,7 +77,8 @@ def test_seed_and_invite_enrollment(tmp_path):
             "topics": [],
         }
         for _ in range(2):
-            assert groups.enroll_new_member(
+            enrolled = groups.enroll_new_member(
                 db, "New Reader", [2, private, ordinary, 999], [granted]
-            ) == [1, 2, 6, 8]
+            )
+            assert enrolled == [1, 2, 6, 8]
         assert groups.members(db, private) == ["Desk Analyst"]
