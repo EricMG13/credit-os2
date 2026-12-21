@@ -129,20 +129,24 @@ def _check_ev(deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolCon
 
 
 def _issuer_run_label(
-    layout: Layout, issuer_key: str, issuer_name: str
-) -> tuple[bool, str | None, bool]:
-    refs = iq_tools._read_snapshot_admitted(layout, lambda _db, admitted, _adm: admitted)
-    if refs is None:
-        return False, None, False
+    refs: tuple[inputs.RunRef, ...],
+    issuer_key: str,
+    issuer_name: str,
+    *,
+    include_private: bool,
+) -> tuple[str | None, bool]:
     groups = inputs.issuers(refs)
     issuer = groups.get(issuer_key)
     if issuer is not None:
         lbl = "private" if any(r.label != "public" for r in issuer.runs) else "public"
-        return True, lbl, False
-    collides = issuer_key.startswith("name:") and any(
-        g.name.casefold() == issuer_name.casefold() for g in groups.values()
-    )
-    return True, None, collides
+        return lbl, False
+    if not issuer_key.startswith("name:"):
+        return None, False
+    folded = issuer_name.casefold()
+    if include_private:
+        return None, any(g.name.casefold() == folded for g in groups.values())
+    vis = iq_tools._visible_issuers(refs, include_private=False)
+    return None, any(pub.name.casefold() == folded for pub, _ in vis)
 
 
 def _draft_args(args: Mapping[str, Any]) -> tuple[str, str, str, tuple[int, ...], str | None]:
@@ -165,9 +169,10 @@ def _propose_draft(
         key, name, purpose, fids, reason = _draft_args(args)
     except (TypeError, ValueError):
         return Labelled("Invalid arguments.", "public")
-    ok, run_lbl, collides = _issuer_run_label(deps.layout, key, name)
-    if not ok:
+    refs = iq_tools._read_snapshot_admitted(deps.layout, lambda _db, admitted, _adm: admitted)
+    if refs is None:
         return Labelled(iq_tools._LIBRARY_UNAVAILABLE, "public")
+    run_lbl, collides = _issuer_run_label(refs, key, name, include_private=ctx.label == "private")
     req = run_handoff.DraftRequest(
         ctx.session_id, ctx.account_id, key, name, purpose, fids, run_lbl, reason
     )

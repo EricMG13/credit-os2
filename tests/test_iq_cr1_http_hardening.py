@@ -327,16 +327,38 @@ def test_wb5_topics_public_key_for_reverse_mixed_and_private_issuers(cr1_case: A
 
 def test_propose_draft_rejects_colliding_library_name_with_generic_refusal(cr1_case: Any) -> None:
     c = cr1_case()
-    sa, aid = _new(c), c.sessions["admin"][0].id
+    spub, aid = _new(c), c.sessions["admin"][0].id
     _, t2 = _tool_deps(c)
     pr = {t.name: t for t in iq_tools_s2.tools(t2)}["propose_run_draft"].run
+
+    def _req(nm: str) -> dict[str, str]:
+        return {"issuer_key": f"name:{nm}", "issuer_name": nm, "purpose": "credit_snapshot"}
+
+    pub_ctx = runner.ToolContext(aid, spub, "public", ())
+    for raw_name in ("Example P", "example p"):
+        res = pr(_req(raw_name), pub_ctx)
+        assert res.label == "public" and res.text == "Invalid run draft request."
+    q_res, n_res = pr(_req("Example Q"), pub_ctx), pr(_req("NoSuchIssuer"), pub_ctx)
+    q_body, n_body = json.loads(q_res.text), json.loads(n_res.text)
+    assert q_res.label == n_res.label == "public"
+    assert (q_body["created"], q_body["label"], q_body["state"]) == (True, "public", "draft")
+    assert (n_body["created"], n_body["label"], n_body["state"]) == (True, "public", "draft")
+    with closing(sqlite3.connect(c.layout.engine / "library" / "library.db")) as ldb:
+        digs = dict(ldb.execute("SELECT folder, delivery_sha256 FROM runs").fetchall())
+    att = f"POST /sessions/{spub}/run-drafts/{q_body['draftId']}/attach"
+    _j(c, att, {"runId": "Q1", "deliveryDigest": digs["Q1"]}, 400)
+    with chat_store.ChatStore(c.folder).write() as db:
+        spriv = chat.new_session(
+            db, aid, "copilot-luna-xhigh", context_bytes=0, label="private", now=NOW
+        ).id
+    priv_ctx = runner.ToolContext(aid, spriv, "private", ())
     for raw_name in ("Example Q", "example q"):
-        req = {
-            "issuer_key": f"name:{raw_name}",
-            "issuer_name": raw_name,
-            "purpose": "credit_snapshot",
-        }
-        res = pr(req, runner.ToolContext(aid, sa, "public", ()))
+        res = pr(_req(raw_name), priv_ctx)
         assert res.label == "public" and res.text == "Invalid run draft request."
     with chat_store.ChatStore(c.folder).read() as db:
-        assert not db.execute("SELECT 1 FROM iq_run_drafts WHERE session_id=?", (sa,)).fetchone()
+        pub_keys = db.execute(
+            "SELECT issuer_key FROM iq_run_drafts WHERE session_id=? ORDER BY issuer_key",
+            (spub,),
+        ).fetchall()
+        assert pub_keys == [("name:Example Q",), ("name:NoSuchIssuer",)]
+        assert not db.execute("SELECT 1 FROM iq_run_drafts WHERE session_id=?", (spriv,)).fetchone()

@@ -535,14 +535,14 @@ export function IqChat({
       )
         ? same
         : null;
-      const fallbackLabel = prev?.label ?? opts.createdLabel ?? "public";
+      const fallbackLabel = same?.label ?? opts.createdLabel ?? "public";
       const label = opts.forcePrivate ? "private" : fallbackLabel;
       return {
         id: nextId,
         label,
         state: found ? found.state : "open",
         rev: same ? Math.max(same.rev, sent.rev) : sent.rev,
-        lastSeq: Math.max(prev?.lastSeq ?? 0, sent.lastSeq),
+        lastSeq: Math.max(same?.lastSeq ?? 0, sent.lastSeq),
         messages: found
           ? msgs
           : [
@@ -550,9 +550,9 @@ export function IqChat({
               makeTurn(-sent.messageId, msgs.length + 1, "analyst", text, false),
               makeTurn(sent.messageId, msgs.length + 2, "assistant", "", true),
             ],
-        files: prev?.files ?? [],
-        budget: prev?.budget ?? EMPTY_BUDGET,
-        adminReads: prev?.adminReads ?? [],
+        files: same?.files ?? [],
+        budget: same?.budget ?? EMPTY_BUDGET,
+        adminReads: same?.adminReads ?? [],
       };
     });
     if (opts.navigateToCreated) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
