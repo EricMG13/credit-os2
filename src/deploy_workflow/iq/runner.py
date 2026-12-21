@@ -548,12 +548,50 @@ class Runner:
             if not await self._wait_idle_abort(live):
                 return False
 
+    async def _client_for(self, live: _Live) -> Any:
+        if live.end.done():
+            return None
+        with _sdk():
+            task = asyncio.ensure_future(self.runtime.client_for(live.account_id, live.model))
+        abandoned = False
+        drained = False
+
+        def drain(done: asyncio.Future[Any]) -> None:
+            nonlocal drained
+            self._discard(done)
+            if not abandoned or drained:
+                return
+            drained = True
+            error = None if done.cancelled() else done.exception()
+            ours = isinstance(error, RuntimeDied) and live.terminating
+            if isinstance(error, Exception) and not ours:
+                _LOG.warning("IQ client acquisition failed late (%s).", _category(error))
+
+        self._track(task, drain)
+        retrieved = False
+        try:
+            fs: set[asyncio.Future[Any]] = {task, live.end}
+            await asyncio.wait(fs, return_when=asyncio.FIRST_COMPLETED)
+            if live.end.done():
+                if not task.done():
+                    task.cancel()
+                    await asyncio.wait({task}, timeout=_FORCE_S)
+                return None
+            retrieved = True
+            with _sdk():
+                return task.result()
+        finally:
+            if not retrieved:
+                abandoned = True
+                task.cancel()
+                if task.done():
+                    drain(task)
+
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | _Retry | None:
         """Create or resume the SDK session, or reuse the one made on this same client."""
         try:
-            with _sdk():
-                client = await self.runtime.client_for(live.account_id, live.model)
-            if live.end.done():
+            client = await self._client_for(live)
+            if client is None or live.end.done():
                 return None  # latched while it waited: no session (adversary L3)
             if live.session_id in self._idle_abort:
                 return _RETRY
@@ -1340,7 +1378,8 @@ class Runner:
         self._track(termination, self._termination_done)
         for each in {live, *(live.watch or ())}:  # the runners on its client (V-2, R23-18)
             each.terminating = True
-            _track_termination(each, termination)
+            if each is live:
+                _track_termination(each, termination)
             _track_wait(each, self._idle_abort.get(each.session_id))
             each.latch(each.death())
         await asyncio.wait({termination})

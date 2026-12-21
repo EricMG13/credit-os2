@@ -33,7 +33,11 @@ def _short_bounds(monkeypatch: MP) -> None:
 
 
 def _drain(r: Any) -> None:
-    r.until(lambda: not r.runner._tasks)
+    def empty() -> bool:
+        with r.runner._lock:
+            return not r.runner._tasks
+
+    r.until(empty)
     r.on_loop(lambda: None)
 
 
@@ -66,6 +70,14 @@ class _Locked:
     def __delitem__(self, k: Any) -> None:
         self._chk("__delitem__")
         del self._inner[k]
+
+    def __contains__(self, item: Any) -> bool:
+        self._chk("__contains__")
+        return item in self._inner
+
+    def __len__(self) -> int:
+        self._chk("__len__")
+        return len(self._inner)
 
 
 def test_b11_f1_last_act_waits_for_slow_abort_after_fast_terminate(
@@ -233,7 +245,7 @@ def test_b11_f4_unsanitized_sdk_failure_type_name_is_normalized(
         "send",
         lambda s, t: real_send(s, t) if t == "ok" else _raise(err[0](base.SECRET)),
     )
-    r = rig({**{f"b{i}": _script() for i in range(len(cases))}, "ok": _script()})
+    r = rig({**{f"b{i}": _script() for i in range(len(cases))}, "ok": _script(scripted.Idle())})
     for i, (name, expected) in enumerate(cases):
         err[0] = type(name, (Exception,), {})
         first = r.go(f"b{i}")
