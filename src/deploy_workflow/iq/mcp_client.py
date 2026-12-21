@@ -141,27 +141,46 @@ def _remove_dns_worker(thread: threading.Thread) -> None:
         _DNS_THREADS[:] = [item for item in _DNS_THREADS if item is not thread and item.is_alive()]
 
 
+class _CaptureDnsError:
+    """Transfer any worker-thread resolver exception onto ``box.error`` for the caller."""
+
+    def __init__(self, box: _DnsResult) -> None:
+        self._box = box
+        self.dying = False
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        _tb: object,
+    ) -> bool:
+        if exc is None:
+            return False
+        self._box.error = exc
+        self.dying = not isinstance(exc, Exception)
+        return True
+
+
 def _dns_worker_loop() -> None:
     me = threading.current_thread()
     try:
         while True:
             host, resolver, box = _DNS_QUEUE.get()
-            dying = False
+            capture = _CaptureDnsError(box)
             try:
-                if not box.cancelled:
-                    box.addrs = list(resolver(host))
-            except Exception as error:
-                box.error = error
-            except BaseException as error:
-                box.error = error
-                dying = True
+                with capture:
+                    if not box.cancelled:
+                        box.addrs = list(resolver(host))
             finally:
-                if dying:
+                if capture.dying:
                     _remove_dns_worker(me)
                 box.done.set()
                 _DNS_QUEUE.task_done()
                 _DNS_SEMAPHORE.release()
-            if dying:
+            if capture.dying:
                 return
     finally:
         _remove_dns_worker(me)
@@ -298,10 +317,10 @@ def _post(
     return request_id, sent[1], sent[2]
 
 
-_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+_TCHAR = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
 _QUOTED = r'"(?:[^"\\\x00-\x1f\x7f]|\\[\x20-\x7e])*"'
-_PARAM_RE = rf"{_TOKEN}=(?:{_TOKEN}|{_QUOTED})"
-_MEDIA_TYPE = re.compile(rf"({_TOKEN}/{_TOKEN})(?: *; *{_PARAM_RE})*", re.ASCII)
+_PARAM_RE = rf"{_TCHAR}=(?:{_TCHAR}|{_QUOTED})"
+_MEDIA_TYPE = re.compile(rf"({_TCHAR}/{_TCHAR})(?: *; *{_PARAM_RE})*", re.ASCII)
 
 
 def _media_type(content_type: str | None) -> str:

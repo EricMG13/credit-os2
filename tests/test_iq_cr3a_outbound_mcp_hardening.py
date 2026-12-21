@@ -197,13 +197,13 @@ def test_cr3_03_preserves_exact_decimal_values_without_float_loss():
         actual = parsed["content"]
         expected = [Decimal(item) for item in raw_nums]
         assert actual == expected
-        assert actual[1] != Decimal("0")
+        assert actual[1] != Decimal(0)
 
     list_body = (
-        '{"jsonrpc":"2.0","id":"req-1","result":{"tools":[{"name":"t","threshold":'
-        "9007199254740993.0,"
-        '"tiny":1e-400}]}}'
-    ).encode("utf-8")
+        b'{"jsonrpc":"2.0","id":"req-1","result":{"tools":[{"name":"t","threshold":'
+        b"9007199254740993.0,"
+        b'"tiny":1e-400}]}}'
+    )
     net_list = Net([Reply(200, "application/json", list_body)])
     raw_list = mcp_client.list_tools(SERVER, net_list.wire(["req-1"]))
     listed = json.loads(raw_list, parse_float=Decimal)
