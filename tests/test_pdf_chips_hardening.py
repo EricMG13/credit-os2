@@ -9,7 +9,8 @@ from deploy_workflow.derived import Derived, reuse
 from deploy_workflow.library_index import REPORT_KIND, Refused
 from tests import test_pdf_source_text_and_driver as s1
 
-prep, pdfs, pub, tbl, N = s1.launch, s1.sources, s1._published_chips, s1._sources_table, s1.NAME
+prep, sources, pub, tbl = s1.launch, s1.sources, s1._published_chips, s1._sources_table
+N, sha, write = s1.NAME, s1._sha, s1._write_pdf
 PAGE = b'{"page":1,"text":"Revenue"}\n'
 BAD_ROW = f"| SRC-02 | {N} | {'0' * 64} |"
 CASES = "keys filename-aliases shadowed-filename sources-shadowed-filename same-hash-diff-file"
@@ -19,10 +20,10 @@ class TestPdfChipsHardening:
     def _basis(self, name: str) -> chips.Row:
         return chips.Row(1, [f"Basis: {name}, page 1."], [], False)
 
-    def _ambiguous_case(self, pdfs: Path, case: str) -> tuple[str, str, str, str]:
+    def _ambiguous_case(self, sources: Path, case: str) -> tuple[str, str, str, str]:
         same, shadow = case == "same-hash-diff-file", "shadowed" in case
         a, b = ("other.pdf", "annual.pdf") if same or shadow else ("A B.pdf", "A  B.pdf")
-        d = {n: s1._sha(s1._write_pdf(pdfs, n, s1.NATIVE if same else n)) for n in (a, b)}
+        d = {n: sha(write(sources, n, s1.NATIVE if same else n)) for n in (a, b)}
         if case == "keys":
             return tbl(d), a, a, b
         k, k2 = ("SRC-01", "SRC-01") if same else (b if shadow else "SRC-1", "SRC-02")
@@ -44,9 +45,9 @@ class TestPdfChipsHardening:
             result = chips._source_text_bytes(tmp_path / "source-text", N)
         assert result == (None, None, "source text unreadable: PermissionError")
 
-    def test_registers_and_nested_pdf_chips(self, pdfs: Path, prep: s1.Launch) -> None:
+    def test_registers_and_nested_pdf_chips(self, sources: Path, prep: s1.Launch) -> None:
         names = ("Annual..2025.pdf", "sub/Annual..2025.pdf")
-        d = {n: s1._sha(s1._write_pdf(pdfs, n)) for n in (N, *names)}
+        d = {n: sha(write(sources, n)) for n in (N, *names)}
         run, s = prep().directory, d.pop(N)
         reg = "### T2 — Source register\n\n| Source ID | File | sha256 |\n| --- | --- | --- |\n"
         reg += f"| SRC-01 | {N} | {s} |\n{BAD_ROW}\n"
@@ -62,9 +63,9 @@ class TestPdfChipsHardening:
         assert [(c["file"], c["hash_matches_inventory"]) for c in got] == [(n, True) for n in names]
 
     @pytest.mark.parametrize("heading", ["### T2 — Source register", "## Sources"])
-    def test_two_column_inventory_conflict(self, pdfs: Path, prep: s1.Launch, heading: str) -> None:
+    def test_two_column_inventory_conflict(self, sources: Path, prep, heading: str) -> None:
         header = f"{heading}\n\n| File | sha256 |\n| --- | --- |\n"
-        valid, conflict = (f"| {N} | {h} |\n" for h in (s1._sha(s1._write_pdf(pdfs, N)), "0" * 64))
+        valid, conflict = (f"| {N} | {h} |\n" for h in (sha(write(sources, N)), "0" * 64))
         variants = (header + valid * 2, header + valid + conflict + valid)
         run = prep().directory
         with reuse(Derived()):
@@ -90,8 +91,8 @@ class TestPdfChipsHardening:
         assert gap["excerpt"] is None and gap["hash_matches_inventory"] is None
 
     @pytest.mark.parametrize("seal", [{}, {"workflow_sha256": "0" * 64}])
-    def test_completion_seal(self, pdfs: Path, prep: s1.Launch, seal: dict[str, str]) -> None:
-        md = tbl({N: s1._sha(s1._write_pdf(pdfs, N))})
+    def test_completion_seal(self, sources: Path, prep: s1.Launch, seal: dict[str, str]) -> None:
+        md = tbl({N: sha(write(sources, N))})
         run, raw = prep().directory, json.dumps({"kind": REPORT_KIND, **seal}).encode()
         with reuse(Derived()):
             for file in ("completed-notes.json", f"completed-{s1._sha(raw)}.json"):
@@ -102,8 +103,8 @@ class TestPdfChipsHardening:
         assert c["reason"]
 
     @pytest.mark.parametrize("case", CASES.split())
-    def test_ambiguous_inventory_key(self, pdfs: Path, prep: s1.Launch, case: str) -> None:
-        md, citation, a, b = self._ambiguous_case(pdfs, case)
+    def test_ambiguous_inventory_key(self, sources: Path, prep: s1.Launch, case: str) -> None:
+        md, citation, a, b = self._ambiguous_case(sources, case)
         same, src_sh = case == "same-hash-diff-file", case == "sources-shadowed-filename"
         run, row = prep().directory, chips.Row(1, [citation, "page 1"], ["Source ID", "Page"], True)
         pg = chips.Pages(run, chips.inventory(s1.sections_of(md)))
@@ -117,8 +118,8 @@ class TestPdfChipsHardening:
                 assert chip["hash_matches_inventory"] is True and a in chip["excerpt"]
 
     @pytest.mark.parametrize("changed", ["extract", "workflow", "linked-workflow"])
-    def test_unverified_excerpt_reason(self, pdfs: Path, prep: s1.Launch, changed: str) -> None:
-        digest, run = s1._sha(s1._write_pdf(pdfs, N)), prep().directory
+    def test_unverified_excerpt_reason(self, sources: Path, prep: s1.Launch, changed: str) -> None:
+        digest, run = sha(write(sources, N)), prep().directory
         path = run / (f"source-text/{N}" if changed == "extract" else "workflow.json")
         if changed == "linked-workflow":
             path.symlink_to(path.rename(run / "held.json"))
