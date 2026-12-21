@@ -128,9 +128,7 @@ def version_topics(db: sqlite3.Connection, version_id: int) -> tuple[int, ...]:
     """
     if not _positive_id(version_id):
         raise LookupError("Thesis version not found.")
-    row = db.execute(
-        "SELECT topic_ids FROM thesis_versions WHERE id = ?", (version_id,)
-    ).fetchone()
+    row = db.execute("SELECT topic_ids FROM thesis_versions WHERE id = ?", (version_id,)).fetchone()
     if row is None:
         raise LookupError("Thesis version not found.")
     loaded = json.loads(row[0])
