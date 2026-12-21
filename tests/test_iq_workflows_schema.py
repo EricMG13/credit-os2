@@ -1,4 +1,4 @@
-"""Schema and trigger tests for IQ `thesis` v1 and `iq2chat` v1 families (Task 2-7a)."""
+"""Schema and trigger tests for IQ `thesis` v2 and `iq2chat` v2 families (Task 2-7a)."""
 
 from __future__ import annotations
 

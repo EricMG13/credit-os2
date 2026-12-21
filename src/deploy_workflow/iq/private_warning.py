@@ -49,27 +49,7 @@ def _figures(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
-def _tsv_cell(cell: str) -> tuple[frozenset[str], bool]:
-    if not cell.startswith('"'):
-        return _figures(cell), False
-    buf: list[str] = []
-    i, n = 1, len(cell)
-    while i < n:
-        ch = cell[i]
-        if ch == '"':
-            if i + 1 < n and cell[i + 1] == '"':
-                buf.append('"')
-                i += 2
-                continue
-            if i + 1 == n:
-                return _figures("".join(buf)), False
-            return _figures("".join(buf)) | _figures(cell[i + 1 :]) | _figures(cell), True
-        buf.append(ch)
-        i += 1
-    return _figures(cell) | _figures("".join(buf)), True
-
-
-def _csv_quoted(text: str, start: int) -> tuple[frozenset[str], int, bool]:
+def _quoted_cell(text: str, start: int, delimiter: str) -> tuple[frozenset[str], int, bool]:
     buf: list[str] = []
     i, n = start + 1, len(text)
     while i < n:
@@ -80,10 +60,10 @@ def _csv_quoted(text: str, start: int) -> tuple[frozenset[str], int, bool]:
                 i += 2
                 continue
             i += 1
-            if i == n or text[i] in (",", "\n"):
+            if i == n or text[i] in (delimiter, "\n"):
                 return _figures("".join(buf)), min(i + 1, n), False
             end = i
-            while end < n and text[end] not in (",", "\n"):
+            while end < n and text[end] not in (delimiter, "\n"):
                 end += 1
             return _figures("".join(buf)) | _figures(text[i:end]), min(end + 1, n), True
         buf.append(ch)
@@ -91,41 +71,26 @@ def _csv_quoted(text: str, start: int) -> tuple[frozenset[str], int, bool]:
     return _figures("".join(buf)), n, True
 
 
-def _csv_figures(text: str) -> tuple[frozenset[str], bool]:
+def _delimited_figures(body: str, delimiter: str) -> tuple[frozenset[str], bool]:
+    text = body.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     out: set[str] = set()
-    incomplete = False
+    incomplete, skip_space = False, delimiter == ","
     i, n = 0, len(text)
     while i < n:
-        while i < n and text[i] == " ":
+        while skip_space and i < n and text[i] == " ":
             i += 1
         if i < n and text[i] == '"':
-            figs, i, bad = _csv_quoted(text, i)
+            figs, i, bad = _quoted_cell(text, i, delimiter)
             out.update(figs)
             incomplete |= bad
             continue
         start = i
-        while i < n and text[i] not in (",", "\n"):
-            if text[i] == '"':
-                incomplete = True
+        while i < n and text[i] not in (delimiter, "\n"):
             i += 1
         if i > start:
             out.update(_figures(text[start:i]))
         if i < n:
             i += 1
-    return frozenset(out), incomplete
-
-
-def _delimited_figures(body: str, delimiter: str) -> tuple[frozenset[str], bool]:
-    text = body.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    if delimiter == ",":
-        return _csv_figures(text)
-    out: set[str] = set()
-    incomplete = False
-    for line in text.split("\n"):
-        for cell in line.split("\t"):
-            figs, bad = _tsv_cell(cell)
-            out.update(figs)
-            incomplete |= bad
     return frozenset(out), incomplete
 
 
@@ -239,7 +204,6 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
             incomplete = True
             continue
         limit = min(MAX_EXTRACTED_BYTES, MAX_TOTAL_BYTES - total_bytes)
-        raw = b""
         try:
             raw = _read_verified(files_root, stored)
             body, used_bytes = _extract(suffix, raw, limit)
@@ -247,9 +211,7 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
         except _UNREADABLE as exc:
             _LOG.warning("IQ private warning skipped unreadable file (%s).", type(exc).__name__)
             incomplete = True
-            if isinstance(exc, _PARSE_ERR):
-                total_bytes += min(len(raw), limit)
-            elif isinstance(exc, (ValueError, EOFError)):
+            if isinstance(exc, _PARSE_ERR + (ValueError, EOFError)):
                 total_bytes += limit
             continue
         incomplete |= part_incomplete

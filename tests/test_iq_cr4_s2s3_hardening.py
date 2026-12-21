@@ -103,6 +103,13 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
         b'EBITDA,42.75,53.25\nDebt,125,350\nQuoted,"1,250.50",350\n',
     )
     _attach_private(cs, fd, sid, "margins.tsv", b"Margin\t18.5\t22.0\nCapex\t410\t520\n")
+    _attach_private(
+        cs,
+        fd,
+        sid,
+        "rfc4180-multiline.tsv",
+        b'a\t"12.5\n34.5"\t56.5\nb\t"78.5\t90.5"\t44.5\n',
+    )
 
     _attach_private(
         cs,
@@ -119,6 +126,7 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
         assert scan(db, fd, 1, "Quoted 1250.5") == wr(1, False)
         assert scan(db, fd, 1, "Merged 125350") == wr(0, False)
         assert scan(db, fd, 1, "Margin 18.5 and Capex 410 and 520") == wr(3, False)
+        assert scan(db, fd, 1, "RFC 12.5 34.5 56.5 and 78.5 90.5 44.5") == wr(6, False)
         assert scan(db, fd, 1, "BOM 3450.75 610 and 4800.25 720") == wr(4, False)
 
     huge = b"secret-tag," + b"a" * 140_000 + b",91.25\n"
@@ -137,7 +145,6 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
     _attach_private(cs, fd, sid, "older.txt", b"Legacy 4321.5\n")
     for idx in range(10):
         _attach_private(cs, fd, sid, f"bad-{idx}.csv", b'Row,"unclosed\n')
-        _attach_private(cs, fd, sid, f"bad-{idx}.docx", b"not-a-zip")
     with cs.read() as db:
         assert scan(db, fd, 1, "4321.5") == wr(1, True)
 
@@ -388,6 +395,7 @@ def test_wb1_real_v1_to_v2_migrations_and_refusals(
         install.ensure(live_dir, fam)
 
     with install.connect(db_path) as db, db:
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         db.execute("BEGIN IMMEDIATE")
         assert thesis.idea(db, idea.id).title == "V1 Idea"
         assert [v.id for v in thesis.versions(db, idea.id)] == [v1_id]

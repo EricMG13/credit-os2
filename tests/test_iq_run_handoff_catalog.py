@@ -47,9 +47,13 @@ def _dr(db, sid, **kw):
     return run_handoff.create_or_reopen_draft(db, req, now=NOW)
 
 
-def _rec(db, did, sid, rid, dig, *, verify=lambda _d, _r, _g: None):
+def _accept(_draft, _run_id, _digest) -> None:
+    return None
+
+
+def _rec(db, did, sid, rid, dig):
     req = run_handoff.DraftBindRequest(did, sid, rid, dig)
-    return run_handoff.record_draft_result(db, req, now=NOW, verify=verify)
+    return run_handoff.record_draft_result(db, req, now=NOW, verify=_accept)
 
 
 def test_skills_catalog_stage_map_and_filter():
@@ -210,8 +214,10 @@ def test_run_handoff_requires_callable_verify(tmp_path):
             (da.id,),
         ).fetchone()
         assert tuple(row) == ("draft", None, None, 1)
-        bound = _rec(db, da.id, sa, "runA", DIG_A)
+        bound = run_handoff.record_draft_result(db, req, now=NOW, verify=_accept)
         assert bound.state == "ready"
+        replayed = run_handoff.record_draft_result(db, req, now=NOW, verify=_reject)
+        assert replayed == bound
         with pytest.raises(TypeError):
             run_handoff.record_draft_result(db, req, now=NOW, verify=cast(Any, None))
 

@@ -596,7 +596,8 @@ def _family_state(
 
 
 def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
-    """True if the family is installed as this build has it, False if absent; else refuse.
+    """True if the family is installed at its current version, False if absent or at a declared
+    migratable prior version; else refuse.
 
     The caller has begun a transaction on `db` (IN-1); this reads inside it and writes nothing.
     """
