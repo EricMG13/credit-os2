@@ -802,9 +802,13 @@ class Execution:
         pack = PreparedPack.model_validate_json(pack.model_dump_json())
         plan(pack.run.requested_modules)
         by_fd = (
-            os.mkdir in os.supports_dir_fd
+            hasattr(os, "O_DIRECTORY")
+            and hasattr(os, "O_NOFOLLOW")
+            and os.mkdir in os.supports_dir_fd
             and os.open in os.supports_dir_fd
-            and os.replace in os.supports_dir_fd
+            # CPython 3.13 registers os.rename, not os.replace, in supports_dir_fd
+            # under HAVE_RENAMEAT even though both accept src_dir_fd/dst_dir_fd.
+            and os.rename in os.supports_dir_fd
             and os.unlink in os.supports_dir_fd
             and os.stat in os.supports_dir_fd
             and os.rmdir in os.supports_dir_fd
