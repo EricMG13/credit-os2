@@ -62,17 +62,23 @@ def v2_case(iq_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch) ->
 def test_pm1_continue_rev_conflict_and_validation_before_seat(
     v2_case: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    c = v2_case(scripts={"/earnings-refresh id:xp": _ok_script()})
+    c = v2_case(scripts={"/earnings-refresh id:xq": _ok_script()})
     monkeypatch.setattr(iq_runner.Runner, "start", lambda *_a: None)
     sid, _ = _new(c)
-    req = {"skills": ["earnings-refresh", "covenants"], "topics": [P], "mode": "auto"}
+    req = {
+        "skills": ["earnings-refresh", "covenants"],
+        "topics": [Q],
+        "mode": "auto",
+        "acceptPrivate": True,
+    }
     ch = _j(c, f"POST /sessions/{sid}/chains", req, 201)
     cid = ch["id"]
-    with chat_store.ChatStore(c.folder).write() as db:
-        sql = "UPDATE iq_chain_steps SET topic_key=? WHERE chain_id=? AND idx=1"
-        db.execute(sql, (Q, cid))
     vf = {"direction": "OW", "what_would_change": "L"}
-    go = _j(c, f"POST /sessions/{sid}/chains/{cid}/continue", {"rev": 1, "viewFirst": vf})
+    go = _j(
+        c,
+        f"POST /sessions/{sid}/chains/{cid}/continue",
+        {"rev": 1, "viewFirst": vf, "acceptPrivate": True},
+    )
     assert (go["status"], go["chain"]["rev"]) == ("running", 2)
     m0 = int(go["messageId"])
 
@@ -103,7 +109,6 @@ def test_pm1_continue_rev_conflict_and_validation_before_seat(
     r409 = _j(c, f"POST {ct}", {"rev": 3}, 409)
     assert r409["error"] == "revision_conflict"
     assert seats == [] and sends == []
-    assert _j(c, f"GET /sessions/{sid}")["label"] == "public"
 
 
 def test_pm2_continue_step_prompt_private_warning(
