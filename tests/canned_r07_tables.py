@@ -11,9 +11,6 @@ import sys
 
 from test_cpos_launch import AS_OF, CP2_FACTORS, ROOT, answer, covenant_answer
 
-sys.path.insert(0, str(ROOT))  # Needed by the standalone fixture launchers.
-from proof.launcher import _maybe_layer1_decline
-
 GAP = "Not supplied: not stated in the synthetic canned reply"
 BASIS = "Synthetic canned reply"
 
@@ -212,8 +209,13 @@ def with_r07_tables(text: str, module: str) -> str:
 
 
 def _with_decline(context: dict, text: str) -> str:
-    has_pathway = context.get("run", {}).get("pathway")
-    return _maybe_layer1_decline(context["module_id"], text, context) if has_pathway else text
+    if not context.get("run", {}).get("pathway"):
+        return text
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from proof.launcher import _maybe_layer1_decline
+
+    return _maybe_layer1_decline(context["module_id"], text, context)
 
 
 def current_answer(context: dict, routes: list) -> str:
