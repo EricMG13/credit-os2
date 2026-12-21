@@ -298,14 +298,15 @@ export function screenerCell(
     ratioCell: cell,
   };
 }
-export function screenerSeries(row: QueryRow, col: ScreenerColumn): (number | null)[] {
-  if (!col.field.startsWith("cp1.ratio.")) return [];
-  const k = col.field.slice(10);
-  const src = row.cp1?.series ?? row.series;
-  const pts = [k, ...(ALIAS[k] ?? [])].map((n) => src?.[n]).find(Boolean) ?? [];
-  return pts.map((pt) => {
-    const n = pt.value != null && pt.value !== "" ? Number(pt.value) : NaN;
-    return Number.isFinite(n) ? n : null;
+export function sameSort(
+  a: readonly SortSpec[] | undefined,
+  b: readonly SortSpec[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((s, i) => {
+    const other = b[i];
+    return other !== undefined && s.field === other.field && s.dir === other.dir;
   });
 }
 function rowComparator(col: ScreenerColumn, dir: SortDirection, pk: string | null) {

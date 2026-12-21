@@ -30,6 +30,7 @@ import {
   written,
 } from "./MonitorLens";
 import { useSavedViewState } from "./SavedViewsMenu";
+import { sameSort } from "./screenerPacks";
 import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
 import { QualitativeLens } from "./QualitativeLens";
 import { ScreenerLens } from "./ScreenerLens";
@@ -275,7 +276,7 @@ function derivePendingFlags(
   );
   const revisionPending = Boolean(result && result.snapshotRevision !== snapshotRevision);
   const viewPending =
-    modePending || revisionPending || Boolean(result && result.activeSort !== activeSort);
+    modePending || revisionPending || Boolean(result && !sameSort(result.activeSort, activeSort));
   const updating = viewPending || Boolean(result && result.selection !== selection);
   return { result, modePending, viewPending, updating };
 }
@@ -357,7 +358,9 @@ function useMonitorQuery({
   );
   const { selection, lens, screenerMode, unsupported } = view;
   const queryMode = lens === "screener" ? screenerMode : "issuers";
-  const activeSort = lens === "screener" ? view.screener.sort : undefined;
+  const rawSort = lens === "screener" ? view.screener.sort : undefined;
+  const [activeSort, setActiveSort] = useState(rawSort);
+  if (!sameSort(activeSort, rawSort)) setActiveSort(rawSort);
   const baseKey = JSON.stringify([
     selection.scope,
     selection.reference,
