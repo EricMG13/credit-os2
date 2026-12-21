@@ -147,7 +147,8 @@ class TestPdfStagingAndDriver:
 
     def test_missing_ocr_tools_leave_no_pin(self, pdf, launch, monkeypatch) -> None:
         monkeypatch.setattr(preparation.shutil, "which", lambda _cmd: None)
-        assert not json.loads(workflow := launch().manifest.read_bytes()).get("source_text_pins")
+        workflow = launch().manifest.read_bytes()
+        assert not json.loads(workflow).get("source_text_pins")
         handoff._PAGE_TEXT.clear()
         calls = _mock_ocr(monkeypatch, OCR)
         assert launch().manifest.read_bytes() == workflow
@@ -195,8 +196,10 @@ class TestPdfStagingAndDriver:
         digest = self._sha(self._write_pdf(sources, name))
         item = driver.BundleInput("Source", sources / name, name, digest)
         assert chips.is_file_name(name) == ("/" not in name)
-        (bundle,) = self._bundle_paths(item, self._host_request(old := launch()))
-        assert bundle.read_bytes() == ((run := old.directory) / "source-text" / name).read_bytes()
+        old = launch()
+        run = old.directory
+        (bundle,) = self._bundle_paths(item, self._host_request(old))
+        assert bundle.read_bytes() == (run / "source-text" / name).read_bytes()
         with pytest.raises(cpos_launch.LaunchRefused, match="inside source-text"):
             cpos_launch._put_source_text(run, "source-text/../doc.pdf", b"", restore_pinned=False)
 
