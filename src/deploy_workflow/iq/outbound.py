@@ -380,22 +380,29 @@ def _bounded(value: str, limit: int) -> str:
 
 
 def _notify(
-    notify: Notify, db: sqlite3.Connection, row_id: int, turn: Turn, sentence: str
+    notify: Notify, db: sqlite3.Connection, turn: Turn, notice: tuple[int, str, str]
 ) -> None:
+    row_id, sentence, at = notice
     savepoint = f"iq_notify_{token_hex(8)}"
     try:
+        existing = db.execute(
+            "SELECT 1 FROM main.outbound_notice WHERE outbound_log_id = ?",
+            (row_id,),
+        ).fetchone()
+        if existing is not None:
+            raise RuntimeError("notice already exists")
         db.execute(f"SAVEPOINT {savepoint}")
         notify(db, turn, sentence)
         if not db.in_transaction:
             raise RuntimeError("notice writer ended its transaction")
+        db.execute(f"RELEASE {savepoint}")
         recorded = db.execute(
-            "SELECT 1 FROM outbound_notice "
-            "WHERE outbound_log_id = ? AND session_id = ? AND sentence = ?",
-            (row_id, turn.session_id, sentence),
+            "SELECT 1 FROM main.outbound_notice "
+            "WHERE outbound_log_id = ? AND session_id = ? AND sentence = ? AND at = ?",
+            (row_id, turn.session_id, sentence, at),
         ).fetchone()
         if recorded is None:
             raise RuntimeError("notice writer wrote no row")
-        db.execute(f"RELEASE {savepoint}")
     except Exception as error:  # noqa: BLE001 -- fail closed: not_recorded, logged
         # Callback errors can include the sentence. Log only the type and frames.
         safelog.error_frames(_LOG, "notify", error)
@@ -475,12 +482,12 @@ def _authorise(
             raise sqlite3.IntegrityError("outbound log id missing")
         if policy.notify is None:
             db.execute(
-                "INSERT INTO outbound_notice (outbound_log_id, session_id, sentence, at) "
+                "INSERT INTO main.outbound_notice (outbound_log_id, session_id, sentence, at) "
                 "VALUES (?, ?, ?, ?)",
                 (row_id, turn.session_id, sentence, at),
             )
         else:
-            _notify(policy.notify, db, row_id, turn, sentence)
+            _notify(policy.notify, db, turn, (row_id, sentence, at))
         db.execute("COMMIT")
     except sqlite3.Error as error:
         safelog.error_frames(_LOG, "authorise", error)

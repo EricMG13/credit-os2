@@ -278,3 +278,87 @@ def test_cr3_04_dns_shares_budget_with_transport_and_bounds_threads(monkeypatch)
     ok_net = Net([Reply(200, "application/json", body)])
     ok_wire = mcp_client.Wire(ok_net.resolver, ok_net.connect, time.monotonic, lambda: "req-1")
     assert mcp_client.list_tools(SERVER, ok_wire) == '{"notes":[],"tools":[]}'
+
+
+def test_cr3_01_temp_shadowing_and_wrong_at_refuse_authorisation(tmp_path):
+    assert SEARCH_QUERY is not None
+    db_path = tmp_path / "iq.db"
+    with iq_db(db_path) as db:
+        with db:
+            add_session(db, sid(1), label="public")
+
+        def temp_view(conn: sqlite3.Connection, _turn: outbound.Turn, _sentence: str) -> None:
+            conn.execute(
+                "CREATE TEMP VIEW outbound_notice AS SELECT id AS outbound_log_id, "
+                "session_id, shown AS sentence, at FROM main.outbound_log"
+            )
+
+        def wrong_at(conn: sqlite3.Connection, turn: outbound.Turn, sentence: str) -> None:
+            conn.execute(
+                "INSERT INTO main.outbound_notice (outbound_log_id, session_id, sentence, at) "
+                "SELECT id, session_id, ?, '2026-01-01T00:00:00+00:00' "
+                "FROM main.outbound_log WHERE call_key = ?",
+                (sentence, turn.call_key),
+            )
+
+        for idx, fn in enumerate((temp_view, wrong_at)):
+            turn = outbound.Turn(sid(1), 9, f"cr3-01-{idx}")
+            policy = outbound.Policy(outbound.Guard(), fn)
+            with pytest.raises(outbound.OutboundRefused, match="^not_recorded$"):
+                outbound.authorise(db, turn, SEARCH_QUERY, now=NOW, policy=policy)
+            assert not db.in_transaction
+    with closing(sqlite3.connect(db_path)) as reader:
+        assert reader.execute("SELECT * FROM main.outbound_log").fetchall() == []
+        assert reader.execute("SELECT * FROM main.outbound_notice").fetchall() == []
+
+
+def test_cr3_02_obs_fold_ctl_and_bare_param_refused():
+    body = b'{"jsonrpc":"2.0","id":"req-1","result":{"tools":[]}}'
+    bad = (
+        "application/json; charset=utf-8\r\n text/plain",
+        "application/json; text/plain",
+        "application/json; a=1; text/plain",
+        "application/json\x00",
+    )
+    for content_type in bad:
+        with pytest.raises(mcp_client.McpRefused, match="^unsupported_reply$"):
+            mcp_client.list_tools(SERVER, Net([Reply(200, content_type, body)]).wire(["req-1"]))
+    ok = Net([Reply(200, 'application/json; charset="utf-8"', body)]).wire(["req-1"])
+    assert mcp_client.list_tools(SERVER, ok) == '{"notes":[],"tools":[]}'
+
+
+def test_cr3_03_out_of_range_decimal_exponents_return_bad_reply():
+    for num in ("1e9999999999999999999", "1e-9999999999999999999", "0e9999999999999999999"):
+        c = f'{{"jsonrpc":"2.0","id":"req-1","result":{{"content":[{num}]}}}}'.encode()
+        l_body = (
+            f'{{"jsonrpc":"2.0","id":"req-1","result":{{"tools":[{{"name":"t","x":{num}}}]}}}}'
+        ).encode()
+        cases = (
+            ("application/json", c, False),
+            ("text/event-stream", b"data: " + c + b"\n\n", False),
+            ("application/json", l_body, True),
+        )
+        for content_type, body, is_list in cases:
+            wire = Net([Reply(200, content_type, body)]).wire(["req-1"])
+            with pytest.raises(mcp_client.McpRefused, match="^bad_reply$"):
+                if is_list:
+                    mcp_client.list_tools(SERVER, wire)
+                else:
+                    mcp_client.call_tool(SERVER, wire, "get_weather", ARGUMENTS)
+
+
+def test_cr3_04_unlisted_resolver_exception_preserves_workers_without_stderr(capsys):
+    body = b'{"jsonrpc":"2.0","id":"req-1","result":{"tools":[]}}'
+    ok_wire = Net([Reply(200, "application/json", body)]).wire(["req-1"])
+    assert mcp_client.list_tools(SERVER, ok_wire) == '{"notes":[],"tools":[]}'
+    before = [thread.ident for thread in mcp_client._DNS_THREADS]
+
+    def boom(_host: str) -> list[str]:
+        raise KeyError("secret-host")
+
+    bad_wire = mcp_client.Wire(boom, Net().connect, time.monotonic, lambda: "req-1")
+    with pytest.raises(mcp_client.McpRefused, match="^fetch_refused$"):
+        mcp_client.list_tools(SERVER, bad_wire)
+    assert [thread.ident for thread in mcp_client._DNS_THREADS] == before
+    assert all(thread.is_alive() for thread in mcp_client._DNS_THREADS)
+    assert "secret-host" not in capsys.readouterr().err

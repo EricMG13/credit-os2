@@ -4,12 +4,13 @@ import json
 import logging
 import math
 import queue
+import re
 import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from decimal import Decimal
+from dataclasses import dataclass, field
+from decimal import Decimal, DecimalException
 from typing import Any, Literal
 
 from deploy_workflow.iq import outbound, safelog
@@ -60,11 +61,11 @@ class Wire:
 class _DnsResult:
     addrs: list[str] | None = None
     error: BaseException | None = None
+    cancelled: bool = False
+    done: threading.Event = field(default_factory=threading.Event)
 
 
-_DNS_QUEUE: queue.Queue[tuple[str, webfetch.Resolver, _DnsResult, threading.Event]] = (
-    queue.Queue()
-)
+_DNS_QUEUE: queue.Queue[tuple[str, webfetch.Resolver, _DnsResult]] = queue.Queue()
 
 
 def wire() -> Wire:
@@ -135,17 +136,34 @@ def _canonical_reply(value: object) -> str:
 mcp_name = outbound.mcp_name
 
 
+def _remove_dns_worker(thread: threading.Thread) -> None:
+    with _DNS_LOCK:
+        _DNS_THREADS[:] = [item for item in _DNS_THREADS if item is not thread and item.is_alive()]
+
+
 def _dns_worker_loop() -> None:
-    while True:
-        host, resolver, box, done = _DNS_QUEUE.get()
-        try:
-            box.addrs = list(resolver(host))
-        except (OSError, UnicodeError, RuntimeError, ValueError, TypeError) as error:
-            box.error = error
-        finally:
-            _DNS_SEMAPHORE.release()
-            done.set()
-            _DNS_QUEUE.task_done()
+    me = threading.current_thread()
+    try:
+        while True:
+            host, resolver, box = _DNS_QUEUE.get()
+            dying = False
+            try:
+                if not box.cancelled:
+                    box.addrs = list(resolver(host))
+            except Exception as error:
+                box.error = error
+            except BaseException as error:
+                box.error = error
+                dying = True
+                raise
+            finally:
+                if dying:
+                    _remove_dns_worker(me)
+                box.done.set()
+                _DNS_QUEUE.task_done()
+                _DNS_SEMAPHORE.release()
+    finally:
+        _remove_dns_worker(me)
 
 
 def _ensure_dns_workers() -> None:
@@ -168,12 +186,11 @@ def _resolve_with_deadline(
     if remaining <= 0 or not _DNS_SEMAPHORE.acquire(timeout=remaining):
         raise TimeoutError("DNS resolution timed out")
     box = _DnsResult()
-    done = threading.Event()
     queued = False
     try:
         if deadline - clock() > 0:
             _ensure_dns_workers()
-            _DNS_QUEUE.put((host, resolver, box, done))
+            _DNS_QUEUE.put((host, resolver, box))
             queued = True
     finally:
         if not queued:
@@ -181,7 +198,8 @@ def _resolve_with_deadline(
     if not queued:
         raise TimeoutError("DNS resolution timed out")
     wait_for = deadline - clock()
-    if wait_for <= 0 or not done.wait(timeout=wait_for) or clock() > deadline:
+    if wait_for <= 0 or not box.done.wait(timeout=wait_for) or clock() > deadline:
+        box.cancelled = True
         raise TimeoutError("DNS resolution timed out")
     if box.error is not None:
         raise box.error
@@ -279,11 +297,23 @@ def _post(
     return request_id, sent[1], sent[2]
 
 
+_TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
+_QUOTED = r"\x22(?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*\x22"
+_PARAM = re.compile(rf"{_TOKEN}=(?:{_TOKEN}|{_QUOTED})", re.ASCII)
+
+
 def _media_type(content_type: str | None) -> str:
-    if content_type is None or "," in content_type:
+    if (
+        content_type is None
+        or "," in content_type
+        or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in content_type)
+    ):
         raise McpRefused("unsupported_reply")
-    media = content_type.split(";", 1)[0].strip(" \t").lower()
+    media, *params = content_type.split(";")
+    media = media.strip(" ").lower()
     if media not in (_JSON, _STREAM):
+        raise McpRefused("unsupported_reply")
+    if any(_PARAM.fullmatch(param.strip(" ")) is None for param in params):
         raise McpRefused("unsupported_reply")
     return media
 
@@ -361,7 +391,7 @@ def _message(text: str) -> dict[str, Any]:
             parse_float=Decimal,
             parse_constant=_reject_constant,
         )
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError, DecimalException):
         pass
     else:
         if type(message) is dict and _json_value(message):
