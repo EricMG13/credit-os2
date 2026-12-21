@@ -122,6 +122,11 @@ def test_a_returned_address_holding_a_file_name_is_blocked(tmp_path: Path) -> No
 def test_a_returned_address_still_passes_the_address_checks(
     tmp_path: Path, url: str, reason: str
 ) -> None:
-    tools, net = _searched(tmp_path, url)
+    tools, net = _tools(tmp_path, url)
+    search = tools.web_search("Northbridge news")
+    assert search.startswith("<<<SEARCH") and "count=0>>>" in search and url not in search
+    lookup = tools.lookup
+    assert lookup is not None and not lookup.returned_by_web_search(url)
+    lookup.record_web_search([url])
     reply = _refused(tools, net, url)
     assert not reply.startswith(BLOCKED) and reason in reply, reply

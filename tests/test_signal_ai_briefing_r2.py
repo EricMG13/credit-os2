@@ -16,7 +16,7 @@ from account_fixtures import account as value_account
 from account_fixtures import make_account
 from signal_app import PAGE, short_folder
 from signal_briefing_api import _api, _queue
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
 from test_weblookup import FakeTime
 from test_weblookup import ok as net_ok
 

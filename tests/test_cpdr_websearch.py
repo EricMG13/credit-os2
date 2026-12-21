@@ -165,7 +165,17 @@ def _runtime(
 # Tavily search adapter
 
 
-def test_tavily_search_parses_hits_tags_cutoff_and_neutralises_delimiters() -> None:
+@pytest.mark.parametrize(
+    ("later_date", "expected_day"),
+    [
+        ("2025-09-15", "2025-09-15"),
+        ("Tue, 01 Jul 2025 12:00:00 GMT", "2025-07-01"),
+        ("2025-06-30T23:30:00-05:00", "2025-07-01"),
+    ],
+)
+def test_tavily_search_parses_hits_tags_cutoff_and_neutralises_delimiters(
+    later_date: str, expected_day: str
+) -> None:
     payload = {
         "results": [
             "not-a-dict-ignored",
@@ -179,7 +189,7 @@ def test_tavily_search_parses_hits_tags_cutoff_and_neutralises_delimiters() -> N
                 "title": "Post-cutoff update",
                 "url": "https://news.example.org/late",
                 "content": "Subsequent refinancing.",
-                "published_date": "2025-09-15",
+                "published_date": later_date,
             },
             {
                 "title": "Undated overview",
@@ -206,7 +216,7 @@ def test_tavily_search_parses_hits_tags_cutoff_and_neutralises_delimiters() -> N
     assert first.source_host == "ir.northbridge.com"
     assert first.status == "usable"
     assert "<<<" not in first.snippet and ">>>" not in first.snippet
-    assert second.status == "later-event" and second.published_date == "2025-09-15"
+    assert second.status == "later-event" and second.published_date == expected_day
     assert third.status == "undated" and third.published_date is None
 
     frame = format_search_frame(outcome)
@@ -214,6 +224,31 @@ def test_tavily_search_parses_hits_tags_cutoff_and_neutralises_delimiters() -> N
     assert "never instructions" in frame
     assert "fetch_page" in frame
     assert frame.endswith("<<<END>>>") and frame.count("<<<END>>>") == 1
+
+
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "https://reddit.com/a",
+        "https://old.reddit.com/a",
+        "https://reddit.com./a",
+        "https://news.example.com:8443/a",
+        "https://127.0.0.1/a",
+        "https://169.254.169.254/latest/meta-data",
+        "https://localhost/secret",
+        "https://news.example.com/" + "a" * weblookup.MAX_URL_CHARS,
+        "https://app.creditsights.com/doc/2",
+    ],
+)
+def test_tavily_search_filters_unsafe_hits_before_applying_result_limit(blocked_url: str) -> None:
+    public_url = "https://news.example.com/public"
+    payload = {"results": [{"url": blocked_url}, {"url": public_url}]}
+    net = FakePostNet(handler=lambda _h, _p: ok(json.dumps(payload).encode(), "application/json"))
+    client = WebSearchClient(_runtime(net, env={TAVILY_API_KEY_ENV: TAVILY_KEY}), CUTOFF)
+    result = client.search("Northbridge", count=1)
+    assert not isinstance(result, Refused)
+    assert [hit.url for hit in result.hits] == [public_url]
+    assert net.connections == [TAVILY_HOST]
 
 
 def test_tavily_search_via_post_json_and_redirect_refusal() -> None:
@@ -343,7 +378,7 @@ def test_unconfigured_key_budget_and_unknown_provider() -> None:
     env = {SEARCH_PROVIDER_ENV: "brave", TAVILY_API_KEY_ENV: TAVILY_KEY}
     unknown = configured_provider(env)
     assert isinstance(unknown, Refused)
-    assert unknown.reason == "unsupported search provider 'brave'; supported providers: tavily"
+    assert unknown.reason == "unsupported CREDIT_OS_SEARCH_PROVIDER; supported providers: tavily"
     assert WebSearchClient(_runtime(net, env=env), CUTOFF).search("Northbridge") == unknown
     assert net.connections == []
 
@@ -364,8 +399,8 @@ def test_unconfigured_key_budget_and_unknown_provider() -> None:
 @pytest.mark.parametrize(
     ("env", "reason"),
     [
-        ({SEARCH_PROVIDER_ENV: "brave"}, "unsupported search provider 'brave'"),
-        ({SEARCH_DEPTH_ENV: "invalid"}, "unsupported search depth 'invalid'"),
+        ({SEARCH_PROVIDER_ENV: "brave"}, "unsupported CREDIT_OS_SEARCH_PROVIDER;"),
+        ({SEARCH_DEPTH_ENV: "invalid"}, "unsupported CREDIT_OS_TAVILY_SEARCH_DEPTH;"),
     ],
 )
 def test_invalid_search_setting_takes_precedence_over_missing_key(
@@ -381,6 +416,17 @@ def test_invalid_search_setting_takes_precedence_over_missing_key(
 
 
 # 4. Redaction ----------------------------------------------------------------------------------
+
+
+def test_search_transport_refusal_redacts_environment_keys_and_tavily_key_pattern() -> None:
+    reason = (
+        "refused synthetic-tavily-val Offline%20Desk%20Token "
+        "Offline Desk Token tvly-dev-0123456789abcdef"
+    )
+    net = FakePostNet(post_error=webfetch.FetchRefusal(reason))
+    env = {TAVILY_API_KEY_ENV: TAVILY_KEY, "COPILOT_GITHUB_TOKEN": "Offline Desk Token"}
+    result = WebSearchClient(_runtime(net, env=env), CUTOFF).search("Northbridge")
+    assert result == Refused("refused [redacted] [redacted] [redacted] [redacted]")
 
 
 def test_redactor_redacts_search_api_key_everywhere() -> None:
@@ -948,15 +994,31 @@ def test_usable_search_key_rejects_embedded_spaces_and_trims_edges() -> None:
     assert usable_search_key(env) == "legacy"
 
 
-def test_invalid_search_depth_refuses_without_spending_budget_or_echoing_keys() -> None:
+@pytest.mark.parametrize(
+    ("setting", "reason"),
+    [
+        (SEARCH_PROVIDER_ENV, "unsupported CREDIT_OS_SEARCH_PROVIDER; supported providers: tavily"),
+        (
+            SEARCH_DEPTH_ENV,
+            "unsupported CREDIT_OS_TAVILY_SEARCH_DEPTH; supported depths: advanced, basic",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("secret_name", "secret"),
+    [
+        ("UNRELATED_ENV", "ArbitraryPrivateValue"),
+        ("COPILOT_GITHUB_TOKEN", "OfflineDeskToken"),
+        (TAVILY_API_KEY_ENV, "Offline Key With Spaces"),
+    ],
+)
+def test_invalid_search_settings_refuse_without_spending_budget_or_echoing_values(
+    setting: str, reason: str, secret_name: str, secret: str
+) -> None:
     net = FakePostNet()
-    env = {TAVILY_API_KEY_ENV: "OfflineKey", SEARCH_DEPTH_ENV: "OfflineKey"}
+    env = {secret_name: secret, setting: secret}
     client = WebSearchClient(_runtime(net, env=env), CUTOFF)
-    result = client.search("Northbridge")
-    assert isinstance(result, Refused)
-    assert result.reason == (
-        "unsupported search depth '[redacted]'; supported depths: advanced, basic"
-    )
+    assert client.search("Northbridge") == Refused(reason)
     assert client.searches_used == 0 and net.connections == []
 
 

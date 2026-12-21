@@ -12,7 +12,8 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Final, Literal, TypedDict, TypeGuard, Unpack
 
 from deploy_workflow.model.redact import Redactor
@@ -22,7 +23,7 @@ from deploy_workflow.research.weblookup import Refused
 TAVILY_API_KEY_ENV = "TAVILY_API_KEY"
 SEARCH_API_KEY_ENV = "CREDIT_OS_SEARCH_API_KEY"
 SEARCH_PROVIDER_ENV = "CREDIT_OS_SEARCH_PROVIDER"
-DEFAULT_SEARCH_PROVIDER: Final[Literal["tavily"]] = "tavily"
+DEFAULT_SEARCH_PROVIDER: Final = "tavily"
 SUPPORTED_PROVIDERS = frozenset({"tavily"})
 SEARCH_DEPTH_ENV = "CREDIT_OS_TAVILY_SEARCH_DEPTH"
 SUPPORTED_SEARCH_DEPTHS = frozenset({"basic", "advanced"})
@@ -61,19 +62,12 @@ class SearchOutcome:
     hits: tuple[SearchHit, ...]
 
 
-def _safe_setting(value: str, env: Mapping[str, str]) -> str:
-    values = (env.get(name, "").strip() for name in (TAVILY_API_KEY_ENV, SEARCH_API_KEY_ENV))
-    keys = (key for key in values if _KEY_VALUE.fullmatch(key))
-    return Redactor(variant for key in keys for variant in (key, key.lower())).text(value)
-
-
 def configured_provider(env: Mapping[str, str]) -> Literal["tavily"] | Refused:
     """Resolve the provider, defaulting to Tavily and refusing any other value."""
     raw = env.get(SEARCH_PROVIDER_ENV, "").strip().lower()
     provider = raw or DEFAULT_SEARCH_PROVIDER
     if provider not in SUPPORTED_PROVIDERS:
-        safe = _safe_setting(provider, env)
-        return Refused(f"unsupported search provider {safe!r}; supported providers: tavily")
+        return Refused(f"unsupported {SEARCH_PROVIDER_ENV}; supported providers: tavily")
     return DEFAULT_SEARCH_PROVIDER
 
 
@@ -84,8 +78,7 @@ def configured_search_depth(env: Mapping[str, str], override: str | None = None)
     if override is None and not depth:
         return DEFAULT_SEARCH_DEPTH
     if depth not in SUPPORTED_SEARCH_DEPTHS:
-        safe = _safe_setting(depth, env)
-        return Refused(f"unsupported search depth {safe!r}; supported depths: advanced, basic")
+        return Refused(f"unsupported {SEARCH_DEPTH_ENV}; supported depths: advanced, basic")
     return depth
 
 
@@ -111,7 +104,31 @@ def _extract_raw_results(doc: object) -> list[Any] | None:
     return results if isinstance(results, list) else None
 
 
-def _parse_hit(item: object, cutoff: date) -> SearchHit | None:
+def _hit_url_allowed(cleaned_url: str, split: webfetch.SplitUrl, denylist: tuple[str, ...]) -> bool:
+    return (
+        len(cleaned_url) <= weblookup.MAX_URL_CHARS
+        and split.port == webfetch.DEFAULT_PORT
+        and weblookup.bare_host_problem(weblookup._normal(split.host)) is None
+        and not weblookup.host_denied(split.host, denylist)
+        and weblookup._portal_refusal(cleaned_url) is None
+    )
+
+
+def _parse_published_date(value: object) -> date | None:
+    if not isinstance(value, str) or not (text := value.strip()):
+        return None
+    iso_day = weblookup._iso_date(text)
+    try:
+        stamp = datetime.fromisoformat(text) if iso_day is not None else parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return iso_day  # Preserve YYYY-MM-DD followed by non-timestamp text.
+    try:
+        return stamp.astimezone(UTC).date() if stamp.tzinfo is not None else stamp.date()
+    except (ValueError, OverflowError):
+        return None
+
+
+def _parse_hit(item: object, cutoff: date, denylist: tuple[str, ...]) -> SearchHit | None:
     if not isinstance(item, Mapping):
         return None
     raw_url = item.get("url")
@@ -122,7 +139,9 @@ def _parse_hit(item: object, cutoff: date) -> SearchHit | None:
         split = webfetch.check_url(cleaned_url)
     except webfetch.UrlRefused:
         return None
-    parsed_date = weblookup._iso_date(item.get("published_date"))
+    if not _hit_url_allowed(cleaned_url, split, denylist):
+        return None
+    parsed_date = _parse_published_date(item.get("published_date"))
     published = parsed_date.isoformat() if parsed_date is not None else None
     return SearchHit(
         title=_clean_text(item.get("title"), MAX_TITLE_CHARS),
@@ -249,15 +268,16 @@ class WebSearchClient:
         if isinstance(prepared, Refused):
             return prepared
         self._count += 1
-        record, body = self._dispatch(prepared)
+        denylist = weblookup.load_denylist()
+        record, body = self._dispatch(prepared, denylist)
         if record.reason is not None or body is None:
-            reason = (record.reason or "tavily search returned no body").replace(
-                prepared.key, "[redacted]"
-            )
-            return Refused(reason)
-        return self._parse_response(prepared, body)
+            reason = record.reason or "tavily search returned no body"
+            return Refused(Redactor.from_environ(self._runtime.env).text(reason))
+        return self._parse_response(prepared, body, denylist)
 
-    def _dispatch(self, req: _SearchRequest) -> tuple[webfetch.FetchRecord, bytes | None]:
+    def _dispatch(
+        self, req: _SearchRequest, denylist: tuple[str, ...]
+    ) -> tuple[webfetch.FetchRecord, bytes | None]:
         body_obj: dict[str, Any] = {
             "query": req.query,
             "max_results": req.count,
@@ -269,7 +289,7 @@ class WebSearchClient:
         }
         if req.date_window is not None:
             body_obj["start_date"] = req.date_window[0].isoformat()
-        excluded = sorted(set(weblookup.load_denylist()))[:MAX_EXCLUDE_DOMAINS]
+        excluded = sorted(set(denylist))[:MAX_EXCLUDE_DOMAINS]
         if excluded:
             body_obj["exclude_domains"] = excluded
         payload = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
@@ -289,7 +309,9 @@ class WebSearchClient:
         )
         return record, body
 
-    def _parse_response(self, req: _SearchRequest, body: bytes) -> SearchOutcome | Refused:
+    def _parse_response(
+        self, req: _SearchRequest, body: bytes, denylist: tuple[str, ...]
+    ) -> SearchOutcome | Refused:
         try:
             doc = json.loads(body.decode("utf-8", errors="replace"))
         except (ValueError, RecursionError):
@@ -301,7 +323,7 @@ class WebSearchClient:
         for item in raw_results[:MAX_RESULT_ROWS]:
             if len(hits) >= req.count:
                 break
-            parsed = _parse_hit(item, self._cutoff)
+            parsed = _parse_hit(item, self._cutoff, denylist)
             if parsed is None:
                 continue
             if req.date_window is not None and parsed.published_date is not None:

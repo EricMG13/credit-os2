@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_handoff_loop import Adapter, task, turn
 from test_weblookup import CUTOFF, UA_ENV, UA_VALUE, FakeNet, ok
 

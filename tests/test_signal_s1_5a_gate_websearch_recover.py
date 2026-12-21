@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from signal_ai_fakes import CONFIG, LUNA_HOLD, environ, setup
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
 from test_weblookup import CUTOFF, FakeNet, FakeTime, ok
 
 from deploy_workflow.research.weblookup import Refused, Runtime, load_denylist
@@ -55,12 +55,26 @@ def _hit(title: str, slug: str, field: str | None = None, day: str | None = None
     return row
 
 
-def test_websearch_date_window_encodes_tavily_dates_with_cutoff_clamp() -> None:
+@pytest.mark.parametrize(
+    ("in_window", "pre_window", "post_cutoff"),
+    [
+        ("2025-06-20", "2025-05-01", "2025-07-02"),
+        (
+            "Fri, 20 Jun 2025 12:00:00 GMT",
+            "Thu, 01 May 2025 12:00:00 GMT",
+            "Tue, 01 Jul 2025 12:00:00 GMT",
+        ),
+        ("2025-06-20", "2025-05-01", "2025-06-30T23:30:00-05:00"),
+    ],
+)
+def test_websearch_date_window_encodes_tavily_dates_with_cutoff_clamp(
+    in_window: str, pre_window: str, post_cutoff: str
+) -> None:
     tavily_body = {
         "results": [
-            _hit("Tavily in window", "tavily", "published_date", "2025-06-20"),
-            _hit("Pre-window", "early", "published_date", "2025-05-01"),
-            _hit("Post-cutoff", "late", "published_date", "2025-07-02"),
+            _hit("Tavily in window", "tavily", "published_date", in_window),
+            _hit("Pre-window", "early", "published_date", pre_window),
+            _hit("Post-cutoff", "late", "published_date", post_cutoff),
             _hit("Undated", "undated"),
         ]
     }
@@ -86,9 +100,9 @@ def test_websearch_date_window_encodes_tavily_dates_with_cutoff_clamp() -> None:
         "end_date": "2025-06-30",
         "exclude_domains": sorted(set(load_denylist())),
     }
-    assert [(h.title, h.status) for h in out_tavily.hits] == [
-        ("Tavily in window", "usable"),
-        ("Undated", "undated"),
+    assert [(h.title, h.status, h.published_date) for h in out_tavily.hits] == [
+        ("Tavily in window", "usable", "2025-06-20"),
+        ("Undated", "undated", None),
     ]
 
 

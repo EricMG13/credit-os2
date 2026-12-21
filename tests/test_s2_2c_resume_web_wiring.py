@@ -21,7 +21,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 from test_cpdr_open_fetch_pdf import _build_synthetic_pdf
 from test_cpdr_two_pass import CopilotFakeAdapter, _handoff_doc
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_cpos_news_pack_isolation import VE, _seed_matrix
 from test_handoff_cpnews_web_budget import _tavily_hits
 from test_handoff_loop import GOOD, Adapter, check, task, turn

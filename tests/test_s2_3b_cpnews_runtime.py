@@ -18,7 +18,7 @@ import test_cp_news_registration as golden
 import test_cpos_launch as launch_fixture
 from inbox_fixtures import layout as inbox_layout
 from inbox_fixtures import settings
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_cpos_news_pack_isolation import _ctx_json
 from test_cpos_signal_authority_runtime import _ok, _upd
 from test_cpos_signal_provenance_purge import _snapshot

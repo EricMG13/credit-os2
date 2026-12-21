@@ -13,7 +13,7 @@ import pytest
 import signal_ai_fakes as fakes
 import test_signal_ai_briefing_r2 as r2
 from signal_app import PAGE, short_folder, start_serving
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
 from test_weblookup import FakeTime
 from test_weblookup import ok as net_ok
 

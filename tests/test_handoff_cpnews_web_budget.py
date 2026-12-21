@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from test_cpdr_two_pass import CopilotFakeAdapter, _cturn, _handoff_doc, _plan_payload
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_handoff_loop import Adapter, task
 from test_run_start_news_pack import AS_OF, ENT, P_IN, VE, _seed
 from test_weblookup import CUTOFF, NOW, UA_ENV, UA_VALUE, FakeNet, ok
@@ -445,9 +445,7 @@ def test_cpnews_news_pack_view_protects_prose_and_filenames_across_tools(tmp_pat
 def test_search_counts_init_caps_resume_and_fail_closed(tmp_path: Path) -> None:
     net = FakePostNet(
         handler=lambda host, _path: (
-            _tavily_hits(("Hit", NEWS_URL))
-            if host == "api.tavily.com"
-            else _article_html("Hit.")
+            _tavily_hits(("Hit", NEWS_URL)) if host == "api.tavily.com" else _article_html("Hit.")
         )
     )
     rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})

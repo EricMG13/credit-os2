@@ -17,7 +17,7 @@ import pytest
 import signal_ai_fakes as fakes
 from account_fixtures import account as value_account
 from signal_briefing_api import _api
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
 from test_weblookup import Answer, FakeTime
 from test_weblookup import ok as net_ok
 

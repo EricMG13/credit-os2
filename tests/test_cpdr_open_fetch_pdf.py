@@ -20,7 +20,7 @@ from typing import Any
 import pypdf
 import pytest
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_handoff_loop import task
 from test_weblookup import (
     CUTOFF,

@@ -12,7 +12,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 from test_cpdr_two_pass import CopilotFakeAdapter
-from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_handoff_cpnews_web_budget import _tavily_hits
 from test_handoff_loop import turn
 
