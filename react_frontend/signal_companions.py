@@ -40,7 +40,7 @@ _ABBREVIATIONS = (
     *("jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"),
 )
 _SENTENCE_BREAK = re.compile(
-    r"(?<=[.!?])(?<!\b[A-Za-z]\.[A-Za-z]\.)(?<![\s(,;:][cpv]\.)(?<!^[cpv]\.)"
+    r"(?<=[.!?])(?<!\b[A-Za-z]\.[A-Za-z]\.)(?<![\s(\[,;:/\"'—–][cpv]\.)(?<!^[cpv]\.)"
     + "".join(rf"(?<!(?i:\b{word})\.)" for word in _ABBREVIATIONS)
     + r"[ \t]+(?=[A-Z])"
 )
