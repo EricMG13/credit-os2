@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
+from deploy_vii.inputs import portfolio_export
 from deploy_workflow import credit_snapshot, method_scripts_completeness
 from deploy_workflow.owners import cp2g, cpos_forecast, cpos_launch, cpos_launch_prompts
 from tests.test_cpos_launch import BASE, _cp1_doc, _operand, layer1_block, legacy_forecast_block
@@ -32,6 +33,7 @@ REGISTER = "T2D.1"
 HEADING = "#### T2D.1 Source Register"
 TAG = "<!-- table-id: T2D.1 -->"
 TABLE = "| Col1 | Col2 |\n|---|---|\n| A | B |\n"
+RV_LOGGERS = {credit_snapshot.__name__, portfolio_export.__name__}
 
 
 def _driver(values: list[str | None]) -> dict[str, object]:
@@ -81,11 +83,8 @@ def test_signed_tax_wc_inflow_increases_exact_forecast_cash_flow() -> None:
     operands = cp2g.Operands(**{name: cp2g.Val(Decimal(value)) for name, value in opening.items()})
     drivers = cp2g.Drivers.from_submission(base)
     first = cp2g.forecast(operands=operands, drivers=drivers, shock=None).years[0]
-    assert (first.tax_wc.amount, first.cfo.amount, first.fcf.amount) == (
-        Decimal("-20"),
-        Decimal("200"),
-        Decimal("150"),
-    )
+    expected = (Decimal("-20"), Decimal("200"), Decimal("150"))
+    assert (first.tax_wc.amount, first.cfo.amount, first.fcf.amount) == expected
 
 
 def _layer1_issues(block: str, *, fresh: bool = True) -> tuple[str, ...]:
@@ -161,6 +160,13 @@ def test_fresh_layer1_decline_refuses_a_downside_shock() -> None:
     assert issue.startswith("Forecast inputs:") and "leaves the shock" in issue
 
 
+def _assert_corrupt_zip_logs(caplog: pytest.LogCaptureFixture, name: str) -> None:
+    warning = "portfolio export: the workbook is read as having no sheets: BadZipFile"
+    assert (portfolio_export.__name__, logging.WARNING, warning) in caplog.record_tuples
+    info = f"credit snapshot: source {name} is not an RV worksheet"
+    assert (credit_snapshot.__name__, logging.INFO, info) in caplog.record_tuples
+
+
 @pytest.mark.parametrize(
     ("name", "raw"),
     [
@@ -168,52 +174,47 @@ def test_fresh_layer1_decline_refuses_a_downside_shock() -> None:
         ("annual1.pdf", b"%PDF-1.7\n\x81"),
         ("presentation", b"%PDF-1.7\n\x00"),
         *((name, b"\x81") for name in ("notes.md", "filing.html", "letter.docx", "metadata.json")),
-        ("rv.xlsx", b"\x81\x82\x83"),
+        ("rv.xlsx", b"PK\x03\x04corrupt workbook"),
+        ("rv_csv.xlsx", b"\x81\x82\x83"),
     ],
 )
 def test_market_lookup_warns_for_an_unreadable_workbook_and_skips_documents(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str, raw: bytes
 ) -> None:
-    inputs = tmp_path / "inputs"
-    inputs.mkdir()
-    digest = hashlib.sha256(raw).hexdigest()
-    (inputs / digest).write_bytes(raw)
-    with caplog.at_level(logging.WARNING, logger=credit_snapshot.__name__):
-        assert (
-            credit_snapshot._market_sheets(tmp_path, {name: {"path": name, "sha256": digest}}) == ()
-        )
-    warnings = [
-        record.message for record in caplog.records if record.name == credit_snapshot.__name__
-    ]
+    sha = hashlib.sha256(raw).hexdigest()
+    (tmp_path / "inputs").mkdir()
+    (tmp_path / "inputs" / sha).write_bytes(raw)
+    with caplog.at_level(logging.INFO):
+        assert credit_snapshot._market_sheets(tmp_path, {name: {"path": name, "sha256": sha}}) == ()
+    warnings = [r for r in caplog.records if r.name in RV_LOGGERS and r.levelno >= logging.WARNING]
     if name == "rv.xlsx":
+        _assert_corrupt_zip_logs(caplog, name)
+    elif name == "rv_csv.xlsx":
         (warning,) = warnings
-        assert warning.startswith("credit snapshot: source rv.xlsx is skipped:")
-        assert "it cannot be read as a sheet:" in warning
+        assert warning.name == credit_snapshot.__name__
+        assert warning.message.startswith("credit snapshot: source rv_csv.xlsx is skipped:")
+        assert "it cannot be read as a sheet:" in warning.message
     else:
         assert warnings == []
 
 
-@pytest.mark.parametrize(
-    ("name", "level", "message"),
-    [
-        ("memo.docx", logging.DEBUG, "skipped for RV market lookup"),
-        ("rv.txt", logging.INFO, "is not an RV worksheet"),
-    ],
-)
+@pytest.mark.parametrize("name", ["memo.docx", "rv.txt"])
 def test_market_lookup_uses_logical_document_names_and_workbook_magic(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str, level: int, message: str
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str
 ) -> None:
     raw = b"PK\x03\x04unreadable archive"
     digest = hashlib.sha256(raw).hexdigest()
-    file = Path("inputs") / digest if name == "memo.docx" else Path(name)
-    pin = {"path": file.as_posix(), "sha256": digest}
+    pin = {"path": f"inputs/{digest}" if name == "memo.docx" else name, "sha256": digest}
     (tmp_path / "inputs").mkdir()
     (tmp_path / "inputs" / digest).write_bytes(raw)
-    with caplog.at_level(logging.DEBUG, logger=credit_snapshot.__name__):
+    with caplog.at_level(logging.DEBUG):
         assert credit_snapshot._market_source(tmp_path, name, pin) == []
-    (record,) = [record for record in caplog.records if record.name == credit_snapshot.__name__]
-    assert record.levelno == level
-    assert message in record.message
+    if name == "rv.txt":
+        _assert_corrupt_zip_logs(caplog, name)
+    else:
+        (record,) = [r for r in caplog.records if r.name in RV_LOGGERS]
+        assert (record.name, record.levelno) == (credit_snapshot.__name__, logging.DEBUG)
+        assert "skipped for RV market lookup" in record.message
 
 
 @pytest.mark.parametrize("starts", [(HEADING, TAG), (TAG, HEADING)])
