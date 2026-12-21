@@ -2882,6 +2882,11 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
     )
 
 
+def _error_reason(error: li.Refused | OSError) -> str:
+    # Refusal text is run-relative; an OSError holds absolute paths, so keep only its kind.
+    return str(error) if isinstance(error, li.Refused) else type(error).__name__
+
+
 def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]:
     """The completion record's `module_execution` as module -> word (text of any non-text value),
     read as the app and the Library read it: a run with adapter calls only is `synthetic`."""
@@ -2890,7 +2895,9 @@ def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]
         return {}
     try:
         _, workflow, _ = li.workflow_run(folder)
-    except li.Refused:
+    except (li.Refused, OSError) as error:
+        if isinstance(error, OSError):
+            _LOG.warning("credit snapshot: workflow.json unreadable (%s)", type(error).__name__)
         return {str(module): str(how) for module, how in held.items()}
     shown = li.displayed_execution(folder, workflow, held, unproven_on_refusal=True)
     return {str(module): str(how) for module, how in shown.items()}
@@ -2945,8 +2952,8 @@ def _pinned_context(
         return _refused("the pin for the run's context is malformed")
     try:
         context = load_context(li.read_pinned(folder, f"inputs/{digest}", digest))
-    except li.Refused as error:
-        return _refused(f"the pinned context file cannot be read: {error}")
+    except (li.Refused, OSError) as error:
+        return _refused(f"the pinned context file cannot be read: {_error_reason(error)}")
     except ContextRefused as error:
         first = error.problems[0] if error.problems else str(error)
         return _refused(f"the pinned context file is not a valid context: {first}")
@@ -3100,8 +3107,8 @@ def _market_source(
         return []
     try:
         raw = li.read_pinned(folder, f"inputs/{digest}", digest)
-    except li.Refused as error:
-        _LOG.warning("credit snapshot: source %s is skipped: %s", name, error)
+    except (li.Refused, OSError) as error:
+        _LOG.warning("credit snapshot: source %s is skipped: %s", name, _error_reason(error))
         return []
     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
     file = str(path)

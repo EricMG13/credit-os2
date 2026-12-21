@@ -144,7 +144,7 @@ def _read_attempt_signal_bytes(folder: Path, rel_path: str, digest: str | None =
             if digest is None
             else read_pinned(folder, rel_path, digest)
         )
-    except Refused as exc:
+    except (Refused, OSError) as exc:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
 
 
@@ -160,7 +160,7 @@ def _read_request_attempt_signal(
     if review_path.exists():
         try:
             rev = json_object(read_inside(folder, f"{rel_dir}/{review_path.name}"), mod_id)
-        except Refused as exc:
+        except (Refused, OSError) as exc:
             raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
         if "signal_authority_sha256" in rev:
             sig_sha = rev["signal_authority_sha256"]
@@ -253,7 +253,7 @@ def _matching_delivery_json(
     if isinstance(deliv_sha, str) and deliv_sha:
         try:
             deliv_rel, _ = delivery_folder(folder, deliv_sha, receipt_hash=True)
-        except Refused as exc:
+        except (Refused, OSError) as exc:
             raise SignalAuthorityRevoked(
                 "signal_authority_manifest_invalid: delivery mismatch"
             ) from exc
@@ -282,7 +282,7 @@ def _handoff_attempt_authority(
     if review_path.exists():
         try:
             rev = json_object(read_inside(folder, f"{rel_dir}/{review_path.name}"), mod_id)
-        except Refused as exc:
+        except (Refused, OSError) as exc:
             raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
         if "signal_authority_sha256" in rev:
             sig_sha = rev["signal_authority_sha256"]
@@ -290,7 +290,7 @@ def _handoff_attempt_authority(
                 raise SignalAuthorityRevoked("signal_authority_missing")
             try:
                 raw_auth = read_pinned(folder, f"{rel_dir}/{auth_path.name}", sig_sha)
-            except Refused as exc:
+            except (Refused, OSError) as exc:
                 raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
             return AdmittedSignalSet.from_bytes(raw_auth)
         if auth_path.exists():
@@ -298,7 +298,7 @@ def _handoff_attempt_authority(
     elif auth_path.is_file():
         try:
             raw_auth = read_inside(folder, f"{rel_dir}/{auth_path.name}")
-        except Refused as exc:
+        except (Refused, OSError) as exc:
             raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
         return AdmittedSignalSet.from_bytes(raw_auth)
     if mod_id == "CP-NEWS" or require_sealed:
@@ -384,7 +384,7 @@ def run_signal_authority(folder: Path, manifest_sha: str | None = None) -> Admit
             if require_sealed and inner_set != deliv_set:
                 raise SignalAuthorityRevoked("signal_authority_manifest_invalid: delivery mismatch")
             deliv_set = deliv_set.union(inner_set)
-    except Refused as exc:
+    except (Refused, OSError) as exc:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
     if require_sealed and not set(mod_acc.items).issubset(set(deliv_set.items)):
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid: omitted module item")
@@ -467,7 +467,7 @@ def from_plan(directory: Path, plan: HandoffPlan) -> EarlierInputs:
     for name in prior_sources(plan.prior) if plan.prior else ():
         try:
             raw = read_pinned(directory, name, plan.sources[name].sha256)
-        except ValueError as exc:
+        except (ValueError, OSError) as exc:
             raise ValueError(
                 f"--out {directory}: the pinned earlier handoff {name} changed"
             ) from exc

@@ -1,17 +1,18 @@
 import { Download01 } from "@untitledui/icons";
-import { useContext, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { Tab, TabList, Tabs } from "@/components/application/tabs/tabs";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { cx } from "@/utils/cx";
-import { ReportBands } from "@/utils/creditColour";
 import { serviceText } from "../api";
 import { IssuerNameLink } from "../IssuerNameLink";
 import { IssuerDetailsButton } from "./IssuerDetailsButton";
-import { AgencyMark } from "../coverage/AgencyMark";
+import { dateText, type AgencyRating } from "../coverage/AgencyMark";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { DivGrid, GridCell, GridGroup, GridRow, GridSpacer } from "./grid/DivGrid";
 import { medianMark, toggleKey } from "./MonitorLens";
 import { BTN, FOCUS, ScreenerControls } from "./ScreenerControls";
+import { computeScreenerHeatmap, type HeatmapMode } from "./screenerHeatmap";
 import * as P from "./screenerPacks";
 import type { ScreenerColumn, ScreenerMode, ScreenerPackId } from "./screenerPacks";
 import { useVirtualRows } from "./useVirtualRows";
@@ -26,6 +27,7 @@ const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 t
 const TOAST = `${BAR} border-border-hairline bg-surface-subtle py-1.5 text-text-primary`;
 const SEL = `${BAR} sticky bottom-2 z-20 flex-wrap border-border-strong bg-surface-card py-2 shadow-2`;
 const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-small-strong hover:bg-surface-card ${FOCUS}`;
+const RATING_TRIGGER = `inline-flex min-h-8 cursor-default items-baseline gap-1.5 rounded-ds-xs whitespace-nowrap ${FOCUS} focus-visible:outline-solid`;
 const clean = (s?: string | null) => (s ? serviceText(s) : null);
 
 const issuerTarget = (row: QueryRow, mode: ScreenerMode) =>
@@ -76,12 +78,107 @@ function btn(label: string, onClick: Tap, disabled = false) {
     </button>
   );
 }
-const ag = (a: NonNullable<QueryRow["ratings"]>[number]) => ({
-  ...a,
-  symbol: serviceText(a.symbol),
-  date: clean(a.date),
-  watch: clean(a.watch),
-});
+const MISSING_DATES = new Set(
+  "|-|–|—|unclassified|nr|n/a|not stated|not supplied|not applicable|not calculated".split("|"),
+);
+const ISO_DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T.*)?)?)?$/;
+
+function parseIsoDate(raw: string): { key: [number, number, number]; text: string } | null {
+  const [, yearText, monthText, dayText] = ISO_DATE.exec(raw) ?? [];
+  if (!yearText) return null;
+  const year = Number(yearText);
+  const month = monthText === undefined ? 0 : Number(monthText);
+  const day = dayText === undefined ? 0 : Number(dayText);
+  if (monthText !== undefined && (month < 1 || month > 12)) return null;
+  if (dayText === undefined) {
+    return {
+      key: [year, month, 0],
+      text: monthText === undefined ? yearText : `${yearText}-${monthText}`,
+    };
+  }
+  if (monthText === undefined || day < 1 || day > 31) return null;
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  const valid =
+    probe.getUTCFullYear() === year &&
+    probe.getUTCMonth() === month - 1 &&
+    probe.getUTCDate() === day;
+  return valid ? { key: [year, month, day], text: `${yearText}-${monthText}-${dayText}` } : null;
+}
+
+function formatStatedDate(raw: string): string {
+  const parsed = parseIsoDate(raw);
+  return parsed ? dateText(parsed.text) : raw;
+}
+
+function latestStatedRatingDate(ratings: readonly AgencyRating[] | undefined): string | null {
+  let best: { key: [number, number, number]; text: string } | null = null;
+  let fallback: string | null = null;
+  for (const rating of ratings ?? []) {
+    const raw = clean(rating.date)?.trim() ?? "";
+    if (MISSING_DATES.has(raw.toLowerCase())) continue;
+    const parsed = parseIsoDate(raw);
+    if (parsed) {
+      const [y, mo, d] = parsed.key;
+      const [by, bmo, bd] = best?.key ?? [-1, -1, -1];
+      if (!best || y > by || (y === by && (mo > bmo || (mo === bmo && d > bd)))) best = parsed;
+    } else if (fallback === null) {
+      fallback = raw;
+    }
+  }
+  return best?.text ?? fallback;
+}
+
+function ratingCell(row: QueryRow, text: string, rankNote?: string, shaded = false) {
+  const latestDate = text === "–" ? null : latestStatedRatingDate(row.ratings);
+  const ratings = row.ratings ?? [];
+  const inner =
+    text === "–" ? (
+      <span>–</span>
+    ) : (
+      <>
+        <span className="font-medium">{text}</span>
+        {latestDate ? (
+          <span className={cx("text-caption", !shaded && "text-text-small-strong")}>
+            {formatStatedDate(latestDate)}
+          </span>
+        ) : (
+          <span className="sr-only">, date not stated</span>
+        )}
+      </>
+    );
+  if (ratings.length === 0 && !rankNote) {
+    return <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">{inner}</span>;
+  }
+  const description = (
+    <>
+      {ratings.map((a, i) => {
+        const watch = clean(a.watch)?.trim();
+        const rawDate = clean(a.date)?.trim() ?? "";
+        const dateLabel = MISSING_DATES.has(rawDate.toLowerCase())
+          ? "date not stated"
+          : formatStatedDate(rawDate);
+        const watchPart = watch ? ` · Watch ${watch}` : "";
+        const line = `${serviceText(a.agency)} ${serviceText(a.symbol)}${watchPart} · ${dateLabel}`;
+        return (
+          <span key={`${a.agency}-${String(i)}`} className="block">
+            {line}
+          </span>
+        );
+      })}
+      {rankNote && <span className="block">{rankNote}</span>}
+    </>
+  );
+  return (
+    <Tooltip
+      title={text === "–" ? "Agency ratings" : `Composite ${text}`}
+      description={description}
+      placement="top"
+    >
+      <TooltipTrigger className={RATING_TRIGGER}>{inner}</TooltipTrigger>
+    </Tooltip>
+  );
+}
 function mapSel(p: Pending, rows: readonly QueryRow[]) {
   const pl = (n: number, s: string) => `${String(n)} ${s}${n === 1 ? "" : "s"}`;
   const inst = p.from === "instruments";
@@ -97,36 +194,76 @@ function mapSel(p: Pending, rows: readonly QueryRow[]) {
       : `Selected ${pl(ids.length, "tranche")} for ${pl(ks.size, "issuer")}`,
   };
 }
-const okPt = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
-function Sparkline({ points, label }: { points: readonly (number | null)[]; label: string }) {
-  const vs = points.filter(okPt);
-  const [lo, hi] = [Math.min(...vs), Math.max(...vs)];
-  const span = hi - lo || 1;
-  const path: string[] = [];
-  const dots = [];
-  for (const [i, v] of points.entries()) {
-    if (!okPt(v)) continue;
-    const x = (2 + (40 * i) / Math.max(1, points.length - 1)).toFixed(1);
-    const y = (14 - (12 * (v - lo)) / span).toFixed(1);
-    const joinsPrevious = okPt(points[i - 1]);
-    path.push(`${joinsPrevious ? "L" : "M"}${x} ${y}`);
-    if (!joinsPrevious && !okPt(points[i + 1]))
-      dots.push(<circle key={i} cx={x} cy={y} r={1.8} fill="currentColor" />);
-  }
+const SW = "inline-block size-3 rounded-ds-xs border border-border-hairline";
+const DIV_SW =
+  "bg-pastel-green-fill bg-pastel-green-soft-fill bg-surface-card bg-pastel-red-soft-fill bg-pastel-red-fill".split(
+    " ",
+  );
+const LEGEND_CLS =
+  "flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-1.5 text-caption text-text-small-strong";
+const RETRY_CLS = `${BTN} cursor-pointer border-border-hairline bg-surface-card text-text-primary hover:bg-surface-subtle`;
+const seqBg = (pct: number) =>
+  `color-mix(in srgb, var(--color-text-link) ${String(pct)}%, transparent)`;
+
+function HeatmapLegend(p: {
+  loading: boolean;
+  mode: ScreenerMode;
+  heatmapMode: Exclude<HeatmapMode, "off">;
+  collectiveError?: string | null;
+  onRetryCollective?: () => void;
+  heatmap: NonNullable<ReturnType<typeof computeScreenerHeatmap>>;
+}) {
+  const noun = p.mode === "instruments" ? "instruments" : "issuers";
+  const { cohortRowCount: n, basis, hasDirectional, hasSequential } = p.heatmap;
+  const word = n === 1 ? noun.slice(0, -1) : noun;
+  const isCol = p.heatmapMode === "collective";
+  const scope =
+    basis === "coverage"
+      ? `${word} across coverage`
+      : basis === "selected"
+        ? `selected ${word}`
+        : `${word} in current view`;
+  const lead = `${isCol ? "Collective" : "Relative"} · ${String(n)} ${scope}`;
+  const failed = isCol && Boolean(p.collectiveError);
+  const note = failed
+    ? "Collective · Coverage cohort could not be loaded"
+    : p.loading
+      ? isCol
+        ? "Collective · Loading coverage cohort…"
+        : "Relative · Loading…"
+      : n < 3
+        ? `${lead} · At least 3 comparable ${noun} required for shading`
+        : lead;
+  const sw = (c: string, bg?: string) => {
+    const style = bg ? { backgroundColor: bg } : undefined;
+    return <span key={bg ?? c} aria-hidden="true" className={`${SW} ${c}`} style={style} />;
+  };
   return (
-    <svg
-      width={44}
-      height={16}
-      viewBox="0 0 44 16"
-      role="img"
-      aria-label={label}
-      className="inline-block shrink-0 text-pastel-blue-ink"
-    >
-      <path fill="none" stroke="currentColor" strokeWidth={1.5} d={path.join(" ")} />
-      {dots}
-    </svg>
+    <div role="region" aria-label="Heatmap legend" className={LEGEND_CLS}>
+      <span className="tabular-nums">{note}</span>
+      {failed && p.onRetryCollective && (
+        <button type="button" onClick={p.onRetryCollective} className={RETRY_CLS}>
+          Retry
+        </button>
+      )}
+      {!failed && !p.loading && n >= 3 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {hasDirectional && (
+            <span className="inline-flex items-center gap-1">
+              Better ←{DIV_SW.map((c) => sw(c))}→ Worse (Median unshaded)
+            </span>
+          )}
+          {hasSequential && (
+            <span className="inline-flex items-center gap-1">
+              Low{[0, 8, 16, 24].map((pct) => sw("", pct ? seqBg(pct) : undefined))}High
+            </span>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
+
 export function ScreenerLens(
   p: Omit<A.ExportSpec, "mode" | "sort" | "columns"> & {
     rows: readonly QueryRow[];
@@ -139,16 +276,23 @@ export function ScreenerLens(
     initialPack?: ScreenerPackId;
     sort: SortSpec[];
     selectedIssuer?: string | null;
+    heatmapMode?: HeatmapMode;
+    onHeatmapMode?: (mode: HeatmapMode) => void;
+    collectiveRows?: readonly QueryRow[];
+    collectiveLoading?: boolean;
+    collectiveError?: string | null;
+    onRetryCollective?: () => void;
     onRevisionRefresh?: Parameters<typeof A.exportCoverageCsv>[2];
     onModeChange: (m: ScreenerMode) => void;
     onViewStateChange: (columns: string[], sort: SortSpec[]) => void;
     onIssuer: (k: string, e: { target: Element }) => void;
   },
 ) {
-  const bands = useContext(ReportBands);
   const [packId, setPackId] = useState<ScreenerPackId>(p.initialPack ?? "credit_overview");
   const [customIds, setCustomIds] = useState(p.columns);
-  const [flags, setFlags] = useState({ spark: false, pastel: false });
+  const [localHeatmap, setLocalHeatmap] = useState<HeatmapMode>("off");
+  const activeHeatmap = p.onHeatmapMode ? (p.heatmapMode ?? "off") : localHeatmap;
+  const setHeatmapMode = p.onHeatmapMode ?? setLocalHeatmap;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pending, setPending] = useState<Pending | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -181,6 +325,15 @@ export function ScreenerLens(
   };
   const periodKey = p.periodKey ?? null;
   const sorted = P.sortScreenerRows(p.rows, usableSort, periodKey);
+  const heatmap = computeScreenerHeatmap({
+    mode: activeHeatmap,
+    viewRows: sorted,
+    selectedIds,
+    collectiveRows: p.collectiveRows ?? sorted,
+    columns: cols,
+    periodKey,
+    unavailableIds: unavailable,
+  });
   const captions = useMemo(
     () => (p.mode === "instruments" ? instrumentCaptions(p.rows) : undefined),
     [p.rows, p.mode],
@@ -191,12 +344,10 @@ export function ScreenerLens(
     setPackId(pack);
     setCustomIds(custom);
     const kept = usableSort.filter(({ field }) => ids.includes(field));
-    onViewStateChange(
-      [...ids],
-      kept.length
-        ? kept
-        : [{ field: ids.find((id) => !unavailable.has(id)) ?? "issuer.name", dir: "asc" }],
-    );
+    const nextSort: SortSpec[] = kept.length
+      ? kept
+      : [{ field: ids.find((id) => !unavailable.has(id)) ?? "issuer.name", dir: "asc" }];
+    onViewStateChange([...ids], P.sameSort(sort, nextSort) ? sort : nextSort);
     scrollToIndex(0);
   };
   const switchMode = (m: ScreenerMode) => {
@@ -276,21 +427,26 @@ export function ScreenerLens(
   const inspect: Tap = (e) => {
     if (firstSelected && inspectKey) openRow(firstSelected, inspectKey, e.currentTarget);
   };
-  const flip = (k: keyof typeof flags) => () => {
-    setFlags((f) => ({ ...f, [k]: !f[k] }));
-  };
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
   const cell = (r: QueryRow, c: ScreenerColumn, name: string, caption: string | undefined) => {
-    const { text, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
-    const series = flags.spark ? P.screenerSeries(r, c) : [];
+    const { text, ratioCell } = P.screenerCell(r, c, periodKey);
     const comparable =
       c.id === "cp1.ratio.net_lev" && A.isEligibleRun(r) && (p.cohortStats?.count ?? 0) >= 3;
     const med = comparable && medianMark(ratioCell, p.cohortStats ?? null);
-    const cls = (flags.pastel && shade ? `${al(c) ?? ""} ${shade}`.trim() : al(c)) || undefined;
+    const hm = heatmap?.cell(r.key, c.id) ?? null;
+    const cls = cx(al(c), hm?.className) || undefined;
+    const shaded = Boolean(hm?.className || hm?.backgroundColor);
     const rec = c.id === "rec.final";
     const issuerKey = issuerTarget(r, p.mode);
     return (
-      <GridCell key={c.id} className={cls} role={c.id === "issuer.name" ? "rowheader" : undefined}>
+      <GridCell
+        key={c.id}
+        className={cls}
+        style={hm?.backgroundColor ? { backgroundColor: hm.backgroundColor } : undefined}
+        data-heatmap={hm?.step}
+        title={c.id === "rating.rank" ? undefined : hm?.tooltip}
+        role={c.id === "issuer.name" ? "rowheader" : undefined}
+      >
         {c.id === "issuer.name" ? (
           <>
             <span className="inline-flex items-center gap-1">
@@ -312,15 +468,7 @@ export function ScreenerLens(
             )}
           </>
         ) : c.id === "rating.rank" ? (
-          <span className="inline-flex flex-wrap items-baseline gap-2">
-            <span className="font-medium">{text}</span>
-            {r.ratings?.map((a, i) => (
-              <span key={`${a.agency}-${String(i)}`} className="inline-flex items-baseline gap-1">
-                <span className="text-caption text-text-small-strong">{serviceText(a.agency)}</span>
-                <AgencyMark item={ag(a)} />
-              </span>
-            ))}
-          </span>
+          ratingCell(r, text, hm?.tooltip, shaded)
         ) : (
           <span className="inline-flex items-center gap-1.5">
             {med}
@@ -332,9 +480,6 @@ export function ScreenerLens(
               <span className="cs-cov-flag" title={clean(r.capReason) ?? undefined}>
                 capped
               </span>
-            )}
-            {series.filter(okPt).length >= 2 && (
-              <Sparkline points={series} label={`${c.label} trend`} />
             )}
           </span>
         )}
@@ -356,23 +501,11 @@ export function ScreenerLens(
             next.id,
           );
         }}
+        className="min-w-0"
       >
-        <TabList
-          aria-label="Column packs"
-          size="sm"
-          className="flex-wrap border-b border-border-hairline"
-        >
+        <TabList aria-label="Column packs" className="flex-wrap">
           {P.SCREENER_PACKS.map((k) => (
-            <Tab
-              key={k.id}
-              id={k.id}
-              className={({ isSelected }) =>
-                cx(
-                  "min-h-8 min-w-8 pt-1 pb-2 text-small",
-                  isSelected ? "text-pastel-blue-ink" : "text-text-small-strong",
-                )
-              }
-            >
+            <Tab key={k.id} id={k.id}>
               {k.label}
             </Tab>
           ))}
@@ -385,15 +518,8 @@ export function ScreenerLens(
         custom={customIds !== null}
         onMode={switchMode}
         onToggleCol={toggleCol}
-        displayOptions={[
-          { id: "spark", label: "Sparklines", checked: flags.spark, onToggle: flip("spark") },
-          {
-            id: "pastel",
-            label: "Pastel Shading",
-            checked: flags.pastel,
-            onToggle: flip("pastel"),
-          },
-        ]}
+        heatmapMode={activeHeatmap}
+        onHeatmapMode={setHeatmapMode}
         extraControls={
           <button
             type="button"
@@ -410,6 +536,16 @@ export function ScreenerLens(
           </button>
         }
       />
+      {heatmap && activeHeatmap !== "off" && (
+        <HeatmapLegend
+          loading={Boolean(p.loading || p.collectiveLoading)}
+          mode={p.mode}
+          heatmapMode={activeHeatmap}
+          collectiveError={p.collectiveError}
+          onRetryCollective={p.onRetryCollective}
+          heatmap={heatmap}
+        />
+      )}
       {toast && (
         <div role="status" aria-live="polite" className={TOAST}>
           <span>{toast}</span>
@@ -456,7 +592,7 @@ export function ScreenerLens(
                 {cols.map((c) => {
                   const on = sId === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
-                  const help = P.screenerColumnHelp(c, bands);
+                  const help = P.screenerColumnHelp(c);
                   const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
                   const flip = () => {
                     onViewStateChange(activeIds, [

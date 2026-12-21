@@ -636,7 +636,7 @@ def _verify_legacy_origin_delivery(
                 cpos_history.requests_signal_authority(run_dir)[1]
                 or _parent_run_signal_authority(run_dir)[1]
             )
-        except Refused as exc:
+        except (Refused, OSError) as exc:
             raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid") from exc
         if has_sig:
             raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
@@ -1411,7 +1411,7 @@ class _ModuleLoop:
                         acc = cpos_history.historical_signal_authority(
                             base, prior, self.request.prior_runs
                         )
-                except Refused as exc:
+                except (Refused, OSError) as exc:
                     raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
             elif (
                 self.signal_authority_verifier is not None
@@ -1447,7 +1447,7 @@ class _ModuleLoop:
             hist = self._historical_admitted()
             if hist.items:
                 verify_admitted_signal(hist, self.signal_authority_verifier)
-        except (SignalAuthorityRevoked, Refused):
+        except (SignalAuthorityRevoked, Refused, OSError):
             direct.add("CP-8")
 
     def affected_modules_on_revocation(self) -> set[str]:
@@ -2632,21 +2632,22 @@ def _recorded_delivery(directory: Path) -> Path | None:
     (CP-8 not produced, the forecast withheld). Delivering again would add a second completion
     record whenever the bytes differ (changed rendering, or a forecast that now passes), and the
     library lists a run with two as ambiguous, so neither delivery would be shown."""
-    records = completion_records(directory)
-    if not records:
-        return None
-    if len(records) > 1:
-        raise ValueError(
-            "cpos_delivered: the folder holds more than one completion record; start a new run"
-        )
-    [(_, record)] = records
     try:  # a record that names no receipt matches no folder
+        records = completion_records(directory)
+        if not records:
+            return None
+        if len(records) > 1:
+            raise ValueError(
+                "cpos_delivered: the folder holds more than one completion record; start a new run"
+            )
+        [(_, record)] = records
         folder, _ = delivery_folder(
             directory, str(record.get("delivery_sha256")), receipt_hash=True
         )
-    except Refused as error:
+    except (Refused, OSError) as error:
+        why = error if isinstance(error, Refused) else type(error).__name__
         raise ValueError(
-            f"cpos_delivered: {error}; the folder is finished, start a new run"
+            f"cpos_delivered: {why}; the folder is finished, start a new run"
         ) from error
     return directory / folder / "delivery.json"
 
@@ -2698,8 +2699,8 @@ def _host_delivered(directory: Path, workflow_raw: bytes, delivered: Path) -> Pa
     the retained answers (``verify_delivery``). Otherwise ``cpos_delivered`` with the reason.
     Writes nothing. A replay or synthetic run is never admitted to a finished folder
     (`run_handoffs`)."""
-    [(_, record)] = completion_records(directory)  # `_recorded_delivery` found exactly one
     try:
+        [(_, record)] = completion_records(directory)  # `_recorded_delivery` found exactly one
         if record.get("workflow_sha256") != _sha(workflow_raw):
             raise ValueError("the manifest is not the one the delivery was made from")
         if record.get("execution") != "host-session":
@@ -2714,8 +2715,9 @@ def _host_delivered(directory: Path, workflow_raw: bytes, delivered: Path) -> Pa
         _verify_host_completion(directory, record, delivery_manifest)
         verify_delivery(directory / manifest_name, delivered.parent)
     except (ValueError, OSError, KeyError, RecursionError, MemoryError) as error:
+        why = type(error).__name__ if isinstance(error, OSError) else error
         raise ValueError(
-            f"cpos_delivered: {error}; the folder is finished, start a new run"
+            f"cpos_delivered: {why}; the folder is finished, start a new run"
         ) from error
     _report_withheld_model(directory, delivered)
     return delivered
@@ -2725,8 +2727,15 @@ def _report_withheld_model(directory: Path, receipt: Path) -> None:
     """Say on stderr that a finished run's delivery holds a forecast model the library no longer
     publishes (D256); the library record and log carry the same reason."""
     folder = receipt.parent.relative_to(directory).as_posix()
-    files = json.loads(receipt.read_bytes())["files"]
-    if (reason := withheld_model(directory, folder, files)) is not None:
+    try:
+        files = json.loads(receipt.read_bytes())["files"]
+        reason = withheld_model(directory, folder, files)
+    except (Refused, OSError) as error:
+        why = error if isinstance(error, Refused) else type(error).__name__
+        raise ValueError(
+            f"cpos_delivered: {why}; the folder is finished, start a new run"
+        ) from error
+    if reason is not None:
         print(f"Forecast model withheld from the library: {reason}", file=sys.stderr)
 
 
@@ -3706,7 +3715,7 @@ def _parent_run_signal_authority(run_parent: Path) -> tuple[AdmittedSignalSet, b
                 acc = acc.union(cpos_history.run_signal_authority(run_parent, manifest_sha=sha))
             return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
         return cpos_history.requests_signal_authority(run_parent)
-    except Refused as exc:
+    except (Refused, OSError) as exc:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
 
 
@@ -3810,6 +3819,34 @@ def _checked_comparison_response(
     return check(task, raw)
 
 
+def _comparison_inputs(task: HandoffTask) -> dict[str, Any]:
+    return {
+        "run": task.run.model_dump(mode="json"),
+        "module_id": task.module_id,
+        "instructions": task.instructions.decode("utf-8"),
+        "sources": {key: _sha(raw) for key, raw in task.sources.items()},
+        "handoffs": {key: _sha(raw) for key, raw in task.handoffs.items()},
+        "retained_response_sha256": None,
+    }
+
+
+def _check_saved_comparison_request(
+    saved_request: Mapping[str, Any], inputs: Mapping[str, Any], attempt: int
+) -> tuple[str, ...]:
+    feedback = saved_request.get("feedback")
+    if (
+        set(saved_request) != set(inputs) | {"attempt", "feedback"}
+        or any(saved_request.get(key) != value for key, value in inputs.items())
+        or saved_request.get("attempt") != attempt
+        or not isinstance(feedback, list)
+    ):
+        raise ValueError("cpos_comparison_completed: retained request differs")
+    checked = [item for item in feedback if isinstance(item, str)]
+    if len(checked) != len(feedback):
+        raise ValueError("cpos_comparison_completed: retained request differs")
+    return tuple(checked)
+
+
 def _recorded_comparison(
     directory: Path,
     request: ComparisonPlan,
@@ -3835,14 +3872,7 @@ def _recorded_comparison(
             raise ValueError("cpos_comparison_completed: request inputs differ")
         read_pinned(directory, "identity.json", _sha(identity_raw))
 
-        inputs = {
-            "run": task.run.model_dump(mode="json"),
-            "module_id": task.module_id,
-            "instructions": task.instructions.decode("utf-8"),
-            "sources": {key: _sha(raw) for key, raw in task.sources.items()},
-            "handoffs": {key: _sha(raw) for key, raw in task.handoffs.items()},
-            "retained_response_sha256": None,
-        }
+        inputs = _comparison_inputs(task)
         fingerprint = request_fingerprint(inputs)
         response_rel = record.get("response")
         response_path = (
@@ -3860,15 +3890,7 @@ def _recorded_comparison(
         response = read_pinned(directory, response_path, record.get("response_sha256"))
         request_rel = f"requests/CP-8/{fingerprint}/{attempt}.request.json"
         saved_request = json_object(read_inside(directory, request_rel), request_rel)
-        feedback = saved_request.get("feedback")
-        if (
-            set(saved_request) != set(inputs) | {"attempt", "feedback"}
-            or any(saved_request.get(key) != value for key, value in inputs.items())
-            or saved_request.get("attempt") != attempt
-            or not isinstance(feedback, list)
-            or any(not isinstance(item, str) for item in feedback)
-        ):
-            raise ValueError("cpos_comparison_completed: retained request differs")
+        feedback = _check_saved_comparison_request(saved_request, inputs, attempt)
         delivery_sha = record.get("delivery_sha256")
         if not isinstance(delivery_sha, str):
             raise TypeError("cpos_comparison_completed: receipt hash is missing")
@@ -3878,13 +3900,14 @@ def _recorded_comparison(
             raise ValueError("cpos_comparison_completed: receipt path differs")
 
         if request.execution == "retained-response-replay":
-            replay_task = replace(task, attempt=attempt, feedback=tuple(feedback))
+            replay_task = replace(task, attempt=attempt, feedback=feedback)
             issues = checked_response(replay_task, response)
             if issues:
                 raise ResponseRefused(f"cpos_retained_rejected: CP-8: {'; '.join(issues)}", issues)
         return directory / delivery_rel / "delivery.json"
-    except Refused as error:
-        raise ValueError(f"cpos_comparison_completed: {error}") from error
+    except (Refused, OSError) as error:
+        why = error if isinstance(error, Refused) else type(error).__name__
+        raise ValueError(f"cpos_comparison_completed: {why}") from error
 
 
 def run_comparison(
