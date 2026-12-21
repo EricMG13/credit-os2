@@ -366,7 +366,7 @@ def test_cr3_04_unlisted_resolver_exception_preserves_workers_without_stderr(cap
     body = b'{"jsonrpc":"2.0","id":"req-1","result":{"tools":[]}}'
     ok_wire = Net([Reply(200, "application/json", body)]).wire(["req-1"])
     assert mcp_client.list_tools(SERVER, ok_wire) == '{"notes":[],"tools":[]}'
-    before = [thread.ident for thread in mcp_client._DNS_THREADS]
+    before = list(mcp_client._DNS_THREADS)
 
     def boom(_host: str) -> list[str]:
         raise KeyError("secret-host")
@@ -374,7 +374,7 @@ def test_cr3_04_unlisted_resolver_exception_preserves_workers_without_stderr(cap
     bad_wire = mcp_client.Wire(boom, Net().connect, time.monotonic, lambda: "req-1")
     with pytest.raises(mcp_client.McpRefused, match="^fetch_refused$"):
         mcp_client.list_tools(SERVER, bad_wire)
-    assert [thread.ident for thread in mcp_client._DNS_THREADS] == before
+    assert mcp_client._DNS_THREADS == before
     assert all(thread.is_alive() for thread in mcp_client._DNS_THREADS)
     assert "secret-host" not in capsys.readouterr().err
 
