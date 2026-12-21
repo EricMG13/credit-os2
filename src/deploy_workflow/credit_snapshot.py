@@ -70,7 +70,7 @@ from deploy_workflow.cp2_scorecard import (
 )
 from deploy_workflow.credit_os_catalogue import pathway_title, period_order
 from deploy_workflow.markdown_delivery import visible
-from deploy_workflow.method_scripts import _register_start, currency_of, scale_of
+from deploy_workflow.method_scripts import _one_start_each, _register_start, currency_of, scale_of
 from deploy_workflow.owners.cpos_cp1_check import (
     METRICS,
     NET_DEBT_COLUMNS,
@@ -98,6 +98,9 @@ COPIED, GAP, COMPUTED, ENTERED, ANALYST, BLANK = (
     "blank",
 )
 NOT_IN_HANDOFF = "not in handoff"
+_NON_SHEET_SUFFIXES = frozenset(
+    {".pdf", ".htm", ".html", ".docx", ".pptx", ".md", ".txt", ".json", ".jsonl"}
+)
 BREACHED = "breached"  # a limit outcome, and the word the Matrix counts
 CONTROL_CHARACTER = "text holds a control character"
 # Excel's restricted controls plus code points excluded from XML 1.0 character data.
@@ -725,7 +728,8 @@ class _Doc:
         """The table of the register `ident`, found as the launcher finds it."""
         self.check()
         pattern = _register_start(ident)
-        found = [i for i, line in enumerate(self.lines) if pattern.match(line)]
+        lines = list(self.lines)
+        found = _one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
         if len(found) != 1:
             count = "no" if not found else str(len(found))
             raise _Unreadable(
@@ -3073,8 +3077,8 @@ def _market_sheets(
     """Every pinned source (the context aside) that is an RV worksheet: a CSV or a workbook sheet
     whose first non-empty row has `FIGI`, `Bloomberg ID` (or `Bloomberg`) and `Company` or
     `Borrower Name` headers.
-    A source that cannot be read as a sheet is skipped with a logged reason (the documented
-    fail-open: a PDF or a text file is a source too); a pin that did not verify gives no sheet.
+    Known document formats are skipped. A source that cannot be read as a sheet is skipped with
+    a logged reason. A pin that did not verify gives no sheet.
     With no sheet read, one refused for a repeated column is a gap that says so."""
     market, _ = _read_market(folder, sources)
     return market
@@ -3105,6 +3109,11 @@ def _market_source(
         return []
     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
     file = str(path)
+    if Path(file).suffix.lower() in _NON_SHEET_SUFFIXES or raw.startswith(b"%PDF"):
+        _LOG.debug(
+            "credit snapshot: source %s is not a spreadsheet; skipped for RV market lookup", name
+        )
+        return []
     try:
         # This workbook is parsed once, then released before the next source.
         with pe.reading(cached_formulas=True):

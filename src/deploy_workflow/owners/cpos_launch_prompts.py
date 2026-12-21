@@ -566,6 +566,12 @@ DRIVER_NULL_RULE = (
     "Never write null for one driver or year: if a driver has no anchor, every driver's "
     "`values` is `[null, null, null]`."
 )
+FORECAST_RATIO_BOUNDS = (
+    "`revenue_growth` and `tax_wc_pct_revenue` range from -1 to 1. For `tax_wc_pct_revenue`, "
+    "positive means net cash outflow and negative means net cash inflow, e.g. a working capital "
+    "release. "
+    "`ebitda_margin`, `capex_pct_revenue` and `interest_rate` range from 0 to 1. "
+)
 ZERO_YEAR_RULE = (
     'A `dividends`/`debt_repayment` year with no declared or scheduled payment is `"0"` and '
     "`limitation` says so; repeat no one-off payment."
@@ -614,12 +620,11 @@ FORECAST_LINES_RULE = (
 )
 FORECAST_BLOCK = (
     f"Forecast inputs: write `{cpos_forecast.HEADING}` inside `## Findings`, holding exactly "
-    "one fenced json block and no other fence. State the inputs for Python's calculation. "
-    "Put separately stated forecast figures in `forecast_lines` with their own basis. "
+    "one fenced json block and no other fence. Put stated forecast figures in `forecast_lines` "
+    "with their basis. "
     "`currency` is the three-letter code of the currency CP-1's statement tables are printed in "
-    "(`USD`, `GBP`, `EUR`), and `scale` is `1` for millions and `1000` for thousands. Use that "
-    "currency and unit for every amount in the block. Python publishes its calculations "
-    "in millions. Do not convert a CP-1 amount yourself. "
+    "(`USD`, `GBP`, `EUR`), and `scale` is `1` for millions and `1000` for thousands. "
+    "Python publishes its calculations in millions. "
     + UNIT_RULE
     + '`base` holds exactly these ten operands, each `{"amount": "<decimal>", '
     '"reason": null, "row": "<label>", "period": "<header>"}` or '
@@ -641,11 +646,9 @@ FORECAST_BLOCK = (
     "write the positive magnitude whatever sign the cell shows; for working capital write the "
     "cell's value with its sign reversed (a cell printing (45), an investment, is 45; a cell "
     "printing 45 or +45, a release, is -45). A figure in CP-1's prose, a basis line or its "
-    "sources is not a cell: an amount CP-1 prints in no table cell is stated as missing, with "
-    "the reason. An amount CP-1 prints only in the other unit (for example revolver availability "
-    "in millions where the statements are in thousands) is stated as missing, with the "
-    "reason; do not rescale it. Where CP-1 prints the amount under more than one column, name "
-    "a column headed by a reporting period. Name every flow (revenue, EBITDA, interest, taxes, "
+    "sources is not a cell. State an amount as missing with a reason if CP-1 prints it only in "
+    "the other unit or in no table cell. If several columns fit, name a column headed by a "
+    "reporting period. Name every flow (revenue, EBITDA, interest, taxes, "
     "working capital, capex) under one twelve-month column (`FY2024` or an LTM column; a "
     "quarter or year-to-date column is refused for a flow, so state the flow missing if no "
     "twelve-month column prints it), and make the first forecast year the year after that "
@@ -654,16 +657,16 @@ FORECAST_BLOCK = (
     "quarter-end column "
     "(`Q3 2025`, `H1 2025` or `9M 2025`); a flow stays under the fiscal-year column. "  # G-28
     "The Forecast page shows history only for a line "
-    "named under a period header. `base_drivers` is "
-    "the method's base-case driver "
-    "submission (revenue_growth, ebitda_margin, capex_pct_revenue, tax_wc_pct_revenue, "
-    "interest_rate, dividends, debt_repayment; each with `values` for the three forecast years, "
-    "`category`, `rationale` and `limitation`). Each driver's `values` are three decimal strings, "
+    "named under a period header. `base_drivers` holds revenue_growth, ebitda_margin, "
+    "capex_pct_revenue, tax_wc_pct_revenue, interest_rate, dividends and debt_repayment. Each "
+    "has `category`, `rationale`, `limitation` and `values`: three decimal strings, "
     'one per forecast year (for example ["0.05", "0.04", "0.03"]), each rounded to at most four '
     'decimal places (a ratio of 0.48022670 is written "0.4802"); the `dividends` and '
     '`debt_repayment` values are amounts in the block\'s unit (with `"scale": 1000`, 20 '
     'million is `"20000"`, at most one decimal place) and every other driver is a ratio and is '
-    "never scaled; `category` is exactly one of "
+    "never scaled. "
+    + FORECAST_RATIO_BOUNDS
+    + "`category` is exactly one of "
     f"{', '.join(f'`{c}`' for c in get_args(Category))}. When the method gives no forecast "
     "(for example a blocked dependency), still write the block, with every driver's `values` as "
     "`[null, null, null]`. `downside_shock` is "
@@ -855,15 +858,14 @@ CP1_CHECK_BLOCK = (
 # Goes into CP-1's instructions when the forecast is published without CP-2G (owner, 2026-11-11:
 # "allow forecast to function with just relevant layer 1 modules"). Same JSON shape as
 # FORECAST_BLOCK, so cpos_forecast has one code path; the model still computes nothing.
+LAYER1_FORECAST_CHECK_PIN = "Layer-1 forecast inputs acceptance check v1"
 LAYER1_FORECAST_BLOCK = (
-    f"Forecast inputs: write `{cpos_forecast.HEADING}` inside `## Findings`, holding exactly "
-    "one fenced json block and no other fence, after your tables. You state inputs only; Python "
-    "computes every forecast figure, so put no forecast figure in the block. `currency` is the "
+    f"{LAYER1_FORECAST_CHECK_PIN}. "
+    f"Forecast inputs: write `{cpos_forecast.HEADING}` inside `## Findings` after your tables. "
+    "Use one fenced json block with inputs only and no other fence. `currency` is the "
     "three-letter code of the currency your statement tables are printed in (`USD`, `GBP`, "
     "`EUR`), and `scale` is `1` when they print millions of it and `1000` when they print "
-    "thousands; every amount in this block is stated in that one currency and unit, exactly as "
-    "your tables print it, and Python divides by `scale`, so every published figure is millions "
-    "of that currency. Do not convert an amount yourself. "
+    "thousands. Python divides by `scale` so every published figure is millions of that currency. "
     + UNIT_RULE
     + '`base` holds exactly these ten operands, each `{"amount": "<decimal>", "reason": null, '
     '"row": "<label>", "period": "<header>"}` or '
@@ -882,11 +884,8 @@ LAYER1_FORECAST_BLOCK = (
     'Copy the amount as that cell prints it (with `"scale": 1000` a cell printing 2,620,995 is '
     '`"2620995"`; at most nine digits and one decimal place); for interest, taxes and capex '
     "write the positive magnitude whatever sign the cell shows; for working capital write the "
-    "cell's value with its sign reversed (a cell printing (45), an investment, is 45; a cell "
-    "printing 45 or +45, a release, is -45). Print your tables as "
-    "usual; add nothing for this block. A figure in prose, a basis line or the "
-    "sources is not a cell. An amount your tables print only in the other unit is stated as "
-    "missing, with the reason. Where your tables print the amount under more than one column, "
+    "cell's value with its sign reversed ((45) is 45, 45 or +45 is -45). Use existing table cells. "
+    "An amount printed only in the other unit is missing with a reason. If several columns fit, "
     "name a column headed by a reporting period. Name every flow (revenue, EBITDA, interest, "
     "taxes, working capital, capex) under one twelve-month column (`FY2024` or an LTM column; "
     "a quarter or year-to-date column is refused for a flow, so state the flow missing if no "
@@ -899,25 +898,23 @@ LAYER1_FORECAST_BLOCK = (
     "`base_drivers` is a run-rate base case "
     "(revenue_growth, ebitda_margin, capex_pct_revenue, tax_wc_pct_revenue, interest_rate, "
     "dividends, debt_repayment; each with `values` for the three forecast years, `category`, "
-    "`rationale` and `limitation`). Anchor every driver to a figure you state: carry the latest "
-    "year's ratio forward, or use a scheduled maturity or a declared payment, and name the anchor "
-    "in `rationale`. Add no analyst judgement beyond that run-rate. Each driver's `values` are "
-    'three decimal strings, one per forecast year (for example ["0.05", "0.04", "0.03"]), each '
-    "rounded to at most four decimal places; the `dividends` and `debt_repayment` values are "
-    'amounts in the block\'s unit (with `"scale": 1000`, 20 million is `"20000"`, at '
-    "most one decimal place) and every other driver is a ratio and is never scaled; `category` "
-    "is exactly one of "
+    "`rationale` and `limitation`). In `rationale`, anchor each driver to your latest year's "
+    "ratio, a scheduled maturity or a declared payment. Add no other judgement. Each driver's "
+    "`values` are three decimal strings, one per year, with at most four decimal places. "
+    "`dividends` and `debt_repayment` are amounts in the block's unit (at most one decimal "
+    "place) and every other driver is a ratio and is never scaled. "
+    + FORECAST_RATIO_BOUNDS
+    + "`category` is exactly one of "
     f"{', '.join(f'`{c}`' for c in get_args(Category))}. "
     + ZERO_YEAR_RULE
     + " "
     + DRIVER_NULL_RULE
     + " "
-    "Set `downside_shock`, `upside_drivers` and "
-    "`downside_drivers` to null: there are no cases or shock in this forecast. `years` is "
+    "If declining, explain why in `scope_limits`. Set `downside_shock`, `upside_drivers` and "
+    "`downside_drivers` to null. `years` is "
     'three consecutive fiscal years after the base period, each `{"year": <int>, "start": '
     '"YYYY-MM-DD", "end": "YYYY-MM-DD"}`. `scope_limits` is a list of text limits. Set '
-    f"`schema_version` to `{cpos_forecast.SCHEMA_VERSION}`. Write each key once per JSON "
-    "object. This block changes no finding or table.\n\n"
+    f"`schema_version` to `{cpos_forecast.SCHEMA_VERSION}`. Write each JSON key once.\n\n"
 )
 
 

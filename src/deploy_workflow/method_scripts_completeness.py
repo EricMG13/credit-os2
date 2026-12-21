@@ -227,7 +227,8 @@ def tables(text: str, ident: str) -> list[Table] | str:
 def _scan(text: str, ident: str) -> tuple[list[Table], list[str]]:
     """The tables of the register read, and the reason each table that could not be read."""
     lines = core._unfenced(text)
-    starts = [i for i, line in enumerate(lines) if core._register_start(ident).match(line)]
+    pattern = core._register_start(ident)
+    starts = core._one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
     if len(starts) != 1:
         why = register_table(text, ident)
         return ([], [why]) if isinstance(why, str) else ([why], [])

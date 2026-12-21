@@ -136,7 +136,7 @@ class CaseDrivers(Contract):
     revenue_growth: cp2g.GrowthDriver | None = None
     ebitda_margin: cp2g.FractionDriver | None = None
     capex_pct_revenue: cp2g.FractionDriver | None = None
-    tax_wc_pct_revenue: cp2g.FractionDriver | None = None
+    tax_wc_pct_revenue: cp2g.GrowthDriver | None = None
     interest_rate: cp2g.FractionDriver | None = None
     dividends: cp2g.AmountDriver | None = None
     debt_repayment: cp2g.AmountDriver | None = None
@@ -617,6 +617,14 @@ def require_stated_scale(cp1: bytes, handoff: bytes, source: str = "CP-2G") -> N
         )
 
 
+class _Layer1Declined(ValueError):
+    """Carry a declined CP-1 block into the fresh acceptance check."""
+
+    def __init__(self, message: str, document: dict[str, object]) -> None:
+        super().__init__(message)
+        self.document = document
+
+
 def _declined(document: dict[str, object], source: str) -> None:
     """A block whose every driver has all-null values is the method declining to forecast."""
     drivers = document.get("base_drivers")
@@ -635,10 +643,13 @@ def _declined(document: dict[str, object], source: str) -> None:
     limits = document.get("scope_limits")
     why = limits[0] if isinstance(limits, list) and limits and isinstance(limits[0], str) else ""
     why = why if len(why) <= 200 else why[:197] + "..."
-    raise ValueError(
+    message = (
         f"{source}: the handoff gives no forecast drivers, so no forecast was computed"
         + (f" ({why})" if why else "")
     )
+    if source == "CP-1":
+        raise _Layer1Declined(message, document)
+    raise ValueError(message)
 
 
 _AMOUNT_DRIVERS = ("dividends", "debt_repayment")
@@ -967,8 +978,7 @@ def _parse(
             "of the currency CP-1 reports its figures in."
         )
     if source == "CP-1" and inputs.scale is not None and inputs.currency is None:
-        # CP-2G's own block is refused at acceptance (`_unstated_currency`); a layer-1 block is
-        # never checked there, so it is withheld here rather than labelled USD.
+        # Check the layer-1 unit during both fresh acceptance and retained delivery.
         raise ValueError("the forecast inputs state `scale` but not `currency`")
     return inputs, limits
 
@@ -1944,16 +1954,45 @@ def stated_rate_base(text: str) -> str | None:
 
 
 def require_layer1_scale(cp1: bytes) -> None:
-    """A run deciding whether to publish CP-1's layer-1 block refuses one that states no
-    `scale`: no acceptance check reads that block and no unit is inferred, so published, its
-    thousands would read as millions. Not part of `parse` or `model_files`: a delivery already
-    made from such a block still re-derives. ValueError, as for any unreadable block."""
+    """Require an explicit scale for fresh CP-1 acceptance and forecast publication.
+
+    Kept outside `parse` and `model_files` so existing deliveries can still re-derive.
+    """
     inputs, _ = _stated_block(cp1.decode("utf-8"), "CP-1", False)
     if inputs.scale is None:
         raise ValueError(
             "the forecast inputs state no `scale` or `currency`, so it is unknown whether their "
             "amounts are millions or thousands"
         )
+
+
+def _require_layer1_decline(document: dict[str, object]) -> None:
+    drivers = document.get("base_drivers")
+    if not isinstance(drivers, dict) or set(drivers) != set(cp2g.DRIVERS) or not all(
+        isinstance(driver, dict) and driver.get("values") == [None, None, None]
+        for driver in drivers.values()
+    ):
+        raise ValueError("a layer-1 decline needs all seven drivers with three nulls each")
+    limits = document.get("scope_limits")
+    if not isinstance(limits, list) or not limits or not all(
+        isinstance(limit, str) and limit.strip() for limit in limits
+    ):
+        raise ValueError("a layer-1 decline needs at least one non-blank reason in scope_limits")
+    if any(
+        document.get(key) is not None
+        for key in ("downside_shock", "upside_drivers", "downside_drivers", "facilities")
+    ):
+        raise ValueError("a layer-1 decline leaves the shock, cases and facilities null")
+
+
+def require_layer1_acceptance(text: str) -> None:
+    """Require publishable inputs or a complete, explained decline for fresh CP-1 handoffs."""
+    try:
+        parse(text, text, source="CP-1")
+    except _Layer1Declined as error:
+        _require_layer1_decline(error.document)
+    else:
+        require_layer1_scale(text.encode("utf-8"))
 
 
 def model_files(

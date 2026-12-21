@@ -263,6 +263,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     FORECAST_BLOCK,
     H2_RULE,
     LAYER1_FORECAST_BLOCK,
+    LAYER1_FORECAST_CHECK_PIN,
     MAP_TEXT_RULE,
     PEER_PACK_BLOCK,
     PEER_READER_BLOCK,
@@ -2835,6 +2836,30 @@ def _marked_ocr(line: str) -> bool:
     return BASIS_OCR in (item.strip() for item in items)
 
 
+def _ocr_marks(segment: str) -> tuple[bool, list[tuple[int, int]]]:
+    """Return a whole-segment mark and the offsets of separately marked citation groups."""
+    if "(" not in segment or segment.strip().startswith(BASIS_LINE):
+        return _marked_ocr(segment), []
+    groups: list[tuple[int, int]] = []
+    depth, item_start = 0, 0
+    group_start: int | None = None
+    for token in re.finditer(r"[()]|; ", segment):
+        if token[0] == "(":
+            group_start = None if depth else token.end()
+            depth += 1
+        elif token[0] == ")" and depth:
+            depth -= 1
+            if depth == 0 and group_start is not None:
+                items = segment[group_start : token.start()].split("; ")
+                if len(items) > 1 and BASIS_OCR in (item.strip() for item in items):
+                    groups.append((group_start, token.start()))
+        elif token[0] == "; " and not depth:
+            if segment[item_start : token.start()].removesuffix(".").strip() == BASIS_OCR:
+                return True, []
+            item_start = token.end()
+    return segment[item_start:].rstrip().removesuffix(".").strip() == BASIS_OCR, groups
+
+
 def _table_cells(line: str) -> list[str]:
     inner = line.strip()[1:]
     if inner.endswith("|") and not inner.endswith("\\|"):
@@ -2885,15 +2910,18 @@ def _scan_ocr_segment(
     row_src: str | None,
     flagged: dict[tuple[str, int], None],
 ) -> None:
-    if _marked_ocr(segment):
+    marked, groups = _ocr_marks(segment)
+    if marked:
         return
     row_key = Resolved(row_src, None, row_src) if row_src else None
-    for _, loc in scan(segment, index, row_key=row_key):
+    for pos, loc in scan(segment, index, row_key=row_key):
         if loc["kind"] != "issuer_page":
             continue
         target = loc["source"]
         first = loc["page"]
         if target is None or first is None or target not in ocr_pages:
+            continue
+        if any(start <= pos < end for start, end in groups):
             continue
         span = range(first, (loc["page_end"] or first) + 1)
         flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}
@@ -3155,6 +3183,26 @@ def _base_operand_issue(message: str, name: str) -> str:
     )
 
 
+def _layer1_forecast_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
+    if LAYER1_FORECAST_CHECK_PIN.encode() not in instructions:
+        return ()
+    decline = (
+        "To decline, set all seven drivers' values to [null, null, null] and give a reason "
+        "in scope_limits."
+    )
+    try:
+        cpos_forecast.require_layer1_acceptance(text)
+    except cpos_forecast.BaseOperandError as error:
+        return tuple(
+            f"{_base_operand_issue(message, key)} {decline}" for key, message in error.problems
+        )
+    except ValueError as error:
+        message = str(error).removesuffix(".")
+        return (f"Forecast inputs: {message}. Correct the block. {decline}",)
+    return ()
+
+
 def _forecast_issues(
     task: HandoffTask,
     text: str,
@@ -3166,7 +3214,7 @@ def _forecast_issues(
     back for repair here, not dropped after payment. Declining (all null) stays the method's call
     and is accepted, so a model that cannot fix the block has a way to finish the run."""
     if task.module_id != "CP-2G" or "CP-1" not in task.handoffs:
-        return ()
+        return _layer1_forecast_issues(task, text) if task.module_id == "CP-1" else ()
     try:
         inputs = cpos_forecast.parse(
             text, task.handoffs["CP-1"].decode("utf-8"), require_lines=require_lines
