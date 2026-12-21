@@ -57,8 +57,6 @@ export type EvidenceReply = {
   offers: readonly EvidenceOutcome[];
   gaps: readonly { field: "event" | "period" | "instrument" | "terms_version"; reason: string }[];
   runFolder: string | null;
-  runDigest: string | null;
-  privateInput: boolean;
 };
 export type ChainMode = "auto" | "guided" | "grill";
 export type ChainStepState =
@@ -86,7 +84,6 @@ export type ChainReply = ChainHead & {
 export type RunDraftReply = {
   id: string;
   sessionId: string;
-  issuerKey: string;
   issuerName: string;
   purpose: string;
   label: "public" | "private" | null;

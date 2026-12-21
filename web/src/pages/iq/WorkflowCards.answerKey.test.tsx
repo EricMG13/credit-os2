@@ -22,7 +22,7 @@ const C0 = { ...HD, id: CID, sessionId: H.TEST_SID, state: "needs_you" as const 
 const CHAIN: V2.ChainReply = { ...C0, rev: 2, steps: [S()] };
 const PS = { ...S("queued"), skillId: "earnings-quality", stepHoldPercent: "16.0%" };
 const PLAN: V2.ChainPlanReply = { ...HD, holdPercent: "48.0%", fitsBudget: true, steps: [PS] };
-const E0 = { gaps: [], runFolder: null, runDigest: null, privateInput: false };
+const E0 = { gaps: [], runFolder: null };
 const E1 = { ...E0, offers: ["use_files", "draft_run"] as const };
 const NO_RUN: V2.EvidenceReply = { ...E1, outcome: "use_files", label: "no run" };
 const GAP = [{ field: "terms_version" as const, reason: "not_recorded_in_run" }];
@@ -35,7 +35,7 @@ const R = { status: "ready" as const, items: [] };
 const M = { available: false, reason: null, items: [] };
 const ISS = [{ key: "id:xp", name: "Example P", asOf: null, hasRun: false }];
 const TP: V2.TopicsReply = { issuers: ISS, watchlists: [], sectors: R, industries: R, markets: M };
-const D0 = { sessionId: H.TEST_SID, issuerKey: "id:xp", issuerName: "Example P" };
+const D0 = { sessionId: H.TEST_SID, issuerName: "Example P" };
 const D1 = { ...D0, purpose: "lite_credit_assessment", label: "public" as const };
 const dl = (i: number) => (i === 1 ? "//evil.example/start" : i === 2 ? "javascript:alert(1)" : DL);
 const rid = (i: number) => `${String(i)}${"b".repeat(31)}`;
@@ -132,8 +132,7 @@ describe("WorkflowCards (2-7e)", () => {
         return jr({ id: 99, point: "direction" }, 201);
       }
       if (u !== `${base}/chains/${CID}/continue`) return H.pendingResponse();
-      contCalls.push(H.parseRequestBody(init));
-      const n = contCalls.length;
+      const n = contCalls.push(H.parseRequestBody(init));
       return n === 1 ? jr(e1, 409) : n === 2 ? jr(e2, 409) : jr(e3, 402);
     });
     view = render(<IqChat navigate={nav} />);

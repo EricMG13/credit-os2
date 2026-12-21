@@ -36,6 +36,12 @@ const PIPE: Record<V2.ChainStepState, [PipelineState, string]> = {
   failed: ["failed", "Failed"],
   ready: ["delivered", "Ready"],
 };
+const VF: readonly [V2.ViewFirstPoint, string][] = [
+  ["direction", "Direction"],
+  ["call", "The call"],
+  ["order_of_names", "Order of names"],
+  ["what_would_change", "What would change the view"],
+];
 const ROW = "flex flex-wrap items-center gap-2";
 const SUB = "text-xs text-[var(--cs-ink-secondary)]";
 const CTL = "rounded border border-[var(--cs-border-control)] bg-[var(--cs-surface)]";
@@ -210,34 +216,32 @@ export function WorkflowCards(p: Props) {
           <div className="flex justify-end">{btn("Start", { kind: "start", plan })}</div>
         </Card>
       )}
-      {chains.map((c) => {
-        const d = c.thesisDrift;
-        return (
-          <Card
-            key={c.id}
-            t="Chain"
-            r={
-              <>
-                {tag("sky", cap(c.mode))}
-                {tag(tone(c.state), PIPE[c.state][1])}
-                {d?.stale && (
-                  <span className="text-xs font-medium text-[var(--color-warning-text)]">
-                    {d.label ?? `written against version ${String(d.pinnedN)}`}
-                  </span>
-                )}
-                {d?.stale && btn("Re-run", { kind: "rerun", chain: c }, true)}
-              </>
-            }
-          >
-            {pipe("Chain progress", c.steps, c.state)}
-            {c.state !== "ready" && c.state !== "failed" && (
-              <div className="flex justify-end">
-                {btn("Continue", { kind: "continue", chain: c }, false, c.state === "running")}
-              </div>
-            )}
-          </Card>
-        );
-      })}
+      {chains.map((c) => (
+        <Card
+          key={c.id}
+          t="Chain"
+          r={
+            <>
+              {tag("sky", cap(c.mode))}
+              {tag(tone(c.state), PIPE[c.state][1])}
+              {c.thesisDrift?.stale && (
+                <span className="text-xs font-medium text-[var(--color-warning-text)]">
+                  {c.thesisDrift.label ??
+                    `written against version ${String(c.thesisDrift.pinnedN)}`}
+                </span>
+              )}
+              {c.thesisDrift?.stale && btn("Re-run", { kind: "rerun", chain: c }, true)}
+            </>
+          }
+        >
+          {pipe("Chain progress", c.steps, c.state)}
+          {c.state !== "ready" && c.state !== "failed" && (
+            <div className="flex justify-end">
+              {btn("Continue", { kind: "continue", chain: c }, false, c.state === "running")}
+            </div>
+          )}
+        </Card>
+      ))}
       {vf && (
         <Card t="View-first notes">
           <form
