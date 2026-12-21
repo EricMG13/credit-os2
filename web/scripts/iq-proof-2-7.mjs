@@ -274,7 +274,7 @@ async function verifyPrivateWarning(page, endpoint, outDir) {
   await page.waitForURL(/\/iq\/s\/[0-9a-f]{32}$/u);
   const createdUrl = page.url();
   const alert = page.getByRole("alert");
-  await has(alert, "Private figure warning");
+  await has(alert, "Warning: Private figure warning");
   const alertText = await alert.innerText();
   assert.ok(
     alertText.includes("This message contains 1 figure that also appear in your private files."),
