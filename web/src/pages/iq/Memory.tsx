@@ -69,6 +69,7 @@ function MemoryRowCard(p: {
         >
           <TextField
             value={draft.text}
+            isDisabled={disabled}
             onChange={(text) => {
               onDraft({ ...draft, text });
             }}
@@ -82,6 +83,7 @@ function MemoryRowCard(p: {
               <input
                 type="checkbox"
                 checked={draft.isPrivate}
+                disabled={disabled}
                 onChange={(e) => {
                   onDraft({ ...draft, isPrivate: e.target.checked });
                 }}

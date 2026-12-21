@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type * as IqApi from "../connected/iq/api";
 import { AnalystViewRow } from "../connected/report/overview/AnalystViewRow";
-import type * as IqApi from "./api";
 import { AnalystsSection } from "./IqAdminPanels";
 import type { MemoryRow } from "./iq1bApi";
 import {
@@ -18,7 +18,7 @@ import {
 } from "./iqTestHelpers";
 import { Memory } from "./Memory";
 
-vi.mock("./api", async (original) => ({
+vi.mock("../connected/iq/api", async (original) => ({
   ...(await original<typeof IqApi>()),
   useIqInputs: () => true,
 }));
@@ -75,8 +75,9 @@ function AnalystsHarness({
 }
 
 describe("CR-6 IQ views hardening", () => {
-  it("CR6-01: keeps Memory rows non-editable while conflict reload is in flight", async () => {
+  it("CR6-01: uses draft.rev, disables edit inputs, and locks while reloading", async () => {
     let gets = 0;
+    const patchDeferred = makeDeferred();
     const reloadDeferred = makeDeferred();
     const patchBodies: unknown[] = [];
 
@@ -90,35 +91,51 @@ describe("CR-6 IQ views hardening", () => {
             privatePartExists: false,
           });
         }
+        if (gets === 2) {
+          return jsonReply({
+            rows: [makeMemoryRow(11, "Fresh server text", 2)],
+            privatePartExists: true,
+          });
+        }
         return reloadDeferred.promise;
       }
       if (url === "/connected/iq/memory/11" && method === "PATCH") {
         const body = parseRequestBody(init) as { rev: number; text: string };
         patchBodies.push(body);
-        if (body.rev === 1) {
-          return jsonReply(
-            {
-              error: "revision_conflict",
-              message: "Changed.",
-              current: { id: 11, rev: 2, state: "active" },
-            },
-            409,
-          );
-        }
+        if (body.rev === 1) return patchDeferred.promise;
         return jsonReply(makeMemoryRow(11, body.text, 3));
       }
       return jsonReply({ error: "not_found", message: "Not found." }, 404);
     });
 
-    render(<Memory />);
+    const { rerender } = render(<Memory />);
     expect(await screen.findByText("Initial fact")).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "My stale edit" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    rerender(<Memory readOnly />);
+    rerender(<Memory />);
+    expect(await screen.findByText(/Private memory exists/)).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue("My stale edit");
 
-    expect(await screen.findByRole("status")).toHaveTextContent(/changed elsewhere/i);
-    expect(gets).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("textbox")).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Mark as private" })).toBeDisabled();
+
+    patchDeferred.resolve(
+      Response.json(
+        {
+          error: "revision_conflict",
+          message: "Changed.",
+          current: { id: 11, rev: 2, state: "active" },
+        },
+        { status: 409 },
+      ),
+    );
+
+    const conflictNotice = await screen.findByRole("status", { name: "Revision conflict notice" });
+    expect(conflictNotice).toHaveTextContent(/changed elsewhere/i);
+    expect(gets).toBe(3);
     expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove" })).toBeDisabled();
 
@@ -192,8 +209,10 @@ describe("CR-6 IQ views hardening", () => {
 
     await waitFor(() => {
       expect(reads).toBe(2);
-      expect(screen.getByRole("button", { name: "Reviewed" })).toBeEnabled();
+      expect(reviewedButton).toBeEnabled();
+      expect(reviewedButton).toHaveAttribute("aria-pressed", "true");
     });
+    expect(screen.getByRole("button", { name: "Reviewed", hidden: true })).toBe(reviewedButton);
 
     const openDialog = screen.getByRole("dialog");
     expect(openDialog).toBeInTheDocument();
@@ -234,34 +253,66 @@ describe("CR-6 IQ views hardening", () => {
 
   it("CR6-08: preserves draft edits that no longer match submitted values", async () => {
     let resolveSave!: (ok: boolean) => void;
-    const onSave = vi.fn(
-      () =>
-        new Promise<boolean>((resolve) => {
-          resolveSave = resolve;
-        }),
-    );
+    let savePromise!: Promise<boolean>;
+    const onSave = vi.fn(() => {
+      savePromise = new Promise<boolean>((resolve) => {
+        resolveSave = resolve;
+      });
+      return savePromise;
+    });
 
     render(<AnalystsHarness onSave={onSave} lockWhileBusy={false} />);
 
+    const modelSelect = screen.getByLabelText("Model for Ada Lovelace");
     const budgetInput = screen.getByLabelText("Monthly budget for Ada Lovelace");
+    const saveButton = screen.getByRole("button", { name: "Save" });
+
     fireEvent.change(budgetInput, { target: { value: "200.00" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(saveButton);
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith(7, "200.00", "copilot-luna-xhigh");
     });
 
     fireEvent.change(budgetInput, { target: { value: "350.00" } });
-    resolveSave(true);
-
-    await waitFor(() => {
-      expect(budgetInput).toHaveValue("350.00");
+    await act(async () => {
+      resolveSave(true);
+      await savePromise;
+      await Promise.resolve();
     });
+    expect(budgetInput).toHaveValue("350.00");
+    expect(modelSelect).toHaveValue("copilot-luna-xhigh");
+
+    fireEvent.click(saveButton);
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(7, "350.00", "copilot-luna-xhigh");
+    });
+
+    fireEvent.change(modelSelect, { target: { value: "copilot-opus-high" } });
+    await act(async () => {
+      resolveSave(true);
+      await savePromise;
+      await Promise.resolve();
+    });
+    expect(budgetInput).toHaveValue("");
+    expect(modelSelect).toHaveValue("copilot-opus-high");
   });
 
   it("CR6-09: iq-proof-admin.mjs awaits waitForResponse with navigation via Promise.all", () => {
     const scriptPath = path.resolve(import.meta.dirname, "../../../scripts/iq-proof-admin.mjs");
     const source = readFileSync(scriptPath, "utf8");
-    expect(source).not.toMatch(/\bconst\s+\w+\s*=\s*\w+\.waitForResponse\(/);
-    expect(source).toMatch(/Promise\.all\(\[[\s\S]*?waitForResponse\([\s\S]*?goto\([\s\S]*?park\(/);
+    expect(source.match(/waitForResponse\(/g)).toHaveLength(1);
+    const gotoMatch = source.match(/async function gotoContext\([^)]*\)\s*\{([\s\S]*?)\n\}/);
+    expect(gotoMatch).not.toBeNull();
+    const gotoContextBody = gotoMatch?.[1] ?? "";
+    const awaitAllPattern = new RegExp(
+      [
+        String.raw`\bawait\s+Promise\.all\(\[\s*page\.waitForResponse\(`,
+        String.raw`[\s\S]*?await\s+page\.goto\(`,
+        String.raw`[\s\S]*?await\s+park\([\s\S]*?\]\);`,
+      ].join(""),
+    );
+    expect(gotoContextBody).toMatch(awaitAllPattern);
+    expect(source).toMatch(/await\s+gotoContext\(overviewPage,/);
+    expect(source).toMatch(/await\s+gotoContext\(library,/);
   });
 });
