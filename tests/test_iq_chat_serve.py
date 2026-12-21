@@ -325,6 +325,69 @@ def test_summarize_scripts_start_turn_before_tool_call() -> None:
         assert turn_idx < call_idx
 
 
+def test_2_7_script_selector_covers_issuer_figure_and_failure() -> None:
+    from proof import iq_chat_serve
+
+    selector = iq_chat_serve._script_selector()
+    ts_steps = selector("/tear-sheet id:xp").steps
+    deltas = "".join(s.text for s in ts_steps if isinstance(s, scripted.Delta))
+    assert "$1,250m term loan" in deltas
+    fail_steps = selector("/liquidity id:xp").steps
+    assert any(isinstance(s, scripted.Fail) for s in fail_steps)
+    sib_steps = selector("/liquidity id:xq").steps
+    assert any(isinstance(s, scripted.Delta) for s in sib_steps)
+
+
+def test_2_7_journey_seeds_topics_drift_and_private_warning(tmp_path: Path) -> None:
+    with _run_proof_server(tmp_path / "j27", "2-7") as (_, ann, port):
+        assert ann["journey"] == "2-7" and ann["endpoint"].startswith("http://127.0.0.1:")
+        tok = ann["tokens"]["admin"]
+        st_a, alias_tp, raw_a = _request(port, "GET", f"{IQ}/topics?q=ExP%20Holdings", tok)
+        assert st_a == 200, raw_a
+        assert [x["key"] for x in alias_tp["issuers"]] == ["id:xp"]
+        assert "ExP Holdings" in alias_tp["issuers"][0]["aliases"]
+
+        st_t, topics, raw_t = _request(port, "GET", f"{IQ}/topics", tok)
+        assert st_t == 200, raw_t
+        nr = next(x for x in topics["issuers"] if x["name"] == "Example Z")
+        assert (nr["hasRun"], nr["badge"], nr["key"]) == (False, "No run", "name:Example Z")
+        assert len(topics["watchlists"]) == 1 and topics["watchlists"][0]["name"] == "Core Credit"
+        assert topics["sectors"]["status"] == "ready" and len(topics["sectors"]["items"]) >= 1
+        assert (
+            topics["industries"]["status"] == "ready" and len(topics["industries"]["items"]) >= 1
+        )
+        assert topics["markets"] == {
+            "available": False,
+            "reason": "market_topics_disabled",
+            "items": [],
+        }
+
+        st_l, listed, raw_l = _request(port, "GET", f"{IQ}/sessions", tok)
+        assert st_l == 200, raw_l
+        chain_sid = next(s["id"] for s in listed["sessions"] if s["state"] == "open")
+        st_c, ch_body, raw_c = _request(port, "GET", f"{IQ}/sessions/{chain_sid}/chains", tok)
+        assert st_c == 200 and len(ch_body["chains"]) == 1, raw_c
+        ch = ch_body["chains"][0]
+        assert ch["thesisDrift"]["stale"] is True
+        assert ch["thesisDrift"]["label"] == "written against version 1"
+        cont_ep = f"{IQ}/sessions/{chain_sid}/chains/{ch['id']}/continue"
+        st_vf, vf_body, raw_vf = _request(port, "POST", cont_ep, tok, {"rev": ch["rev"]})
+        assert st_vf == 409 and vf_body["error"] == "view_first_required", raw_vf
+        assert set(vf_body["missingPoints"]) == {
+            "direction",
+            "call",
+            "order_of_names",
+            "what_would_change",
+        }
+
+        st_s, created, raw_s = _request(port, "POST", f"{IQ}/sessions", tok, {})
+        assert st_s == 201, raw_s
+        msg_ep = f"{IQ}/sessions/{created['id']}/messages"
+        st_w, warn, raw_w = _request(port, "POST", msg_ep, tok, {"rev": 1, "text": "Check 42.75"})
+        assert st_w == 409 and warn["error"] == "private_figure_warning", raw_w
+        assert warn["matchedCount"] == 1 and "42.75" not in raw_w and "secret" not in raw_w
+
+
 def test_continue_journey_seeds_state(tmp_path: Path) -> None:
     from deploy_workflow.iq import chat
     from deploy_workflow.iq.chat_store import ChatStore
