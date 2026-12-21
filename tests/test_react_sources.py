@@ -456,14 +456,25 @@ def test_an_unreadable_file_is_named_by_kind_and_run_name_never_by_server_path(
     snapshot (sourceWarning and the chip's reason) says the kind and the name inside the run."""
     layout, snapshot = published
     name = f"{FOLDER}/inputs/{SHA}" if unreadable == "inputs" else f"{FOLDER}/workflow.json"
-    read_bytes = Path.read_bytes
+    target = layout.runs / name
+    real_open = os.open
 
-    def read(path: Path) -> bytes:
-        if path.name == name.rpartition("/")[2]:
-            raise OSError(code, os.strerror(code), str(path))
-        return read_bytes(path)
+    def open_spy(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        if Path(os.fsdecode(path)).name == target.name:
+            raise OSError(code, os.strerror(code), str(target))
+        if dir_fd is None:
+            return real_open(path, flags, mode)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
 
-    monkeypatch.setattr(Path, "read_bytes", read)
+    monkeypatch.setattr(os, "open", open_spy)
+    if real_open in os.supports_dir_fd:
+        monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {open_spy})
     warning = f"{name} could not be read ({kind})"
     enriched = sources.enrich(snapshot, layout.runs)
     [source] = enriched["workspace"]["runs"]["run-key"]["evidence"]["sources"]
