@@ -30,17 +30,18 @@ type TabType = HorizontalTypes | VerticalTypes;
 // Hover changes only the text colour of an unselected tab (D-27).
 const getTabStyles = ({ isFocusVisible, isSelected, isHovered }: AriaTabRenderProps) => {
   const state = cx(
-    isFocusVisible && "outline-2 -outline-offset-2",
     isSelected && "text-brand-secondary",
     isHovered && !isSelected && "text-secondary",
   );
   return {
     underline: cx(
       "relative rounded-none border-b-2 border-b-transparent outline-focus-ring forced-colors:border-b-[Canvas]",
+      isFocusVisible && "outline-2 outline-offset-2",
       state,
     ),
     line: cx(
       "rounded-none border-l-2 border-transparent outline-focus-ring",
+      isFocusVisible && "outline-2 -outline-offset-2",
       state,
       isSelected && "border-fg-brand-primary_alt",
     ),
