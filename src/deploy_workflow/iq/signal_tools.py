@@ -27,17 +27,29 @@ MAX_QUERY_CHARS = 400
 
 _LOGGER = logging.getLogger(__name__)
 _TOKEN = re.compile(r"[A-Za-z0-9]{2,}")
-_ELIGIBLE_IDS = """
-SELECT s.id FROM stories s JOIN sources src ON src.id = s.source_id
-WHERE src.state = 'approved' AND src.kind NOT IN ('filing', 'market')
-  AND src.ai_permitted = 1 AND replace(s.published_at, 'Z', '+00:00') <= ?
-"""
+_PUBLISHED_FRAC = (
+    "CASE WHEN substr(s.published_at, 20, 1) = '.' "
+    "THEN CAST(substr(s.published_at, 20) AS REAL) ELSE 0.0 END"
+)
+_CUTOFF_FRAC = "CASE WHEN substr(?1, 20, 1) = '.' THEN CAST(substr(?1, 20) AS REAL) ELSE 0.0 END"
+_ELIGIBLE_IDS = (
+    "SELECT s.id FROM stories s JOIN sources src ON src.id = s.source_id\n"
+    "WHERE src.state = 'approved' AND src.kind NOT IN ('filing', 'market')\n"
+    "  AND src.ai_permitted = 1\n"
+    "  AND (datetime(s.published_at), "
+    + _PUBLISHED_FRAC
+    + ") <= (datetime(?1), "
+    + _CUTOFF_FRAC
+    + ")\n"
+)
 _MATCH_TERM = """
   AND (s.title LIKE ? OR (
       (src.kind != 'vendor_email' OR src.shared_excerpt_permitted = 1) AND s.summary LIKE ?
   ))
 """
-_SEARCH_ORDER = " ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
+_SEARCH_ORDER = (
+    " ORDER BY datetime(s.published_at) DESC, " + _PUBLISHED_FRAC + " DESC, s.id DESC LIMIT ?"
+)
 
 
 class ToolRefused(Exception):

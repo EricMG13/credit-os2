@@ -9,7 +9,7 @@ import re
 import sqlite3
 import stat
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -106,6 +106,14 @@ def _validate(new: NewDraft) -> None:
         raise DraftRefused("bad_type") from None
 
 
+def validate_many(items: Iterable[NewDraft]) -> tuple[NewDraft, ...]:
+    """Validate every draft entry before any staging, publication, or DB write."""
+    batch = tuple(items)
+    for item in batch:
+        _validate(item)
+    return batch
+
+
 def _folder(place: Place, stored_in: str) -> Path:
     try:
         folder = place.folder_of(stored_in)
@@ -147,7 +155,7 @@ def _verified_bytes(path: Path, sha256: str) -> bytes:
     return content
 
 
-def _publish(folder: Path, content: bytes, sha256: str) -> None:
+def _publish(folder: Path, content: bytes, sha256: str) -> bool:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     _require_directory(folder)
     descriptor, name = tempfile.mkstemp(dir=folder, suffix=".part")
@@ -166,11 +174,29 @@ def _publish(folder: Path, content: bytes, sha256: str) -> None:
                 os.close(descriptor)
         try:
             os.link(staged, final)
+            return True
         except FileExistsError:
             if _verified_bytes(final, sha256) != content:
                 raise DraftRefused("damaged") from None
+            return False
     finally:
         staged.unlink(missing_ok=True)
+
+
+def _publish_many(folder: Path, items: Sequence[tuple[NewDraft, str]]) -> None:
+    created: list[Path] = []
+    seen: set[str] = set()
+    try:
+        for new, sha256 in items:
+            if sha256 in seen:
+                continue
+            seen.add(sha256)
+            if _publish(folder, new.content, sha256):
+                created.append(folder / sha256)
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
 
 
 def _insert(
@@ -202,58 +228,74 @@ def _label(db: sqlite3.Connection, session_id: str) -> Label:
     raise DraftRefused("damaged")
 
 
-def _append(place: Place, session_id: str, new: NewDraft, sha256: str, now: datetime) -> Draft:
+def _append_many(
+    place: Place,
+    session_id: str,
+    items: Sequence[tuple[NewDraft, str]],
+    now: datetime,
+) -> tuple[Draft, ...]:
     db = place.db
     session = Holder("session", session_id)
+    at = _timestamp(now)
     db.execute("BEGIN IMMEDIATE")
     try:
         label = _label(db, session_id)
-        row = db.execute(
-            "SELECT id FROM drafts WHERE session_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
-            (session_id, new.name),
-        ).fetchone()
-        replaces = row[0] if row is not None else None
-        draft = _insert(
-            db,
-            (
-                session_id,
-                new.name,
-                sha256,
-                session_id,
-                label,
-                new.origin,
-                replaces,
-                _timestamp(now),
-            ),
-        )
-        signal_carry.copy(db, session, Holder("draft", draft.id), now=now)
+        created: list[Draft] = []
+        for new, sha256 in items:
+            row = db.execute(
+                "SELECT id FROM drafts WHERE session_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
+                (session_id, new.name),
+            ).fetchone()
+            replaces = row[0] if row is not None else None
+            draft = _insert(
+                db,
+                (
+                    session_id,
+                    new.name,
+                    sha256,
+                    session_id,
+                    label,
+                    new.origin,
+                    replaces,
+                    at,
+                ),
+            )
+            signal_carry.copy(db, session, Holder("draft", draft.id), now=now)
+            created.append(draft)
         db.execute("COMMIT")
-        return draft
+        return tuple(created)
     finally:
         if db.in_transaction:
             db.execute("ROLLBACK")
 
 
-def write(place: Place, new: NewDraft, *, now: datetime) -> Draft:
-    """Publish the bytes, then commit the revision and its records together."""
-    _validate(new)
+def write_many(place: Place, items: Iterable[NewDraft], *, now: datetime) -> tuple[Draft, ...]:
+    """Validate and publish all drafts, then commit revisions and provenance together."""
+    batch = validate_many(items)
     session_id = _session_id(place)
     db = place.db
     try:
         if db.in_transaction:
             raise DraftRefused("damaged")
         _timestamp(now)
+        if not batch:
+            return ()
         # Refuse missing sessions before staging. The write reads the label again in its snapshot.
         if db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
             raise Missing
-        sha256 = hashlib.sha256(new.content).hexdigest()
-        _publish(_folder(place, session_id), new.content, sha256)
-        return _append(place, session_id, new, sha256, now)
+        prepared = tuple((new, hashlib.sha256(new.content).hexdigest()) for new in batch)
+        _publish_many(_folder(place, session_id), prepared)
+        return _append_many(place, session_id, prepared, now)
     except DraftRefused:
         raise
     except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError) as error:
         error_frames(_LOGGER, "draft write", error)
         raise DraftRefused("damaged") from None
+
+
+def write(place: Place, new: NewDraft, *, now: datetime) -> Draft:
+    """Publish the bytes, then commit the revision and its records together."""
+    return write_many(place, (new,), now=now)[0]
 
 
 def read(place: Place, draft_id: int) -> tuple[Draft, bytes]:
