@@ -15,7 +15,7 @@ from test_iq_chat_http_wiring import Case
 
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.credit_os import library_store
-from deploy_workflow.iq import chat, chat_store, holds, inputs, run_handoff, runner, spend
+from deploy_workflow.iq import chat, chat_store, files, holds, inputs, run_handoff, runner, spend
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.signal import issuers as sig_iss
 from deploy_workflow.signal import store as sig_store
@@ -108,15 +108,25 @@ def test_cr1_02_unlinked_signal_issuer_preserved_in_prompt_and_bytes(cr1_case: A
     c = cr1_case(listen=False)
     with closing(sig_store.open_db(c.layout.root)) as sdb:
         sig_iss.add_issuer(sdb, sig_iss.Form("Example NR", ("NR Alias",)), "Admin")
+        sig_iss.add_issuer(sdb, sig_iss.Form("Studio 54", ("S54",)), "Admin")
     c.serve()
+    sp, cs = _new(c), chat_store.ChatStore(c.folder)
+    files.attach(
+        cs, c.folder, sp, rev=1, name="p.txt", data=b"54", mark="private",
+        replaces=None, accept_private=True, now=NOW,
+    )
     sa = _new(c)
-    msg_a = {"rev": 1, "text": "Summarize this issuer", "topicIds": ["name:Example NR"]}
+    with cs.read() as db:
+        before_bytes = chat.session(db, sa).context_bytes
+    msg_a = {"rev": 1, "text": "Summarize this issuer", "topicIds": ["name:Studio 54"]}
     _j(c, f"POST /sessions/{sa}/messages", msg_a, 202)
     sess = _j(c, f"GET /sessions/{sa}")
-    body = sess["messages"][-2]["body"]
-    assert "Example NR" in body
+    expected_body = "Summarize this issuer\n\nSelected issuer (no retained run): Studio 54"
+    assert sess["messages"][-2]["body"] == expected_body
     assert sess["label"] == "public"
-    assert sess["contextBytes"] == len(body.encode("utf-8"))
+    with cs.read() as db:
+        after_bytes = chat.session(db, sa).context_bytes
+    assert after_bytes - before_bytes == len(expected_body.encode("utf-8"))
     sb = _new(c)
     msg_b = {"rev": 1, "text": "Summarize Example NR", "topicIds": ["name:Example NR"]}
     _j(c, f"POST /sessions/{sb}/messages", msg_b, 202)
@@ -171,7 +181,7 @@ def test_cr1_04_unmatched_exposes_emptied_topic_and_hides_private_only(cr1_case:
     moved = store.move_inputs(
         note_row.topic_id,
         "id:orphan",
-        source_rev=2,
+        source_rev=1,
         target=None,
         actor_id=admin_id,
         reason="move",
@@ -181,7 +191,7 @@ def test_cr1_04_unmatched_exposes_emptied_topic_and_hides_private_only(cr1_case:
     listing = _j(c, "GET /unmatched")
     xp_t = next(x for x in listing["issuers"] if x["key"] == "id:xp")["topic"]
     xq_t = next(x for x in listing["issuers"] if x["key"] == "id:xq")["topic"]
-    assert xp_t == {"id": note_row.topic_id, "rev": 3, "inputs": 0}
+    assert xp_t == {"id": note_row.topic_id, "rev": 2, "inputs": 0}
     assert xq_t is None
     res = _j(
         c,
@@ -195,7 +205,7 @@ def test_cr1_04_unmatched_exposes_emptied_topic_and_hides_private_only(cr1_case:
             "reason": "restore",
         },
     )
-    assert res == {"target": note_row.topic_id, "rev": 4}
+    assert res == {"target": note_row.topic_id, "rev": 3}
 
 
 def test_cr1_05_chain_continue_preserves_running_and_closed_409_codes(cr1_case: Any) -> None:
@@ -240,3 +250,49 @@ def test_cr4_01_draft_attach_verifies_admitted_run_digest_issuer_and_privacy(cr1
         with pytest.raises(ValueError, match="rejected"):
             bind2 = run_handoff.DraftBindRequest(d2.id, sa, "P2", digs["P2"])
             run_handoff.record_draft_result(db, bind2, now=NOW, verify=_reject)
+
+
+def test_cr4_01_unlinked_ambiguity_history_spoof_and_run_id_binding(cr1_case: Any) -> None:
+    c = cr1_case(listen=False)
+    with closing(sig_store.open_db(c.layout.root)) as sdb:
+        for nm in ("Twin Co", "Legacy Co", "Unlinked Co"):
+            sig_iss.add_issuer(sdb, sig_iss.Form(nm, ()), "Admin")
+    c.serve()
+    sa, aid = _new(c), c.sessions["admin"][0].id
+    _, t2 = _tool_deps(c)
+    pr = {t.name: t for t in iq_tools_s2.tools(t2)}["propose_run_draft"].run
+    sp_a = {
+        "issuer_key": "name:Unlinked Co",
+        "issuer_name": "Example P",
+        "purpose": "credit_snapshot",
+    }
+    spoof_res = pr(sp_a, runner.ToolContext(aid, sa, "public", ()))
+    assert "created" not in spoof_res.text
+    ep_d = f"POST /sessions/{sa}/run-drafts"
+    d_twin = _j(c, ep_d, {"issuerKey": "name:Twin Co", "purpose": "credit_snapshot"}, 201)
+    d_leg = _j(c, ep_d, {"issuerKey": "name:Legacy Co", "purpose": "credit_snapshot"}, 201)
+    d_id = _j(c, ep_d, {"issuerKey": "id:xp", "purpose": "relative_value"}, 201)
+    with chat_store.ChatStore(c.folder).write() as db:
+        req_sp = run_handoff.DraftRequest(
+            sa, aid, "name:Unlinked Co", "Example P", "earnings_update"
+        )
+        d_spoof = run_handoff.create_or_reopen_draft(db, req_sp, now=NOW).draft
+    with closing(library_store.open_db(c.layout.engine / "library")) as ldb, ldb:
+        digs = dict(ldb.execute("SELECT folder, delivery_sha256 FROM runs").fetchall())
+        ldb.executemany(
+            "UPDATE runs SET case_kind='public', issuer_name='Twin Co', recorded_name='Twin Co' "
+            "WHERE folder=?",
+            (("N1",), ("U1",)),
+        )
+        ldb.execute("UPDATE runs SET recorded_name='Legacy Co' WHERE folder='P1'")
+        ldb.execute("UPDATE runs SET run_id='run-p2-external' WHERE folder='P2'")
+    _j(c, f"{ep_d}/{d_twin['id']}/attach", {"runId": "N1", "deliveryDigest": digs["N1"]}, 400)
+    _j(c, f"{ep_d}/{d_leg['id']}/attach", {"runId": "P1", "deliveryDigest": digs["P1"]}, 400)
+    _j(c, f"{ep_d}/{d_spoof.id}/attach", {"runId": "P2", "deliveryDigest": digs["P2"]}, 400)
+    ok = _j(
+        c,
+        f"{ep_d}/{d_id['id']}/attach",
+        {"runId": "run-p2-external", "deliveryDigest": digs["P2"]},
+        200,
+    )
+    assert (ok["state"], ok["returnedRunId"]) == ("ready", "run-p2-external")

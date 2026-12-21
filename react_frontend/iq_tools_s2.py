@@ -138,17 +138,24 @@ def _issuer_run_label(layout: Layout, issuer_key: str) -> tuple[bool, str | None
     return True, "private" if any(r.label != "public" for r in issuer.runs) else "public"
 
 
+def _draft_args(args: Mapping[str, Any]) -> tuple[str, str, str, tuple[int, ...], str | None]:
+    if not isinstance(args, Mapping):
+        raise TypeError("Invalid arguments.")
+    key, name = _req(args, "issuer_key"), _req(args, "issuer_name")
+    purpose, fids = _req(args, "purpose", 80), _fids(args)
+    reason = _s(args, "queue_reason", 400)
+    if purpose not in run_handoff.ACTIVE_PURPOSES:
+        raise ValueError("Invalid purpose.")
+    if key.startswith("name:") and (not (canon := key.removeprefix("name:")) or name != canon):
+        raise ValueError("Mismatched issuer_name.")
+    return key, name, purpose, fids, reason
+
+
 def _propose_draft(
     deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
 ) -> Labelled:
     try:
-        if not isinstance(args, Mapping):
-            raise TypeError("Invalid arguments.")
-        key, name = _req(args, "issuer_key"), _req(args, "issuer_name")
-        purpose, fids = _req(args, "purpose", 80), _fids(args)
-        reason = _s(args, "queue_reason", 400)
-        if purpose not in run_handoff.ACTIVE_PURPOSES:
-            raise ValueError("Invalid purpose.")
+        key, name, purpose, fids, reason = _draft_args(args)
     except (TypeError, ValueError):
         return Labelled("Invalid arguments.", "public")
     ok, run_lbl = _issuer_run_label(deps.layout, key)

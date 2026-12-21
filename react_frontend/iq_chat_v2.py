@@ -14,12 +14,14 @@ from urllib.parse import SplitResult, parse_qs, quote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import chains, chat, evidence, files, inputs, spend, topic_keys, view_first
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.iq import chains, chat, evidence, files, holds, inputs, spend, topic_keys
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
+from deploy_workflow.iq import view_first
 
-from . import iq, iq_chat, iq_tools, iq_tools_s2, iq_topics
+from . import admission, iq, iq_chat, iq_tools, iq_tools_s2, iq_topics
 
 _STATIC = frozenset({"/skills", "/topics"})
 _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
@@ -47,6 +49,13 @@ def _camel(r: Mapping[str, Any], s: Any = _CAMEL_RX.sub) -> dict[str, Any]:
     return {s(lambda m: m[1].upper(), k): [*v] if isinstance(v, tuple) else v for k, v in r.items()}
 
 
+def _send_error_code(err: Exception) -> str:
+    for cls, code in iq_chat._SEND_ERRORS.items():
+        if isinstance(err, cls):
+            return code
+    return "invalid_request"
+
+
 @contextmanager
 def _iq_errors(*, bound_409: bool = False) -> Iterator[None]:
     try:
@@ -55,8 +64,8 @@ def _iq_errors(*, bound_409: bool = False) -> Iterator[None]:
         raise
     except LookupError:
         raise _e("not_found") from None
-    except (chat.Closed, chat.Running, spend.LabelWouldRise) as err:
-        raise _e(iq_chat._SEND_ERRORS[type(err)]) from None
+    except (chat.Closed, chat.Running, spend.LabelWouldRise, holds.ModelUnavailable) as err:
+        raise _e(_send_error_code(err)) from None
     except (ValueError, TypeError) as err:
         if bound_409 and isinstance(err, ValueError) and "already" in str(err):
             raise _r(409, {"error": "draft_already_bound", "message": "Draft bound."}) from None
@@ -367,22 +376,53 @@ def _draft_issuer(d: Deps, ik: str) -> tuple[str, str | None]:
     raise _e("unknown_topic")
 
 
-def _verify_draft_run(d: Deps, draft: rh.RunDraft, rid: str, dig: str) -> None:
-    if (lib := iq._library(d.tools.layout)).status != "ready":
-        raise _e("library_unavailable")
-    matched = next((r for r in lib.runs if r.folder == rid), None)
+def _read_draft_runs(
+    db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...], admitted: admission.AdmissionFilter
+) -> tuple[tuple[inputs.RunRef, ...], list[dict[str, Any]]]:
+    rows = library_store.list_runs(
+        db,
+        exclude_folders=admitted.unfinished,
+        exclude_unreadable_stems=admitted.unreadable_stems,
+    )
+    return refs, rows
+
+
+def _unlinked_issuer_matches(
+    draft: rh.RunDraft, groups: Mapping[str, inputs.Issuer], issuer: inputs.Issuer
+) -> bool:
+    if draft.issuer_key in groups or not draft.issuer_key.startswith("name:"):
+        return False
+    expected_name = draft.issuer_key.removeprefix("name:")
+    name_groups = [g for g in groups.values() if g.name == expected_name]
+    return len(name_groups) == 1 and name_groups[0].key == issuer.key
+
+
+def _matched_draft_run(
+    refs: tuple[inputs.RunRef, ...], rows: list[dict[str, Any]], rid: str, dig: str
+) -> inputs.RunRef:
+    matches = [row for row in rows if row["folder"] == rid or row.get("run_id") == rid]
+    if len(matches) != 1:
+        raise ValueError("Unknown run or digest mismatch.")
+    by_folder = {r.folder: r for r in refs}
+    matched = by_folder.get(str(matches[0]["folder"]))
     if matched is None or matched.digest != dig:
         raise ValueError("Unknown run or digest mismatch.")
-    groups = inputs.issuers(lib.runs)
-    issuer = next((g for g in groups.values() if any(r.folder == rid for r in g.runs)), None)
+    return matched
+
+
+def _verify_draft_run(d: Deps, draft: rh.RunDraft, rid: str, dig: str) -> None:
+    snap = iq_tools._read_snapshot_admitted(d.tools.layout, _read_draft_runs)
+    if snap is None:
+        raise _e("library_unavailable")
+    refs, rows = snap
+    matched = _matched_draft_run(refs, rows, rid, dig)
+    groups = inputs.issuers(refs)
+    issuer = next(
+        (g for g in groups.values() if any(r.folder == matched.folder for r in g.runs)), None
+    )
     if issuer is None:
         raise ValueError("Run has no issuer.")
-    unlinked_match = (
-        draft.issuer_key.startswith("name:")
-        and draft.issuer_key not in groups
-        and (issuer.name == draft.issuer_name or matched.name == draft.issuer_name)
-    )
-    if issuer.key != draft.issuer_key and not unlinked_match:
+    if issuer.key != draft.issuer_key and not _unlinked_issuer_matches(draft, groups, issuer):
         raise ValueError("Run belongs to a different issuer.")
     if matched.label != "public" and draft.label == "public":
         raise ValueError("Private run cannot bind to a public draft.")

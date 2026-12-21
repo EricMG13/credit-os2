@@ -609,12 +609,12 @@ def _post_session_messages(
     issuers, ps, pp = resolve_topic_picks(
         deps.tools, account, deps.desk, deps.signal_root, topic_ids
     )
-    text = _with_unlinked_issuers(text, issuers, ps)
     rise = (pp or any(p.label != "public" for p in ps)) and not accept_private
     found, flags = _preflight_message(deps, account, session_id, (rev, text, rise, ack_warn))
     seat_tokens = _check_seat(deps, account.id, found.model)
     account = _live_account(handler, deps, account)
-    args = (rev, text, ps, pp, accept_private, seat_tokens, flags)
+    prompt_text = _with_unlinked_issuers(text, issuers, ps)
+    args = (rev, prompt_text, ps, pp, accept_private, seat_tokens, flags)
     result, new_rev, last_seq = _reserve_message(deps, account, session_id, args)
     deps.waiters.bump(session_id)
     if isinstance(result, Refused):
