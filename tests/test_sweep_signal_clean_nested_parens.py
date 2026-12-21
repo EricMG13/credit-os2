@@ -80,6 +80,12 @@ from react_frontend import signal_companions as sc
         ("Leverage 4.2x (Source: e.g. Q3 deck", "Leverage 4.2x"),
         ("Leverage 4.2x (Source: Annex A. Revenue fell.", "Leverage 4.2x. Revenue fell."),
         ("Leverage 4.2x (Source: foo.a. Revenue fell.", "Leverage 4.2x. Revenue fell."),
+        ("Leverage 4.2x (Source: Annual report, p. A2", "Leverage 4.2x"),
+        ("Leverage 4.2x (Source: Q3 deck, p. IV", "Leverage 4.2x"),
+        ("Leverage 4.2x (Source: Smith v. Jones", "Leverage 4.2x"),
+        ("Leverage 4.2x (Source: Debt schedule c. USD 50m", "Leverage 4.2x"),
+        ("Leverage 4.2x (Source: Annex V. Revenue fell.", "Leverage 4.2x. Revenue fell."),
+        ("Leverage 4.2x (Source: foo.p. Revenue fell.", "Leverage 4.2x. Revenue fell."),
     ],
 )
 def test_source_span_is_removed_whole(text: str, expected: str) -> None:
