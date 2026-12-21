@@ -1,7 +1,7 @@
 """Evaluate monitor observations without reading a clock or writing to a store."""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Literal
 
@@ -38,6 +38,13 @@ class Monitor:
     rev: int
 
 
+def _positive_id(value: object, field_name: str = "monitor_id") -> int:
+    number = values.revision(value, field_name)
+    if number == 0 or number >= 2**63:
+        raise values.InvalidValue(field_name)
+    return number
+
+
 @dataclass(frozen=True)
 class MonitorState:
     rev: int
@@ -50,17 +57,20 @@ class MonitorState:
     next_data_from: date | None
     next_expected_at: datetime | None
     open_gap: datetime | None
+    monitor_id: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         values.revision(self.rev)
-        for field in ("last_attempt_at", "last_success_at", "next_expected_at", "open_gap"):
-            value = getattr(self, field)
+        if self.monitor_id is not None:
+            _positive_id(self.monitor_id, "monitor_id")
+        for attr in ("last_attempt_at", "last_success_at", "next_expected_at", "open_gap"):
+            value = getattr(self, attr)
             if value is not None:
-                object.__setattr__(self, field, values.aware_utc(value, field))
-        for field in ("last_data_date", "next_data_from"):
-            value = getattr(self, field)
+                object.__setattr__(self, attr, values.aware_utc(value, attr))
+        for attr in ("last_data_date", "next_data_from"):
+            value = getattr(self, attr)
             if value is not None:
-                values.plain_date(value, field)
+                values.plain_date(value, attr)
         if self.last_value is not None:
             values.decimal_text(self.last_value, "last_value")
         if self.last_condition is not None and type(self.last_condition) is not bool:
@@ -89,6 +99,7 @@ class Evaluation:
     alerts: tuple[NewAlert, ...]
     state: MonitorState
     recorded: tuple[Observation, ...]
+    monitor_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -100,14 +111,23 @@ class _Event:
     gap: datetime | None = None
 
 
+def _validate_monitor_binding(monitor: Monitor, state: MonitorState) -> None:
+    _positive_id(monitor.id, "monitor_id")
+    if state.monitor_id is not None and _positive_id(state.monitor_id, "monitor_id") != monitor.id:
+        raise values.InvalidValue("monitor")
+
+
 def initial_state(monitor: Monitor, feed: Feed) -> MonitorState:
+    _positive_id(monitor.id, "monitor_id")
     set_at = values.aware_utc(monitor.set_at, "set_at")
     values.decimal_text(monitor.threshold, "threshold")
     values.revision(monitor.rev)
-    if feed.schedule is None:
-        return MonitorState(0, None, None, None, None, None, None, None, None, None)
-    first = feed.schedule.next_obligation(None, set_at, None)
-    return MonitorState(0, None, None, None, None, None, None, first.data_from, first.due_at, None)
+    due = None if feed.schedule is None else feed.schedule.next_obligation(None, set_at, None)
+    data_from = None if due is None else due.data_from
+    due_at = None if due is None else due.due_at
+    return MonitorState(
+        0, None, None, None, None, None, None, data_from, due_at, None, monitor_id=monitor.id
+    )
 
 
 def _history(
@@ -229,6 +249,7 @@ def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     live: frozenset[str] = LIVE_FEEDS,
 ) -> Evaluation:
     """Apply EV0–EV5, then render every alert with the final feed status."""
+    _validate_monitor_binding(monitor, state)
     for day, value in known.items():
         values.plain_date(day, "known")
         values.decimal_text(value, "known")
@@ -243,7 +264,7 @@ def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     values.revision(monitor.rev)
     now = values.aware_utc(now, "now")
     at = values.aware_utc(reading.read_at if isinstance(reading, ReadOk) else reading.at, "reading")
-    if at > now:
+    if at > now or (state.last_attempt_at is not None and at < state.last_attempt_at):
         raise values.InvalidValue("reading")
 
     def condition(text: str) -> bool:
@@ -269,4 +290,5 @@ def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     if feed.kind == "dated" and state.open_gap is None and due is not None and now > due:
         state = replace(state, open_gap=due)
         events.append(_Event("no_data", gap=due))
-    return Evaluation(_render(events, state, feed, now), state, recorded)
+    state = replace(state, monitor_id=monitor.id)
+    return Evaluation(_render(events, state, feed, now), state, recorded, monitor_id=monitor.id)
