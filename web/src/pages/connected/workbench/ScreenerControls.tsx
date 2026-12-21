@@ -42,7 +42,13 @@ const ACTIVE_TRIGGER =
 const HEAT_OPTS: readonly [HeatmapMode, string, string][] = [
   ["off", "Off", "Plain tabular figures"],
   ["relative", "Relative", "vs selected issuers"],
+  ["collective", "Collective", "vs entire coverage"],
 ];
+const HEAT_LABELS: Record<HeatmapMode, string> = {
+  off: "Heatmap",
+  relative: "Heatmap · Relative",
+  collective: "Heatmap · Collective",
+};
 const RADIO_CLS = `flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-ds-xs px-1.5 py-1 text-left hover:bg-surface-subtle ${FOCUS}`;
 
 type ColumnProps = {
@@ -193,7 +199,7 @@ function HeatmapMenu({ mode, onSet }: { mode: HeatmapMode; onSet: (m: HeatmapMod
       triggerContent={
         <>
           <Grid01 aria-hidden="true" className={on ? "size-4 shrink-0 text-current" : ICON_CLS} />
-          <span>{on ? "Heatmap · Relative" : "Heatmap"}</span>
+          <span>{HEAT_LABELS[mode]}</span>
           <Chevron active={on} />
         </>
       }
