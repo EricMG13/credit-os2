@@ -169,11 +169,10 @@ def test_budget_stop(v2_service: Callable[..., Case]) -> None:
     sc_u = scripted.Script([scripted.Charge("r2", 10**11), scripted.Idle()])
     c = v2_service(True, "16.00", {"U": sc_u})
     b = f"/sessions/{_new(c)[0]}"
-    ch_b = {"skills": ["set-up-issuer"], "topics": [P], "mode": "auto"}
-    ch = _j(c, f"POST {b}/chains", ch_b, 201)
+    x = _j(c, f"POST {b}/chains", {"skills": ["set-up-issuer"], "topics": [P], "mode": "auto"}, 201)
     _j(c, f"POST {b}/messages", {"rev": 1, "text": "U"}, 202)
     _poll(c, b, 2)
-    r402 = _no_usd(_j(c, f"POST {b}/chains/{ch['id']}/continue", {"rev": ch["rev"]}, 402))
+    r402 = _no_usd(_j(c, f"POST {b}/chains/{x['id']}/continue", {"rev": x["rev"]}, 402))
     assert r402["error"] == "stopped"
 
 

@@ -146,11 +146,11 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
         for k, i in sorted(groups.items(), key=lambda x: (x[1].name.casefold(), x[0]))
     ] + [_irow(f"name:{i.name}", i.name, None, (None, i.aliases)) for i in unlinked]
     iss = [x for x in rows if _qhit(q, x["name"], x["key"], x["ticker"], *x["aliases"])]
-    wl = [
-        dict(key=f"watchlist:{w['id']}", name=w["name"], kind=w["kind"], count=len(w["items"]))
-        for w in iq_tools._active_watchlists(deps.tools, acct.id) or ()
-        if _qhit(q, w["name"])
-    ]
+    wl: list[dict[str, Any]] = []
+    for w in iq_tools._active_watchlists(deps.tools, acct.id) or ():
+        if _qhit(q, w["name"]):
+            row = {"key": f"watchlist:{w['id']}", "name": w["name"], "kind": w["kind"]}
+            wl.append(row | {"count": len(w["items"])})
     mk = {"available": False, "reason": "market_topics_disabled", "items": []}
     out: dict[str, Any] = {"issuers": iss, "watchlists": wl, "markets": mk}
     c = mem.catalogue
@@ -324,8 +324,9 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
         return _r(200, _draft_dict(res))
     ik, p = cast("str", _str(b, "issuerKey")), cast("str", _str(b, "purpose", lim=80))
     fids, qr = b.get("fileIds", []), _str(b, "queueReason", req=False, lim=400)
-    bad_fids = not isinstance(fids, list) or len(fids) > 50
-    if bad_fids or not all(type(x) is int and 1 <= x < 2**63 for x in fids):
+    if not isinstance(fids, list) or len(fids) > 50:
+        raise _e("invalid_request")
+    if not all(type(x) is int and 1 <= x < 2**63 for x in fids):
         raise _e("invalid_request")
     inm, ilbl = _draft_issuer(d, ik)
     with d.store.write() as db, _iq_errors():
