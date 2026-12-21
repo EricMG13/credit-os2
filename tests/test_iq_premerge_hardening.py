@@ -103,12 +103,79 @@ def test_pm1_continue_rev_conflict_and_validation_before_seat(
         return orig_send(self_sp, *args, **kwargs)
 
     monkeypatch.setattr(spend.Spend, "send", spy_send)
+    picks: list[Any] = []
+    orig_picks = iq_chat.resolve_topic_picks
+
+    def spy_picks(*args: Any, **kwargs: Any) -> Any:
+        picks.append(args[4] if len(args) > 4 else kwargs.get("tids"))
+        return orig_picks(*args, **kwargs)
+
+    monkeypatch.setattr(iq_chat, "resolve_topic_picks", spy_picks)
     ct = f"/sessions/{sid}/chains/{cid}/continue"
     bad = _j(c, f"POST {ct}", {"rev": 2, "confirmStepIdx": -1}, 400)
-    assert bad["error"] == "invalid_request" and seats == []
+    assert bad["error"] == "invalid_request" and seats == [] and picks == []
+    too_long = _j(c, f"POST {ct}", {"rev": 2, "stepPrompt": "x" * 2001}, 400)
+    assert too_long["error"] == "invalid_request" and seats == [] and picks == []
     r409 = _j(c, f"POST {ct}", {"rev": 3}, 409)
     assert r409["error"] == "revision_conflict"
-    assert seats == [] and sends == []
+    assert seats == [] and picks == [] and sends == []
+    race = _j(c, f"POST {ct}", {"rev": 2}, 409)
+    assert race["error"] == "revision_conflict"
+    assert seats == [c.sessions["admin"][0].id] and sends == []
+    assert race["chain"]["rev"] == 3 and race["chain"]["steps"][0]["state"] == "ready"
+    seats.clear()
+    picks.clear()
+    stale = _j(c, f"POST {ct}", {"rev": 99}, 409)
+    assert stale["error"] == "revision_conflict"
+    assert seats == [] and picks == [] and sends == []
+
+
+def test_pm2_concurrent_view_first_toctou(
+    v2_case: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = v2_case(scripts={"Check 42.75": _ok_script()})
+    (sa, ra), (spub, _) = _new(c), _new(c)
+    cs = chat_store.ChatStore(c.folder)
+    kw = {"replaces": None, "accept_private": True, "now": NOW}
+    files.attach(cs, c.folder, sa, rev=ra, name="secret-m.txt", data=b"42.75", mark="private", **kw)
+    req = {"skills": ["earnings-refresh"], "topics": [P], "mode": "auto"}
+    ch = _j(c, f"POST /sessions/{spub}/chains", req, 201)
+    cid = ch["id"]
+    ct = f"/sessions/{spub}/chains/{cid}/continue"
+    sends: list[str] = []
+    started: list[str] = []
+    orig_send = spend.Spend.send
+
+    def spy_send(self_sp: Any, *args: Any, **kwargs: Any) -> Any:
+        sends.append(str(kwargs.get("text", "")))
+        return orig_send(self_sp, *args, **kwargs)
+
+    monkeypatch.setattr(spend.Spend, "send", spy_send)
+    monkeypatch.setattr(iq_runner.Runner, "start", lambda _s, sid, _m: started.append(sid))
+    orig_seat = iq_chat._check_seat
+    filled = False
+
+    def race_view_first(deps: Any, aid: int, model: str) -> int | None:
+        nonlocal filled
+        if not filled:
+            filled = True
+            for pt, txt in (("direction", "OW"), ("what_would_change", "L")):
+                _j(
+                    c,
+                    f"POST /sessions/{spub}/view-first",
+                    {"point": pt, "text": txt, "chainId": cid},
+                    201,
+                )
+        return orig_seat(deps, aid, model)
+
+    monkeypatch.setattr(iq_chat, "_check_seat", race_view_first)
+    body = {"rev": ch["rev"], "stepPrompt": "Check 42.75", "acknowledgePrivateWarning": False}
+    r409 = _j(c, f"POST {ct}", body, 409)
+    assert r409["error"] == "revision_conflict"
+    assert sends == [] and started == []
+    st, wb, raw = c.call("POST", ct, body | {"rev": r409["chain"]["rev"]}, who="admin")
+    assert (st, wb["error"], wb["matchedCount"]) == (409, "private_figure_warning", 1)
+    assert "42.75" not in raw and "secret-m" not in raw and sends == [] and started == []
 
 
 def test_pm2_continue_step_prompt_private_warning(
