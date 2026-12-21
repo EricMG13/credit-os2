@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BarChartSquare02 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { useDrawerSnapshot } from "@/components/application/slideout-menus/slideout-menu";
@@ -30,10 +30,12 @@ import {
 } from "./MonitorLens";
 import { useSavedViewState } from "./SavedViewsMenu";
 import { sameSort } from "./screenerPacks";
-import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
+import { DEFAULT_SELECTION, ScopeBar, selectorKey } from "./ScopeBar";
 import { QualitativeLens } from "./QualitativeLens";
+import type { HeatmapMode } from "./screenerHeatmap";
 import { ScreenerLens } from "./ScreenerLens";
 import {
+  ALL_COVERAGE,
   CoverageHttpError,
   fetchCoverageMeta,
   issuerWithRevisionRecovery,
@@ -46,6 +48,7 @@ import type {
   HeatmapCell,
   LocalTrace,
   MetaPayload,
+  QueryRow,
   SavedViewV2,
 } from "./workbenchTypes";
 
@@ -612,13 +615,122 @@ function MonitorEmptyState({
   );
 }
 
+function collectiveCacheKey(
+  rev: string,
+  queryMode: "issuers" | "instruments",
+  periodKey: string | null,
+  recKey: string,
+  refWatchlistRev: number | undefined,
+) {
+  return `${rev}|${queryMode}|${periodKey ?? ""}|${recKey}|${String(refWatchlistRev ?? "")}`;
+}
+
+function useCollectiveCohort({
+  mode,
+  onMode,
+  q,
+  rows,
+}: {
+  mode: HeatmapMode;
+  onMode: (next: HeatmapMode) => void;
+  q: MonitorQuery;
+  rows: readonly QueryRow[];
+}) {
+  const { view, meta, queryMode, periodKey, getRevision, reloadRevision } = q;
+  const { selection, lens, unsupported } = view;
+  const recRef = selection.reference.selector;
+  const recKey = selectorKey(recRef);
+  const refWatchlistRev = view.revisions[1];
+  const narrowed = selection.scope.selector.kind !== "all" || filterAst(selection.filters) !== null;
+  const needCollective = lens === "screener" && mode === "collective" && !unsupported && narrowed;
+  const collectiveKey = collectiveCacheKey(
+    meta.snapshotRevision,
+    queryMode,
+    periodKey,
+    recKey,
+    refWatchlistRev,
+  );
+  const [cache, setCache] = useState<ReadonlyMap<string, readonly QueryRow[]>>(() => new Map());
+  const [err, setErr] = useState<{ key: string; message: string } | null>(null);
+  const cached = needCollective ? cache.get(collectiveKey) : undefined;
+  const error = needCollective && err?.key === collectiveKey ? err.message : null;
+  const loading = needCollective && !cached && !error;
+  const resolvedRows = cached ?? [];
+  let collectiveRows: readonly QueryRow[] | undefined;
+  if (mode === "collective") collectiveRows = narrowed ? resolvedRows : rows;
+
+  useEffect(() => {
+    if (!needCollective || cached || error) return;
+    const controller = new AbortController();
+    const spec = monitorQuerySpec(getRevision(), {
+      scope: ALL_COVERAGE,
+      recommendationReference: recRef,
+      periodKey,
+      mode: queryMode === "instruments" ? queryMode : undefined,
+      filter: null,
+    });
+    void queryWithRevisionRecovery(spec, null, reloadRevision, controller.signal)
+      .then((reply) => {
+        if (controller.signal.aborted) return;
+        const resolvedKey = collectiveCacheKey(
+          reply.snapshotRevision,
+          queryMode,
+          periodKey,
+          recKey,
+          refWatchlistRev,
+        );
+        setCache((prev) => {
+          const prefix = `${reply.snapshotRevision}|`;
+          const next = new Map<string, readonly QueryRow[]>();
+          for (const [k, v] of prev) {
+            if (k.startsWith(prefix)) next.set(k, v);
+          }
+          next.set(resolvedKey, reply.data.rows);
+          return next;
+        });
+        setErr((cur) => (cur?.key === collectiveKey ? null : cur));
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        const message =
+          cause instanceof Error ? cause.message : "Coverage cohort could not be loaded.";
+        setErr({ key: collectiveKey, message });
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [
+    needCollective,
+    cached,
+    error,
+    collectiveKey,
+    getRevision,
+    reloadRevision,
+    recRef,
+    recKey,
+    periodKey,
+    queryMode,
+    refWatchlistRev,
+  ]);
+
+  const retry = useCallback(() => {
+    setErr((cur) => (cur?.key === collectiveKey ? null : cur));
+  }, [collectiveKey]);
+
+  return { mode, onMode, rows: collectiveRows, loading, error, retry };
+}
+
+type CollectiveHeatmap = ReturnType<typeof useCollectiveCohort>;
+
 function MonitorScreenerPanel({
   q,
   state,
+  heatmap,
   onIssuer,
 }: {
   q: MonitorQuery;
   state: MonitorState;
+  heatmap: CollectiveHeatmap;
   onIssuer: (key: string) => void;
 }) {
   const { view, meta, periodKey, reloadRevision } = q;
@@ -639,6 +751,12 @@ function MonitorScreenerPanel({
       mode={screenerMode}
       key={view.seq}
       {...view.screener}
+      heatmapMode={heatmap.mode}
+      onHeatmapMode={heatmap.onMode}
+      collectiveRows={heatmap.rows}
+      collectiveLoading={heatmap.loading}
+      collectiveError={heatmap.error}
+      onRetryCollective={heatmap.retry}
       selectedIssuer={linked}
       onRevisionRefresh={reloadRevision}
       onIssuer={onIssuer}
@@ -649,6 +767,7 @@ function MonitorScreenerPanel({
 function MonitorLensContent({
   q,
   state,
+  heatmap,
   canStart,
   showRec,
   checked,
@@ -659,6 +778,7 @@ function MonitorLensContent({
 }: {
   q: MonitorQuery;
   state: MonitorState;
+  heatmap: CollectiveHeatmap;
   canStart: boolean;
   showRec: boolean;
   checked: CheckedIssuers;
@@ -673,7 +793,8 @@ function MonitorLensContent({
   const scope = selection.scope.selector;
   const recRef = selection.reference.selector;
   if (unsupported) return <Alert tone="info" title={unsupported} />;
-  if (showScreener) return <MonitorScreenerPanel q={q} state={state} onIssuer={onIssuer} />;
+  if (showScreener)
+    return <MonitorScreenerPanel q={q} state={state} heatmap={heatmap} onIssuer={onIssuer} />;
   if (!data) return <Pending value={failure} error={error} retry={retry} />;
   if (data.rows.length === 0 && (!data.portfolioSummary || filterAst(selection.filters))) {
     return (
@@ -763,6 +884,7 @@ function Monitor({
     ? undefined
     : (initialIssuerKey ?? initialSearch?.get("issuer"))?.trim();
   const checked = useState(() => new Set<string>());
+  const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>("off");
   const q = useMonitorQuery({
     initialMeta,
     readOnly,
@@ -787,6 +909,12 @@ function Monitor({
   const scope = selection.scope.selector;
   const recRef = selection.reference.selector;
   const showRec = recRef.kind !== "none";
+  const heatmap = useCollectiveCohort({
+    mode: heatmapMode,
+    onMode: setHeatmapMode,
+    q,
+    rows: state.rows,
+  });
   const ins = useMonitorInspector({
     linkedIssuer,
     getRevision: q.getRevision,
@@ -837,6 +965,7 @@ function Monitor({
       <MonitorLensContent
         q={q}
         state={state}
+        heatmap={heatmap}
         canStart={canStart}
         showRec={showRec}
         checked={checked}

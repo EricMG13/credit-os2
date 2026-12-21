@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToggleChips } from "@/components/kit/ToggleChips";
 import { CoverageWorkbench } from "./CoverageWorkbench";
+import { envelope, workbenchMeta } from "./invariantFixture";
 import { pill, pillButton } from "./ScreenerControls";
 import { ScreenerLens } from "./ScreenerPreview";
 import type { QueryRow } from "./workbenchTypes";
@@ -120,9 +121,15 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     expect(panel).toHaveClass("shadow-2", "bg-surface-raised");
     expect(within(panel).queryByRole("switch", { name: /Sparklines|Pastel Shading/ })).toBeNull();
     const grp = within(within(panel).getByRole("radiogroup", { name: "Heatmap shading" }));
-    const [off, rel] = [/^Off/, /^Relative/].map((n) => grp.getByRole("radio", { name: n }));
-    if (!off || !rel) throw new Error("Missing heatmap radios");
-    expect([off, rel].map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    const [off, rel, col] = [/^Off/, /^Relative/, /^Collective/].map((n) =>
+      grp.getByRole("radio", { name: n }),
+    );
+    if (!off || !rel || !col) throw new Error("Missing heatmap radios");
+    expect([off, rel, col].map((r) => r.getAttribute("aria-checked"))).toEqual([
+      "true",
+      "false",
+      "false",
+    ]);
     fireEvent.keyDown(off, { key: "Escape" });
     expect([heat.getAttribute("aria-expanded"), document.activeElement]).toEqual(["false", heat]);
 
@@ -262,6 +269,106 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
       expect(screen.queryByText("Updating view…")).toBeNull();
       expect(queries).toHaveLength(initialQueries);
     }
+  });
+
+  it("AK-CS5: reuses Collective, fetches/caches filtered, retries errors & 410", async () => {
+    const queries: string[] = [];
+    let fail = false;
+    let expire = false;
+    const reply = (list: QueryRow[], snapshotRevision: string) => {
+      const data = {
+        rows: list,
+        totalCount: list.length,
+        excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+        cohortStats,
+      };
+      return snapshotRevision === "fixture"
+        ? envelope(data)
+        : Response.json({ schemaVersion: 2, snapshotRevision, warnings: [], data });
+    };
+    const pick = (mode: "Off" | "Collective") => {
+      fireEvent.click(screen.getByRole("button", { name: /^Heatmap/ }));
+      fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${mode}`) }));
+    };
+    const legend = () => screen.getByRole("region", { name: "Heatmap legend" });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.startsWith("/connected/screens") || url === "/connected/watchlists")
+        return Promise.resolve(new Response(null, { status: 404 }));
+      if (url.endsWith("/meta"))
+        return Promise.resolve(envelope({ ...workbenchMeta, totalCount: 5 }));
+      if (url.endsWith("/connected/coverage/query")) {
+        const body = typeof init?.body === "string" ? init.body : "";
+        queries.push(body);
+        const rev = body.includes('"snapshotRevision":"r2"') ? "r2" : "fixture";
+        if (body.includes("completeness.forecast"))
+          return Promise.resolve(reply(heatRows.slice(0, 2), rev));
+        if (expire) {
+          expire = false;
+          const body410 = { error: "snapshot_expired", currentRevision: "r2" };
+          return Promise.resolve(Response.json(body410, { status: 410 }));
+        }
+        const err = Response.json({ error: "internal" }, { status: 500 });
+        return Promise.resolve(fail ? err : reply(heatRows, rev));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    render(<CoverageWorkbench initialSearch={new URLSearchParams("lens=screener")} />);
+    await screen.findByRole("row", { name: /Issuer 1/ });
+    const unfiltered = queries.length;
+    pick("Collective");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(queries).toHaveLength(unfiltered);
+    expect(legend()).toHaveTextContent("Collective · 5 issuers across coverage");
+    pick("Off");
+    const filtersBtn = screen.getByRole("button", { name: "Filters" });
+    act(() => {
+      filtersBtn.focus({ preventScroll: true });
+    });
+    fireEvent.click(filtersBtn);
+    const drawer = within(await screen.findByRole("dialog", { name: "Filters" }));
+    fireEvent.click(drawer.getByRole("checkbox", { name: "Has Forecast" }));
+    fireEvent.click(drawer.getByRole("button", { name: "Apply" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("row", { name: /Issuer 3/ })).toBeNull();
+    });
+    fail = true;
+    const afterFilter = queries.length;
+    pick("Collective");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(legend()).toHaveTextContent(/could not be loaded/i);
+    expect(queries).toHaveLength(afterFilter + 1);
+    expect(JSON.parse(queries.at(-1) ?? "{}") as unknown).toMatchObject({
+      scope: { kind: "all" },
+      filter: null,
+    });
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(legend()).toHaveTextContent("Collective · 5 issuers across coverage");
+    });
+    expect(screen.queryByText("Updating view…")).toBeNull();
+    expect(screen.getByText("2.00x").closest('[role="cell"]')).toHaveAttribute(
+      "data-heatmap",
+      "div-2",
+    );
+    expect(queries).toHaveLength(afterFilter + 2);
+    pick("Off");
+    pick("Collective");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(queries).toHaveLength(afterFilter + 2);
+    expire = true;
+    fireEvent.click(screen.getByRole("button", { name: "Instruments" }));
+    await screen.findByText("Coverage snapshot refreshed");
+    await waitFor(() => {
+      expect(legend()).toHaveTextContent("Collective · 5 instruments across coverage");
+      expect(screen.queryByText("Updating view…")).toBeNull();
+    });
+    const r2 = (b: string) => b.includes('"snapshotRevision":"r2"');
+    expect(queries.some((b) => r2(b) && b.includes("completeness.forecast"))).toBe(true);
   });
 });
 

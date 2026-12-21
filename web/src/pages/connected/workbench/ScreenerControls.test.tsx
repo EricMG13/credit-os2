@@ -154,21 +154,27 @@ it("supports Heatmap radiogroup arrow nav, focus return, and active trigger chro
   const ck = (n: string) => [btn(n).getAttribute("aria-expanded"), btn(n) === d.activeElement];
   fireEvent.click(btn("Heatmap"));
   const grp = within(screen.getByRole("radiogroup", { name: "Heatmap shading" }));
-  const [off, rel] = [/^Off/, /^Relative/].map((n) => grp.getByRole("radio", { name: n }));
-  if (!off || !rel) throw new Error("Missing heatmap radios");
-  expect([off.tabIndex, rel.tabIndex]).toEqual([0, -1]);
+  const [off, rel, col] = [/^Off/, /^Relative/, /^Collective/].map((n) =>
+    grp.getByRole("radio", { name: n }),
+  );
+  if (!off || !rel || !col) throw new Error("Missing heatmap radios");
+  expect([off.tabIndex, rel.tabIndex, col.tabIndex]).toEqual([0, -1, -1]);
   off.focus();
   const hit = (el: HTMLElement, key: string) => {
     fireEvent.keyDown(el, { key });
     return d.activeElement;
   };
   expect([hit(off, "ArrowDown"), rel.getAttribute("aria-checked")]).toEqual([rel, "true"]);
-  expect(btn("Heatmap · Relative")).toHaveClass(...cls);
-  const got = [hit(rel, "Home"), hit(off, "End"), hit(rel, "Home"), hit(off, "ArrowUp")];
-  expect(got).toEqual([off, rel, off, rel]);
-  fireEvent.keyDown(rel, { key: "Enter" });
+  expect(hit(rel, "End")).toBe(col);
+  expect(col).toHaveAttribute("aria-checked", "true");
+  expect(btn("Heatmap · Collective")).toHaveClass(...cls);
+  expect(hit(col, "Home")).toBe(off);
+  expect(hit(off, "ArrowUp")).toBe(col);
+  fireEvent.keyDown(col, { key: "Enter" });
+  expect(ck("Heatmap · Collective")).toEqual(["false", true]);
+  fireEvent.click(btn("Heatmap · Collective"));
+  const menu = within(screen.getByRole("radiogroup"));
+  fireEvent.click(menu.getByRole("radio", { name: /^Relative/ }));
   expect(ck("Heatmap · Relative")).toEqual(["false", true]);
-  fireEvent.click(btn("Heatmap · Relative"));
-  fireEvent.click(within(screen.getByRole("radiogroup")).getByRole("radio", { name: /^Off/ }));
-  expect(ck("Heatmap")).toEqual(["false", true]);
+  expect(btn("Heatmap · Relative")).toHaveClass(...cls);
 });
