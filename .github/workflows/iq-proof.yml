@@ -102,12 +102,9 @@ jobs:
         if: always() && steps.validate.outcome == 'success'
         id: check_artifacts
         run: |
-          [[ ! -L proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "symlinked proof-artifacts directory" >&2; exit 1; }
-          if [[ -e proof-artifacts ]]; then
-            [[ -d proof-artifacts ]] || { echo "proof-artifacts is not a directory" >&2; exit 1; }
-            symlinks=$(find proof-artifacts -type l) || { echo "find failed under proof-artifacts" >&2; exit 1; }
-            [[ -z "$symlinks" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
-          fi
+          [[ ! -L proof-artifacts && -d proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "missing, non-directory, or symlinked proof-artifacts directory" >&2; exit 1; }
+          symlinks=$(find -P proof-artifacts -type l) || { echo "find failed under proof-artifacts" >&2; exit 1; }
+          [[ -z "$symlinks" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
       - name: upload IQ proof artifacts
         if: always() && steps.validate.outcome == 'success' && steps.check_artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -164,7 +161,7 @@ jobs:
             git merge-base "$BASE" "$HEAD" >/dev/null
             tmp_diff=$(mktemp)
             trap 'rm -f "$tmp_diff"' EXIT
-            git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- web/scripts web/src/pages/iq > "$tmp_diff"
+            git diff --name-only --no-renames --diff-filter=ACMRTD -z "$BASE...$HEAD" -- web/scripts web/src/pages/iq > "$tmp_diff"
             while IFS= read -r -d '' rel; do
               [[ -n "$rel" ]] || continue
               if [[ "$rel" == "web/scripts/iq-proof-harness.mjs" || "$rel" == "web/scripts/iq-proof-steps.mjs" ]]; then
@@ -261,12 +258,9 @@ jobs:
         if: always() && steps.select.outputs.has_scripts == 'true'
         id: check_artifacts
         run: |
-          [[ ! -L proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "symlinked proof-artifacts directory" >&2; exit 1; }
-          if [[ -e proof-artifacts ]]; then
-            [[ -d proof-artifacts ]] || { echo "proof-artifacts is not a directory" >&2; exit 1; }
-            symlinks=$(find proof-artifacts -type l) || { echo "find failed under proof-artifacts" >&2; exit 1; }
-            [[ -z "$symlinks" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
-          fi
+          [[ ! -L proof-artifacts && -d proof-artifacts && ! -L proof-artifacts/iq-proof ]] || { echo "missing, non-directory, or symlinked proof-artifacts directory" >&2; exit 1; }
+          symlinks=$(find -P proof-artifacts -type l) || { echo "find failed under proof-artifacts" >&2; exit 1; }
+          [[ -z "$symlinks" ]] || { echo "symlink found under proof-artifacts" >&2; exit 1; }
       - name: upload IQ proof artifacts
         if: always() && steps.select.outputs.has_scripts == 'true' && steps.check_artifacts.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
