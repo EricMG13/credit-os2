@@ -23,6 +23,10 @@ PROTECTED_PAIRS = (
     ("POST", "/groups"),
     ("POST", "/groups/1/rename"),
     ("POST", "/groups/1/visibility"),
+    ("POST", "/groups/1/join"),
+    ("POST", "/groups/1/leave"),
+    ("POST", "/groups/1/onboarding"),
+    ("POST", "/groups/seed-starter"),
     ("POST", "/groups/1/members"),
     ("POST", "/groups/1/members/remove"),
     ("POST", "/groups/1/topics"),
@@ -131,7 +135,7 @@ def test_sign_in_off_ignores_legacy_typed_name_for_identity_and_protected_routes
 
 
 def test_every_previously_named_method_path_refuses_when_sign_in_is_off(tmp_path: Path) -> None:
-    assert len(PROTECTED_PAIRS) == 40
+    assert len(PROTECTED_PAIRS) == 44
     with Live(tmp_path / "signal") as live:
         for method, path in PROTECTED_PAIRS:
             request: dict[str, object] = {"cookie": "signal_name=Test%20Reader"}

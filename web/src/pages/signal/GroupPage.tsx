@@ -20,6 +20,7 @@ import { LINK, LIST_TILE } from "./parts/classes";
 import { KindKey } from "./parts/KindDot";
 import { AvatarGroup } from "./parts/AvatarGroup";
 import { PageTitle } from "./parts/PageTitle";
+import { GroupMembershipButton } from "./parts/GroupMembershipButton";
 import type { SignalGroup, SignalScene, SignalStory, SignalThreadSummary } from "./slice";
 
 const REASON_ID = "signal-group-write-reason";
@@ -114,6 +115,9 @@ function Header({
             {" · "}
             <span>{group.visibility}</span>
           </p>
+          {group.description ? (
+            <p className="mt-1 text-small text-text-secondary">{group.description}</p>
+          ) : null}
         </div>
       </div>
       {group.members.length === 0 ? null : (
@@ -126,6 +130,7 @@ function Header({
           </ul>
         </>
       )}
+      <GroupMembershipButton group={group} />
       {writer ? (
         <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
           <Button

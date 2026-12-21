@@ -414,13 +414,10 @@ const CASES: Case[] = [
 
 /** A thread's panel asks for its thread in full, which may still be on its way when the steps begin. */
 const READ_AGAIN = /^GET \/signal\/api\/snapshot\?format=2(&thread=\d+)?$/;
-const sinceFirstWrite = (calls: string[]) =>
-  calls.slice(
-    Math.max(
-      0,
-      calls.findIndex((call) => !call.startsWith(READ)),
-    ),
-  );
+const sinceFirstWrite = (calls: string[]) => {
+  const actions = calls.filter((call) => call !== "GET /auth/accounts");
+  return actions.slice(Math.max(0, actions.findIndex((call) => !call.startsWith(READ))));
+};
 
 const drawn = (name: string) => screen.findByRole("heading", { name, hidden: true });
 const parsed = (bodies: unknown[]) => bodies.map((body) => JSON.parse(body as string) as unknown);
@@ -500,11 +497,12 @@ describe("what a form does with the answer", () => {
     type(/^Remove a member/, "Amir S");
     press("Save members");
     expect(await screen.findByRole("alert")).toHaveTextContent("no user Ines Q");
-    expect(service.writes()).toEqual(["POST /signal/api/groups/2/members"]);
+    const writes = () => service.writes().filter((call) => call.startsWith("POST "));
+    expect(writes()).toEqual(["POST /signal/api/groups/2/members"]);
     service.replies.delete("POST /signal/api/groups/2/members");
     press("Save members");
     await waitFor(() => {
-      expect(service.writes()).toEqual([
+      expect(writes()).toEqual([
         "POST /signal/api/groups/2/members",
         "POST /signal/api/groups/2/members",
         "POST /signal/api/groups/2/members/remove",

@@ -680,6 +680,12 @@ WHERE substr(published_at, -1) = 'Z';
 """
 
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
+_MIGRATION_15 = """
+ALTER TABLE groups ADD COLUMN onboarding_mode TEXT NOT NULL DEFAULT 'none'
+    CHECK (onboarding_mode IN ('none', 'selectable', 'auto_join'));
+ALTER TABLE groups ADD COLUMN description TEXT NOT NULL DEFAULT '';
+"""
+
 MIGRATIONS = [
     _MIGRATION_1,
     _MIGRATION_2,
@@ -695,6 +701,7 @@ MIGRATIONS = [
     _MIGRATION_12,
     _MIGRATION_13,
     _MIGRATION_14,
+    _MIGRATION_15,
 ]
 _BUSY_SECONDS = 30
 RELEASED = 2  # versions a released build made, before stores recorded their scripts' hash
