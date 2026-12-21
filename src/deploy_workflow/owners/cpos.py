@@ -812,9 +812,9 @@ def _prepare_attempt_response(
         return response_path.read_bytes(), admitted, existing_auth
     if response is None:
         verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
-        if ctx.execution == "host-session" and ctx.module_id == "CP-NEWS":
+        if ctx.execution == "host-session":
             # The host supplies the response after this process exits. Seal the authority now
-            # so the retained answer goes through the same provenance check on the next launch.
+            # so every retained answer has the authority record that CP-8 history verifies.
             current.retain(_put, authority_path, ctx.seeded_admitted.to_bytes())
         response = execute(current)
         if not isinstance(response, bytes):
