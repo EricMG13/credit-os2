@@ -14,6 +14,7 @@ import {
 import {
   availableColumnsForMode,
   packColumns,
+  sameSort,
   SCREENER_PACKS,
   type ScreenerMode,
 } from "./screenerPacks";
@@ -293,8 +294,17 @@ export function useSavedViewState(
       onModeChange: (mode: ScreenerMode) => {
         setHeld((v) => ({ ...v, subView: mode, mode }));
       },
-      onViewStateChange: (columns: string[], sort: SortSpec[]) => {
-        setHeld((current) => ({ ...current, columns, sort }));
+      onViewStateChange: (columns: string[], nextSort: SortSpec[]) => {
+        setHeld((current) => {
+          const prevSort = current.sort ?? DEFAULT_SORT;
+          const sort = sameSort(prevSort, nextSort) ? prevSort : nextSort;
+          const sameColumns =
+            current.columns !== undefined &&
+            current.columns.length === columns.length &&
+            current.columns.every((col, i) => col === columns[i]);
+          if (sameColumns && sort === current.sort) return current;
+          return { ...current, columns, sort };
+        });
       },
     },
     scopeBar: {
