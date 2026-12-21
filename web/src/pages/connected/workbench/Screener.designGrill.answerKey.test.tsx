@@ -275,6 +275,7 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     const queries: string[] = [];
     let fail = false;
     let expire = false;
+    let advance = false;
     const reply = (list: QueryRow[], snapshotRevision: string) => {
       const data = {
         rows: list,
@@ -299,15 +300,16 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
       if (url.endsWith("/connected/coverage/query")) {
         const body = typeof init?.body === "string" ? init.body : "";
         queries.push(body);
-        const rev = body.includes('"snapshotRevision":"r2"') ? "r2" : "fixture";
-        if (body.includes("completeness.forecast"))
-          return Promise.resolve(reply(heatRows.slice(0, 2), rev));
+        const isFiltered = body.includes("completeness.forecast");
+        let rev = body.includes('"snapshotRevision":"r2"') ? "r2" : "fixture";
+        if (body.includes('"snapshotRevision":"r3"') || (advance && !isFiltered)) rev = "r3";
+        if (isFiltered) return Promise.resolve(reply(heatRows.slice(0, 2), rev));
         if (expire) {
           expire = false;
           const body410 = { error: "snapshot_expired", currentRevision: "r2" };
           return Promise.resolve(Response.json(body410, { status: 410 }));
         }
-        const err = Response.json({ error: "internal" }, { status: 500 });
+        const err = Response.json({ message: "" }, { status: 500 });
         return Promise.resolve(fail ? err : reply(heatRows, rev));
       }
       return Promise.resolve(new Response(null, { status: 404 }));
@@ -336,13 +338,18 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     fail = true;
     const afterFilter = queries.length;
     pick("Collective");
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(legend()).toHaveTextContent(/could not be loaded/i);
+    await screen.findByRole("button", { name: "Retry" });
+    expect(legend()).toHaveTextContent("Collective · Coverage cohort could not be loaded");
     expect(queries).toHaveLength(afterFilter + 1);
     expect(JSON.parse(queries.at(-1) ?? "{}") as unknown).toMatchObject({
       scope: { kind: "all" },
       filter: null,
     });
+    pick("Off");
+    pick("Collective");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(legend()).toHaveTextContent("Collective · Coverage cohort could not be loaded");
+    expect(queries).toHaveLength(afterFilter + 2);
     fail = false;
     fireEvent.click(retry);
     await waitFor(() => {
@@ -353,13 +360,13 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
       "data-heatmap",
       "div-2",
     );
-    expect(queries).toHaveLength(afterFilter + 2);
+    expect(queries).toHaveLength(afterFilter + 3);
     pick("Off");
     pick("Collective");
     await act(async () => {
       await Promise.resolve();
     });
-    expect(queries).toHaveLength(afterFilter + 2);
+    expect(queries).toHaveLength(afterFilter + 3);
     expire = true;
     fireEvent.click(screen.getByRole("button", { name: "Instruments" }));
     await screen.findByText("Coverage snapshot refreshed");
@@ -369,6 +376,18 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     });
     const r2 = (b: string) => b.includes('"snapshotRevision":"r2"');
     expect(queries.some((b) => r2(b) && b.includes("completeness.forecast"))).toBe(true);
+    const r2All = queries.filter((b) => {
+      const q = JSON.parse(b) as { snapshotRevision?: string; mode?: string; filter?: unknown };
+      return q.snapshotRevision === "r2" && q.mode === "instruments" && q.filter === null;
+    });
+    expect(r2All).toHaveLength(1);
+    advance = true;
+    fireEvent.click(screen.getByRole("button", { name: "Issuers" }));
+    await waitFor(() => {
+      expect(legend()).toHaveTextContent("Collective · 5 issuers across coverage");
+      expect(screen.queryByText("Updating view…")).toBeNull();
+    });
+    expect(queries.some((b) => b.includes('"snapshotRevision":"r3"'))).toBe(true);
   });
 });
 

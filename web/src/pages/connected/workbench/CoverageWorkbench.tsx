@@ -630,18 +630,20 @@ function useCollectiveCohort({
   onMode,
   q,
   rows,
+  updating,
 }: {
   mode: HeatmapMode;
   onMode: (next: HeatmapMode) => void;
   q: MonitorQuery;
   rows: readonly QueryRow[];
+  updating: boolean;
 }) {
   const { view, meta, queryMode, periodKey, getRevision, reloadRevision } = q;
   const { selection, lens, unsupported } = view;
   const recRef = selection.reference.selector;
   const recKey = selectorKey(recRef);
   const refWatchlistRev = view.revisions[1];
-  const narrowed = selection.scope.selector.kind !== "all" || filterAst(selection.filters) !== null;
+  const narrowed = selection.scope.selector.kind !== "all" || Boolean(filterAst(selection.filters));
   const needCollective = lens === "screener" && mode === "collective" && !unsupported && narrowed;
   const collectiveKey = collectiveCacheKey(
     meta.snapshotRevision,
@@ -652,16 +654,29 @@ function useCollectiveCohort({
   );
   const [cache, setCache] = useState<ReadonlyMap<string, readonly QueryRow[]>>(() => new Map());
   const [err, setErr] = useState<{ key: string; message: string } | null>(null);
+  if (err && (!needCollective || err.key !== collectiveKey)) setErr(null);
   const cached = needCollective ? cache.get(collectiveKey) : undefined;
   const error = needCollective && err?.key === collectiveKey ? err.message : null;
-  const loading = needCollective && !cached && !error;
+  const loading = needCollective && !cached && error === null;
   const resolvedRows = cached ?? [];
   let collectiveRows: readonly QueryRow[] | undefined;
-  if (mode === "collective") collectiveRows = narrowed ? resolvedRows : rows;
+  if (mode === "collective") {
+    if (narrowed) collectiveRows = resolvedRows;
+    else collectiveRows = updating ? (cache.get(collectiveKey) ?? []) : rows;
+  }
 
   useEffect(() => {
-    if (!needCollective || cached || error) return;
+    if (!needCollective || cached || error !== null) return;
     const controller = new AbortController();
+    let handoff = false;
+    const onRefresh = (next: string, freshMeta?: CoverageEnvelope<MetaPayload>) => {
+      reloadRevision(next, freshMeta);
+      if (next !== meta.snapshotRevision) {
+        handoff = true;
+        return false;
+      }
+      return true;
+    };
     const spec = monitorQuerySpec(getRevision(), {
       scope: ALL_COVERAGE,
       recommendationReference: recRef,
@@ -669,9 +684,10 @@ function useCollectiveCohort({
       mode: queryMode === "instruments" ? queryMode : undefined,
       filter: null,
     });
-    void queryWithRevisionRecovery(spec, null, reloadRevision, controller.signal)
+    void queryWithRevisionRecovery(spec, null, onRefresh, controller.signal)
       .then((reply) => {
         if (controller.signal.aborted) return;
+        if (reply.snapshotRevision !== getRevision()) reloadRevision(reply.snapshotRevision);
         const resolvedKey = collectiveCacheKey(
           reply.snapshotRevision,
           queryMode,
@@ -688,12 +704,12 @@ function useCollectiveCohort({
           next.set(resolvedKey, reply.data.rows);
           return next;
         });
-        setErr((cur) => (cur?.key === collectiveKey ? null : cur));
+        setErr(null);
       })
       .catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
-        const message =
-          cause instanceof Error ? cause.message : "Coverage cohort could not be loaded.";
+        if (controller.signal.aborted || handoff) return;
+        const raw = cause instanceof Error ? cause.message.trim() : "";
+        const message = raw.length > 0 ? raw : "Coverage cohort could not be loaded.";
         setErr({ key: collectiveKey, message });
       });
     return () => {
@@ -704,6 +720,7 @@ function useCollectiveCohort({
     cached,
     error,
     collectiveKey,
+    meta.snapshotRevision,
     getRevision,
     reloadRevision,
     recRef,
@@ -713,9 +730,9 @@ function useCollectiveCohort({
     refWatchlistRev,
   ]);
 
-  const retry = useCallback(() => {
-    setErr((cur) => (cur?.key === collectiveKey ? null : cur));
-  }, [collectiveKey]);
+  const retry = () => {
+    setErr(null);
+  };
 
   return { mode, onMode, rows: collectiveRows, loading, error, retry };
 }
@@ -914,6 +931,7 @@ function Monitor({
     onMode: setHeatmapMode,
     q,
     rows: state.rows,
+    updating: state.updating,
   });
   const ins = useMonitorInspector({
     linkedIssuer,

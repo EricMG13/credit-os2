@@ -170,7 +170,9 @@ describe("computeScreenerHeatmap (AK-CS4 & AK-CS6)", () => {
   });
 
   it.each(EXCL)("strictly excludes %s from shading", (id) => {
-    expect(run(rows((i) => patch(id, i % 2 ? "RICH" : "CHEAP")))?.cell("r0", id)).toBeNull();
+    const num = id === "rv.DM vs Peer" || id === "rv.Peer 3Y DM";
+    const vs = num ? SEQ : ["CHEAP", "RICH", "CHEAP", "RICH", "CHEAP"];
+    expect(run(rows((i) => patch(id, vs[i] ?? 0)))?.cell("r0", id)).toBeNull();
   });
 
   it("enforces floor, constants, unavailable, NR fallback, negatives, and rv.Size units", () => {
