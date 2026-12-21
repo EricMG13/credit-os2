@@ -57,13 +57,14 @@ function styleFor(scale: Scale, m: number, d: number, i: number, j: number, basi
   if (scale === "sequential") {
     const tip = `Rank ${String(i + 1)} of ${String(n)} (1 = lowest) · ${basis}`;
     if (4 * m < d) return mk("seq-0", i + 1, n, tip);
-    const [st, p] = 2 * m < d ? ["seq-1", 8] : 4 * m < 3 * d ? ["seq-2", 16] : ["seq-3", 24];
+    const st = 2 * m < d ? "seq-1" : 4 * m < 3 * d ? "seq-2" : "seq-3";
+    const p = 2 * m < d ? 8 : 4 * m < 3 * d ? 16 : 24;
     const bg = `color-mix(in srgb, var(--color-text-link) ${String(p)}%, transparent)`;
     return mk(st, i + 1, n, tip, "text-text-primary", bg);
   }
   const q = scale === "higher" ? m : d - m;
   const idx = 5 * q >= 4 * d ? 0 : 5 * q >= 3 * d ? 1 : 5 * q > 2 * d ? 2 : 5 * q > d ? 3 : 4;
-  const [step, cls] = DIV[idx] ?? DIV[2];
+  const [step, cls] = DIV[idx];
   const rank = (scale === "higher" ? n - j : i) + 1;
   return mk(step, rank, n, `Rank ${String(rank)} of ${String(n)} (1 = best) · ${basis}`, cls);
 }

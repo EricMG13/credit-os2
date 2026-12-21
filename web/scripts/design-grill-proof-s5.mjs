@@ -313,6 +313,11 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
         .locator("[title]:visible")
         .evaluateAll((els) => els.map((e) => e.title));
       assert.doesNotMatch(titles.join("\n"), /\bcomputed\b/i);
+      const panelId = await activeHeat.getAttribute("aria-controls");
+      assert.ok(panelId);
+      await page.locator(`[id=${JSON.stringify(panelId)}]`).waitFor({ state: "hidden" });
+      const fit = () => document.documentElement.scrollWidth <= window.innerWidth;
+      assert.ok(await page.evaluate(fit));
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: shot("-heatmap"), fullPage: true });
       await tbl.getByRole("checkbox", { name: "Select Beta Holdings", exact: true }).click();
@@ -320,6 +325,13 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       assert.match(await legend.innerText(), /Relative · 3 selected issuers/);
       const deltaRow = tbl.getByRole("row", { name: /Delta Logistics/ });
       assert.equal(await deltaRow.locator("[data-heatmap]").count(), 0);
+      const hdr = await tbl.getByRole("columnheader").allInnerTexts();
+      const ni = hdr.findIndex((t) => /Net leverage/.test(t));
+      assert.ok(ni >= 2);
+      const nc = (n) => tbl.getByRole("row", { name: n }).locator('[role="cell"]').nth(ni - 1);
+      for (const [n, s] of Object.entries({ Alpha: "div-2", Beta: "div-0", Gamma: "div--2" }))
+        assert.equal(await nc(new RegExp(n)).getAttribute("data-heatmap"), s);
+      assert.match((await nc(/Alpha Corp/).getAttribute("title")) ?? "", /^Rank 1 of 3/);
     } finally {
       await page.close();
     }

@@ -211,7 +211,8 @@ function HeatmapLegend(p: {
 }) {
   const noun = p.mode === "instruments" ? "instruments" : "issuers";
   const { cohortRowCount: n, basis, hasDirectional, hasSequential } = p.heatmap;
-  const scope = basis === "selected" ? `selected ${noun}` : `${noun} in current view`;
+  const word = n === 1 ? noun.slice(0, -1) : noun;
+  const scope = basis === "selected" ? `selected ${word}` : `${word} in current view`;
   const lead = `Relative · ${String(n)} ${scope}`;
   const note = p.loading
     ? "Relative · Loading…"
@@ -296,18 +297,14 @@ export function ScreenerLens(
   };
   const periodKey = p.periodKey ?? null;
   const sorted = P.sortScreenerRows(p.rows, usableSort, periodKey);
-  const heatmap = useMemo(
-    () =>
-      computeScreenerHeatmap({
-        mode: heatmapMode,
-        viewRows: sorted,
-        selectedIds,
-        columns: cols,
-        periodKey,
-        unavailableIds: new Set(p.unavailableFields?.map((field) => field.id)),
-      }),
-    [heatmapMode, sorted, selectedIds, cols, periodKey, p.unavailableFields],
-  );
+  const heatmap = computeScreenerHeatmap({
+    mode: heatmapMode,
+    viewRows: sorted,
+    selectedIds,
+    columns: cols,
+    periodKey,
+    unavailableIds: unavailable,
+  });
   const captions = useMemo(
     () => (p.mode === "instruments" ? instrumentCaptions(p.rows) : undefined),
     [p.rows, p.mode],

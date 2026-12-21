@@ -85,6 +85,7 @@ function PopoverMenu({
   const host = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<ChooserState>("closed");
+  const [focusSeq, setFocusSeq] = useState(0);
   const { reducedMotion } = useContext(MotionConfigContext);
   const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
   if (instant && state === "closing") setState("closed");
@@ -112,6 +113,9 @@ function PopoverMenu({
       container.removeEventListener("keydown", escape);
     };
   }, [open, closedState]);
+  useEffect(() => {
+    if (focusSeq > 0) trigger.current?.focus({ preventScroll: true });
+  }, [focusSeq]);
 
   return (
     <div
@@ -157,7 +161,7 @@ function PopoverMenu({
         {typeof children === "function"
           ? children(() => {
               setState(closedState);
-              trigger.current?.focus({ preventScroll: true });
+              setFocusSeq((n) => n + 1);
             })
           : children}
       </motion.ul>
@@ -166,6 +170,7 @@ function PopoverMenu({
 }
 
 function HeatmapMenu({ mode, onSet }: { mode: HeatmapMode; onSet: (m: HeatmapMode) => void }) {
+  const groupId = useId();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const on = mode !== "off";
   const onKey = (i: number, close: () => void) => (e: ReactKeyboardEvent) => {
@@ -197,32 +202,37 @@ function HeatmapMenu({ mode, onSet }: { mode: HeatmapMode; onSet: (m: HeatmapMod
       {(close) => (
         <li role="none">
           <div role="radiogroup" aria-label="Heatmap shading" className="grid gap-0.5">
-            {HEAT_OPTS.map(([value, label, note], i) => (
-              <button
-                key={value}
-                ref={(el) => {
-                  refs.current[i] = el;
-                }}
-                type="button"
-                role="radio"
-                aria-checked={mode === value}
-                tabIndex={mode === value ? 0 : -1}
-                onClick={() => {
-                  onSet(value);
-                  close();
-                }}
-                onKeyDown={onKey(i, close)}
-                className={RADIO_CLS}
-              >
-                <span className="grid">
-                  <span className="text-small font-medium text-text-primary">{label}</span>
-                  <span className="text-caption text-text-small-strong">{note}</span>
-                </span>
-                {mode === value && (
-                  <Check aria-hidden="true" className="size-4 shrink-0 text-pastel-blue-ink" />
-                )}
-              </button>
-            ))}
+            {HEAT_OPTS.map(([value, label, note], i) => {
+              const [l, n] = [`${groupId}-${value}-l`, `${groupId}-${value}-n`];
+              return (
+                <button
+                  key={value}
+                  ref={(el) => {
+                    refs.current[i] = el;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === value}
+                  aria-labelledby={l}
+                  aria-describedby={n}
+                  tabIndex={mode === value ? 0 : -1}
+                  onClick={() => {
+                    onSet(value);
+                    close();
+                  }}
+                  onKeyDown={onKey(i, close)}
+                  className={RADIO_CLS}
+                >
+                  <span className="grid">
+                    <span id={l} className="text-small font-medium text-text-primary">{label}</span>
+                    <span id={n} className="text-caption text-text-small-strong">{note}</span>
+                  </span>
+                  {mode === value && (
+                    <Check aria-hidden="true" className="size-4 shrink-0 text-pastel-blue-ink" />
+                  )}
+                </button>
+              );
+            })}
           </div>
         </li>
       )}
