@@ -119,11 +119,14 @@ it("uses the entire 1–23 rating scale and leaves NR last in both directions", 
 });
 
 it.each([2, 3])(
-  "draws units and pastel shading bands with median marks gated at n = %i",
+  "draws units and relative heatmap with median marks gated at n = %i",
   async (count) => {
-    const rows = ["6", "7", "8"].slice(0, count).map((value) => ({
+    const rows = ["6", "7", "8"].slice(0, count).map((value, i) => ({
       key: value,
       name: `Issuer ${value}`,
+      composite: ["BB+", "B", "B-"][i] ?? null,
+      status: "proposed" as const,
+      finalRecommendation: "Strong OW",
       cp1: leverage(value),
       currency: "USD",
       rv: { Size: 250, size_unit: "USD millions", mid_ytm: 6.5, mid_3y_dm: 350, Δ1M: 1.5 },
@@ -146,21 +149,29 @@ it.each([2, 3])(
     );
     const table = await screener();
     const heading = table.getByRole("button", { name: "Net leverage" });
-    expect(heading).toHaveAccessibleDescription(
-      /default unit: x.*5\.5x–7\.0x \(amber\).*7\.0x and above \(red\).*cohort median.*three or more/i,
-    );
+    expect(heading).toHaveAccessibleDescription(/default unit: x.*cohort median.*three or more/i);
+    expect(heading.getAttribute("title") ?? "").not.toMatch(/pastel shading|amber|red/i);
     const warm = table.getByRole("row", { name: /Select Issuer 6/ });
     const hot = table.getByRole("row", { name: /Select Issuer 7/ });
     expect(warm.querySelector("[data-temperature]")).toBeNull();
     expect(hot.querySelector("[data-temperature]")).toBeNull();
-    click("Display");
-    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
-    expect(within(warm).getByText("6.00x").closest('[role="cell"]')).toHaveClass(
-      "bg-pastel-amber-fill",
-    );
-    expect(within(hot).getByText("7.00x").closest('[role="cell"]')).toHaveClass(
-      "bg-pastel-red-fill",
-    );
+    expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Pastel Shading" })).toBeNull();
+    click("Heatmap");
+    fireEvent.click(screen.getByRole("radio", { name: /^Relative/ }));
+    const c = (row: HTMLElement, t: string) => within(row).getByText(t).closest('[role="cell"]');
+    const [low, mid] = [c(warm, "6.00x"), c(hot, "7.00x")];
+    const h = (el: Element | null | undefined) => el?.getAttribute("data-heatmap") ?? null;
+    expect([low, mid].map(h)).toEqual(count === 3 ? ["div-2", "div-0"] : [null, null]);
+    if (count === 3) {
+      const hi = c(table.getByRole("row", { name: /Select Issuer 8/ }), "8.00x");
+      const cl = (el: Element | null | undefined, n: string) => el?.classList.contains(n);
+      const [g, r] = ["bg-pastel-green-fill", "bg-pastel-red-fill"];
+      expect([cl(low, g), cl(hi, r), cl(c(warm, "BB+"), g)]).toEqual([true, true, true]);
+      expect([h(c(warm, "Strong OW")), cl(mid, g), cl(mid, r)]).toEqual([null, false, false]);
+    }
+    const ws = screen.getByRole("region", { name: "Screener workspace" });
+    expect(within(ws).queryByText(/\bcomputed\b/i)).toBeNull();
     expect(within(warm).getByText("6.00x")).toBeVisible();
     expect(table.queryAllByRole("img", { name: marks }).map((mark) => mark.textContent)).toEqual(
       count === 3 ? ["▽", "○", "△"] : [],

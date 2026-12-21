@@ -1,4 +1,3 @@
-import { temperatureBandLabels, temperatureMark, type CreditBands } from "@/utils/creditColour";
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
@@ -89,7 +88,7 @@ const bottomNull = <T>(a: T | null, b: T | null, d: SortDirection, c: (x: T, y: 
   if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
   return (d === "desc" ? -1 : 1) * c(a, b);
 };
-const rankOf = (v: Scalar) => {
+export const rankOf = (v: Scalar) => {
   if (typeof v === "number") return Number.isInteger(v) && v >= 1 && v <= 23 ? v : null;
   if (typeof v !== "string") return null;
   const s = v
@@ -112,7 +111,7 @@ const cmpText = (a: number | string, b: number | string) => {
   return typeof b === "string" ? strCmp(a, b) : 1;
 };
 const SCI = /^([+\-−–]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/;
-const decOf = (v: Scalar) => {
+export const decOf = (v: Scalar) => {
   const s = v == null ? "" : String(v).trim();
   const m = SCI.exec(s);
   if (!m) return readDecimal(s);
@@ -222,12 +221,6 @@ export function screenerUnit(row: QueryRow, col: ScreenerColumn, period: string 
   const stated = col.id.startsWith("rv.") ? readRv(row.units, col.id) : row.units?.[col.id];
   return stated ?? col.unit;
 }
-const TEMP: Record<string, Parameters<typeof temperatureMark>[0]> = {
-  "cp1.ratio.net_lev": "netLeverage",
-  "cp1.ratio.gross_lev": "grossLeverage",
-  "cp1.ratio.int_cov": "interestCover",
-  "covenant.headroom_pct": "covenantHeadroom",
-};
 export const DESK_RV_HELP =
   "From the desk's RV sheet as saved. It depends on the sheet's filters and settings at that time. Not a Credit OS calculation.";
 // The desk four are Instruments only: every Issuers-mode column feeds the compare delta
@@ -240,18 +233,15 @@ export const DESK_RV_IDS: readonly string[] = [
 ];
 /** Columns drawn against a fixed 1 to 5 scale; the header shows it beside the label. */
 export const SCALE_1_5 = new Set(["rec.credit_score", "rec.valuation_score"]);
-export function screenerColumnHelp({ id, unit }: ScreenerColumn, bands?: CreditBands) {
+export function screenerColumnHelp({ id, unit }: ScreenerColumn) {
   if (DESK_RV_IDS.includes(id)) return DESK_RV_HELP;
   if (id === "rating.rank") return "Composite of the agency ratings.";
   if (id === "rv.Size") return "Size in the instrument’s currency and reported scale.";
-  const metric = TEMP[id];
-  const scale = SCALE_1_5.has(id) ? "Scale 1–5. " : "";
-  const labels = metric && temperatureBandLabels(metric, bands);
+  const scale = SCALE_1_5.has(id) ? "Scale 1–5." : "";
   return (
     [
-      scale && scale.trim(),
+      scale,
       unit && `Default unit: ${unit}.`,
-      labels && `Pastel shading marks ${labels.warm} (amber) or ${labels.hot} (red).`,
       id === "cp1.ratio.net_lev" &&
         "△ above · ▽ below · ○ at the cohort median (three or more issuers).",
     ]
@@ -259,24 +249,9 @@ export function screenerColumnHelp({ id, unit }: ScreenerColumn, bands?: CreditB
       .join(" ") || undefined
   );
 }
-function shadeOf(id: string, status: QueryRow["status"], text: string, level?: "warm" | "hot") {
-  const prop = id === "rec.final" && status === "proposed";
-  const clr = id === "clearance.status";
-  const red = (prop && text.endsWith("UW")) || (clr && /^(Restricted|Blocked)$/.test(text));
-  if (level === "hot" || red) return "bg-pastel-red-fill text-pastel-red-ink";
-  if (level === "warm") return "bg-pastel-amber-fill text-pastel-amber-ink";
-  if ((prop && text.endsWith("OW")) || (clr && /^(Cleared|Approved)$/.test(text)))
-    return "bg-pastel-green-fill text-pastel-green-ink";
-  return prop && text === "MW" ? "bg-pastel-blue-fill text-pastel-blue-ink" : "";
-}
-export function screenerCell(
-  row: QueryRow,
-  col: ScreenerColumn,
-  pk: string | null,
-  bands?: CreditBands,
-) {
+export function screenerCell(row: QueryRow, col: ScreenerColumn, pk: string | null) {
   const raw = readScreenerField(row, col.field, pk);
-  if (raw == null || raw === "") return { text: "–", computed: false, mark: null, shade: "" };
+  if (raw == null || raw === "") return { text: "–", computed: false };
   const sRaw = String(raw).trim();
   const sci = SCI.test(sRaw) ? decOf(sRaw) : null;
   const num = sci ? decimalText(sci.n, sci.places) : sRaw;
@@ -287,25 +262,17 @@ export function screenerCell(
   const text = serviceText(
     shown ?? (col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–"),
   );
-  const tk = TEMP[col.id];
-  const okT = tk && text !== "–" && u?.toLowerCase() === (tk === "covenantHeadroom" ? "pp" : "x");
-  const mark = okT ? temperatureMark(tk, num, bands) : null;
-  return {
-    text,
-    computed: text !== "–" && cell?.origin === "computed",
-    mark,
-    shade: shadeOf(col.id, row.status, text, mark?.level),
-    ratioCell: cell,
-  };
+  return { text, computed: text !== "–" && cell?.origin === "computed", ratioCell: cell };
 }
-export function screenerSeries(row: QueryRow, col: ScreenerColumn): (number | null)[] {
-  if (!col.field.startsWith("cp1.ratio.")) return [];
-  const k = col.field.slice(10);
-  const src = row.cp1?.series ?? row.series;
-  const pts = [k, ...(ALIAS[k] ?? [])].map((n) => src?.[n]).find(Boolean) ?? [];
-  return pts.map((pt) => {
-    const n = pt.value != null && pt.value !== "" ? Number(pt.value) : NaN;
-    return Number.isFinite(n) ? n : null;
+export function sameSort(
+  a: readonly SortSpec[] | undefined,
+  b: readonly SortSpec[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((s, i) => {
+    const other = b[i];
+    return other !== undefined && s.field === other.field && s.dir === other.dir;
   });
 }
 function rowComparator(col: ScreenerColumn, dir: SortDirection, pk: string | null) {
