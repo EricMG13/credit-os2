@@ -135,18 +135,19 @@ def _issuer_run_label(
     *,
     include_private: bool,
 ) -> tuple[str | None, bool]:
+    folded = issuer_name.casefold()
+    if issuer_key.startswith("name:") and not include_private:
+        vis = iq_tools._visible_issuers(refs, include_private=False)
+        if sum(1 for pub, _ in vis if pub.key == issuer_key) == 1:
+            return "public", False
+        return None, any(pub.name.casefold() == folded for pub, _ in vis)
     groups = inputs.issuers(refs)
-    issuer = groups.get(issuer_key)
-    if issuer is not None:
+    if (issuer := groups.get(issuer_key)) is not None:
         lbl = "private" if any(r.label != "public" for r in issuer.runs) else "public"
         return lbl, False
-    if not issuer_key.startswith("name:"):
-        return None, False
-    folded = issuer_name.casefold()
-    if include_private:
+    if issuer_key.startswith("name:"):
         return None, any(g.name.casefold() == folded for g in groups.values())
-    vis = iq_tools._visible_issuers(refs, include_private=False)
-    return None, any(pub.name.casefold() == folded for pub, _ in vis)
+    return None, False
 
 
 def _draft_args(args: Mapping[str, Any]) -> tuple[str, str, str, tuple[int, ...], str | None]:

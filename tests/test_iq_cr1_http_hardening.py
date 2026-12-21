@@ -326,7 +326,13 @@ def test_wb5_topics_public_key_for_reverse_mixed_and_private_issuers(cr1_case: A
 
 
 def test_propose_draft_rejects_colliding_library_name_with_generic_refusal(cr1_case: Any) -> None:
-    c = cr1_case()
+    c = cr1_case(listen=False)
+    with closing(library_store.open_db(c.layout.engine / "library")) as ldb, ldb:
+        ldb.execute(
+            "UPDATE runs SET case_kind='private', issuer_id=NULL, issuer_name='Secret Co', "
+            "recorded_name='Secret Co' WHERE folder='N1'"
+        )
+    c.serve()
     spub, aid = _new(c), c.sessions["admin"][0].id
     _, t2 = _tool_deps(c)
     pr = {t.name: t for t in iq_tools_s2.tools(t2)}["propose_run_draft"].run
@@ -339,10 +345,12 @@ def test_propose_draft_rejects_colliding_library_name_with_generic_refusal(cr1_c
         res = pr(_req(raw_name), pub_ctx)
         assert res.label == "public" and res.text == "Invalid run draft request."
     q_res, n_res = pr(_req("Example Q"), pub_ctx), pr(_req("NoSuchIssuer"), pub_ctx)
-    q_body, n_body = json.loads(q_res.text), json.loads(n_res.text)
-    assert q_res.label == n_res.label == "public"
-    assert (q_body["created"], q_body["label"], q_body["state"]) == (True, "public", "draft")
-    assert (n_body["created"], n_body["label"], n_body["state"]) == (True, "public", "draft")
+    s_res = pr(_req("Secret Co"), pub_ctx)
+    q_body, n_body, s_body = json.loads(q_res.text), json.loads(n_res.text), json.loads(s_res.text)
+    assert q_res.label == n_res.label == s_res.label == "public"
+    assert s_res.text != "Reading this would turn the chat private."
+    for body in (q_body, n_body, s_body):
+        assert (body["created"], body["label"], body["state"]) == (True, "public", "draft")
     with closing(sqlite3.connect(c.layout.engine / "library" / "library.db")) as ldb:
         digs = dict(ldb.execute("SELECT folder, delivery_sha256 FROM runs").fetchall())
     att = f"POST /sessions/{spub}/run-drafts/{q_body['draftId']}/attach"
@@ -352,7 +360,7 @@ def test_propose_draft_rejects_colliding_library_name_with_generic_refusal(cr1_c
             db, aid, "copilot-luna-xhigh", context_bytes=0, label="private", now=NOW
         ).id
     priv_ctx = runner.ToolContext(aid, spriv, "private", ())
-    for raw_name in ("Example Q", "example q"):
+    for raw_name in ("Example Q", "example q", "secret co"):
         res = pr(_req(raw_name), priv_ctx)
         assert res.label == "public" and res.text == "Invalid run draft request."
     with chat_store.ChatStore(c.folder).read() as db:
@@ -360,5 +368,5 @@ def test_propose_draft_rejects_colliding_library_name_with_generic_refusal(cr1_c
             "SELECT issuer_key FROM iq_run_drafts WHERE session_id=? ORDER BY issuer_key",
             (spub,),
         ).fetchall()
-        assert pub_keys == [("name:Example Q",), ("name:NoSuchIssuer",)]
+        assert pub_keys == [("name:Example Q",), ("name:NoSuchIssuer",), ("name:Secret Co",)]
         assert not db.execute("SELECT 1 FROM iq_run_drafts WHERE session_id=?", (spriv,)).fetchone()
