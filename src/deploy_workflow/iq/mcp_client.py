@@ -155,13 +155,14 @@ def _dns_worker_loop() -> None:
             except BaseException as error:
                 box.error = error
                 dying = True
-                raise
             finally:
                 if dying:
                     _remove_dns_worker(me)
                 box.done.set()
                 _DNS_QUEUE.task_done()
                 _DNS_SEMAPHORE.release()
+            if dying:
+                return
     finally:
         _remove_dns_worker(me)
 
@@ -298,22 +299,19 @@ def _post(
 
 
 _TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
-_QUOTED = r"\x22(?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\[\x20-\x7e])*\x22"
-_PARAM = re.compile(rf"{_TOKEN}=(?:{_TOKEN}|{_QUOTED})", re.ASCII)
+_QUOTED = r'"(?:[^"\\\x00-\x1f\x7f]|\\[\x20-\x7e])*"'
+_PARAM_RE = rf"{_TOKEN}=(?:{_TOKEN}|{_QUOTED})"
+_MEDIA_TYPE = re.compile(rf"({_TOKEN}/{_TOKEN})(?: *; *{_PARAM_RE})*", re.ASCII)
 
 
 def _media_type(content_type: str | None) -> str:
-    if (
-        content_type is None
-        or "," in content_type
-        or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in content_type)
-    ):
+    if content_type is None or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in content_type):
         raise McpRefused("unsupported_reply")
-    media, *params = content_type.split(";")
-    media = media.strip(" ").lower()
+    match = _MEDIA_TYPE.fullmatch(content_type.strip(" "))
+    if match is None:
+        raise McpRefused("unsupported_reply")
+    media = match.group(1).lower()
     if media not in (_JSON, _STREAM):
-        raise McpRefused("unsupported_reply")
-    if any(_PARAM.fullmatch(param.strip(" ")) is None for param in params):
         raise McpRefused("unsupported_reply")
     return media
 

@@ -314,17 +314,32 @@ def test_cr3_01_temp_shadowing_and_wrong_at_refuse_authorisation(tmp_path):
 
 def test_cr3_02_obs_fold_ctl_and_bare_param_refused():
     body = b'{"jsonrpc":"2.0","id":"req-1","result":{"tools":[]}}'
+    sse_body = b"data: " + body + b"\n\n"
     bad = (
         "application/json; charset=utf-8\r\n text/plain",
         "application/json; text/plain",
         "application/json; a=1; text/plain",
+        "application/json;",
+        "; text/plain",
         "application/json\x00",
+        "application/json; x=\xe9",
     )
     for content_type in bad:
         with pytest.raises(mcp_client.McpRefused, match="^unsupported_reply$"):
             mcp_client.list_tools(SERVER, Net([Reply(200, content_type, body)]).wire(["req-1"]))
-    ok = Net([Reply(200, 'application/json; charset="utf-8"', body)]).wire(["req-1"])
-    assert mcp_client.list_tools(SERVER, ok) == '{"notes":[],"tools":[]}'
+    for ct, raw in (
+        ('application/json; charset="utf-8"', body),
+        ('application/json; profile="a;b"', body),
+        ('text/event-stream; profile="a;b"', sse_body),
+    ):
+        resp = _http_response([("Content-Type", ct)], raw)
+        wire = mcp_client.Wire(
+            lambda _host: ["93.184.216.34"],
+            lambda _target, r=resp: _RawConnection(r),
+            lambda: 100.0,
+            lambda: "req-1",
+        )
+        assert mcp_client.list_tools(SERVER, wire) == '{"notes":[],"tools":[]}'
 
 
 def test_cr3_03_out_of_range_decimal_exponents_return_bad_reply():
@@ -362,3 +377,18 @@ def test_cr3_04_unlisted_resolver_exception_preserves_workers_without_stderr(cap
     assert [thread.ident for thread in mcp_client._DNS_THREADS] == before
     assert all(thread.is_alive() for thread in mcp_client._DNS_THREADS)
     assert "secret-host" not in capsys.readouterr().err
+
+    class _WorkerFatal(BaseException):
+        pass
+
+    def fatal(_host: str) -> list[str]:
+        raise _WorkerFatal("secret-fatal")
+
+    fatal_wire = mcp_client.Wire(fatal, Net().connect, time.monotonic, lambda: "req-1")
+    with pytest.raises(_WorkerFatal, match="^secret-fatal$"):
+        mcp_client.list_tools(SERVER, fatal_wire)
+    dying = [thread for thread in before if thread not in mcp_client._DNS_THREADS]
+    assert len(dying) == 1
+    dying[0].join(timeout=1.0)
+    assert not dying[0].is_alive()
+    assert "secret-fatal" not in capsys.readouterr().err
