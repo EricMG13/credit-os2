@@ -651,6 +651,35 @@ def normal_hash(listed: str) -> str:
     return text.strip().lower()
 
 
+def _source_path_parts(name: str) -> list[str]:
+    parts = name.split("/")
+    if any(char in name for char in "\\:\x00") or any(
+        not part or part.startswith(".") for part in parts
+    ):
+        return []
+    return parts
+
+
+def _pdf_text_pin(workflow: object, name: str) -> tuple[str, str] | None:
+    if not isinstance(workflow, dict):
+        return None
+    try:
+        raw_sha = workflow["sources"][name]["sha256"]
+        pin = workflow["source_text_pins"][name]
+        text_sha = pin["sha256"]
+    except (KeyError, TypeError):
+        return None
+    if (
+        pin == {"path": f"source-text/{name}", "sha256": text_sha}
+        and isinstance(raw_sha, str)
+        and isinstance(text_sha, str)
+        and re.fullmatch(r"[0-9a-f]{64}", raw_sha)
+        and re.fullmatch(r"[0-9a-f]{64}", text_sha)
+    ):
+        return raw_sha, text_sha
+    return None
+
+
 class Pages:
     """Source-text files of one run, read once each, with the run's inventory."""
 
@@ -689,8 +718,7 @@ class Pages:
 def is_file_name(name: str) -> bool:
     """An inventory name is a bare file name: it cannot leave source-text/ (no separator, no drive
     prefix such as C:x, which replaces the folder on Windows)."""
-    forbidden = ("/", "\\", "\x00", ":", "..")
-    return bool(name) and not any(part in name for part in forbidden)
+    return "/" not in name and bool(_source_path_parts(name))
 
 
 def issuer_chip(loc: Locator, line: int, quote: str | None, pages: Pages) -> dict[str, Any]:

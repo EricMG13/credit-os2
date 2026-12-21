@@ -53,6 +53,7 @@ from deploy_vii.model.metrics import _ratio
 from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages, raise_pypdf_error
 from deploy_vii.preparation import (
     NS,
+    OCR_MISSING,
     REL,
     WorkbookBudget,
     last_ocr_had_failure,
@@ -785,8 +786,7 @@ def _workbook_pages(raw: bytes) -> list[str]:
 # the name makes them page records (.jsonl): the same bytes give the same pages. A run read each
 # source once to prepare and once more for every module, and the connected reader once for every
 # report opened (about 9.6 s for a 250-page PDF each time; VERIFICATION.md 2026-11-18). The least
-# recently read go once the kept text passes the limit. Kept in memory only: text kept on disk
-# would be read back unchecked.
+# recently read go once the kept text passes the limit.
 class _PageTextCache(OrderedDict[tuple[str, bool, bool], tuple[str, ...]]):
     """In-memory page-text LRU; clearing it also resets transient OCR retry counters."""
 
@@ -853,6 +853,10 @@ def _transient_ocr_failure(raw: bytes, pages: Sequence[str], *, ocr_failed: bool
     return raw.startswith(b"%PDF") and (ocr_failed or any("OCR failed:" in page for page in pages))
 
 
+class _FailedOcrPages(tuple[str, ...]):
+    """A cached fallback that must never become a persistent pin."""
+
+
 def _record_page_cache(
     key: tuple[str, bool, bool], pages: tuple[str, ...], *, transient_failure: bool
 ) -> None:
@@ -871,20 +875,39 @@ def _record_page_cache(
     else:
         _OCR_TRANSIENT_FAILURES.pop(key, None)
     if cache:
-        _PAGE_TEXT[key] = pages
+        _PAGE_TEXT[key] = _FailedOcrPages(pages) if transient_failure else pages
+        _PAGE_TEXT.move_to_end(key)
         chars = sum(len(page) for texts in _PAGE_TEXT.values() for page in texts)
         while chars > _PAGE_TEXT_CHARS and len(_PAGE_TEXT) > 1:
             chars -= sum(map(len, _PAGE_TEXT.popitem(last=False)[1]))
 
 
+def _page_cache_key(name: str, raw: bytes) -> tuple[str, bool, bool]:
+    return hashlib.sha256(raw).hexdigest(), name.endswith(".jsonl"), name.lower().endswith(".csv")
+
+
+def seed_page_cache(name: str, raw: bytes, pages: Sequence[str]) -> None:
+    """Reuse an already verified extract under the original source's cache key."""
+    key = _page_cache_key(name, raw)
+    with _PAGE_TEXT_LOCK:
+        _record_page_cache(key, tuple(pages), transient_failure=False)
+
+
 def _pages(name: str, raw: bytes) -> list[str]:
     """The pages of a source, read once for the same bytes; transient OCR errors retry briefly."""
-    key = (hashlib.sha256(raw).hexdigest(), name.endswith(".jsonl"), name.lower().endswith(".csv"))
+    return pages_with_status(name, raw)[0]
+
+
+def pages_with_status(name: str, raw: bytes) -> tuple[list[str], bool]:
+    """Return the pages and whether incomplete OCR rules out a persistent pin."""
+    key = _page_cache_key(name, raw)
     with _PAGE_TEXT_LOCK:
         kept = _PAGE_TEXT.get(key)
         if kept is not None:
             _PAGE_TEXT.move_to_end(key)
-            return list(kept)
+            return list(kept), isinstance(kept, _FailedOcrPages) or any(
+                OCR_MISSING in page for page in kept
+            )
     reset_last_ocr_failure()
     pages = tuple(_read_pages(name, raw))  # outside the lock: one long file holds up no other
     transient_failure = _transient_ocr_failure(
@@ -892,7 +915,7 @@ def _pages(name: str, raw: bytes) -> list[str]:
     )
     with _PAGE_TEXT_LOCK:
         _record_page_cache(key, pages, transient_failure=transient_failure)
-    return list(pages)
+    return list(pages), transient_failure or any(OCR_MISSING in p for p in pages)
 
 
 def _read_pages(name: str, raw: bytes) -> list[str]:

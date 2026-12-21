@@ -134,6 +134,8 @@ def read_inside(folder: Path, relative: str) -> bytes:
     hidden = any(not part or part.startswith(".") for part in parts)
     if "\\" in relative or "\x00" in relative or hidden:
         raise Refused(f"{relative!r} is not a path inside the run")
+    if folder.is_symlink() or folder.is_junction():
+        raise Refused(f"{relative} is inside a linked folder")
     path = folder
     for part in parts:
         path = path / part
@@ -141,7 +143,7 @@ def read_inside(folder: Path, relative: str) -> bytes:
             mode = os.lstat(path).st_mode
         except (OSError, UnicodeEncodeError) as error:  # a lone surrogate has no file name
             raise Refused(f"{relative} is missing") from error
-        if stat.S_ISLNK(mode):
+        if stat.S_ISLNK(mode) or path.is_junction():
             raise Refused(f"{relative} is a link")
     if not stat.S_ISREG(mode):
         raise Refused(f"{relative} is not a file")
