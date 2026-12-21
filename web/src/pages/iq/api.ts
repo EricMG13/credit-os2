@@ -9,6 +9,8 @@ export type Failure = {
   current?: SessionReply;
   matchedCount?: number;
   scanIncomplete?: boolean;
+  missingPoints?: readonly string[];
+  chain?: unknown;
 };
 
 type Label = "public" | "private";
@@ -83,6 +85,16 @@ function failureFor(status: number, body: unknown): IqApiError {
   if (status === 409 && error === "private_figure_warning") {
     if (typeof reply.matchedCount === "number") failure.matchedCount = reply.matchedCount;
     if (typeof reply.scanIncomplete === "boolean") failure.scanIncomplete = reply.scanIncomplete;
+  }
+  if (status === 409 && error === "view_first_required" && Array.isArray(reply.missingPoints)) {
+    failure.missingPoints = reply.missingPoints.filter((x): x is string => typeof x === "string");
+  }
+  if (
+    ((status === 409 && (error === "view_first_required" || error === "revision_conflict")) ||
+      (status === 402 && error === "stopped")) &&
+    reply.chain !== undefined
+  ) {
+    failure.chain = reply.chain;
   }
   return new IqApiError(failure);
 }

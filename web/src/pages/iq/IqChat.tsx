@@ -16,6 +16,11 @@ import {
   type Failure,
   type SessionReply,
 } from "./api";
+import {
+  type ChainMode, type ChainPlanReply, type ChainReply, checkEvidence, continueChain,
+  createRunDraft, type EvidenceOutcome, type EvidenceReply, listChains, listRunDrafts, planChain,
+  recordViewFirst, type RunDraftReply, startChain, type ViewFirstPoint,
+} from "./apiV2";
 import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
@@ -25,6 +30,7 @@ import { DraftsList } from "./DraftsList";
 import { MessageList } from "./MessageList";
 import { PrivateCard } from "./PrivateCard";
 import { QueryNotices } from "./QueryNotices";
+import { WorkflowCards, type WorkflowAction } from "./WorkflowCards";
 import {
   IQ_OFF_TITLE,
   OPENING_EMPTY_NOTICE,
@@ -54,7 +60,26 @@ type PendingPrivate = {
   topicIds: readonly string[];
   clearComposer: boolean;
   created: boolean;
+  warn?: { matchedCount: number; scanIncomplete: boolean };
 };
+const INIT_WF = {
+  chains: null as { id: string; items: readonly ChainReply[] } | null,
+  drafts: null as { id: string; items: readonly RunDraftReply[] } | null,
+  ev: null as EvidenceReply | null,
+  plan: null as ChainPlanReply | null,
+  mode: "auto" as ChainMode,
+  vf: null as { chainId: string; missingPoints: readonly ViewFirstPoint[] } | null,
+  busy: false,
+  err: null as string | null,
+  priv: null as
+    | { kind: "start"; plan: ChainPlanReply }
+    | { kind: "continue"; chain: ChainReply }
+    | null,
+};
+type WfState = typeof INIT_WF;
+const upsert = <T extends { id: string }>(
+  p: { id: string; items: readonly T[] } | null, id: string, v: T,
+) => ({ id, items: p?.id === id ? [...p.items.filter((x) => x.id !== v.id), v] : [v] });
 type SessionLoad =
   { ok: true; id: string; session: SessionReply } | { ok: false; id: string; failure: Failure };
 
@@ -199,6 +224,7 @@ export function IqChat({
   const menuActionRef = useRef<((action: MenuAction) => boolean) | null>(null);
   const menuListId = useId();
   const [pendingPrivate, setPendingPrivate] = useState<PendingPrivate | null>(null);
+  const [wf, setWf] = useState<WfState>(INIT_WF);
   const [notFound, setNotFound] = useState(false);
   const [adminReadNeeded, setAdminReadNeeded] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
@@ -224,6 +250,7 @@ export function IqChat({
       setPickedTopics([]);
       setPickedSkills([]);
       setPendingPrivate(null);
+      setWf(INIT_WF);
       setNotFound(false);
       setAdminReadNeeded(false);
       setIqOff(null);
@@ -262,6 +289,32 @@ export function IqChat({
   }
 
   const activeId = session?.id ?? sessionId;
+  const chains = session && wf.chains?.id === session.id ? wf.chains.items : [];
+  const runDrafts = session && wf.drafts?.id === session.id ? wf.drafts.items : [];
+  const wfSid = session?.id ?? null;
+  const wfKey = session ? session.rev + session.lastSeq : 0;
+  useEffect(() => {
+    if (!wfSid) return;
+    const ac = new AbortController();
+    const load = <T,>(p: Promise<T>, set: (v: T) => void, k: "chains" | "drafts") => {
+      void p.then(
+        (r) => { if (!ac.signal.aborted) set(r); },
+        (e: unknown) => {
+          if (ac.signal.aborted) return;
+          if (!isFailure(e) || (e.status !== 404 && e.error !== "iq_unavailable"))
+            console.warn(k, e);
+          setWf((w) => ({ ...w, [k]: { id: wfSid, items: [] } }));
+        },
+      );
+    };
+    load(listChains(wfSid, ac.signal), (r) => {
+      setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
+    }, "chains");
+    load(listRunDrafts(wfSid, ac.signal), (r) => {
+      setWf((w) => ({ ...w, drafts: { id: wfSid, items: r.drafts } }));
+    }, "drafts");
+    return () => { ac.abort(); };
+  }, [wfSid, wfKey]);
   const hasOpeningMessage = session?.messages.some((msg) => msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
   const summarising =
@@ -492,12 +545,17 @@ export function IqChat({
       if (
         isFailure(error) &&
         error.status === 409 &&
-        error.error === "label_would_rise" &&
+        (error.error === "label_would_rise" || error.error === "private_figure_warning") &&
         sentRev !== undefined
       ) {
         const targetId = created?.id ?? session?.id;
         if (targetId) {
+          const isWarn = error.error === "private_figure_warning";
           if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
+          if (fallbackSession && isWarn) {
+            setJustCreatedId(targetId);
+            navigate(`/iq/s/${encodeURIComponent(targetId)}`);
+          }
           setPendingPrivate({
             sessionId: targetId,
             rev: sentRev,
@@ -505,6 +563,14 @@ export function IqChat({
             topicIds,
             clearComposer,
             created: created !== null,
+            ...(isWarn
+              ? {
+                  warn: {
+                    matchedCount: error.matchedCount ?? 0,
+                    scanIncomplete: error.scanIncomplete ?? false,
+                  },
+                }
+              : {}),
           });
           return;
         }
@@ -522,27 +588,27 @@ export function IqChat({
   async function confirmPrivate() {
     if (!pendingPrivate || sending) return;
     const current = pendingPrivate;
+    const isWarn = current.warn !== undefined;
     const token = epochRef.current;
     setSending(true);
     setNotice(null);
     try {
       const sent = await sendMessage(current.sessionId, {
-        rev: current.rev,
-        text: current.text,
+        rev: current.rev, text: current.text,
         ...(current.topicIds.length > 0 ? { topicIds: [...current.topicIds] } : {}),
-        acceptPrivate: true,
+        ...(isWarn ? { acknowledgePrivateWarning: true } : { acceptPrivate: true }),
       });
       if (epochRef.current !== token) return;
       applySentTurn(current.sessionId, current.text, sent, {
         clearComposer: current.clearComposer,
-        forcePrivate: true,
-        navigateToCreated: current.created,
+        ...(!isWarn ? { forcePrivate: true } : {}),
+        navigateToCreated: !isWarn && current.created,
       });
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       setPendingPrivate(null);
       const kept = await applySendFailure(error, token);
-      if (current.created && kept && epochRef.current === token) {
+      if (!isWarn && current.created && kept && epochRef.current === token) {
         setJustCreatedId(current.sessionId);
         navigate(`/iq/s/${encodeURIComponent(current.sessionId)}`);
       }
@@ -554,6 +620,7 @@ export function IqChat({
   function startSeparateChat() {
     const wasCreatedInline = pendingPrivate?.created ?? false;
     setPendingPrivate(null);
+    setWf((w) => ({ ...w, priv: null }));
     setNotice(null);
     if (wasCreatedInline && !sessionId) {
       setSession(null);
@@ -563,6 +630,116 @@ export function IqChat({
       setPickedSkills([]);
     }
     navigate("/iq");
+  }
+
+  async function runWfAct(a: WorkflowAction, accept: boolean) {
+    const tok = epochRef.current;
+    const put = (u: Partial<WfState> | ((w: WfState) => WfState)) => {
+      if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
+    };
+    const upCh = (sid: string, ch: ChainReply, clr = false) => {
+      put((w) => ({
+        ...w, priv: null, plan: clr ? null : w.plan,
+        vf: w.vf?.chainId === ch.id ? null : w.vf, chains: upsert(w.chains, sid, ch),
+      }));
+    };
+    const cont = (c: ChainReply) => {
+      const idx = c.steps.find(
+        (s) =>
+          (s.state === "queued" || s.state === "needs_you" || s.state === "stopped") &&
+          s.dependsOn.every((d) => c.steps[d]?.state === "ready"),
+      )?.idx;
+      return continueChain(c.sessionId, c.id, {
+        rev: c.rev, confirmStepIdx: c.mode === "grill" ? idx : undefined,
+        acceptPrivate: accept || undefined,
+      }).then((r) => r.chain);
+    };
+    const vfCh = a.kind === "vf" ? chains.find((x) => x.id === a.chainId) : undefined;
+    const src = a.kind === "start" ? a.plan : a.kind === "rerun" ? a.chain : null;
+    const sk = src ? [...new Set(src.steps.map((s) => s.skillId))] : pickedSkills.map((s) => s.id);
+    const tp = src
+      ? [...new Set(src.steps.flatMap((s) => (s.topicKey ? [s.topicKey] : [])))]
+      : pickedTopics.map((t) => t.key);
+    const t0 = pickedTopics[0];
+    const dk = t0?.key ?? chains[0]?.steps[0]?.topicKey;
+    const sid0 = a.kind === "continue" || a.kind === "rerun"
+      ? a.chain.sessionId : a.kind === "vf" ? (vfCh?.sessionId ?? session?.id) : session?.id;
+    if ((a.kind === "check" && !t0) || (a.kind === "draft" && !dk) || (a.kind === "vf" && !sid0))
+      return;
+    if (["plan", "files", "gap"].includes(a.kind) && (!sk.length || !tp.length)) return;
+    const priv = a.kind === "start" || a.kind === "continue" ? a : null;
+    const cid = a.kind === "continue" ? a.chain.id : a.kind === "vf" ? a.chainId : undefined;
+    put({ busy: true, err: null });
+    try {
+      let sid = sid0;
+      if (!sid) {
+        const c = await createSession();
+        if (epochRef.current !== tok) return;
+        setJustCreatedId(c.id);
+        setSession((p) => p ?? sessionFromCreated(c));
+        navigate(`/iq/s/${encodeURIComponent(c.id)}`);
+        sid = c.id;
+      }
+      if (a.kind === "continue") upCh(sid, await cont(a.chain));
+      else if (a.kind === "check" && t0)
+        put({ ev: await checkEvidence(sid, { issuerKey: t0.key }), plan: null });
+      else if (a.kind === "draft" && dk) {
+        const purpose = pickedSkills.some((s) => s.id.startsWith("earnings"))
+          ? "earnings_update"
+          : pickedSkills.some((s) => s.id === "covenants")
+            ? "covenant_refinancing"
+            : pickedSkills.some((s) => s.id === "relative-value")
+              ? "relative_value"
+              : "lite_credit_assessment";
+        const d = await createRunDraft(sid, { issuerKey: dk, purpose });
+        put((w) => ({ ...w, drafts: upsert(w.drafts, sid, d) }));
+      } else if (a.kind === "vf") {
+        for (const [point, text] of Object.entries(a.values) as [ViewFirstPoint, string][]) {
+          await recordViewFirst(sid, {
+            point, text, chainId: a.chainId, thesisVersionId: vfCh?.thesisVersionId ?? undefined,
+          });
+          if (epochRef.current !== tok) return;
+        }
+        put({ vf: null });
+        if (vfCh) upCh(sid, await cont(vfCh));
+      } else {
+        const oc: EvidenceOutcome | undefined = a.kind === "files"
+          ? "use_files" : a.kind === "gap" ? "use_run_with_gap"
+            : (src?.evidenceOutcome ?? wf.ev?.outcome);
+        const b = { skills: sk, topics: tp, mode: src ? src.mode : wf.mode, evidenceOutcome: oc };
+        if (a.kind === "start") {
+          const st = await startChain(sid, {
+            ...b, thesisVersionId: a.plan.thesisVersionId ?? undefined,
+            acceptPrivate: accept || undefined,
+          });
+          upCh(sid, st, true);
+        } else put({ plan: await planChain(sid, b) });
+      }
+    } catch (e: unknown) {
+      if (epochRef.current !== tok) return;
+      if (!isFailure(e)) {
+        console.warn("IQ workflow request failed", e);
+        put({ err: "The workflow request could not be completed." });
+      } else {
+        if (e.chain) {
+          const ch = e.chain as ChainReply;
+          put((w) => ({ ...w, chains: upsert(w.chains, ch.sessionId, ch) }));
+        }
+        if (e.error === "label_would_rise" && priv) put({ priv });
+        else if (e.error === "view_first_required" && cid)
+          put({ vf: { chainId: cid, missingPoints: (e.missingPoints ?? []) as ViewFirstPoint[] } });
+        else if (e.error === "iq_unavailable" || isPageMissingFailure(e) || e.error === "stopped")
+          await applySendFailure(e, tok);
+        else put({ err: e.message });
+      }
+    } finally { put({ busy: false }); }
+  }
+
+  function handleWfAction(a: WorkflowAction, accept = false) {
+    if (a.kind === "warn_send") void confirmPrivate();
+    else if (a.kind === "warn_cancel") setPendingPrivate(null);
+    else if (a.kind === "mode") setWf((w) => ({ ...w, mode: a.mode }));
+    else if (!wf.busy) void runWfAct(a, accept);
   }
 
   function handlePick(item: PickedTopic | PickedSkill, a: number, b: number) {
@@ -683,6 +860,7 @@ export function IqChat({
       </div>
     );
   }
+  const locked = continuing || summarising || pendingPrivate !== null || wf.priv !== null;
 
   return (
     <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6">
@@ -721,11 +899,35 @@ export function IqChat({
       {notice !== null && <RefusalBanner notice={notice} />}
       {session && <QueryNotices sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
       {session && <DraftsList sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
-      {pendingPrivate !== null && (
+      <WorkflowCards
+        busy={sending || wf.busy}
+        evidence={wf.ev}
+        plan={wf.plan}
+        chains={chains}
+        runDrafts={runDrafts}
+        viewFirstTarget={wf.vf}
+        privateWarning={pendingPrivate?.warn ?? null}
+        workflowError={wf.err}
+        ready={
+          pickedSkills.length && pickedTopics.length && !locked
+            ? {
+                mode: wf.mode,
+                check: pickedSkills.some(
+                  (s) => s.id === "check-evidence" || s.requiresEvidenceCheck,
+                ),
+                plan: pickedSkills.some((s) => s.mode === "read" || s.mode === "plan"),
+                draft: pickedSkills.some((s) => s.mode === "draft_run"),
+              }
+            : null
+        }
+        onAction={handleWfAction}
+      />
+      {((pendingPrivate !== null && !pendingPrivate.warn) || wf.priv !== null) && (
         <PrivateCard
-          busy={sending}
+          busy={sending || wf.busy}
           onAcceptPrivate={() => {
-            void confirmPrivate();
+            if (pendingPrivate !== null) void confirmPrivate();
+            else if (wf.priv !== null) handleWfAction(wf.priv, true);
           }}
           onStartSeparate={startSeparateChat}
         />
@@ -746,7 +948,7 @@ export function IqChat({
       <Composer
         running={running}
         stopping={stopping}
-        disabled={continuing || summarising || pendingPrivate !== null}
+        disabled={locked}
         value={composerText}
         onChange={setComposerText}
         menuOpen={menuState.open}
@@ -769,7 +971,7 @@ export function IqChat({
         text={composerText}
         pickedTopics={pickedTopics}
         pickedSkills={pickedSkills}
-        disabled={running || stopping || continuing || summarising || pendingPrivate !== null}
+        disabled={running || stopping || locked}
         actionRef={menuActionRef}
         onMenuStateChange={setMenuState}
         onPick={handlePick}
@@ -785,7 +987,7 @@ export function IqChat({
           sessionId={session.id}
           rev={session.rev}
           files={session.files}
-          disabled={continuing || summarising || pendingPrivate !== null}
+          disabled={locked}
           onUploaded={handleFileUploaded}
           onSessionError={handleAttachError}
           onNavigate={navigate}

@@ -48,3 +48,95 @@ export function listSkills(o: {
 export function listTopics(query: string, signal?: AbortSignal): Promise<TopicsReply> {
   return call(`/connected/iq/topics?q=${encodeURIComponent(query)}`, { signal });
 }
+
+export type ViewFirstPoint = "direction" | "call" | "order_of_names" | "what_would_change";
+export type EvidenceOutcome = "use_run" | "use_run_with_gap" | "use_files" | "draft_run";
+export type EvidenceReply = {
+  outcome: EvidenceOutcome;
+  label: string;
+  offers: readonly EvidenceOutcome[];
+  gaps: readonly { field: "event" | "period" | "instrument" | "terms_version"; reason: string }[];
+  runFolder: string | null;
+  runDigest: string | null;
+  privateInput: boolean;
+};
+export type ChainMode = "auto" | "guided" | "grill";
+export type ChainStepState =
+  | "queued"
+  | "running"
+  | "needs_you"
+  | "blocked"
+  | "stopped"
+  | "failed"
+  | "ready";
+type ChainHead = {
+  planKey: string;
+  mode: ChainMode;
+  thesisVersionId: number | null;
+  evidenceOutcome: EvidenceOutcome;
+};
+type StepBase = { idx: number; skillId: string; dependsOn: readonly number[] };
+export type ChainPlanReply = ChainHead & {
+  holdPercent: string | null;
+  fitsBudget: boolean;
+  steps: readonly (StepBase & { topicKey: string; stepHoldPercent: string | null })[];
+};
+export type ChainReply = ChainHead & {
+  id: string;
+  sessionId: string;
+  state: ChainStepState;
+  rev: number;
+  steps: readonly (StepBase & { topicKey: string | null; state: ChainStepState })[];
+  thesisDrift?: { pinnedN: number; latestN: number; stale: boolean; label: string | null };
+};
+export type RunDraftReply = {
+  id: string;
+  sessionId: string;
+  issuerKey: string;
+  issuerName: string;
+  purpose: string;
+  label: "public" | "private";
+  state: "draft" | "queued" | "running" | "stopped" | "ready";
+  deepLink: string;
+};
+type ChainReq = {
+  skills: readonly string[];
+  topics: readonly string[];
+  mode: ChainMode;
+  thesisVersionId?: number;
+  evidenceOutcome?: EvidenceOutcome;
+};
+const u = (id: string, sub: string) => `/connected/iq/sessions/${encodeURIComponent(id)}/${sub}`;
+const post = <T>(p: string, b: unknown): Promise<T> =>
+  call(p, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(b),
+  });
+export const checkEvidence = (s: string, b: { issuerKey: string }) =>
+  post<EvidenceReply>(u(s, "evidence-check"), b);
+export const recordViewFirst = (
+  s: string,
+  b: {
+    point: ViewFirstPoint;
+    text: string;
+    chainId?: string;
+    thesisVersionId?: number;
+    subjectKey?: string;
+  },
+) => post<{ id: number; point: ViewFirstPoint }>(u(s, "view-first"), b);
+export const planChain = (s: string, b: ChainReq) => post<ChainPlanReply>(u(s, "chains/plan"), b);
+export const startChain = (s: string, b: ChainReq & { acceptPrivate?: boolean }) =>
+  post<ChainReply>(u(s, "chains"), b);
+export const listChains = (s: string, signal?: AbortSignal) =>
+  call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
+export const continueChain = (
+  s: string,
+  c: string,
+  b: { rev: number; confirmStepIdx?: number; acceptPrivate?: boolean },
+) =>
+  post<{ status: string; chain: ChainReply }>(u(s, `chains/${encodeURIComponent(c)}/continue`), b);
+export const createRunDraft = (s: string, b: { issuerKey: string; purpose: string }) =>
+  post<RunDraftReply>(u(s, "run-drafts"), b);
+export const listRunDrafts = (s: string, signal?: AbortSignal) =>
+  call<{ drafts: RunDraftReply[] }>(u(s, "run-drafts"), { signal });
