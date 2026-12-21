@@ -33,7 +33,7 @@ from deploy_vii.preparation import PreparedPack
 from deploy_vii.readiness import ReadinessReview, build_readiness
 from deploy_vii.source_context import SourceContextReport, SourceContextReview
 from deploy_workflow.host import SourceSession
-from deploy_workflow.platform_io import fsync_directory
+from deploy_workflow.platform_io import flags, fsync_directory, regular_open
 from deploy_workflow.tools.source import SourceError
 
 MAX_CALLS_PER_STEP = 16
@@ -167,7 +167,15 @@ def _put(path: Path, raw: bytes) -> None:
         try:
             os.link(temporary, path)
         except FileExistsError:
-            if path.read_bytes() != raw:
+            try:
+                fd = regular_open(
+                    path, os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC")
+                )
+                with os.fdopen(fd, "rb") as stream:
+                    existing = stream.read(len(raw) + 1)
+            except OSError:
+                raise WorkflowError("identity_mismatch") from None
+            if existing != raw:
                 raise WorkflowError("identity_mismatch") from None
             return
         fsync_directory(path.parent)

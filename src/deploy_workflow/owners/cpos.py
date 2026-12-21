@@ -129,7 +129,7 @@ from deploy_workflow.owners.cpos_writers import module_writers
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
-from deploy_workflow.workflow import _put
+from deploy_workflow.workflow import WorkflowError, _put
 
 if TYPE_CHECKING:
     from _thread import _ThreadHandle
@@ -720,41 +720,68 @@ def _resolve_retained_authority(
     return empty, empty.to_bytes()
 
 
+def _read_attempt_file(run_dir: Path, path: Path) -> bytes | None:
+    """Return None only for an absent artifact after checking the run-relative path."""
+    try:
+        if run_dir.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_symlink")
+        return read_inside(run_dir, path.relative_to(run_dir).as_posix())
+    except (Refused, OSError) as exc:
+        if str(exc).endswith(" is a link"):
+            raise SignalAuthorityRevoked("signal_authority_symlink") from exc
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+
+
+def _attempt_module_authority(auth_bytes: bytes | None, ctx: _AttemptCtx) -> AdmittedSignalSet:
+    if auth_bytes is None:
+        return AdmittedSignalSet()
+    seeded = ctx.seeded_admitted
+    if ctx.execution == "host-session" and ctx.retained is None and auth_bytes != seeded.to_bytes():
+        raise SignalAuthorityRevoked("signal_authority_tampered")
+    module_admitted = AdmittedSignalSet.from_bytes(auth_bytes)
+    if seeded.items and (
+        module_admitted.signal_store_id != seeded.signal_store_id
+        or not set(seeded.items).issubset(module_admitted.items)
+    ):
+        raise SignalAuthorityRevoked("signal_authority_tampered")
+    return module_admitted
+
+
 def _existing_attempt_authority(
     authority_path: Path, review_path: Path, ctx: _AttemptCtx
 ) -> tuple[AdmittedSignalSet, bytes | None]:
-    if authority_path.is_symlink() or review_path.is_symlink():
-        raise SignalAuthorityRevoked("signal_authority_symlink")
-    auth_bytes: bytes | None = None
-    if review_path.exists():
-        prev_review = json.loads(review_path.read_bytes())
+    run_dir = authority_path.parents[3]
+    review_raw = _read_attempt_file(run_dir, review_path)
+    auth_bytes = _read_attempt_file(run_dir, authority_path)
+    requires_authority = (
+        ctx.execution == "live-provider" or ctx.verifier is not None or ctx.module_id == "CP-NEWS"
+    )
+    if review_raw is not None:
+        try:
+            prev_review = json_object(review_raw, review_path.name)
+        except (ValueError, RecursionError) as exc:
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
         if "signal_authority_sha256" in prev_review:
-            if not authority_path.is_file():
+            if auth_bytes is None:
                 raise SignalAuthorityRevoked("signal_authority_missing")
-            auth_bytes = authority_path.read_bytes()
             if _sha(auth_bytes) != prev_review["signal_authority_sha256"]:
                 raise SignalAuthorityRevoked("signal_authority_tampered")
-        elif authority_path.exists():
+        elif auth_bytes is not None:
             raise SignalAuthorityRevoked("signal_authority_spurious")
         elif ctx.retained is not None:
             module_admitted, _ = _resolve_retained_authority(ctx, _sha(ctx.retained))
             return module_admitted, None
-        elif ctx.legacy_signal_origin is None and (
-            ctx.execution == "live-provider"
-            or ctx.verifier is not None
-            or ctx.module_id == "CP-NEWS"
-        ):
+        elif ctx.legacy_signal_origin is None and requires_authority:
             raise SignalAuthorityRevoked("signal_authority_missing")
-    elif authority_path.is_file():
-        auth_bytes = authority_path.read_bytes()
-    elif ctx.retained is not None:
-        _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
-        _put(authority_path, auth_bytes)
-    elif ctx.execution == "live-provider" or ctx.verifier is not None or ctx.module_id == "CP-NEWS":
-        raise SignalAuthorityRevoked("signal_authority_missing")
-    module_admitted = (
-        AdmittedSignalSet.from_bytes(auth_bytes) if auth_bytes is not None else AdmittedSignalSet()
-    )
+    elif auth_bytes is None:
+        if ctx.retained is not None:
+            _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
+            _put(authority_path, auth_bytes)
+        elif requires_authority:
+            raise SignalAuthorityRevoked("signal_authority_missing")
+    module_admitted = _attempt_module_authority(auth_bytes, ctx)
     verify_admitted_signal(
         ctx.upstream_admitted.union(module_admitted).union(ctx.seeded_admitted), ctx.verifier
     )
@@ -767,6 +794,30 @@ def _executor_admitted_signal(execute: Callable[[HandoffTask], bytes]) -> Admitt
     return (
         execute.admitted_signal_set if isinstance(execute, HandoffExecutor) else AdmittedSignalSet()
     )
+
+
+def _seal_host_attempt_authority(
+    current: HandoffTask,
+    request_path: Path,
+    response_path: Path,
+    authority_path: Path,
+    ctx: _AttemptCtx,
+) -> None:
+    """Seal a fresh host attempt before its request can be handed to the host."""
+    if (
+        ctx.execution != "host-session"
+        or ctx.retained is not None
+        or os.path.lexists(request_path)
+        or os.path.lexists(response_path)
+    ):
+        return
+    if authority_path.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
+    try:
+        current.retain(_put, authority_path, ctx.seeded_admitted.to_bytes())
+    except WorkflowError as exc:
+        raise SignalAuthorityRevoked("signal_authority_tampered") from exc
 
 
 def _prepare_attempt_response(
@@ -799,6 +850,7 @@ def _prepare_attempt_response(
             )
     if response is not None and response_path.exists():
         _verify_replayed_compaction(compaction_path, replayed, current.module_id)
+    _seal_host_attempt_authority(current, request_path, response_path, authority_path, ctx)
     already_started = current.retain(_retain_request, request_path, raw_request, ctx.module_id)
     if already_started and not response_path.exists():
         raise ValueError(f"cpos_interrupted: response not retained for {ctx.module_id}")
@@ -812,10 +864,6 @@ def _prepare_attempt_response(
         return response_path.read_bytes(), admitted, existing_auth
     if response is None:
         verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
-        if ctx.execution == "host-session":
-            # The host supplies the response after this process exits. Seal the authority now
-            # so every retained answer has the authority record that CP-8 history verifies.
-            current.retain(_put, authority_path, ctx.seeded_admitted.to_bytes())
         response = execute(current)
         if not isinstance(response, bytes):
             raise ValueError("cpos_response: executor must return bytes")
