@@ -130,9 +130,7 @@ def test_pm1_continue_rev_conflict_and_validation_before_seat(
     assert seats == [] and picks == [] and sends == []
 
 
-def test_pm2_concurrent_view_first_toctou(
-    v2_case: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_pm2_concurrent_view_first_toctou(v2_case: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     c = v2_case(scripts={"Check 42.75": _ok_script()})
     (sa, ra), (spub, _) = _new(c), _new(c)
     cs = chat_store.ChatStore(c.folder)

@@ -314,9 +314,7 @@ def _post_continue(
     try:
         if ch.rev != rev:
             raise cp.ChainRevisionConflict(ch.rev)
-        pins, priv_pick, flags, paused = _preflight_continue(
-            d, a, ch, (vfm, ap, ci, sp, ack_warn)
-        )
+        pins, priv_pick, flags, paused = _preflight_continue(d, a, ch, (vfm, ap, ci, sp, ack_warn))
         seat, now = iq_chat._check_seat(d, a.id, found.model), d.clock()
         a = iq_chat._live_account(h, d, a)
         if not iq_chat.may_open_iq(a):
