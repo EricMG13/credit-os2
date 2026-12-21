@@ -1,9 +1,11 @@
 """A queued custom run lists and replies with its chosen modules, not the custom preset."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from test_react_frontend_run_metadata_events import HYBRID_CASES, hybrid_run
+from web_serving import short_root
 
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout, ensure_layout
@@ -19,8 +21,13 @@ COMPLETED_PLAN = [
 ]
 
 
-def _queued_custom(tmp_path: Path) -> Layout:
-    layout = ensure_layout(tmp_path)
+@pytest.fixture
+def root() -> Iterator[Path]:
+    yield from short_root()
+
+
+def _queued_custom(root: Path) -> Layout:
+    layout = ensure_layout(root)
     runs.save(
         layout,
         runs.Record(
@@ -38,22 +45,22 @@ def _queued_custom(tmp_path: Path) -> Layout:
     return layout
 
 
-def test_listing_of_a_queued_custom_run_shows_the_completed_custom_plan(tmp_path: Path) -> None:
-    reply = run_activity.listing(_queued_custom(tmp_path))
+def test_listing_of_a_queued_custom_run_shows_the_completed_custom_plan(root: Path) -> None:
+    reply = run_activity.listing(_queued_custom(root))
     [run] = reply.body["runs"]
     assert run["modules"] == COMPLETED_PLAN
 
 
-def test_reply_of_a_queued_custom_run_shows_the_completed_custom_plan(tmp_path: Path) -> None:
-    reply = run_activity.reply(_queued_custom(tmp_path), "custom-q")
+def test_reply_of_a_queued_custom_run_shows_the_completed_custom_plan(root: Path) -> None:
+    reply = run_activity.reply(_queued_custom(root), "custom-q")
     assert reply.body["modules"] == COMPLETED_PLAN
 
 
 @pytest.mark.parametrize(("audit", "damage", "log"), HYBRID_CASES)
 def test_ak8_activity_returns_only_verified_analytical_outputs(
-    tmp_path: Path, audit: str, damage: str, log: str
+    root: Path, audit: str, damage: str, log: str
 ) -> None:
-    layout = ensure_layout(tmp_path)
+    layout = ensure_layout(root)
     record, expected = hybrid_run(layout.runs / "hybrid", audit, damage, log, retained=True)
     runs.save(layout, record)
     assert run_activity.reply(layout, record.id).body["module_outputs"] == expected
