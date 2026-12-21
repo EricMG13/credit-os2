@@ -7,6 +7,7 @@ import concurrent.futures
 import logging
 import threading
 from collections import OrderedDict
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -246,6 +247,8 @@ def test_b11_f4_unsanitized_sdk_failure_type_name_is_normalized(
         lambda s, t: real_send(s, t) if t == "ok" else _raise(err[0](base.SECRET)),
     )
     r = rig({**{f"b{i}": _script() for i in range(len(cases))}, "ok": _script(scripted.Idle())})
+    with r.store.write() as db:
+        r.spend.set_budget(db, 1, Decimal("200.00"), base.MODEL, actor_id=7, now=base.NOW)
     for i, (name, expected) in enumerate(cases):
         err[0] = type(name, (Exception,), {})
         first = r.go(f"b{i}")
@@ -258,6 +261,8 @@ def test_b11_f4_unsanitized_sdk_failure_type_name_is_normalized(
 
 def test_b11_f5_locked_collections_across_threads_and_failures(rig: Any, monkeypatch: MP) -> None:
     r = rig({f"q{i}": _script(scripted.Idle()) for i in range(6)})
+    with r.store.write() as db:
+        r.spend.set_budget(db, 1, Decimal("200.00"), base.MODEL, actor_id=7, now=base.NOW)
     failures: list[str] = []
     running: set[Any] = set()
     tasks: set[Any] = set()
