@@ -36,24 +36,20 @@ const PIPE: Record<V2.ChainStepState, [PipelineState, string]> = {
   failed: ["failed", "Failed"],
   ready: ["delivered", "Ready"],
 };
-const MODES: readonly V2.ChainMode[] = ["auto", "guided", "grill"];
-const VF: readonly [V2.ViewFirstPoint, string][] = [
-  ["direction", "Direction"],
-  ["call", "The call"],
-  ["order_of_names", "Order of names"],
-  ["what_would_change", "What would change the view"],
-];
 const ROW = "flex flex-wrap items-center gap-2";
 const SUB = "text-xs text-[var(--cs-ink-secondary)]";
 const CTL = "rounded border border-[var(--cs-border-control)] bg-[var(--cs-surface)]";
 const INP = `w-full ${CTL} px-3 py-1.5 text-xs text-[var(--cs-ink)]`;
-const ERR = "cs-ops-card text-xs text-[var(--color-error-text)]";
 const NO_RUN = "No retained run. Work from files or draft a run.";
 const cap = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const TONE: Record<string, BadgeColors> = { ready: "success", running: "brand", failed: "error" };
 const tone = (s: string): BadgeColors =>
   s === "queued" || s === "draft" ? "gray" : (TONE[s] ?? "warning");
-const tag = (c: BadgeColors, t: string) => <Badge size="sm" color={c}>{t}</Badge>;
+const tag = (c: BadgeColors, t: string) => (
+  <Badge size="sm" color={c}>
+    {t}
+  </Badge>
+);
 function isSafeStartHref(href: string): boolean {
   if ((href !== "/start" && !href.startsWith("/start?")) || href.startsWith("//")) return false;
   try {
@@ -136,7 +132,9 @@ export function WorkflowCards(p: Props) {
               p.onAction({ kind: "mode", mode: e.target.value as V2.ChainMode });
             }}
           >
-            {MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+            <option value="auto">auto</option>
+            <option value="guided">guided</option>
+            <option value="grill">grill</option>
           </select>
           {r.skills.some((s) => s.id === "check-evidence" || s.requiresEvidenceCheck) &&
             btn("Check evidence", { kind: "check" }, true)}
@@ -145,7 +143,11 @@ export function WorkflowCards(p: Props) {
           {r.skills.some((s) => s.mode === "draft_run") && draftBtn}
         </div>
       )}
-      {err && <div role="alert" className={ERR}>{err}</div>}
+      {err && (
+        <div role="alert" className="cs-ops-card text-xs text-[var(--color-error-text)]">
+          {err}
+        </div>
+      )}
       {warn && (
         <Alert
           tone="warning"

@@ -293,19 +293,22 @@ export function IqChat({
     if (!wfSid) return;
     const ac = new AbortController();
     const { chains: cv, drafts: dv } = wfVerRef.current;
-    const fail = (k: "chains" | "drafts", v: number) => (e: unknown) => {
-      if (ac.signal.aborted || wfVerRef.current[k] !== v) return;
-      if (!isFailure(e) || (e.status !== 404 && e.error !== "iq_unavailable")) console.warn(k, e);
-      setWf((w) => ({ ...w, [k]: { id: wfSid, items: [] } }));
+    const get = async <T,>(k: "chains" | "drafts", v: number, p: Promise<T>, f: (r: T) => void) => {
+      try {
+        const r = await p;
+        if (!ac.signal.aborted && wfVerRef.current[k] === v) f(r);
+      } catch (e: unknown) {
+        if (ac.signal.aborted || wfVerRef.current[k] !== v) return;
+        if (!isFailure(e) || (e.status !== 404 && e.error !== "iq_unavailable")) console.warn(k, e);
+        setWf((w) => ({ ...w, [k]: { id: wfSid, items: [] } }));
+      }
     };
-    void V2.listChains(wfSid, ac.signal).then((r) => {
-      if (!ac.signal.aborted && wfVerRef.current.chains === cv)
-        setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
-    }, fail("chains", cv));
-    void V2.listRunDrafts(wfSid, ac.signal).then((r) => {
-      if (!ac.signal.aborted && wfVerRef.current.drafts === dv)
-        setWf((w) => ({ ...w, drafts: { id: wfSid, items: r.drafts } }));
-    }, fail("drafts", dv));
+    void get("chains", cv, V2.listChains(wfSid, ac.signal), (r) => {
+      setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
+    });
+    void get("drafts", dv, V2.listRunDrafts(wfSid, ac.signal), (r) => {
+      setWf((w) => ({ ...w, drafts: { id: wfSid, items: r.drafts } }));
+    });
     return () => {
       ac.abort();
     };

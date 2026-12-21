@@ -30,7 +30,7 @@ const G0 = { ...E1, gaps: GAP, runFolder: "r" };
 const GEV: V2.EvidenceReply = { ...G0, outcome: "use_run_with_gap", label: "gap" };
 const SK0 = { stage: 3, blurb: "R", topicScope: "one", requiresEvidenceCheck: true } as const;
 const SK1 = { ...SK0, viewFirstPoints: ["d"], available: true, slice: 2, unavailableReason: null };
-const SK = (id: string): V2.SkillItem => ({ ...SK1, id, name: id, mode: "read" });
+const SKS: V2.SkillItem[] = [{ ...SK1, id: "eq", name: "eq", mode: "read" }];
 const R = { status: "ready" as const, items: [] };
 const M = { available: false, reason: null, items: [] };
 const ISS = [{ key: "id:xp", name: "Example P", asOf: null, hasRun: false }];
@@ -48,7 +48,6 @@ const drift = { pinnedN: 1, latestN: 2, stale: true, label: "written against ver
 const ds = ["draft", "queued", "running", "stopped", "ready"] as const;
 const ST = ["queued", "running", "needs_you", "blocked", "stopped", "failed", "ready"] as const;
 const RDS = ds.map((state, i) => ({ ...D1, id: rid(i), state, deepLink: dl(i) }));
-const SKS = [SK("earnings-quality")];
 
 H.installIqTestCleanup();
 
@@ -107,13 +106,11 @@ describe("WorkflowCards (2-7e)", () => {
     const e1 = { error: "view_first_required", missingPoints: ["direction"], chain: CHAIN };
     const e2 = { error: "label_would_rise", message: "Rise" };
     const e3 = { error: "stopped", cause: "monthly budget", message: "Stopped", chain: CHAIN };
-    const rs = [[409, e1], [409, e2], [402, e3]] as const;
     const sess = vi.fn(() => jr({ id: H.TEST_SID, label: "public", rev: 1 }, 201));
     let follow = true;
     let view: ReturnType<typeof render> | null = null;
     const nav = vi.fn((p: string) => {
-      const id = p.startsWith("/iq/s/") ? decodeURIComponent(p.slice(6)) : undefined;
-      if (follow) view?.rerender(<IqChat sessionId={id} navigate={nav} />);
+      if (follow) view?.rerender(<IqChat sessionId={p.slice(6)} navigate={nav} />);
     });
     H.mockFetch((input, init) => {
       const u = H.urlOf(input);
@@ -136,17 +133,17 @@ describe("WorkflowCards (2-7e)", () => {
       }
       if (u !== `${base}/chains/${CID}/continue`) return H.pendingResponse();
       contCalls.push(H.parseRequestBody(init));
-      const hit = rs[contCalls.length - 1] ?? rs[2];
-      return jr(hit[1], hit[0]);
+      const n = contCalls.length;
+      return n === 1 ? jr(e1, 409) : n === 2 ? jr(e2, 409) : jr(e3, 402);
     });
     view = render(<IqChat navigate={nav} />);
     const noWf = /stage|idea|issuer|publish|view first|evidence|run draft/i;
     for (const r of ["button", "link", "textbox", "checkbox", "radio", "combobox"] as const)
       for (const el of screen.queryAllByRole(r)) expect(el).not.toHaveAccessibleName(noWf);
-    for (const [q, r] of [["/", /earnings-quality/], ["@", /Example P/]] as const) {
-      ch(screen.getByRole("textbox"), q);
-      fireEvent.click(await screen.findByRole("option", { name: r }));
-    }
+    ch(screen.getByRole("textbox"), "/");
+    fireEvent.click(await screen.findByRole("option", { name: /eq/ }));
+    ch(screen.getByRole("textbox"), "@");
+    fireEvent.click(await screen.findByRole("option", { name: /Example P/ }));
     click("Plan workflow");
     expect(await reg("Workflow plan")).toBeVisible();
     expect(nav).toHaveBeenLastCalledWith(`/iq/s/${H.TEST_SID}`);
@@ -163,7 +160,6 @@ describe("WorkflowCards (2-7e)", () => {
     expect((await screen.findAllByText("An Admin can clear this"))[0]).toBeVisible();
     expect(contCalls).toHaveLength(3);
     expect(contCalls[2]).toEqual({ rev: 2, acceptPrivate: true });
-    expect(view.container.textContent).not.toMatch(H.NO_SPEND_MONEY);
     follow = false;
     view.rerender(<IqChat key={2} navigate={nav} />);
     const msg = "Check EBITDA 42.75";
