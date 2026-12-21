@@ -3,7 +3,17 @@
 // on the right, each scrolling on its own. Where the window has no room for the list beside the
 // page (parts/useWide.ts) the page takes the whole region and the list opens from a button ahead
 // of the page (ChannelPanel.tsx).
-import { createContext, useContext, useId, useRef, useState, type FC, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FC,
+  type ReactNode,
+} from "react";
 import {
   Bookmark,
   Building07,
@@ -463,9 +473,17 @@ export function SignalFrame({
   const wide = useWide();
   // The list's panel, in a narrow window only: choosing a destination closes it.
   const [listOpen, setListOpen] = useState(false);
+  const { name, initials, profileType } = scene.snapshot.viewer;
+  const closeList = useCallback(() => {
+    setListOpen(false);
+  }, []);
+  const listFormValue = useMemo(() => ({ panel: true, onGo: closeList }), [closeList]);
+  const viewerValue = useMemo(
+    () => ({ name, initials, profileType }),
+    [name, initials, profileType],
+  );
   // A window made wide has the list beside the page; made narrow again, the panel starts closed.
   if (wide && listOpen) setListOpen(false);
-  const { name, initials, profileType } = scene.snapshot.viewer;
   const list = (
     <ChannelList
       scene={scene}
@@ -510,23 +528,12 @@ export function SignalFrame({
             onOpenChange={setListOpen}
             buttonRef={listButton}
           >
-            <ListFormContext
-              value={{
-                panel: true,
-                onGo: () => {
-                  setListOpen(false);
-                },
-              }}
-            >
-              {list}
-            </ListFormContext>
+            <ListFormContext value={listFormValue}>{list}</ListFormContext>
           </ChannelPanel>
         )}
         {/* The shell's page padding; beside the list the left side is the 16px gap between tiles. */}
         <div className={cx("p-4 sm:p-8", wide && "sm:pl-4")}>
-          <SignalViewerContext value={{ name, initials, profileType }}>
-            {children}
-          </SignalViewerContext>
+          <SignalViewerContext value={viewerValue}>{children}</SignalViewerContext>
         </div>
       </div>
     </div>

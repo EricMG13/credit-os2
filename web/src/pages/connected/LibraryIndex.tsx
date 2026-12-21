@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Alert, Callout } from "@/components/alert/Alert";
@@ -220,21 +220,43 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
     }),
     [allRows, drawnRows, index, hideScopes, watchlists],
   );
+  const { query, sectorL1, sectorL2, rating, period, portfolio, watchlist } = filters;
+  const deferredQuery = useDeferredValue(query);
   const effectiveFilters = hideScopes ? { ...filters, portfolio: null, watchlist: null } : filters;
   const rows = useMemo(() => {
-    const base = filterLibraryRows(drawnRows, { ...filters, pathway: null });
+    const base = filterLibraryRows(drawnRows, {
+      query: deferredQuery,
+      sectorL1,
+      sectorL2,
+      pathway: null,
+      rating,
+      period,
+      portfolio,
+      watchlist,
+    });
     if (hideScopes) return base;
-    const selected = SCOPE_FIELDS.flatMap((field) =>
-      filters[field]
-        ? [new Set(choices[field].find((option) => option.value === filters[field])?.keys)]
-        : [],
-    );
+    const scopeValues = { portfolio, watchlist };
+    const selected = SCOPE_FIELDS.flatMap((field) => {
+      const value = scopeValues[field];
+      return value ? [new Set(choices[field].find((option) => option.value === value)?.keys)] : [];
+    });
     return selected.length
       ? base.filter(
           ({ coverageKey }) => coverageKey && selected.every((keys) => keys.has(coverageKey)),
         )
       : base;
-  }, [drawnRows, filters, hideScopes, choices]);
+  }, [
+    drawnRows,
+    deferredQuery,
+    sectorL1,
+    sectorL2,
+    rating,
+    period,
+    portfolio,
+    watchlist,
+    hideScopes,
+    choices,
+  ]);
   useRegisterQuickItems(useMemo(() => libraryQuickItems(groups), [groups]));
 
   const hasFilters = JSON.stringify(effectiveFilters) !== JSON.stringify(NO_LIBRARY_FILTERS);
@@ -277,7 +299,11 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       {rows.length === 0 ? (
         <CleanEmptyState
           title="No issuers match these filters."
-          description={activeSummary(effectiveFilters, drawnRows.length, choices)}
+          description={activeSummary(
+            { ...effectiveFilters, query: deferredQuery },
+            drawnRows.length,
+            choices,
+          )}
           statusRole
           icon={SearchLg}
           action={{ label: "Show all issuers", onPress: clear }}

@@ -273,6 +273,12 @@ export function SnapshotApp({
   const handleResetTextEdits = useCallback(() => {
     setAnalyst((state) => ({ ...state, inputs: clearManagedTextOverrides(state.inputs) }));
   }, [setAnalyst]);
+  const { traceById } = payload.sources;
+  const traceContextValue = useMemo(
+    () => ({ traceById, onTrace, mode: effectiveMode }),
+    [traceById, onTrace, effectiveMode],
+  );
+  const unsaved = useMemo(() => JSON.stringify(analyst) !== savedJson, [analyst, savedJson]);
   const modelSuffix = edited > 0 ? ` · ${String(edited)} edited` : "";
   const counts: Record<SnapshotTabId, string> = {
     snapshot: String(payload.recommendations.portfolios.length),
@@ -431,7 +437,7 @@ export function SnapshotApp({
   };
 
   return (
-    <TraceContext value={{ traceById: payload.sources.traceById, onTrace, mode: effectiveMode }}>
+    <TraceContext value={traceContextValue}>
       {/* inert keeps focus and the pointer in the drawer while it is open. */}
       <div inert={drawerOpen} className="min-h-screen bg-surface-canvas">
         <HeaderBar
@@ -443,7 +449,7 @@ export function SnapshotApp({
           }}
           onPrint={handlePrint}
           onSaveHtml={save}
-          unsaved={JSON.stringify(analyst) !== savedJson}
+          unsaved={unsaved}
           textEditCount={textEditCount}
           onResetTextEdits={handleResetTextEdits}
           tabs={(Object.keys(TAB_LABELS) as SnapshotTabId[]).map((id) => ({

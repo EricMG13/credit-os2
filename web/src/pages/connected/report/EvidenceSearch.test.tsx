@@ -254,3 +254,23 @@ it("draws a handoff's own words on Evidence with modules named, not coded", () =
     "CP-2",
   );
 });
+
+it("keeps search input value in sync while updating and clearing deferred results", async () => {
+  const box = show();
+  type(box, "leverage");
+  expect(box).toHaveValue("leverage");
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "2 matches: 1 handoff line, 0 sources, 1 gap",
+    );
+    expect(screen.getByRole("heading", { name: "Handoff lines (1)" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Gaps (1)" })).toBeVisible();
+  });
+  type(box, "");
+  expect(box).toHaveValue("");
+  await waitFor(() => {
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(screen.queryByRole("heading", { name: /^Handoff lines/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^Gaps/ })).toBeNull();
+  });
+});

@@ -149,7 +149,8 @@ describe("Loading indicator on the kit page", () => {
     const live = screen.getByRole("group", { name: "Live run state" });
     expect(within(live).getByText("Live run state only")).toBeInTheDocument();
     const spinner = within(live).getByRole("status", { name: "Waiting for the first module" });
-    expect(spinner.querySelector("svg")).toHaveClass("animate-spin");
+    expect(spinner.querySelector("span.animate-spin svg")).toBeInTheDocument();
+    expect(spinner.querySelector("svg")).not.toHaveClass("animate-spin");
   });
 
   it("adds no looping animation outside the live block", () => {

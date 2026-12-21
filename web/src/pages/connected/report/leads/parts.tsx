@@ -661,9 +661,14 @@ function useMeasuredWidth<T extends HTMLElement>() {
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
+    let lastWidth = 0;
     const observer = new ResizeObserver((entries) => {
       const measured = entries[0]?.contentRect.width ?? node.clientWidth;
-      if (measured > 0) setWidth(measured);
+      const rounded = Math.round(measured);
+      if (rounded > 0 && rounded !== lastWidth) {
+        lastWidth = rounded;
+        setWidth(rounded);
+      }
     });
     observer.observe(node);
     return () => {

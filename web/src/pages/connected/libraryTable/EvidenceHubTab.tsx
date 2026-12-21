@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { styles } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -56,7 +56,16 @@ async function loadEvidence(signal: AbortSignal, query = ""): Promise<EvidenceRe
 type Results = { reply: EvidenceReply; filters: EvidenceFilters; onClear: () => void };
 
 function EvidenceResults({ reply, filters, onClear }: Results) {
-  const docs = reply.documents.filter((doc) => matchesEvidenceDoc(doc, filters));
+  const { query, issuer, documentType, source } = filters;
+  const deferredQuery = useDeferredValue(query);
+  const { documents } = reply;
+  const docs = useMemo(
+    () =>
+      documents.filter((doc) =>
+        matchesEvidenceDoc(doc, { query: deferredQuery, issuer, documentType, source }),
+      ),
+    [documents, deferredQuery, issuer, documentType, source],
+  );
   const status = `Showing ${String(docs.length)} of ${String(reply.totalCount)} document${reply.totalCount === 1 ? "" : "s"}`;
   return (
     <>
