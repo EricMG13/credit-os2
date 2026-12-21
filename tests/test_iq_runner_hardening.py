@@ -17,7 +17,7 @@ import test_iq_runner_end as end_base
 
 import proof.iq_scripted_runtime as scripted
 from deploy_workflow.iq import runner, runtime
-from deploy_workflow.iq.spend import Spend
+from deploy_workflow.iq.spend import Hold, Spend
 
 type MP = pytest.MonkeyPatch
 type Cap = pytest.LogCaptureFixture
@@ -491,4 +491,127 @@ def test_terminate_none_client_wakes_pending_client_siblings(rig: Any, monkeypat
     r.on_loop(release_force.set)
     term.result(base.WAIT)
     assert retire.result(base.WAIT) is True
+    _drain(r)
+
+
+def _make_live() -> runner._Live:
+    hold = Hold(1, 1, 1, "2026-12", "m", 1, 1, 0, Decimal(1), None, None, "held", False)
+    return runner._Live(
+        message_id=1,
+        session_id="s1",
+        generation=1,
+        account_id=1,
+        model="m",
+        cap=1,
+        prompt="q",
+        limit=1,
+        hold=hold,
+    )
+
+
+def test_client_for_runs_on_runner_task_and_protects_client_from_idle_retirement(rig: Any) -> None:
+    r = rig({"q": _script(scripted.Barrier("b"), scripted.Idle())}, idle_s=0.0)
+    ans = r.go("q")
+    r.until(lambda: "b" in r.clients[0]._barriers)
+
+    async def check_idle_protection() -> None:
+        hosted = r.host._clients[1]
+        assert len(hosted.users) == 1
+        (user,) = hosted.users
+        assert not user.done() and getattr(user.get_coro(), "__name__", None) == "_run"
+        await r.host.release_idle()
+        assert hosted.retirement is None
+
+    r.host.run(check_idle_protection()).result(base.WAIT)
+    r.clients[0].release("b")
+    assert r.wait(ans).state == "complete"
+    _drain(r)
+
+
+def test_client_for_direct_cancel_preserves_external_cancel_and_same_tick_completion(
+    rig: Any, monkeypatch: MP
+) -> None:
+    r = rig({"q": _script(scripted.Idle())})
+    sentinel = SimpleNamespace(name="client")
+    mode = "wait"
+    entered = asyncio.Event()
+    gate: asyncio.Future[Any] | None = None
+    expected_task: asyncio.Task[Any] | None = None
+    live_ref: list[runner._Live | None] = [None]
+
+    async def fake_client_for(_self: runtime.Runtime, _aid: int, _cid: str) -> Any:
+        assert asyncio.current_task() is expected_task
+        if mode == "swallow_on_end":
+            assert live_ref[0] is not None
+            live_ref[0].latch(runner._End("stopped"))
+            try:
+                await asyncio.sleep(0)
+            except asyncio.CancelledError:
+                return sentinel
+            return sentinel
+        entered.set()
+        assert gate is not None
+        return await gate
+
+    monkeypatch.setattr(runtime.Runtime, "client_for", fake_client_for)
+
+    async def run_direct(live: runner._Live) -> tuple[Any, int]:
+        me = asyncio.current_task()
+        assert me is not None
+        got = await r.runner._client_for(live)
+        await asyncio.sleep(0)
+        return got, me.cancelling()
+
+    async def verify_all() -> None:
+        nonlocal mode, gate, expected_task
+        loop = asyncio.get_running_loop()
+
+        def spawn() -> tuple[runner._Live, asyncio.Task[tuple[Any, int]]]:
+            nonlocal gate, expected_task
+            entered.clear()
+            gate = loop.create_future()
+            live = _make_live()
+            live_ref[0] = live
+            expected_task = asyncio.create_task(run_direct(live))
+            return live, expected_task
+
+        for order in ("ready_first", "latch_first"):
+            mode = "wait"
+            live, task = spawn()
+            await entered.wait()
+            assert gate is not None
+            if order == "ready_first":
+                gate.set_result(sentinel)
+                live.latch(runner._End("stopped"))
+            else:
+                live.latch(runner._End("stopped"))
+                gate.set_result(sentinel)
+            got, cancelling = await task
+            await asyncio.sleep(0)
+            assert cancelling == 0 and task.cancelling() == 0
+            assert got is (sentinel if order == "ready_first" else None)
+
+        mode = "swallow_on_end"
+        _, task_s = spawn()
+        assert await task_s == (sentinel, 0) and task_s.cancelling() == 0
+
+        mode = "wait"
+        for order in ("latch_first", "cancel_first"):
+            live_e, task_e = spawn()
+            await entered.wait()
+            if order == "latch_first":
+                live_e.latch(runner._End("stopped"))
+                task_e.cancel()
+            else:
+                task_e.cancel()
+                live_e.latch(runner._End("stopped"))
+            with pytest.raises(asyncio.CancelledError):
+                await task_e
+
+        live_end, task_end = spawn()
+        await entered.wait()
+        live_end.latch(runner._End("stopped"))
+        assert await task_end == (None, 0) and task_end.cancelling() == 0
+
+    r.host.run(verify_all()).result(base.WAIT)
     _drain(r)
