@@ -136,16 +136,18 @@ def test_catalog_authz_and_drafts(v2_service: Any, monkeypatch: Any, tmp_path: A
     db_d = _j(c, f"POST {b_ep}", {"issuerKey": Q, "purpose": CS}, 201)
     assert (da["label"], db_d["label"]) == ("public", "private")
     assert da["deepLink"] == f"/start?issuer=id%3Axp&draft={da['id']}&purpose={CS}"
-    da_g, db_g = "a" * 64, "b" * 64
+    with closing(sqlite3.connect(c.layout.engine / "library" / "library.db")) as ldb:
+        digs = dict(ldb.execute("SELECT folder, delivery_sha256 FROM runs").fetchall())
+    da_g, db_g = digs["P2"], digs["Q1"]
     aa, ab = f"{s_ep}/{da['id']}/attach", f"{b_ep}/{db_d['id']}/attach"
-    assert _j(c, f"POST {ab}", {"runId": "runB", "deliveryDigest": db_g})["returnedRunId"] == "runB"
-    assert _j(c, f"POST {aa}", {"runId": "runA", "deliveryDigest": da_g})["deliveryDigest"] == da_g
+    assert _j(c, f"POST {ab}", {"runId": "Q1", "deliveryDigest": db_g})["returnedRunId"] == "Q1"
+    assert _j(c, f"POST {aa}", {"runId": "P2", "deliveryDigest": da_g})["deliveryDigest"] == da_g
     evs = _j(c, f"GET /sessions/{sa}/events?after=0")["events"]
     assert any(e["kind"] == "notice" and e["body"] == "run ready" for e in evs)
     _j(c, f"POST {s_ep}/{db_d['id']}/attach", {"runId": "x", "deliveryDigest": da_g}, 404)
-    _j(c, f"POST {aa}", {"runId": "alt", "deliveryDigest": da_g}, 409)
+    _j(c, f"POST {aa}", {"runId": "P1", "deliveryDigest": digs["P1"]}, 409)
     for bad_d in ("x", " " + da_g):
-        _j(c, f"POST {aa}", {"runId": "runA", "deliveryDigest": bad_d}, 400)
+        _j(c, f"POST {aa}", {"runId": "P2", "deliveryDigest": bad_d}, 400)
     assert len(_j(c, f"GET {s_ep}")["drafts"]) == 1
     cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
     pf = files.attach(cs, c.folder, sa, rev=ra, name="s.txt", data=b"9.1", mark="private", **kw)
