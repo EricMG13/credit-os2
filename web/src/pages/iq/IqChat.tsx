@@ -288,7 +288,6 @@ export function IqChat({
   const chains = session && wf.chains?.id === session.id ? wf.chains.items : [];
   const runDrafts = session && wf.drafts?.id === session.id ? wf.drafts.items : [];
   const wfSid = session?.id ?? null;
-  const wfKey = session ? session.rev + session.lastSeq : 0;
   useEffect(() => {
     if (!wfSid) return;
     const ac = new AbortController();
@@ -309,7 +308,7 @@ export function IqChat({
     return () => {
       ac.abort();
     };
-  }, [wfSid, wfKey]);
+  }, [wfSid, session ? session.rev + session.lastSeq : 0]);
   const hasOpeningMessage = session?.messages.some((msg) => msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
   const summarising =
@@ -714,7 +713,6 @@ export function IqChat({
       shouldNav = true;
     } catch (e: unknown) {
       if (epochRef.current !== tok) return;
-      const fb = created ? sessionFromCreated(created) : undefined;
       if (!isFailure(e)) {
         console.warn("IQ workflow request failed", e);
         put({ err: "The workflow request could not be completed." });
@@ -726,6 +724,7 @@ export function IqChat({
           const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
           put({ vf: { chainId: cid, missingPoints } });
         } else if (er === "iq_unavailable" || er === "stopped" || isPageMissingFailure(e)) {
+          const fb = created ? sessionFromCreated(created) : undefined;
           shouldNav = await applySendFailure(e, tok, fb);
           return;
         } else put({ err: e.message });

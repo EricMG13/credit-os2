@@ -106,13 +106,7 @@ const post = <T>(p: string, b: unknown): Promise<T> =>
   call(p, { method: "POST", headers: hdr, body: JSON.stringify(b) });
 export const checkEvidence = (s: string, b: { issuerKey: string }) =>
   post<EvidenceReply>(u(s, "evidence-check"), b);
-type VfReq = {
-  point: ViewFirstPoint;
-  text: string;
-  chainId?: string;
-  thesisVersionId?: number;
-  subjectKey?: string;
-};
+type VfReq = { point: ViewFirstPoint; text: string; chainId?: string; thesisVersionId?: number };
 export const recordViewFirst = (s: string, b: VfReq) =>
   post<{ id: number; point: ViewFirstPoint }>(u(s, "view-first"), b);
 export const planChain = (s: string, b: ChainReq) => post<ChainPlanReply>(u(s, "chains/plan"), b);
@@ -120,11 +114,8 @@ export const startChain = (s: string, b: ChainReq & { acceptPrivate?: boolean })
   post<ChainReply>(u(s, "chains"), b);
 export const listChains = (s: string, signal?: AbortSignal) =>
   call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
-export const continueChain = (
-  s: string,
-  c: string,
-  b: { rev: number; confirmStepIdx?: number; acceptPrivate?: boolean },
-) =>
+type ContReq = { rev: number; confirmStepIdx?: number; acceptPrivate?: boolean };
+export const continueChain = (s: string, c: string, b: ContReq) =>
   post<{ status: string; chain: ChainReply }>(u(s, `chains/${encodeURIComponent(c)}/continue`), b);
 export const createRunDraft = (s: string, b: { issuerKey: string; purpose: string }) =>
   post<RunDraftReply>(u(s, "run-drafts"), b);

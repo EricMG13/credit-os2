@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type * as V2 from "./apiV2";
 import { IqChat } from "./IqChat";
@@ -48,7 +48,7 @@ const drift = { pinnedN: 1, latestN: 2, stale: true, label: "written against ver
 const ds = ["draft", "queued", "running", "stopped", "ready"] as const;
 const ST = ["queued", "running", "needs_you", "blocked", "stopped", "failed", "ready"] as const;
 const RDS = ds.map((state, i) => ({ ...D1, id: rid(i), state, deepLink: dl(i) }));
-const SKS = [SK("earnings-quality", "read")];
+const SKS = [SK("earnings-quality")];
 
 H.installIqTestCleanup();
 
@@ -109,7 +109,7 @@ describe("WorkflowCards (2-7e)", () => {
     const e3 = { error: "stopped", cause: "monthly budget", message: "Stopped", chain: CHAIN };
     const rs = [[409, e1], [409, e2], [402, e3]] as const;
     const sess = vi.fn(() => jr({ id: H.TEST_SID, label: "public", rev: 1 }, 201));
-    let follow = false;
+    let follow = true;
     let view: ReturnType<typeof render> | null = null;
     const nav = vi.fn((p: string) => {
       const id = p.startsWith("/iq/s/") ? decodeURIComponent(p.slice(6)) : undefined;
@@ -143,26 +143,6 @@ describe("WorkflowCards (2-7e)", () => {
     const noWf = /stage|idea|issuer|publish|view first|evidence|run draft/i;
     for (const r of ["button", "link", "textbox", "checkbox", "radio", "combobox"] as const)
       for (const el of screen.queryAllByRole(r)) expect(el).not.toHaveAccessibleName(noWf);
-    const msg = "Check EBITDA 42.75";
-    H.sendChatPrompt(msg);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).not.toContain("42.75");
-    expect(alert).toHaveTextContent(/2.*recent private files/i);
-    expect(view.container.textContent).not.toMatch(H.NO_SPEND_MONEY);
-    expect(nav).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`);
-    click("Cancel");
-    expect(screen.getByRole("textbox")).toHaveValue(msg);
-    H.sendChatPrompt(msg);
-    await screen.findByRole("alert");
-    click("Send anyway");
-    expect(await reg("Chain")).toBeVisible();
-    expect(sess).toHaveBeenCalledTimes(1);
-    expect(bodies).toHaveLength(3);
-    expect(bodies[2]).toEqual({ rev: 1, text: msg, acknowledgePrivateWarning: true });
-    follow = true;
-    act(() => {
-      nav("/iq");
-    });
     for (const [q, r] of [["/", /earnings-quality/], ["@", /Example P/]] as const) {
       ch(screen.getByRole("textbox"), q);
       fireEvent.click(await screen.findByRole("option", { name: r }));
@@ -184,5 +164,23 @@ describe("WorkflowCards (2-7e)", () => {
     expect(contCalls).toHaveLength(3);
     expect(contCalls[2]).toEqual({ rev: 2, acceptPrivate: true });
     expect(view.container.textContent).not.toMatch(H.NO_SPEND_MONEY);
+    follow = false;
+    view.rerender(<IqChat key={2} navigate={nav} />);
+    const msg = "Check EBITDA 42.75";
+    H.sendChatPrompt(msg);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toContain("42.75");
+    expect(alert).toHaveTextContent(/2.*recent private files/i);
+    expect(view.container.textContent).not.toMatch(H.NO_SPEND_MONEY);
+    expect(nav).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`);
+    click("Cancel");
+    expect(screen.getByRole("textbox")).toHaveValue(msg);
+    H.sendChatPrompt(msg);
+    await screen.findByRole("alert");
+    click("Send anyway");
+    expect(await reg("Chain")).toBeVisible();
+    expect(sess).toHaveBeenCalledTimes(2);
+    expect(bodies).toHaveLength(3);
+    expect(bodies[2]).toEqual({ rev: 1, text: msg, acknowledgePrivateWarning: true });
   });
 });

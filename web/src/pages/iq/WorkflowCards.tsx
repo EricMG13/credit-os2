@@ -169,12 +169,19 @@ export function WorkflowCards(p: Props) {
         <Card t="Evidence check" r={tag(evC, ev.label)}>
           {ev.outcome === "use_run_with_gap" ? (
             <ul className="flex flex-col gap-1 text-xs text-[var(--color-warning-text)]">
-              {ev.gaps.map((g) => <li key={g.field}>{`${g.field}: ${g.reason}`}</li>)}
+              {ev.gaps.map((g) => (
+                <li key={g.field}>{`${g.field}: ${g.reason}`}</li>
+              ))}
             </ul>
           ) : (
             <p className={SUB}>{ev.runFolder === null ? NO_RUN : "Retained run covers this."}</p>
           )}
-          {evAct && <div className={ROW}>{evAct}{draftBtn}</div>}
+          {evAct && (
+            <div className={ROW}>
+              {evAct}
+              {draftBtn}
+            </div>
+          )}
         </Card>
       )}
       {plan && (
@@ -193,7 +200,9 @@ export function WorkflowCards(p: Props) {
           {pipe("Planned chain", plan.steps)}
           {holds.length > 0 && (
             <ul className={`flex flex-wrap gap-3 ${SUB}`}>
-              {holds.map((s) => <li key={s.idx}>{`${s.skillId}: ${s.stepHoldPercent ?? ""}`}</li>)}
+              {holds.map((s) => (
+                <li key={s.idx}>{`${s.skillId}: ${s.stepHoldPercent ?? ""}`}</li>
+              ))}
             </ul>
           )}
           <div className="flex justify-end">{btn("Start", { kind: "start", plan })}</div>
@@ -252,7 +261,9 @@ export function WorkflowCards(p: Props) {
               ))}
             </div>
             <div className="flex justify-end">
-              <Button type="submit" size="sm" isDisabled={busy}>Save view-first</Button>
+              <Button type="submit" size="sm" isDisabled={busy}>
+                Save view-first
+              </Button>
             </div>
           </form>
         </Card>
