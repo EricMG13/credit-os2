@@ -28,14 +28,14 @@ function UploadForm(p: {
         if (file && !p.busy) p.onSubmit(file, mark);
       }}
     >
-      <label htmlFor={inputId} className="text-small font-medium text-[var(--cs-ink-secondary)]">
+      <label htmlFor={inputId} className="text-small font-medium text-text-small-strong">
         {p.replaceId === undefined ? "Attach file" : "Replacement file"}
       </label>
       <input
         id={inputId}
         type="file"
         disabled={p.busy}
-        className="text-small"
+        className="min-h-8 max-w-full text-small text-[var(--cs-ink)] file:mr-2 file:min-h-8 file:rounded-[var(--cs-radius-control)] file:border file:border-[var(--cs-border-control)] file:bg-[var(--cs-surface)] file:px-3 file:text-small file:font-medium file:text-[var(--cs-ink)] disabled:file:bg-[var(--cs-surface-muted)] disabled:file:text-text-disabled"
         onChange={(e) => {
           setFile(e.target.files?.[0] ?? null);
         }}
@@ -43,7 +43,7 @@ function UploadForm(p: {
       <fieldset className="flex items-center gap-4">
         <legend className="sr-only">File mark</legend>
         {MARKS.map((value) => (
-          <label key={value} className="flex items-center gap-2 text-small">
+          <label key={value} className="flex min-h-8 items-center gap-2 text-small">
             <input
               type="radio"
               name={radioName}
@@ -78,7 +78,9 @@ function UploadForm(p: {
 export function FileBadges({ file }: { file: AttachedFile }) {
   return (
     <>
-      <span className="text-small font-medium text-[var(--cs-ink)]">{file.name}</span>
+      <span className="min-w-0 wrap-anywhere text-small font-medium text-[var(--cs-ink)]">
+        {file.name}
+      </span>
       <Badge size="sm" color={file.mark === "private" ? "warning" : "gray"}>
         {file.mark === "private" ? "Private" : "Public"}
       </Badge>
@@ -177,7 +179,7 @@ export function AttachFile(p: {
           {p.files.map((row) => (
             <li key={row.id} className="flex flex-col gap-2 border-t border-[var(--cs-border)]">
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <FileBadges file={row} />
                 </div>
                 {row.state !== "replaced" && (

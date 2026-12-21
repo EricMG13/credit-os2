@@ -42,7 +42,7 @@ export function MessageList({
         return (
           <li key={message.id} className="cs-ops-card flex flex-col gap-2 shadow-none">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold tracking-wide text-[var(--cs-ink-secondary)]">
+              <span className="text-caption font-medium text-text-small-strong">
                 {roleLabel(message)}
               </span>
               {message.draft && (
@@ -56,7 +56,9 @@ export function MessageList({
                 </Badge>
               )}
             </div>
-            <p className="whitespace-pre-wrap text-body text-[var(--cs-ink)]">{message.body}</p>
+            <p className="whitespace-pre-wrap wrap-anywhere text-body text-[var(--cs-ink)]">
+              {message.body}
+            </p>
             {retryPrompt !== null && onRetry && (
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -79,14 +81,16 @@ export function MessageList({
             {cites.length > 0 && (
               <ul
                 aria-label="Sources cited"
-                className="mt-1 flex flex-col gap-1 border-t border-[var(--cs-border)] pt-2.5"
+                className="mt-1 flex flex-col gap-1 border-t border-[var(--cs-border)] pt-2"
               >
                 {cites.map((cite, index) => (
                   <li
                     key={`${cite.source}-${cite.run ?? ""}-${cite.asOf ?? ""}-${String(index)}`}
-                    className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--cs-ink-secondary)]"
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-small-strong"
                   >
-                    <span className="font-medium text-[var(--cs-ink)]">{cite.source}</span>
+                    <span className="min-w-0 wrap-anywhere font-medium text-[var(--cs-ink)]">
+                      {cite.source}
+                    </span>
                     {[cite.run, cite.asOf].map((part, index) =>
                       part ? (
                         <Fragment key={`${String(index)}-${part}`}>

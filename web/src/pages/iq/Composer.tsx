@@ -86,7 +86,7 @@ export function Composer({
 
   return (
     <form
-      className="cs-ops-card flex flex-col gap-3 shadow-none"
+      className="cs-ops-card flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -96,9 +96,9 @@ export function Composer({
         value={text}
         onChange={update}
         isDisabled={disabled}
-        className="flex flex-col gap-1.5"
+        className="flex flex-col gap-2"
       >
-        <Label className="text-sm font-medium text-[var(--cs-ink-secondary)]">Question</Label>
+        <Label className="text-sm font-medium text-text-small-strong">Question</Label>
         <TextArea
           rows={3}
           placeholder="Ask a question…"
@@ -120,7 +120,7 @@ export function Composer({
         />
       </TextField>
       {busy && (
-        <p id={noticeId} role="status" className="text-small text-[var(--cs-ink-secondary)]">
+        <p id={noticeId} role="status" className="text-small text-text-small-strong">
           An answer is running. Stop it to send another.
         </p>
       )}

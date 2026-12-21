@@ -276,7 +276,7 @@ function TopicTable({
 
 function Frame({ children }: { children: React.ReactNode }) {
   return (
-    <section aria-labelledby="unmatched-inputs-title" className="cs-ops-card my-4">
+    <section aria-labelledby="unmatched-inputs-title" className="cs-ops-card">
       <h2 id="unmatched-inputs-title" className="mb-3 text-h4 font-semibold text-[var(--cs-ink)]">
         Unmatched analyst inputs
       </h2>

@@ -164,7 +164,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
             ? render.state(row, true)
             : null;
         return (
-          <span className="inline-flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
+          <span className="flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
             {render.expand(display)}
             {badge ? (
               <span className="inline-flex flex-col items-start leading-4 [&>a]:min-h-4 [&>a]:min-w-6 [&>a]:justify-start">
@@ -175,7 +175,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
             )}
             {render.pin?.(row)}
             {render.drawnFolder && render.mark ? (
-              <span data-mark-slot className="inline-flex w-20 shrink-0 justify-start">
+              <span data-mark-slot className="ml-auto inline-flex w-20 shrink-0 justify-start">
                 {render.mark(render.drawnFolder(row), "issuer")}
               </span>
             ) : null}

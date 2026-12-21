@@ -10,7 +10,7 @@ import {
   type McpServer,
 } from "./iq1bApi";
 
-const LABEL_CLS = "flex flex-col gap-1 text-caption text-[var(--cs-ink-secondary)]";
+const LABEL_CLS = "flex flex-col gap-1 text-caption text-text-small-strong";
 const HEAD_ROW = "border-b border-[var(--cs-border)] text-caption text-text-small-strong";
 const FIELD =
   "min-h-9 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] " +
@@ -169,10 +169,8 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
                 return (
                   <tr key={row.id} className="align-middle">
                     <td className="py-2.5 pr-3 font-medium text-[var(--cs-ink)]">{row.name}</td>
-                    <td className="px-3 py-2.5 text-[var(--cs-ink-secondary)]">{row.host}</td>
-                    <td className="px-3 py-2.5 wrap-anywhere text-[var(--cs-ink-secondary)]">
-                      {row.url}
-                    </td>
+                    <td className="px-3 py-2.5 text-text-small-strong">{row.host}</td>
+                    <td className="px-3 py-2.5 wrap-anywhere text-text-small-strong">{row.url}</td>
                     <td className="px-3 py-2.5">
                       <Badge size="sm" color={priv ? "warning" : "gray"}>
                         {priv ? "Private" : "Public"}

@@ -43,7 +43,13 @@ function runLine(entry: Pick<PublishedInput, "runAvailable" | "runAsOf">) {
 
 function Withdraw({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Button color="link-gray" size="sm" aria-label={label} onPress={onPress}>
+    <Button
+      color="link-gray"
+      size="sm"
+      className="min-h-8 min-w-8"
+      aria-label={label}
+      onPress={onPress}
+    >
       Withdraw
     </Button>
   );
@@ -81,7 +87,7 @@ function Note({ note, withdraw }: { note: PublishedInput; withdraw: WithdrawCont
 
 function WithdrawnLine({ item }: { item: WithdrawnInput }) {
   return (
-    <li className="flex flex-col gap-0.5 text-caption text-text-small-strong">
+    <li className="flex flex-col gap-1 text-caption font-normal text-text-small-strong">
       <p>
         {`${item.author.name}, ${day(item.committedAt)}. `}
         {`Withdrawn by ${item.withdrawnBy.name} on ${day(item.withdrawnAt)}.`}
@@ -142,8 +148,9 @@ const LEADER_CLS = "border border-border-control bg-surface-inverse text-text-on
 function LeadingSection({ leading }: { leading: LeadingBlock }) {
   const { leader, comparison, followers, withdrawn } = leading;
   const leaderRun = leader === null ? null : runLine(leader);
-  const divider = "border-t border-border-subtle pt-2.5";
-  const metaRow = "flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-small-strong";
+  const divider = "border-t border-border-subtle pt-3";
+  const metaRow =
+    "flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-normal text-text-small-strong";
   return (
     <div
       className={cx(
@@ -152,7 +159,7 @@ function LeadingSection({ leading }: { leading: LeadingBlock }) {
       )}
     >
       {leader === null ? null : (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           <div className={metaRow}>
             <Badge size="sm" color="gray" className={LEADER_CLS}>
               {leader.grade}
@@ -165,7 +172,7 @@ function LeadingSection({ leading }: { leading: LeadingBlock }) {
         </div>
       )}
       {followers.length === 0 ? null : (
-        <ul className={cx("flex flex-col gap-1.5", leader !== null && divider)}>
+        <ul className={cx("flex flex-col gap-2", leader !== null && divider)}>
           {followers.map((item) => {
             const run = runLine(item);
             return (
@@ -200,7 +207,7 @@ function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawCo
   const leading =
     l && (l.leader !== null || l.followers.length > 0 || l.withdrawn.length > 0) ? l : null;
   if (!leading && notes.length + reply.reviewed.length + reply.withdrawn.length === 0) {
-    return <p className="text-small text-text-secondary">No analyst has commented yet</p>;
+    return <p className="text-small text-text-small-strong">No analyst has commented yet</p>;
   }
   return (
     <div className="flex flex-col gap-4">
@@ -299,6 +306,7 @@ function Block({ folder }: { folder: string }) {
   };
 
   const reply = inputs.error ? undefined : inputs.value;
+  const reviewedByMe = reply !== undefined && reply.reviewed.some((mark) => mark.mine);
   return (
     <Tile span={12} head="small" label="Analyst view" title="Analyst view">
       {inputs.error ? (
@@ -309,7 +317,7 @@ function Block({ folder }: { folder: string }) {
           </Button>
         </div>
       ) : reply === undefined ? (
-        <p className="text-small text-text-secondary">Loading analyst views</p>
+        <p className="text-small text-text-small-strong">Loading analyst views</p>
       ) : (
         <>
           <Content reply={reply} withdraw={withdraw} />
@@ -317,10 +325,10 @@ function Block({ folder }: { folder: string }) {
             <div className="flex flex-wrap gap-3">
               {reply.canWrite ? (
                 <Button
-                  color="secondary"
+                  color={reviewedByMe ? "action-subtle" : "secondary"}
                   size="sm"
                   isDisabled={reviewing}
-                  aria-pressed={reply.reviewed.some((mark) => mark.mine)}
+                  aria-pressed={reviewedByMe}
                   onPress={review}
                 >
                   Reviewed

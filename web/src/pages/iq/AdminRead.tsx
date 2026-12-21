@@ -72,9 +72,7 @@ export function AdminRead(p: { sessionId: string; readOnly?: boolean }) {
       {iqOff !== null && (
         <section role="alert" aria-label="IQ unavailable" className="cs-ops-card">
           <p className="text-body font-semibold text-[var(--cs-ink)]">{IQ_OFF_TITLE}</p>
-          {iqOffDetail && (
-            <p className="mt-1 text-small text-[var(--cs-ink-secondary)]">{iqOffDetail}</p>
-          )}
+          {iqOffDetail && <p className="mt-1 text-small text-text-small-strong">{iqOffDetail}</p>}
         </section>
       )}
       {iqOff === null && loaded !== null && (
@@ -82,7 +80,7 @@ export function AdminRead(p: { sessionId: string; readOnly?: boolean }) {
           {loaded.messages.length > 0 ? (
             <MessageList messages={loaded.messages} />
           ) : (
-            <p className="text-small text-[var(--cs-ink-secondary)]">No messages in this chat.</p>
+            <p className="text-small text-text-small-strong">No messages in this chat.</p>
           )}
           {loaded.files.length > 0 && (
             <section aria-labelledby={`${baseId}-f`} className="cs-ops-card flex flex-col gap-2">

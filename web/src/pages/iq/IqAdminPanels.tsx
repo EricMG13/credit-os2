@@ -56,8 +56,9 @@ function AdminTable({
             {columns.map((col, idx) => {
               const pad =
                 idx === 0 ? "py-2 pr-3" : idx === columns.length - 1 ? "py-2 pl-3" : "px-3 py-2";
+              const align = col === "Used" || col === "Opened" ? " text-right" : "";
               return (
-                <th key={col} scope="col" className={`${pad} font-medium`}>
+                <th key={col} scope="col" className={`${pad} font-medium${align}`}>
                   {col}
                 </th>
               );
@@ -138,7 +139,7 @@ export function UnknownHoldsSection({
             return (
               <tr key={row.holdId} className="align-middle">
                 <td className="py-2.5 pr-3 font-medium text-[var(--cs-ink)]">{row.account.name}</td>
-                <td className="px-3 py-2.5 tabular-nums text-[var(--cs-ink-secondary)]">
+                <td className="px-3 py-2.5 tabular-nums text-text-small-strong">
                   <time dateTime={row.at}>{row.at}</time>
                 </td>
                 <td className="px-3 py-2.5 text-[var(--cs-ink)]">
@@ -240,13 +241,13 @@ export function AnalystsSection({
             return (
               <tr key={id} className="align-middle">
                 <td className="py-2.5 pr-3 font-medium text-[var(--cs-ink)]">{row.account.name}</td>
-                <td className="px-3 py-2.5 tabular-nums text-[var(--cs-ink-secondary)]">
+                <td className="px-3 py-2.5 tabular-nums text-text-small-strong">
                   {row.percent !== null ? `${String(row.percent)}%` : "No budget set"}
                 </td>
                 <td className="px-3 py-2.5">
                   <StatusBadge set="Status" state={badgeState(row.state)} label={row.state} />
                   {row.cause !== null && row.cause !== "" && (
-                    <span className="ml-2 text-caption text-[var(--cs-ink-secondary)]">
+                    <span className="mt-1 block text-caption text-text-small-strong">
                       {row.cause}
                     </span>
                   )}
