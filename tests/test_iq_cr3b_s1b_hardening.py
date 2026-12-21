@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import closing
 from datetime import UTC, datetime
@@ -47,9 +49,7 @@ def _account() -> account_store.Account:
 
 
 class _FakeSession:
-    def __init__(
-        self, session_id: str, on_disconnect: Callable[[], Awaitable[None]]
-    ) -> None:
+    def __init__(self, session_id: str, on_disconnect: Callable[[], Awaitable[None]]) -> None:
         self.session_id = session_id
         self._on_disconnect = on_disconnect
 
@@ -67,9 +67,7 @@ class _FakeSession:
 
 
 class _FakeClient:
-    def __init__(
-        self, on_fork: Callable[[str, str], Awaitable[runtime.IqSession]]
-    ) -> None:
+    def __init__(self, on_fork: Callable[[str, str], Awaitable[runtime.IqSession]]) -> None:
         self._on_fork = on_fork
 
     async def start(self) -> None:
@@ -78,14 +76,14 @@ class _FakeClient:
     async def list_models(self) -> list[dict[str, Any]]:
         return []
 
-    async def create_session(self, **_options: Any) -> runtime.IqSession:
+    async def create_session(self, **options: Any) -> runtime.IqSession:
         raise NotImplementedError
 
-    async def resume_session(self, _session_id: str, **_options: Any) -> runtime.IqSession:
+    async def resume_session(self, session_id: str, **options: Any) -> runtime.IqSession:
         raise NotImplementedError
 
     async def fork_session(
-        self, session_id: str, to_event_id: str, **_options: Any
+        self, session_id: str, to_event_id: str, **options: Any
     ) -> runtime.IqSession:
         return await self._on_fork(session_id, to_event_id)
 
@@ -95,7 +93,7 @@ class _FakeClient:
     async def force_stop(self) -> None:
         return None
 
-    def on_close(self, _handler: Callable[[], None]) -> None:
+    def on_close(self, handler: Callable[[], None]) -> None:
         return None
 
 
@@ -124,14 +122,13 @@ def test_fork_times_out_pending_future_and_cancels(
 ) -> None:
     monkeypatch.setattr(gates, "ON", frozenset({"fork"}))
     monkeypatch.setattr(forks, "_FORK_TIMEOUT_S", 0.05, raising=False)
-    cancelled = False
+    cancelled = threading.Event()
 
     async def slow_fork(_sid: str, _evt: str) -> runtime.IqSession:
-        nonlocal cancelled
         try:
             await asyncio.sleep(0.5)
         except asyncio.CancelledError:
-            cancelled = True
+            cancelled.set()
             raise
         return _FakeSession("sdk-fork-slow", lambda: asyncio.sleep(0))
 
@@ -141,7 +138,7 @@ def test_fork_times_out_pending_future_and_cancels(
         with pytest.raises(forks.ForkError) as caught:
             forks.fork(deps, _account(), req, now=NOW)
         assert caught.value.code == "fork_failed"
-        assert cancelled is True
+        assert cancelled.wait(timeout=1.0)
         with chats.read() as db:
             row = db.execute("SELECT target_session_id, state, error_code FROM forks").fetchone()
             assert (row["state"], row["error_code"]) == ("failed", "fork_failed")
@@ -157,37 +154,45 @@ def test_fork_post_commit_disconnect_cancellation_and_timeout_preserve_ready(
     monkeypatch.setattr(forks, "_FORK_TIMEOUT_S", 2.0, raising=False)
     monkeypatch.setattr(forks, "_DISCONNECT_S", 0.05, raising=False)
     calls = 0
-    disconnect_cancelled = False
+    disconnect_cancelled = threading.Event()
 
     async def on_disconnect_cancel() -> None:
         raise asyncio.CancelledError
 
     async def on_disconnect_hang() -> None:
-        nonlocal disconnect_cancelled
         try:
             await asyncio.sleep(1.0)
         except asyncio.CancelledError:
-            disconnect_cancelled = True
+            disconnect_cancelled.set()
             raise
+
+    async def on_disconnect_ignore_cancel() -> None:
+        try:
+            await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            await asyncio.sleep(1.0)
 
     async def make_fork(_sid: str, _evt: str) -> runtime.IqSession:
         nonlocal calls
         calls += 1
-        if calls == 1:
-            return _FakeSession("sdk-fork-1", on_disconnect_cancel)
-        return _FakeSession("sdk-fork-2", on_disconnect_hang)
+        handlers = (on_disconnect_cancel, on_disconnect_hang, on_disconnect_ignore_cancel)
+        return _FakeSession(f"sdk-fork-{calls}", handlers[calls - 1])
 
     chats, host, deps, src_id, mid = _fork_rig(tmp_path, make_fork)
     try:
         req = forks.ForkRequest(src_id, "edit", source_message_id=mid)
-        first = forks.fork(deps, _account(), req, now=NOW)
-        second = forks.fork(deps, _account(), req, now=NOW)
-        assert (first.state, first.error_code) == ("ready", None)
-        assert (second.state, second.error_code) == ("ready", None)
-        assert disconnect_cancelled is True
+        first, second = (forks.fork(deps, _account(), req, now=NOW) for _ in range(2))
+        t0 = time.monotonic()
+        third = forks.fork(deps, _account(), req, now=NOW)
+        assert time.monotonic() - t0 < 0.5
+        assert [(r.state, r.error_code) for r in (first, second, third)] == [("ready", None)] * 3
+        assert disconnect_cancelled.wait(timeout=1.0)
+        with closing(sqlite3.connect(tmp_path / "accounts" / iq_store.FILE)) as blocker:
+            blocker.execute("BEGIN IMMEDIATE")
+            assert forks._reconcile_outcome(chats, first.id, now=NOW) == "ready"
+            blocker.rollback()
         with chats.read() as db:
-            assert forks.is_offered(db, first.target_session_id)
-            assert forks.is_offered(db, second.target_session_id)
+            assert all(forks.is_offered(db, r.target_session_id) for r in (first, second, third))
     finally:
         host.close()
 
@@ -198,7 +203,7 @@ class _FixedRunner:
         self._files = files
 
     def run(
-        self, _code: str, _files: Mapping[str, bytes], _limits: sandbox.Limits
+        self, code: str, files: Mapping[str, bytes], limits: sandbox.Limits
     ) -> sandbox.RunOutput:
         return sandbox.RunOutput(self._text, self._files)
 
@@ -266,21 +271,32 @@ def test_sandbox_bad_second_file_leaves_zero_partial_drafts_or_files(
 def test_drafts_write_many_commits_atomically(tmp_path: Path) -> None:
     with iq_db() as db:
         place = _draft_place(db, tmp_path)
+        carried = Carried(1, "news", "https://news.example.test/1", False, 1, 1, "a" * 16)
+        signal_carry.carry(db, Holder("session", sid(1)), (carried,), now=NOW)
+        db.commit()
         db.execute("""
             CREATE TEMP TRIGGER fail_second_draft BEFORE INSERT ON drafts
             WHEN NEW.name = 'second.txt'
             BEGIN SELECT RAISE(ABORT, 'second failed'); END
             """)
-        batch = (
-            drafts.NewDraft("first.txt", b"one", "sandbox"),
-            drafts.NewDraft("second.txt", b"two", "sandbox"),
-        )
+        first = drafts.NewDraft("first.txt", b"one", "sandbox")
+        second = drafts.NewDraft("second.txt", b"two", "sandbox")
         with pytest.raises(drafts.DraftRefused, match="^damaged$"):
-            drafts.write_many(place, batch, now=NOW)
+            drafts.write_many(place, (first, second), now=NOW)
         assert not db.in_transaction
         assert db.execute("SELECT id FROM drafts").fetchall() == []
-        carried_drafts = "SELECT holder_id FROM signal_carry WHERE holder_kind = 'draft'"
-        assert db.execute(carried_drafts).fetchall() == []
+        carried_q = "SELECT holder_id FROM signal_carry WHERE holder_kind = 'draft'"
+        assert db.execute(carried_q).fetchall() == []
+        assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+        add_session(db, sid(2), label="private")
+        db.commit()
+        p2 = drafts.Place(db, lambda s: tmp_path / s, Turn(sid(2), None, "y"))
+        saved = drafts.write(p2, drafts.NewDraft("keep.md", b"shared", "model"), now=NOW)
+        shared = drafts.NewDraft("f.txt", b"shared", "sandbox")
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            drafts.write_many(place, (shared, second), now=NOW)
+        assert (tmp_path / sid(1) / "drafts" / saved.sha256).read_bytes() == b"shared"
+        assert drafts.read(p2, saved.id)[1] == b"shared"
 
 
 def test_signal_search_orders_fractional_seconds_and_offsets_accurately(tmp_path: Path) -> None:
@@ -295,11 +311,13 @@ def test_signal_search_orders_fractional_seconds_and_offsets_accurately(tmp_path
             (3, "2026-03-02T12:00:00.500+02:00"),
             (4, "2026-03-02T10:00:00.100Z"),
             (5, "2026-03-02T10:00:00.500001+00:00"),
+            (6, "2026-03-02T12:00:00.999999+02:00"),
+            (7, "2026-03-02T10:00:01.000001Z"),
+            (8, "2026-03-02T05:00:00.05-05:00"),
+            (9, "2026-03-02T10:00:00.500000+00:00"),
         )
         for story_id, published_at in stamps:
-            entry = Entry(
-                "Example P subsecond", f"https://news.example.test/{story_id}", base, ""
-            )
+            entry = Entry("Example P subsecond", f"https://news.example.test/{story_id}", base, "")
             store.add_story(db, src, entry, base)
             with db:
                 sql = "UPDATE stories SET published_at = ? WHERE id = ?"
@@ -308,11 +326,15 @@ def test_signal_search_orders_fractional_seconds_and_offsets_accurately(tmp_path
     top_one = signal_tools.handle_search(
         tmp_path, {"query": "Example subsecond", "limit": 1}, now=SIGNAL_NOW
     )
-    assert [row["story_id"] for row in json.loads(top_one.text)] == [1]
+    assert [row["story_id"] for row in json.loads(top_one.text)] == [6]
     all_rows = signal_tools.handle_search(
         tmp_path, {"query": "Example subsecond", "limit": 10}, now=SIGNAL_NOW
     )
-    assert [row["story_id"] for row in json.loads(all_rows.text)] == [1, 5, 3, 4, 2]
+    assert [row["story_id"] for row in json.loads(all_rows.text)] == [6, 1, 5, 9, 3, 4, 2, 8]
     at_600ms = datetime(2026, 3, 2, 10, 0, 0, 600_000, tzinfo=UTC)
-    offset_item = signal_tools.handle_item(tmp_path, {"story_id": 3}, now=at_600ms)
-    assert json.loads(offset_item.text)["story_id"] == 3
+    item_3 = signal_tools.handle_item(tmp_path, {"story_id": 3}, now=at_600ms)
+    item_6 = signal_tools.handle_item(tmp_path, {"story_id": 6}, now=SIGNAL_NOW)
+    assert json.loads(item_3.text)["story_id"] == 3
+    assert json.loads(item_6.text)["story_id"] == 6
+    with pytest.raises(signal_tools.ToolRefused, match="^not_found$"):
+        signal_tools.handle_item(tmp_path, {"story_id": 7}, now=SIGNAL_NOW)

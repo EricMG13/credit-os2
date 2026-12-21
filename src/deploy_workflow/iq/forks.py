@@ -7,6 +7,7 @@ import concurrent.futures
 import logging
 import math
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ from deploy_workflow.iq.chat_store import ChatStore
 
 _LOG = logging.getLogger(__name__)
 _FORK_TIMEOUT_S: Final[float] = 60.0
+_MAX_TIMEOUT_S: Final[float] = 86_400.0
 _DISCONNECT_S: Final[float] = 5.0
 ForkKind = Literal["edit", "regenerate", "branch"]
 
@@ -281,6 +283,10 @@ def _create_pending(
 def _reconcile_outcome(
     store: ChatStore, fork_id: int, *, now: datetime
 ) -> Literal["ready", "failed"]:
+    with store.read() as db:
+        row = db.execute("SELECT state FROM forks WHERE id = ?", (fork_id,)).fetchone()
+        if row is not None and row[0] in ("ready", "failed"):
+            return "ready" if row[0] == "ready" else "failed"
     with store.write() as db:
         db.execute(
             "UPDATE forks SET state = 'failed', error_code = 'fork_failed', "
@@ -297,10 +303,32 @@ def _deny_tool(_data: Any, _context: Any) -> dict[str, str]:
     return {"permissionDecision": "deny"}
 
 
+def _drain_disconnect_error(task: asyncio.Task[None]) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
 async def _disconnect_forked(forked: runtime.IqSession, *, settled: bool) -> None:
+    task: asyncio.Task[None] | None = None
     try:
-        await asyncio.wait_for(forked.disconnect(), timeout=_DISCONNECT_S)
+        task = asyncio.create_task(forked.disconnect())
+        task.add_done_callback(_drain_disconnect_error)
+        _, pending = await asyncio.wait({task}, timeout=_DISCONNECT_S)
+        if pending:
+            task.cancel()
+            await asyncio.sleep(0)
+            safelog.error_frames(
+                _LOG, "IQ fork disconnect failed", TimeoutError("disconnect timed out")
+            )
+            return
+        if task.cancelled():
+            raise asyncio.CancelledError
+        exc = task.exception()
+        if exc is not None:
+            safelog.error_frames(_LOG, "IQ fork disconnect failed", exc)
     except asyncio.CancelledError as error:
+        if task is not None:
+            task.cancel()
         safelog.error_frames(_LOG, "IQ fork disconnect failed", error)
         if not settled:
             raise
@@ -341,7 +369,7 @@ def _timeout_seconds(timeout: float | None) -> float:
         raise ForkError("bad_ask")
     if not math.isfinite(value) or value <= 0:
         raise ForkError("bad_ask")
-    return float(value)
+    return min(float(value), _MAX_TIMEOUT_S, threading.TIMEOUT_MAX)
 
 
 def fork(
@@ -368,10 +396,11 @@ def fork(
         future = deps.runtime.run(_fork_and_settle(deps, actor.id, pending, options, now))
         future.result(timeout=timeout_s)
     except Exception as error:  # noqa: BLE001 -- fork failures settle pending row as fork_failed
-        if isinstance(error, TimeoutError) and future is not None:
+        if future is not None and not future.done():
             future.cancel()
-        safelog.error_frames(_LOG, "IQ fork failed", error)
         outcome = _reconcile_outcome(deps.store, fork_id, now=now)
+        if outcome != "ready":
+            safelog.error_frames(_LOG, "IQ fork failed", error)
     if outcome == "failed":
         raise ForkError("fork_failed")
     return ForkRecord(

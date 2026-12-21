@@ -27,29 +27,51 @@ MAX_QUERY_CHARS = 400
 
 _LOGGER = logging.getLogger(__name__)
 _TOKEN = re.compile(r"[A-Za-z0-9]{2,}")
-_PUBLISHED_FRAC = (
-    "CASE WHEN substr(s.published_at, 20, 1) = '.' "
-    "THEN CAST(substr(s.published_at, 20) AS REAL) ELSE 0.0 END"
-)
-_CUTOFF_FRAC = "CASE WHEN substr(?1, 20, 1) = '.' THEN CAST(substr(?1, 20) AS REAL) ELSE 0.0 END"
+def _ts_parts(expr: str) -> tuple[str, str]:
+    rest = f"substr({expr}, 21)"
+    z_pos = f"instr(upper({rest}), 'Z')"
+    pos = (
+        f"CASE WHEN {z_pos} > 0 THEN {z_pos}"
+        f" WHEN instr({rest}, '+') > 0 THEN instr({rest}, '+')"
+        f" ELSE instr({rest}, '-') END"
+    )
+    return rest, pos
+
+
+def _whole_second(expr: str) -> str:
+    rest, pos = _ts_parts(expr)
+    tz = f"CASE WHEN ({pos}) > 0 THEN substr({rest}, {pos}) ELSE '' END"
+    return (
+        f"CASE WHEN substr({expr}, 20, 1) = '.' "
+        f"THEN substr({expr}, 1, 19) || ({tz}) ELSE {expr} END"
+    )
+
+
+def _micros(expr: str) -> str:
+    rest, pos = _ts_parts(expr)
+    digits = f"CASE WHEN ({pos}) > 0 THEN substr({rest}, 1, ({pos}) - 1) ELSE {rest} END"
+    return (
+        f"CASE WHEN substr({expr}, 20, 1) = '.' "
+        f"THEN CAST(substr(({digits}) || '000000', 1, 6) AS INTEGER) ELSE 0 END"
+    )
+
+
+_PUBLISHED_SEC = f"datetime({_whole_second('s.published_at')})"
+_PUBLISHED_US = _micros("s.published_at")
+_CUTOFF_SEC = f"datetime({_whole_second('?1')})"
+_CUTOFF_US = _micros("?1")
 _ELIGIBLE_IDS = (
     "SELECT s.id FROM stories s JOIN sources src ON src.id = s.source_id\n"
     "WHERE src.state = 'approved' AND src.kind NOT IN ('filing', 'market')\n"
     "  AND src.ai_permitted = 1\n"
-    "  AND (datetime(s.published_at), "
-    + _PUBLISHED_FRAC
-    + ") <= (datetime(?1), "
-    + _CUTOFF_FRAC
-    + ")\n"
+    f"  AND ({_PUBLISHED_SEC}, {_PUBLISHED_US}) <= ({_CUTOFF_SEC}, {_CUTOFF_US})\n"
 )
 _MATCH_TERM = """
   AND (s.title LIKE ? OR (
       (src.kind != 'vendor_email' OR src.shared_excerpt_permitted = 1) AND s.summary LIKE ?
   ))
 """
-_SEARCH_ORDER = (
-    " ORDER BY datetime(s.published_at) DESC, " + _PUBLISHED_FRAC + " DESC, s.id DESC LIMIT ?"
-)
+_SEARCH_ORDER = f" ORDER BY {_PUBLISHED_SEC} DESC, {_PUBLISHED_US} DESC, s.id DESC LIMIT ?"
 
 
 class ToolRefused(Exception):

@@ -183,20 +183,31 @@ def _publish(folder: Path, content: bytes, sha256: str) -> bool:
         staged.unlink(missing_ok=True)
 
 
-def _publish_many(folder: Path, items: Sequence[tuple[NewDraft, str]]) -> None:
-    created: list[Path] = []
+def _publish_many(
+    folder: Path, items: Sequence[tuple[NewDraft, str]], created: list[tuple[str, Path]]
+) -> None:
     seen: set[str] = set()
+    for new, sha256 in items:
+        if sha256 in seen:
+            continue
+        seen.add(sha256)
+        if _publish(folder, new.content, sha256):
+            created.append((sha256, folder / sha256))
+
+
+def _cleanup_created(
+    db: sqlite3.Connection, folder: Path, created: Sequence[tuple[str, Path]]
+) -> None:
+    if not created:
+        return
     try:
-        for new, sha256 in items:
-            if sha256 in seen:
-                continue
-            seen.add(sha256)
-            if _publish(folder, new.content, sha256):
-                created.append(folder / sha256)
-    except BaseException:
-        for path in created:
+        _require_directory(folder)
+    except (OSError, DraftRefused):
+        return
+    query = "SELECT 1 FROM drafts WHERE sha256 = ? LIMIT 1"
+    for sha256, path in created:
+        if db.execute(query, (sha256,)).fetchone() is None:
             path.unlink(missing_ok=True)
-        raise
 
 
 def _insert(
@@ -229,48 +240,73 @@ def _label(db: sqlite3.Connection, session_id: str) -> Label:
 
 
 def _append_many(
-    place: Place,
+    db: sqlite3.Connection,
     session_id: str,
+    label: Label,
     items: Sequence[tuple[NewDraft, str]],
     now: datetime,
 ) -> tuple[Draft, ...]:
-    db = place.db
     session = Holder("session", session_id)
     at = _timestamp(now)
+    created: list[Draft] = []
+    for new, sha256 in items:
+        row = db.execute(
+            "SELECT id FROM drafts WHERE session_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
+            (session_id, new.name),
+        ).fetchone()
+        replaces = row[0] if row is not None else None
+        draft = _insert(
+            db,
+            (session_id, new.name, sha256, session_id, label, new.origin, replaces, at),
+        )
+        signal_carry.copy(db, session, Holder("draft", draft.id), now=now)
+        created.append(draft)
+    return tuple(created)
+
+
+def _commit_batch(
+    place: Place,
+    session_id: str,
+    prepared: Sequence[tuple[NewDraft, str]],
+    now: datetime,
+    *,
+    cleanup_on_db_fail: bool,
+) -> tuple[Draft, ...]:
+    db = place.db
     db.execute("BEGIN IMMEDIATE")
     try:
         label = _label(db, session_id)
-        created: list[Draft] = []
-        for new, sha256 in items:
-            row = db.execute(
-                "SELECT id FROM drafts WHERE session_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
-                (session_id, new.name),
-            ).fetchone()
-            replaces = row[0] if row is not None else None
-            draft = _insert(
-                db,
-                (
-                    session_id,
-                    new.name,
-                    sha256,
-                    session_id,
-                    label,
-                    new.origin,
-                    replaces,
-                    at,
-                ),
-            )
-            signal_carry.copy(db, session, Holder("draft", draft.id), now=now)
-            created.append(draft)
-        db.execute("COMMIT")
-        return tuple(created)
+        folder = _folder(place, session_id)
+        created: list[tuple[str, Path]] = []
+        try:
+            _publish_many(folder, prepared, created)
+        except BaseException:
+            _cleanup_created(db, folder, created)
+            raise
+        db.execute("SAVEPOINT draft_batch")
+        try:
+            written = _append_many(db, session_id, label, prepared, now)
+            db.execute("COMMIT")
+            return written
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK TO SAVEPOINT draft_batch")
+                db.execute("RELEASE SAVEPOINT draft_batch")
+            if cleanup_on_db_fail:
+                _cleanup_created(db, folder, created)
+            raise
     finally:
         if db.in_transaction:
             db.execute("ROLLBACK")
 
 
-def write_many(place: Place, items: Iterable[NewDraft], *, now: datetime) -> tuple[Draft, ...]:
-    """Validate and publish all drafts, then commit revisions and provenance together."""
+def _write_batch(
+    place: Place,
+    items: Iterable[NewDraft],
+    *,
+    now: datetime,
+    cleanup_on_db_fail: bool,
+) -> tuple[Draft, ...]:
     batch = validate_many(items)
     session_id = _session_id(place)
     db = place.db
@@ -280,12 +316,10 @@ def write_many(place: Place, items: Iterable[NewDraft], *, now: datetime) -> tup
         _timestamp(now)
         if not batch:
             return ()
-        # Refuse missing sessions before staging. The write reads the label again in its snapshot.
-        if db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone() is None:
-            raise Missing
         prepared = tuple((new, hashlib.sha256(new.content).hexdigest()) for new in batch)
-        _publish_many(_folder(place, session_id), prepared)
-        return _append_many(place, session_id, prepared, now)
+        return _commit_batch(
+            place, session_id, prepared, now, cleanup_on_db_fail=cleanup_on_db_fail
+        )
     except DraftRefused:
         raise
     except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError) as error:
@@ -293,9 +327,14 @@ def write_many(place: Place, items: Iterable[NewDraft], *, now: datetime) -> tup
         raise DraftRefused("damaged") from None
 
 
+def write_many(place: Place, items: Iterable[NewDraft], *, now: datetime) -> tuple[Draft, ...]:
+    """Validate and publish all drafts, then commit revisions and provenance together."""
+    return _write_batch(place, items, now=now, cleanup_on_db_fail=True)
+
+
 def write(place: Place, new: NewDraft, *, now: datetime) -> Draft:
     """Publish the bytes, then commit the revision and its records together."""
-    return write_many(place, (new,), now=now)[0]
+    return _write_batch(place, (new,), now=now, cleanup_on_db_fail=False)[0]
 
 
 def read(place: Place, draft_id: int) -> tuple[Draft, bytes]:
