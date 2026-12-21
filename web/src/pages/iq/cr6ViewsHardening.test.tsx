@@ -156,7 +156,7 @@ describe("CR-6 IQ views hardening", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Updated after reload" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("Updated after reload")).toBeVisible();
+    expect(await screen.findByText("Updated after reload", { selector: "p" })).toBeVisible();
     expect(patchBodies).toEqual([
       { rev: 1, text: "My stale edit" },
       { rev: 2, text: "Updated after reload" },
