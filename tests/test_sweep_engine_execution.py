@@ -74,6 +74,8 @@ def test_failed_cleanup_is_logged_and_the_original_error_is_raised(
 
     monkeypatch.setattr(execution, "_atomic_write", full_disk)
     monkeypatch.setattr(os, "rmdir", refuse_top)
+    if real_rmdir in os.supports_dir_fd:
+        monkeypatch.setattr(os, "supports_dir_fd", {*os.supports_dir_fd, refuse_top})
     with (
         caplog.at_level(logging.WARNING, logger="deploy_vii.execution"),
         pytest.raises(OSError, match="disk full"),
@@ -292,3 +294,54 @@ def test_read_existing_fd_refuses_fifo_without_blocking(tmp_path: Path) -> None:
             execution._read_existing_fd(fd, "pipe")
     finally:
         os.close(fd)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "O_DIRECTORY")
+    or not hasattr(os, "O_NOFOLLOW")
+    or os.mkdir not in os.supports_dir_fd
+    or os.open not in os.supports_dir_fd
+    or os.rename not in os.supports_dir_fd
+    or os.unlink not in os.supports_dir_fd
+    or os.stat not in os.supports_dir_fd
+    or os.rmdir not in os.supports_dir_fd
+    or os.listdir not in os.supports_fd,
+    reason="platform lacks dir_fd/fd support required for Execution.create by_fd path",
+)
+def test_create_uses_dir_fd_mkdir_when_rename_is_supported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "runs" / "exec"
+    real_os_mkdir = os.mkdir
+    real_path_mkdir = Path.mkdir
+    fd_mkdir_calls: list[tuple[str, int]] = []
+    path_mkdir_calls: list[Path] = []
+
+    def tracked_os_mkdir(
+        path: str | os.PathLike[str], mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> None:
+        if dir_fd is not None:
+            fd_mkdir_calls.append((os.fspath(path), dir_fd))
+            real_os_mkdir(path, mode, dir_fd=dir_fd)
+        else:
+            real_os_mkdir(path, mode)
+
+    def tracked_path_mkdir(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        path_mkdir_calls.append(self)
+        real_path_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    monkeypatch.setattr(os, "mkdir", tracked_os_mkdir)
+    monkeypatch.setattr(Path, "mkdir", tracked_path_mkdir)
+    monkeypatch.setattr(
+        os, "supports_dir_fd", (os.supports_dir_fd - {os.replace}) | {tracked_os_mkdir}
+    )
+
+    store = Execution.create(directory, _pack())
+
+    assert store.read().run.run_id == "r1"
+    assert [name for name, _ in fd_mkdir_calls] == ["exec", "snapshots", "blobs"]
+    assert fd_mkdir_calls[1][1] == fd_mkdir_calls[2][1]
+    assert fd_mkdir_calls[1][1] != fd_mkdir_calls[0][1]
+    assert {directory, directory / "snapshots", directory / "blobs"}.isdisjoint(path_mkdir_calls)
