@@ -14,17 +14,28 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import count
 from pathlib import Path
 from types import FrameType
 from typing import Any, TextIO
+from xml.sax.saxutils import escape
+from zipfile import ZipFile
 
 from deploy_workflow.accounts import invites, sessions, store
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chat, holds
+from deploy_workflow.iq import (
+    chains,
+    chat,
+    files,
+    holds,
+    install,
+    thesis,
+    workflows_schema,
+)
+from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
@@ -32,9 +43,11 @@ from deploy_workflow.iq.runtime import ClientFactory, ClientRequest, IqClient
 from deploy_workflow.iq.spend import Sent, Spend, Usage
 from deploy_workflow.model import pricing
 from deploy_workflow.model.copilot_adapter import ClientOptions
+from deploy_workflow.signal import issuers as signal_issuers
+from deploy_workflow.signal import store as signal_store
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import _is_inside, iq_chat, iq_tools, iq_tools_s2, make_server
+from react_frontend import _is_inside, iq_chat, iq_tools, iq_tools_s2, make_server, market
 
 _LOG = logging.getLogger(__name__)
 _MARKER = ".iq-chat-proof-root"
@@ -53,6 +66,7 @@ _JOURNEYS = (
     "continue",
     "continue-empty",
     "attach",
+    "2-7",
 )
 _ACCOUNTS = (
     ("admin", "Example", "Admin", "admin"),
@@ -185,7 +199,135 @@ def _seed_prior_spend(db: sqlite3.Connection, spend: Spend, admin_id: int, now: 
         idx += 1
 
 
-def _seed_spending(accounts_dir: Path, admin_id: int, journey: str, base_bytes: int = 0) -> None:
+def _write_rv_xlsx(path: Path) -> None:
+    cols = (
+        "Company",
+        "Borrower Name",
+        "Industry",
+        "Sector",
+        "Bloomberg ID",
+        "FIGI",
+        "Ranking",
+        "Ratings",
+        "Maturity",
+    )
+    rows = (
+        cols,
+        (
+            "Example P",
+            "Example P",
+            "Software",
+            "Technology",
+            "SYNBBG0001",
+            "SYNFIGI00001",
+            "1L Sr. Secd",
+            "B2 / B",
+            "2030-06-15",
+        ),
+        (
+            "Example Q",
+            "Example Q",
+            "Telecoms",
+            "Communications",
+            "SYNBBG0002",
+            "SYNFIGI00002",
+            "1L Sr. Secd",
+            "B1 / B+",
+            "2031-06-15",
+        ),
+    )
+    row_xml = []
+    for r_idx, row in enumerate(rows, 1):
+        cells = "".join(
+            f'<c r="{chr(64 + c_idx)}{r_idx}" t="inlineStr"><is><t>{escape(val)}</t></is></c>'
+            for c_idx, val in enumerate(row, 1)
+        )
+        row_xml.append(f'<row r="{r_idx}">{cells}</row>')
+    sheet = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"<sheetData>{''.join(row_xml)}</sheetData></worksheet>"
+    )
+    wb = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Loans" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+        'relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'
+    )
+    with ZipFile(path, "w") as zf:
+        zf.writestr("xl/workbook.xml", wb)
+        zf.writestr("xl/_rels/workbook.xml.rels", rels)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet)
+
+
+def _seed_2_7(
+    root: Path, accounts: Path, admin_id: int, base_bytes: int, now: datetime
+) -> None:
+    with closing(signal_store.open_db(root)) as sdb:
+        exp = signal_issuers.Form("Example P", ("ExP Holdings",), library_key="id:xp")
+        signal_issuers.add_issuer(sdb, exp, "Example Admin")
+        signal_issuers.add_issuer(
+            sdb, signal_issuers.Form("Example Z", ("ExZ Corp",)), "Example Admin"
+        )
+    with closing(store.open_db(accounts, create=False)) as adb:
+        admin_acct = store.account_by_id(adb, admin_id)
+    if admin_acct is None:
+        raise RuntimeError("Primary IQ chat proof admin account missing.")
+    wl_form = {"name": "Core Credit", "kind": "issuers", "items": ["Example P"], "shared": False}
+    WatchlistStore(accounts).create(admin_acct, wl_form, now=now)
+    rv_path = root / "_engine" / "proof-rv.xlsx"
+    _write_rv_xlsx(rv_path)
+    desk = market.Desk(root)
+    desk.configure(market.Options(str(rv_path), enabled=True))
+    desk.refresh_due()
+    desk.close()
+
+    install.ensure(accounts, thesis.FAMILY)
+    install.ensure(accounts, workflows_schema.FAMILY)
+    chat_store = ChatStore(accounts)
+    with chat_store.write() as db:
+        priv = chat.new_session(
+            db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes,
+            now=now - timedelta(seconds=2),
+        )
+        chat.archive(db, priv.id)
+        idea = thesis.create_idea(
+            db, owner_id=admin_id, title="Example P 1L", topic_ids=(1,), now=now
+        )
+        idea, tv1 = thesis.add_version(
+            db, idea.id, rev=idea.rev, actor_id=admin_id, text="Initial view.",
+            issuers=("id:xp",), now=now,
+        )
+        thesis.add_version(
+            db, idea.id, rev=idea.rev, actor_id=admin_id, text="Updated view.",
+            issuers=("id:xp",), now=now,
+        )
+        ch_sess = chat.new_session(
+            db, admin_id, holds.DEFAULT_MODEL, context_bytes=base_bytes,
+            now=now - timedelta(seconds=1),
+        )
+        spec = cp.ChainSpec(
+            ("tear-sheet",), ("id:xp",), "auto", _TEST_PRICE, Decimal("100.00"),
+            thesis_version_id=tv1.id,
+        )
+        plan = cp.plan_chain(spec)
+        chains.start_chain(db, session_id=ch_sess.id, owner_id=admin_id, plan=plan, now=now)
+    files.attach(
+        chat_store, accounts, priv.id, rev=priv.rev, name="secret-m.txt",
+        data=b"Leverage target: 42.75x\n", mark="private", replaces=None,
+        accept_private=True, now=now,
+    )
+
+
+def _seed_spending(
+    root: Path, accounts_dir: Path, admin_id: int, journey: str, base_bytes: int = 0
+) -> None:
     now = datetime.now(UTC)
     limit = Decimal("100.00")
     iq_store.Store(accounts_dir)
@@ -218,6 +360,8 @@ def _seed_spending(accounts_dir: Path, admin_id: int, journey: str, base_bytes: 
                 now=now,
             )
             _seed_turn(db, spend, sess, turn)
+    if journey == "2-7":
+        _seed_2_7(root, accounts_dir, admin_id, base_bytes, now)
 
 
 def _catalogue_for(journey: str, base_bytes: int) -> list[dict[str, Any]]:
@@ -264,6 +408,42 @@ def _script_selector() -> Callable[[str], scripted.Script]:
         "over the hold": ([scripted.Delta("This answer exceeded the hold.")], 1_750_000_000_000),
         "slow": (
             [scripted.Delta("Partial "), scripted.Barrier("slow"), scripted.Delta("answer.")],
+            _NANO_PER_USD,
+        ),
+        "/tear-sheet id:xp": (
+            [
+                scripted.TurnStart("t1"),
+                scripted.Call("c1", "run_findings", {"folder": "P2"}),
+                scripted.Delta("Credit view: $1,250m term loan due 2030."),
+            ],
+            _NANO_PER_USD,
+        ),
+        "/whats-changed id:xp": (
+            [
+                scripted.TurnStart("t1"),
+                scripted.Call("c1", "run_findings", {"folder": "P2"}),
+                scripted.Delta("Example P prior-period changes reviewed."),
+            ],
+            _NANO_PER_USD,
+        ),
+        "/earnings-refresh id:xp": (
+            [scripted.Delta("Example P earnings refreshed.")],
+            _NANO_PER_USD,
+        ),
+        "/doubt-check id:xp": (
+            [scripted.Delta("Example P evidence gaps checked.")],
+            _NANO_PER_USD,
+        ),
+        "/liquidity id:xp": (
+            [scripted.TurnStart("t1"), scripted.Fail("scripted_error")],
+            _NANO_PER_USD,
+        ),
+        "/liquidity id:xq": (
+            [scripted.Delta("Example Q liquidity reviewed.")],
+            _NANO_PER_USD,
+        ),
+        "Check 42.75": (
+            [scripted.Delta("Checked 42.75 leverage reference.")],
             _NANO_PER_USD,
         ),
     }
@@ -332,9 +512,11 @@ def _prepare(root: Path, accounts: Path, journey: str) -> tuple[dict[str, str], 
     iq_seed.publish(Layout(root), "base")
     tokens, admin_id = _mint_accounts(accounts)
     base_bytes = (
-        _base_bytes(root, accounts) if journey in ("continue", "continue-empty", "attach") else 0
+        _base_bytes(root, accounts)
+        if journey in ("continue", "continue-empty", "attach", "2-7")
+        else 0
     )
-    _seed_spending(accounts, admin_id, journey, base_bytes)
+    _seed_spending(root, accounts, admin_id, journey, base_bytes)
     return tokens, base_bytes
 
 
@@ -345,8 +527,11 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
     factory, release = _tracked_factory(_script_selector(), catalogue)
     previous_call = holds.worst_case_call
     original_check_live = iq_runtime.check_live
+    original_errors = iq_runtime.REPORTED_ERRORS
     holds.worst_case_call = _test_price
     iq_runtime.check_live = _scripted_check_live
+    if config.journey == "2-7":
+        iq_runtime.REPORTED_ERRORS = frozenset({"scripted_error"})
     try:
         with make_server(
             config.root,
@@ -376,6 +561,7 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
                 server.shutdown()
                 worker.join()
     finally:
+        iq_runtime.REPORTED_ERRORS = original_errors
         iq_runtime.check_live = original_check_live
         holds.worst_case_call = previous_call
 

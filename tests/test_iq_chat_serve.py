@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -94,43 +95,47 @@ def _run_proof_server(
     tmp_path: Path, journey: str
 ) -> Iterator[tuple[subprocess.Popen[str], dict[str, Any], int]]:
     web = _make_web(tmp_path)
-    root, accounts = tmp_path / f"root-{journey}", tmp_path / f"accounts-{journey}"
-    env = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join((str(ROOT), str(ROOT / "src"))),
-        "PYTHONUNBUFFERED": "1",
-    }
-    cmd = [
-        sys.executable,
-        "-m",
-        "proof.iq_chat_serve",
-        "--root",
-        str(root),
-        "--accounts-dir",
-        str(accounts),
-        "--port",
-        "0",
-        "--web",
-        str(web),
-        "--journey",
-        journey,
-    ]
-    pipe = subprocess.PIPE
-    proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True)
-    try:
-        announcement = json.loads(_read_first_line(proc))
-        port = int(announcement["endpoint"].rstrip("/").rsplit(":", 1)[1])
-        yield proc, announcement, port
-    finally:
-        if proc.stdin is not None and not proc.stdin.closed:
-            proc.stdin.close()
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+    accounts = tmp_path / f"accounts-{journey}"
+    with tempfile.TemporaryDirectory(prefix="iqr-") as root_tmp:
+        root = Path(root_tmp) / "r"
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join((str(ROOT), str(ROOT / "src"))),
+            "PYTHONUNBUFFERED": "1",
+        }
+        cmd = [
+            sys.executable,
+            "-m",
+            "proof.iq_chat_serve",
+            "--root",
+            str(root),
+            "--accounts-dir",
+            str(accounts),
+            "--port",
+            "0",
+            "--web",
+            str(web),
+            "--journey",
+            journey,
+        ]
+        pipe = subprocess.PIPE
+        proc = subprocess.Popen(
+            cmd, cwd=ROOT, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True
+        )
+        try:
+            announcement = json.loads(_read_first_line(proc))
+            port = int(announcement["endpoint"].rstrip("/").rsplit(":", 1)[1])
+            yield proc, announcement, port
+        finally:
+            if proc.stdin is not None and not proc.stdin.closed:
+                proc.stdin.close()
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 def _argv(root: Path, accounts: Path, journey: str = "1a-1") -> list[str]:

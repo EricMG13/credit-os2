@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { startIqChat, stopIqChat } from "./iq-chat-proof.mjs";
 import { createIqArtifacts, proofRevision } from "./iq-proof-harness.mjs";
-import { button as btn, park, runGuarded } from "./iq-proof-steps.mjs";
+import { button as btn, checkThemeContrast, park, runGuarded } from "./iq-proof-steps.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
@@ -49,53 +49,6 @@ async function prepareOutDir() {
   const revision = process.env.CREDIT_OS_PROOF_SHA ?? proofRevision(project);
   await writeFile(path.join(dir, "proof.json"), JSON.stringify({ revision }, null, 2) + "\n");
   return dir;
-}
-
-async function checkThemeContrast(page, route) {
-  for (const theme of ["dark", "dim", "light"]) {
-    const problems = await page.evaluate(async (active) => {
-      localStorage.setItem("credit-os:theme", active);
-      document.documentElement.setAttribute("data-theme", active);
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      for (const a of document.getAnimations()) {
-        if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish();
-      }
-      await new Promise((r) => requestAnimationFrame(r));
-      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-      const rgba = (v) => {
-        ctx.clearRect(0, 0, 1, 1);
-        ctx.fillStyle = v;
-        ctx.fillRect(0, 0, 1, 1);
-        return ctx.getImageData(0, 0, 1, 1).data;
-      };
-      const over = (t, b) => b.map((c, i) => (t[i] * t[3] + c * (255 - t[3])) / 255);
-      const bg = (n) =>
-        n
-          ? over(rgba(getComputedStyle(n).backgroundColor), bg(n.parentElement))
-          : [...rgba("Canvas").slice(0, 3)];
-      const ch = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-      const lum = (rgb) =>
-        0.2126 * ch(rgb[0] / 255) + 0.7152 * ch(rgb[1] / 255) + 0.0722 * ch(rgb[2] / 255);
-      const fails = [];
-      for (const el of (document.querySelector("main") ?? document.body).querySelectorAll("*")) {
-        if (el.closest('[aria-hidden="true"], [aria-disabled="true"], :disabled')) continue;
-        const txt = [...el.childNodes]
-          .map((n) => (n.nodeType === 3 ? n.textContent.trim() : ""))
-          .join("");
-        const [rect, css] = [el.getBoundingClientRect(), getComputedStyle(el)];
-        if (!txt || rect.width <= 1 || rect.height <= 1 || css.visibility === "hidden") continue;
-        if (css.display === "none" || parseFloat(css.opacity) === 0) continue;
-        const fill = bg(el);
-        const [x, y] = [lum(over(rgba(css.color), fill)), lum(fill)];
-        const cr = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-        const sz = parseFloat(css.fontSize);
-        const big = sz >= 24 || (sz >= 18.66 && (parseInt(css.fontWeight, 10) || 400) >= 700);
-        if (cr < (big ? 3 : 4.5)) fails.push({ theme: active, text: txt.slice(0, 50), ratio: cr });
-      }
-      return fails;
-    }, theme);
-    assert.deepEqual(problems, [], `WCAG AA contrast failed on ${route} (${theme})`);
-  }
 }
 
 async function openPage(context, errors, allowConsole = () => false) {
@@ -206,7 +159,7 @@ async function verify1a1(browser, outDir, errors) {
     const header = page.locator("main header");
     await Promise.all([has(header, "Public", "OK", "1%"), waitTurnDone(page, COVENANT_ANSWER)]);
     await questionBox(page).fill("@Ex");
-    const box = page.getByRole("listbox", { name: "Matching companies", exact: true });
+    const box = page.getByRole("listbox", { name: "Matching topics", exact: true });
     await box
       .getByRole("option", { name: /Example P/u })
       .first()
@@ -391,7 +344,7 @@ async function verify1a7(browser, outDir, errors) {
   await withJourney(browser, "1a-7", ["admin"], errors, async (server, { pageFor }) => {
     const page = await pageFor("admin", allowStatus(409, "/messages"));
     await openIq(page, server.endpoint);
-    const box = page.getByRole("listbox", { name: "Matching companies", exact: true });
+    const box = page.getByRole("listbox", { name: "Matching topics", exact: true });
     assert.equal(await box.count(), 0);
     await questionBox(page).fill("@Ex");
     await box

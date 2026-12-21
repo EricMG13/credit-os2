@@ -1,0 +1,319 @@
+// Cloud Chrome proof for IQ Slice 2 (`2-7`: slash/at menus, P2 evidence, P5 chains, D1021, A5,
+// private-figure warning).
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { startIqChat, stopIqChat } from "./iq-chat-proof.mjs";
+import { createIqArtifacts, proofRevision } from "./iq-proof-harness.mjs";
+import { button as btn, checkThemeContrast, park, runGuarded } from "./iq-proof-steps.mjs";
+import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+
+const project = fileURLToPath(new URL("../../", import.meta.url));
+const FORBIDDEN_PLAIN = /stage|idea|issuer|publish|view[- ]first|plan|evidence|run draft/i;
+const CHECK_ROLES = ["button", "link", "textbox", "checkbox", "radio", "combobox"];
+const ALLOW_409 = (text, url) =>
+  text.includes("409") && (url.includes("/messages") || url.includes("/continue"));
+
+const has = (scope, ...texts) =>
+  Promise.all(texts.map((t) => scope.getByText(t, { exact: true }).first().waitFor()));
+const questionBox = (page) => page.getByRole("textbox", { name: "Question", exact: true });
+
+async function goto(page, url) {
+  await page.goto(url);
+  await park(page);
+}
+
+async function openIq(page, endpoint) {
+  await goto(page, new URL("/iq", endpoint).href);
+  await page.getByRole("heading", { level: 1, name: "IQ", exact: true }).waitFor();
+}
+
+async function prepareOutDir() {
+  const outEnv = process.env.CREDIT_OS_IQ_PROOF_OUT;
+  if (!outEnv) return (await createIqArtifacts()).directory;
+  const dir = path.resolve(project, outEnv);
+  const rel = path.relative(project, dir);
+  assert.ok(rel && !rel.startsWith("..") && !path.isAbsolute(rel), "out dir inside workspace");
+  await mkdir(dir, { recursive: true });
+  const revision = process.env.CREDIT_OS_PROOF_SHA ?? proofRevision(project);
+  await writeFile(path.join(dir, "proof.json"), JSON.stringify({ revision }, null, 2) + "\n");
+  return dir;
+}
+
+async function openPage(context, errors, allowConsole = () => false) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const url = message.location().url ?? "";
+    if (!allowConsole(message.text(), url)) {
+      errors.push(`console.error (${url}): ${message.text()}`);
+    }
+  });
+  return page;
+}
+
+async function checkNoSpendDollars(page, allowFigures = []) {
+  let text = await page.locator("body").innerText();
+  for (const fig of allowFigures) {
+    assert.ok(text.includes(fig), `Expected issuer-source figure: ${fig}`);
+    text = text.replaceAll(fig, "");
+  }
+  assert.equal(/[$£€]|\bUSD\b/i.test(text), false, "No IQ spending currency symbols or USD");
+}
+
+async function finishRoute(page, route, outDir, shot, allowFigures = []) {
+  await checkNoSpendDollars(page, allowFigures);
+  await checkThemeContrast(page, route);
+  if (shot) await page.screenshot({ path: path.join(outDir, shot), animations: "disabled" });
+}
+
+async function assertNoForbiddenControls(page, pattern) {
+  const scope = page.locator("main");
+  for (const role of CHECK_ROLES) {
+    const items = await scope.getByRole(role).all();
+    for (const item of items) {
+      const name = (await item.getAttribute("aria-label")) ?? (await item.innerText());
+      assert.equal(pattern.test(name), false, `Forbidden control ${role}:${name}`);
+    }
+  }
+}
+
+async function pickMenu(page, trigger, listName, optionRegex) {
+  await questionBox(page).fill(trigger);
+  const box = page.getByRole("listbox", { name: listName, exact: true });
+  await box.getByRole("option", { name: optionRegex }).first().click();
+}
+
+async function verifyPlainAndMenus(page, endpoint, outDir) {
+  await openIq(page, endpoint);
+  const box = questionBox(page);
+  for (const plain of ["What is leverage?", "Contact email@example.com on 2026/09/30"]) {
+    await box.fill(plain);
+    assert.equal(await page.getByRole("listbox").count(), 0);
+  }
+  await box.fill("What is a covenant?");
+  await assertNoForbiddenControls(page, FORBIDDEN_PLAIN);
+  await finishRoute(page, "/iq#2-7-plain", outDir, "2-7-plain-chat.png");
+
+  await box.fill("/");
+  const sList = page.getByRole("listbox", { name: "Stage skills", exact: true });
+  await has(sList, "/0 Setup", "/1 Triage", "/2 Frame", "/3 Analysis", "/4 Challenge");
+  await has(sList, "/5 Output", "/6 Monitor", "Slice 3", "Sign-off is switched off.");
+  const bull = sList.getByRole("option", { name: /Bull And Bear/u }).first();
+  assert.equal(await bull.getAttribute("aria-disabled"), "true");
+  await box.press("ArrowDown");
+  await box.press("Tab");
+  const chips = page.getByRole("list", { name: "Selected topics", exact: true });
+  await chips.waitFor();
+  await chips.getByRole("button", { name: /^Remove /u }).first().click();
+
+  await box.fill("@ExP Holdings");
+  const tList = page.getByRole("listbox", { name: "Matching topics", exact: true });
+  await tList.getByRole("option", { name: /Example P.*2025-09-30/u }).first().waitFor();
+
+  await box.fill("Compare @");
+  await has(tList, "Issuers", "Watchlists", "Sectors", "Industries", "Markets");
+  await has(tList, "Example P", "Example Q", "Example Z", "No run", "Core Credit");
+  await has(tList, "Technology", "Software");
+  const mkt = tList.getByRole("option", { name: /Market topics are switched off/u }).first();
+  assert.equal(await mkt.getAttribute("aria-disabled"), "true");
+  assert.equal(await box.getAttribute("aria-expanded"), "true");
+  assert.equal(await box.getAttribute("aria-autocomplete"), "list");
+  assert.ok(await box.getAttribute("aria-controls"));
+  const initialActive = await box.getAttribute("aria-activedescendant");
+  assert.ok(initialActive);
+
+  await box.evaluate((el) => {
+    for (const key of ["Enter", "Escape"]) {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true }));
+    }
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", keyCode: 229, bubbles: true }));
+  });
+  await tList.waitFor();
+  await box.press("ArrowDown");
+  assert.notEqual(await box.getAttribute("aria-activedescendant"), initialActive);
+  await box.press("ArrowUp");
+  assert.equal(await box.getAttribute("aria-activedescendant"), initialActive);
+  await finishRoute(page, "/iq#2-7-menus", outDir, "2-7-slash-at-menus.png");
+
+  await box.press("Escape");
+  await tList.waitFor({ state: "detached" });
+  assert.equal(await box.inputValue(), "Compare @");
+
+  await box.fill("Plain IME guard");
+  await box.evaluate((el) => {
+    el.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+    );
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
+  });
+  assert.equal(new URL(page.url()).pathname, "/iq");
+}
+
+async function verifyEvidenceAndDraft(page, endpoint, outDir) {
+  await openIq(page, endpoint);
+  await pickMenu(page, "/3 earn", "Stage skills", /Earnings Refresh/u);
+  await pickMenu(page, "@Example Z", "Matching topics", /Example Z/u);
+  await btn(page, "Check evidence").click();
+
+  const evCard = page.getByRole("region", { name: "Evidence check", exact: true });
+  await has(evCard, "no run", "No retained run. Work from files or draft a run.");
+  await btn(evCard, "Work from files (no run)").waitFor();
+  await btn(evCard, "Draft a new run").click();
+
+  const rdCard = page.getByRole("region", { name: "Run drafts", exact: true });
+  await has(rdCard, "Example Z", "earnings_update", "Draft");
+  const startLink = rdCard.getByRole("link", { name: "Open Start run", exact: true });
+  const href = await startLink.getAttribute("href");
+  assert.match(href ?? "", /^\/start\?issuer=name%3AExample%20Z&draft=/u);
+  assert.equal(await startLink.getAttribute("target"), "_blank");
+  assert.equal(await page.getByRole("button", { name: /submit/i }).count(), 0);
+  await finishRoute(page, "/iq#2-7-evidence", outDir, "2-7-evidence-draft.png");
+}
+
+async function verifyChainsAndViewFirst(page, endpoint, outDir) {
+  await openIq(page, endpoint);
+  await pickMenu(page, "/5 tear", "Stage skills", /Tear Sheet/u);
+  await pickMenu(page, "@ExP Holdings", "Matching topics", /Example P/u);
+  const modeSelect = page.getByRole("combobox", { name: "Chain mode", exact: true });
+  assert.equal(await modeSelect.inputValue(), "auto");
+
+  await btn(page, "Plan workflow").click();
+  const planCard = page.getByRole("region", { name: "Workflow plan", exact: true });
+  await has(planCard, "Auto", "Hold: 1.0%");
+  await checkNoSpendDollars(page);
+  await btn(planCard, "Start").click();
+  const chCard = page.getByRole("region", { name: "Chain", exact: true });
+  await has(chCard, "Auto", "Queued");
+  await btn(chCard, "Continue").click();
+  const vfCard = page.getByRole("region", { name: "View-first notes", exact: true });
+  await vfCard.waitFor();
+
+  const sessReply = await page.context().request.get(new URL("/connected/iq/sessions", endpoint));
+  assert.equal(sessReply.status(), 200);
+  const openSess = (await sessReply.json()).sessions.find((s) => s.state === "open");
+  assert.ok(openSess, "Seeded drift chain session exists");
+  await goto(page, new URL(`/iq/s/${openSess.id}`, endpoint).href);
+  const seededCh = page.getByRole("region", { name: "Chain", exact: true });
+  await has(seededCh, "Auto", "Queued", "written against version 1");
+  await btn(seededCh, "Re-run").waitFor();
+  await btn(seededCh, "Continue").click();
+
+  const seededVf = page.getByRole("region", { name: "View-first notes", exact: true });
+  await seededVf.getByLabel("Direction", { exact: true }).fill("Constructive");
+  await seededVf.getByLabel("The call", { exact: true }).fill("Hold 1L");
+  await seededVf.getByLabel("Order of names", { exact: true }).fill("Example P over Example Q");
+  await seededVf.getByLabel("What would change the view", { exact: true }).fill("Leverage > 5.0x");
+  await btn(seededVf, "Save view-first").click();
+
+  await has(page, "Credit view: $1,250m term loan due 2030.");
+  await has(seededCh, "Ready", "written against version 1");
+  await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
+  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
+  await btn(page, "Plan workflow").click();
+  await has(page.getByRole("region", { name: "Workflow plan", exact: true }), "Hold: 1.0%");
+  await finishRoute(page, "/iq#2-7-plan-vf", outDir, "2-7-plan-view-first.png", [
+    "$1,250m term loan",
+  ]);
+
+  await openIq(page, endpoint);
+  await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
+  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
+  await page.getByRole("combobox", { name: "Chain mode", exact: true }).selectOption("grill");
+  await btn(page, "Plan workflow").click();
+  await btn(page, "Start").click();
+  await btn(page.getByRole("region", { name: "Chain", exact: true }), "Continue").click();
+  await has(page, "Example P prior-period changes reviewed.");
+
+  await openIq(page, endpoint);
+  await pickMenu(page, "/3 earn", "Stage skills", /Earnings Refresh/u);
+  await pickMenu(page, "/4 doubt", "Stage skills", /Doubt Check/u);
+  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
+  await page.getByRole("combobox", { name: "Chain mode", exact: true }).selectOption("guided");
+  await btn(page, "Plan workflow").click();
+  await btn(page, "Start").click();
+  await btn(page.getByRole("region", { name: "Chain", exact: true }), "Continue").click();
+  const gVf = page.getByRole("region", { name: "View-first notes", exact: true });
+  await gVf.getByLabel("Direction", { exact: true }).fill("Stable");
+  await gVf.getByLabel("What would change the view", { exact: true }).fill("Margin drop");
+  await btn(gVf, "Save view-first").click();
+  await has(page, "Example P earnings refreshed.");
+  await has(page.getByRole("region", { name: "Chain", exact: true }), "Needs you");
+
+  await openIq(page, endpoint);
+  await pickMenu(page, "/3 liq", "Stage skills", /Liquidity/u);
+  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
+  await pickMenu(page, "@Example Q", "Matching topics", /Example Q/u);
+  await btn(page, "Plan workflow").click();
+  await btn(page, "Start").click();
+  const fCh = page.getByRole("region", { name: "Chain", exact: true });
+  await btn(fCh, "Continue").click();
+  const fVf = page.getByRole("region", { name: "View-first notes", exact: true });
+  await fVf.getByLabel("Direction", { exact: true }).fill("Adequate");
+  await btn(fVf, "Save view-first").click();
+  await has(fCh, "Failed", "Queued");
+  await btn(fCh, "Continue").click();
+  await has(page, "Example Q liquidity reviewed.");
+  await has(fCh, "Ready", "Failed");
+}
+
+async function verifyPrivateWarning(page, endpoint, outDir) {
+  await openIq(page, endpoint);
+  await questionBox(page).fill("Check 42.75");
+  await btn(page, "Send").click();
+  await page.waitForURL(/\/iq\/s\/[0-9a-f]{32}$/u);
+  const createdUrl = page.url();
+  const alert = page.getByRole("alert");
+  await has(alert, "Private figure warning");
+  const alertText = await alert.innerText();
+  assert.ok(
+    alertText.includes("This message contains 1 figure that also appear in your private files."),
+  );
+  assert.equal(/42\.75|secret-m/i.test(alertText), false, "No snippet or filename leak");
+  await has(page.locator("main header"), "Public");
+  await finishRoute(page, "/iq#2-7-private-warning", outDir, "2-7-private-warning.png");
+
+  await btn(alert, "Send anyway").click();
+  await has(page, "Checked 42.75 leverage reference.");
+  assert.equal(page.url(), createdUrl, "Send anyway reuses auto-created session");
+  const sid = createdUrl.split("/").pop();
+  const reply = await page.context().request.get(
+    new URL(`/connected/iq/sessions/${sid}`, endpoint).href,
+  );
+  assert.equal(reply.status(), 200);
+  const analystMsg = (await reply.json()).messages.find((m) => m.body === "Check 42.75");
+  assert.ok(analystMsg?.flags.includes("private_figure_warning"));
+}
+
+await using resources = new AsyncDisposableStack();
+const outDir = await prepareOutDir();
+const proxy = await createOfflineProxy();
+resources.defer(() => proxy.close());
+const ch = process.env.CREDIT_OS_PROOF_BROWSER;
+const browser = await chromium.launch({ ...(ch ? { channel: ch } : {}), proxy: proxy.settings });
+resources.defer(() => browser.close());
+
+const server = await startIqChat("2-7");
+resources.defer(() => stopIqChat(server));
+const context = await server.context(browser, "admin");
+const guard = await installOfflineGuard(context);
+const errors = [];
+const page = await openPage(context, errors, ALLOW_409);
+
+try {
+  await runGuarded(async () => {
+    await verifyPlainAndMenus(page, server.endpoint, outDir);
+    await verifyEvidenceAndDraft(page, server.endpoint, outDir);
+    await verifyChainsAndViewFirst(page, server.endpoint, outDir);
+    await verifyPrivateWarning(page, server.endpoint, outDir);
+  }, [guard]);
+} finally {
+  await page.close();
+}
+
+assert.deepEqual(errors, [], "Expected zero browser console or page errors");
+console.log(`PASS iq-proof-2-7 (${outDir})`);
