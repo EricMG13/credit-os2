@@ -215,7 +215,7 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
           "Public web news",
           "Refused",
           "0",
-          "search_api_unconfigured: CREDIT_OS_SEARCH_API_KEY is not set; every query was refused",
+          "TAVILY_API_KEY is not set",
         ],
         ["Vendor wire", "Refused", "0", "Blocked by run compliance policy: domain restricted"],
       ],
@@ -230,6 +230,7 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
     expect(container.textContent).toContain("Live news search was not configured for this run");
     expect(container.textContent).toContain("Filing scope covers SEC filings through 30 Sep 2026.");
     expect(container.textContent).not.toContain("CREDIT_OS_SEARCH_API_KEY");
+    expect(container.textContent).not.toContain("TAVILY_API_KEY");
     expect(container.textContent).not.toContain("search_api_unconfigured");
     expect(container.textContent).not.toContain("every query was refused");
 

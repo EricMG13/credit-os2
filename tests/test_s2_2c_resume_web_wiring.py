@@ -21,9 +21,9 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, NameObject
 from test_cpdr_open_fetch_pdf import _build_synthetic_pdf
 from test_cpdr_two_pass import CopilotFakeAdapter, _handoff_doc
-from test_cpdr_websearch import BRAVE_KEY, _runtime
+from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
 from test_cpos_news_pack_isolation import VE, _seed_matrix
-from test_handoff_cpnews_web_budget import _brave_hits
+from test_handoff_cpnews_web_budget import _tavily_hits
 from test_handoff_loop import GOOD, Adapter, check, task, turn
 from test_weblookup import UA_ENV, UA_VALUE, FakeNet, ok
 
@@ -243,9 +243,9 @@ def stopped_public_run(
 
 
 def _search_tools(live: Path) -> handoff.ModuleTools:
-    network = FakeNet(handler=lambda _host, _path: _brave_hits(("Public filing", SEC_URL)))
+    network = FakePostNet(handler=lambda _host, _path: _tavily_hits(("Public filing", SEC_URL)))
     researching = replace(task(), module_id="CP-DR")
-    runtime = _runtime(network, env={SEARCH_API_KEY_ENV: BRAVE_KEY})
+    runtime = _runtime(network, env={SEARCH_API_KEY_ENV: TAVILY_KEY})
     budget = weblookup.RunWebBudget(live / "web")
     scope = weblookup.RunScope(live, researching.run.as_of, "CP-DR")
     return handoff.ModuleTools(
@@ -276,7 +276,7 @@ def test_registered_resume_binds_unaccepted_searches(stopped_public_run) -> None
     _, staged, _ = submissions.stage_resume_files(lay, plan, f"resumed-{count}")
     assert (staged / "live/web" / COUNTER).read_bytes() == raw
     assert not (staged / "live/web" / INDEX).exists()
-    network = FakeNet(handler=lambda _host, _path: _brave_hits(("Public filing", SEC_URL)))
+    network = FakePostNet(handler=lambda _host, _path: _tavily_hits(("Public filing", SEC_URL)))
     executor = handoff.HandoffExecutor(
         staged / "live",
         adapter=CopilotFakeAdapter(),
@@ -284,7 +284,7 @@ def test_registered_resume_binds_unaccepted_searches(stopped_public_run) -> None
         check=check,
         web_lookup="on",
         host_web_search=True,
-        lookup_runtime=_runtime(network, env={SEARCH_API_KEY_ENV: BRAVE_KEY}),
+        lookup_runtime=_runtime(network, env={SEARCH_API_KEY_ENV: TAVILY_KEY}),
         planned_modules=plan.ordered,
     )
     workflow = cpos.HandoffPlan.model_validate_json((live.parent / "workflow.json").read_bytes())
@@ -297,7 +297,7 @@ def test_registered_resume_binds_unaccepted_searches(stopped_public_run) -> None
         assert resumed_tools.call("web_search", query) == (
             "ERROR: the run's search budget of 16 web searches is spent"
         )
-    assert len(network.requests) == 16 - count
+    assert len(network.post_requests) == 16 - count
     assert weblookup.read_search_counts(staged / "live/web") == {"CP-DR": 16, "CP-NEWS": 0}
 
     (web / COUNTER).write_text('{"CP-DR": 16, "CP-NEWS": 0}\n')

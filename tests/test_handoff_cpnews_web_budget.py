@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from test_cpdr_two_pass import CopilotFakeAdapter, _cturn, _handoff_doc, _plan_payload
-from test_cpdr_websearch import BRAVE_KEY, _runtime
+from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
 from test_handoff_loop import Adapter, task
 from test_run_start_news_pack import AS_OF, ENT, P_IN, VE, _seed
 from test_weblookup import CUTOFF, NOW, UA_ENV, UA_VALUE, FakeNet, ok
@@ -107,14 +107,14 @@ def _article_html(quote: str, day: str = "2025-05-10") -> tuple[int, dict[str, s
     return ok(body.encode("utf-8"))
 
 
-def _brave_hits(
+def _tavily_hits(
     *items: tuple[str, str], published: str = "2025-05-10"
 ) -> tuple[int, dict[str, str], bytes]:
     results = [
-        {"title": title, "url": url, "description": title, "page_age": published}
+        {"title": title, "url": url, "content": title, "published_date": published}
         for title, url in items
     ]
-    return ok(json.dumps({"web": {"results": results}}).encode("utf-8"), "application/json")
+    return ok(json.dumps({"results": results}).encode("utf-8"), "application/json")
 
 
 def _news_pack_bytes() -> bytes:
@@ -218,7 +218,7 @@ def test_cpnews_web_result_withholds_portal_and_protected_prose(
     )
     client = WebSearchClient(Runtime(), CUTOFF)
     monkeypatch.setattr(
-        client, "search", lambda query, **_kwargs: SearchOutcome("brave", query, hits)
+        client, "search", lambda query, **_kwargs: SearchOutcome("tavily", query, hits)
     )
     cpnews = replace(
         _cpnews_task(sources={"news_pack_view.json": view.view_bytes}),
@@ -307,16 +307,16 @@ def test_cpnews_prompt_tools_depth_tracker_and_signal_search_isolation(tmp_path:
             }
         ]
 
-    net = FakeNet(
+    net = FakePostNet(
         handler=lambda host, _path: (
-            _brave_hits(("Clean News", NEWS_URL))
-            if host == "api.search.brave.com"
+            _tavily_hits(("Clean News", NEWS_URL))
+            if host == "api.tavily.com"
             else _article_html("Public disposal.")
         )
     )
     rt = _runtime(
         net,
-        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY},
         signal_search=fake_sig,
     )
 
@@ -374,14 +374,14 @@ def test_cpnews_prompt_tools_depth_tracker_and_signal_search_isolation(tmp_path:
 
 def test_cpnews_news_pack_view_protects_prose_and_filenames_across_tools(tmp_path: Path) -> None:
     efts_doc = {"hits": {"hits": []}}
-    net = FakeNet(
+    net = FakePostNet(
         handler=lambda host, _path: (
             ok(json.dumps(efts_doc).encode("utf-8"), "application/json")
             if host == "efts.sec.gov"
             else _article_html("Clean news article.")
         )
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     lookup = WebLookup(RunScope(tmp_path / "run", CUTOFF, "CP-NEWS", frozenset({NEWS_HOST})), rt)
     folder = tmp_path / "mod"
     folder.mkdir()
@@ -443,14 +443,14 @@ def test_cpnews_news_pack_view_protects_prose_and_filenames_across_tools(tmp_pat
 
 
 def test_search_counts_init_caps_resume_and_fail_closed(tmp_path: Path) -> None:
-    net = FakeNet(
+    net = FakePostNet(
         handler=lambda host, _path: (
-            _brave_hits(("Hit", NEWS_URL))
-            if host == "api.search.brave.com"
+            _tavily_hits(("Hit", NEWS_URL))
+            if host == "api.tavily.com"
             else _article_html("Hit.")
         )
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
 
     # Non-lookup planned run creates no search_counts.json.
     no_lookup_dir = tmp_path / "no_lookup"
@@ -490,10 +490,10 @@ def test_search_counts_init_caps_resume_and_fail_closed(tmp_path: Path) -> None:
         res = news_tools.call("web_search", {"query": "Northbridge Holdings Ltd ratings"})
         assert res.startswith("<<<SEARCH "), res
     assert read_search_counts(live_dir / "web") == {"CP-DR": 0, "CP-NEWS": 12}
-    assert len(net.requests) == 12
+    assert len(net.post_requests) == 12
     thirteenth = news_tools.call("web_search", {"query": "Northbridge Holdings Ltd downgrade"})
     assert thirteenth.startswith("ERROR:") and "12" in thirteenth
-    assert len(net.requests) == 12
+    assert len(net.post_requests) == 12
 
     # Resume preserves counts (15/16 for CP-DR, 11/12 for CP-NEWS), allowing strictly 1 more each.
     resume_dir = tmp_path / "resume"
@@ -531,13 +531,13 @@ def test_search_counts_init_caps_resume_and_fail_closed(tmp_path: Path) -> None:
     r_dr_dir.mkdir()
     with pytest.raises(ResearchError):
         resumed._init_module_tools(_cpdr_task(), r_dr_dir)
-    before = len(net.requests)
+    before = len(net.post_requests)
     (resume_dir / "web" / "search_counts.json").write_text('{"CP-DR": 0}\n', encoding="utf-8")
     r_dr = resumed._init_module_tools(_cpdr_task(), r_dr_dir)
     (resume_dir / "web" / "search_counts.json").unlink()
     deleted_err = r_dr.call("web_search", {"query": "Northbridge Holdings Ltd"})
     assert deleted_err.startswith("ERROR:")
-    assert len(net.requests) == before
+    assert len(net.post_requests) == before
     shutil.rmtree(resume_dir / "web")
     with pytest.raises(ResearchError):
         HandoffExecutor(
@@ -559,14 +559,14 @@ def test_module_scoped_register_retained_and_web_issues_isolation(tmp_path: Path
     sig_body = _article_html(sig_quote)[2]
     web_id = f"web-{hashlib.sha256(sig_body).hexdigest()[:12]}"
 
-    net = FakeNet(
+    net = FakePostNet(
         handler=lambda host, _path: (
-            _brave_hits(("FT Story", sig_url)) if host == "api.search.brave.com" else ok(sig_body)
+            _tavily_hits(("FT Story", sig_url)) if host == "api.tavily.com" else ok(sig_body)
         )
     )
     rt = _runtime(
         net,
-        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY},
         signal_search=lambda _q, _c, _l: [
             {
                 "title": "Signal only",
@@ -653,8 +653,8 @@ def test_cpnews_host_constructed_search_and_430_five_tool_preflight(tmp_path: Pa
     efts = json.dumps({"hits": {"hits": []}}).encode()
 
     def handler(host: str, path: str) -> tuple[int, dict[str, str], bytes]:
-        if host == "api.search.brave.com":
-            return _brave_hits(("NBH Rating", NEWS_URL))
+        if host == "api.tavily.com":
+            return _tavily_hits(("NBH Rating", NEWS_URL))
         if host == "efts.sec.gov":
             return ok(efts, "application/json")
         if "company_tickers.json" in path:
@@ -665,8 +665,8 @@ def test_cpnews_host_constructed_search_and_430_five_tool_preflight(tmp_path: Pa
             return ok(facts, "application/json")
         return _article_html("Public release.")
 
-    net = FakeNet(handler=handler)
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    net = FakePostNet(handler=handler)
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     live_dir = tmp_path / "live"
     ex = HandoffExecutor(
         live_dir,
@@ -693,21 +693,24 @@ def test_cpnews_host_constructed_search_and_430_five_tool_preflight(tmp_path: Pa
         mod_dir,
     )
 
-    # Structural non-entry: private/unapproved query terms blocked before Brave/Tavily HTTP call.
+    # Structural non-entry: private/unapproved query terms blocked before Tavily HTTP call.
     for bad_ws in (
         "Project Falcon lender-only memo",
         "Northbridge Holdings Ltd unapproved secret topic",
         "ratings downgrade",
     ):
         assert tools.call("web_search", {"query": bad_ws}).startswith("ERROR: QUERY_BLOCKED_LEAK:")
-    assert net.requests == []
+    assert net.post_requests == []
 
     # Approved issuer + pillar query succeeds with host-constructed query string.
     ok_ws = tools.call("web_search", {"query": "NBH ratings downgrade 2025"})
     assert ok_ws.startswith("<<<SEARCH ")
-    brave_paths = [req[1] for req in net.requests if req[0] == "api.search.brave.com"]
-    assert len(brave_paths) == 1
-    assert "Northbridge+Holdings+Ltd+NBH+ratings+downgrade+2025" in brave_paths[0]
+    ((host, method, path, body, _headers),) = net.post_requests
+    assert (host, method, path) == ("api.tavily.com", "POST", "/search")
+    assert body is not None
+    request = json.loads(body)
+    assert request["query"] == "Northbridge Holdings Ltd NBH ratings downgrade 2025"
+    assert request["topic"] == "news"
 
     # #430 preflight blocks private stems/figures & display_only_url on ALL 5 tools.
     reqs_before = len(net.requests)
@@ -762,19 +765,20 @@ def test_parallel_cpdr_cpnews_shared_budget_and_sec_pacer(tmp_path: Path) -> Non
             if "company_tickers.json" in path:
                 return ok(tickers, "application/json")
             return ok(subs, "application/json")
-        if host == "api.search.brave.com":
-            return _brave_hits(("News", NEWS_URL))
+        if host == "api.tavily.com":
+            return _tavily_hits(("News", NEWS_URL))
         return _article_html("Concurrent news body.")
 
-    net = FakeNet(handler=handler)
+    net = FakePostNet(handler=handler)
     rt = Runtime(
         resolver=net.resolver,
         connect=net.connect,
         clock=clock_src.clock,
         sleep=clock_src.sleep,
         now=lambda: NOW,
-        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY},
         signal_search=lambda _q, _c, _l: [],
+        post_connect=net.post_connect,
     )
     dr_web_id = f"web-{hashlib.sha256(tickers).hexdigest()[:12]}"
     dr_row = (
@@ -842,7 +846,7 @@ def test_parallel_cpdr_cpnews_shared_budget_and_sec_pacer(tmp_path: Path) -> Non
 
 def test_parallel_cpdr_cpnews_run_web_budget_one_slot_race(tmp_path: Path) -> None:
     net = FakeNet(handler=lambda _h, _p: _article_html("Concurrent news body."))
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     # Shared RunWebBudget enforces MAX_PAGES across concurrent CP-DR and CP-NEWS fetches.
     cap_dir = tmp_path / "cap_live"
     cap_ex = HandoffExecutor(
@@ -918,7 +922,7 @@ def test_real_s21a_news_pack_view_and_executor_forwarding(tmp_path: Path) -> Non
     net = FakeNet(
         handler=lambda _h, _p: ok(json.dumps({"hits": {"hits": []}}).encode(), "application/json")
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     run_dir = tmp_path / "s21a_run"
     ex = HandoffExecutor(
         run_dir,
@@ -953,8 +957,8 @@ def test_real_s21a_news_pack_view_and_executor_forwarding(tmp_path: Path) -> Non
 
 
 def test_planned_modules_none_deleted_search_counts_and_web_lookup_off_gate(tmp_path: Path) -> None:
-    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    net = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Hit", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
 
     # host_web_search=True with web_lookup="off" does not create search_counts.json.
     off_dir = tmp_path / "off_dir"
@@ -1024,7 +1028,7 @@ def test_malformed_news_pack_view_and_zwsp_bypass_fail_closed(tmp_path: Path) ->
     net = FakeNet(
         handler=lambda _h, _p: ok(json.dumps({"hits": {"hits": []}}).encode(), "application/json")
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     run_dir = tmp_path / "malformed"
     ex = HandoffExecutor(
         run_dir,
@@ -1087,8 +1091,8 @@ def test_malformed_news_pack_view_and_zwsp_bypass_fail_closed(tmp_path: Path) ->
 
 
 def test_cpnews_query_cutoff_pillar_tokens_and_allow_signal_search_default(tmp_path: Path) -> None:
-    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    net = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Hit", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     run_dir = tmp_path / "defaults"
     run_dir.mkdir()
     mt_news = ModuleTools(
@@ -1110,10 +1114,10 @@ def test_cpnews_query_cutoff_pillar_tokens_and_allow_signal_search_default(tmp_p
     assert mt_dr.allow_signal_search is True
     assert "not offered" in mt_news.call("signal_search", {"query": "Northbridge"})
 
-    before = len(net.requests)
+    before = len(net.post_requests)
     assert mt_news.call("web_search", {"query": "Northbridge m a"}).startswith("ERROR:")
     assert mt_news.call("web_search", {"query": "Northbridge 2029-12-31"}).startswith("ERROR:")
-    assert len(net.requests) == before
+    assert len(net.post_requests) == before
     assert mt_news.call("web_search", {"query": "Northbridge m&a 2025-05-01"}).startswith(
         "<<<SEARCH "
     )
@@ -1129,8 +1133,8 @@ def test_cpnews_signal_authority_t_turn_t_reply_t_draft(
         if admitted.items and revoked[0]:
             raise SignalAuthorityRevoked("signal_ai_revoked")
 
-    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Public item", NEWS_URL)))
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    net = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Public item", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     turn_calls: list[int] = []
 
     def next_turn(_req: Any, idx: int) -> Any:
@@ -1225,8 +1229,8 @@ def test_cpnews_signal_authority_t_turn_t_reply_t_draft(
 def test_cp0_interrupted_planned_modules_none_resumes_and_post_search_delete_fails(
     tmp_path: Path,
 ) -> None:
-    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Public item", NEWS_URL)))
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    net = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Public item", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     live_dir = tmp_path / "cp0_resume"
 
     # Run 1 stops on CP-0 before CP-DR or CP-NEWS ever initialize search_counts.json.
@@ -1284,8 +1288,8 @@ def test_cp0_interrupted_planned_modules_none_resumes_and_post_search_delete_fai
 def test_init_run_search_counts_active_gate_strictly_requires_lookup_and_host_web_search(
     tmp_path: Path,
 ) -> None:
-    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    net = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Hit", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
 
     # (i) OpenAI web_search=True with web_lookup="off" does not create search_counts.json.
     openai_dir = tmp_path / "openai_off"
@@ -1344,7 +1348,7 @@ def test_round2_news_pack_vendor_families_truncated_filename_and_attachment_over
     net = FakeNet(
         handler=lambda _h, _p: ok(json.dumps({"hits": {"hits": []}}).encode(), "application/json")
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     run_dir = tmp_path / "r2_pack"
     ex = HandoffExecutor(
         run_dir,
@@ -1425,8 +1429,8 @@ def test_round3_f1_loop_json_resume_with_auth_and_effort_by_module(tmp_path: Pat
         auth = "token"
 
     rt = _runtime(
-        FakeNet(handler=lambda _h, _p: _brave_hits(("Public item", NEWS_URL))),
-        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        FakePostNet(handler=lambda _h, _p: _tavily_hits(("Public item", NEWS_URL))),
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY},
     )
 
     def executor(live: Path, planned: tuple[str, ...] | None) -> HandoffExecutor:
@@ -1479,7 +1483,7 @@ def test_round3_f2_fetch_only_and_legacy_index_resume_without_identity_mismatch(
 
     rt = _runtime(
         FakeNet(handler=lambda _h, _p: _article_html("Public disposal.")),
-        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY},
     )
 
     def executor(live: Path, host_search: bool, planned: tuple[str, ...] | None) -> HandoffExecutor:
@@ -1586,17 +1590,16 @@ def test_round3_f4_protect_raw_news_pack_text_linear_and_correct() -> None:
 
 
 @pytest.mark.parametrize(
-    ("preset", "freshness"),
+    ("preset", "start_date"),
     [
-        ("3M", "2026-09-01to2026-12-01"),
-        ("1Y", "2025-12-01to2026-12-01"),
+        ("3M", "2026-09-01"),
+        ("1Y", "2025-12-01"),
     ],
 )
 def test_cpnews_web_search_sends_approved_news_pack_window(
-    tmp_path: Path, preset: str, freshness: str
+    tmp_path: Path, preset: str, start_date: str
 ) -> None:
     from datetime import date
-    from urllib.parse import parse_qs, urlsplit
 
     from test_run_start_news_pack import AS_OF, ENT
 
@@ -1606,8 +1609,8 @@ def test_cpnews_web_search_sends_approved_news_pack_window(
     view = np.build_news_pack_model_view(np.build_sealed_news_pack(preview), signal_root=None)
     news = _cpnews_task(sources={"news_pack_view.json": view.view_bytes})
     news = replace(news, run=news.run.model_copy(update={"as_of": AS_OF}))
-    net = FakeNet(handler=lambda _host, _path: _brave_hits())
-    runtime = _runtime(net, env={SEARCH_API_KEY_ENV: BRAVE_KEY})
+    net = FakePostNet(handler=lambda _host, _path: _tavily_hits())
+    runtime = _runtime(net, env={SEARCH_API_KEY_ENV: TAVILY_KEY})
     cutoff = date(2026, 12, 1)
     client = WebSearchClient(runtime, cutoff)
     lookup = WebLookup(RunScope(tmp_path, cutoff, "CP-NEWS"), runtime)
@@ -1622,6 +1625,8 @@ def test_cpnews_web_search_sends_approved_news_pack_window(
         lookup_dir=tmp_path,
     )
     assert tools.web_search("NBH ratings downgrade").startswith("<<<SEARCH ")
-    (request,) = net.requests
-    assert parse_qs(urlsplit(request[1]).query)["freshness"] == [freshness]
+    (request,) = net.post_requests
+    assert request[3] is not None
+    body = json.loads(request[3])
+    assert (body["start_date"], body["end_date"]) == (start_date, "2026-12-01")
     assert read_search_counts(tmp_path / "web") == {"CP-NEWS": 1}

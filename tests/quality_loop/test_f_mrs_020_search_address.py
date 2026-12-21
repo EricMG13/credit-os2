@@ -10,7 +10,7 @@ import pytest
 from deploy_workflow.model.handoff import ModuleTools
 from deploy_workflow.research.weblookup import RunScope, WebLookup
 from tests.quality_loop.test_f_mrs_020 import BLOCKED
-from tests.test_cpdr_websearch import BRAVE_HOST, HOST, _leak_tools
+from tests.test_cpdr_websearch import TAVILY_HOST, HOST, _leak_tools
 from tests.test_weblookup import CUTOFF, Answer, FakeNet, ok
 
 RETURNED = "https://news.example.com/story/37481926"
@@ -22,11 +22,11 @@ OTHER_PORT = "https://news.example.com:8443/story/37481926"
 
 def _tools(tmp_path: Path, *urls: str) -> tuple[ModuleTools, FakeNet]:
     tools, net = _leak_tools(tmp_path)
-    found = [{"url": url, "title": "t", "description": "d"} for url in urls]
+    found = [{"url": url, "title": "t", "content": "d"} for url in urls]
 
     def handler(host: str, _path: str) -> Answer:
-        if host == BRAVE_HOST:
-            return ok(json.dumps({"web": {"results": found}}).encode(), "application/json")
+        if host == TAVILY_HOST:
+            return ok(json.dumps({"results": found}).encode(), "application/json")
         return ok(f'<p>Public <a href="{PAGE_LINK}">{PAGE_LINK}</a></p>'.encode())
 
     net.handler = handler

@@ -10,13 +10,12 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
 
 import signal_ai_fakes as fakes
 from account_fixtures import account as value_account
 from signal_briefing_api import _api, _queue
-from test_cpdr_websearch import BRAVE_KEY
-from test_weblookup import FakeNet, FakeTime
+from test_cpdr_websearch import FakePostNet, TAVILY_KEY
+from test_weblookup import FakeTime
 from test_weblookup import ok as net_ok
 
 from deploy_workflow import reference_portfolios as rp
@@ -95,16 +94,25 @@ def _guard(tmp_path: Path, tag: str = "g") -> ai_call.Guard:
     return ai_call.Guard(fakes.environ(tmp_path), rulings, lambda: NOW)
 
 
-def _ws_client(net: FakeNet) -> WebSearchClient:
+def _ws_client(net: FakePostNet) -> WebSearchClient:
     clk = FakeTime()
-    env = {SEARCH_API_KEY_ENV: BRAVE_KEY}
+    env = {SEARCH_API_KEY_ENV: TAVILY_KEY}
     return WebSearchClient(
-        Runtime(net.resolver, net.connect, clk.clock, clk.sleep, lambda: NOW, env), NOW.date()
+        Runtime(
+            net.resolver,
+            net.connect,
+            clk.clock,
+            clk.sleep,
+            lambda: NOW,
+            env,
+            post_connect=net.post_connect,
+        ),
+        NOW.date(),
     )
 
 
-def _empty_net() -> FakeNet:
-    return FakeNet(handler=lambda _h, _p: net_ok(b'{"web":{"results":[]}}', "application/json"))
+def _empty_net() -> FakePostNet:
+    return FakePostNet(handler=lambda _h, _p: net_ok(b'{"results":[]}', "application/json"))
 
 
 def _run_q(
@@ -131,7 +139,7 @@ def _run_ws(
     h: SignalHost,
     guard: ai_call.Guard,
     form: dict[str, Any],
-    net: FakeNet,
+    net: FakePostNet,
 ) -> dict[str, Any]:
     alice = _acct(1, "analyst", "Alice")
     bid, _ = _queue(h, alice, form)
@@ -250,18 +258,19 @@ def test_finding1_outbound_vendor_prose_self_exemption_and_positive_focused_cont
             net = _empty_net()
             form = _focused(f"B-{label}", scope_kind, scope_ref, allow_web_search=True)
             res = _run_ws(db, h, _guard(tmp_path, label), form, net)
-            assert res["lanes_status"]["web_search"] == "blocked_leak_guard" and net.requests == []
+            assert res["lanes_status"]["web_search"] == "blocked_leak_guard"
+            assert not net.connections
 
         # Positive focused web_search control: grounded issuer sent; ungrounded item omitted.
         hit = {
             "title": "Northbridge refi",
             "url": "https://pub.ex/nb",
-            "description": "Public update",
-            "age": "2026-12-04",
+            "content": "Public update",
+            "published_date": "2026-12-04",
         }
-        net_ws = FakeNet(
+        net_ws = FakePostNet(
             handler=lambda _h, _p: net_ok(
-                json.dumps({"web": {"results": [hit]}}).encode(), "application/json"
+                json.dumps({"results": [hit]}).encode(), "application/json"
             )
         )
         b_ok, _ = _queue(
@@ -278,10 +287,12 @@ def test_finding1_outbound_vendor_prose_self_exemption_and_positive_focused_cont
         mdl_ok = fakes.FakeModel([fakes.ok(_b_json("NB", "Update.", ["web:1"]))])
         _run_q(db, mdl_ok, _guard(tmp_path, "pos"), h, _ws_client(net_ws))
         run_ok = _api(h, alice, "GET", f"/api/briefings/{b_ok}").body["runs"][0]["result"]
-        assert run_ok["lanes_status"]["web_search"] == "searched" and len(net_ws.requests) == 1
-        req_qs = net_ws.requests[0][1]
-        assert quote_plus("Northbridge Holdings Ltd") in req_qs
-        assert "ungrounded" not in req_qs and "MixedList" not in req_qs
+        assert run_ok["lanes_status"]["web_search"] == "searched" and len(net_ws.post_requests) == 1
+        body = net_ws.post_requests[0][3]
+        assert body is not None
+        query = json.loads(body)["query"]
+        assert "Northbridge Holdings Ltd" in query
+        assert "ungrounded" not in query and "MixedList" not in query
         assert "Selected public issuers" in mdl_ok.requests[0].messages[1].text
 
 
@@ -308,7 +319,8 @@ def test_finding2_fail_closed_stores_and_private_names_prompt_screening(tmp_path
             net = _empty_net()
             form = _focused(f"Q-{label}", topic_query=bad_topic, allow_web_search=True)
             res = _run_ws(db, h, _guard(tmp_path, label), form, net)
-            assert res["lanes_status"]["web_search"] == "blocked_leak_guard" and net.requests == []
+            assert res["lanes_status"]["web_search"] == "blocked_leak_guard"
+            assert not net.connections
 
         _queue(
             h,
@@ -341,7 +353,7 @@ def test_finding2_fail_closed_stores_and_private_names_prompt_screening(tmp_path
                 form_err = _focused(f"FC-{tag}", topic_query=topic, allow_web_search=True)
                 r_err = _run_ws(db, h, _guard(tmp_path, tag), form_err, net_err)
                 assert r_err["lanes_status"]["web_search"] == "blocked_leak_guard"
-                assert net_err.requests == []
+                assert net_err.post_requests == []
                 setattr(h.scope_provider, attr, orig_wl if attr == "_wl" else orig_pf)
         finally:
             h.scope_provider._wl, h.scope_provider._pf = orig_wl, orig_pf

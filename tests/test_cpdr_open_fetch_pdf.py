@@ -20,7 +20,7 @@ from typing import Any
 import pypdf
 import pytest
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
-from test_cpdr_websearch import BRAVE_KEY, FakePostNet, _runtime
+from test_cpdr_websearch import FakePostNet, TAVILY_KEY, _runtime
 from test_handoff_loop import task
 from test_weblookup import (
     CUTOFF,
@@ -261,17 +261,15 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
     search_url = "https://ir.acme-peer.example/investor-day"
     signal_url = "https://press.acme-peer.example/release"
     efts_doc_url = "https://www.sec.gov/Archives/edgar/data/1260221/000126022125000012/tdg-10q.htm"
-    brave_payload = {
-        "web": {
-            "results": [
-                {
-                    "title": "Acme Investor Day",
-                    "url": search_url,
-                    "description": "Presentation summary.",
-                    "page_age": "2025-05-01",
-                }
-            ]
-        }
+    tavily_payload = {
+        "results": [
+            {
+                "title": "Acme Investor Day",
+                "url": search_url,
+                "content": "Presentation summary.",
+                "published_date": "2025-05-01",
+            }
+        ]
     }
     efts_payload = {
         "hits": {
@@ -292,8 +290,8 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
 
     net = FakePostNet(
         {
-            ("api.search.brave.com", "/res/v1/web/search?q=Acme+Peer+outlook&count=8"): ok(
-                json.dumps(brave_payload).encode(), "application/json"
+            ("api.tavily.com", "/search"): ok(
+                json.dumps(tavily_payload).encode(), "application/json"
             ),
             ("ir.acme-peer.example", "/investor-day"): ok(html("<p>Investor day</p>")),
             ("press.acme-peer.example", "/release"): ok(html("<p>Press release</p>")),
@@ -319,7 +317,7 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
             }
         ]
 
-    rt = _runtime(net, env={SEARCH_API_KEY_ENV: BRAVE_KEY, UA_ENV: UA_VALUE}, signal_search=sig_cb)
+    rt = _runtime(net, env={SEARCH_API_KEY_ENV: TAVILY_KEY, UA_ENV: UA_VALUE}, signal_search=sig_cb)
     lookup = weblookup.WebLookup(weblookup.RunScope(tmp_path / "run", CUTOFF, "CP-DR"), rt)
     folder = tmp_path / "module"
     folder.mkdir(exist_ok=True)

@@ -1137,7 +1137,7 @@ describe("connected run start", () => {
     await advanceToPurpose();
     expect(
       screen.getByText(
-        "Public cases can use approved lookups. Web search through Copilot is unavailable.",
+        "Public and private cases can use host web search (Tavily) and approved public lookups; private runs block uploaded file names and private figures before any request leaves.",
       ),
     ).toBeInTheDocument();
     expect(

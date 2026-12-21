@@ -358,7 +358,11 @@ from deploy_workflow.research.weblookup import (
     bare_host_problem,
     usable_user_agent,
 )
-from deploy_workflow.research.websearch import configured_provider, usable_search_key
+from deploy_workflow.research.websearch import (
+    configured_provider,
+    configured_search_depth,
+    usable_search_key,
+)
 from deploy_workflow.run_events import CheckerReason, ReasonedIssue, append_event, stop_fields
 from deploy_workflow.run_expectations import (
     Item,
@@ -3817,7 +3821,14 @@ def _copilot_web_line(
     environ = os.environ if env is None else env
     search_provider = configured_provider(environ)
     key = usable_search_key(environ)
-    if not isinstance(search_provider, Refused) and key is not None:
+    depth = configured_search_depth(environ)
+    if key is None:
+        reason = "set TAVILY_API_KEY or CREDIT_OS_SEARCH_API_KEY"
+    elif isinstance(search_provider, Refused):
+        reason = "CREDIT_OS_SEARCH_PROVIDER is unsupported"
+    elif isinstance(depth, Refused):
+        reason = "CREDIT_OS_TAVILY_SEARCH_DEPTH is unsupported"
+    else:
         verb = "searches" if len(modules) == 1 else "search"
         return (
             (
@@ -3825,11 +3836,6 @@ def _copilot_web_line(
                 "SEC EDGAR, and public HTTPS fetch"
             ),
         )
-    reason = (
-        "CREDIT_OS_SEARCH_PROVIDER is unsupported"
-        if key is not None
-        else "CREDIT_OS_SEARCH_API_KEY not set"
-    )
     verb = "uses" if len(modules) == 1 else "use"
     edgar = "SEC EDGAR, local Signal archive," if modules == ("CP-DR",) else "SEC EDGAR"
     archive = (

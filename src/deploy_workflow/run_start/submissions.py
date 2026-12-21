@@ -110,7 +110,11 @@ from deploy_workflow.platform_io import regular_open
 from deploy_workflow.research import weblookup
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.weblookup import Refused as LookupRefused
-from deploy_workflow.research.websearch import configured_provider, usable_search_key
+from deploy_workflow.research.websearch import (
+    configured_provider,
+    configured_search_depth,
+    usable_search_key,
+)
 from deploy_workflow.run_expectations import Item
 
 MAX_FILE = 50 * 1024 * 1024
@@ -252,7 +256,7 @@ class Answers(TypedDict):
 
 
 class HostSearchSummary(TypedDict):
-    provider: Literal["brave", "tavily"] | None
+    provider: Literal["tavily"] | None
     provider_label: str | None
     provider_status: Literal["configured", "unconfigured", "unsupported"]
     case_kind: Literal["public", "private"]
@@ -260,10 +264,7 @@ class HostSearchSummary(TypedDict):
     signal_archive: bool
 
 
-_PROVIDER_LABELS: dict[str, str] = {
-    "brave": "Brave Search",
-    "tavily": "Tavily Search",
-}
+_PROVIDER_LABELS = {"tavily": "Tavily Search"}
 
 
 @dataclass(frozen=True)
@@ -1645,7 +1646,8 @@ def _host_search_disclosure(
     )
     provider = configured_provider(env)
     key = usable_search_key(env)
-    provider_name: Literal["brave", "tavily"] | None = None
+    depth = configured_search_depth(env)
+    provider_name: Literal["tavily"] | None = None
     provider_label: str | None = None
     status: Literal["configured", "unconfigured", "unsupported"] = "unconfigured"
     subject = "CP-NEWS" if research_modules == ("CP-NEWS",) else "The research module"
@@ -1653,21 +1655,22 @@ def _host_search_disclosure(
     if len(research_modules) > 1:
         subject, searches, uses = "The research modules", "search", "use"
     fallback = f"{subject} {uses} SEC EDGAR and public HTTPS pages."
-    if key is not None and isinstance(provider, LookupRefused):
+    if key is None:
+        headline = f"Host web search API is not configured. {fallback}"
+    elif isinstance(provider, LookupRefused):
         status = "unsupported"
         headline = f"Host web search API provider is unsupported. {fallback}"
-    elif (
-        key is not None and not isinstance(provider, LookupRefused) and provider in _PROVIDER_LABELS
-    ):
-        provider_name = cast(Literal["brave", "tavily"], provider)
+    elif isinstance(depth, LookupRefused):
+        status = "unsupported"
+        headline = f"Host web search API depth is unsupported. {fallback}"
+    else:
+        provider_name = provider
         provider_label = _PROVIDER_LABELS[provider_name]
         status = "configured"
         headline = (
             f"{subject} {searches} via host Search API ({provider_label}), "
             "SEC EDGAR, and public HTTPS pages."
         )
-    else:
-        headline = f"Host web search API is not configured. {fallback}"
     destinations = (
         [provider_label, "SEC EDGAR", "Public HTTPS pages"]
         if provider_label is not None

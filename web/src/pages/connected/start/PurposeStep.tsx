@@ -195,7 +195,7 @@ export function PurposeFields({ view }: { view: IntakeView }) {
           <OptionControl
             label={CASE_KIND_LABEL}
             value={view.run.case_kind}
-            help="Public cases can use approved lookups. Web search through Copilot is unavailable."
+            help="Public and private cases can use host web search (Tavily) and approved public lookups; private runs block uploaded file names and private figures before any request leaves."
             choices={CASE_KINDS}
             onChange={(value) => {
               view.changeRun("case_kind", value);

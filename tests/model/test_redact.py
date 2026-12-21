@@ -396,15 +396,23 @@ def test_copilot_variables_are_exact_values() -> None:
     assert redactor.text("tok-one tok-two tok-3") == "[redacted] [redacted] [redacted]"
 
 
-def test_from_environ_redacts_trimmed_and_url_encoded_variants() -> None:
+@pytest.mark.parametrize("variable", ["CREDIT_OS_SEARCH_API_KEY", "TAVILY_API_KEY"])
+def test_from_environ_redacts_trimmed_and_url_encoded_variants(variable: str) -> None:
     key = "tvly+secret/key=12345"
-    redactor = Redactor.from_environ({"CREDIT_OS_SEARCH_API_KEY": f"  {key}\n"})
+    redactor = Redactor.from_environ({variable: f"  {key}\n"})
     assert key not in redactor.text(f"Bearer {key}")
     assert key.encode() not in redactor.bytes_(f"Bearer {key}".encode())
     assert "tvly%2Bsecret" not in redactor.text("token=tvly%2Bsecret%2Fkey%3D12345")
     assert "tvly%2Bsecret" not in redactor.text("token=tvly+secret%2Fkey%3D12345")
     assert key not in repr(redactor.json_value({"auth": f"Bearer {key}"}))
     assert key not in redactor.exception(RuntimeError(f"bad key {key}"))
+
+
+@pytest.mark.parametrize("prefix", ["tvly-", "tvly-dev-", "tvly-prod-"])
+def test_tavily_key_pattern_redacts_text_and_bytes_without_environment(prefix: str) -> None:
+    header = f"Bearer {prefix}Synthetic123_test"
+    assert Redactor().text(header) == "Bearer [redacted]"
+    assert Redactor().bytes_(header.encode()) == b"Bearer [redacted]"
 
 
 def test_whitespace_only_secret_is_ignored() -> None:
