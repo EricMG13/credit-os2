@@ -783,7 +783,7 @@ describe("group visibility optimistic updates", () => {
     expect(dialog.getByRole("button", { name: /Sign-up onboarding/ })).toHaveTextContent(
       "Auto-join new accounts",
     );
-    fireEvent.change(dialog.getByRole("textbox", { name: "Description" }), {
+    fireEvent.change(dialog.getByRole("textbox", { name: /^Description/ }), {
       target: { value: "Desk updates" },
     });
     press("Save onboarding");
