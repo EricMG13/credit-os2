@@ -3834,11 +3834,9 @@ def _check_saved_comparison_request(
         or not isinstance(feedback, list)
     ):
         raise ValueError("cpos_comparison_completed: retained request differs")
-    checked: list[str] = []
-    for item in feedback:
-        if not isinstance(item, str):
-            raise ValueError("cpos_comparison_completed: retained request differs")
-        checked.append(item)
+    checked = [item for item in feedback if isinstance(item, str)]
+    if len(checked) != len(feedback):
+        raise ValueError("cpos_comparison_completed: retained request differs")
     return tuple(checked)
 
 

@@ -5,7 +5,9 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import os
+import re
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,11 +17,16 @@ import pytest
 from deploy_workflow import (
     credit_os_catalogue,
     credit_snapshot,
+    http_base,
     library_index,
     recommendation_review,
     update_library,
 )
+from deploy_workflow.handoff_contract import SignalAuthorityRevoked
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.library_index import Refused, read_inside
+from deploy_workflow.owners import cpos, cpos_history
+from react_frontend import deliverables
 
 
 def test_read_inside_refuses_nul_in_path(tmp_path: Path) -> None:
@@ -487,3 +494,76 @@ def test_credit_snapshot_pinned_context_redacts_oserror_path(
     assert isinstance(result, credit_snapshot.ContextGap)
     assert "PermissionError" in result.reason
     assert str(tmp_path) not in result.reason
+
+
+def test_deliverables_reply_redacts_oserror_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    layout = Layout(tmp_path)
+    (layout.runs / "run-1").mkdir(parents=True)
+    match = deliverables.SNAPSHOT.fullmatch("/connected/deliverables/run-1/credit-snapshot.html")
+    assert match is not None
+    snapshot = {"workspace": {"runs": {"r1": {"folder": "run-1"}}}}
+    secret = tmp_path / "secret-dir" / "report.json"
+
+    def fail_load(folder: Path, stores: object) -> object:
+        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+
+    monkeypatch.setattr(credit_snapshot, "load_run", fail_load)
+    with (
+        caplog.at_level(logging.WARNING, logger=deliverables.__name__),
+        pytest.raises(http_base.Reply) as info,
+    ):
+        deliverables.reply(match, layout, re.compile(r"[a-z0-9-]+"), snapshot)
+    assert info.value.status == 404
+    assert info.value.body == {"error": "credit snapshot unavailable"}
+    assert "PermissionError" in caplog.text
+    assert str(tmp_path) not in caplog.text
+    assert "secret-dir" not in caplog.text
+    assert str(tmp_path) not in str(info.value.body)
+
+
+def test_cpos_recorded_delivery_redacts_oserror_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_folder = tmp_path / "run"
+    delivery_dir = run_folder / "deliveries" / "d1"
+    delivery_dir.mkdir(parents=True)
+    (delivery_dir / "delivery.json").write_text("{}", encoding="utf-8")
+    completion_bytes = json.dumps({"delivery_sha256": "0" * 64}).encode("utf-8")
+    completion_sha = hashlib.sha256(completion_bytes).hexdigest()
+    (run_folder / f"completed-{completion_sha}.json").write_bytes(completion_bytes)
+    secret = tmp_path / "secret-dir" / "delivery.json"
+    real_read_inside = library_index.read_inside
+
+    def fail_delivery(folder: Path, relative: str) -> bytes:
+        if relative == "deliveries/d1/delivery.json":
+            raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+        return real_read_inside(folder, relative)
+
+    monkeypatch.setattr(library_index, "read_inside", fail_delivery)
+    with pytest.raises(ValueError, match="PermissionError") as info:
+        cpos._recorded_delivery(run_folder)
+    assert str(info.value) == (
+        "cpos_delivered: PermissionError; the folder is finished, start a new run"
+    )
+    assert str(tmp_path) not in str(info.value)
+    assert "secret-dir" not in str(info.value)
+
+
+def test_cpos_history_run_signal_authority_redacts_oserror_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_folder = tmp_path / "run"
+    run_folder.mkdir()
+    secret = tmp_path / "secret-dir" / "delivery.json"
+
+    def fail_read(folder: Path, relative: str) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+
+    monkeypatch.setattr(library_index, "read_inside", fail_read)
+    with pytest.raises(SignalAuthorityRevoked, match="signal_authority_manifest_invalid") as info:
+        cpos_history.run_signal_authority(run_folder, manifest_sha="0" * 64)
+    assert str(info.value) == "signal_authority_manifest_invalid"
+    assert str(tmp_path) not in str(info.value)
+    assert "secret-dir" not in str(info.value)
