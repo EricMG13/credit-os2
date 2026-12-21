@@ -236,6 +236,19 @@ def test_cr5_01_invalid_evaluation_monitor_id_refused_and_three_arg_kept(
         assert three_arg.monitor_id is None
         with _write(db):
             assert alerts.record_evaluation(db, mon_p.id, 0, three_arg) == ()
+        unbound = monitors.Evaluation((), monitors.MonitorState(1, *(None,) * 9), ())
+        with pytest.raises(values.InvalidValue) as unbound_err, _write(db):
+            alerts.record_evaluation(db, mon_p.id, 1, unbound)
+        assert unbound_err.value.field == "monitor"
+        mismatched = monitors.Evaluation(
+            (),
+            replace(state, rev=1, monitor_id=mon_p.id + 1),
+            (),
+            mon_p.id,
+        )
+        with pytest.raises(values.InvalidValue) as mismatch_err, _write(db):
+            alerts.record_evaluation(db, mon_p.id, 1, mismatched)
+        assert mismatch_err.value.field == "monitor"
         bad_eval = monitors.Evaluation((), alerts.state_of(db, mon_p.id), (), cast(int, bad_id))
         with pytest.raises(values.InvalidValue) as refused, _write(db):
             alerts.record_evaluation(db, mon_p.id, 1, bad_eval)

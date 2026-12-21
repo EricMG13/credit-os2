@@ -178,9 +178,11 @@ def record_draft_result(
     req: DraftBindRequest,
     *,
     now: datetime,
-    verify: Callable[[RunDraft, str, str], None] | None = None,
+    verify: Callable[[RunDraft, str, str], None],
 ) -> RunDraft:
     """Bind a completed run and digest immutably to a draft without waking the session (D523)."""
+    if not callable(verify):
+        raise TypeError("verify must be callable.")
     if not db.in_transaction:
         raise ValueError("A write transaction is required.")
     rid = _vtext(req.run_id, "run_id", 160)
@@ -200,8 +202,7 @@ def record_draft_result(
             return _draft(row)
         raise ValueError("Run draft result is already bound.")
     draft = _draft(row)
-    if verify is not None:
-        verify(draft, rid, req.delivery_digest)
+    verify(draft, rid, req.delivery_digest)
     at = utc_text(now)
     q_r = (
         "UPDATE iq_run_drafts SET state='ready',returned_run_id=?,delivery_digest=?,"

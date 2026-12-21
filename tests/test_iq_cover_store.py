@@ -123,7 +123,8 @@ def raise_alert(kit, db, monitor, when):
     crossing = NewAlert("crossed", D3, "6.0", None, True, *none, "on_publication", False, when)
     with write(db):
         rev = kit.alerts.state_of(db, monitor.id).rev
-        evaluation = Evaluation((crossing,), MonitorState(rev, *(None,) * 9), ())
+        state = MonitorState(rev, *(None,) * 9, monitor_id=monitor.id)
+        evaluation = Evaluation((crossing,), state, ())
         (alert,) = kit.alerts.record_evaluation(db, monitor.id, rev, evaluation)
     return alert
 

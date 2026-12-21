@@ -490,8 +490,15 @@ def test_schema(db, draft):
         },
         {"n": 0},
     )
+    topic_cols = db.execute("PRAGMA table_info(thesis_version_topics)").fetchall()
+    assert [(c[1], c[2], c[3], c[5]) for c in topic_cols] == [
+        ("version_id", "INTEGER", 0, 1),
+        ("topic_ids", "TEXT", 1, 0),
+    ]
+    topic_fks = db.execute("PRAGMA foreign_key_list(thesis_version_topics)").fetchall()
+    assert [(fk[2], fk[3], fk[4]) for fk in topic_fks] == [("thesis_versions", "version_id", "id")]
     ddl = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table'").fetchall()
-    assert len(ddl) == 2
+    assert len(ddl) == 3
     assert all("AUTOINCREMENT" not in sql.upper() for (sql,) in ddl)
 
 

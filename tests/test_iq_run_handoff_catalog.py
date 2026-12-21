@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -46,9 +47,13 @@ def _dr(db, sid, **kw):
     return run_handoff.create_or_reopen_draft(db, req, now=NOW)
 
 
+def _accept(_draft, _run_id, _digest) -> None:
+    return None
+
+
 def _rec(db, did, sid, rid, dig):
     req = run_handoff.DraftBindRequest(did, sid, rid, dig)
-    return run_handoff.record_draft_result(db, req, now=NOW)
+    return run_handoff.record_draft_result(db, req, now=NOW, verify=_accept)
 
 
 def test_skills_catalog_stage_map_and_filter():
@@ -187,6 +192,34 @@ def test_run_handoff_savepoint_and_tx_guard(tmp_path, monkeypatch):
         assert tuple(row) == ("draft", None, None, 1)
         ev_n = db.execute("SELECT COUNT(*) FROM events WHERE session_id=?", (sa,)).fetchone()[0]
         assert ev_n == 0
+
+
+def test_run_handoff_requires_callable_verify(tmp_path):
+    cs, sa, _, fp_pub, _, _ = _setup(tmp_path)
+    with cs.write() as db:
+        da = _dr(db, sa, file_ids=(fp_pub,), issuer_run_label="public").draft
+        req = run_handoff.DraftBindRequest(da.id, sa, "runA", DIG_A)
+        with pytest.raises(TypeError):
+            cast(Any, run_handoff.record_draft_result)(db, req, now=NOW)
+        with pytest.raises(TypeError):
+            run_handoff.record_draft_result(db, req, now=NOW, verify=cast(Any, None))
+
+        def _reject(_d, _r, _g):
+            raise ValueError("rejected")
+
+        with pytest.raises(ValueError, match="rejected"):
+            run_handoff.record_draft_result(db, req, now=NOW, verify=_reject)
+        row = db.execute(
+            "SELECT state, returned_run_id, delivery_digest, rev FROM iq_run_drafts WHERE id=?",
+            (da.id,),
+        ).fetchone()
+        assert tuple(row) == ("draft", None, None, 1)
+        bound = run_handoff.record_draft_result(db, req, now=NOW, verify=_accept)
+        assert bound.state == "ready"
+        replayed = run_handoff.record_draft_result(db, req, now=NOW, verify=_reject)
+        assert replayed == bound
+        with pytest.raises(TypeError):
+            run_handoff.record_draft_result(db, req, now=NOW, verify=cast(Any, None))
 
 
 def test_ast_hygiene_c4_and_row_7_5b():
