@@ -100,9 +100,7 @@ def _get_skills(url: SplitResult) -> http_base.Reply:
     return _r(200, {"skills": [_camel(s._asdict()) for s in items]})
 
 
-def _read_signal(
-    sr: Path | None, groups: Mapping[str, Any]
-) -> tuple[dict[str, tuple[str | None, tuple[str, ...]]], list[si.Issuer]]:
+def _read_signal(sr: Path | None, g: Mapping[str, Any]) -> tuple[Any, list[si.Issuer]]:
     if sr is None or not (sr / "signal" / "signal.db").is_file():
         return {}, []
     try:
@@ -112,9 +110,9 @@ def _read_signal(
             r = sdb.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
             old = r is not None and int(r[0]) < iq_topics._ISSUERS_SCHEMA_VERSION
             s_all = [] if old else list(si.every(sdb))
-        seen, unlinked = {g.name.casefold() for g in groups.values()}, []
+        seen, unlinked = {x.name.casefold() for x in g.values()}, []
         for i in sorted(s_all, key=lambda x: x.name.casefold()):
-            if not ((i.library_key and i.library_key in groups) or i.name.casefold() in seen):
+            if not ((i.library_key and i.library_key in g) or i.name.casefold() in seen):
                 seen.add(i.name.casefold())
                 unlinked.append(i)
         return pmap, unlinked
@@ -125,9 +123,8 @@ def _read_signal(
 
 def _irow(k: str, nm: str, r: Any | None, sig: Any, fb: str | None = None) -> dict[str, Any]:
     d: dict[str, Any] = {"key": k, "name": nm, "asOf": r.as_of if r else None}
-    d |= {"hasRun": r is not None, "runLabel": r.label if r else None}
-    d |= {"ticker": (sig[0] or fb) or None, "aliases": list(sig[1])}
-    return d if r is not None else d | {"badge": "No run"}
+    d |= {"hasRun": r is not None, "runLabel": r.label if r else None, "aliases": list(sig[1])}
+    return d | {"ticker": (sig[0] or fb) or None} | ({} if r is not None else {"badge": "No run"})
 
 
 def _qhit(q: str, *vals: object) -> bool:
@@ -149,21 +146,19 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
         for k, i in sorted(groups.items(), key=lambda x: (x[1].name.casefold(), x[0]))
     ] + [_irow(f"name:{i.name}", i.name, None, (None, i.aliases)) for i in unlinked]
     iss = [x for x in rows if _qhit(q, x["name"], x["key"], x["ticker"], *x["aliases"])]
-    wl: list[dict[str, Any]] = []
-    for w in iq_tools._active_watchlists(deps.tools, acct.id) or ():
-        if _qhit(q, w["name"]):
-            row = {"key": f"watchlist:{w['id']}", "name": w["name"], "kind": w["kind"]}
-            wl.append(row | {"count": len(w["items"])})
+    wl = [
+        dict(key=f"watchlist:{w['id']}", name=w["name"], kind=w["kind"], count=len(w["items"]))
+        for w in iq_tools._active_watchlists(deps.tools, acct.id) or ()
+        if _qhit(q, w["name"])
+    ]
     mk = {"available": False, "reason": "market_topics_disabled", "items": []}
     out: dict[str, Any] = {"issuers": iss, "watchlists": wl, "markets": mk}
-    for ok, kind, names in (
-        ("sectors", "sector", mem.catalogue.sectors),
-        ("industries", "industry", mem.catalogue.industries),
-    ):
+    c = mem.catalogue
+    for ok, kd, ns in (("sectors", "sector", c.sectors), ("industries", "industry", c.industries)):
         its = [
             {"key": k, "name": n, "count": len(mem.by_topic.get(k, ()))}
-            for n in sorted(names, key=str.casefold)
-            if _qhit(q, n) and (k := topic_keys.key_for(kind, n))
+            for n in sorted(ns, key=str.casefold)
+            if _qhit(q, n) and (k := topic_keys.key_for(kd, n))
         ]
         out[ok] = {"status": mem.status, "items": its}
     return _r(200, out)
@@ -171,9 +166,8 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
 
 def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
     b = _j(raw)
-    ikey = cast("str", _str(b, "issuerKey"))
     ks = ("event", "period", "instrument", "termsVersion", "eventDate")
-    opts = [_str(b, k, req=False) for k in ks]
+    ikey, opts = cast("str", _str(b, "issuerKey")), [_str(b, k, req=False) for k in ks]
     q = evidence.EvidenceQuery(opts[0] or "", *opts[1:])
     with d.store.read() as db:
         ef = evidence.EvidenceFile
@@ -189,9 +183,8 @@ def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
 def _save_vf(db: sqlite3.Connection, meta: tuple[int, str, datetime], vfm: Any, **kw: Any) -> int:
     oid, sid, now = meta
     last = 0
-    for pt, txt in vfm.items():
-        p = pt.strip() if isinstance(pt, str) else ""
-        t = txt.strip() if isinstance(txt, str) else ""
+    for pt, tx in vfm.items():
+        p, t = pt.strip() if isinstance(pt, str) else "", tx.strip() if isinstance(tx, str) else ""
         if not p or not t or len(t) > iq_chat.MAX_TEXT:
             raise _e("invalid_request")
         last = view_first.record(db, owner_id=oid, point=p, text=t, now=now, session_id=sid, **kw)
@@ -201,27 +194,22 @@ def _save_vf(db: sqlite3.Connection, meta: tuple[int, str, datetime], vfm: Any, 
 def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Reply:
     b = _j(raw)
     pt = cast("str", _str(b, "point", lim=64))
-    kw: dict[str, Any] = {
-        "chain_id": _str(b, "chainId", req=False, lim=64),
-        "thesis_version_id": _int(b, "thesisVersionId", req=False),
-        "subject_key": _str(b, "subjectKey", req=False),
-    }
+    kw: dict[str, Any] = {"chain_id": _str(b, "chainId", req=False, lim=64)}
+    kw["thesis_version_id"] = _int(b, "thesisVersionId", req=False)
+    kw["subject_key"] = _str(b, "subjectKey", req=False)
     with d.store.write() as db, _iq_errors():
         rid = _save_vf(db, (a.id, sid, d.clock()), {pt: b.get("text")}, **kw)
     return _r(201, {"id": rid, "point": pt})
 
 
-def _spec(
-    db: sqlite3.Connection, d: Deps, a: Account, f: chat.Session, b: Mapping[str, Any]
-) -> cp.ChainSpec:
+def _spec(db: sqlite3.Connection, d: Deps, aid: int, mod: str, b: dict[str, Any]) -> cp.ChainSpec:
     if (md := _str(b, "mode", lim=20)) not in {"auto", "guided", "grill"}:
         raise _e("invalid_request")
     m, sp = spend.month_of(d.clock()), d.spend
-    step, brow = Decimal(str(sp.hold_amount(db, f.model))), sp.budget(db, a.id, m)
-    rem = max(Decimal("0.00"), brow[0] - sp.month_total(db, a.id, m)) if brow else None
-    tv = _int(b, "thesisVersionId", req=False)
+    step, brow = Decimal(str(sp.hold_amount(db, mod))), sp.budget(db, aid, m)
+    rem = max(Decimal("0.00"), brow[0] - sp.month_total(db, aid, m)) if brow else None
     ev_k = "evidence" if b.get("evidence") is not None else "evidenceOutcome"
-    oc = _str(b, ev_k, req=False, lim=40) or "use_run"
+    tv, oc = _int(b, "thesisVersionId", req=False), _str(b, ev_k, req=False, lim=40) or "use_run"
     args = (_slist(b, "skills"), _slist(b, "topics"), cast("Any", md), step, rem, tv)
     return cp.ChainSpec(*args, cast("Any", oc))
 
@@ -237,41 +225,37 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
                 q = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
                 chs = [chains._load_chain(db, str(r[0])) for r in db.execute(q, (sid,)).fetchall()]
                 return _r(200, {"chains": [_ch_d(db, c) for c in chs]})
-            plan = cp.plan_chain(_spec(db, d, a, chat.session(db, sid), _j(raw)))
+            plan = cp.plan_chain(_spec(db, d, a.id, chat.session(db, sid).model, _j(raw)))
             return _r(200, cp.plan_to_dict(plan))
     b = _j(raw)
     if not isinstance((ap := b.get("acceptPrivate", False)), bool):
         raise _e("invalid_request")
-    _, pins, priv_pick = iq_chat.resolve_topic_picks(
-        d.tools, a, d.desk, d.signal_root, _slist(b, "topics")
-    )
-    priv = priv_pick or any(p.label != "public" for p in pins)
+    _, ps, pp = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, _slist(b, "topics"))
+    priv = pp or any(p.label != "public" for p in ps)
     with d.store.write() as db, _iq_errors():
         found = chat.session(db, sid)
         if priv and found.label == "public" and not ap:
             raise _e("label_would_rise")
-        plan = cp.plan_chain(_spec(db, d, a, found, b))
+        plan = cp.plan_chain(_spec(db, d, a.id, found.model, b))
         res = chains.start_chain(db, session_id=sid, owner_id=a.id, plan=plan, now=d.clock())
         return _r(201 if res.created else 200, _ch_d(db, res.chain))
 
 
-def _cont_reply(
-    d: Deps, sid: str, res: cp.AdvanceResult, drift: cp.ThesisDrift | None
-) -> http_base.Reply:
-    ch_d = cp.chain_to_dict(res.chain, drift=drift)
-    if res.status == "needs_you" and res.cause == "view_first":
+def _cont_reply(d: Deps, s: str, r: cp.AdvanceResult, dr: cp.ThesisDrift | None) -> http_base.Reply:
+    ch_d = cp.chain_to_dict(r.chain, drift=dr)
+    if r.status == "needs_you" and r.cause == "view_first":
         vf_b: dict[str, Any] = {"error": "view_first_required", "message": "View-first needed."}
-        return _r(409, vf_b | {"missingPoints": list(res.missing_points), "chain": ch_d})
-    if res.status == "refused":
-        d.waiters.bump(sid)
-        if res.cause == spend.TOO_LONG:
+        return _r(409, vf_b | {"missingPoints": list(r.missing_points), "chain": ch_d})
+    if r.status == "refused":
+        d.waiters.bump(s)
+        if r.cause == spend.TOO_LONG:
             raise _e("will_not_fit")
         msg = iq_chat.CODES["stopped"][1]
-        return _r(402, {"error": "stopped", "cause": res.cause, "message": msg, "chain": ch_d})
-    if res.status == "running" and res.message_id is not None:
-        d.waiters.bump(sid)
-        d.runner.start(sid, res.message_id)
-    return _r(200, cp.advance_to_dict(res) | {"chain": ch_d})
+        return _r(402, {"error": "stopped", "cause": r.cause, "message": msg, "chain": ch_d})
+    if r.status == "running" and r.message_id is not None:
+        d.waiters.bump(s)
+        d.runner.start(s, r.message_id)
+    return _r(200, cp.advance_to_dict(r) | {"chain": ch_d})
 
 
 def _post_continue(d: Deps, a: Account, sid: str, cid: str, raw: bytes | None) -> http_base.Reply:
@@ -309,9 +293,8 @@ def _post_continue(d: Deps, a: Account, sid: str, cid: str, raw: bytes | None) -
 
 
 def _draft_dict(d: rh.RunDraft) -> dict[str, Any]:
-    out = _camel(d._asdict()) | {"deepLink": build_deep_link(d.issuer_key, d.id, d.purpose)}
-    out.pop("ownerId", None)
-    return out
+    dl = build_deep_link(d.issuer_key, d.id, d.purpose)
+    return {k: v for k, v in _camel(d._asdict()).items() if k != "ownerId"} | {"deepLink": dl}
 
 
 def _draft_issuer(d: Deps, ik: str) -> tuple[str, str | None]:
@@ -330,8 +313,7 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
     if did == "":
         with d.store.read() as db:
             q = "SELECT * FROM iq_run_drafts WHERE session_id=? ORDER BY created_at, id"
-            rows = [_draft_dict(rh._draft(r)) for r in db.execute(q, (s,)).fetchall()]
-            return _r(200, {"drafts": rows})
+            return _r(200, {"drafts": [_draft_dict(rh._draft(r)) for r in db.execute(q, (s,))]})
     b = _j(raw)
     if did is not None:
         rid, dig = cast("str", _str(b, "runId", lim=160)), b.get("deliveryDigest")
@@ -342,9 +324,8 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
         return _r(200, _draft_dict(res))
     ik, p = cast("str", _str(b, "issuerKey")), cast("str", _str(b, "purpose", lim=80))
     fids, qr = b.get("fileIds", []), _str(b, "queueReason", req=False, lim=400)
-    if not isinstance(fids, list) or len(fids) > 50:
-        raise _e("invalid_request")
-    if not all(type(x) is int and 1 <= x < 2**63 for x in fids):
+    bad_fids = not isinstance(fids, list) or len(fids) > 50
+    if bad_fids or not all(type(x) is int and 1 <= x < 2**63 for x in fids):
         raise _e("invalid_request")
     inm, ilbl = _draft_issuer(d, ik)
     with d.store.write() as db, _iq_errors():

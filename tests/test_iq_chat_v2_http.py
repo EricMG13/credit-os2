@@ -99,8 +99,9 @@ def _chk_catalog(c: Case, wl_id: str, sa: str, mp: pytest.MonkeyPatch) -> None:
         i_it = [{"key": "industry:Tech", "name": "Tech", "count": 2}]
         assert tp2["sectors"] == {"status": "ready", "items": s_it}
         assert tp2["industries"] == {"status": "ready", "items": i_it}
-        pl = {"skills": ["earnings-refresh"], "topics": ["sector:Software", "industry:Tech"]}
-        _j(c, f"POST /sessions/{sa}/chains/plan", pl | {"mode": "auto", "evidence": "use_files"})
+        pl = {"skills": ["earnings-refresh"], "topics": [*by_t], "mode": "auto"}
+        pr = _j(c, f"POST /sessions/{sa}/chains/plan", pl | {"evidence": "use_files"})
+        assert pr["evidenceOutcome"] == "use_files"
     for ep, st in ("/skills?stage=9", 400), ("/skills?stage=%C2%B2", 400), ("/picker", 200):
         _j(c, f"GET {ep}", want=st)
     _j(c, "GET /skills", want=403, who="a")
@@ -114,9 +115,7 @@ def _chk_catalog(c: Case, wl_id: str, sa: str, mp: pytest.MonkeyPatch) -> None:
         assert c.raw("POST", f"/sessions/{sa}/chains", b"{", who=who)[0] == 404
 
 
-def test_catalog_authz_and_drafts(
-    v2_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
+def test_catalog_authz_and_drafts(v2_service: Any, monkeypatch: Any, tmp_path: Any) -> None:
     c = v2_service(False)
     with closing(sig_store.open_db(c.layout.root)) as sdb:
         sig_iss.add_issuer(sdb, sig_iss.Form("Example P", ("XP Alias",), library_key=P), "Admin")
@@ -178,9 +177,7 @@ def test_budget_stop(v2_service: Callable[..., Case]) -> None:
     assert r402["error"] == "stopped"
 
 
-def test_chains_warning_and_stop(
-    v2_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_chains_warning_and_stop(v2_service: Any, monkeypatch: Any) -> None:
     c = v2_service(False, "150.00")
     q_item = {"name": "Priv", "kind": "issuers", "items": ["Example Q"]}
     wl_q = WatchlistStore(c.folder).create(c.sessions["admin"][0], q_item, now=NOW)["id"]
@@ -217,9 +214,7 @@ def test_chains_warning_and_stop(
     files.attach(cs, c.folder, sa, rev=ra, name="secret-m.txt", data=b"42.75", mark="private", **kw)
     files.attach(cs, c.folder, spub, rev=rpub, name="p.txt", data=b"7.77", mark="public", **kw)
     scans, orig = [], private_warning.scan
-    monkeypatch.setattr(
-        private_warning, "scan", lambda _d, _r, _o, t: (scans.append(t), orig(_d, _r, _o, t))[1]
-    )
+    monkeypatch.setattr(private_warning, "scan", lambda *a: (scans.append(a[3]), orig(*a))[1])
     ep = f"/sessions/{spub}/messages"
     assert _j(c, f"POST {ep}", {"rev": 999, "text": "42.75"}, 409)["error"] == "revision_conflict"
     assert scans == []

@@ -571,13 +571,11 @@ def _post_session_messages(
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
     rev, text, topic_ids, accept_private, ack_warn = _parse_message_body(raw)
-    _, pins, priv_pick = resolve_topic_picks(
-        deps.tools, account, deps.desk, deps.signal_root, topic_ids
-    )
-    rise = (priv_pick or any(p.label != "public" for p in pins)) and not accept_private
+    _, ps, pp = resolve_topic_picks(deps.tools, account, deps.desk, deps.signal_root, topic_ids)
+    rise = (pp or any(p.label != "public" for p in ps)) and not accept_private
     found, flags = _preflight_message(deps, account, session_id, (rev, text, rise, ack_warn))
     seat_tokens = _check_seat(deps, account.id, found.model)
-    args = (rev, text, pins, priv_pick, accept_private, seat_tokens, flags)
+    args = (rev, text, ps, pp, accept_private, seat_tokens, flags)
     result, new_rev, last_seq = _reserve_message(deps, account, session_id, args)
     deps.waiters.bump(session_id)
     if isinstance(result, Refused):
