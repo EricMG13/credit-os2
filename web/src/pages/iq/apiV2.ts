@@ -50,7 +50,7 @@ export function listTopics(query: string, signal?: AbortSignal): Promise<TopicsR
 }
 
 export type ViewFirstPoint = "direction" | "call" | "order_of_names" | "what_would_change";
-export type EvidenceOutcome = "use_run" | "use_run_with_gap" | "use_files" | "draft_run";
+type EvidenceOutcome = "use_run" | "use_run_with_gap" | "use_files" | "draft_run";
 export type EvidenceReply = {
   outcome: EvidenceOutcome;
   label: string;
@@ -107,24 +107,20 @@ type ChainReq = {
   evidenceOutcome?: EvidenceOutcome;
 };
 const u = (id: string, sub: string) => `/connected/iq/sessions/${encodeURIComponent(id)}/${sub}`;
+const hdr = { "Content-Type": "application/json" };
 const post = <T>(p: string, b: unknown): Promise<T> =>
-  call(p, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(b),
-  });
+  call(p, { method: "POST", headers: hdr, body: JSON.stringify(b) });
 export const checkEvidence = (s: string, b: { issuerKey: string }) =>
   post<EvidenceReply>(u(s, "evidence-check"), b);
-export const recordViewFirst = (
-  s: string,
-  b: {
-    point: ViewFirstPoint;
-    text: string;
-    chainId?: string;
-    thesisVersionId?: number;
-    subjectKey?: string;
-  },
-) => post<{ id: number; point: ViewFirstPoint }>(u(s, "view-first"), b);
+type VfReq = {
+  point: ViewFirstPoint;
+  text: string;
+  chainId?: string;
+  thesisVersionId?: number;
+  subjectKey?: string;
+};
+export const recordViewFirst = (s: string, b: VfReq) =>
+  post<{ id: number; point: ViewFirstPoint }>(u(s, "view-first"), b);
 export const planChain = (s: string, b: ChainReq) => post<ChainPlanReply>(u(s, "chains/plan"), b);
 export const startChain = (s: string, b: ChainReq & { acceptPrivate?: boolean }) =>
   post<ChainReply>(u(s, "chains"), b);

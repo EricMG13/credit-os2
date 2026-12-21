@@ -1,111 +1,141 @@
-import { type ReactNode, useId } from "react";
+import type { ReactNode } from "react";
 import { Alert } from "@/components/alert/Alert";
 import type { BadgeColors } from "@/components/base/badges/badge-types";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { Pipeline, type PipelineStage, type PipelineState } from "@/components/pipeline/Pipeline";
-import type {
-  ChainMode, ChainPlanReply, ChainReply, ChainStepState, EvidenceReply, RunDraftReply,
-  ViewFirstPoint,
-} from "./apiV2";
+import { Pipeline, type PipelineState } from "@/components/pipeline/Pipeline";
+import type * as V2 from "./apiV2";
+import type { PickedSkill } from "./CommandMenus";
 
 export type WorkflowAction =
   | { kind: "files" | "gap" | "draft" | "warn_send" | "warn_cancel" | "check" | "plan" }
-  | { kind: "mode"; mode: ChainMode }
-  | { kind: "start"; plan: ChainPlanReply }
-  | { kind: "continue" | "rerun"; chain: ChainReply }
-  | { kind: "vf"; chainId: string; values: Partial<Record<ViewFirstPoint, string>> };
+  | { kind: "mode"; mode: V2.ChainMode }
+  | { kind: "start"; plan: V2.ChainPlanReply }
+  | { kind: "continue" | "rerun"; chain: V2.ChainReply }
+  | { kind: "vf"; chainId: string; values: Partial<Record<V2.ViewFirstPoint, string>> };
 
 type Props = {
   busy?: boolean;
-  evidence?: EvidenceReply | null;
-  plan?: ChainPlanReply | null;
-  chains?: readonly ChainReply[];
-  runDrafts?: readonly RunDraftReply[];
-  viewFirstTarget?: { chainId: string; missingPoints: readonly ViewFirstPoint[] } | null;
+  evidence?: V2.EvidenceReply | null;
+  plan?: V2.ChainPlanReply | null;
+  chains?: readonly V2.ChainReply[];
+  runDrafts?: readonly V2.RunDraftReply[];
+  viewFirstTarget?: { chainId: string; missingPoints: readonly V2.ViewFirstPoint[] } | null;
   privateWarning?: { matchedCount: number; scanIncomplete: boolean } | null;
   workflowError?: string | null;
-  ready?: { mode: ChainMode; check: boolean; plan: boolean; draft: boolean } | null;
+  ready?: { mode: V2.ChainMode; skills: readonly PickedSkill[] } | null;
   onAction: (action: WorkflowAction) => void;
 };
 
-const MODES: readonly ChainMode[] = ["auto", "guided", "grill"];
-const PIPE: Record<ChainStepState, [PipelineState, string]> = {
-  queued: ["queued", "Queued"], running: ["running", "Running"],
-  needs_you: ["blocked", "Needs you"], blocked: ["blocked", "Blocked"],
-  stopped: ["failed", "Stopped"], failed: ["failed", "Failed"], ready: ["delivered", "Ready"],
+const PIPE: Record<V2.ChainStepState, [PipelineState, string]> = {
+  queued: ["queued", "Queued"],
+  running: ["running", "Running"],
+  needs_you: ["blocked", "Needs you"],
+  blocked: ["blocked", "Blocked"],
+  stopped: ["failed", "Stopped"],
+  failed: ["failed", "Failed"],
+  ready: ["delivered", "Ready"],
 };
-const VF: readonly [ViewFirstPoint, string][] = [
-  ["direction", "Direction"], ["call", "The call"],
-  ["order_of_names", "Order of names"], ["what_would_change", "What would change the view"],
+const VF: readonly [V2.ViewFirstPoint, string][] = [
+  ["direction", "Direction"],
+  ["call", "The call"],
+  ["order_of_names", "Order of names"],
+  ["what_would_change", "What would change the view"],
 ];
 const ROW = "flex flex-wrap items-center gap-2";
 const SUB = "text-xs text-[var(--cs-ink-secondary)]";
-const TXT = "text-small text-[var(--cs-ink-secondary)]";
 const CTL = "rounded border border-[var(--cs-border-control)] bg-[var(--cs-surface)]";
-const INK = "text-small font-medium text-[var(--cs-ink)]";
 const ERR = "cs-ops-card text-xs text-[var(--color-error-text)]";
+const NO_RUN = "No retained run. Work from files or draft a run.";
 const cap = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
-const TONE: Record<string, BadgeColors> = {
-  ready: "success", running: "brand", failed: "error", queued: "gray", draft: "gray",
-};
+const TONE: Record<string, BadgeColors> = { ready: "success", running: "brand", failed: "error" };
+const tone = (s: string): BadgeColors =>
+  s === "queued" || s === "draft" ? "gray" : (TONE[s] ?? "warning");
+const tag = (c: BadgeColors, t: string) => <Badge size="sm" color={c}>{t}</Badge>;
 const Card = ({ t, r, children }: { t: string; r?: ReactNode; children: ReactNode }) => (
   <section aria-label={t} className="cs-ops-card flex flex-col gap-3 shadow-none">
     <div className={`${ROW} justify-between`}>
-      <h2 className="text-sm font-semibold text-[var(--cs-ink)]">{t}</h2>{r}
-    </div>{children}
+      <h2 className="text-sm font-semibold text-[var(--cs-ink)]">{t}</h2>
+      {r && <div className={ROW}>{r}</div>}
+    </div>
+    {children}
   </section>
 );
-const toStage = (
-  name: string,
-  steps: readonly (ChainPlanReply["steps"][number] | ChainReply["steps"][number])[],
-): readonly PipelineStage[] => [{
-  name,
-  nodes: steps.map((s) => {
-    const st: ChainStepState = "state" in s ? s.state : "queued";
-    const det = "stepHoldPercent" in s && s.stepHoldPercent ? `Hold ${s.stepHoldPercent}` : "";
-    return {
-      id: String(s.idx), name: s.topicKey ? `${s.skillId} · ${s.topicKey}` : s.skillId,
-      state: PIPE[st][0], word: PIPE[st][1],
-      ...(st === "stopped" || st === "failed" ? { stopped: true } : {}),
-      ...(det ? { detail: det } : {}),
-    };
-  }),
-}];
+type Steps = readonly (V2.ChainPlanReply["steps"][number] | V2.ChainReply["steps"][number])[];
 
 export function WorkflowCards(p: Props) {
   const { busy = false, evidence: ev = null, plan = null, chains = [], runDrafts = [] } = p;
   const { viewFirstTarget: vf = null, privateWarning: warn = null, workflowError: err = null } = p;
-  const vfId = useId();
-  if (!ev && !plan && !chains.length && !runDrafts.length && !vf && !warn && !err && !p.ready)
+  if (!ev && !plan && !chains.length && !runDrafts.length && !vf && !warn && !err && !p.ready) {
     return null;
-  const n = warn?.matchedCount ?? 0;
+  }
   const evC: BadgeColors =
     ev?.outcome === "use_run" ? "success" : ev?.outcome === "use_run_with_gap" ? "warning" : "gray";
   const btn = (l: string, a: WorkflowAction, sec = false, dis = false) => (
     <Button
-      size="sm" color={sec ? "secondary" : "primary"} isDisabled={busy || dis}
-      onPress={() => { p.onAction(a); }}
-    >{l}</Button>
+      size="sm"
+      color={sec ? "secondary" : "primary"}
+      isDisabled={busy || dis}
+      onPress={() => {
+        p.onAction(a);
+      }}
+    >
+      {l}
+    </Button>
   );
-  const actRow = (l: string, a: WorkflowAction) => (
-    <div className={ROW}>{btn(l, a)}{btn("Draft a new run", { kind: "draft" }, true)}</div>
-  );
-  const ps = plan ? toStage("Plan", plan.steps) : [];
+  const pipe = (label: string, steps: Steps, flow: "none" | "running" | "delivered" = "none") => {
+    const nodes = steps.map((s) => {
+      const st: V2.ChainStepState = "state" in s ? s.state : "queued";
+      const hp = "stepHoldPercent" in s ? s.stepHoldPercent : null;
+      return {
+        id: String(s.idx),
+        name: s.topicKey ? `${s.skillId} · ${s.topicKey}` : s.skillId,
+        state: PIPE[st][0],
+        word: PIPE[st][1],
+        ...(st === "stopped" || st === "failed" ? { stopped: true } : {}),
+        ...(hp ? { detail: `Hold ${hp}` } : {}),
+      };
+    });
+    return (
+      <Pipeline
+        label={label}
+        flow={flow}
+        legend={label === "Chain progress"}
+        stages={[{ name: label, nodes }]}
+      />
+    );
+  };
+  const draftBtn = btn("Draft a new run", { kind: "draft" }, true);
+  const evAct =
+    ev?.runFolder === null
+      ? btn("Work from files (no run)", { kind: "files" })
+      : ev?.outcome === "use_run_with_gap"
+        ? btn("Proceed with gap", { kind: "gap" })
+        : null;
+  const holds = plan?.steps.filter((s) => s.stepHoldPercent !== null) ?? [];
+  const wN = warn?.matchedCount ?? 0;
   return (
     <div className="flex flex-col gap-3">
       {p.ready && (
         <div className={`${ROW} justify-end`}>
           <select
-            aria-label="Chain mode" value={p.ready.mode} disabled={busy}
+            aria-label="Chain mode"
+            value={p.ready.mode}
+            disabled={busy}
             className={`${CTL} px-2 py-1 text-xs`}
-            onChange={(e) => { p.onAction({ kind: "mode", mode: e.target.value as ChainMode }); }}
+            onChange={(e) => {
+              p.onAction({ kind: "mode", mode: e.target.value as V2.ChainMode });
+            }}
           >
-            {MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+            <option value="auto">auto</option>
+            <option value="guided">guided</option>
+            <option value="grill">grill</option>
           </select>
-          {p.ready.check && btn("Check evidence", { kind: "check" }, true)}
-          {p.ready.plan && btn("Plan workflow", { kind: "plan" })}
-          {p.ready.draft && btn("Draft a new run", { kind: "draft" }, true)}
+          {p.ready.skills.some((s) => s.id === "check-evidence" || s.requiresEvidenceCheck) &&
+            btn("Check evidence", { kind: "check" }, true)}
+          {p.ready.skills.some((s) => s.mode === "read" || s.mode === "plan") &&
+            btn("Plan workflow", { kind: "plan" })}
+          {p.ready.skills.some((s) => s.mode === "draft_run") && draftBtn}
         </div>
       )}
       {err && <div role="alert" className={ERR}>{err}</div>}
@@ -120,86 +150,79 @@ export function WorkflowCards(p: Props) {
             </div>
           }
         >
-          {n > 0
-            ? `This message contains ${String(n)} ${n === 1 ? "figure" : "figures"} ` +
-              "that also appear in your private files."
-            : "This message may contain figures that also appear in your private files."}
+          {wN > 0
+            ? `This message contains ${String(wN)} figure${wN === 1 ? "" : "s"} `
+            : "This message may contain figures "}
+          that also appear in your private files.
           {warn.scanIncomplete ? " Only the most recent private files were checked." : ""}
         </Alert>
       )}
       {ev && (
-        <Card t="Evidence check" r={<Badge size="sm" color={evC}>{ev.label}</Badge>}>
-          {ev.runFolder === null && (
-            <>
-              <p className={TXT}>
-                No retained run covers this request. Work from attached files or draft a new run.
-              </p>{actRow("Work from files (no run)", { kind: "files" })}
-            </>
+        <Card t="Evidence check" r={tag(evC, ev.label)}>
+          {ev.outcome === "use_run_with_gap" ? (
+            <ul className="flex flex-col gap-1 text-xs text-[var(--color-warning-text)]">
+              {ev.gaps.map((g) => <li key={g.field}>{`${g.field}: ${g.reason}`}</li>)}
+            </ul>
+          ) : (
+            <p className={SUB}>{ev.runFolder === null ? NO_RUN : "Retained run covers this."}</p>
           )}
-          {ev.outcome === "use_run_with_gap" && (
-            <>
-              <ul className="flex flex-col gap-1 text-small text-[var(--color-warning-text)]">
-                {ev.gaps.map((g) => <li key={g.field}>{g.field}: {g.reason}</li>)}
-              </ul>{actRow("Proceed with gap", { kind: "gap" })}
-            </>
-          )}
-          {ev.outcome === "use_run" && <p className={TXT}>Retained run covers this request.</p>}
+          {evAct && <div className={ROW}>{evAct}{draftBtn}</div>}
         </Card>
       )}
       {plan && (
         <Card
           t="Workflow plan"
           r={
-            <div className={ROW}>
-              <Badge size="sm" color="sky">{cap(plan.mode)}</Badge>
+            <>
+              {tag("sky", cap(plan.mode))}
               <span className={`font-medium ${SUB}`}>
-                {plan.holdPercent !== null ? `Hold: ${plan.holdPercent}` : "Hold: Unavailable"}
-                {!plan.fitsBudget ? " (exceeds remaining budget)" : ""}
+                {`Hold: ${plan.holdPercent ?? "Unavailable"}`}
+                {plan.fitsBudget ? "" : " (exceeds remaining budget)"}
               </span>
-            </div>
+            </>
           }
         >
-          <Pipeline label="Planned chain" flow="none" legend={false} stages={ps} />
-          {plan.steps.some((s) => s.stepHoldPercent !== null) && (
+          {pipe("Planned chain", plan.steps)}
+          {holds.length > 0 && (
             <ul className={`flex flex-wrap gap-3 ${SUB}`}>
-              {plan.steps.map((s) => s.stepHoldPercent !== null && (
-                <li key={s.idx}>{s.skillId}: {s.stepHoldPercent}</li>
-              ))}
+              {holds.map((s) => <li key={s.idx}>{`${s.skillId}: ${s.stepHoldPercent ?? ""}`}</li>)}
             </ul>
           )}
           <div className="flex justify-end">{btn("Start", { kind: "start", plan })}</div>
         </Card>
       )}
-      {chains.map((c) => (
-        <Card
-          key={c.id} t="Chain"
-          r={
-            <div className={ROW}>
-              <Badge size="sm" color="sky">{cap(c.mode)}</Badge>
-              <Badge size="sm" color={TONE[c.state] ?? "warning"}>{PIPE[c.state][1]}</Badge>
-              {c.thesisDrift?.stale && (
-                <>
+      {chains.map((c) => {
+        const d = c.thesisDrift;
+        return (
+          <Card
+            key={c.id}
+            t="Chain"
+            r={
+              <>
+                {tag("sky", cap(c.mode))}
+                {tag(tone(c.state), PIPE[c.state][1])}
+                {d?.stale && (
                   <span className="text-xs font-medium text-[var(--color-warning-text)]">
-                    {c.thesisDrift.label ??
-                      `written against version ${String(c.thesisDrift.pinnedN)}`}
+                    {d.label ?? `written against version ${String(d.pinnedN)}`}
                   </span>
-                  {btn("Re-run", { kind: "rerun", chain: c }, true)}
-                </>
-              )}
-            </div>
-          }
-        >
-          <Pipeline
-            label="Chain progress" stages={toStage("Chain", c.steps)}
-            flow={c.state === "running" ? "running" : c.state === "ready" ? "delivered" : "none"}
-          />
-          {c.state !== "ready" && c.state !== "failed" && (
-            <div className="flex justify-end">
-              {btn("Continue", { kind: "continue", chain: c }, false, c.state === "running")}
-            </div>
-          )}
-        </Card>
-      ))}
+                )}
+                {d?.stale && btn("Re-run", { kind: "rerun", chain: c }, true)}
+              </>
+            }
+          >
+            {pipe(
+              "Chain progress",
+              c.steps,
+              c.state === "running" ? "running" : c.state === "ready" ? "delivered" : "none",
+            )}
+            {c.state !== "ready" && c.state !== "failed" && (
+              <div className="flex justify-end">
+                {btn("Continue", { kind: "continue", chain: c }, false, c.state === "running")}
+              </div>
+            )}
+          </Card>
+        );
+      })}
       {vf && (
         <Card t="View-first notes">
           <form
@@ -208,24 +231,26 @@ export function WorkflowCards(p: Props) {
             onSubmit={(e) => {
               e.preventDefault();
               const fd = new FormData(e.currentTarget);
-              const values: Partial<Record<ViewFirstPoint, string>> = {};
-              for (const [pt] of VF) {
+              const values: Partial<Record<V2.ViewFirstPoint, string>> = {};
+              VF.forEach(([pt]) => {
                 const v = fd.get(pt);
                 if (typeof v === "string" && v.trim()) values[pt] = v.trim();
-              }
+              });
               p.onAction({ kind: "vf", chainId: vf.chainId, values });
             }}
           >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {VF.map(([pt, label]) => (
-                <div key={pt} className="flex flex-col gap-1">
-                  <label htmlFor={`${vfId}-${pt}`} className={`font-medium ${SUB}`}>{label}</label>
+                <label key={pt} className={`flex flex-col gap-1 font-medium ${SUB}`}>
+                  {label}
                   <input
-                    id={`${vfId}-${pt}`} name={pt} type="text"
-                    required={vf.missingPoints.includes(pt)} disabled={busy}
-                    className={`w-full ${CTL} px-3 py-1.5 text-small text-[var(--cs-ink)]`}
+                    name={pt}
+                    type="text"
+                    required={vf.missingPoints.includes(pt)}
+                    disabled={busy}
+                    className={`w-full ${CTL} px-3 py-1.5 text-xs text-[var(--cs-ink)]`}
                   />
-                </div>
+                </label>
               ))}
             </div>
             <div className="flex justify-end">
@@ -240,17 +265,19 @@ export function WorkflowCards(p: Props) {
             {runDrafts.map((d) => (
               <li key={d.id} className={`cs-ops-row ${ROW} justify-between`}>
                 <div className={ROW}>
-                  <span className={INK}>{d.issuerName}</span>
+                  <span className="text-xs font-medium text-[var(--cs-ink)]">{d.issuerName}</span>
                   <span className={SUB}>{d.purpose}</span>
-                  <Badge size="sm" color={d.label === "private" ? "warning" : "gray"}>
-                    {d.label === "private" ? "Private" : "Public"}
-                  </Badge>
-                  <Badge size="sm" color={TONE[d.state] ?? "warning"}>{cap(d.state)}</Badge>
+                  {tag(d.label === "private" ? "warning" : "gray", cap(d.label))}
+                  {tag(tone(d.state), cap(d.state))}
                 </div>
                 <a
-                  href={d.deepLink} target="_blank" rel="noopener noreferrer"
+                  href={d.deepLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className={`${CTL} px-3 py-1.5 text-sm font-semibold text-[var(--cs-accent)]`}
-                >Open Start run</a>
+                >
+                  Open Start run
+                </a>
               </li>
             ))}
           </ul>
