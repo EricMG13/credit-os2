@@ -113,9 +113,8 @@ class _Event:
 
 def _validate_monitor_binding(monitor: Monitor, state: MonitorState) -> None:
     _positive_id(monitor.id, "monitor_id")
-    if state.monitor_id is not None:
-        if _positive_id(state.monitor_id, "monitor_id") != monitor.id:
-            raise values.InvalidValue("monitor")
+    if state.monitor_id is not None and _positive_id(state.monitor_id, "monitor_id") != monitor.id:
+        raise values.InvalidValue("monitor")
 
 
 def initial_state(monitor: Monitor, feed: Feed) -> MonitorState:
