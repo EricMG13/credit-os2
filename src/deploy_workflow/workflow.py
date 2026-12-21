@@ -5,12 +5,14 @@ hash-addressed audit records, never accepts caller-built Modules or authority.
 """
 
 import argparse
+import errno
 import hashlib
 import json
 import os
+import stat
 import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import Lock
 from typing import Any, Literal, TextIO
@@ -153,6 +155,19 @@ def _digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _read_regular_fd(fd: int, limit: int) -> bytes:
+    """Read at most ``limit`` bytes from an already-opened regular-file descriptor."""
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
+        reader = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with reader:
+        return reader.read(limit)
+
+
 def _put(path: Path, raw: bytes) -> None:
     """Create ``path`` once, holding all of ``raw`` or absent: a crash or a failed write never
     leaves a torn file that a resume would read as retained. The bytes go to a hidden temp file
@@ -160,10 +175,10 @@ def _put(path: Path, raw: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.parent / f".pending-{uuid4().hex}"
     try:
-        with temporary.open("xb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
+        with temporary.open("xb") as writer:
+            writer.write(raw)
+            writer.flush()
+            os.fsync(writer.fileno())
         try:
             os.link(temporary, path)
         except FileExistsError:
@@ -171,8 +186,7 @@ def _put(path: Path, raw: bytes) -> None:
                 fd = regular_open(
                     path, os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC")
                 )
-                with os.fdopen(fd, "rb") as stream:
-                    existing = stream.read(len(raw) + 1)
+                existing = _read_regular_fd(fd, len(raw) + 1)
             except OSError:
                 raise WorkflowError("identity_mismatch") from None
             if existing != raw:
@@ -181,6 +195,76 @@ def _put(path: Path, raw: bytes) -> None:
         fsync_directory(path.parent)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _open_confined_dir(root: Path, dirs: Sequence[str]) -> int:
+    options = os.O_RDONLY | flags("O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC")
+    current = os.open(root, options)
+    try:
+        for part in dirs:
+            with suppress(FileExistsError):
+                os.mkdir(part, dir_fd=current)
+            child = os.open(part, options, dir_fd=current)
+            os.close(current)
+            current = child
+    except BaseException:
+        os.close(current)
+        raise
+    return current
+
+
+def _put_in_dir_fd(parent_fd: int, name: str, raw: bytes) -> None:
+    temporary = f".pending-{uuid4().hex}"
+    create = os.O_WRONLY | os.O_CREAT | os.O_EXCL | flags("O_NOFOLLOW", "O_CLOEXEC", "O_BINARY")
+    temp_fd = os.open(temporary, create, 0o600, dir_fd=parent_fd)
+    try:
+        try:
+            writer = os.fdopen(temp_fd, "wb")
+        except BaseException:
+            os.close(temp_fd)
+            raise
+        with writer:
+            writer.write(raw)
+            writer.flush()
+            os.fsync(writer.fileno())
+        try:
+            os.link(temporary, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        except FileExistsError:
+            read = os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC", "O_BINARY")
+            read_fd = os.open(name, read, dir_fd=parent_fd)
+            if _read_regular_fd(read_fd, len(raw) + 1) != raw:
+                raise WorkflowError("identity_mismatch") from None
+        os.fsync(parent_fd)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=parent_fd)
+
+
+def _put_inside(root: Path, relative: str, raw: bytes) -> None:
+    """Retain a file under an existing root, refusing linked path components."""
+    parts = relative.split("/")
+    invalid = any(not p or p.startswith(".") for p in parts)
+    if invalid or "\\" in relative or "\x00" in relative or (os.name == "nt" and ":" in relative):
+        raise OSError(errno.EINVAL, "invalid relative path")
+    if {os.open, os.mkdir, os.link, os.unlink} <= os.supports_dir_fd:
+        parent_fd = _open_confined_dir(root, parts[:-1])
+        try:
+            _put_in_dir_fd(parent_fd, parts[-1], raw)
+        finally:
+            os.close(parent_fd)
+        return
+    target = root
+    if target.is_symlink() or target.is_junction():
+        raise OSError(errno.ELOOP, "symlink refused")
+    for part in parts[:-1]:
+        target /= part
+        if target.is_symlink() or target.is_junction():
+            raise OSError(errno.ELOOP, "symlink refused")
+        target.mkdir(exist_ok=True)
+    target /= parts[-1]
+    if target.is_symlink() or target.is_junction():
+        raise OSError(errno.ELOOP, "symlink refused")
+    _put(target, raw)
 
 
 def _audit(store: Execution, kind: str, digest: str) -> Path:

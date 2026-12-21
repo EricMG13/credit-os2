@@ -1,10 +1,25 @@
 """S2 review regressions for host attempt ordering and retained authority validation."""
 
+import errno
+import json
+import os
+from hashlib import sha256
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
-from test_cpos_launch_host import Ask, asked_of, canned, host_argv, launch, offline, waiting_blocks
+from test_cpos_launch_host import (
+    Ask,
+    asked_of,
+    canned,
+    deliver,
+    host_argv,
+    launch,
+    offline,
+    waiting_blocks,
+)
 from test_host_cp8_signal_authority import (
+    BAD_ANSWER,
     EMPTY_AUTHORITY_BYTES,
     _assert_sealed,
     _response,
@@ -12,7 +27,11 @@ from test_host_cp8_signal_authority import (
 )
 
 from deploy_workflow import workflow
-from deploy_workflow.handoff_contract import AdmittedSignalSet, SignalAuthorityRevoked
+from deploy_workflow.handoff_contract import (
+    AdmittedSignalItem,
+    AdmittedSignalSet,
+    SignalAuthorityRevoked,
+)
 from deploy_workflow.library_index import report_completion
 from deploy_workflow.owners import cpos, cpos_history
 
@@ -151,3 +170,115 @@ def test_parallel_host_delivery_seals_every_module(
     for module in modules:
         _assert_sealed(_response(run, module))
     assert cpos_history.run_signal_authority(run) == AdmittedSignalSet()
+
+
+def test_put_idempotent_readback_and_closes_fd_when_fdopen_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "retained.json"
+    workflow._put(path, b"retained")
+    workflow._put(path, b"retained")
+    refuse_reader = Mock(side_effect=OSError("could not wrap the descriptor"))
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fdopen", refuse_reader)
+        with pytest.raises(workflow.WorkflowError, match="^identity_mismatch$"):
+            workflow._put(path, b"retained")
+    fd, mode = refuse_reader.call_args.args
+    assert (refuse_reader.call_count, mode) == (1, "rb")
+    with pytest.raises(OSError) as closed:
+        os.fstat(fd)
+    assert closed.value.errno == errno.EBADF
+    assert path.read_bytes() == b"retained"
+
+
+def test_retained_handoff_with_seeded_signal_resumes_without_tamper(tmp_path: Path) -> None:
+    folder = tmp_path / "requests" / "CP-8" / "fingerprint"
+    folder.mkdir(parents=True)
+    authority = folder / "1.signal_authority.json"
+    review = folder / "1.review.json"
+    response = b"Retained comparison"
+    pinned_review = {
+        "response_sha256": sha256(response).hexdigest(),
+        "signal_authority_sha256": sha256(EMPTY_AUTHORITY_BYTES).hexdigest(),
+        "issues": [],
+    }
+    authority.write_bytes(EMPTY_AUTHORITY_BYTES)
+    review.write_text(json.dumps(pinned_review), encoding="utf-8")
+    item = AdmittedSignalItem(1, "filing", "https://example.test/filing", False, 1, 1)
+    seeded = AdmittedSignalSet("store", (item,))
+    verified: list[AdmittedSignalSet] = []
+    ctx = cpos._AttemptCtx(
+        retained=response,
+        module_id="CP-8",
+        upstream_admitted=seeded,
+        seeded_admitted=seeded,
+        verifier=verified.append,
+        execution="host-session",
+    )
+    result = cpos._existing_attempt_authority(authority, review, ctx)
+    assert result == (AdmittedSignalSet(), EMPTY_AUTHORITY_BYTES, pinned_review)
+    assert verified == [seeded]
+
+
+@pytest.mark.parametrize("rejected_first", [False, True])
+def test_unsealed_pending_host_attempt_resumes_but_refuses_delivery(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], rejected_first: bool
+) -> None:
+    def answer(ask: Ask) -> str:
+        if (ask.module, ask.attempt) == ("CP-0", 1):
+            _sidecar(ask.answer, "signal_authority").unlink()
+            return BAD_ANSWER if rejected_first else canned(ask)
+        return canned(ask)
+
+    ran, _ = deliver(tmp_path, capsys, "--modules", "CP-1", "--no-library", answer=answer)
+    run = tmp_path / "out"
+    expected = [("CP-0", 1), ("CP-0", 2)] if rejected_first else [("CP-0", 1)]
+    assert [(ask.module, ask.attempt) for ask in ran.asks] == [*expected, ("CP-1", 1)]
+    assert "Accepted: CP-0" in ran.asks[-1].out.splitlines()
+    if rejected_first:
+        assert ran.last.code == 0, ran.last.err
+        assert _response(run, "CP-0").name == "2.response.md"
+        assert cpos_history.run_signal_authority(run) == AdmittedSignalSet()
+    else:
+        assert ran.last.code == 1, ran.last.err
+        assert ran.last.err.splitlines()[0] == "Stopped: signal_authority_missing"
+        assert not (run / "deliveries").exists()
+        assert not list(run.glob("delivery-*.json"))
+        assert not list(run.glob("completed-*.json"))
+
+
+@pytest.mark.parametrize("relative", ["requests", "requests/CP-0"])
+def test_fresh_host_seal_refuses_linked_ancestor_without_outside_writes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], relative: str
+) -> None:
+    argv = host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = tmp_path / "out" / relative
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside, target_is_directory=True)
+
+    _assert_stopped(argv, capsys, "signal_authority_symlink")
+    assert not list(outside.iterdir())
+
+
+def test_resume_judge_uses_validated_review_without_rereading_path(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read_bytes = Path.read_bytes
+
+    def answer(ask: Ask) -> str:
+        if ask.module == "CP-0":
+            review_path = _sidecar(ask.answer, "review")
+
+            def read(path: Path) -> bytes:
+                assert path != review_path, "read the CP-0 review through its run directory"
+                return read_bytes(path)
+
+            monkeypatch.setattr(Path, "read_bytes", read)
+        return canned(ask)
+
+    ran, _ = deliver(tmp_path, capsys, "--modules", "CP-1", "--no-library", answer=answer)
+    assert ran.last.code == 0, ran.last.err
