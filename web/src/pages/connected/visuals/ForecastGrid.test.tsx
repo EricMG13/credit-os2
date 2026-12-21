@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
-import { ForecastGrid, type GridColumn, type GridRow } from "./ForecastGrid";
+import { expect, it, vi } from "vitest";
+import { ForecastGrid, GridQualifications, type GridColumn, type GridRow } from "./ForecastGrid";
 
 const value = (display: string) => ({ status: "value", exact: display, display });
 const gap = (reason: string, display = "n.a.") => ({ status: "na", exact: null, display, reason });
@@ -224,4 +224,73 @@ it("renders Δ column header without visible computed label when analysis is ena
   const table = within(screen.getByRole("table", { name: "Forecast grid" }));
   expect(table.getByRole("columnheader", { name: "Δ" })).toBeVisible();
   expect(table.queryByText("computed")).toBeNull();
+});
+
+it("keeps surviving row DOM nodes across Key rows/All rows with duplicate labels", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const plain = Array.from({ length: 10 }, (_, index) =>
+      figures(`Line ${String(index + 1)}`, { band: "Working capital" }),
+    );
+    const table = draw(
+      [
+        figures("Lead operating line", { band: "Operating" }),
+        figures("Revenue", { band: "Operating", total: true }),
+        figures("EBITDA", { band: "Operating", total: true }),
+        figures("EBITDA", { band: "Operating", total: true }),
+        ...plain,
+        figures("Net leverage", { band: "Credit metrics", family: "Ratios" }),
+      ],
+      years("Forecast · Base case", ["FY2026E", "FY2026E", "FY2028E"]),
+    );
+
+    const revenueBefore = table.getByRole("rowheader", { name: "Revenue" }).closest("tr");
+    const ebitdaBefore = table
+      .getAllByRole("rowheader", { name: "EBITDA" })
+      .map((cell) => cell.closest("tr"));
+    const leverageBefore = table.getByRole("rowheader", { name: "Net leverage" }).closest("tr");
+
+    const switchGroup = screen.getByRole("group", { name: "Grid rows" });
+    fireEvent.click(within(switchGroup).getByRole("button", { name: "All rows" }));
+
+    expect(table.getByRole("rowheader", { name: "Lead operating line" })).toBeVisible();
+    expect(table.getByRole("rowheader", { name: "Line 1" })).toBeVisible();
+    expect(table.getByRole("rowheader", { name: "Revenue" }).closest("tr")).toBe(revenueBefore);
+    const ebitdaAfter = table
+      .getAllByRole("rowheader", { name: "EBITDA" })
+      .map((cell) => cell.closest("tr"));
+    expect(ebitdaAfter).toHaveLength(2);
+    expect(ebitdaAfter[0]).toBe(ebitdaBefore[0]);
+    expect(ebitdaAfter[1]).toBe(ebitdaBefore[1]);
+    expect(table.getByRole("rowheader", { name: "Net leverage" }).closest("tr")).toBe(
+      leverageBefore,
+    );
+
+    fireEvent.click(within(switchGroup).getByRole("button", { name: "Key rows" }));
+    expect(table.getByRole("rowheader", { name: "Revenue" }).closest("tr")).toBe(revenueBefore);
+    expect(table.getByRole("rowheader", { name: "Net leverage" }).closest("tr")).toBe(
+      leverageBefore,
+    );
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+it("renders duplicate GridQualifications items without duplicate key warnings", () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    render(
+      <GridQualifications
+        items={[
+          { label: "Basis", text: "Recorded basis note.", trace: null },
+          { label: "Basis", text: "Recorded basis note.", trace: null },
+        ]}
+      />,
+    );
+    expect(screen.getAllByText("Recorded basis note.")).toHaveLength(2);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    errors.mockRestore();
+  }
 });

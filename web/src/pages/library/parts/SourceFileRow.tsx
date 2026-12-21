@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import type { Ref } from "react";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import type { SourceFile } from "../slice";
 import { Readers } from "./Readers";
@@ -9,10 +9,7 @@ import { FOCUS } from "./Section";
  * One source file (R14, read-only): its type, name, size, how much was read with the reason beside
  * it, the modules that read it and its hash to copy. The name and the hash wrap; nothing is cut.
  */
-export const SourceFileRow = forwardRef<HTMLLIElement, { file: SourceFile }>(function Row(
-  { file },
-  ref,
-) {
+export function SourceFileRow({ file, ref }: { file: SourceFile; ref?: Ref<HTMLLIElement> }) {
   return (
     <li
       ref={ref}
@@ -47,4 +44,4 @@ export const SourceFileRow = forwardRef<HTMLLIElement, { file: SourceFile }>(fun
       </div>
     </li>
   );
-});
+}

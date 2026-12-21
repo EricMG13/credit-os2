@@ -5,7 +5,15 @@ import {
   motion,
   useIsPresent,
 } from "motion/react";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { StatusShape } from "@/components/status/shapes";
 import { mountInitial } from "@/motion/mountInitial";
 import { ENVELOPE, SPRING } from "@/motion/tokens";
@@ -81,7 +89,7 @@ export function CopyProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer.current);
     };
   }, []);
-  const show = (next: Outcome) => {
+  const show = useCallback((next: Outcome) => {
     // A copy can settle after the page has gone; nothing is drawn and no timer starts then.
     if (!mounted.current) return;
     window.clearTimeout(timer.current);
@@ -89,21 +97,24 @@ export function CopyProvider({ children }: { children: ReactNode }) {
     timer.current = window.setTimeout(() => {
       setToast(({ id }) => ({ id, outcome: null }));
     }, TOAST_MS);
-  };
-  const copy: Copy = async (text, what) => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      // Shown, not swallowed: the reader is told nothing was copied.
-      show({
-        ok: false,
-        title: "Could not copy",
-        text: `${what} was not copied. Select it and copy it by hand.`,
-      });
-      return;
-    }
-    show({ ok: true, title: "Copied", text: `${what} is on your clipboard.` });
-  };
+  }, []);
+  const copy = useCallback<Copy>(
+    async (text, what) => {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        // Shown, not swallowed: the reader is told nothing was copied.
+        show({
+          ok: false,
+          title: "Could not copy",
+          text: `${what} was not copied. Select it and copy it by hand.`,
+        });
+        return;
+      }
+      show({ ok: true, title: "Copied", text: `${what} is on your clipboard.` });
+    },
+    [show],
+  );
   return (
     <CopyContext.Provider value={copy}>
       {children}

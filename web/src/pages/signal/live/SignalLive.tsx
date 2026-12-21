@@ -244,7 +244,7 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
     return <Unread failure={failure} onRetry={actions.refresh} />;
   }
   return (
-    <>
+    <SignalLibraryProvider route={route}>
       {/* The page skeleton has no sidebar, so remove it as the Signal frame enters. */}
       {source === null && <Loading />}
       <CrossFade stateKey="snapshot" className="h-full">
@@ -252,18 +252,16 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
           <SignalActionsContext value={actions}>
             <SignalAsOfContext value={asOf}>
               <SignalLogosContext value={logos}>
-                <SignalLibraryProvider route={route}>
-                  <CompanionsProvider readOnly={readOnly}>
-                    <SourceContext value={source}>
-                      {place.matched.route.render(place.matched.params)}
-                    </SourceContext>
-                  </CompanionsProvider>
-                </SignalLibraryProvider>
+                <CompanionsProvider readOnly={readOnly}>
+                  <SourceContext value={source}>
+                    {place.matched.route.render(place.matched.params)}
+                  </SourceContext>
+                </CompanionsProvider>
               </SignalLogosContext>
             </SignalAsOfContext>
           </SignalActionsContext>
         )}
       </CrossFade>
-    </>
+    </SignalLibraryProvider>
   );
 }

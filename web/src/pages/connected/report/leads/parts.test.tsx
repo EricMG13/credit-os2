@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { Profiler, type ProfilerOnRenderCallback } from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Bento } from "../overview/Tile";
 import {
@@ -924,4 +925,63 @@ it("brings the dated-rows fold back closed after the lane reloads below the fold
     "aria-expanded",
     "false",
   );
+});
+
+it("ignores subpixel ResizeObserver width jitter that rounds to the same integer", () => {
+  const observed: {
+    callback: ResizeObserverCallback | null;
+    target: Element | null;
+    instance: ResizeObserver | null;
+  } = { callback: null, target: null, instance: null };
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        observed.callback = callback;
+        observed.instance = this;
+      }
+      observe(target: Element) {
+        observed.target = target;
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const fireWidth = (width: number) => {
+    if (observed.callback === null || observed.target === null || observed.instance === null) {
+      throw new Error("ResizeObserver was not attached");
+    }
+    const entry = {
+      target: observed.target,
+      contentRect: { width },
+    } as unknown as ResizeObserverEntry;
+    observed.callback([entry], observed.instance);
+  };
+  const onRender = vi.fn<ProfilerOnRenderCallback>();
+  render(
+    <Profiler id="node-list" onRender={onRender}>
+      <NodeList
+        label="Ownership"
+        edges={[
+          edge("Parent", "Holdco", 1, "Owns", "Ownership"),
+          edge("Holdco", "Issuer", 2, "Owns", "Ownership"),
+        ]}
+      />
+    </Profiler>,
+  );
+  const mountRenders = onRender.mock.calls.length;
+  expect(mountRenders).toBeGreaterThan(0);
+  act(() => {
+    fireWidth(520.2);
+  });
+  const afterFirstWidth = onRender.mock.calls.length;
+  expect(afterFirstWidth).toBe(mountRenders + 1);
+  act(() => {
+    fireWidth(520.4);
+  });
+  expect(onRender).toHaveBeenCalledTimes(afterFirstWidth);
+  act(() => {
+    fireWidth(521);
+  });
+  expect(onRender).toHaveBeenCalledTimes(afterFirstWidth + 1);
 });

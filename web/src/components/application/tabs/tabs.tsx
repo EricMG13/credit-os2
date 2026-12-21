@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import type { ComponentPropsWithRef, ReactNode } from "react";
-import { createContext, useContext, useId } from "react";
+import { createContext, useContext, useId, useMemo } from "react";
 import type {
   TabListProps as AriaTabListProps,
   TabProps as AriaTabProps,
@@ -91,11 +91,12 @@ export const TabList = <T extends Orientation>({
 }: TabListComponentProps<T>) => {
   const context = useSlottedContext(TabsContext);
   const markerId = useId();
+  const contextValue = useMemo(() => ({ size, type, markerId }), [size, type, markerId]);
 
   const orientation = orientationProp ?? context?.orientation ?? "horizontal";
 
   return (
-    <TabListContext.Provider value={{ size, type, markerId }}>
+    <TabListContext.Provider value={contextValue}>
       <AriaTabList
         {...otherProps}
         className={(state) =>

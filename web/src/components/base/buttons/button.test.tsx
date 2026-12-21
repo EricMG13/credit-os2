@@ -60,7 +60,15 @@ describe("Button", () => {
     );
     const button = screen.getByRole("button", { name: "Run" });
     expect(button).toHaveAttribute("data-loading");
-    expect(container.querySelector("[data-icon=loading]")).not.toBeNull();
+    const spinner = container.querySelector('[data-icon="loading"]');
+    expect(spinner).toBeInTheDocument();
+    expect(spinner?.tagName).toBe("SPAN");
+    expect(spinner).toHaveClass("animate-spin");
+    const svg = spinner?.querySelector("svg");
+    expect(svg).toBeInTheDocument();
+    expect(svg).not.toHaveClass("animate-spin");
+    expect(spinner?.querySelector("circle")).toBeInTheDocument();
+    expect(spinner?.querySelectorAll("circle.animate-spin")).toHaveLength(0);
     button.click();
     expect(onPress).not.toHaveBeenCalled();
   });

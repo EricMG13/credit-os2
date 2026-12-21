@@ -55,11 +55,11 @@ describe("where the server hosts Signal", () => {
     expect(screen.getByRole("main")).toHaveClass("cs-main", "cs-main-bleed");
     expect(screen.getByRole("main").className).not.toMatch(/\bp-\d/);
     expect(fetch.mock.calls.map(([address]) => address)).toEqual([
+      "/connected/library",
+      "/connected/signal-linked", // the bridge's links (R17-13), read beside the library once
       "/signal/api/snapshot?format=2",
       "/connected/watchlists",
       "/connected/signal/run-changes",
-      "/connected/library",
-      "/connected/signal-linked", // the bridge's links (R17-13), read beside the library once
     ]);
   });
 
