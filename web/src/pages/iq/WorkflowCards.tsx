@@ -36,6 +36,7 @@ const PIPE: Record<V2.ChainStepState, [PipelineState, string]> = {
   failed: ["failed", "Failed"],
   ready: ["delivered", "Ready"],
 };
+const MODES: readonly V2.ChainMode[] = ["auto", "guided", "grill"];
 const VF: readonly [V2.ViewFirstPoint, string][] = [
   ["direction", "Direction"],
   ["call", "The call"],
@@ -45,16 +46,24 @@ const VF: readonly [V2.ViewFirstPoint, string][] = [
 const ROW = "flex flex-wrap items-center gap-2";
 const SUB = "text-xs text-[var(--cs-ink-secondary)]";
 const CTL = "rounded border border-[var(--cs-border-control)] bg-[var(--cs-surface)]";
+const INP = `w-full ${CTL} px-3 py-1.5 text-xs text-[var(--cs-ink)]`;
+const ERR = "cs-ops-card text-xs text-[var(--color-error-text)]";
 const NO_RUN = "No retained run. Work from files or draft a run.";
 const cap = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const TONE: Record<string, BadgeColors> = { ready: "success", running: "brand", failed: "error" };
 const tone = (s: string): BadgeColors =>
   s === "queued" || s === "draft" ? "gray" : (TONE[s] ?? "warning");
-const tag = (c: BadgeColors, t: string) => (
-  <Badge size="sm" color={c}>
-    {t}
-  </Badge>
-);
+const tag = (c: BadgeColors, t: string) => <Badge size="sm" color={c}>{t}</Badge>;
+function isSafeStartHref(href: string): boolean {
+  if ((href !== "/start" && !href.startsWith("/start?")) || href.startsWith("//")) return false;
+  try {
+    const u = new URL(href, window.location.origin);
+    return u.origin === window.location.origin && u.pathname === "/start";
+  } catch {
+    console.warn("Invalid start run deep link");
+    return false;
+  }
+}
 const Card = ({ t, r, children }: { t: string; r?: ReactNode; children: ReactNode }) => (
   <section aria-label={t} className="cs-ops-card flex flex-col gap-3 shadow-none">
     <div className={`${ROW} justify-between`}>
@@ -113,6 +122,7 @@ export function WorkflowCards(p: Props) {
         ? btn("Proceed with gap", { kind: "gap" })
         : null;
   const holds = plan?.steps.filter((s) => s.stepHoldPercent !== null) ?? [];
+  const req = vf?.missingPoints ?? [];
   return (
     <div className="flex flex-col gap-3">
       {r && (
@@ -126,9 +136,7 @@ export function WorkflowCards(p: Props) {
               p.onAction({ kind: "mode", mode: e.target.value as V2.ChainMode });
             }}
           >
-            <option value="auto">auto</option>
-            <option value="guided">guided</option>
-            <option value="grill">grill</option>
+            {MODES.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
           {r.skills.some((s) => s.id === "check-evidence" || s.requiresEvidenceCheck) &&
             btn("Check evidence", { kind: "check" }, true)}
@@ -137,11 +145,7 @@ export function WorkflowCards(p: Props) {
           {r.skills.some((s) => s.mode === "draft_run") && draftBtn}
         </div>
       )}
-      {err && (
-        <div role="alert" className="cs-ops-card text-xs text-[var(--color-error-text)]">
-          {err}
-        </div>
-      )}
+      {err && <div role="alert" className={ERR}>{err}</div>}
       {warn && (
         <Alert
           tone="warning"
@@ -165,19 +169,12 @@ export function WorkflowCards(p: Props) {
         <Card t="Evidence check" r={tag(evC, ev.label)}>
           {ev.outcome === "use_run_with_gap" ? (
             <ul className="flex flex-col gap-1 text-xs text-[var(--color-warning-text)]">
-              {ev.gaps.map((g) => (
-                <li key={g.field}>{`${g.field}: ${g.reason}`}</li>
-              ))}
+              {ev.gaps.map((g) => <li key={g.field}>{`${g.field}: ${g.reason}`}</li>)}
             </ul>
           ) : (
             <p className={SUB}>{ev.runFolder === null ? NO_RUN : "Retained run covers this."}</p>
           )}
-          {evAct && (
-            <div className={ROW}>
-              {evAct}
-              {draftBtn}
-            </div>
-          )}
+          {evAct && <div className={ROW}>{evAct}{draftBtn}</div>}
         </Card>
       )}
       {plan && (
@@ -196,9 +193,7 @@ export function WorkflowCards(p: Props) {
           {pipe("Planned chain", plan.steps)}
           {holds.length > 0 && (
             <ul className={`flex flex-wrap gap-3 ${SUB}`}>
-              {holds.map((s) => (
-                <li key={s.idx}>{`${s.skillId}: ${s.stepHoldPercent ?? ""}`}</li>
-              ))}
+              {holds.map((s) => <li key={s.idx}>{`${s.skillId}: ${s.stepHoldPercent ?? ""}`}</li>)}
             </ul>
           )}
           <div className="flex justify-end">{btn("Start", { kind: "start", plan })}</div>
@@ -252,19 +247,12 @@ export function WorkflowCards(p: Props) {
               {VF.map(([pt, label]) => (
                 <label key={pt} className={`flex flex-col gap-1 font-medium ${SUB}`}>
                   {label}
-                  <input
-                    name={pt}
-                    required={vf.missingPoints.includes(pt)}
-                    disabled={busy}
-                    className={`w-full ${CTL} px-3 py-1.5 text-xs text-[var(--cs-ink)]`}
-                  />
+                  <input name={pt} required={req.includes(pt)} disabled={busy} className={INP} />
                 </label>
               ))}
             </div>
             <div className="flex justify-end">
-              <Button type="submit" size="sm" isDisabled={busy}>
-                Save view-first
-              </Button>
+              <Button type="submit" size="sm" isDisabled={busy}>Save view-first</Button>
             </div>
           </form>
         </Card>
@@ -280,14 +268,18 @@ export function WorkflowCards(p: Props) {
                   {d.label && tag(d.label === "private" ? "warning" : "gray", cap(d.label))}
                   {tag(tone(d.state), cap(d.state))}
                 </div>
-                <a
-                  href={d.deepLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`${CTL} px-3 py-1.5 text-sm font-semibold text-[var(--cs-accent)]`}
-                >
-                  Open Start run
-                </a>
+                {isSafeStartHref(d.deepLink) ? (
+                  <a
+                    href={d.deepLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`${CTL} px-3 py-1.5 text-sm font-semibold text-[var(--cs-accent)]`}
+                  >
+                    Open Start run
+                  </a>
+                ) : (
+                  <span className={SUB}>Start run link unavailable</span>
+                )}
               </li>
             ))}
           </ul>

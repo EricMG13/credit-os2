@@ -220,6 +220,7 @@ export function IqChat({
   const menuListId = useId();
   const [pendingPrivate, setPendingPrivate] = useState<PendingPrivate | null>(null);
   const [wf, setWf] = useState<WfState>(INIT_WF);
+  const wfVerRef = useRef({ chains: 0, drafts: 0 });
   const [notFound, setNotFound] = useState(false);
   const [adminReadNeeded, setAdminReadNeeded] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
@@ -291,17 +292,20 @@ export function IqChat({
   useEffect(() => {
     if (!wfSid) return;
     const ac = new AbortController();
-    const fail = (k: "chains" | "drafts") => (e: unknown) => {
-      if (ac.signal.aborted) return;
+    const { chains: cv, drafts: dv } = wfVerRef.current;
+    const fail = (k: "chains" | "drafts", v: number) => (e: unknown) => {
+      if (ac.signal.aborted || wfVerRef.current[k] !== v) return;
       if (!isFailure(e) || (e.status !== 404 && e.error !== "iq_unavailable")) console.warn(k, e);
       setWf((w) => ({ ...w, [k]: { id: wfSid, items: [] } }));
     };
     void V2.listChains(wfSid, ac.signal).then((r) => {
-      if (!ac.signal.aborted) setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
-    }, fail("chains"));
+      if (!ac.signal.aborted && wfVerRef.current.chains === cv)
+        setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
+    }, fail("chains", cv));
     void V2.listRunDrafts(wfSid, ac.signal).then((r) => {
-      if (!ac.signal.aborted) setWf((w) => ({ ...w, drafts: { id: wfSid, items: r.drafts } }));
-    }, fail("drafts"));
+      if (!ac.signal.aborted && wfVerRef.current.drafts === dv)
+        setWf((w) => ({ ...w, drafts: { id: wfSid, items: r.drafts } }));
+    }, fail("drafts", dv));
     return () => {
       ac.abort();
     };
@@ -624,6 +628,8 @@ export function IqChat({
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
     const upCh = (ch: V2.ChainReply, clr = false) => {
+      if (epochRef.current !== tok) return;
+      wfVerRef.current.chains += 1;
       put((w) => ({
         ...w,
         priv: null,
@@ -650,39 +656,40 @@ export function IqChat({
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
     if ((a.kind === "check" && !t0) || (a.kind === "draft" && !dk) || (a.kind === "vf" && !sid0))
       return;
-    if (["plan", "files", "gap"].includes(a.kind) && (!pickedSkills.length || !pickedTopics.length))
+    const needPick = ["plan", "files", "gap"].includes(a.kind);
+    if (needPick && (!pickedSkills.length || !pickedTopics.length)) {
+      put({ err: "Select at least one skill and topic first." });
       return;
-    const priv = a.kind === "start" || a.kind === "continue" ? a : null;
+    }
+    const vfAct: WorkflowAction | null = vfCh ? { kind: "continue", chain: vfCh } : null;
+    const priv = a.kind === "start" || a.kind === "continue" ? a : a.kind === "vf" ? vfAct : null;
     const cid = a.kind === "continue" ? a.chain.id : a.kind === "vf" ? a.chainId : undefined;
     put({ busy: true, err: null });
+    let created: CreatedSession | null = null;
+    let shouldNav = false;
     try {
       let sid = sid0;
       if (!sid) {
-        const c = await createSession();
+        created = await createSession();
         if (epochRef.current !== tok) return;
-        setJustCreatedId(c.id);
-        setSession((p) => p ?? sessionFromCreated(c));
-        navigate(`/iq/s/${encodeURIComponent(c.id)}`);
-        sid = c.id;
+        sid = created.id;
       }
       if (a.kind === "continue") upCh(await cont(a.chain));
       else if (a.kind === "check" && t0)
         put({ ev: await V2.checkEvidence(sid, { issuerKey: t0.key }), plan: null });
       else if (a.kind === "draft" && dk) {
-        const purpose = pickedSkills.some((s) => s.id.startsWith("earnings"))
-          ? "earnings_update"
-          : pickedSkills.some((s) => s.id === "covenants")
-            ? "covenant_refinancing"
-            : pickedSkills.some((s) => s.id === "relative-value")
-              ? "relative_value"
-              : "lite_credit_assessment";
+        const p0 = pickedSkills.some((s) => s.id.startsWith("earnings")) ? "earnings_update" : null;
+        const p1 = pickedSkills.some((s) => s.id === "covenants") ? "covenant_refinancing" : null;
+        const p2 = pickedSkills.some((s) => s.id === "relative-value") ? "relative_value" : null;
+        const purpose = p0 ?? p1 ?? p2 ?? "lite_credit_assessment";
         const d = await V2.createRunDraft(sid, { issuerKey: dk, purpose });
-        put((w) => ({ ...w, drafts: upsert(w.drafts, sid, d) }));
+        if (epochRef.current !== tok) return;
+        wfVerRef.current.drafts += 1;
+        put((w) => ({ ...w, drafts: upsert(w.drafts, d.sessionId, d) }));
       } else if (a.kind === "vf") {
         const tv = vfCh?.thesisVersionId ?? undefined;
-        for (const [pt, text] of Object.entries(a.values) as [V2.ViewFirstPoint, string][]) {
-          const body = { point: pt, text, chainId: a.chainId, thesisVersionId: tv };
-          await V2.recordViewFirst(sid, body);
+        for (const [point, text] of Object.entries(a.values) as [V2.ViewFirstPoint, string][]) {
+          await V2.recordViewFirst(sid, { point, text, chainId: a.chainId, thesisVersionId: tv });
           if (epochRef.current !== tok) return;
         }
         put({ vf: null });
@@ -690,14 +697,12 @@ export function IqChat({
       } else {
         const src = a.kind === "start" ? a.plan : a.kind === "rerun" ? a.chain : null;
         const ev = a.kind === "files" ? "use_files" : a.kind === "gap" ? "use_run_with_gap" : null;
-        const tks = src
-          ? src.steps.flatMap((s) => (s.topicKey ? [s.topicKey] : []))
-          : pickedTopics.map((t) => t.key);
-        const sk = src ? src.steps.map((s) => s.skillId) : pickedSkills.map((s) => s.id);
+        const st = src?.steps;
+        const tp = st ? st.map((s) => s.topicKey ?? "") : pickedTopics.map((t) => t.key);
         const b = {
-          skills: [...new Set(sk)],
-          topics: [...new Set(tks)],
-          mode: src ? src.mode : wf.mode,
+          skills: [...new Set(st ? st.map((s) => s.skillId) : pickedSkills.map((s) => s.id))],
+          topics: [...new Set(tp.filter(Boolean))],
+          mode: src?.mode ?? wf.mode,
           evidenceOutcome: ev ?? src?.evidenceOutcome ?? wf.ev?.outcome,
         };
         if (a.kind === "start") {
@@ -706,23 +711,36 @@ export function IqChat({
           upCh(await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap }), true);
         } else put({ plan: await V2.planChain(sid, b) });
       }
+      shouldNav = true;
     } catch (e: unknown) {
       if (epochRef.current !== tok) return;
+      const fb = created ? sessionFromCreated(created) : undefined;
       if (!isFailure(e)) {
         console.warn("IQ workflow request failed", e);
         put({ err: "The workflow request could not be completed." });
-        return;
+      } else {
+        if (e.chain) upCh(e.chain as V2.ChainReply);
+        const er = e.error;
+        if (er === "label_would_rise" && priv) put({ priv });
+        else if (er === "view_first_required" && cid) {
+          const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
+          put({ vf: { chainId: cid, missingPoints } });
+        } else if (er === "iq_unavailable" || er === "stopped" || isPageMissingFailure(e)) {
+          shouldNav = await applySendFailure(e, tok, fb);
+          return;
+        } else put({ err: e.message });
       }
-      if (e.chain) upCh(e.chain as V2.ChainReply);
-      if (e.error === "label_would_rise" && priv) put({ priv });
-      else if (e.error === "view_first_required" && cid) {
-        const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
-        put({ vf: { chainId: cid, missingPoints } });
-      } else if (e.error === "iq_unavailable" || isPageMissingFailure(e) || e.error === "stopped")
-        await applySendFailure(e, tok);
-      else put({ err: e.message });
+      shouldNav = true;
     } finally {
-      put({ busy: false });
+      if (epochRef.current === tok) {
+        put({ busy: false });
+        if (shouldNav && created) {
+          const cs = created;
+          setJustCreatedId(cs.id);
+          setSession((p) => p ?? sessionFromCreated(cs));
+          navigate(`/iq/s/${encodeURIComponent(cs.id)}`);
+        }
+      }
     }
   }
 
