@@ -121,7 +121,11 @@ def versions(db: sqlite3.Connection, idea_id: int) -> tuple[ThesisVersion, ...]:
 
 
 def version_topics(db: sqlite3.Connection, version_id: int) -> tuple[int, ...]:
-    """Return the immutable topic IDs snapshotted when ``version_id`` was written."""
+    """Return the immutable topic IDs snapshotted when ``version_id`` was written.
+
+    Returns ``()`` for pre-upgrade historical rows whose ``topic_ids`` defaulted to ``'[]'``;
+    new ideas and versions require 1..50 positive topic IDs via ``_topic_list()``.
+    """
     if not _positive_id(version_id):
         raise LookupError("Thesis version not found.")
     row = db.execute(

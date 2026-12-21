@@ -152,11 +152,25 @@ def _serialize_row(row: object) -> tuple[str, str, str, str, str | None, str | N
     return claim_id, kind, body, row.issuer_key, row.metric, row.period_kind, end_text
 
 
-def _ensure_claim_sets_table(db: sqlite3.Connection) -> None:
-    if not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'theme_claim_sets'"
-    ).fetchone():
-        db.execute("CREATE TABLE theme_claim_sets (version_id INTEGER PRIMARY KEY)")
+def _has_claim_sets_table(db: sqlite3.Connection) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM main.sqlite_master"
+            " WHERE type = 'table' AND LOWER(name) = 'theme_claim_sets'"
+        ).fetchone()
+        is not None
+    )
+
+
+def _record_empty_claim_set(db: sqlite3.Connection, version_id: int, *, has_table: bool) -> None:
+    if not has_table:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS main.theme_claim_sets ("
+            "version_id INTEGER PRIMARY KEY"
+            " CHECK (typeof(version_id) = 'integer' AND version_id > 0)"
+            ")"
+        )
+    db.execute("INSERT INTO main.theme_claim_sets (version_id) VALUES (?)", (version_id,))
 
 
 def save(
@@ -175,25 +189,31 @@ def save(
         raise ValueError("Duplicate claim id.")
     db.execute("SAVEPOINT iq_theme_claims_save")
     try:
-        _ensure_claim_sets_table(db)
-        already = (
+        has_sets = _has_claim_sets_table(db)
+        in_claims = (
             db.execute(
-                "SELECT 1 FROM theme_claim_sets WHERE version_id = ? LIMIT 1", (vid,)
+                "SELECT 1 FROM main.theme_claims WHERE version_id = ? LIMIT 1", (vid,)
             ).fetchone()
-            or db.execute(
-                "SELECT 1 FROM theme_claims WHERE version_id = ? LIMIT 1", (vid,)
-            ).fetchone()
+            is not None
         )
-        if already:
+        in_sets = (
+            has_sets
+            and db.execute(
+                "SELECT 1 FROM main.theme_claim_sets WHERE version_id = ? LIMIT 1", (vid,)
+            ).fetchone()
+            is not None
+        )
+        if in_claims or in_sets:
             raise ValueError("Claims already saved for this version.")
-        db.execute("INSERT INTO theme_claim_sets (version_id) VALUES (?)", (vid,))
         if prepared:
             db.executemany(
-                "INSERT INTO theme_claims (version_id, position, claim_id, kind, body,"
+                "INSERT INTO main.theme_claims (version_id, position, claim_id, kind, body,"
                 " issuer_key, metric, period_kind, period_end)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [(vid, position, *fields) for position, fields in enumerate(prepared)],
             )
+        else:
+            _record_empty_claim_set(db, vid, has_table=has_sets)
     except BaseException:
         if db.in_transaction:
             db.execute("ROLLBACK TO SAVEPOINT iq_theme_claims_save")

@@ -78,6 +78,7 @@ def _attach_private(cs: ChatStore, fd: Path, sid: str, name: str, data: bytes) -
         name=name,
         data=data,
         mark="private",
+        replaces=None,
         accept_private=True,
         now=NOW,
     )
@@ -103,6 +104,14 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
     )
     _attach_private(cs, fd, sid, "margins.tsv", b"Margin\t18.5\t22.0\nCapex\t410\t520\n")
 
+    _attach_private(
+        cs,
+        fd,
+        sid,
+        "bom-spaced.csv",
+        b'\xef\xbb\xbf"3,450.75",610\nDebt, "4,800.25", 720\n',
+    )
+
     wr, scan = private_warning.WarningResult, private_warning.scan
     with cs.read() as db:
         assert scan(db, fd, 1, "EBITDA 42.75 and 53.25") == wr(2, False)
@@ -110,6 +119,7 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
         assert scan(db, fd, 1, "Quoted 1250.5") == wr(1, False)
         assert scan(db, fd, 1, "Merged 125350") == wr(0, False)
         assert scan(db, fd, 1, "Margin 18.5 and Capex 410 and 520") == wr(3, False)
+        assert scan(db, fd, 1, "BOM 3450.75 610 and 4800.25 720") == wr(4, False)
 
     huge = b"secret-tag," + b"a" * 140_000 + b",91.25\n"
     _attach_private(cs, fd, sid, "secret-wide.csv", huge)
@@ -117,6 +127,10 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
     with cs.read() as db:
         assert scan(db, fd, 1, "91.25") == wr(0, True)
     assert "secret-wide.csv" not in caplog.text and "secret-tag" not in caplog.text
+
+    _attach_private(cs, fd, sid, "bad-quote.csv", b'EBITDA,"99.5,100\n')
+    with cs.read() as db:
+        assert scan(db, fd, 1, "99.5") == wr(0, True)
 
 
 def test_cr4_03_empty_claim_set_blocks_second_save(
@@ -160,10 +174,39 @@ def test_cr4_03_empty_claim_set_blocks_second_save(
             theme_claims.save(mem, 42, (ACCEPTED,))
 
 
+def test_cr4_03_temp_table_shadow_and_r49_non_empty_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    tmp_path.chmod(0o700)
+    store.Store(tmp_path)
+    db_path = tmp_path / store.FILE
+
+    with _write(db_path) as db:
+        theme_claims.save(db, 1, ())
+    with _write(db_path) as db:
+        db.execute("CREATE TEMP TABLE theme_claim_sets (version_id INTEGER PRIMARY KEY)")
+        with pytest.raises(ValueError):
+            theme_claims.save(db, 1, (ACCEPTED,))
+
+    with _write(db_path) as db:
+        theme_claims.save(db, 3, (ACCEPTED,))
+        db.execute("DELETE FROM theme_claims WHERE version_id = 3")
+        theme_claims.save(db, 3, (ACCEPTED,))
+        assert theme_claims.read(db, 3) == (ACCEPTED,)
+
+    with _write(db_path) as db:
+        theme_claims.save(db, 4, (ACCEPTED,))
+        with pytest.raises(ValueError):
+            theme_claims.save(db, 4, ())
+
+
 def test_cr4_04_thesis_version_snapshots_topics_across_reassignment() -> None:
     with closing(sqlite3.connect(":memory:")) as db:
         with db:
             thesis.create_tables(db)
+            db.execute("BEGIN IMMEDIATE")
             a = thesis.create_idea(db, owner_id=7, title="Idea A", topic_ids=(1, 4), now=NOW)
             b = thesis.create_idea(db, owner_id=7, title="Idea B", topic_ids=(2,), now=NOW)
             a2, va1 = thesis.add_version(
@@ -192,7 +235,7 @@ def test_cr4_04_thesis_version_snapshots_topics_across_reassignment() -> None:
         assert thesis.version_topics(db, vb1.id) == (2,)
         assert thesis.version_topics(db, va2.id) == (3,)
         assert thesis.version_topics(db, legacy_id) == ()
-        for bad in (0, -1, 99999):
+        for bad in (0, -1, True, False, 99999):
             with pytest.raises(LookupError):
                 thesis.version_topics(db, bad)
 
@@ -253,6 +296,7 @@ def test_cr4_05_refused_retry_updates_cause_and_preserves_interrupted_guard(
         )
         assert run1.status == "running" and run1.message_id is not None
         gen = chat.acquire_generation(db, run1.message_id)
+        assert gen is not None
         chat.begin_send(db, run1.message_id, gen, 8, now=NOW)
         chat.set_state(db, run1.message_id, "streaming", now=NOW)
         sp2.finish(db, run1.message_id, "interrupted", now=NOW)

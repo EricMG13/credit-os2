@@ -54,8 +54,14 @@ def _file_figures(suffix: str, body: str) -> frozenset[str]:
     if suffix not in (".csv", ".tsv"):
         return _figures(body)
     delimiter = "\t" if suffix == ".tsv" else ","
+    reader = csv.reader(
+        io.StringIO(body.removeprefix("\ufeff"), newline=""),
+        delimiter=delimiter,
+        skipinitialspace=(delimiter == ","),
+        strict=True,
+    )
     out: set[str] = set()
-    for row in csv.reader(io.StringIO(body, newline=""), delimiter=delimiter):
+    for row in reader:
         for cell in row:
             out.update(_figures(cell))
     return frozenset(out)
@@ -119,7 +125,7 @@ def _extract(suffix: str, raw: bytes, limit: int) -> tuple[str, int]:
         if len(raw) > limit:
             raise ValueError("File exceeds extracted byte limit.")
         checked, html = len(raw), suffix in (".html", ".htm")
-        text = html_text.convert_html(raw).text if html else raw.decode("utf-8")
+        text = html_text.convert_html(raw).text if html else raw.decode("utf-8-sig")
     body_bytes = len(text.encode("utf-8"))
     if body_bytes > limit:
         raise ValueError("Extracted text exceeds size limit.")
