@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Iterator
@@ -94,43 +95,47 @@ def _run_proof_server(
     tmp_path: Path, journey: str
 ) -> Iterator[tuple[subprocess.Popen[str], dict[str, Any], int]]:
     web = _make_web(tmp_path)
-    root, accounts = tmp_path / f"root-{journey}", tmp_path / f"accounts-{journey}"
-    env = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join((str(ROOT), str(ROOT / "src"))),
-        "PYTHONUNBUFFERED": "1",
-    }
-    cmd = [
-        sys.executable,
-        "-m",
-        "proof.iq_chat_serve",
-        "--root",
-        str(root),
-        "--accounts-dir",
-        str(accounts),
-        "--port",
-        "0",
-        "--web",
-        str(web),
-        "--journey",
-        journey,
-    ]
-    pipe = subprocess.PIPE
-    proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True)
-    try:
-        announcement = json.loads(_read_first_line(proc))
-        port = int(announcement["endpoint"].rstrip("/").rsplit(":", 1)[1])
-        yield proc, announcement, port
-    finally:
-        if proc.stdin is not None and not proc.stdin.closed:
-            proc.stdin.close()
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+    accounts = tmp_path / f"accounts-{journey}"
+    with tempfile.TemporaryDirectory(prefix="iqr-") as root_tmp:
+        root = Path(root_tmp) / "r"
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join((str(ROOT), str(ROOT / "src"))),
+            "PYTHONUNBUFFERED": "1",
+        }
+        cmd = [
+            sys.executable,
+            "-m",
+            "proof.iq_chat_serve",
+            "--root",
+            str(root),
+            "--accounts-dir",
+            str(accounts),
+            "--port",
+            "0",
+            "--web",
+            str(web),
+            "--journey",
+            journey,
+        ]
+        pipe = subprocess.PIPE
+        proc = subprocess.Popen(
+            cmd, cwd=ROOT, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True
+        )
+        try:
+            announcement = json.loads(_read_first_line(proc))
+            port = int(announcement["endpoint"].rstrip("/").rsplit(":", 1)[1])
+            yield proc, announcement, port
+        finally:
+            if proc.stdin is not None and not proc.stdin.closed:
+                proc.stdin.close()
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 def _argv(root: Path, accounts: Path, journey: str = "1a-1") -> list[str]:
@@ -197,6 +202,7 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
             "scripted", "scripted", str(accounts), {}
         )
         recorded["args"], recorded["kwargs"] = args, kwargs
+        recorded["errors"] = iq_runtime.REPORTED_ERRORS
         yield _FakeServer()
 
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "should-be-cleared")
@@ -204,11 +210,13 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
     monkeypatch.setattr(iq_chat_serve, "make_server", _record_make_server)
     original_call = holds.worst_case_call
     original_check_live = iq_runtime.check_live
+    original_errors = iq_runtime.REPORTED_ERRORS
 
     iq_chat_serve.main(_argv(root, accounts), stdin=io.StringIO(""))
 
     assert holds.worst_case_call is original_call
     assert iq_runtime.check_live is original_check_live
+    assert iq_runtime.REPORTED_ERRORS is original_errors
     assert "COPILOT_GITHUB_TOKEN" not in os.environ and "OPENAI_API_KEY" not in os.environ
     kwargs = recorded["kwargs"]
     assert kwargs["environ"] == {} and kwargs["sign_in"] is True and kwargs["port"] == 0
@@ -228,6 +236,10 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
             assert sessions.TOKEN.fullmatch(tokens[role])
             acct = sessions.session_account(db, tokens[role], now=datetime.now(UTC))
             assert acct is not None and acct.profile_type == expected
+    cfg = iq_chat_serve._ServeConfig(root, accounts, None, 0, "2-7", tokens)
+    iq_chat_serve._serve(cfg, io.StringIO(""))
+    assert recorded["errors"] == frozenset({"scripted_error"})
+    assert iq_runtime.REPORTED_ERRORS is original_errors
 
 
 def test_each_journey_has_its_own_spending_state(tmp_path: Path) -> None:
@@ -323,6 +335,68 @@ def test_summarize_scripts_start_turn_before_tool_call() -> None:
         turn_idx = next(i for i, s in enumerate(steps) if isinstance(s, scripted.TurnStart))
         call_idx = next(i for i, s in enumerate(steps) if isinstance(s, scripted.Call))
         assert turn_idx < call_idx
+
+
+def test_2_7_script_selector_covers_issuer_figure_and_failure() -> None:
+    from proof import iq_chat_serve
+
+    selector = iq_chat_serve._script_selector()
+    ts_steps = selector("/tear-sheet id:xp").steps
+    deltas = "".join(s.text for s in ts_steps if isinstance(s, scripted.Delta))
+    assert "$1,250m term loan" in deltas
+    fail_steps = selector("/liquidity id:xp").steps
+    assert any(isinstance(s, scripted.Fail) for s in fail_steps)
+    sib_steps = selector("/liquidity id:xq").steps
+    assert any(isinstance(s, scripted.Delta) for s in sib_steps)
+
+
+def test_2_7_journey_seeds_topics_drift_and_private_warning(tmp_path: Path) -> None:
+    with _run_proof_server(tmp_path / "j27", "2-7") as (_, ann, port):
+        assert ann["journey"] == "2-7" and ann["endpoint"].startswith("http://127.0.0.1:")
+        tok = ann["tokens"]["admin"]
+        st_a, alias_tp, raw_a = _request(port, "GET", f"{IQ}/topics?q=ExP%20Holdings", tok)
+        assert st_a == 200, raw_a
+        assert [x["key"] for x in alias_tp["issuers"]] == ["id:xp"]
+        assert "ExP Holdings" in alias_tp["issuers"][0]["aliases"]
+
+        st_t, topics, raw_t = _request(port, "GET", f"{IQ}/topics", tok)
+        assert st_t == 200, raw_t
+        nr = next(x for x in topics["issuers"] if x["name"] == "Example Z")
+        assert (nr["hasRun"], nr["badge"], nr["key"]) == (False, "No run", "name:Example Z")
+        assert len(topics["watchlists"]) == 1 and topics["watchlists"][0]["name"] == "Core Credit"
+        assert topics["sectors"]["status"] == "ready" and len(topics["sectors"]["items"]) >= 1
+        ind = topics["industries"]
+        assert ind["status"] == "ready" and len(ind["items"]) >= 1
+        assert topics["markets"] == {
+            "available": False,
+            "reason": "market_topics_disabled",
+            "items": [],
+        }
+
+        st_l, listed, raw_l = _request(port, "GET", f"{IQ}/sessions", tok)
+        assert st_l == 200, raw_l
+        chain_sid = next(s["id"] for s in listed["sessions"] if s["state"] == "open")
+        st_c, ch_body, raw_c = _request(port, "GET", f"{IQ}/sessions/{chain_sid}/chains", tok)
+        assert st_c == 200 and len(ch_body["chains"]) == 1, raw_c
+        ch = ch_body["chains"][0]
+        assert ch["thesisDrift"]["stale"] is True
+        assert ch["thesisDrift"]["label"] == "written against version 1"
+        cont_ep = f"{IQ}/sessions/{chain_sid}/chains/{ch['id']}/continue"
+        st_vf, vf_body, raw_vf = _request(port, "POST", cont_ep, tok, {"rev": ch["rev"]})
+        assert st_vf == 409 and vf_body["error"] == "view_first_required", raw_vf
+        assert set(vf_body["missingPoints"]) == {
+            "direction",
+            "call",
+            "order_of_names",
+            "what_would_change",
+        }
+
+        st_s, created, raw_s = _request(port, "POST", f"{IQ}/sessions", tok, {})
+        assert st_s == 201, raw_s
+        msg_ep = f"{IQ}/sessions/{created['id']}/messages"
+        st_w, warn, raw_w = _request(port, "POST", msg_ep, tok, {"rev": 1, "text": "Check 42.75"})
+        assert st_w == 409 and warn["error"] == "private_figure_warning", raw_w
+        assert warn["matchedCount"] == 1 and "42.75" not in raw_w and "secret" not in raw_w
 
 
 def test_continue_journey_seeds_state(tmp_path: Path) -> None:

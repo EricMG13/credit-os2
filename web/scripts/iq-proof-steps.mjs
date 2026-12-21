@@ -146,3 +146,51 @@ export async function runGuarded(journey, guards) {
   if (guardErrors.length === 1) throw guardErrors[0];
   if (guardErrors.length > 1) throw new AggregateError(guardErrors, "Non-loopback requests made");
 }
+
+/** Verifies WCAG AA contrast in dark, dim, and light themes across visible text inside `main`. */
+export async function checkThemeContrast(page, route) {
+  for (const theme of ["dark", "dim", "light"]) {
+    const problems = await page.evaluate(async (active) => {
+      localStorage.setItem("credit-os:theme", active);
+      document.documentElement.setAttribute("data-theme", active);
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      for (const a of document.getAnimations()) {
+        if (a.effect?.getComputedTiming().iterations !== Infinity) a.finish();
+      }
+      await new Promise((r) => requestAnimationFrame(r));
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const rgba = (v) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = v;
+        ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data;
+      };
+      const over = (t, b) => b.map((c, i) => (t[i] * t[3] + c * (255 - t[3])) / 255);
+      const bg = (n) =>
+        n
+          ? over(rgba(getComputedStyle(n).backgroundColor), bg(n.parentElement))
+          : [...rgba("Canvas").slice(0, 3)];
+      const ch = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      const lum = (rgb) =>
+        0.2126 * ch(rgb[0] / 255) + 0.7152 * ch(rgb[1] / 255) + 0.0722 * ch(rgb[2] / 255);
+      const fails = [];
+      for (const el of (document.querySelector("main") ?? document.body).querySelectorAll("*")) {
+        if (el.closest('[aria-hidden="true"], [aria-disabled="true"], :disabled')) continue;
+        const txt = [...el.childNodes]
+          .map((n) => (n.nodeType === 3 ? n.textContent.trim() : ""))
+          .join("");
+        const [rect, css] = [el.getBoundingClientRect(), getComputedStyle(el)];
+        if (!txt || rect.width <= 1 || rect.height <= 1 || css.visibility === "hidden") continue;
+        if (css.display === "none" || parseFloat(css.opacity) === 0) continue;
+        const fill = bg(el);
+        const [x, y] = [lum(over(rgba(css.color), fill)), lum(fill)];
+        const cr = (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+        const sz = parseFloat(css.fontSize);
+        const big = sz >= 24 || (sz >= 18.66 && (parseInt(css.fontWeight, 10) || 400) >= 700);
+        if (cr < (big ? 3 : 4.5)) fails.push({ theme: active, text: txt.slice(0, 50), ratio: cr });
+      }
+      return fails;
+    }, theme);
+    assert.deepEqual(problems, [], `WCAG AA contrast failed on ${route} (${theme})`);
+  }
+}
