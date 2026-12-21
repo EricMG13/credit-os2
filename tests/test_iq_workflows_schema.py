@@ -62,8 +62,8 @@ def _ok(db, sql, *rows):
 def test_families_install_on_v2_without_bumping_schema_version(tmp_path):
     db_path, *_ = _setup(tmp_path)
     f, tf = FAMILY, thesis.FAMILY
-    assert (tf.name, tf.version, tf.backup) == ("thesis", 1, "iq.db.before-thesis-1")
-    assert (f.name, f.version, f.backup) == ("iq2chat", 1, "iq.db.before-iq2chat-1")
+    assert (tf.name, tf.version, tf.backup) == ("thesis", 2, "iq.db.before-thesis-2")
+    assert (f.name, f.version, f.backup) == ("iq2chat", 2, "iq.db.before-iq2chat-2")
     assert store.SCHEMA_VERSION == 2 and f.names.isdisjoint(install._SLICE_0_NAMES)
     assert "iq_view_first_no_update" in f.names and "iq_view_first_guard_update" not in f.names
     assert all(n == n.lower() for n in f.names) and all(k != "view" for k, _ in f.schema)

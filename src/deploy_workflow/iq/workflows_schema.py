@@ -1,4 +1,4 @@
-"""IQ slice 2 workflow schema (`iq2chat` v1): chains, steps, view-first, and run drafts."""
+"""IQ slice 2 workflow schema (`iq2chat` v2): chains, steps, view-first, and run drafts."""
 
 from __future__ import annotations
 
@@ -160,4 +160,25 @@ DDL: tuple[str, ...] = (
     ),
 )
 
-FAMILY = install.Family(name="iq2chat", version=1, ddl=DDL)
+_V2_STEP_UPDATE_TRIG = next(
+    s for s in DDL if s.startswith("CREATE TRIGGER iq_chain_steps_guard_update ")
+)
+_V1_STEP_UPDATE_TRIG = _V2_STEP_UPDATE_TRIG.replace(
+    "OR(OLD.state IS 'stopped' AND NEW.state IS 'stopped' AND NEW.message_id IS OLD.message_id"
+    " AND NEW.hold_id IS OLD.hold_id AND OLD.cause IS NOT 'interrupted'"
+    " AND NEW.cause IS NOT 'interrupted')",
+    "",
+)
+_V1_DDL = tuple(_V1_STEP_UPDATE_TRIG if s == _V2_STEP_UPDATE_TRIG else s for s in DDL)
+FAMILY = install.Family(
+    name="iq2chat",
+    version=2,
+    ddl=DDL,
+    migrations=(
+        install.Migration(
+            from_version=1,
+            from_ddl=_V1_DDL,
+            steps=("DROP TRIGGER iq_chain_steps_guard_update", _V2_STEP_UPDATE_TRIG),
+        ),
+    ),
+)

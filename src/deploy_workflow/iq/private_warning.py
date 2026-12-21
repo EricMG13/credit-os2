@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import io
 import logging
 import posixpath
@@ -24,7 +23,7 @@ _LOG = logging.getLogger(__name__)
 _TEXT = frozenset({".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml"})
 _SUPPORTED = _TEXT | frozenset({".xml", ".log", ".docx", ".pptx", ".html", ".htm"})
 _IO_ERR = (files.DamagedFile, EOFError, OSError, UnicodeDecodeError, ValueError)
-_PARSE_ERR = (csv.Error, RecursionError, RuntimeError, SyntaxError, zipfile.BadZipFile, zlib.error)
+_PARSE_ERR = (RecursionError, RuntimeError, SyntaxError, zipfile.BadZipFile, zlib.error)
 _UNREADABLE = _IO_ERR + _PARSE_ERR
 _NUM_RE = re.compile(
     r"(?<![0-9A-Za-z.])(?<![0-9],)(?P<cur>[$€£])?"
@@ -50,21 +49,90 @@ def _figures(text: str) -> frozenset[str]:
     return frozenset(out)
 
 
-def _file_figures(suffix: str, body: str) -> frozenset[str]:
-    if suffix not in (".csv", ".tsv"):
-        return _figures(body)
-    delimiter = "\t" if suffix == ".tsv" else ","
-    reader = csv.reader(
-        io.StringIO(body.removeprefix("\ufeff"), newline=""),
-        delimiter=delimiter,
-        skipinitialspace=(delimiter == ","),
-        strict=True,
-    )
+def _tsv_cell(cell: str) -> tuple[frozenset[str], bool]:
+    if not cell.startswith('"'):
+        return _figures(cell), False
+    buf: list[str] = []
+    i, n = 1, len(cell)
+    while i < n:
+        ch = cell[i]
+        if ch == '"':
+            if i + 1 < n and cell[i + 1] == '"':
+                buf.append('"')
+                i += 2
+                continue
+            if i + 1 == n:
+                return _figures("".join(buf)), False
+            return _figures("".join(buf)) | _figures(cell[i + 1 :]) | _figures(cell), True
+        buf.append(ch)
+        i += 1
+    return _figures(cell) | _figures("".join(buf)), True
+
+
+def _csv_quoted(text: str, start: int) -> tuple[frozenset[str], int, bool]:
+    buf: list[str] = []
+    i, n = start + 1, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            if i + 1 < n and text[i + 1] == '"':
+                buf.append('"')
+                i += 2
+                continue
+            i += 1
+            if i == n or text[i] in (",", "\n"):
+                return _figures("".join(buf)), min(i + 1, n), False
+            end = i
+            while end < n and text[end] not in (",", "\n"):
+                end += 1
+            return _figures("".join(buf)) | _figures(text[i:end]), min(end + 1, n), True
+        buf.append(ch)
+        i += 1
+    return _figures("".join(buf)), n, True
+
+
+def _csv_figures(text: str) -> tuple[frozenset[str], bool]:
     out: set[str] = set()
-    for row in reader:
-        for cell in row:
-            out.update(_figures(cell))
-    return frozenset(out)
+    incomplete = False
+    i, n = 0, len(text)
+    while i < n:
+        while i < n and text[i] == " ":
+            i += 1
+        if i < n and text[i] == '"':
+            figs, i, bad = _csv_quoted(text, i)
+            out.update(figs)
+            incomplete |= bad
+            continue
+        start = i
+        while i < n and text[i] not in (",", "\n"):
+            if text[i] == '"':
+                incomplete = True
+            i += 1
+        if i > start:
+            out.update(_figures(text[start:i]))
+        if i < n:
+            i += 1
+    return frozenset(out), incomplete
+
+
+def _delimited_figures(body: str, delimiter: str) -> tuple[frozenset[str], bool]:
+    text = body.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    if delimiter == ",":
+        return _csv_figures(text)
+    out: set[str] = set()
+    incomplete = False
+    for line in text.split("\n"):
+        for cell in line.split("\t"):
+            figs, bad = _tsv_cell(cell)
+            out.update(figs)
+            incomplete |= bad
+    return frozenset(out), incomplete
+
+
+def _file_figures(suffix: str, body: str) -> tuple[frozenset[str], bool]:
+    if suffix not in (".csv", ".tsv"):
+        return _figures(body), False
+    return _delimited_figures(body, "\t" if suffix == ".tsv" else ",")
 
 
 def _pptx_ref_bytes(
@@ -171,16 +239,20 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
             incomplete = True
             continue
         limit = min(MAX_EXTRACTED_BYTES, MAX_TOTAL_BYTES - total_bytes)
+        raw = b""
         try:
             raw = _read_verified(files_root, stored)
             body, used_bytes = _extract(suffix, raw, limit)
-            figs = _file_figures(suffix, body)
+            figs, part_incomplete = _file_figures(suffix, body)
         except _UNREADABLE as exc:
             _LOG.warning("IQ private warning skipped unreadable file (%s).", type(exc).__name__)
             incomplete = True
-            if isinstance(exc, _PARSE_ERR + (ValueError, EOFError)):
+            if isinstance(exc, _PARSE_ERR):
+                total_bytes += min(len(raw), limit)
+            elif isinstance(exc, (ValueError, EOFError)):
                 total_bytes += limit
             continue
+        incomplete |= part_incomplete
         total_bytes += used_bytes
         matched.update(targets & figs)
     return WarningResult(len(matched), incomplete)

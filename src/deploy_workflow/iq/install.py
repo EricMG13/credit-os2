@@ -408,6 +408,77 @@ def _check_names(schema: Mapping[tuple[str, str], tuple[str, str | None]]) -> No
             raise ValueError("A family object name is one of slice 0's names.")
 
 
+@dataclass(frozen=True)
+class Migration:
+    """Verified in-place upgrade from a known prior version of the same family."""
+
+    from_version: int
+    from_ddl: tuple[str, ...]
+    steps: tuple[str, ...]
+    from_sha256: str = field(init=False, repr=False, compare=False)
+    from_schema: Mapping[tuple[str, str], tuple[str, str | None]] = field(
+        init=False, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        if type(self.from_version) is not int or self.from_version < 1:
+            raise ValueError("A migration from_version is 1 or more.")
+        for attr in ("from_ddl", "steps"):
+            raw: object = getattr(self, attr)
+            if not isinstance(raw, Sequence) or isinstance(raw, str | bytes | bytearray):
+                raise TypeError(f"A migration {attr} is a sequence of SQL statements.")
+            seq = tuple(raw)
+            if not seq or any(not isinstance(stmt, str) or not stmt.strip() for stmt in seq):
+                raise ValueError(f"A migration {attr} needs non-empty SQL statements.")
+            object.__setattr__(self, attr, seq)
+        from_schema = _schema_of(self.from_ddl)
+        _check_names(from_schema)
+        object.__setattr__(
+            self, "from_sha256", hashlib.sha256("\n".join(self.from_ddl).encode()).hexdigest()
+        )
+        object.__setattr__(self, "from_schema", MappingProxyType(from_schema))
+
+
+def _dry_run_migration(
+    migration: Migration, target_schema: Mapping[tuple[str, str], tuple[str, str | None]]
+) -> None:
+    with closing(sqlite3.connect(":memory:")) as db:
+        try:
+            for statement in migration.from_ddl:
+                db.execute(statement)
+            for statement in migration.steps:
+                db.execute(statement)
+        except sqlite3.Error as error:
+            raise ValueError("A family migration step failed dry-run.") from error
+        rows = db.execute(_SCHEMA_QUERY).fetchall()
+    actual = {
+        (kind, name): (table, sql)
+        for kind, name, table, sql in rows
+        if not (kind == "table" and name.startswith("sqlite_"))
+    }
+    if actual != dict(target_schema):
+        raise ValueError("A family migration does not produce the target schema.")
+
+
+def _check_migrations(
+    name: str,
+    version: int,
+    schema: Mapping[tuple[str, str], tuple[str, str | None]],
+    migrations: tuple[Migration, ...],
+) -> None:
+    seen: set[int] = set()
+    for migration in migrations:
+        if not isinstance(migration, Migration):
+            raise TypeError("A family migration must be a Migration.")
+        if not 1 <= migration.from_version < version:
+            raise ValueError("A migration from_version must be prior to family version.")
+        if migration.from_version in seen:
+            raise ValueError("A family cannot define duplicate migrations for the same version.")
+        seen.add(migration.from_version)
+        _check_form(name, migration.from_version, migration.from_ddl)
+        _dry_run_migration(migration, schema)
+
+
 @dataclass(frozen=True, eq=False)
 class Family:
     """One table family: its statements, and everything the installer derives from them."""
@@ -415,6 +486,7 @@ class Family:
     name: str
     version: int
     ddl: tuple[str, ...]
+    migrations: tuple[Migration, ...] = ()
     backup: str = field(init=False)
     version_key: str = field(init=False)
     hash_key: str = field(init=False)
@@ -426,11 +498,18 @@ class Family:
     def __post_init__(self) -> None:
         if not isinstance(self.ddl, Sequence) or isinstance(self.ddl, str | bytes | bytearray):
             raise TypeError("A family ddl is a sequence of SQL statements.")
+        if not isinstance(self.migrations, Sequence) or isinstance(
+            self.migrations, str | bytes | bytearray
+        ):
+            raise TypeError("A family migrations is a sequence of Migration.")
         ddl = tuple(self.ddl)
+        migrations = tuple(self.migrations)
         object.__setattr__(self, "ddl", ddl)
+        object.__setattr__(self, "migrations", migrations)
         _check_form(self.name, self.version, ddl)
         schema = _schema_of(ddl)
         _check_names(schema)
+        _check_migrations(self.name, self.version, schema, migrations)
         derived = {
             "backup": f"{store.FILE}.before-{self.name}-{self.version}",
             "version_key": f"{self.name}_schema_version",
@@ -480,11 +559,9 @@ def _in_scope(family: Family, kind: str, name: str, table: str) -> bool:
     )
 
 
-def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
-    """True if the family is installed as this build has it, False if absent; else refuse.
-
-    The caller has begun a transaction on `db` (IN-1); this reads inside it and writes nothing.
-    """
+def _family_state(
+    db: sqlite3.Connection, live: Path, family: Family
+) -> Literal["installed", "absent"] | Migration:
     not_this_build = f"The IQ store does not have this build's {family.name} schema."
     if not store._verify(db, live):
         raise store.StoreRefused("not_this_build", not_this_build)
@@ -494,25 +571,36 @@ def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
             "SELECT key, value FROM meta WHERE key IN (?, ?)", (family.version_key, family.hash_key)
         )
     )
-    version = keys.get(family.version_key)
-    if version is not None and version != str(family.version):
-        message = f"The IQ {family.name} schema version is unknown."
-        raise store.StoreRefused("unknown_version", message)
-
     found = {
         (kind.lower(), name): (table, sql)
         for kind, name, table, sql in db.execute(_SCHEMA_QUERY)
         if _in_scope(family, kind.lower(), name, table)
     }
     if not keys and not found:
-        return False
-    if (
-        version is None
-        or keys.get(family.hash_key) != family.sha256
-        or found != dict(family.schema)
-    ):
-        raise store.StoreRefused("not_this_build", not_this_build)
-    return True
+        return "absent"
+    version = keys.get(family.version_key)
+    if version == str(family.version):
+        if keys.get(family.hash_key) != family.sha256 or found != dict(family.schema):
+            raise store.StoreRefused("not_this_build", not_this_build)
+        return "installed"
+    by_ver = {str(m.from_version): m for m in family.migrations}
+    if version is not None and version in by_ver:
+        mig = by_ver[version]
+        if keys.get(family.hash_key) != mig.from_sha256 or found != dict(mig.from_schema):
+            raise store.StoreRefused("not_this_build", not_this_build)
+        return mig
+    if version is not None:
+        message = f"The IQ {family.name} schema version is unknown."
+        raise store.StoreRefused("unknown_version", message)
+    raise store.StoreRefused("not_this_build", not_this_build)
+
+
+def installed(db: sqlite3.Connection, live: Path, family: Family) -> bool:
+    """True if the family is installed as this build has it, False if absent; else refuse.
+
+    The caller has begun a transaction on `db` (IN-1); this reads inside it and writes nothing.
+    """
+    return _family_state(db, live, family) == "installed"
 
 
 def _log_failure(family: Family, error: sqlite3.Error) -> None:
@@ -698,19 +786,37 @@ def _install(live: Path, family: Family, copy: Callable[[Path], Path] | None) ->
     try:
         with connect(live, preserve_wal=True) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            if installed(db, live, family):
+            state = _family_state(db, live, family)
+            if state == "installed":
                 return
             # SQLite opens a file it cannot write as read-only, silently. A no-op write on the
             # live connection is refused with SQLITE_READONLY before any backup is made.
             db.execute("DELETE FROM main.meta WHERE 0")
             # The backup reads committed rows while this transaction excludes writers.
             _acquire_backup(live, family, copy)
-            for statement in family.ddl:
-                db.execute(statement)
-            db.executemany(
-                "INSERT INTO meta (key, value) VALUES (?, ?)",
-                ((family.version_key, str(family.version)), (family.hash_key, family.sha256)),
-            )
+            if state == "absent":
+                for statement in family.ddl:
+                    db.execute(statement)
+                db.executemany(
+                    "INSERT INTO meta (key, value) VALUES (?, ?)",
+                    ((family.version_key, str(family.version)), (family.hash_key, family.sha256)),
+                )
+            else:
+                for statement in state.steps:
+                    db.execute(statement)
+                db.executemany(
+                    "UPDATE meta SET value = ? WHERE key = ?",
+                    ((str(family.version), family.version_key), (family.sha256, family.hash_key)),
+                )
+                try:
+                    post = _family_state(db, live, family)
+                except store.StoreRefused as error:
+                    _LOG.warning(
+                        "IQ %s migration post-check failed (%s)", family.name, error.reason
+                    )
+                    post = "absent"
+                if post != "installed":
+                    raise StoreError(f"The IQ {family.name} schema could not be installed.")
     except sqlite3.Error as error:
         _log_failure(family, error)
         raise StoreError(f"The IQ {family.name} schema could not be installed.") from None

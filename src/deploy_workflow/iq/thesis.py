@@ -31,13 +31,23 @@ DDL: tuple[str, ...] = (
             n INTEGER NOT NULL CHECK (n >= 1),
             text TEXT NOT NULL,
             issuers TEXT NOT NULL,
-            topic_ids TEXT NOT NULL DEFAULT '[]',
             created_at TEXT NOT NULL,
             UNIQUE (idea_id, n)
         )
         """,
+    """
+        CREATE TABLE thesis_version_topics (
+            version_id INTEGER PRIMARY KEY REFERENCES thesis_versions(id),
+            topic_ids TEXT NOT NULL
+        )
+        """,
 )
-FAMILY = install.Family(name="thesis", version=1, ddl=DDL)
+FAMILY = install.Family(
+    name="thesis",
+    version=2,
+    ddl=DDL,
+    migrations=(install.Migration(from_version=1, from_ddl=DDL[:2], steps=(DDL[2],)),),
+)
 
 
 class Forbidden(PermissionError):
@@ -123,18 +133,26 @@ def versions(db: sqlite3.Connection, idea_id: int) -> tuple[ThesisVersion, ...]:
 def version_topics(db: sqlite3.Connection, version_id: int) -> tuple[int, ...]:
     """Return the immutable topic IDs snapshotted when ``version_id`` was written.
 
-    Returns ``()`` for pre-upgrade historical rows whose ``topic_ids`` defaulted to ``'[]'``;
-    new ideas and versions require 1..50 positive topic IDs via ``_topic_list()``.
+    Returns ``()`` for pre-upgrade v1 historical rows without a ``thesis_version_topics`` row;
+    v2 versions snapshot 1..50 unique positive topic IDs via ``_topic_list()``.
     """
     if not _positive_id(version_id):
         raise LookupError("Thesis version not found.")
-    row = db.execute("SELECT topic_ids FROM thesis_versions WHERE id = ?", (version_id,)).fetchone()
-    if row is None:
+    exists = db.execute("SELECT 1 FROM thesis_versions WHERE id = ?", (version_id,)).fetchone()
+    if exists is None:
         raise LookupError("Thesis version not found.")
-    loaded = json.loads(row[0])
-    if not isinstance(loaded, list) or not all(_positive_id(topic) for topic in loaded):
+    row = db.execute(
+        "SELECT topic_ids FROM thesis_version_topics WHERE version_id = ?", (version_id,)
+    ).fetchone()
+    if row is None:
+        return ()
+    try:
+        loaded = json.loads(row[0])
+    except (ValueError, TypeError):
+        raise InvalidValue("topic_ids") from None
+    if not isinstance(loaded, list):
         raise InvalidValue("topic_ids")
-    return tuple(loaded)
+    return _topic_list(loaded)
 
 
 def _require_transaction(db: sqlite3.Connection) -> None:
@@ -248,18 +266,15 @@ def add_version(  # noqa: PLR0913 - signature fixed by plan Task 4
     keys = _issuer_list(issuers)
     updated = _update(db, current, now)
     row = db.execute(
-        "INSERT INTO thesis_versions (idea_id, n, text, issuers, topic_ids, created_at)"
-        " SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ?, ? FROM thesis_versions WHERE idea_id = ?"
+        "INSERT INTO thesis_versions (idea_id, n, text, issuers, created_at)"
+        " SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM thesis_versions WHERE idea_id = ?"
         " RETURNING id, n",
-        (
-            current.id,
-            text,
-            json.dumps(keys),
-            json.dumps(current.topic_ids),
-            updated.updated_at,
-            current.id,
-        ),
+        (current.id, text, json.dumps(keys), updated.updated_at, current.id),
     ).fetchone()
+    db.execute(
+        "INSERT INTO thesis_version_topics (version_id, topic_ids) VALUES (?, ?)",
+        (row[0], json.dumps(current.topic_ids)),
+    )
     return updated, ThesisVersion(row[0], current.id, row[1], text, keys, updated.updated_at)
 
 

@@ -584,9 +584,10 @@ def record_evaluation(
     ):
         raise RevisionConflict(monitor_id, current["rev"], current["state"])
     _require_series(evaluation, _series(current))
-    if (evaluation.monitor_id is not None and evaluation.monitor_id != monitor_id) or (
-        evaluation.state.monitor_id is not None and evaluation.state.monitor_id != monitor_id
-    ):
+    bound_ids = {
+        mid for mid in (evaluation.monitor_id, evaluation.state.monitor_id) if mid is not None
+    }
+    if bound_ids != {monitor_id}:
         raise values.InvalidValue("monitor")
     updated = db.execute(
         """

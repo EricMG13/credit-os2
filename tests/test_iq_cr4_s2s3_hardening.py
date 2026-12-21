@@ -125,12 +125,21 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
     _attach_private(cs, fd, sid, "secret-wide.csv", huge)
     caplog.set_level(logging.WARNING, logger=private_warning.__name__)
     with cs.read() as db:
-        assert scan(db, fd, 1, "91.25") == wr(0, True)
+        assert scan(db, fd, 1, "91.25") == wr(1, False)
     assert "secret-wide.csv" not in caplog.text and "secret-tag" not in caplog.text
 
-    _attach_private(cs, fd, sid, "bad-quote.csv", b'EBITDA,"99.5,100\n')
+    _attach_private(cs, fd, sid, "bad-quote.csv", b'Valid,88.5\nEBITDA,"99.5,100\n')
+    _attach_private(cs, fd, sid, "bad-tsv.tsv", b'"24 pipe\t987654\nnext\t123456\n')
     with cs.read() as db:
-        assert scan(db, fd, 1, "99.5") == wr(0, True)
+        assert scan(db, fd, 1, "88.5") == wr(1, True)
+        assert scan(db, fd, 1, "987654 and 123456") == wr(2, True)
+
+    _attach_private(cs, fd, sid, "older.txt", b"Legacy 4321.5\n")
+    for idx in range(10):
+        _attach_private(cs, fd, sid, f"bad-{idx}.csv", b'Row,"unclosed\n')
+        _attach_private(cs, fd, sid, f"bad-{idx}.docx", b"not-a-zip")
+    with cs.read() as db:
+        assert scan(db, fd, 1, "4321.5") == wr(1, True)
 
 
 def test_cr4_03_empty_claim_set_blocks_second_save(
@@ -316,3 +325,99 @@ def test_cr4_05_refused_retry_updates_cause_and_preserves_interrupted_guard(
             db, sp2, chains.AdvanceRequest(ch2.id, oid2, ref.chain.rev), now=NOW
         )
         assert resumed.status == "running" and resumed.message_id not in (None, run1.message_id)
+
+
+def _seed_v1_families(folder: Path) -> tuple[Path, str]:
+    folder.mkdir(mode=0o700, exist_ok=True)
+    folder.chmod(0o700)
+    store.Store(folder)
+    ChatStore(folder)
+    t_mig, w_mig = thesis.FAMILY.migrations[0], workflows_schema.FAMILY.migrations[0]
+    assert t_mig.from_sha256 == "ff40b5f50efb910298c753812ad00b2c50c32942966714f588aeb73729189702"
+    assert w_mig.from_sha256 == "c9bff882d6af532678cadb145ed0eccd4496ad012956e772cc1e327c97fde94e"
+    db_path = folder / store.FILE
+    with install.connect(db_path) as db, db:
+        for fam, mig in ((thesis.FAMILY, t_mig), (workflows_schema.FAMILY, w_mig)):
+            for stmt in mig.from_ddl:
+                db.execute(stmt)
+            db.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                ((fam.version_key, "1"), (fam.hash_key, mig.from_sha256)),
+            )
+    return db_path, NOW.isoformat()
+
+
+def test_wb1_real_v1_to_v2_migrations_and_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    live_dir = tmp_path / "upgrade"
+    db_path, ts = _seed_v1_families(live_dir)
+    cid = "1" * 32
+    with install.connect(db_path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        sid = chat.new_session(db, 1, MOD, context_bytes=0, now=NOW).id
+        idea = thesis.create_idea(db, owner_id=1, title="V1 Idea", topic_ids=(2, 5), now=NOW)
+        v1_id = db.execute(
+            "INSERT INTO thesis_versions (idea_id, n, text, issuers, created_at)"
+            " VALUES (?, 1, 'V1 body', '[\"id:xp\"]', ?) RETURNING id",
+            (idea.id, ts),
+        ).fetchone()[0]
+        db.execute(
+            "INSERT INTO iq_chains VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, sid, 1, "a" * 64, "auto", v1_id, "use_run", "queued", 1, ts, ts),
+        )
+        db.execute(
+            "INSERT INTO iq_chain_steps VALUES (?,0,'earnings-quality',NULL,'[]','[]',"
+            "'queued',NULL,NULL,NULL)",
+            (cid,),
+        )
+        db.execute(
+            "UPDATE iq_chain_steps SET state='stopped', cause='budget' WHERE chain_id=? AND idx=0",
+            (cid,),
+        )
+        db.execute(
+            "INSERT INTO iq_view_first VALUES (1,1,?,?,?,'id:xp','direction','Long',?)",
+            (sid, cid, v1_id, ts),
+        )
+
+    for fam in (thesis.FAMILY, workflows_schema.FAMILY):
+        install.ensure(live_dir, fam)
+        assert (live_dir / fam.backup).is_file()
+        install.ensure(live_dir, fam)
+
+    with install.connect(db_path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        assert thesis.idea(db, idea.id).title == "V1 Idea"
+        assert [v.id for v in thesis.versions(db, idea.id)] == [v1_id]
+        assert thesis.version_topics(db, v1_id) == ()
+        _, v2 = thesis.add_version(
+            db, idea.id, rev=1, actor_id=1, text="V2 body", issuers=("id:xp",), now=NOW
+        )
+        assert thesis.version_topics(db, v2.id) == (2, 5)
+        db.execute(
+            "UPDATE iq_chain_steps SET state='stopped', cause='too_long'"
+            " WHERE chain_id=? AND idx=0",
+            (cid,),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(
+                "UPDATE iq_chain_steps SET state='stopped', cause='interrupted'"
+                " WHERE chain_id=? AND idx=0",
+                (cid,),
+            )
+
+    tamper_dir = tmp_path / "tampered"
+    tamper_db, _ = _seed_v1_families(tamper_dir)
+    with install.connect(tamper_db) as db, db:
+        db.execute("UPDATE meta SET value = 'deadbeef' WHERE key = ?", (thesis.FAMILY.hash_key,))
+    with pytest.raises(store.StoreRefused) as refused:
+        install.ensure(tamper_dir, thesis.FAMILY)
+    assert refused.value.reason == "not_this_build"
+
+    with install.connect(tamper_db) as db, db:
+        db.execute("UPDATE meta SET value = '99' WHERE key = ?", (thesis.FAMILY.version_key,))
+    with pytest.raises(store.StoreRefused) as unk:
+        install.ensure(tamper_dir, thesis.FAMILY)
+    assert unk.value.reason == "unknown_version"
