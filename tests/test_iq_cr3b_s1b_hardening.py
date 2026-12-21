@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 import threading
@@ -214,34 +215,26 @@ def _draft_place(db: sqlite3.Connection, root: Path) -> drafts.Place:
     return drafts.Place(db, lambda session_id: root / session_id, Turn(sid(1), None, "x"))
 
 
+def _run_sb(
+    place: drafts.Place, text: str, files: Mapping[str, bytes], limit: int
+) -> sandbox.SandboxResult:
+    req, contract = sandbox.Request("print(1)", ()), sandbox.Contract(sandbox.Limits(1, limit))
+    return sandbox.handle(_FixedRunner(text, files), place, req, contract=contract, now=NOW)
+
+
 def test_sandbox_enforces_output_bytes_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(gates, "ON", frozenset({"sandbox"}))
     with iq_db() as db:
         place = _draft_place(db, tmp_path)
-        for text, files, limit in (
-            ("hello", {}, 4),
-            ("abcd", {"a.txt": b"ef", "b.txt": b"ghij"}, 8),
-        ):
+        cases = (("hello", {}, 4), ("abcd", {"a.txt": b"ef", "b.txt": b"ghij"}, 8))
+        for text, files, limit in cases:
             with pytest.raises(sandbox.SandboxRefused, match="^bad_ask$"):
-                sandbox.handle(
-                    _FixedRunner(text, files),
-                    place,
-                    sandbox.Request("print(1)", ()),
-                    contract=sandbox.Contract(sandbox.Limits(1, limit)),
-                    now=NOW,
-                )
+                _run_sb(place, text, files, limit)
         assert db.execute("SELECT id FROM drafts").fetchall() == []
         assert list(tmp_path.iterdir()) == []
-        exact = sandbox.handle(
-            _FixedRunner("abcd", {"a.txt": b"ef", "b.txt": b"gh"}),
-            place,
-            sandbox.Request("print(1)", ()),
-            contract=sandbox.Contract(sandbox.Limits(1, 8)),
-            now=NOW,
-        )
-        assert len(exact.drafts) == 2
+        assert len(_run_sb(place, "abcd", {"a.txt": b"ef", "b.txt": b"gh"}, 8).drafts) == 2
 
 
 def test_sandbox_bad_second_file_leaves_zero_partial_drafts_or_files(
@@ -253,15 +246,8 @@ def test_sandbox_bad_second_file_leaves_zero_partial_drafts_or_files(
         carried = Carried(1, "news", "https://news.example.test/1", False, 1, 1, "a" * 16)
         signal_carry.carry(db, Holder("session", sid(1)), (carried,), now=NOW)
         db.commit()
-        runner = _FixedRunner("ok", {"first.txt": b"valid", "second.txt": b"\xff\xfe"})
         with pytest.raises(drafts.DraftRefused, match="^bad_type$"):
-            sandbox.handle(
-                runner,
-                place,
-                sandbox.Request("print(1)", ()),
-                contract=sandbox.Contract(sandbox.Limits(1, 64)),
-                now=NOW,
-            )
+            _run_sb(place, "ok", {"first.txt": b"valid", "second.txt": b"\xff\xfe"}, 64)
         assert db.execute("SELECT id FROM drafts").fetchall() == []
         carried_drafts = "SELECT holder_id FROM signal_carry WHERE holder_kind = 'draft'"
         assert db.execute(carried_drafts).fetchall() == []
@@ -297,6 +283,74 @@ def test_drafts_write_many_commits_atomically(tmp_path: Path) -> None:
             drafts.write_many(place, (shared, second), now=NOW)
         assert (tmp_path / sid(1) / "drafts" / saved.sha256).read_bytes() == b"shared"
         assert drafts.read(p2, saved.id)[1] == b"shared"
+
+
+def test_drafts_write_many_rollback_and_savepoint_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert forks._timeout_seconds(10**400) == forks._MAX_TIMEOUT_S
+    with pytest.raises(forks.ForkError, match="^bad_ask$"):
+        forks._timeout_seconds(-(10**400))
+    db_file = tmp_path / "drafts.sqlite"
+    with iq_db(db_file) as db, closing(sqlite3.connect(db_file)) as other:
+        db.execute("PRAGMA busy_timeout = 50")
+        place = _draft_place(db, tmp_path)
+        add_session(other, sid(2), label="private")
+        other.commit()
+        first = drafts.NewDraft("first.txt", b"rollback-one", "sandbox")
+        second = drafts.NewDraft("second.txt", b"rollback-two", "sandbox")
+        first_sha = hashlib.sha256(first.content).hexdigest()
+        db.set_authorizer(
+            lambda act, _1, a2, _d, _t: (
+                sqlite3.SQLITE_DENY
+                if act == sqlite3.SQLITE_SAVEPOINT and a2 == "draft_batch"
+                else sqlite3.SQLITE_OK
+            )
+        )
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            drafts.write_many(place, (first, second), now=NOW)
+        db.set_authorizer(None)
+        assert not db.in_transaction
+        assert [p for p in tmp_path.rglob("*") if p.is_file()] == [db_file]
+        db.execute(
+            "CREATE TEMP TRIGGER rb_second BEFORE INSERT ON drafts WHEN NEW.name = 'second.txt' "
+            "BEGIN SELECT RAISE(ROLLBACK, 'rb'); END"
+        )
+        with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+            drafts.write_many(place, (first, second), now=NOW)
+        assert not db.in_transaction
+        assert [p for p in tmp_path.rglob("*") if p.is_file()] == [db_file]
+        real_cleanup = drafts._cleanup_created
+
+        def run_with_hook(before: Callable[[], object], after: Callable[[], object]) -> Path:
+            def hooked(conn: sqlite3.Connection, folder: Path, created: Any) -> None:
+                before()
+                try:
+                    real_cleanup(conn, folder, created)
+                finally:
+                    after()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(drafts, "_cleanup_created", hooked)
+                with pytest.raises(drafts.DraftRefused, match="^damaged$"):
+                    drafts.write_many(place, (first, second), now=NOW)
+            return tmp_path / sid(1) / "drafts" / first_sha
+
+        blob = run_with_hook(lambda: other.execute("BEGIN IMMEDIATE"), other.rollback)
+        assert blob.read_bytes() == first.content
+        blob.unlink()
+        adopt = (
+            "INSERT INTO drafts (session_id, name, sha256, stored_in, label, origin, "
+            "replaces, made_at) VALUES (?, 'k.txt', ?, ?, 'private', 'sandbox', NULL, ?)"
+        )
+        blob = run_with_hook(
+            lambda: (
+                other.execute(adopt, (sid(2), first_sha, sid(2), NOW.isoformat())),
+                other.commit(),
+            ),
+            lambda: None,
+        )
+        assert blob.read_bytes() == first.content
 
 
 def test_signal_search_orders_fractional_seconds_and_offsets_accurately(tmp_path: Path) -> None:

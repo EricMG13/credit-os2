@@ -27,6 +27,8 @@ MAX_QUERY_CHARS = 400
 
 _LOGGER = logging.getLogger(__name__)
 _TOKEN = re.compile(r"[A-Za-z0-9]{2,}")
+
+
 def _ts_parts(expr: str) -> tuple[str, str]:
     rest = f"substr({expr}, 21)"
     z_pos = f"instr(upper({rest}), 'Z')"

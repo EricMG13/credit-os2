@@ -367,9 +367,14 @@ def _timeout_seconds(timeout: float | None) -> float:
     value = _FORK_TIMEOUT_S if timeout is None else timeout
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ForkError("bad_ask")
-    if not math.isfinite(value) or value <= 0:
+    if value <= 0:
         raise ForkError("bad_ask")
-    return min(float(value), _MAX_TIMEOUT_S, threading.TIMEOUT_MAX)
+    cap = min(_MAX_TIMEOUT_S, threading.TIMEOUT_MAX)
+    if isinstance(value, int) and value > cap:
+        return cap
+    if not math.isfinite(value):
+        raise ForkError("bad_ask")
+    return min(float(value), cap)
 
 
 def fork(

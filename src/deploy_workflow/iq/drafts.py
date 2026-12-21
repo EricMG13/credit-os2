@@ -183,31 +183,61 @@ def _publish(folder: Path, content: bytes, sha256: str) -> bool:
         staged.unlink(missing_ok=True)
 
 
-def _publish_many(
-    folder: Path, items: Sequence[tuple[NewDraft, str]], created: list[tuple[str, Path]]
-) -> None:
+def _publish_many(folder: Path, items: Sequence[tuple[NewDraft, str]], created: list[str]) -> None:
     seen: set[str] = set()
     for new, sha256 in items:
         if sha256 in seen:
             continue
         seen.add(sha256)
         if _publish(folder, new.content, sha256):
-            created.append((sha256, folder / sha256))
+            created.append(sha256)
 
 
-def _cleanup_created(
-    db: sqlite3.Connection, folder: Path, created: Sequence[tuple[str, Path]]
-) -> None:
+def _acquire_cleanup_lock(db: sqlite3.Connection) -> tuple[bool, bool]:
+    if db.in_transaction:
+        return True, False
+    try:
+        db.execute("BEGIN IMMEDIATE")
+    except sqlite3.Error as error:
+        error_frames(_LOGGER, "draft cleanup lock", error)
+        return False, False
+    return True, True
+
+
+def _unlink_unreferenced(db: sqlite3.Connection, dir_fd: int, created: Sequence[str]) -> None:
+    query = "SELECT 1 FROM drafts WHERE sha256 = ? LIMIT 1"
+    for sha256 in created:
+        try:
+            if db.execute(query, (sha256,)).fetchone() is None:
+                os.unlink(sha256, dir_fd=dir_fd)
+        except FileNotFoundError:
+            continue
+        except (OSError, sqlite3.Error) as error:
+            error_frames(_LOGGER, "draft cleanup", error)
+
+
+def _cleanup_created(db: sqlite3.Connection, folder: Path, created: Sequence[str]) -> None:
     if not created:
         return
+    locked, reacquired = _acquire_cleanup_lock(db)
+    if not locked:
+        return
+    dir_fd: int | None = None
     try:
         _require_directory(folder)
-    except (OSError, DraftRefused):
-        return
-    query = "SELECT 1 FROM drafts WHERE sha256 = ? LIMIT 1"
-    for sha256, path in created:
-        if db.execute(query, (sha256,)).fetchone() is None:
-            path.unlink(missing_ok=True)
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        dir_fd = os.open(folder, flags)
+        _unlink_unreferenced(db, dir_fd, created)
+    except (OSError, DraftRefused) as error:
+        error_frames(_LOGGER, "draft cleanup dir", error)
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+        if reacquired and db.in_transaction:
+            try:
+                db.execute("ROLLBACK")
+            except sqlite3.Error as error:
+                error_frames(_LOGGER, "draft cleanup rollback", error)
 
 
 def _insert(
@@ -264,6 +294,16 @@ def _append_many(
     return tuple(created)
 
 
+def _rollback_savepoint(db: sqlite3.Connection) -> None:
+    if not db.in_transaction:
+        return
+    try:
+        db.execute("ROLLBACK TO SAVEPOINT draft_batch")
+        db.execute("RELEASE SAVEPOINT draft_batch")
+    except sqlite3.Error as error:
+        error_frames(_LOGGER, "draft savepoint rollback", error)
+
+
 def _commit_batch(
     place: Place,
     session_id: str,
@@ -277,27 +317,26 @@ def _commit_batch(
     try:
         label = _label(db, session_id)
         folder = _folder(place, session_id)
-        created: list[tuple[str, Path]] = []
-        try:
-            _publish_many(folder, prepared, created)
-        except BaseException:
-            _cleanup_created(db, folder, created)
-            raise
+        created: list[str] = []
+        cleanup = True
         db.execute("SAVEPOINT draft_batch")
         try:
+            _publish_many(folder, prepared, created)
+            cleanup = cleanup_on_db_fail
             written = _append_many(db, session_id, label, prepared, now)
             db.execute("COMMIT")
             return written
         except BaseException:
-            if db.in_transaction:
-                db.execute("ROLLBACK TO SAVEPOINT draft_batch")
-                db.execute("RELEASE SAVEPOINT draft_batch")
-            if cleanup_on_db_fail:
+            _rollback_savepoint(db)
+            if cleanup:
                 _cleanup_created(db, folder, created)
             raise
     finally:
         if db.in_transaction:
-            db.execute("ROLLBACK")
+            try:
+                db.execute("ROLLBACK")
+            except sqlite3.Error as error:
+                error_frames(_LOGGER, "draft transaction rollback", error)
 
 
 def _write_batch(
