@@ -196,8 +196,8 @@ function mapSel(p: Pending, rows: readonly QueryRow[]) {
 }
 const SW = "inline-block size-3 rounded-ds-xs border border-border-hairline";
 const DIV_SW =
-  "bg-pastel-green-fill|bg-pastel-green-soft-fill|bg-surface-card|bg-pastel-red-soft-fill|bg-pastel-red-fill".split(
-    "|",
+  "bg-pastel-green-fill bg-pastel-green-soft-fill bg-surface-card bg-pastel-red-soft-fill bg-pastel-red-fill".split(
+    " ",
   );
 const LEGEND_CLS =
   "flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-1.5 text-caption text-text-small-strong";
