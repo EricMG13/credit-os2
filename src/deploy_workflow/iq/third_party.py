@@ -1,5 +1,6 @@
 """Read approved third-party skill texts and their separate notices."""
 
+import errno
 import hashlib
 import json
 import os
@@ -78,6 +79,10 @@ def _path_info(path: Path, entry: str) -> tuple[int, _FileId]:
         info = path.lstat()
     except (FileNotFoundError, ValueError):
         raise RegisterRefused(entry, "path") from None
+    except OSError as err:
+        if err.errno == errno.ENAMETOOLONG:
+            raise RegisterRefused(entry, "path") from None
+        raise
     kind = stat.S_IFMT(info.st_mode)
     if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         kind = stat.S_IFLNK

@@ -275,6 +275,8 @@ def _evaluation_rows(
         raise values.InvalidValue("evaluation")
     if not isinstance(evaluation.alerts, tuple) or not isinstance(evaluation.recorded, tuple):
         raise values.InvalidValue("evaluation")
+    if evaluation.monitor_id is not None:
+        _positive_id(evaluation.monitor_id, "monitor_id")
     alerts = tuple(_alert_values(alert) for alert in evaluation.alerts)
     if not evaluation.recorded:
         return (), alerts
@@ -579,6 +581,8 @@ def record_evaluation(
     ):
         raise RevisionConflict(monitor_id, current["rev"], current["state"])
     _require_series(evaluation, _series(current))
+    if evaluation.monitor_id is not None and evaluation.monitor_id != monitor_id:
+        raise values.InvalidValue("monitor")
     updated = db.execute(
         """
         UPDATE monitor_state SET last_attempt_at = ?, last_attempt_failed = ?, last_success_at = ?,

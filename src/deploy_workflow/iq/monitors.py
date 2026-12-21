@@ -89,6 +89,7 @@ class Evaluation:
     alerts: tuple[NewAlert, ...]
     state: MonitorState
     recorded: tuple[Observation, ...]
+    monitor_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -243,7 +244,7 @@ def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     values.revision(monitor.rev)
     now = values.aware_utc(now, "now")
     at = values.aware_utc(reading.read_at if isinstance(reading, ReadOk) else reading.at, "reading")
-    if at > now:
+    if at > now or (state.last_attempt_at is not None and at < state.last_attempt_at):
         raise values.InvalidValue("reading")
 
     def condition(text: str) -> bool:
@@ -269,4 +270,4 @@ def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     if feed.kind == "dated" and state.open_gap is None and due is not None and now > due:
         state = replace(state, open_gap=due)
         events.append(_Event("no_data", gap=due))
-    return Evaluation(_render(events, state, feed, now), state, recorded)
+    return Evaluation(_render(events, state, feed, now), state, recorded, monitor_id=monitor.id)
