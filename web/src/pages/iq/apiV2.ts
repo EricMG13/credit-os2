@@ -62,13 +62,7 @@ export type EvidenceReply = {
 };
 export type ChainMode = "auto" | "guided" | "grill";
 export type ChainStepState =
-  | "queued"
-  | "running"
-  | "needs_you"
-  | "blocked"
-  | "stopped"
-  | "failed"
-  | "ready";
+  "queued" | "running" | "needs_you" | "blocked" | "stopped" | "failed" | "ready";
 type ChainHead = {
   planKey: string;
   mode: ChainMode;
@@ -95,7 +89,7 @@ export type RunDraftReply = {
   issuerKey: string;
   issuerName: string;
   purpose: string;
-  label: "public" | "private";
+  label: "public" | "private" | null;
   state: "draft" | "queued" | "running" | "stopped" | "ready";
   deepLink: string;
 };

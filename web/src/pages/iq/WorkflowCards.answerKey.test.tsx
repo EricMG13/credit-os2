@@ -39,14 +39,12 @@ const NO_RUN: V2.EvidenceReply = {
 };
 const VF_PTS: V2.ViewFirstPoint[] = ["direction", "call", "order_of_names", "what_would_change"];
 const NODES = { queued: 1, running: 1, blocked: 2, failed: 2, delivered: 1 };
-const BDG = { percent: 100, state: "Stopped", cause: "x", since: "2026-01-01", remedy: "y" };
+const BDG = { percent: 100, state: "Stopped", cause: "x", since: "2026", remedy: "clear" };
 const VF_REQ = { chainId: CID, thesisVersionId: 1, point: "direction", text: "Positive" };
 
 const drift = { pinnedN: 1, latestN: 2, stale: true, label: "written against version 1" };
 const ds = ["draft", "queued", "running", "stopped", "ready"] as const;
-const st = "queued,running,needs_you,blocked,stopped,failed,ready".split(
-  ",",
-) as V2.ChainStepState[];
+const ST = ["queued", "running", "needs_you", "blocked", "stopped", "failed", "ready"] as const;
 
 H.installIqTestCleanup();
 
@@ -64,7 +62,7 @@ describe("WorkflowCards (2-7e)", () => {
           fitsBudget: true,
           steps: [{ ...S("queued"), skillId: "earnings-quality", stepHoldPercent: "16.0%" }],
         }}
-        chains={[{ ...CHAIN, state: "stopped", steps: st.map(S), thesisDrift: drift }]}
+        chains={[{ ...CHAIN, state: "stopped", steps: ST.map(S), thesisDrift: drift }]}
         evidence={NO_RUN}
         runDrafts={ds.map((state, i) => ({
           id: `${String(i)}${"b".repeat(31)}`,
@@ -105,9 +103,8 @@ describe("WorkflowCards (2-7e)", () => {
     click("Save view-first");
     const links = screen.getAllByRole("link", { name: "Open Start run" });
     expect(links).toHaveLength(5);
-    expect(links[0]).toHaveAttribute("href", DL);
-    expect(links[0]).toHaveAttribute("target", "_blank");
-    expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
+    for (const [k, v] of [["href", DL], ["target", "_blank"], ["rel", "noopener noreferrer"]])
+      expect(links[0]).toHaveAttribute(k, v);
     for (const w of ["Draft", "Queued", "Running", "Stopped", "Ready"])
       expect(screen.getAllByText(w)[0]).toBeVisible();
     expect(screen.queryByRole("button", { name: /submit/i })).toBeNull();
@@ -161,7 +158,9 @@ describe("WorkflowCards (2-7e)", () => {
     H.sendChatPrompt(msg);
     await screen.findByRole("alert");
     click("Send anyway");
-    await waitFor(() => { expect(bodies).toHaveLength(3); });
+    await waitFor(() => {
+      expect(bodies).toHaveLength(3);
+    });
     expect(creates).toBe(1);
     expect(bodies[2]).toEqual({ rev: 1, text: msg, acknowledgePrivateWarning: true });
   });

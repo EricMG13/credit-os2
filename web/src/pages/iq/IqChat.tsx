@@ -302,7 +302,9 @@ export function IqChat({
     void V2.listRunDrafts(wfSid, ac.signal).then((r) => {
       if (!ac.signal.aborted) setWf((w) => ({ ...w, drafts: { id: wfSid, items: r.drafts } }));
     }, fail("drafts"));
-    return () => { ac.abort(); };
+    return () => {
+      ac.abort();
+    };
   }, [wfSid, wfKey]);
   const hasOpeningMessage = session?.messages.some((msg) => msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
@@ -545,12 +547,7 @@ export function IqChat({
             setJustCreatedId(targetId);
             navigate(`/iq/s/${encodeURIComponent(targetId)}`);
           }
-          const warn = isWarn
-            ? {
-                matchedCount: error.matchedCount ?? 0,
-                scanIncomplete: error.scanIncomplete ?? false,
-              }
-            : undefined;
+          const { matchedCount = 0, scanIncomplete = false } = error;
           setPendingPrivate({
             sessionId: targetId,
             rev: sentRev,
@@ -558,7 +555,7 @@ export function IqChat({
             topicIds,
             clearComposer,
             created: created !== null,
-            ...(warn ? { warn } : {}),
+            warn: isWarn ? { matchedCount, scanIncomplete } : undefined,
           });
           return;
         }
@@ -626,7 +623,7 @@ export function IqChat({
     const put = (u: Partial<WfState> | ((w: WfState) => WfState)) => {
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
-    const upCh = (ch: V2.ChainReply, clr = false) => {
+    const upCh = (ch: V2.ChainReply, clr = false) =>
       put((w) => ({
         ...w,
         priv: null,
@@ -634,7 +631,6 @@ export function IqChat({
         vf: w.vf?.chainId === ch.id ? null : w.vf,
         chains: upsert(w.chains, ch.sessionId, ch),
       }));
-    };
     const cont = (c: V2.ChainReply) => {
       const idx = c.steps.find(
         (s) =>
@@ -651,10 +647,10 @@ export function IqChat({
     const t0 = pickedTopics[0];
     const dk = t0?.key ?? chains[0]?.steps[0]?.topicKey;
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
-    const needPick = ["plan", "files", "gap"].includes(a.kind);
     if ((a.kind === "check" && !t0) || (a.kind === "draft" && !dk) || (a.kind === "vf" && !sid0))
       return;
-    if (needPick && (!pickedSkills.length || !pickedTopics.length)) return;
+    if (["plan", "files", "gap"].includes(a.kind) && (!pickedSkills.length || !pickedTopics.length))
+      return;
     const priv = a.kind === "start" || a.kind === "continue" ? a : null;
     const cid = a.kind === "continue" ? a.chain.id : a.kind === "vf" ? a.chainId : undefined;
     put({ busy: true, err: null });
@@ -669,16 +665,16 @@ export function IqChat({
         sid = c.id;
       }
       if (a.kind === "continue") upCh(await cont(a.chain));
-      else if (a.kind === "check" && t0) {
+      else if (a.kind === "check" && t0)
         put({ ev: await V2.checkEvidence(sid, { issuerKey: t0.key }), plan: null });
-      } else if (a.kind === "draft" && dk) {
-        const pm: Record<string, string> = {
-          covenants: "covenant_refinancing",
-          "relative-value": "relative_value",
-        };
+      else if (a.kind === "draft" && dk) {
         const purpose = pickedSkills.some((s) => s.id.startsWith("earnings"))
           ? "earnings_update"
-          : (pickedSkills.map((s) => pm[s.id]).find(Boolean) ?? "lite_credit_assessment");
+          : pickedSkills.some((s) => s.id === "covenants")
+            ? "covenant_refinancing"
+            : pickedSkills.some((s) => s.id === "relative-value")
+              ? "relative_value"
+              : "lite_credit_assessment";
         const d = await V2.createRunDraft(sid, { issuerKey: dk, purpose });
         put((w) => ({ ...w, drafts: upsert(w.drafts, sid, d) }));
       } else if (a.kind === "vf") {
@@ -693,12 +689,12 @@ export function IqChat({
       } else {
         const src = a.kind === "start" ? a.plan : a.kind === "rerun" ? a.chain : null;
         const ev = a.kind === "files" ? "use_files" : a.kind === "gap" ? "use_run_with_gap" : null;
-        const st = src?.steps;
-        const tks = st
-          ? st.flatMap((s) => (s.topicKey ? [s.topicKey] : []))
+        const tks = src
+          ? src.steps.flatMap((s) => (s.topicKey ? [s.topicKey] : []))
           : pickedTopics.map((t) => t.key);
+        const sk = src ? src.steps.map((s) => s.skillId) : pickedSkills.map((s) => s.id);
         const b = {
-          skills: [...new Set(st ? st.map((s) => s.skillId) : pickedSkills.map((s) => s.id))],
+          skills: [...new Set(sk)],
           topics: [...new Set(tks)],
           mode: src ? src.mode : wf.mode,
           evidenceOutcome: ev ?? src?.evidenceOutcome ?? wf.ev?.outcome,
@@ -714,16 +710,16 @@ export function IqChat({
       if (!isFailure(e)) {
         console.warn("IQ workflow request failed", e);
         put({ err: "The workflow request could not be completed." });
-      } else {
-        if (e.chain) upCh(e.chain as V2.ChainReply);
-        if (e.error === "label_would_rise" && priv) put({ priv });
-        else if (e.error === "view_first_required" && cid) {
-          const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
-          put({ vf: { chainId: cid, missingPoints } });
-        } else if (e.error === "iq_unavailable" || isPageMissingFailure(e) || e.error === "stopped")
-          await applySendFailure(e, tok);
-        else put({ err: e.message });
+        return;
       }
+      if (e.chain) upCh(e.chain as V2.ChainReply);
+      if (e.error === "label_would_rise" && priv) put({ priv });
+      else if (e.error === "view_first_required" && cid) {
+        const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
+        put({ vf: { chainId: cid, missingPoints } });
+      } else if (e.error === "iq_unavailable" || isPageMissingFailure(e) || e.error === "stopped")
+        await applySendFailure(e, tok);
+      else put({ err: e.message });
     } finally {
       put({ busy: false });
     }
