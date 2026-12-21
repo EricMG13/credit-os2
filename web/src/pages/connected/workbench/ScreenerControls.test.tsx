@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MotionConfig, MotionGlobalConfig } from "motion/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ScreenerControls } from "./ScreenerControls";
+import type { HeatmapMode } from "./screenerHeatmap";
 
 afterEach(() => {
   cleanup();
@@ -43,21 +44,22 @@ function renderChooser(onToggleCol: (id: string) => void = vi.fn(), extra?: Reac
         activeIds={["issuer.name"]}
         onMode={vi.fn()}
         onToggleCol={onToggleCol}
-        displayOptions={[{ id: "spark", label: "Sparklines", checked: false, onToggle: vi.fn() }]}
+        heatmapMode="off"
+        onHeatmapMode={vi.fn()}
       />
       {extra}
     </MotionConfig>
   );
   const view = render(ui());
   const trigger = screen.getByRole("button", { name: "Columns 1" });
-  const display = screen.getByRole("button", { name: "Display" });
+  const heatmap = screen.getByRole("button", { name: /^Heatmap/ });
   const getPanel = (btn: HTMLElement = trigger) => {
     const id = btn.getAttribute("aria-controls");
     const panel = id ? document.getElementById(id) : null;
     if (!panel) throw new Error("Missing popover panel");
     return panel;
   };
-  return { ...view, trigger, display, getPanel, ui };
+  return { ...view, trigger, heatmap, getPanel, ui };
 }
 
 it("closes ColumnChooser on outside blur while keeping internal focus open", () => {
@@ -112,26 +114,61 @@ it("settles ColumnChooser to closed if reducedMotion flips on while closing", ()
   expect(panel).toHaveAttribute("data-motion", "");
 });
 
-it("closes Display on outside blur and settles if reducedMotion flips while closing", () => {
+it("closes Heatmap on outside blur and settles if reducedMotion flips while closing", () => {
   MotionGlobalConfig.skipAnimations = false;
-  const { rerender, display, getPanel, ui } = renderChooser(
+  const { rerender, heatmap, getPanel, ui } = renderChooser(
     vi.fn(),
     <button type="button">Outside control</button>,
   );
+  expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+  expect(heatmap.querySelectorAll("svg")).toHaveLength(2);
   const outside = screen.getByRole("button", { name: "Outside control" });
-  display.focus();
-  fireEvent.click(display);
-  expect(display).toHaveAttribute("aria-expanded", "true");
-  const panel = getPanel(display);
-  const spark = within(panel).getByRole("switch", { name: "Sparklines" });
-  fireEvent.blur(display, { relatedTarget: spark });
-  expect(display).toHaveAttribute("aria-expanded", "true");
-  fireEvent.blur(spark, { relatedTarget: null });
-  expect(display).toHaveAttribute("aria-expanded", "true");
-  fireEvent.blur(spark, { relatedTarget: outside });
-  expect(display).toHaveAttribute("aria-expanded", "false");
+  heatmap.focus();
+  fireEvent.click(heatmap);
+  expect(heatmap).toHaveAttribute("aria-expanded", "true");
+  const panel = getPanel(heatmap);
+  const off = within(within(panel).getByRole("radiogroup")).getByRole("radio", { name: /^Off/ });
+  fireEvent.blur(heatmap, { relatedTarget: off });
+  expect(heatmap).toHaveAttribute("aria-expanded", "true");
+  fireEvent.blur(off, { relatedTarget: null });
+  expect(heatmap).toHaveAttribute("aria-expanded", "true");
+  fireEvent.blur(off, { relatedTarget: outside });
+  expect(heatmap).toHaveAttribute("aria-expanded", "false");
   expect(panel).toHaveAttribute("data-motion", "leaving");
   rerender(ui(true));
   expect(panel).toHaveAttribute("hidden");
   expect(panel).toHaveAttribute("data-motion", "");
+});
+
+it("supports Heatmap radiogroup arrow nav, focus return, and active trigger chrome", () => {
+  const cls = ["border-success-edge", "bg-surface-selected", "text-pastel-blue-ink"];
+  function Controlled() {
+    const [mode, setMode] = useState<HeatmapMode>("off");
+    const p = { totalCount: 5, mode: "issuers" as const, activeIds: ["issuer.name"] };
+    const fns = { onMode: vi.fn(), onToggleCol: vi.fn(), onHeatmapMode: setMode };
+    return <ScreenerControls {...p} {...fns} heatmapMode={mode} />;
+  }
+  render(<Controlled />);
+  const d = document;
+  const btn = (n: string) => screen.getByRole("button", { name: n });
+  const ck = (n: string) => [btn(n).getAttribute("aria-expanded"), btn(n) === d.activeElement];
+  fireEvent.click(btn("Heatmap"));
+  const grp = within(screen.getByRole("radiogroup", { name: "Heatmap shading" }));
+  const [off, rel] = [/^Off/, /^Relative/].map((n) => grp.getByRole("radio", { name: n }));
+  if (!off || !rel) throw new Error("Missing heatmap radios");
+  expect([off.tabIndex, rel.tabIndex]).toEqual([0, -1]);
+  off.focus();
+  const hit = (el: HTMLElement, key: string) => {
+    fireEvent.keyDown(el, { key });
+    return d.activeElement;
+  };
+  expect([hit(off, "ArrowDown"), rel.getAttribute("aria-checked")]).toEqual([rel, "true"]);
+  expect(btn("Heatmap · Relative")).toHaveClass(...cls);
+  const got = [hit(rel, "Home"), hit(off, "End"), hit(rel, "Home"), hit(off, "ArrowUp")];
+  expect(got).toEqual([off, rel, off, rel]);
+  fireEvent.keyDown(rel, { key: "Enter" });
+  expect(ck("Heatmap · Relative")).toEqual(["false", true]);
+  fireEvent.click(btn("Heatmap · Relative"));
+  fireEvent.click(within(screen.getByRole("radiogroup")).getByRole("radio", { name: /^Off/ }));
+  expect(ck("Heatmap")).toEqual(["false", true]);
 });

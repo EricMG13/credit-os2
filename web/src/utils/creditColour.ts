@@ -85,7 +85,7 @@ export function deskBands(sent: DeskBands | undefined): CreditBands {
 /** The open report's bands, for a drawing that is not handed its snapshot. */
 export const ReportBands = createContext<CreditBands | undefined>(undefined);
 
-export function temperatureBandLabels(
+function temperatureBandLabels(
   metric: keyof typeof DEFAULT_BANDS,
   bands: CreditBands = DEFAULT_BANDS,
 ) {

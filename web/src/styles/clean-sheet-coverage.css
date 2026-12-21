@@ -160,9 +160,12 @@
     .cs-cov-div-grid-body
       :is([role="cell"], [role="gridcell"]):is(
         .bg-pastel-red-fill,
+        .bg-pastel-red-soft-fill,
         .bg-pastel-amber-fill,
         .bg-pastel-green-fill,
-        .bg-pastel-blue-fill
+        .bg-pastel-green-soft-fill,
+        .bg-pastel-blue-fill,
+        [data-heatmap]
       ) {
       print-color-adjust: exact;
     }
