@@ -529,20 +529,20 @@ export function IqChat({
     }
     setSession((prev) => {
       const same = prev?.id === nextId ? prev : null;
-      const msgs = prev?.messages ?? [];
+      const msgs = same?.messages ?? [];
       const found = same?.messages.some(
         (msg) => msg.id === sent.messageId || msg.id === -sent.messageId,
       )
         ? same
         : null;
-      const fallbackLabel = prev?.label ?? opts.createdLabel ?? "public";
+      const fallbackLabel = same?.label ?? opts.createdLabel ?? "public";
       const label = opts.forcePrivate ? "private" : fallbackLabel;
       return {
         id: nextId,
         label,
         state: found ? found.state : "open",
         rev: same ? Math.max(same.rev, sent.rev) : sent.rev,
-        lastSeq: Math.max(prev?.lastSeq ?? 0, sent.lastSeq),
+        lastSeq: Math.max(same?.lastSeq ?? 0, sent.lastSeq),
         messages: found
           ? msgs
           : [
@@ -550,9 +550,9 @@ export function IqChat({
               makeTurn(-sent.messageId, msgs.length + 1, "analyst", text, false),
               makeTurn(sent.messageId, msgs.length + 2, "assistant", "", true),
             ],
-        files: prev?.files ?? [],
-        budget: prev?.budget ?? EMPTY_BUDGET,
-        adminReads: prev?.adminReads ?? [],
+        files: same?.files ?? [],
+        budget: same?.budget ?? EMPTY_BUDGET,
+        adminReads: same?.adminReads ?? [],
       };
     });
     if (opts.navigateToCreated) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
@@ -768,7 +768,8 @@ export function IqChat({
           shouldNav = true;
           return;
         }
-        const ev = await V2.checkEvidence(sid, { issuerKey: t0.key });
+        const issuerKey = session?.label === "private" ? t0.key : (t0.publicKey ?? t0.key);
+        const ev = await V2.checkEvidence(sid, { issuerKey });
         if (epochRef.current !== tok) return;
         if (topicVerRef.current === selVer) {
           put({ ev: { topicsKey: selTopicsKey, reply: ev }, plan: null });
@@ -1114,7 +1115,7 @@ export function IqChat({
           text={composerText}
           pickedTopics={pickedTopics}
           pickedSkills={pickedSkills}
-          disabled={running || stopping || locked}
+          disabled={running || stopping || locked || sending}
           actionRef={menuActionRef}
           onMenuStateChange={setMenuState}
           onPick={handlePick}

@@ -24,6 +24,7 @@ export type TopicsReply = {
     asOf: string | null;
     hasRun: boolean;
     runLabel?: "public" | "private" | null;
+    publicKey?: string | null;
     ticker?: string | null;
     aliases?: readonly string[];
     badge?: string | null;

@@ -128,14 +128,26 @@ def _check_ev(deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolCon
     return Labelled(json.dumps(body, ensure_ascii=True), lbl)
 
 
-def _issuer_run_label(layout: Layout, issuer_key: str) -> tuple[bool, str | None]:
-    refs = iq_tools._read_snapshot_admitted(layout, lambda _db, admitted, _adm: admitted)
-    if refs is None:
-        return False, None
-    issuer = inputs.issuers(refs).get(issuer_key)
-    if issuer is None:
-        return True, None
-    return True, "private" if any(r.label != "public" for r in issuer.runs) else "public"
+def _issuer_run_label(
+    refs: tuple[inputs.RunRef, ...],
+    issuer_key: str,
+    issuer_name: str,
+    *,
+    include_private: bool,
+) -> tuple[str | None, bool]:
+    folded = issuer_name.casefold()
+    if issuer_key.startswith("name:") and not include_private:
+        vis = iq_tools._visible_issuers(refs, include_private=False)
+        if sum(1 for pub, _ in vis if pub.key == issuer_key) == 1:
+            return "public", False
+        return None, any(pub.name.casefold() == folded for pub, _ in vis)
+    groups = inputs.issuers(refs)
+    if (issuer := groups.get(issuer_key)) is not None:
+        lbl = "private" if any(r.label != "public" for r in issuer.runs) else "public"
+        return lbl, False
+    if issuer_key.startswith("name:"):
+        return None, any(g.name.casefold() == folded for g in groups.values())
+    return None, False
 
 
 def _draft_args(args: Mapping[str, Any]) -> tuple[str, str, str, tuple[int, ...], str | None]:
@@ -158,9 +170,10 @@ def _propose_draft(
         key, name, purpose, fids, reason = _draft_args(args)
     except (TypeError, ValueError):
         return Labelled("Invalid arguments.", "public")
-    ok, run_lbl = _issuer_run_label(deps.layout, key)
-    if not ok:
+    refs = iq_tools._read_snapshot_admitted(deps.layout, lambda _db, admitted, _adm: admitted)
+    if refs is None:
         return Labelled(iq_tools._LIBRARY_UNAVAILABLE, "public")
+    run_lbl, collides = _issuer_run_label(refs, key, name, include_private=ctx.label == "private")
     req = run_handoff.DraftRequest(
         ctx.session_id, ctx.account_id, key, name, purpose, fids, run_lbl, reason
     )
@@ -168,6 +181,8 @@ def _propose_draft(
         "SELECT 1 FROM files WHERE id=? AND session_id=? AND state='attached' AND mark!='public'"
     )
     try:
+        if collides:
+            raise ValueError("Colliding issuer name.")
         with deps.chats.write() as db:
             sess = chat.session(db, ctx.session_id)
             if sess.owner_id != ctx.account_id:
