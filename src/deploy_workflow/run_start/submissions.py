@@ -2547,6 +2547,11 @@ def _module_task_inputs_with_signal(
         "handoffs": {k: _sha256_bytes(v) for k, v in supplied.items()},
         "retained_response_sha256": None,
     }
+    text_pins = {
+        k: pin.sha256 for k, pin in prepared.plan.source_text_pins.items() if k in task_sources
+    }
+    if text_pins:
+        inputs["source_text_pins"] = text_pins
     fp = cpos.request_fingerprint(inputs)
     task = cpos.HandoffTask(
         prepared.plan.run, module_id, instructions[module_id], task_sources, supplied, 1, ()

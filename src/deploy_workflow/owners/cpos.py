@@ -859,7 +859,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
     answer is not a fresh execution, so the cash bridge record is not made for it."""
     upstream = AdmittedSignalSet() if upstream_admitted is None else upstream_admitted
     seeded = AdmittedSignalSet() if seeded_admitted is None else seeded_admitted
-    inputs = {
+    inputs: dict[str, object] = {
         "run": task.run.model_dump(mode="json"),
         "module_id": task.module_id,
         "instructions": task.instructions.decode("utf-8"),
@@ -869,6 +869,8 @@ def _handoff(  # noqa: PLR0913 - existing signature
     }
     if task.draft is not None:
         inputs["repair_draft_sha256"] = _sha(task.draft)
+    if task.source_text_pins:
+        inputs["source_text_pins"] = dict(task.source_text_pins)
     fingerprint = request_fingerprint(inputs)
     folder = directory / "requests" / task.module_id / fingerprint
     notices = request_notices(task)
@@ -1597,6 +1599,9 @@ class _ModuleLoop:
             run_local_filenames=view_res.run_local_filenames if view_res else (),
             withheld_vendor_prose=view_res.withheld_vendor_prose if view_res else (),
             first_turn_source=PACK_NAME if module_id == "CP-8" and request.prior_runs else None,
+            source_text_pins=MappingProxyType(
+                {k: pin.sha256 for k, pin in request.source_text_pins.items() if k in task_sources}
+            ),
         )
         if self.events is not None:
             append_event(self.events, "module_started", module=module_id)
@@ -3148,6 +3153,34 @@ def _write_atomic(path: Path, raw: bytes) -> None:
         _replace_view(path, raw, directory_fd)
 
 
+def _read_regular_existing(path: Path) -> bytes:
+    fd = platform_io.regular_open(path, os.O_RDONLY | platform_io.flags("O_NONBLOCK"))
+    with os.fdopen(fd, "rb") as stream:
+        return stream.read()
+
+
+def _link_once(temp: Path, target: Path, raw: bytes, directory_fd: int | None) -> None:
+    try:
+        if directory_fd is None:
+            os.link(temp, target)
+        else:
+            os.link(
+                temp,
+                target,
+                src_dir_fd=directory_fd,
+                dst_dir_fd=directory_fd,
+                follow_symlinks=False,
+            )
+    except FileExistsError:
+        existing = (
+            _read_regular_existing(target)
+            if directory_fd is None
+            else _read_existing_fd(directory_fd, target.name)
+        )
+        if existing != raw:
+            raise WorkflowError("identity_mismatch") from None
+
+
 def _replace_view(
     path: Path, raw: bytes, directory_fd: int | None, *, replace: bool = True
 ) -> None:
@@ -3160,27 +3193,15 @@ def _replace_view(
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        if replace:
-            os.replace(temp, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        if not replace:
+            _link_once(temp, target, raw, directory_fd)
+        elif directory_fd is None:
+            platform_io.replace(temp, target)
         else:
-            if directory_fd is None:
-                raise ValueError("create-once staging requires a directory descriptor")
-            try:
-                os.link(
-                    temp,
-                    target,
-                    src_dir_fd=directory_fd,
-                    dst_dir_fd=directory_fd,
-                    follow_symlinks=False,
-                )
-            except FileExistsError:
-                if _read_existing_fd(directory_fd, target.name) != raw:
-                    raise WorkflowError("identity_mismatch") from None
+            os.replace(temp, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
     finally:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(temp, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
 
 
 class _BoundSignalVerifier:

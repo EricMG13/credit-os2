@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator
 from datetime import date
@@ -152,7 +153,7 @@ class Resolved(NamedTuple):
 
 class KeyIndex(NamedTuple):
     pattern: re.Pattern[str]
-    exact: dict[str, str]  # written key (single spaces) -> inventory key
+    exact: dict[str, str | None]  # written key (single spaces) -> inventory key or ambiguity
     prefixes: dict[str, tuple[str, ...]]  # leading words -> the multi-word keys they begin
     alternates: frozenset[str]
 
@@ -160,7 +161,9 @@ class KeyIndex(NamedTuple):
         """What a written key means in this run: an alias in full, or by its leading words."""
         word = " ".join(written.split())
         if word in self.exact:
-            return Resolved(self.exact[word], None, word)
+            target = self.exact[word]
+            ambiguous = "two inventory keys hold this file with different hashes"
+            return Resolved(target, ambiguous if target is None else None, word)
         candidates = self.prefixes.get(word, ())
         if not candidates:
             if re.fullmatch(WEB_KEY, word):
@@ -189,11 +192,15 @@ FILE_START = r"(?<![\w.\-/\s])\s*"
 
 
 @lru_cache(maxsize=32)
-def key_index(keys: tuple[str, ...], alternates: frozenset[str] = frozenset()) -> KeyIndex:
+def key_index(
+    keys: tuple[str, ...],
+    alternates: frozenset[str] = frozenset(),
+    file_keys: tuple[tuple[str, str | None], ...] = (),
+) -> KeyIndex:
     """The page-citation pattern for one run: keys are the inventory's, longest first, exact. A key
     that ends in an extension (``FILE_KEY``), whichever inventory section it came from, takes the
     strict start of ``FILE_START`` and registers no word-prefix alias; any other key keeps both."""
-    exact: dict[str, str] = {}
+    exact: dict[str, str | None] = {}
     prefixes: dict[str, list[str]] = {}
     for key in keys:
         words = key.split()
@@ -204,6 +211,8 @@ def key_index(keys: tuple[str, ...], alternates: frozenset[str] = frozenset()) -
             continue
         for n in range(1, len(words)):
             prefixes.setdefault(" ".join(words[:n]), []).append(key)
+    for file, target in file_keys:
+        exact.setdefault(" ".join(file.split()), target)
     phrases = sorted({*exact, *prefixes}, key=len, reverse=True)
     strict = {p for p in exact if FILE_KEY.search(p)} - set(prefixes)
     spaced = [
@@ -714,25 +723,30 @@ def normal_hash(listed: str) -> str:
     return text.strip().lower()
 
 
+SourceBytes = tuple[bytes | None, str | None, str | None]
+
+
 def _source_path_parts(name: str) -> list[str]:
     parts = name.split("/")
-    if any(char in name for char in "\\:\x00") or any(part in {"", ".", ".."} for part in parts):
+    if any(char in name for char in "\\:\x00") or any(
+        not part or part.startswith(".") for part in parts
+    ):
         return []
     return parts
 
 
-def _source_text_bytes(folder: Path, name: str) -> tuple[bytes | None, str | None, str | None]:
+def _source_text_bytes(folder: Path, name: str) -> SourceBytes:
     from deploy_workflow.library_index import Refused, read_inside
 
-    if any(path.is_symlink() or path.is_junction() for path in (folder.parent, folder)):
-        return None, None, "source text unreadable: a link"
-    if is_file_name(name) and name != ".":
-        return source_bytes(folder / name)
-    if "/" not in name or not _source_path_parts(name):
+    if not _source_path_parts(name):
         return None, None, "source text unreadable: invalid path"
     try:
         raw = read_inside(folder.parent, f"{folder.name}/{name}")
     except (OSError, Refused) as error:
+        if isinstance(error, FileNotFoundError) or isinstance(error.__cause__, FileNotFoundError):
+            return None, None, "source text file not found"
+        if str(error).endswith((" is a link", " is inside a linked folder")):
+            return None, None, "source text unreadable: a link"
         _LOG.debug("source text %s unreadable: %s", folder / name, error)
         return None, None, "source text unreadable"
     return raw, hashlib.sha256(raw).hexdigest(), None
@@ -758,24 +772,25 @@ def _pdf_text_pin(workflow: object, name: str) -> tuple[str, str] | None:
     return None
 
 
-def _workflow_bytes(run_dir: Path) -> tuple[bytes | None, str | None, str | None]:
-    from deploy_workflow.library_index import report_completion
+def _workflow_bytes(run_dir: Path) -> SourceBytes:
+    from deploy_workflow.library_index import _COMPLETED, Refused, read_inside, report_completion
 
-    path = run_dir / "workflow.json"
-    if run_dir.is_symlink() or run_dir.is_junction() or path.is_junction():
-        return None, None, "workflow unreadable: a link"
-    raw, digest, problem = source_bytes(path)
-    if raw is None:
-        return raw, digest, problem
+    try:
+        raw = read_inside(run_dir, "workflow.json")
+    except (OSError, Refused) as error:
+        _LOG.debug("workflow in %s unreadable: %s", run_dir, error)
+        return None, None, "workflow unreadable"
+    digest = hashlib.sha256(raw).hexdigest()
     # An unfinished run has no completion seal. A publication must agree with its seal.
     try:
-        completion = report_completion(run_dir) if any(run_dir.glob("completed-*.json")) else {}
+        has_completion = any(_COMPLETED.match(entry) for entry in os.listdir(run_dir))
+        completion = report_completion(run_dir) if has_completion else {}
     except (OSError, ValueError, RecursionError) as error:
         _LOG.debug("workflow completion in %s unreadable: %s", run_dir, error)
         return None, digest, "workflow completion unreadable"
-    if "workflow_sha256" in completion and completion["workflow_sha256"] != digest:
+    if completion and completion.get("workflow_sha256") != digest:
         return None, digest, "workflow completion hash mismatch"
-    return raw, digest, problem
+    return raw, digest, None
 
 
 def _workflow_record(raw: bytes | None) -> object:
@@ -783,9 +798,6 @@ def _workflow_record(raw: bytes | None) -> object:
         return json.loads(raw) if raw is not None else None
     except (ValueError, RecursionError):
         return None
-
-
-SourceBytes = tuple[bytes | None, str | None, str | None]
 
 
 class Pages:
@@ -806,7 +818,12 @@ class Pages:
             kept = self.files.setdefault(file, key)
             if kept is not None and normal_hash(inv[kept][1]) != normal_hash(sha):
                 self.files[file] = None
-        self.index = key_index(tuple(inv), getattr(inv, "alternates", frozenset()))
+        file_keys = tuple(
+            (file, key)
+            for file, key in self.files.items()
+            if file not in inv and FILE_KEY.search(file)
+        )
+        self.index = key_index(tuple(inv), getattr(inv, "alternates", frozenset()), file_keys)
         self.folder = run_dir / "source-text"
         raw, _, _ = _workflow_bytes(run_dir) if workflow is None else workflow
         record = _workflow_record(raw)
@@ -830,8 +847,28 @@ class Pages:
 def is_file_name(name: str) -> bool:
     """An inventory name is a bare file name: it cannot leave source-text/ (no separator, no drive
     prefix such as C:x, which replaces the folder on Windows)."""
-    forbidden = ("/", "\\", "\x00", ":", "..")
-    return bool(name) and not any(part in name for part in forbidden)
+    return "/" not in name and bool(_source_path_parts(name))
+
+
+def _verify_source_hash(
+    file: str, expected: str, actual: str | None, pin: tuple[str, str] | None
+) -> tuple[bool | None, str | None]:
+    mismatch = "source text extract does not match its pinned sha256"
+    if actual is None:
+        return None, None
+    if pin is not None and actual != pin[1]:
+        return False, mismatch
+    if not expected:
+        return None, None
+    matches = actual == expected if pin is None else pin == (expected, actual)
+    if not matches and (pin is not None or file.lower().endswith(".pdf")):
+        reason = (
+            mismatch
+            if pin is not None
+            else "source text extract could not be verified against the run manifest"
+        )
+        return False, reason
+    return matches, None
 
 
 def issuer_chip(loc: Locator, line: int, quote: str | None, pages: Pages) -> dict[str, Any]:
@@ -843,14 +880,13 @@ def issuer_chip(loc: Locator, line: int, quote: str | None, pages: Pages) -> dic
         return chip(as_gap(loc), line, reason="key not in inventory")
     file, listed = entry
     expected = normal_hash(listed)
-    valid = _source_path_parts(file) if "/" in file else is_file_name(file) and file != "."
-    if not valid:
+    if not _source_path_parts(file):
         return chip(as_gap(loc), line, reason="source name not a file name")
     texts, actual, problem = pages.get(file)
-    pin = pages.pins.get(file)
-    hash_matches = None
-    if actual is not None and expected:
-        hash_matches = actual == expected if pin is None else pin == (expected, actual)
+    hash_matches, verify_problem = _verify_source_hash(file, expected, actual, pages.pins.get(file))
+    if verify_problem is not None:
+        texts = {}
+        problem = "; ".join(reason for reason in (verify_problem, problem) if reason)
     fields: dict[str, Any] = {
         "file": file,
         "sha256": listed or None,
@@ -1071,11 +1107,16 @@ def _available_source_text(folder: Path) -> set[str]:
         return set()
     available = set()
     for parent, directories, files in folder.walk():
-        directories[:] = [name for name in directories if not (parent / name).is_junction()]
+        directories[:] = [
+            name
+            for name in directories
+            if _source_path_parts(name) and not (parent / name).is_junction()
+        ]
         for name in files:
             path = parent / name
-            if not path.is_symlink() and path.is_file():
-                available.add(path.relative_to(folder).as_posix())
+            relative = path.relative_to(folder).as_posix()
+            if _source_path_parts(relative) and not path.is_symlink() and path.is_file():
+                available.add(relative)
     return available
 
 
