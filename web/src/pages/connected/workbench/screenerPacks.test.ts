@@ -41,6 +41,21 @@ const sort = (vals: (string | number | null)[], id: string, d: P.SortDirection =
 };
 
 describe("screenerPacks", () => {
+  it("compares sort specs with sameSort", () => {
+    const asc: SortSpec = { field: "issuer.name", dir: "asc" };
+    const desc: SortSpec = { field: "issuer.name", dir: "desc" };
+    const sector: SortSpec = { field: "run.sector", dir: "asc" };
+    expect(P.sameSort(undefined, undefined)).toBe(true);
+    expect(P.sameSort([], [])).toBe(true);
+    expect(P.sameSort([asc, sector], [{ ...asc }, { ...sector }])).toBe(true);
+    expect(P.sameSort([asc, sector], [sector, asc])).toBe(false);
+    expect(P.sameSort([asc], [sector])).toBe(false);
+    expect(P.sameSort([asc], [desc])).toBe(false);
+    expect(P.sameSort([asc], [asc, sector])).toBe(false);
+    expect(P.sameSort([asc], undefined)).toBe(false);
+    expect(P.sameSort(undefined, [])).toBe(false);
+  });
+
   it("sorts saved fields by type with missing values last", () => {
     const forecasts = [true, false, null, "Yes"];
     const rows = [10, 2, "Beta", NaN, true, null].map((tag, i) => ({
@@ -501,8 +516,19 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(queries.at(-1)).toContain('"snapshotRevision":"r2"');
     expect(click).toHaveBeenCalledTimes(1);
     await settle("Issuers");
-    for (const text of ["30 Sep 2024", "Proposed", "Moody's"])
-      expect(screen.getByText(text)).toBeVisible();
+    for (const text of ["30 Sep 2024", "Proposed"]) expect(screen.getByText(text)).toBeVisible();
+    expect(screen.queryByText("Moody's")).toBeNull();
+    const betaRow = screen.getByRole("row", { name: /Beta Corp/ });
+    const ratingTrigger = within(betaRow).getByRole("button", { name: /B2.*30 Sep 2024/ });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => {
+      ratingTrigger.focus();
+    });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/Moody's.*B2.*30 Sep 2024/s);
+    fireEvent.keyDown(ratingTrigger, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    });
     expect(screen.getByLabelText("Above cohort median")).toBeVisible();
     expect(container.querySelector("[data-temperature]")).toBeNull();
     clk("Display");
@@ -510,10 +536,8 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(container.querySelectorAll(".bg-pastel-amber-fill,.bg-pastel-green-fill")).toHaveLength(
       2,
     );
-    fireEvent.click(screen.getByRole("switch", { name: "Sparklines" }));
-    const spark = screen.getByRole("img", { name: "Net leverage trend" });
-    expect(spark.querySelector("path")?.getAttribute("d")).toMatch(/^M[^L]+M/);
-    expect(spark.querySelectorAll("circle")).toHaveLength(2);
+    expect(screen.queryByRole("switch", { name: "Sparklines" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Net leverage trend" })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Risk, Covenants & Posture" }));
     await settle("Minimum covenant headroom (x)");
     expect(hdr(/headroom \(x\)/)).toHaveAttribute("aria-sort", "ascending");

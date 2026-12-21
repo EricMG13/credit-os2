@@ -11,45 +11,65 @@ const PACKS = [
 ];
 const CK = ["FY", "2025-Q4", "consolidated", "multiple", "USD"];
 const lev = (value) => ({ value, unit: "x", origin: "computed", cohort_key: CK });
-const ranks = { "BB-": 13, "B+": 14, BBB: 9 };
+const rt = (agency, symbol, date, watch = null) => ({ agency, symbol, date, watch });
+const rts = {
+  alpha: [rt("Moody's", "B1", "2025-02-28"), rt("S&P", "BB-", "2025-06-15", "Neg")],
+  beta: [rt("Moody's", "B1", null), rt("Fitch", "B+", "Not stated")],
+  gamma: [rt("S&P", "BBB", "2025-11-30")],
+  delta: [rt("S&P", "B", "2025-10-15")],
+  epsilon: [],
+};
+const metaByKey = {
+  alpha: [13, "Strong OW", "4.5", "200", "-0.5", "500", "USD", null],
+  beta: [14, "MW", "-1.5", "300", "-1.0", "400", "EUR", "2025-12-31"],
+  gamma: [9, "Modest OW", "3.0", "400", "0.0", "600", "USD", null],
+  delta: [15, "Modest UW", "2.2", "500", "0.5", "750", "USD", null],
+  epsilon: [null, "Strong UW", "1.4", "600", "-1.5", "900", "USD", null],
+};
 const rows = [
-  ["alpha", "Alpha Corp", "Technology", "6.0", ["5.0", "5.5", "6.0"], "BB-", 2, "Strong OW"],
-  ["beta", "Beta Labs", "Energy", "7.5", ["6.8", "7.1", "7.5"], "B+", 4, "MW"],
-  ["gamma", "Gamma Tech", "Industrials", "3.2", ["3.5", "3.3", "3.2"], "BBB", 1, "Modest OW"],
-].map(([key, name, runSector, v, pts, composite, creditScore, finalRecommendation]) => ({
-  key,
-  name,
-  runFolder: `dg-s5-${key}`,
-  runState: "Delivered",
-  runSector,
-  composite,
-  ratingRank: ranks[composite],
-  creditScore,
-  status: "proposed",
-  finalRecommendation,
-  cp1: {
-    ratio: { net_debt_to_ebitda: lev(v) },
-    series: { net_debt_to_ebitda: pts.map((value) => ({ value })) },
-  },
-  rv: { mid_3y_dm: "350", Δ1M: "-1.5" },
-  ratings: [{ agency: "S&P", symbol: composite, date: "2025-12-31", watch: null }],
-}));
+  ["alpha", "Alpha Corp", "Technology", "2.0", "BB-", 2],
+  ["beta", "Beta Holdings", "Energy", "3.0", "B+", 3],
+  ["gamma", "Gamma Industrial", "Industrials", "4.0", "BBB", 1],
+  ["delta", "Delta Logistics", "Technology", "5.0", "B", 4],
+  ["epsilon", "Epsilon Systems", "Energy", "6.0", "NR", 5],
+].map(([key, name, runSector, v, composite, creditScore]) => {
+  const [ratingRank, finalRecommendation, cov, dm, d1m, size, currency, runAsOf] = metaByKey[key];
+  return {
+    key,
+    name,
+    runFolder: `dg-s5-${key}`,
+    runState: "Delivered",
+    runSector,
+    composite,
+    ratingRank,
+    creditScore,
+    status: "proposed",
+    finalRecommendation,
+    currency,
+    sizeUnit: `${currency} millions`,
+    runAsOf,
+    cp1: { ratio: { net_debt_to_ebitda: lev(v), ebitda_to_cash_interest: lev(cov) } },
+    rv: { mid_3y_dm: dm, Δ1M: d1m, Size: size },
+    ratings: rts[key],
+  };
+});
 const empties = Object.fromEntries(
   "currencies,instrumentCurrencies,ratingBuckets,pathways,portfolios,watchlists"
     .split(",")
     .map((k) => [k, []]),
 );
 const creditBands = { leverage: [5.5, 7] };
-const taxonomy = { l1: ["Technology", "Energy"], l2: [], l3: [], subGroup: [], deskGroup: [] };
-const mBase = { ...empties, totalCount: 3, rvLoaded: true, signalState: "ok", creditBands };
-const mLists = { runStates: ["Delivered"], runSectors: ["Technology"], periods: ["FY:2025-Q4"] };
+const sectors = ["Technology", "Energy", "Industrials"];
+const taxonomy = { l1: sectors, l2: [], l3: [], subGroup: [], deskGroup: [] };
+const mBase = { ...empties, totalCount: 5, rvLoaded: true, signalState: "ok", creditBands };
+const mLists = { runStates: ["Delivered"], runSectors: sectors, periods: ["FY:2025-Q4"] };
 const recReferences = [{ kind: "standing", key: "clo", label: "CLO" }];
 const meta = { ...mBase, ...mLists, taxonomy, recReferences };
-const band = { min: "3.2", q1: "3.2", median: "6.0", q3: "7.5", max: "7.5" };
-const cohortStats = { count: 3, ...band, cohort_key: CK, excluded: [] };
+const band = { min: "2.0", q1: "3.0", median: "4.0", q3: "5.0", max: "6.0" };
+const cohortStats = { count: 5, ...band, cohort_key: CK, excluded: [] };
 const query = {
   rows,
-  totalCount: 3,
+  totalCount: 5,
   portfolioSummary: null,
   signalState: "ok",
   excludedCounts: { unverified: 0, preview: 0, missing: 0 },
@@ -58,8 +78,10 @@ const query = {
 };
 const instrumentTerms = {
   alpha: ["DG-S5 Alpha TLB", "USD", "2031-11-15"],
-  beta: ["DG-S5 Beta term loan", "GBP", "2032-01-12"],
-  gamma: ["DG-S5 Gamma term loan", "EUR", "2033-06-18"],
+  beta: ["DG-S5 Beta term loan", "EUR", "2032-01-12"],
+  gamma: ["DG-S5 Gamma term loan", "USD", "2033-06-18"],
+  delta: ["DG-S5 Delta term loan", "USD", "2030-09-20"],
+  epsilon: ["DG-S5 Epsilon term loan", "USD", "2034-03-01"],
 };
 const instrumentQuery = {
   ...query,
@@ -78,8 +100,10 @@ const instrumentQuery = {
 async function checkInstrumentIdentity(page, table) {
   const identities = [
     ["Alpha Corp", "DG-S5 Alpha TLB · USD · 2031-11-15", "/report/dg-s5-alpha"],
-    ["Beta Labs", "DG-S5 Beta term loan · GBP · 2032-01-12", "/report/dg-s5-beta"],
-    ["Gamma Tech", "DG-S5 Gamma term loan · EUR · 2033-06-18", "/report/dg-s5-gamma"],
+    ["Beta Holdings", "DG-S5 Beta term loan · EUR · 2032-01-12", "/report/dg-s5-beta"],
+    ["Gamma Industrial", "DG-S5 Gamma term loan · USD · 2033-06-18", "/report/dg-s5-gamma"],
+    ["Delta Logistics", "DG-S5 Delta term loan · USD · 2030-09-20", "/report/dg-s5-delta"],
+    ["Epsilon Systems", "DG-S5 Epsilon term loan · USD · 2034-03-01", "/report/dg-s5-epsilon"],
   ];
   for (const [borrower, caption, href] of identities) {
     const link = { name: borrower, exact: true };
@@ -91,8 +115,48 @@ async function checkInstrumentIdentity(page, table) {
       .getByRole("checkbox", { name: `Select ${borrower} · ${caption}`, exact: true })
       .waitFor();
   }
-  assert.doesNotMatch(await table.innerText(), /instrument:(?:alpha|beta|gamma)/u);
+  assert.doesNotMatch(await table.innerText(), /instrument:(?:alpha|beta|gamma|delta|epsilon)/u);
   assert.equal(await table.locator('[title^="instrument:"]').count(), 0);
+}
+
+async function checkCompositeRatings(page, tbl, activeTab) {
+  const headers = await tbl.getByRole("columnheader").allInnerTexts();
+  const ratingIdx = headers.findIndex((text) => /Composite rating/.test(text));
+  assert.ok(ratingIdx >= 0, "Composite rating column present");
+  const cellAt = (name) =>
+    tbl
+      .getByRole("row", { name })
+      .locator(':scope > [role="cell"], :scope > [role="rowheader"]')
+      .nth(ratingIdx);
+  const dual = cellAt(/Alpha Corp/);
+  const dualText = await dual.innerText();
+  assert.match(dualText, /BB-/);
+  assert.match(dualText, /15 Jun 2025/);
+  assert.doesNotMatch(dualText, /Moody's|S&P|B1|Neg/);
+  const dualBtn = dual.getByRole("button", { name: /BB-.*15 Jun 2025/ });
+  const lineBox = await dualBtn.boundingBox();
+  assert.ok(lineBox && lineBox.height <= 36, "Single-line composite rating cell");
+  await dualBtn.hover();
+  const tip = page.getByRole("tooltip");
+  await tip.waitFor();
+  assert.equal(await tbl.getByRole("tooltip").count(), 0, "Tooltip is portalled");
+  const tipText = await tip.innerText();
+  assert.match(tipText, /Composite BB-/);
+  assert.match(tipText, /Moody's.*B1.*28 Feb 2025/s);
+  assert.match(tipText, /S&P.*BB-.*Watch Neg.*15 Jun 2025/s);
+  await page.keyboard.press("Escape");
+  await tip.waitFor({ state: "detached" });
+  await activeTab.hover();
+
+  const undated = cellAt(/Beta Holdings/);
+  const undatedText = await undated.innerText();
+  assert.match(undatedText, /B\+/);
+  assert.doesNotMatch(undatedText, /31 Dec 2025|2025-12-31|Moody's|Fitch/);
+  assert.match(await undated.locator(".sr-only").innerText(), /date not stated/i);
+
+  const nr = cellAt(/Epsilon Systems/);
+  assert.equal((await nr.innerText()).trim(), "–");
+  assert.equal(await nr.getByRole("button").count(), 0);
 }
 
 async function checkToolbar(ws, tabs, mode, count, cols, disp, exp) {
@@ -151,8 +215,10 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
     try {
       await page.setViewportSize({ width: w, height: 900 });
       await page.addInitScript((v) => localStorage.setItem("credit-os:theme", v), theme);
+      let queryCalls = 0;
       await page.route("**/connected/coverage/meta", (r) => r.fulfill({ json: reply(meta) }));
       await page.route("**/connected/coverage/query", (r) => {
+        queryCalls += 1;
         const data = r.request().postDataJSON().mode === "instruments" ? instrumentQuery : query;
         return r.fulfill({ json: reply(data) });
       });
@@ -171,7 +237,9 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       const activeTab = tabs.getByRole("tab", { name: PACKS[0], exact: true });
       assert.equal(await tabs.getByRole("tab").count(), 5);
       assert.equal(await activeTab.getAttribute("aria-selected"), "true");
-      await ws.getByText("3 issuers", { exact: true }).waitFor();
+      await ws.getByText("5 issuers", { exact: true }).waitFor();
+      const baseTabBox = await tabs.boundingBox();
+      assert.ok(baseTabBox && baseTabBox.height >= 32, "Tab strip meets 32 px height");
       const mode = ws.getByRole("group", { name: "Screener mode" });
       const issuers = mode.getByRole("button", { name: "Issuers" });
       assert.equal(await issuers.getAttribute("aria-pressed"), "true");
@@ -185,12 +253,19 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
         const button = mode.getByRole("button", { name: label, exact: true });
         await button.click();
         assert.equal(await button.getAttribute("aria-pressed"), "true");
-        const count = ws.getByText(`3 ${label.toLowerCase()}`, { exact: true });
+        const count = ws.getByText(`5 ${label.toLowerCase()}`, { exact: true });
+        await count.waitFor();
         if (label === "Instruments") await checkInstrumentIdentity(page, tbl);
+        await exp.and(page.locator(":enabled")).waitFor();
+        const beforePackQueries = queryCalls;
         for (const pack of PACKS) {
           const tab = tabs.getByRole("tab", { name: pack, exact: true });
           await tab.click();
           assert.equal(await tab.getAttribute("aria-selected"), "true");
+          assert.equal(await page.getByText("Updating view…").count(), 0);
+          assert.equal(queryCalls, beforePackQueries, "Pack switch does not refetch");
+          const tabBox = await tabs.boundingBox();
+          assert.ok(tabBox && Math.abs(tabBox.y - baseTabBox.y) <= 1, "Tab strip Y stays steady");
           await exp.and(page.locator(":enabled")).waitFor();
           await page.evaluate(() => document.fonts.ready);
           await checkToolbar(ws, tabs, mode, count, cols, disp, exp);
@@ -205,7 +280,10 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       }
       if (theme !== "light" || w !== 1440) continue;
       await issuers.click();
+      await ws.getByText("5 issuers", { exact: true }).waitFor();
+      await exp.and(page.locator(":enabled")).waitFor();
       await activeTab.click();
+      await checkCompositeRatings(page, tbl, activeTab);
       await tbl.getByRole("checkbox", { name: "Select Alpha Corp", exact: true }).click();
       await cols.click();
       await checkPopoverStack(cols);
@@ -215,10 +293,9 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       await page.keyboard.press("Escape");
       await disp.click();
       await checkPopoverStack(disp);
-      await page.getByRole("switch", { name: "Sparklines" }).click();
+      assert.equal(await page.getByRole("switch", { name: "Sparklines" }).count(), 0);
       await page.getByRole("switch", { name: "Pastel Shading" }).click();
       await tbl.locator(".bg-pastel-amber-fill").first().waitFor();
-      await tbl.getByRole("img", { name: "Net leverage trend" }).first().waitFor();
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: shot("-display"), fullPage: true });
       await page.keyboard.press("Escape");

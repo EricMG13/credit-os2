@@ -30,6 +30,7 @@ import {
   written,
 } from "./MonitorLens";
 import { useSavedViewState } from "./SavedViewsMenu";
+import { sameSort } from "./screenerPacks";
 import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
 import { QualitativeLens } from "./QualitativeLens";
 import { ScreenerLens } from "./ScreenerLens";
@@ -275,7 +276,7 @@ function derivePendingFlags(
   );
   const revisionPending = Boolean(result && result.snapshotRevision !== snapshotRevision);
   const viewPending =
-    modePending || revisionPending || Boolean(result && result.activeSort !== activeSort);
+    modePending || revisionPending || Boolean(result && !sameSort(result.activeSort, activeSort));
   const updating = viewPending || Boolean(result && result.selection !== selection);
   return { result, modePending, viewPending, updating };
 }
@@ -357,7 +358,10 @@ function useMonitorQuery({
   );
   const { selection, lens, screenerMode, unsupported } = view;
   const queryMode = lens === "screener" ? screenerMode : "issuers";
-  const activeSort = lens === "screener" ? view.screener.sort : undefined;
+  const rawSort = lens === "screener" ? view.screener.sort : undefined;
+  const [activeSort, setActiveSort] = useState(rawSort);
+  const effectiveSort = sameSort(activeSort, rawSort) ? activeSort : rawSort;
+  if (effectiveSort !== activeSort) setActiveSort(effectiveSort);
   const baseKey = JSON.stringify([
     selection.scope,
     selection.reference,
@@ -377,14 +381,14 @@ function useMonitorQuery({
     async (signal: AbortSignal) => {
       if (unsupported) return undefined;
       const snapshotRevision = revision.current;
-      const spec = buildQuerySpec(snapshotRevision, selection, periodKey, queryMode, activeSort);
+      const spec = buildQuerySpec(snapshotRevision, selection, periodKey, queryMode, effectiveSort);
       const cellFilter = selection.filters.heatmap ? filterAst(selection.filters) : null;
       let reply = await queryWithRevisionRecovery(spec, cellFilter, refreshRevision, signal).catch(
         asHttpError,
       );
       // A scope or revision change can remove the field used by the previous Screener sort.
       if (
-        activeSort &&
+        effectiveSort &&
         reply instanceof CoverageHttpError &&
         reply.message === "field_not_available"
       ) {
@@ -400,9 +404,9 @@ function useMonitorQuery({
       if (revision.current !== reply.snapshotRevision) refreshRevision(reply.snapshotRevision);
       const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
       refreshedNotice.current = false;
-      return { ...reply, baseKey, queryMode, selection, activeSort, refreshed };
+      return { ...reply, baseKey, queryMode, selection, activeSort: effectiveSort, refreshed };
     },
-    [selection, baseKey, periodKey, queryMode, activeSort, refreshRevision, unsupported],
+    [selection, baseKey, periodKey, queryMode, effectiveSort, refreshRevision, unsupported],
   );
   const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const reloadRevision = useCallback<typeof refreshRevision>(
@@ -423,7 +427,7 @@ function useMonitorQuery({
     preview,
     view,
     queryMode,
-    activeSort,
+    activeSort: effectiveSort,
     baseKey,
     issuer,
     periodKey,

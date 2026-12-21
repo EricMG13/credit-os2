@@ -1,13 +1,17 @@
 import type { ComponentProps } from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToggleChips } from "@/components/kit/ToggleChips";
 import { deskBands, ReportBands } from "@/utils/creditColour";
+import { CoverageWorkbench } from "./CoverageWorkbench";
 import { pill, pillButton } from "./ScreenerControls";
 import { ScreenerLens } from "./ScreenerPreview";
 import type { QueryRow } from "./workbenchTypes";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals().restoreAllMocks();
+});
 
 const CK = ["FY", "2025-Q4", "consolidated", "multiple", "USD"];
 const levBase = { metric: "net_debt_to_ebitda", period_label: "FY2025", unit: "x", note: null };
@@ -66,10 +70,16 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     const tabs = screen.getByRole("tablist", { name: "Column packs" });
     const mode = screen.getByRole("group", { name: "Screener mode" });
     expect(tabs.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(tabs).toHaveClass("border-b", "border-border-hairline");
+    expect(tabs).toHaveClass("before:bg-border-secondary");
+    expect(tabs).not.toHaveClass("border-b");
+    expect(tabs).not.toHaveClass("border-border-hairline");
     expect(within(tabs).getAllByRole("tab")).toHaveLength(5);
     const active = within(tabs).getByRole("tab", { name: "Credit Overview" });
     expect(active).toHaveAttribute("aria-selected", "true");
+    expect(active).toHaveClass("text-sm", "font-semibold", "px-0.5", "pb-2.5", "pt-0");
+    expect(active).toHaveClass("text-brand-secondary");
+    expect(active).not.toHaveClass("pt-1");
+    expect(active).not.toHaveClass("pb-2");
     expect(active.querySelector("[data-motion]")).toHaveClass("border-fg-brand-primary_alt");
     expect(screen.getByText("2 issuers")).toBeVisible();
     const issuers = within(mode).getByRole("button", { name: "Issuers" });
@@ -98,9 +108,10 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     const panel = document.getElementById(disp.getAttribute("aria-controls") ?? "");
     if (!panel) throw new Error("Missing Display panel");
     expect(panel).toHaveClass("shadow-2", "bg-surface-raised");
-    const spark = within(panel).getByRole("switch", { name: "Sparklines" });
-    expect(spark).toHaveAttribute("aria-checked", "false");
-    fireEvent.keyDown(spark, { key: "Escape" });
+    expect(within(panel).queryByRole("switch", { name: "Sparklines" })).toBeNull();
+    const pastel = within(panel).getByRole("switch", { name: "Pastel Shading" });
+    expect(pastel).toHaveAttribute("aria-checked", "false");
+    fireEvent.keyDown(pastel, { key: "Escape" });
     expect(disp).toHaveAttribute("aria-expanded", "false");
     expect(disp).toHaveFocus();
 
@@ -122,13 +133,13 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     expect(table.getByRole("button", { name: "Net leverage" }).title).not.toMatch(/computed|dot/i);
     expect(container.querySelectorAll('[class*="bg-pastel-"]')).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Display" }));
+    expect(screen.queryByRole("switch", { name: "Sparklines" })).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Sparklines" }));
     expect(table.getByText("6.00x").closest('[role="cell"]')).toHaveClass("bg-pastel-amber-fill");
     expect(table.getByText("7.50x").closest('[role="cell"]')).toHaveClass("bg-pastel-red-fill");
     const owCell = table.getByText("Strong OW").closest('[role="cell"]');
     expect(owCell).toHaveClass("bg-pastel-green-fill");
-    expect(table.getByRole("img", { name: "Net leverage trend" })).toBeVisible();
+    expect(table.queryByRole("img", { name: /trend/i })).toBeNull();
     rerender(scene([3, 4]));
     expect(table.getByText("6.00x").closest('[role="cell"]')).toHaveClass("bg-pastel-red-fill");
 
@@ -157,6 +168,69 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     }
     const periodGroup = screen.getByRole("radiogroup", { name: "Period" });
     expect(periodGroup).toHaveClass("border-border-hairline");
+  });
+
+  it("AK-CS1: switches column packs without refetching when active sort survives", async () => {
+    const e: never[] = [];
+    const env = (data: unknown) =>
+      Response.json({
+        schemaVersion: 2,
+        snapshotRevision: "r1",
+        generatedAt: "2026-12-21",
+        warnings: e,
+        data,
+      });
+    const meta = {
+      totalCount: 2,
+      rvLoaded: true,
+      taxonomy: { l1: e, l2: e, l3: e, subGroup: e, deskGroup: e },
+      instrumentCurrencies: e,
+      signalState: null,
+      runSectors: e,
+      runStates: e,
+      portfolios: e,
+      recReferences: e,
+      watchlists: e,
+      periods: e,
+      ratingBuckets: e,
+      pathways: e,
+      currencies: e,
+    };
+    const queryData = {
+      rows,
+      totalCount: 2,
+      portfolioSummary: null,
+      signalState: null,
+      excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+      cohortStats,
+      cohortTraceId: null,
+      cohortQualifyingCount: 3,
+      cohortExcluded: e,
+    };
+    const queries: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.startsWith("/connected/screens") || url === "/connected/watchlists")
+        return Promise.resolve(new Response(null, { status: 404 }));
+      if (url.endsWith("/meta")) return Promise.resolve(env(meta));
+      if (url.endsWith("/connected/coverage/query")) {
+        queries.push(typeof init?.body === "string" ? init.body : "");
+        return Promise.resolve(env(queryData));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    render(<CoverageWorkbench initialSearch={new URLSearchParams("lens=screener")} />);
+    await screen.findByRole("row", { name: /Alpha Corp/ });
+    const initialQueries = queries.length;
+    expect(initialQueries).toBeGreaterThan(0);
+    expect(queries[0]).toContain('"sort":[{"field":"issuer.name","dir":"asc"}]');
+    for (const label of ["Full Financials", "Market & RV"]) {
+      fireEvent.click(screen.getByRole("tab", { name: label }));
+      expect(screen.queryByText("Updating view…")).toBeNull();
+      await act(() => Promise.resolve());
+      expect(screen.getByRole("tab", { name: label })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText("Updating view…")).toBeNull();
+      expect(queries).toHaveLength(initialQueries);
+    }
   });
 });
 
@@ -215,13 +289,142 @@ describe("U14 Screener vocabulary and chooser", () => {
     expect(scaleInHeader || scaleInCell).toBe(true);
   });
 
-  it("U14-S03 guard: composite, agency grade and agency date stay visible together", () => {
-    render(lens(scored, "credit_scorecard"));
-    const row = within(screen.getByRole("table", { name: "Screener table" })).getByRole("row", {
-      name: /Capped Co/,
+  it("U14-S03 / AK-CS2: draws composite and latest date with agency tooltip", async () => {
+    const ratingRows: QueryRow[] = [
+      {
+        key: "dual",
+        name: "Dual Co",
+        composite: "BB-",
+        ratingRank: 13,
+        ratings: [
+          { agency: "Moody's", symbol: "B1", watch: null, date: "2025-02-28" },
+          { agency: "S&P", symbol: "BB-", watch: "Neg", date: "2025-06-15" },
+        ],
+      },
+      {
+        key: "undated",
+        name: "Undated Co",
+        composite: "B+",
+        ratingRank: 14,
+        runAsOf: "2025-12-31",
+        ratings: [
+          { agency: "Moody's", symbol: "B1", watch: null, date: null },
+          { agency: "Fitch", symbol: "B+", watch: null, date: "Not stated" },
+        ],
+      },
+      { key: "nr-empty", name: "Unrated Empty", composite: "NR", ratingRank: null },
+      {
+        key: "nr-agency",
+        name: "Unrated Agency",
+        composite: "NR",
+        ratingRank: null,
+        ratings: [{ agency: "Moody's", symbol: "Caa1", watch: null, date: "2025-04-10" }],
+      },
+    ];
+    const focusByKeyboard = (el: HTMLElement) => {
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => {
+        el.focus();
+      });
+    };
+    render(lens(ratingRows, "credit_scorecard"));
+    const tableEl = screen.getByRole("table", { name: "Screener table" });
+    const table = within(tableEl);
+    const ratingIndex = table
+      .getAllByRole("columnheader")
+      .findIndex((el) => /Composite rating/.test(el.textContent));
+    if (ratingIndex < 0) throw new Error("Missing Composite rating column");
+    const ratingCell = (name: RegExp) => {
+      const cell = table.getByRole("row", { name }).children.item(ratingIndex);
+      if (!(cell instanceof HTMLElement)) throw new Error("Missing rating cell");
+      return cell;
+    };
+
+    const dualCell = ratingCell(/Dual Co/);
+    expect(dualCell).toHaveTextContent("BB-");
+    expect(dualCell).toHaveTextContent("15 Jun 2025");
+    expect(dualCell).not.toHaveTextContent(/Moody's|S&P|B1|Neg/);
+    const dualTrigger = within(dualCell).getByRole("button", { name: /BB-.*15 Jun 2025/ });
+    focusByKeyboard(dualTrigger);
+    const dualTip = await screen.findByRole("tooltip");
+    expect(tableEl).not.toContainElement(dualTip);
+    expect(dualTip.querySelector(".shadow-2")).not.toBeNull();
+    expect(dualTip.querySelectorAll("span.block").length).toBeGreaterThanOrEqual(2);
+    expect(dualTip).toHaveTextContent("Composite BB-");
+    expect(dualTip).toHaveTextContent(/Moody's.*B1.*28 Feb 2025/s);
+    expect(dualTip).toHaveTextContent(/S&P.*BB-.*watch\s*:?\s*Neg.*15 Jun 2025/is);
+    fireEvent.keyDown(dualTrigger, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("tooltip")).toBeNull();
     });
-    for (const text of ["B+", "B1", "28 Feb 2025"])
-      expect(within(row).getByText(text)).toBeVisible();
+
+    const undatedCell = ratingCell(/Undated Co/);
+    expect(within(undatedCell).getByText("B+")).toBeVisible();
+    expect(within(undatedCell).getByText(/date not stated/i)).toHaveClass("sr-only");
+    expect(undatedCell).not.toHaveTextContent(/31 Dec 2025|2025-12-31|Moody's|Fitch|B1/);
+
+    const nrEmptyCell = ratingCell(/Unrated Empty/);
+    expect(nrEmptyCell).toHaveTextContent("–");
+    expect(within(nrEmptyCell).queryByRole("button")).toBeNull();
+
+    const nrAgencyCell = ratingCell(/Unrated Agency/);
+    expect(nrAgencyCell).not.toHaveTextContent(/Moody's|Caa1|10 Apr 2025/);
+    const nrTrigger = within(nrAgencyCell).getByRole("button", { name: "–" });
+    focusByKeyboard(nrTrigger);
+    const nrTip = await screen.findByRole("tooltip");
+    expect(tableEl).not.toContainElement(nrTip);
+    expect(nrTip.querySelector(".shadow-2")).not.toBeNull();
+    expect(nrTip).toHaveTextContent("Agency ratings");
+    expect(nrTip).toHaveTextContent(/Moody's.*Caa1.*10 Apr 2025/s);
+    fireEvent.keyDown(nrTrigger, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    });
+  });
+
+  it("AK-CS2: compares partial, full, invalid, and timestamped agency dates", () => {
+    const dateRows: QueryRow[] = [
+      {
+        key: "full-vs-year",
+        name: "Alpha Date",
+        composite: "BB",
+        ratingRank: 12,
+        ratings: [
+          { agency: "Moody's", symbol: "Ba2", watch: null, date: "2025" },
+          { agency: "S&P", symbol: "BB", watch: null, date: "2025-06-15" },
+        ],
+      },
+      {
+        key: "year-vs-prior",
+        name: "Beta Date",
+        composite: "B+",
+        ratingRank: 14,
+        ratings: [
+          { agency: "Moody's", symbol: "B1", watch: null, date: "2025-12-31" },
+          { agency: "S&P", symbol: "B+", watch: null, date: "2026" },
+        ],
+      },
+      {
+        key: "timestamp-vs-invalid",
+        name: "Gamma Date",
+        composite: "B",
+        ratingRank: 15,
+        ratings: [
+          { agency: "Moody's", symbol: "B2", watch: null, date: "2025-13-45" },
+          { agency: "S&P", symbol: "B", watch: null, date: "2025-06-05T12:00:00Z" },
+        ],
+      },
+    ];
+    render(lens(dateRows, "credit_scorecard"));
+    const table = within(screen.getByRole("table", { name: "Screener table" }));
+    const alpha = table.getByRole("row", { name: /Alpha Date/ });
+    expect(alpha).toHaveTextContent("15 Jun 2025");
+    const beta = table.getByRole("row", { name: /Beta Date/ });
+    expect(beta).toHaveTextContent("2026");
+    expect(beta).not.toHaveTextContent("31 Dec 2025");
+    const gamma = table.getByRole("row", { name: /Gamma Date/ });
+    expect(gamma).toHaveTextContent("5 Jun 2025");
+    expect(gamma).not.toHaveTextContent("2025-13-45");
   });
 
   it("U14-S04 shows a visible Custom state after a column change and groups the chooser", () => {
@@ -247,10 +450,13 @@ describe("U14 Screener vocabulary and chooser", () => {
     expect(state.length).toBeGreaterThan(0);
   });
 
-  it("U14-S04 guard: Sparklines and Pastel Shading are off by default", () => {
+  it("U14-S04 guard: Sparklines is removed and Pastel Shading is off by default", () => {
     render(lens(scored));
     fireEvent.click(screen.getByRole("button", { name: "Display" }));
-    for (const name of ["Sparklines", "Pastel Shading"])
-      expect(screen.getByRole("switch", { name })).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByRole("switch", { name: "Sparklines" })).toBeNull();
+    expect(screen.getByRole("switch", { name: "Pastel Shading" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
   });
 });
