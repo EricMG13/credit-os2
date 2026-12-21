@@ -112,8 +112,16 @@ def test_cr1_02_unlinked_signal_issuer_preserved_in_prompt_and_bytes(cr1_case: A
     c.serve()
     sp, cs = _new(c), chat_store.ChatStore(c.folder)
     files.attach(
-        cs, c.folder, sp, rev=1, name="p.txt", data=b"54", mark="private",
-        replaces=None, accept_private=True, now=NOW,
+        cs,
+        c.folder,
+        sp,
+        rev=1,
+        name="p.txt",
+        data=b"54",
+        mark="private",
+        replaces=None,
+        accept_private=True,
+        now=NOW,
     )
     sa = _new(c)
     with cs.read() as db:
