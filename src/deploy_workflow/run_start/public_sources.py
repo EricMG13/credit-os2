@@ -757,9 +757,8 @@ def fetch_into(desk: Desk, layout: Layout, sid: str, ask: Ask) -> dict[str, Any]
     _open_submission(layout, sid)
     got = fetch_document(desk, ask)
     name = stored_name(got.filing, got.row)
-    with submissions.stage_file(
-        layout, sid, name, io.BytesIO(got.body), len(got.body)
-    ) as (stored, place):
+    staged = submissions.stage_file(layout, sid, name, io.BytesIO(got.body), len(got.body))
+    with staged as (stored, place):
         origin = origin_of(desk, got, stored)
         _commit_record(layout, sid, origin, place=place)
     return {"name": stored, "origin": origin.shown()}
