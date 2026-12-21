@@ -62,12 +62,13 @@ _PUBLISHED_SEC = f"datetime({_whole_second('s.published_at')})"
 _PUBLISHED_US = _micros("s.published_at")
 _CUTOFF_SEC = f"datetime({_whole_second('?1')})"
 _CUTOFF_US = _micros("?1")
-_ELIGIBLE_IDS = (
+_ELIGIBLE_HEAD = (
     "SELECT s.id FROM stories s JOIN sources src ON src.id = s.source_id\n"
     "WHERE src.state = 'approved' AND src.kind NOT IN ('filing', 'market')\n"
     "  AND src.ai_permitted = 1\n"
-    f"  AND ({_PUBLISHED_SEC}, {_PUBLISHED_US}) <= ({_CUTOFF_SEC}, {_CUTOFF_US})\n"
 )
+_ELIGIBLE_CUTOFF = f"  AND ({_PUBLISHED_SEC}, {_PUBLISHED_US}) <= ({_CUTOFF_SEC}, {_CUTOFF_US})\n"
+_ELIGIBLE_IDS = "".join((_ELIGIBLE_HEAD, _ELIGIBLE_CUTOFF))
 _MATCH_TERM = """
   AND (s.title LIKE ? OR (
       (src.kind != 'vendor_email' OR src.shared_excerpt_permitted = 1) AND s.summary LIKE ?
