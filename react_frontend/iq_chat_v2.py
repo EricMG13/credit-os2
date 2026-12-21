@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 import re
 import sqlite3
 from collections.abc import Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, cast
 from urllib.parse import SplitResult, parse_qs, quote
 
@@ -20,12 +18,10 @@ from deploy_workflow.iq import chains, chat, evidence, files, inputs, spend, top
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
-from deploy_workflow.signal import issuers as si
-from deploy_workflow.signal import store as sig_store
 
 from . import iq, iq_chat, iq_tools, iq_tools_s2, iq_topics
 
-_LOG, _STATIC = logging.getLogger(__name__), frozenset({"/skills", "/topics"})
+_STATIC = frozenset({"/skills", "/topics"})
 _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
 _LEAF_RX = re.compile(r"/sessions/([^/]+)/(evidence-check|view-first|chains(?:/plan)?|run-drafts)")
 _CONT_RX = re.compile(r"/sessions/([^/]+)/chains/([^/]+)/continue")
@@ -100,27 +96,6 @@ def _get_skills(url: SplitResult) -> http_base.Reply:
     return _r(200, {"skills": [_camel(s._asdict()) for s in items]})
 
 
-def _read_signal(sr: Path | None, g: Mapping[str, Any]) -> tuple[Any, list[si.Issuer]]:
-    if sr is None or not (sr / "signal" / "signal.db").is_file():
-        return {}, []
-    try:
-        pins = iq_topics._pinned_signal_identities(sr)
-        pmap = {p.key: (p.ticker or None, p.aliases) for p in pins}
-        with closing(sig_store.open_db(sr, read_only=True)) as sdb:
-            r = sdb.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-            old = r is not None and int(r[0]) < iq_topics._ISSUERS_SCHEMA_VERSION
-            s_all = [] if old else list(si.every(sdb))
-        seen, unlinked = {x.name.casefold() for x in g.values()}, []
-        for i in sorted(s_all, key=lambda x: x.name.casefold()):
-            if not ((i.library_key and i.library_key in g) or i.name.casefold() in seen):
-                seen.add(i.name.casefold())
-                unlinked.append(i)
-        return pmap, unlinked
-    except (sqlite3.Error, OSError, sig_store.StoreError) as err:
-        _LOG.warning("Signal identities unavailable (%s).", type(err).__name__)
-        return {}, []
-
-
 def _irow(k: str, nm: str, r: Any | None, sig: Any, fb: str | None = None) -> dict[str, Any]:
     d: dict[str, Any] = {"key": k, "name": nm, "asOf": r.as_of if r else None}
     d |= {"hasRun": r is not None, "runLabel": r.label if r else None, "aliases": list(sig[1])}
@@ -140,7 +115,7 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
     q = parse_qs(url.query, keep_blank_values=True).get("q", [""])[0].strip().casefold()
     bf = {r.folder: r for r in lib.runs}
     tk = {e["id"]: e.get("ticker") for e in pub["catalogue"]["real"]}
-    pmap, unlinked = _read_signal(deps.signal_root, groups)
+    pmap, unlinked = iq_topics.read_signal_issuers(deps.signal_root, groups)
     rows = [
         _irow(k, i.name, bf[latest[k]], pmap.get(k, (None, ())), tk.get(latest[k]))
         for k, i in sorted(groups.items(), key=lambda x: (x[1].name.casefold(), x[0]))
@@ -219,18 +194,21 @@ def _ch_d(db: sqlite3.Connection, ch: Any) -> dict[str, Any]:
 
 
 def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> http_base.Reply:
-    if mode != "POST":
+    if mode == "GET":
         with d.store.read() as db, _iq_errors():
-            if mode == "GET":
-                q = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
-                chs = [chains._load_chain(db, str(r[0])) for r in db.execute(q, (sid,)).fetchall()]
-                return _r(200, {"chains": [_ch_d(db, c) for c in chs]})
-            plan = cp.plan_chain(_spec(db, d, a.id, chat.session(db, sid).model, _j(raw)))
-            return _r(200, cp.plan_to_dict(plan))
+            q = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
+            chs = [chains._load_chain(db, str(r[0])) for r in db.execute(q, (sid,)).fetchall()]
+            return _r(200, {"chains": [_ch_d(db, c) for c in chs]})
     b = _j(raw)
+    topics = _slist(b, "topics")
+    if mode == "PLAN":
+        iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
+        with d.store.read() as db, _iq_errors():
+            plan = cp.plan_chain(_spec(db, d, a.id, chat.session(db, sid).model, b))
+            return _r(200, cp.plan_to_dict(plan))
     if not isinstance((ap := b.get("acceptPrivate", False)), bool):
         raise _e("invalid_request")
-    _, ps, pp = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, _slist(b, "topics"))
+    _, ps, pp = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
     priv = pp or any(p.label != "public" for p in ps)
     with d.store.write() as db, _iq_errors():
         found = chat.session(db, sid)
@@ -249,7 +227,8 @@ def _cont_reply(d: Deps, s: str, r: cp.AdvanceResult, dr: cp.ThesisDrift | None)
     if r.status == "refused":
         d.waiters.bump(s)
         if r.cause == spend.TOO_LONG:
-            raise _e("will_not_fit")
+            msg = iq_chat.CODES["will_not_fit"][1]
+            return _r(413, {"error": "will_not_fit", "message": msg, "chain": ch_d})
         msg = iq_chat.CODES["stopped"][1]
         return _r(402, {"error": "stopped", "cause": r.cause, "message": msg, "chain": ch_d})
     if r.status == "running" and r.message_id is not None:
@@ -258,22 +237,79 @@ def _cont_reply(d: Deps, s: str, r: cp.AdvanceResult, dr: cp.ThesisDrift | None)
     return _r(200, cp.advance_to_dict(r) | {"chain": ch_d})
 
 
-def _post_continue(d: Deps, a: Account, sid: str, cid: str, raw: bytes | None) -> http_base.Reply:
+def _runnable_step(ch: cp.Chain) -> cp.ChainStep | None:
+    if ch.state in chains._TERMINAL or any(s.state == "running" for s in ch.steps):
+        return None
+    return chains._next_runnable(ch.steps)
+
+
+def _vfm_keys(vfm: Mapping[str, Any] | None) -> set[str]:
+    if not vfm:
+        return set()
+    pts = view_first.POINTS
+    return {
+        k.strip()
+        for k, v in vfm.items()
+        if isinstance(k, str) and isinstance(v, str) and k.strip() in pts and v.strip()
+    }
+
+
+def _preflight_continue(
+    d: Deps, a: Account, ch: cp.Chain, meta: tuple[Any, bool, int | None, str | None, bool]
+) -> tuple[tuple[chat.Pin, ...], bool, tuple[str, ...]]:
+    vfm, ap, ci, sp, ack_warn = meta
+    if (n := _runnable_step(ch)) is None:
+        return (), False, ()
+    tkeys = (n.topic_key,) if n.topic_key else ()
+    _, pins, priv_pick = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, tkeys)
+    rise = priv_pick or any(p.label != "public" for p in pins)
+    with d.store.read() as db:
+        if (cur := chains._load_chain(db, ch.id)).rev != ch.rev:
+            raise cp.ChainRevisionConflict(cur.rev)
+        found = chat.session(db, ch.session_id)
+        missing = view_first.missing_points(
+            db,
+            owner_id=ch.owner_id,
+            required=n.required_points,
+            session_id=ch.session_id,
+            chain_id=ch.id,
+            thesis_version_id=ch.thesis_version_id,
+        )
+        paused = bool(set(missing) - _vfm_keys(vfm)) or (ch.mode == "grill" and ci != n.idx)
+        if found.label != "public" or paused:
+            return pins, priv_pick, ()
+        if rise:
+            if not ap:
+                raise _e("label_would_rise")
+            return pins, priv_pick, ()
+        flags = iq_chat._scan_private_warning(db, d, a.id, sp, ack_warn) if sp else ()
+    return pins, priv_pick, flags
+
+
+def _post_continue(
+    h: http_base.Handler, d: Deps, a: Account, ids: tuple[str, str], raw: bytes | None
+) -> http_base.Reply:
+    sid, cid = ids
     with d.store.read() as db, _iq_errors():
         found, ch = chat.session(db, sid), chains._load_chain(db, cid)
         if (ch.owner_id, ch.session_id) != (a.id, sid):
             raise LookupError("Not found.")
     b = _j(raw)
     rev, ap = cast("int", _int(b, "rev", lo=1)), b.get("acceptPrivate", False)
-    vfm = b.get("viewFirst")
-    if not isinstance(ap, bool) or (vfm is not None and not isinstance(vfm, Mapping)):
+    vfm, ack_warn = b.get("viewFirst"), b.get("acknowledgePrivateWarning", False)
+    bad_vfm = vfm is not None and not isinstance(vfm, Mapping)
+    if not isinstance(ap, bool) or not isinstance(ack_warn, bool) or bad_vfm:
         raise _e("invalid_request")
-    tkeys = (n.topic_key,) if (n := chains._next_runnable(ch.steps)) and n.topic_key else ()
-    _, pins, priv_pick = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, tkeys)
-    seat, now = iq_chat._check_seat(d, a.id, found.model), d.clock()
     ci = _int(b, "confirmStepIdx", req=False, lo=0)
     sp = _str(b, "stepPrompt", req=False, lim=iq_chat.MAX_TEXT)
     try:
+        if ch.rev != rev:
+            raise cp.ChainRevisionConflict(ch.rev)
+        pins, priv_pick, flags = _preflight_continue(d, a, ch, (vfm, ap, ci, sp, ack_warn))
+        seat, now = iq_chat._check_seat(d, a.id, found.model), d.clock()
+        a = iq_chat._live_account(h, d, a)
+        if not iq_chat.may_open_iq(a):
+            raise _e("forbidden")
         with d.store.write() as db, _iq_errors():
             if ((cur := chains._load_chain(db, cid)).owner_id, cur.session_id) != (a.id, sid):
                 raise LookupError("Not found.")
@@ -282,7 +318,7 @@ def _post_continue(d: Deps, a: Account, sid: str, cid: str, raw: bytes | None) -
             if vfm:
                 tv_id = cur.thesis_version_id
                 _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=tv_id)
-            req = cp.AdvanceRequest(cid, a.id, rev, pins, priv_pick, ap, seat, ci, sp)
+            req = cp.AdvanceRequest(cid, a.id, rev, pins, priv_pick, ap, seat, ci, sp, flags)
             res = chains.advance_next_step(db, d.spend, req, now=now)
             drift = chains.thesis_status(db, res.chain)
     except cp.ChainRevisionConflict:
@@ -303,7 +339,7 @@ def _draft_issuer(d: Deps, ik: str) -> tuple[str, str | None]:
     groups = inputs.issuers(lib.runs)
     if g := groups.get(ik):
         return g.name, "private" if any(r.label != "public" for r in g.runs) else "public"
-    unlinked = _read_signal(d.signal_root, groups)[1]
+    unlinked = iq_topics.read_signal_issuers(d.signal_root, groups)[1]
     if inm := next((i.name for i in unlinked if f"name:{i.name}" == ik), ""):
         return inm, None
     raise _e("unknown_topic")
@@ -337,18 +373,18 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
 
 def _route(method: str, sub: str) -> tuple[str, Any]:
     if method == "POST" and (m := _CONT_RX.fullmatch(sub)):
-        return m[1], lambda d, a, s, r, cid=m[2]: _post_continue(d, a, s, cid, r)
+        return m[1], lambda h, d, a, s, r, cid=m[2]: _post_continue(h, d, a, (s, cid), r)
     if method == "POST" and (m := _ATTACH_RX.fullmatch(sub)):
-        return m[1], lambda d, a, s, r, did=m[2]: _drafts_ep(d, a, s, r, did)
+        return m[1], lambda _h, d, a, s, r, did=m[2]: _drafts_ep(d, a, s, r, did)
     if m := _LEAF_RX.fullmatch(sub):
         table: dict[tuple[str, str], Any] = {
-            ("POST", "evidence-check"): lambda d, _a, s, r: _post_ev(d, s, r),
-            ("POST", "view-first"): _post_view_first,
-            ("POST", "chains/plan"): lambda d, a, s, r: _chains_ep(d, a, s, r, "PLAN"),
-            ("GET", "chains"): lambda d, a, s, _r: _chains_ep(d, a, s, None, "GET"),
-            ("POST", "chains"): lambda d, a, s, r: _chains_ep(d, a, s, r, "POST"),
-            ("GET", "run-drafts"): lambda d, a, s, _r: _drafts_ep(d, a, s, None, ""),
-            ("POST", "run-drafts"): lambda d, a, s, r: _drafts_ep(d, a, s, r, None),
+            ("POST", "evidence-check"): lambda _h, d, _a, s, r: _post_ev(d, s, r),
+            ("POST", "view-first"): lambda _h, d, a, s, r: _post_view_first(d, a, s, r),
+            ("POST", "chains/plan"): lambda _h, d, a, s, r: _chains_ep(d, a, s, r, "PLAN"),
+            ("GET", "chains"): lambda _h, d, a, s, _r: _chains_ep(d, a, s, None, "GET"),
+            ("POST", "chains"): lambda _h, d, a, s, r: _chains_ep(d, a, s, r, "POST"),
+            ("GET", "run-drafts"): lambda _h, d, a, s, _r: _drafts_ep(d, a, s, None, ""),
+            ("POST", "run-drafts"): lambda _h, d, a, s, r: _drafts_ep(d, a, s, r, None),
         }
         if (fn := table.get((method, m[2]))) is not None:
             return m[1], fn
@@ -377,4 +413,4 @@ def reply(
     with deps.store.read() as db, _iq_errors():
         if chat.session(db, sid).owner_id != acct.id:
             raise LookupError
-    return cast("http_base.Reply", fn(deps, acct, sid, iq_chat._read_write_body(h)))
+    return cast("http_base.Reply", fn(h, deps, acct, sid, iq_chat._read_write_body(h)))

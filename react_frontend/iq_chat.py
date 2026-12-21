@@ -450,6 +450,16 @@ def _watchlist_pick(tid: str, tools: ToolDeps, acct_id: int, runs: Any) -> tuple
     return tuple(dict.fromkeys(hits))
 
 
+def _unlinked_name_pick(
+    tid: str, sr: Path | None, groups: Mapping[str, inputs.Issuer], cache: list[frozenset[str]]
+) -> None:
+    if not cache:
+        _, unlinked = iq_topics.read_signal_issuers(sr, groups)
+        cache.append(frozenset(f"name:{i.name}" for i in unlinked))
+    if tid not in cache[0]:
+        raise _error("unknown_topic")
+
+
 def resolve_topic_picks(
     tools: ToolDeps, acct: Account, desk: market.Desk | None, sr: Path | None, tids: Sequence[str]
 ) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
@@ -461,8 +471,11 @@ def resolve_topic_picks(
     groups, latest = inputs.issuers(lib.runs), inputs.latest_runs(lib.runs)
     bf = {r.folder: r for r in lib.runs}
     labels: dict[str, topic_keys.Label] = {k: bf[latest[k]].label for k in groups}
-    picks, mmap = [], {}
+    picks: list[topic_keys.Pick] = []
+    mmap: dict[str, tuple[str, ...]] = {}
     mem_box: list[iq_topics.Membership] = []
+    unlinked_box: list[frozenset[str]] = []
+    unlinked_picks: list[str] = []
     for tid in dict.fromkeys(tids):
         if tid.startswith("watchlist:"):
             kind, mmap[tid] = "watchlist", _watchlist_pick(tid, tools, acct.id, lib.runs)
@@ -472,13 +485,18 @@ def resolve_topic_picks(
         elif tid in groups and tid != "market" and not tid.startswith("market:"):
             picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
             continue
+        elif tid.startswith("name:"):
+            _unlinked_name_pick(tid, sr, groups, unlinked_box)
+            unlinked_picks.append(tid)
+            continue
         else:
             raise _error("unknown_topic")
         is_priv = any(labels[k] != "public" for k in mmap[tid])
         picks.append(topic_keys.Pick(kind, tid, "private" if is_priv else "public"))
     exp = topic_keys.expand(picks, mmap, labels)
     pins = tuple(chat.Pin(k, (r := bf[latest[k]]).folder, r.digest, r.label) for k in exp.issuers)
-    return exp.issuers, pins, exp.label != "public"
+    issuers = tuple(dict.fromkeys((*exp.issuers, *unlinked_picks)))
+    return issuers, pins, exp.label != "public"
 
 
 def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
@@ -541,6 +559,17 @@ def _reserve_message(
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
 
 
+def _scan_private_warning(
+    db: sqlite3.Connection, deps: Deps, account_id: int, text: str, ack_warn: bool
+) -> tuple[str, ...]:
+    warn = private_warning.scan(db, deps.files, account_id, text)
+    if warn.matched_count > 0 and not ack_warn:
+        msg = "This message contains a figure that also appears in your private files."
+        ex = {"matchedCount": warn.matched_count, "scanIncomplete": warn.scan_incomplete}
+        raise http_base.Reply(409, {"error": "private_figure_warning", "message": msg} | ex)
+    return (private_warning.FLAG,) if warn.matched_count > 0 else ()
+
+
 def _preflight_message(
     deps: Deps, account: Account, session_id: str, pre: tuple[int, str, bool, bool]
 ) -> tuple[Session, tuple[str, ...]]:
@@ -557,16 +586,11 @@ def _preflight_message(
             raise _error("label_would_rise")
         if found.label != "public":
             return found, ()
-        warn = private_warning.scan(db, deps.files, account.id, text)
-    if warn.matched_count > 0 and not ack_warn:
-        msg = "This message contains a figure that also appears in your private files."
-        ex = {"matchedCount": warn.matched_count, "scanIncomplete": warn.scan_incomplete}
-        raise http_base.Reply(409, {"error": "private_figure_warning", "message": msg} | ex)
-    return found, (private_warning.FLAG,) if warn.matched_count > 0 else ()
+        return found, _scan_private_warning(db, deps, account.id, text, ack_warn)
 
 
 def _post_session_messages(
-    deps: Deps, account: Account, session_id: str, raw: bytes | None
+    handler: http_base.Handler, deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
@@ -575,6 +599,7 @@ def _post_session_messages(
     rise = (pp or any(p.label != "public" for p in ps)) and not accept_private
     found, flags = _preflight_message(deps, account, session_id, (rev, text, rise, ack_warn))
     seat_tokens = _check_seat(deps, account.id, found.model)
+    account = _live_account(handler, deps, account)
     args = (rev, text, ps, pp, accept_private, seat_tokens, flags)
     result, new_rev, last_seq = _reserve_message(deps, account, session_id, args)
     deps.waiters.bump(session_id)
@@ -1001,7 +1026,7 @@ def _dispatch_session_post(
     if match := _SESSION_READ_ROUTE.fullmatch(path):
         return _post_session_read(deps, account, match[1], raw)
     if match := _SESSION_MESSAGES_ROUTE.fullmatch(path):
-        return _post_session_messages(deps, account, match[1], raw)
+        return _post_session_messages(handler, deps, account, match[1], raw)
     if match := _SESSION_STOP_ROUTE.fullmatch(path):
         return _post_session_stop(deps, account, match[1], raw)
     if match := _SESSION_CONTINUE_ROUTE.fullmatch(path):

@@ -129,6 +129,7 @@ class AdvanceRequest:
     seat_tokens: int | None = None
     confirm_step_idx: int | None = None
     step_prompt: str | None = None
+    flags: tuple[str, ...] = ()
 
 
 def _check_dec(value: object, label: str) -> Decimal:
