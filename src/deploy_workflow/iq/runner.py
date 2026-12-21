@@ -549,15 +549,15 @@ class Runner:
             live.latch(live.death())
         except SdkFailure as failure:
             _LOG.warning("IQ send failed (%s).", failure.type_name)
-            self._latch_failed_or_stop(live, _safe_cause(failure.type_name))
+            self._latch_failed_or_stop(live, _End("failed", _safe_cause(failure.type_name)))
         except asyncio.CancelledError:
             me = asyncio.current_task()
             if me is not None and me.cancelling() > 0:
                 raise
             _LOG.warning("IQ send failed (CancelledError).")
-            self._latch_failed_or_stop(live, "CancelledError")
+            self._latch_failed_or_stop(live, live.death())
 
-    def _latch_failed_or_stop(self, live: _Live, cause: str) -> None:
+    def _latch_failed_or_stop(self, live: _Live, fallback: _End) -> None:
         if live.early is not None:
             if not live.end.done():
                 self._early(live, live.early)
@@ -565,7 +565,7 @@ class Runner:
         if self._message_status(live)[1]:
             self._early(live, _End("stopped"))
         else:
-            live.latch(_End("failed", cause))
+            live.latch(fallback)
 
     async def _send(self, live: _Live, session: IqSession) -> None:
         live.send_id = _opt_str(await session.send(live.prompt))
@@ -1251,7 +1251,7 @@ class Runner:
     def _record_session_error(self, live: _Live, data: dict[str, Any]) -> None:
         error_type = data.get("errorType")
         if isinstance(error_type, str) and error_type in runtime.REPORTED_ERRORS:
-            self._latch_failed_or_stop(live, _safe_cause(error_type))
+            self._latch_failed_or_stop(live, _End("failed", _safe_cause(error_type)))
         else:
             live.latch(live.death())
 

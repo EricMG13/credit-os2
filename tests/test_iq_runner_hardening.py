@@ -778,6 +778,7 @@ def test_stop_requested_before_stop_scheduled_handles_send_failure(
     assert r.runner.stop(ans.session_id) is True
     assert r.runner._latest[ans.session_id].early is None
     r.on_loop(release.set)
+    r.until(lambda: r.runner._latest[ans.session_id].enforcing)
     r.on_loop(stop_gate.set)
     done = r.wait(ans)
     _drain(r)
@@ -860,6 +861,31 @@ def test_send_child_cancelled_error_after_stop_terminates_and_forces_unknown(
         1,
     )
     assert 1 not in r.host._clients and base.SECRET not in caplog.text
+
+
+def test_send_child_cancelled_error_without_stop_interrupts_and_evicts(
+    rig: Any, monkeypatch: MP, caplog: Cap
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    real_send, release = scripted.ScriptedSession.send, asyncio.Event()
+
+    async def cancelled_send(self: scripted.ScriptedSession, text: str) -> str:
+        await real_send(self, text)
+        await release.wait()
+        raise asyncio.CancelledError(base.SECRET)
+
+    monkeypatch.setattr(scripted.ScriptedSession, "send", cancelled_send)
+    r, ans = end_base._play(rig, scripted.Charge("r1", ONE), scripted.Barrier("b"), ack="never")
+    r.until(lambda: r.message(ans).usage_events == 1 and ans.session_id in r.runner._connected)
+    r.on_loop(release.set)
+    done = r.wait(ans)
+    _drain(r)
+    assert (done.state, r.hold(ans)[1:], r.clients[0].force_stopped) == (
+        "interrupted",
+        ("unknown", None, 1),
+        0,
+    )
+    assert ans.session_id not in r.runner._connected and base.SECRET not in caplog.text
 
 
 def test_hanging_disconnect_tracks_sibling_idle_abort_before_last_act(
