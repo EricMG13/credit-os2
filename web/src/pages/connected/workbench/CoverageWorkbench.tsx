@@ -4,7 +4,6 @@ import { Alert } from "@/components/alert/Alert";
 import { useDrawerSnapshot } from "@/components/application/slideout-menus/slideout-menu";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
-import { deskBands, ReportBands } from "@/utils/creditColour";
 import { displayNumber } from "@/utils/displayNumber";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { PageHeader } from "../../../shell/PageHeader";
@@ -320,7 +319,6 @@ function deriveMonitorState({
     snapshotRevision,
     warnings,
     rows: data?.rows ?? [],
-    bands: deskBands(data?.creditBands ?? meta.data.creditBands ?? undefined),
     failure: value instanceof CoverageHttpError ? value : undefined,
     linked: issuer?.op === "eq" && typeof issuer.value === "string" ? issuer.value : null,
   };
@@ -625,28 +623,26 @@ function MonitorScreenerPanel({
 }) {
   const { view, meta, periodKey, reloadRevision } = q;
   const { selection, screenerMode } = view;
-  const { data, rows, bands, updating, linked } = state;
+  const { data, rows, updating, linked } = state;
   return (
-    <ReportBands value={bands}>
-      <ScreenerLens
-        rows={rows}
-        totalCount={data?.totalCount ?? 0}
-        cohortStats={data?.cohortStats ?? null}
-        unavailableFields={data?.unavailableFields}
-        loading={updating}
-        snapshotRevision={meta.snapshotRevision}
-        scope={selection.scope.selector}
-        recommendationReference={selection.reference.selector}
-        periodKey={periodKey}
-        filter={filterAst(selection.filters)}
-        mode={screenerMode}
-        key={view.seq}
-        {...view.screener}
-        selectedIssuer={linked}
-        onRevisionRefresh={reloadRevision}
-        onIssuer={onIssuer}
-      />
-    </ReportBands>
+    <ScreenerLens
+      rows={rows}
+      totalCount={data?.totalCount ?? 0}
+      cohortStats={data?.cohortStats ?? null}
+      unavailableFields={data?.unavailableFields}
+      loading={updating}
+      snapshotRevision={meta.snapshotRevision}
+      scope={selection.scope.selector}
+      recommendationReference={selection.reference.selector}
+      periodKey={periodKey}
+      filter={filterAst(selection.filters)}
+      mode={screenerMode}
+      key={view.seq}
+      {...view.screener}
+      selectedIssuer={linked}
+      onRevisionRefresh={reloadRevision}
+      onIssuer={onIssuer}
+    />
   );
 }
 

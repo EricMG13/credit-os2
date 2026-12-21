@@ -244,7 +244,8 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       const issuers = mode.getByRole("button", { name: "Issuers" });
       assert.equal(await issuers.getAttribute("aria-pressed"), "true");
       const cols = ws.getByRole("button", { name: /^Columns \d+$/ });
-      const disp = ws.getByRole("button", { name: "Display", exact: true });
+      assert.equal(await ws.getByRole("button", { name: "Display", exact: true }).count(), 0);
+      const heat = ws.getByRole("button", { name: "Heatmap", exact: true });
       const exp = ws.getByRole("button", { name: "Export CSV", exact: true });
       await page.evaluate(() => document.fonts.ready);
       const shot = (s) => path.join(artifacts, `${channel}-dg-s5-${theme}-${w}${s}.png`);
@@ -268,9 +269,9 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
           assert.ok(tabBox && Math.abs(tabBox.y - baseTabBox.y) <= 1, "Tab strip Y stays steady");
           await exp.and(page.locator(":enabled")).waitFor();
           await page.evaluate(() => document.fonts.ready);
-          await checkToolbar(ws, tabs, mode, count, cols, disp, exp);
+          await checkToolbar(ws, tabs, mode, count, cols, heat, exp);
           await checkWorkspace(ws);
-          for (const trigger of [cols, disp]) {
+          for (const trigger of [cols, heat]) {
             await trigger.click();
             assert.equal(await trigger.getAttribute("aria-expanded"), "true");
             await checkWorkspace(ws);
@@ -291,16 +292,47 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       await ws.getByRole("button", { name: "Columns 10", exact: true }).waitFor();
       assert.equal(await tabs.getByRole("tab", { selected: true }).count(), 0);
       await page.keyboard.press("Escape");
-      await disp.click();
-      await checkPopoverStack(disp);
+      await heat.click();
+      await checkPopoverStack(heat);
       assert.equal(await page.getByRole("switch", { name: "Sparklines" }).count(), 0);
-      await page.getByRole("switch", { name: "Pastel Shading" }).click();
-      await tbl.locator(".bg-pastel-amber-fill").first().waitFor();
+      assert.equal(await page.getByRole("switch", { name: "Pastel Shading" }).count(), 0);
+      const group = ws.getByRole("radiogroup", { name: "Heatmap shading" });
+      await group.getByRole("radio", { name: /^Off/ }).waitFor();
+      await group.getByRole("radio", { name: /^Relative/ }).click();
+      const activeHeat = ws.getByRole("button", { name: "Heatmap · Relative", exact: true });
+      await activeHeat.waitFor();
+      assert.equal(await activeHeat.getAttribute("aria-expanded"), "false");
+      assert.equal(await activeHeat.evaluate((n) => n === document.activeElement), true);
+      const legend = ws.getByRole("region", { name: "Heatmap legend" });
+      assert.match(await legend.innerText(), /Relative · 5 issuers in current view/);
+      await tbl.locator('[data-heatmap="div-2"]').first().waitFor();
+      assert.ok((await tbl.locator('[data-heatmap="div--2"]').count()) >= 1);
+      assert.ok((await tbl.locator('[data-heatmap="seq-3"]').count()) >= 1);
+      assert.doesNotMatch(await ws.innerText(), /\bcomputed\b/i);
+      const titled = ws.locator("[title]:visible");
+      const titles = await titled.evaluateAll((els) => els.map((e) => e.title));
+      assert.doesNotMatch(titles.join("\n"), /\bcomputed\b/i);
+      const panelId = await activeHeat.getAttribute("aria-controls");
+      assert.ok(panelId);
+      await page.locator(`[id=${JSON.stringify(panelId)}]`).waitFor({ state: "hidden" });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: shot("-display"), fullPage: true });
-      await page.keyboard.press("Escape");
-      assert.equal(await disp.getAttribute("aria-expanded"), "false");
-      assert.equal(await disp.evaluate((n) => n === document.activeElement), true);
+      await page.screenshot({ path: shot("-heatmap"), fullPage: true });
+      await tbl.getByRole("checkbox", { name: "Select Beta Holdings", exact: true }).click();
+      await tbl.getByRole("checkbox", { name: "Select Gamma Industrial", exact: true }).click();
+      assert.match(await legend.innerText(), /Relative · 3 selected issuers/);
+      const deltaRow = tbl.getByRole("row", { name: /Delta Logistics/ });
+      assert.equal(await deltaRow.locator("[data-heatmap]").count(), 0);
+      const hdr = await tbl.getByRole("columnheader").allInnerTexts();
+      const ni = hdr.findIndex((t) => /Net leverage/.test(t));
+      assert.ok(ni >= 2);
+      const nc = (n) => {
+        const r = tbl.getByRole("row", { name: n });
+        return r.locator('[role="cell"]').nth(ni - 1);
+      };
+      for (const [n, s] of Object.entries({ Alpha: "div-2", Beta: "div-0", Gamma: "div--2" }))
+        assert.equal(await nc(new RegExp(n)).getAttribute("data-heatmap"), s);
+      assert.match((await nc(/Alpha Corp/).getAttribute("title")) ?? "", /^Rank 1 of 3/);
     } finally {
       await page.close();
     }
