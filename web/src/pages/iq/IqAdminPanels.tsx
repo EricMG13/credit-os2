@@ -202,13 +202,26 @@ export function AnalystsSection({
   async function submitRow(row: AnalystRow) {
     const id = row.account.id;
     const draft = drafts[id];
-    const limit = (draft?.limit ?? "").trim();
-    const model = draft?.model ?? row.model;
+    const rawLimit = draft?.limit;
+    const rawModel = draft?.model;
+    const limit = (rawLimit ?? "").trim();
+    const model = rawModel ?? row.model;
     if (!limit || isBusy(id)) return;
     if (await onSave(id, limit, model)) {
       setDrafts((prev) => {
+        const current = prev[id];
+        if (!current) return prev;
+        const keepLimit = current.limit !== rawLimit;
+        const keepModel = current.model !== rawModel;
         const next = { ...prev };
-        Reflect.deleteProperty(next, id);
+        if (!keepLimit && !keepModel) {
+          Reflect.deleteProperty(next, id);
+        } else {
+          const updated: AnalystDraft = {};
+          if (keepLimit && current.limit !== undefined) updated.limit = current.limit;
+          if (keepModel && current.model !== undefined) updated.model = current.model;
+          next[id] = updated;
+        }
         return next;
       });
     }
@@ -238,6 +251,7 @@ export function AnalystsSection({
             const draft = drafts[id];
             const limit = draft?.limit ?? "";
             const selectedModel = draft?.model ?? row.model;
+            const busy = isBusy(id);
             return (
               <tr key={id} className="align-middle">
                 <td className="py-2.5 pr-3 font-medium text-[var(--cs-ink)]">{row.account.name}</td>
@@ -256,6 +270,7 @@ export function AnalystsSection({
                   <select
                     aria-label={`Model for ${row.account.name}`}
                     value={selectedModel}
+                    disabled={busy}
                     onChange={(e) => {
                       setDrafts((p) => ({ ...p, [id]: { ...p[id], model: e.target.value } }));
                     }}
@@ -275,6 +290,7 @@ export function AnalystsSection({
                     value={limit}
                     aria-label={`Monthly budget for ${row.account.name}`}
                     placeholder="e.g. 100.00"
+                    disabled={busy}
                     onChange={(e) => {
                       setDrafts((p) => ({ ...p, [id]: { ...p[id], limit: e.target.value } }));
                     }}
@@ -284,7 +300,7 @@ export function AnalystsSection({
                 <td className="py-2.5 pl-3">
                   <ActionButton
                     label="Save"
-                    disabled={limit.trim() === "" || isBusy(id)}
+                    disabled={limit.trim() === "" || busy}
                     onPress={() => submitRow(row)}
                   />
                 </td>

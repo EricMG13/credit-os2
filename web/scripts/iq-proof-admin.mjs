@@ -297,6 +297,17 @@ async function s0_31(resources, browser, artifacts) {
   });
 }
 
+async function gotoContext(page, url) {
+  const [reply] = await Promise.all([
+    page.waitForResponse((res) => new URL(res.url()).pathname === "/connected/context"),
+    (async () => {
+      await page.goto(url);
+      await park(page);
+    })(),
+  ]);
+  return reply;
+}
+
 async function s0_32(resources, browser, artifacts) {
   await withService(resources, browser, { refusedStore: true }, async (service, ctx) => {
     const { endpoint } = service;
@@ -312,16 +323,8 @@ async function s0_32(resources, browser, artifacts) {
     const overviewPage = await ctx.a.newPage();
     // The Analyst view block waits for the service's context, which says whether analyst inputs
     // are on: its absence proves nothing until that reply has come and been drawn.
-    const context = overviewPage.waitForResponse(
-      (reply) => new URL(reply.url()).pathname === "/connected/context",
-    );
-    await overviewPage.goto(new URL("/report/P2", endpoint).href);
-    await park(overviewPage);
-    assert.equal(
-      (await (await context).json()).iq_inputs,
-      false,
-      "The service says inputs are off",
-    );
+    const context = await gotoContext(overviewPage, new URL("/report/P2", endpoint).href);
+    assert.equal((await context.json()).iq_inputs, false, "The service says inputs are off");
     await overviewPage.getByRole("heading", { name: "Overview", exact: true }).waitFor();
     // Let the page draw from that reply: a frame, then the tasks queued behind it.
     await overviewPage.evaluate(
@@ -335,16 +338,8 @@ async function s0_32(resources, browser, artifacts) {
     await overviewPage.close();
 
     const library = await ctx.a.newPage();
-    const libraryContext = library.waitForResponse(
-      (reply) => new URL(reply.url()).pathname === "/connected/context",
-    );
-    await library.goto(new URL("/", endpoint).href);
-    await park(library);
-    assert.equal(
-      (await (await libraryContext).json()).iq_inputs,
-      false,
-      "The service says inputs are off",
-    );
+    const libraryContext = await gotoContext(library, new URL("/", endpoint).href);
+    assert.equal((await libraryContext.json()).iq_inputs, false, "The service says inputs are off");
     await library.getByRole("heading", { level: 1 }).first().waitFor();
     // The Library is drawn: a row exists, so the absences below are not true of a loading page.
     await library.getByRole("rowheader").first().waitFor();

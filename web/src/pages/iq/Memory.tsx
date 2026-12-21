@@ -18,7 +18,7 @@ type LoadState =
   | { status: "loading" }
   | { status: "error"; message: string; retryable: boolean }
   | { status: "ready"; rows: MemoryRow[]; privatePartExists: boolean };
-type EditDraft = { id: number; text: string; isPrivate: boolean };
+type EditDraft = { id: number; rev: number; text: string; isPrivate: boolean };
 type Notice = { role: "status" | "alert"; text: string } | null;
 
 const readyState = (rows: MemoryRow[]): LoadState => ({
@@ -37,7 +37,7 @@ function MemoryRowCard(p: {
 }) {
   const { row, draft, disabled, onDraft } = p;
   const start = () => {
-    onDraft({ id: row.id, text: row.text, isPrivate: row.label === "private" });
+    onDraft({ id: row.id, rev: row.rev, text: row.text, isPrivate: row.label === "private" });
   };
   const stop = () => {
     onDraft(null);
@@ -69,6 +69,7 @@ function MemoryRowCard(p: {
         >
           <TextField
             value={draft.text}
+            isDisabled={disabled}
             onChange={(text) => {
               onDraft({ ...draft, text });
             }}
@@ -82,6 +83,7 @@ function MemoryRowCard(p: {
               <input
                 type="checkbox"
                 checked={draft.isPrivate}
+                disabled={disabled}
                 onChange={(e) => {
                   onDraft({ ...draft, isPrivate: e.target.checked });
                 }}
@@ -112,6 +114,7 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [editing, setEditing] = useState<EditDraft | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [reloading, setReloading] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
 
   useEffect(() => {
@@ -119,13 +122,16 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
     const controller = new AbortController();
     void listMemory(controller.signal).then(
       (reply) => {
-        if (!controller.signal.aborted) setLoadState({ status: "ready", ...reply });
+        if (controller.signal.aborted) return;
+        setLoadState({ status: "ready", ...reply });
+        setReloading(false);
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         const retryable = !(error instanceof Iq1bError && error.error === "iq_unavailable");
         const message = error instanceof Error ? error.message : "Memory could not be loaded.";
         setLoadState({ status: "error", message, retryable });
+        setReloading(false);
       },
     );
     return () => {
@@ -134,6 +140,7 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
   }, [nonce, readOnly]);
 
   const reload = () => {
+    setReloading(true);
     setNonce((value) => value + 1);
   };
   const patchRows = (fn: (rows: MemoryRow[]) => MemoryRow[]) => {
@@ -141,7 +148,7 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
   };
 
   async function runMutation(id: number, fallback: string, task: () => Promise<void>) {
-    if (busyId !== null) return;
+    if (busyId !== null || reloading) return;
     setBusyId(id);
     setNotice(null);
     try {
@@ -165,7 +172,7 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
 
   function saveEdit(row: MemoryRow, draft: EditDraft) {
     const label = row.label === "public" && draft.isPrivate ? ("private" as const) : undefined;
-    const body = { rev: row.rev, text: draft.text, ...(label ? { label } : {}) };
+    const body = { rev: draft.rev, text: draft.text, ...(label ? { label } : {}) };
     void runMutation(row.id, "Could not save memory.", async () => {
       const updated = await editMemory(row.id, body);
       patchRows((rows) => rows.map((item) => (item.id === updated.id ? updated : item)));
@@ -238,8 +245,9 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
               key={row.id}
               row={row}
               draft={editing?.id === row.id ? editing : null}
-              disabled={busyId !== null}
+              disabled={busyId !== null || reloading}
               onDraft={(next) => {
+                if (next !== null && (busyId !== null || reloading)) return;
                 setEditing(next);
                 if (next === null || editing?.id !== row.id) setNotice(null);
               }}

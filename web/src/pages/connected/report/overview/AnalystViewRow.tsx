@@ -263,10 +263,13 @@ function Block({ folder }: { folder: string }) {
   }, [account.error]);
 
   const admin = account.value?.profile_type === "admin";
-  const done = (outcome: Outcome) => {
-    setOpen(null);
+  const refresh = (outcome: Outcome) => {
     setNotice(outcome.kind === "stale" ? STALE_WRITE : null);
     inputs.retry();
+  };
+  const done = (outcome: Outcome) => {
+    setOpen(null);
+    refresh(outcome);
   };
   const review = () => {
     if (reviewing || reviewingRef.current) return;
@@ -278,7 +281,7 @@ function Block({ folder }: { folder: string }) {
       if (!mountedRef.current) return;
       setReviewing(false);
       if (outcome.kind === "refused") setNotice(outcome.text);
-      else done(outcome);
+      else refresh(outcome);
     });
   };
   const withdraw: WithdrawControl = (id, rev, noun, name, mine, optional) =>
