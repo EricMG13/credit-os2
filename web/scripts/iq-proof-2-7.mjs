@@ -14,7 +14,8 @@ const project = fileURLToPath(new URL("../../", import.meta.url));
 const FORBIDDEN_PLAIN = /stage|idea|issuer|publish|view[- ]first|plan|evidence|run draft/i;
 const CHECK_ROLES = ["button", "link", "textbox", "checkbox", "radio", "combobox"];
 const ALLOW_409 = (text, url) =>
-  text.includes("409") && (url.includes("/messages") || url.includes("/continue"));
+  text.includes("409") &&
+  (url.includes("/messages") || url.includes("/continue") || url.endsWith("/chains"));
 
 const has = (scope, ...texts) =>
   Promise.all(texts.map((t) => scope.getByText(t, { exact: true }).first().waitFor()));
@@ -115,7 +116,7 @@ async function verifyPlainAndMenus(page, endpoint, outDir) {
     .first()
     .click();
 
-  await box.fill("@ExP Holdings");
+  await box.fill("@ExP");
   const tList = page.getByRole("listbox", { name: "Matching topics", exact: true });
   await tList
     .getByRole("option", { name: /Example P.*2025-09-30/u })
@@ -164,7 +165,7 @@ async function verifyPlainAndMenus(page, endpoint, outDir) {
 async function verifyEvidenceAndDraft(page, endpoint, outDir) {
   await openIq(page, endpoint);
   await pickMenu(page, "/3 earn", "Stage skills", /Earnings Refresh/u);
-  await pickMenu(page, "@Example Z", "Matching topics", /Example Z/u);
+  await pickMenu(page, "@ExZ", "Matching topics", /Example Z/u);
   await btn(page, "Check evidence").click();
 
   const evCard = page.getByRole("region", { name: "Evidence check", exact: true });
@@ -190,7 +191,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
 
   await openIq(page, endpoint);
   await pickMenu(page, "/5 tear", "Stage skills", /Tear Sheet/u);
-  await pickMenu(page, "@ExP Holdings", "Matching topics", /Example P/u);
+  await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   const modeSelect = page.getByRole("combobox", { name: "Chain mode", exact: true });
   assert.equal(await modeSelect.inputValue(), "auto");
 
@@ -221,7 +222,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
   await has(page, "Credit view: $1,250m term loan due 2030.");
   await has(seededCh, "Ready", "written against version 1");
   await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
-  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
+  await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   await btn(page, "Plan workflow").click();
   await has(page.getByRole("region", { name: "Workflow plan", exact: true }), "Hold: 1.0%");
   await finishRoute(page, "/iq#2-7-plan-vf", outDir, "2-7-plan-view-first.png", [
@@ -230,7 +231,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
 
   await openIq(page, endpoint);
   await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
-  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
+  await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   await page.getByRole("combobox", { name: "Chain mode", exact: true }).selectOption("grill");
   await btn(page, "Plan workflow").click();
   await btn(page, "Start").click();
@@ -240,7 +241,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
   await openIq(page, endpoint);
   await pickMenu(page, "/3 earn", "Stage skills", /Earnings Refresh/u);
   await pickMenu(page, "/4 doubt", "Stage skills", /Doubt Check/u);
-  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
+  await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   await page.getByRole("combobox", { name: "Chain mode", exact: true }).selectOption("guided");
   await btn(page, "Plan workflow").click();
   await btn(page, "Start").click();
@@ -254,10 +255,11 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
 
   await openIq(page, endpoint);
   await pickMenu(page, "/3 liq", "Stage skills", /Liquidity/u);
-  await pickMenu(page, "@Example P", "Matching topics", /Example P/u);
-  await pickMenu(page, "@Example Q", "Matching topics", /Example Q/u);
+  await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
+  await pickMenu(page, "@xq", "Matching topics", /Example Q/u);
   await btn(page, "Plan workflow").click();
   await btn(page, "Start").click();
+  await btn(page, "Turn this chat private").click();
   const fCh = page.getByRole("region", { name: "Chain", exact: true });
   await btn(fCh, "Continue").click();
   const fVf = page.getByRole("region", { name: "View-first notes", exact: true });

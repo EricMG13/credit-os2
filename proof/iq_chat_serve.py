@@ -535,7 +535,7 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
     holds.worst_case_call = _test_price
     iq_runtime.check_live = _scripted_check_live
     if config.journey == "2-7":
-        setattr(iq_runtime, "REPORTED_ERRORS", frozenset({"scripted_error"}))
+        vars(iq_runtime)["REPORTED_ERRORS"] = frozenset({"scripted_error"})
     try:
         with make_server(
             config.root,
@@ -565,7 +565,7 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
                 server.shutdown()
                 worker.join()
     finally:
-        setattr(iq_runtime, "REPORTED_ERRORS", original_errors)
+        vars(iq_runtime)["REPORTED_ERRORS"] = original_errors
         iq_runtime.check_live = original_check_live
         holds.worst_case_call = previous_call
 
