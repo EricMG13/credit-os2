@@ -2353,10 +2353,8 @@ def _verify_delivered_attempt_seal(
     if review.get("response_sha256") != entry.sha256:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
     module_admitted = AdmittedSignalSet.from_bytes(auth_raw)
-    if (
-        module_admitted.signal_store_id not in (None, aggregate_admitted.signal_store_id)
-        or not set(module_admitted.items).issubset(aggregate_admitted.items)
-    ):
+    bad_store = module_admitted.signal_store_id not in (None, aggregate_admitted.signal_store_id)
+    if bad_store or not set(module_admitted.items).issubset(aggregate_admitted.items):
         raise SignalAuthorityRevoked("signal_authority_tampered")
 
 
