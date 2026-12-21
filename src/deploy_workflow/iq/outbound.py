@@ -379,15 +379,21 @@ def _bounded(value: str, limit: int) -> str:
     return oversized(len(value)) if len(value) > limit else value
 
 
-def _notify(notify: Notify, db: sqlite3.Connection, turn: Turn, sentence: str) -> None:
+def _notify(
+    notify: Notify, db: sqlite3.Connection, row_id: int, turn: Turn, sentence: str
+) -> None:
     savepoint = f"iq_notify_{token_hex(8)}"
     try:
         db.execute(f"SAVEPOINT {savepoint}")
-        changes_before = db.total_changes
         notify(db, turn, sentence)
         if not db.in_transaction:
             raise RuntimeError("notice writer ended its transaction")
-        if db.total_changes == changes_before:
+        recorded = db.execute(
+            "SELECT 1 FROM outbound_notice "
+            "WHERE outbound_log_id = ? AND session_id = ? AND sentence = ?",
+            (row_id, turn.session_id, sentence),
+        ).fetchone()
+        if recorded is None:
             raise RuntimeError("notice writer wrote no row")
         db.execute(f"RELEASE {savepoint}")
     except Exception as error:  # noqa: BLE001 -- fail closed: not_recorded, logged
@@ -474,7 +480,7 @@ def _authorise(
                 (row_id, turn.session_id, sentence, at),
             )
         else:
-            _notify(policy.notify, db, turn, sentence)
+            _notify(policy.notify, db, row_id, turn, sentence)
         db.execute("COMMIT")
     except sqlite3.Error as error:
         safelog.error_frames(_LOG, "authorise", error)

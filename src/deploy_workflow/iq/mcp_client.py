@@ -2,10 +2,14 @@
 
 import json
 import logging
+import math
+import queue
+import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Literal
 
 from deploy_workflow.iq import outbound, safelog
@@ -30,6 +34,10 @@ _JSON = "application/json"
 _STREAM = "text/event-stream"
 _ANNOTATION = "x-mcp-header"
 Code = Literal["fetch_refused", "unsupported_reply", "rpc_error", "bad_reply"]
+_DNS_WORKERS = 4
+_DNS_SEMAPHORE = threading.BoundedSemaphore(_DNS_WORKERS)
+_DNS_LOCK = threading.Lock()
+_DNS_THREADS: list[threading.Thread] = []
 
 
 class McpRefused(Exception):
@@ -48,12 +56,73 @@ class Wire:
     new_id: Callable[[], str]
 
 
+@dataclass
+class _DnsResult:
+    addrs: list[str] | None = None
+    error: BaseException | None = None
+
+
+_DNS_QUEUE: queue.Queue[tuple[str, webfetch.Resolver, _DnsResult, threading.Event]] = (
+    queue.Queue()
+)
+
+
 def wire() -> Wire:
     return Wire(webfetch.system_resolver, None, time.monotonic, lambda: uuid.uuid4().hex)
 
 
+def _reject_constant(token: str) -> Any:
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
+def _decimal_json(value: Decimal) -> str:
+    if not value.is_finite():
+        raise ValueError("non-finite decimal")
+    as_float = float(value)
+    if (
+        math.isfinite(as_float)
+        and Decimal(str(as_float)) == value
+        and value.is_signed() == (math.copysign(1.0, as_float) < 0)
+    ):
+        return json.dumps(as_float)
+    return str(value)
+
+
+def _canonical_scalar(value: object) -> str | None:
+    encoded: str | None = None
+    if value is None:
+        encoded = "null"
+    elif type(value) is bool:
+        encoded = "true" if value else "false"
+    elif type(value) is int:
+        encoded = str(value)
+    elif type(value) is float:
+        if not math.isfinite(value):
+            raise ValueError("non-finite float")
+        encoded = json.dumps(value)
+    elif type(value) is Decimal:
+        encoded = _decimal_json(value)
+    elif type(value) is str:
+        encoded = json.dumps(value, ensure_ascii=False)
+    return encoded
+
+
 def _canonical(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    scalar = _canonical_scalar(value)
+    if scalar is not None:
+        return scalar
+    if type(value) is list:
+        return "[" + ",".join(_canonical(item) for item in value) + "]"
+    if type(value) is dict:
+        for key in value:
+            if type(key) is not str:
+                raise TypeError("object key must be str")
+        items = sorted(value.items(), key=lambda pair: pair[0])
+        body = ",".join(
+            f"{json.dumps(key, ensure_ascii=False)}:{_canonical(item)}" for key, item in items
+        )
+        return "{" + body + "}"
+    raise TypeError(f"not JSON serialisable: {type(value).__name__}")
 
 
 def _canonical_reply(value: object) -> str:
@@ -64,6 +133,97 @@ def _canonical_reply(value: object) -> str:
 
 
 mcp_name = outbound.mcp_name
+
+
+def _dns_worker_loop() -> None:
+    while True:
+        host, resolver, box, done = _DNS_QUEUE.get()
+        try:
+            box.addrs = list(resolver(host))
+        except (OSError, UnicodeError, RuntimeError, ValueError, TypeError) as error:
+            box.error = error
+        finally:
+            _DNS_SEMAPHORE.release()
+            done.set()
+            _DNS_QUEUE.task_done()
+
+
+def _ensure_dns_workers() -> None:
+    with _DNS_LOCK:
+        _DNS_THREADS[:] = [thread for thread in _DNS_THREADS if thread.is_alive()]
+        while len(_DNS_THREADS) < _DNS_WORKERS:
+            thread = threading.Thread(
+                target=_dns_worker_loop,
+                name=f"iq-mcp-dns-{len(_DNS_THREADS)}",
+                daemon=True,
+            )
+            thread.start()
+            _DNS_THREADS.append(thread)
+
+
+def _resolve_with_deadline(
+    host: str, resolver: webfetch.Resolver, deadline: float, clock: Callable[[], float]
+) -> list[str]:
+    remaining = deadline - clock()
+    if remaining <= 0 or not _DNS_SEMAPHORE.acquire(timeout=remaining):
+        raise TimeoutError("DNS resolution timed out")
+    box = _DnsResult()
+    done = threading.Event()
+    queued = False
+    try:
+        if deadline - clock() > 0:
+            _ensure_dns_workers()
+            _DNS_QUEUE.put((host, resolver, box, done))
+            queued = True
+    finally:
+        if not queued:
+            _DNS_SEMAPHORE.release()
+    if not queued:
+        raise TimeoutError("DNS resolution timed out")
+    wait_for = deadline - clock()
+    if wait_for <= 0 or not done.wait(timeout=wait_for) or clock() > deadline:
+        raise TimeoutError("DNS resolution timed out")
+    if box.error is not None:
+        raise box.error
+    if box.addrs is None:
+        raise OSError("DNS resolution failed")
+    return box.addrs
+
+
+def _deadline_clock(clock: Callable[[], float], started_box: list[float]) -> Callable[[], float]:
+    def tracked() -> float:
+        now = clock()
+        if not started_box:
+            started_box.append(now)
+        return now
+
+    return tracked
+
+
+class _HeaderCheckedConnection:
+    def __init__(self, inner: Any, seen_ct: list[list[str]]) -> None:
+        self._inner = inner
+        self._seen_ct = seen_ct
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        body: Any = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        self._inner.request(method, url, body=body, headers=headers)
+
+    def getresponse(self) -> Any:
+        response = self._inner.getresponse()
+        raw_headers = getattr(response, "headers", None)
+        get_all = getattr(raw_headers, "get_all", None)
+        if callable(get_all):
+            self._seen_ct[:] = [list(get_all("Content-Type") or ())]
+        return response
+
+    def close(self) -> None:
+        self._inner.close()
 
 
 def _post(
@@ -83,29 +243,46 @@ def _post(
     payload = _canonical(
         {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
     ).encode("utf-8")
+    timeout_s = TOTAL_TIMEOUT_S
+    started_box: list[float] = []
+    tracked_clock = _deadline_clock(wire.clock, started_box)
+    seen_ct: list[list[str]] = []
+    inner_connect = wire.connect or webfetch._pinned_json_post_connection
+
+    def checked_connect(target: webfetch.ConnectionTarget) -> _HeaderCheckedConnection:
+        return _HeaderCheckedConnection(inner_connect(target), seen_ct)
+
+    def bounded_resolver(host: str) -> list[str]:
+        started = started_box[0] if started_box else tracked_clock()
+        return _resolve_with_deadline(host, wire.resolver, started + timeout_s, tracked_clock)
+
     sent = None
     try:
         sent = webfetch.post_json(
             server.url,
             payload,
             host_allowed=lambda host: host == server.host,
-            resolver=wire.resolver,
-            connect=wire.connect,
+            resolver=bounded_resolver,
+            connect=checked_connect,
             cap=MAX_REPLY,
             connect_timeout=SOCKET_TIMEOUT_S,
-            total_timeout=TOTAL_TIMEOUT_S,
-            clock=wire.clock,
+            total_timeout=timeout_s,
+            clock=tracked_clock,
             headers=headers,
         )
     except Exception as error:  # noqa: BLE001 -- fail closed: fetch_refused, logged
         safelog.error_frames(_LOG, "mcp request", error)
     if sent is None or sent[1] is None:
         raise McpRefused("fetch_refused")
+    if seen_ct and len(seen_ct[0]) != 1:
+        raise McpRefused("unsupported_reply")
     return request_id, sent[1], sent[2]
 
 
 def _media_type(content_type: str | None) -> str:
-    media = (content_type or "").split(";", 1)[0].strip(" \t").lower()
+    if content_type is None or "," in content_type:
+        raise McpRefused("unsupported_reply")
+    media = content_type.split(";", 1)[0].strip(" \t").lower()
     if media not in (_JSON, _STREAM):
         raise McpRefused("unsupported_reply")
     return media
@@ -161,13 +338,33 @@ def _is_response(message: dict[str, Any]) -> bool:
     raise McpRefused("bad_reply")
 
 
+def _json_value(value: object) -> bool:
+    try:
+        if type(value) is Decimal:
+            return value.is_finite()
+        if type(value) is list:
+            return all(_json_value(item) for item in value)
+        if type(value) is dict:
+            return all(
+                outbound.json_value(key) and _json_value(item) for key, item in value.items()
+            )
+        return outbound.json_value(value)
+    except RecursionError:
+        return False
+
+
 def _message(text: str) -> dict[str, Any]:
     try:
-        message = json.loads(text, object_pairs_hook=outbound.unique_json_object)
-    except ValueError:
+        message = json.loads(
+            text,
+            object_pairs_hook=outbound.unique_json_object,
+            parse_float=Decimal,
+            parse_constant=_reject_constant,
+        )
+    except (ValueError, RecursionError):
         pass
     else:
-        if type(message) is dict and outbound.json_value(message):
+        if type(message) is dict and _json_value(message):
             return message
     raise McpRefused("bad_reply")
 
