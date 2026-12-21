@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import logging
+import math
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -24,6 +28,9 @@ from deploy_workflow.iq import (
 from deploy_workflow.iq.chat_store import ChatStore
 
 _LOG = logging.getLogger(__name__)
+_FORK_TIMEOUT_S: Final[float] = 60.0
+_MAX_TIMEOUT_S: Final[float] = 86_400.0
+_DISCONNECT_S: Final[float] = 5.0
 ForkKind = Literal["edit", "regenerate", "branch"]
 
 DDL: tuple[str, ...] = (
@@ -273,17 +280,60 @@ def _create_pending(
         return int(row[0]), target, source.sdk_session_id, to_event_id
 
 
-def _mark_failed(store: ChatStore, fork_id: int, *, now: datetime) -> None:
+def _reconcile_outcome(
+    store: ChatStore, fork_id: int, *, now: datetime
+) -> Literal["ready", "failed"]:
+    with store.read() as db:
+        row = db.execute("SELECT state FROM forks WHERE id = ?", (fork_id,)).fetchone()
+        if row is not None and row[0] in ("ready", "failed"):
+            return "ready" if row[0] == "ready" else "failed"
     with store.write() as db:
         db.execute(
             "UPDATE forks SET state = 'failed', error_code = 'fork_failed', "
             "updated_at = ? WHERE id = ? AND state = 'pending'",
             (utc_text(now), fork_id),
         )
+        row = db.execute("SELECT state FROM forks WHERE id = ?", (fork_id,)).fetchone()
+        if row is not None and row[0] == "ready":
+            return "ready"
+        return "failed"
 
 
 def _deny_tool(_data: Any, _context: Any) -> dict[str, str]:
     return {"permissionDecision": "deny"}
+
+
+def _drain_disconnect_error(task: asyncio.Task[None]) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+async def _disconnect_forked(forked: runtime.IqSession, *, settled: bool) -> None:
+    task: asyncio.Task[None] | None = None
+    try:
+        task = asyncio.create_task(forked.disconnect())
+        task.add_done_callback(_drain_disconnect_error)
+        _, pending = await asyncio.wait({task}, timeout=_DISCONNECT_S)
+        if pending:
+            task.cancel()
+            await asyncio.sleep(0)
+            safelog.error_frames(
+                _LOG, "IQ fork disconnect failed", TimeoutError("disconnect timed out")
+            )
+            return
+        if task.cancelled():
+            raise asyncio.CancelledError
+        exc = task.exception()
+        if exc is not None:
+            safelog.error_frames(_LOG, "IQ fork disconnect failed", exc)
+    except asyncio.CancelledError as error:
+        if task is not None:
+            task.cancel()
+        safelog.error_frames(_LOG, "IQ fork disconnect failed", error)
+        if not settled:
+            raise
+    except Exception as error:  # noqa: BLE001 -- disconnect fail-open; fork state settled
+        safelog.error_frames(_LOG, "IQ fork disconnect failed", error)
 
 
 async def _fork_and_settle(
@@ -296,6 +346,7 @@ async def _fork_and_settle(
     fork_id, target, sdk_source_id, to_event_id = pending
     client = await deps.runtime.client_for(actor_id, target.model)
     forked = await client.fork_session(sdk_source_id, to_event_id, **options)
+    settled = False
     try:
         if forked.session_id == sdk_source_id:
             raise ValueError("Fork returned source SDK session id.")
@@ -307,31 +358,55 @@ async def _fork_and_settle(
             q = "UPDATE forks SET state='ready', updated_at=? WHERE id=? AND state='pending'"
             if db.execute(q, (utc_text(now), fork_id)).rowcount != 1:
                 raise RuntimeError("fork not pending")
+        settled = True
     finally:
-        try:
-            await forked.disconnect()
-        except Exception as error:  # noqa: BLE001 -- disconnect fail-open; fork state settled
-            safelog.error_frames(_LOG, "IQ fork disconnect failed", error)
+        await _disconnect_forked(forked, settled=settled)
 
 
-def fork(deps: ForkDeps, actor: Account, req: ForkRequest, *, now: datetime) -> ForkRecord:
+def _timeout_seconds(timeout: float | None) -> float:
+    value = _FORK_TIMEOUT_S if timeout is None else timeout
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ForkError("bad_ask")
+    if value <= 0:
+        raise ForkError("bad_ask")
+    cap = min(_MAX_TIMEOUT_S, threading.TIMEOUT_MAX)
+    if isinstance(value, int) and value > cap:
+        return cap
+    if not math.isfinite(value):
+        raise ForkError("bad_ask")
+    return min(float(value), cap)
+
+
+def fork(
+    deps: ForkDeps,
+    actor: Account,
+    req: ForkRequest,
+    *,
+    now: datetime,
+    timeout: float | None = None,
+) -> ForkRecord:
     """Fork an open owned session at an exclusive SDK event boundary."""
     gates.require("fork")
     _validate_request(req)
+    timeout_s = _timeout_seconds(timeout)
     _check_actor_owns(deps, actor, req.source_session_id)
     pending = _create_pending(deps, actor, req, now)
     fork_id, target, _, _ = pending
-    failed = False
+    outcome: Literal["ready", "failed"] = "ready"
+    future: concurrent.futures.Future[None] | None = None
     try:
         options = runtime.resume_options(
             target.model, (), deps.system, {"on_pre_tool_use": _deny_tool}, lambda _event: None
         )
-        deps.runtime.run(_fork_and_settle(deps, actor.id, pending, options, now)).result()
+        future = deps.runtime.run(_fork_and_settle(deps, actor.id, pending, options, now))
+        future.result(timeout=timeout_s)
     except Exception as error:  # noqa: BLE001 -- fork failures settle pending row as fork_failed
-        safelog.error_frames(_LOG, "IQ fork failed", error)
-        _mark_failed(deps.store, fork_id, now=now)
-        failed = True
-    if failed:
+        if future is not None and not future.done():
+            future.cancel()
+        outcome = _reconcile_outcome(deps.store, fork_id, now=now)
+        if outcome != "ready":
+            safelog.error_frames(_LOG, "IQ fork failed", error)
+    if outcome == "failed":
         raise ForkError("fork_failed")
     return ForkRecord(
         fork_id, req.source_session_id, target.id, req.kind, "ready", target.label, None

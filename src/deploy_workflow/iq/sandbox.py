@@ -123,6 +123,26 @@ def _aware(now: object) -> bool:
         return False
 
 
+def _validated_outputs(output: object, limit: int) -> tuple[str, tuple[drafts.NewDraft, ...]]:
+    if type(output) is not RunOutput:
+        raise SandboxRefused("bad_ask")
+    try:
+        text_bytes = len(output.text.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise SandboxRefused("bad_ask") from None
+    if text_bytes > limit:
+        raise SandboxRefused("bad_ask")
+    raw_files = tuple(output.files.items())
+    new_drafts = drafts.validate_many(
+        drafts.NewDraft(name, content, "sandbox") for name, content in raw_files
+    )
+    if len({draft.name for draft in new_drafts}) != len(new_drafts):
+        raise SandboxRefused("bad_ask")
+    if text_bytes + sum(len(draft.content) for draft in new_drafts) > limit:
+        raise SandboxRefused("bad_ask")
+    return output.text, new_drafts
+
+
 def handle(
     runner: Runner,
     place: drafts.Place,
@@ -151,14 +171,10 @@ def handle(
         raise drafts.Missing
     files = {draft.name: content for draft, content in resolved}
     output = runner.run(request.code, files, contract.limits)
-    if type(output) is not RunOutput:
-        raise SandboxRefused("bad_ask")
-    written = tuple(
-        drafts.write(place, drafts.NewDraft(name, content, "sandbox"), now=now)
-        for name, content in output.files.items()
-    )
+    text, new_drafts = _validated_outputs(output, contract.limits.output_bytes)
+    written = drafts.write_many(place, new_drafts, now=now)
     if any(draft.label == "private" for draft in written):
         label = "private"
     # Drafts are session-scoped. The release funnel checks the session's existing sources.
-    result = ToolResult(label, f"{NOT_CHECKED}\n\n{output.text}", (), "sandbox")
+    result = ToolResult(label, f"{NOT_CHECKED}\n\n{text}", (), "sandbox")
     return SandboxResult(result, written)
