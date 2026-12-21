@@ -202,6 +202,7 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
             "scripted", "scripted", str(accounts), {}
         )
         recorded["args"], recorded["kwargs"] = args, kwargs
+        recorded["errors"] = iq_runtime.REPORTED_ERRORS
         yield _FakeServer()
 
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "should-be-cleared")
@@ -209,11 +210,13 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
     monkeypatch.setattr(iq_chat_serve, "make_server", _record_make_server)
     original_call = holds.worst_case_call
     original_check_live = iq_runtime.check_live
+    original_errors = iq_runtime.REPORTED_ERRORS
 
     iq_chat_serve.main(_argv(root, accounts), stdin=io.StringIO(""))
 
     assert holds.worst_case_call is original_call
     assert iq_runtime.check_live is original_check_live
+    assert iq_runtime.REPORTED_ERRORS is original_errors
     assert "COPILOT_GITHUB_TOKEN" not in os.environ and "OPENAI_API_KEY" not in os.environ
     kwargs = recorded["kwargs"]
     assert kwargs["environ"] == {} and kwargs["sign_in"] is True and kwargs["port"] == 0
@@ -233,6 +236,10 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
             assert sessions.TOKEN.fullmatch(tokens[role])
             acct = sessions.session_account(db, tokens[role], now=datetime.now(UTC))
             assert acct is not None and acct.profile_type == expected
+    cfg = iq_chat_serve._ServeConfig(root, accounts, None, 0, "2-7", tokens)
+    iq_chat_serve._serve(cfg, io.StringIO(""))
+    assert recorded["errors"] == frozenset({"scripted_error"})
+    assert iq_runtime.REPORTED_ERRORS is original_errors
 
 
 def test_each_journey_has_its_own_spending_state(tmp_path: Path) -> None:

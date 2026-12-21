@@ -19,6 +19,11 @@ const ALLOW_409 = (text, url) =>
 
 const has = (scope, ...texts) =>
   Promise.all(texts.map((t) => scope.getByText(t, { exact: true }).first().waitFor()));
+const twoFrames = (p) =>
+  p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+const apiGet = (p, u) => p.context().request.get(u);
+const opt = (s, name) => s.getByRole("option", { name }).first();
+const rmChip = (c) => c.getByRole("button", { name: /^Remove /u }).first();
 const questionBox = (page) => page.getByRole("textbox", { name: "Question", exact: true });
 
 async function goto(page, url) {
@@ -85,11 +90,10 @@ async function assertNoForbiddenControls(page, pattern) {
 
 async function pickMenu(page, trigger, listName, optionRegex) {
   await questionBox(page).fill(trigger);
-  const box = page.getByRole("listbox", { name: listName, exact: true });
-  await box.getByRole("option", { name: optionRegex }).first().click();
+  await opt(page.getByRole("listbox", { name: listName, exact: true }), optionRegex).click();
 }
 
-async function verifyPlainAndMenus(page, endpoint, outDir) {
+async function verifyPlainAndMenus(page, endpoint, outDir, getCreates) {
   await openIq(page, endpoint);
   const box = questionBox(page);
   for (const plain of ["What is leverage?", "Contact email@example.com on 2026/09/30"]) {
@@ -99,66 +103,68 @@ async function verifyPlainAndMenus(page, endpoint, outDir) {
   await box.fill("What is a covenant?");
   await assertNoForbiddenControls(page, FORBIDDEN_PLAIN);
   await finishRoute(page, "/iq#2-7-plain", outDir, "2-7-plain-chat.png");
-
   await box.fill("/");
   const sList = page.getByRole("listbox", { name: "Stage skills", exact: true });
   await has(sList, "/0 Setup", "/1 Triage", "/2 Frame", "/3 Analysis", "/4 Challenge");
   await has(sList, "/5 Output", "/6 Monitor", "Sub-agent skills arrive in Slice 3.");
   await has(sList, "Sign-off is switched off.");
-  const bull = sList.getByRole("option", { name: /Bull And Bear/u }).first();
-  assert.equal(await bull.getAttribute("aria-disabled"), "true");
+  assert.equal(await opt(sList, /Bull And Bear/u).getAttribute("aria-disabled"), "true");
   await box.press("ArrowDown");
   await box.press("Tab");
   const chips = page.getByRole("list", { name: "Selected topics", exact: true });
   await chips.waitFor();
-  await chips
-    .getByRole("button", { name: /^Remove /u })
-    .first()
-    .click();
-
+  await rmChip(chips).click();
   await box.fill("@ExP");
   const tList = page.getByRole("listbox", { name: "Matching topics", exact: true });
-  await tList
-    .getByRole("option", { name: /Example P.*2025-09-30/u })
-    .first()
-    .waitFor();
-
+  await opt(tList, /Example P.*2025-09-30/u).waitFor();
   await box.fill("Compare @");
   await has(tList, "Issuers", "Watchlists", "Sectors", "Industries", "Markets");
-  await has(tList, "Example P", "Example Q", "Example Z", "No run", "Core Credit");
-  await has(tList, "Technology", "Software");
-  const mkt = tList.getByRole("option", { name: /Market topics are switched off/u }).first();
+  await has(tList, "Core Credit", "Technology", "Software");
+  await opt(tList, /Example Z.*No run/u).waitFor();
+  const opts = await tList.getByRole("option").allInnerTexts();
+  const at = (n) => opts.findIndex((t) => t.includes(`Example ${n}`));
+  assert.ok(at("P") >= 0 && at("Q") >= 0 && at("Z") > at("P") && at("Z") > at("Q"));
+  const mkt = opt(tList, /Market topics are switched off/u);
   assert.equal(await mkt.getAttribute("aria-disabled"), "true");
   assert.equal(await box.getAttribute("aria-expanded"), "true");
   assert.equal(await box.getAttribute("aria-autocomplete"), "list");
   assert.ok(await box.getAttribute("aria-controls"));
   const initialActive = await box.getAttribute("aria-activedescendant");
   assert.ok(initialActive);
-
   await box.evaluate((el) => {
     for (const key of ["Enter", "Escape"]) {
       el.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true }));
     }
     el.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", keyCode: 229, bubbles: true }));
   });
-  await tList.waitFor();
+  await twoFrames(page);
+  assert.equal(await tList.isVisible(), true);
+  assert.equal(await chips.count(), 0);
+  assert.equal(getCreates(), 0);
   await box.press("ArrowDown");
   assert.notEqual(await box.getAttribute("aria-activedescendant"), initialActive);
   await box.press("ArrowUp");
   assert.equal(await box.getAttribute("aria-activedescendant"), initialActive);
   await finishRoute(page, "/iq#2-7-menus", outDir, "2-7-slash-at-menus.png");
-
   await box.press("Escape");
   await tList.waitFor({ state: "detached" });
   assert.equal(await box.inputValue(), "Compare @");
-
+  await box.fill("/");
+  await sList.waitFor();
+  await twoFrames(page);
+  await box.press("Enter");
+  await chips.waitFor();
+  await twoFrames(page);
+  assert.equal(getCreates(), 0);
+  await rmChip(chips).click();
   await box.fill("Plain IME guard");
   await box.evaluate((el) => {
-    el.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
-    );
-    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
+    for (const o of [{ isComposing: true }, { keyCode: 229 }]) {
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ...o, bubbles: true }));
+    }
   });
+  await twoFrames(page);
+  assert.equal(getCreates(), 0);
   assert.equal(new URL(page.url()).pathname, "/iq");
 }
 
@@ -167,12 +173,10 @@ async function verifyEvidenceAndDraft(page, endpoint, outDir) {
   await pickMenu(page, "/3 earn", "Stage skills", /Earnings Refresh/u);
   await pickMenu(page, "@ExZ", "Matching topics", /Example Z/u);
   await btn(page, "Check evidence").click();
-
   const evCard = page.getByRole("region", { name: "Evidence check", exact: true });
   await has(evCard, "no run", "No retained run. Work from files or draft a run.");
   await btn(evCard, "Work from files (no run)").waitFor();
   await btn(evCard, "Draft a new run").click();
-
   const rdCard = page.getByRole("region", { name: "Run drafts", exact: true });
   await has(rdCard, "Example Z", "earnings_update", "Draft");
   const startLink = rdCard.getByRole("link", { name: "Open Start run", exact: true });
@@ -189,7 +193,6 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   const modeSelect = page.getByRole("combobox", { name: "Chain mode", exact: true });
   assert.equal(await modeSelect.inputValue(), "auto");
-
   await btn(page, "Plan workflow").click();
   const planCard = page.getByRole("region", { name: "Workflow plan", exact: true });
   await has(planCard, "Auto", "Hold: 16.0%");
@@ -213,7 +216,6 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await seededVf.getByLabel("Order of names", { exact: true }).fill("Example P over Example Q");
   await seededVf.getByLabel("What would change the view", { exact: true }).fill("Leverage > 5.0x");
   await btn(seededVf, "Save view-first").click();
-
   await has(page, "Credit view: $1,250m term loan due 2030.");
   await has(seededCh, "Ready", "written against version 1");
   await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
@@ -267,7 +269,8 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await has(fCh, "Ready", "Failed");
 }
 
-async function verifyPrivateWarning(page, endpoint, outDir) {
+async function verifyPrivateWarning(page, endpoint, outDir, getCreates) {
+  const before = getCreates();
   await openIq(page, endpoint);
   await questionBox(page).fill("Check 42.75");
   await btn(page, "Send").click();
@@ -285,11 +288,10 @@ async function verifyPrivateWarning(page, endpoint, outDir) {
 
   await btn(alert, "Send anyway").click();
   await has(page, "Checked 42.75 leverage reference.");
+  assert.equal(getCreates() - before, 1);
   assert.equal(page.url(), createdUrl, "Send anyway reuses auto-created session");
   const sid = createdUrl.split("/").pop();
-  const reply = await page
-    .context()
-    .request.get(new URL(`/connected/iq/sessions/${sid}`, endpoint).href);
+  const reply = await apiGet(page, new URL(`/connected/iq/sessions/${sid}`, endpoint).href);
   assert.equal(reply.status(), 200);
   const analystMsg = (await reply.json()).messages.find((m) => m.body === "Check 42.75");
   assert.ok(analystMsg?.flags.includes("private_figure_warning"));
@@ -309,19 +311,24 @@ const context = await server.context(browser, "admin");
 const guard = await installOfflineGuard(context);
 const errors = [];
 const page = await openPage(context, errors, ALLOW_409);
+let sessionCreates = 0;
+page.on("request", (req) => {
+  if (req.method() === "POST" && new URL(req.url()).pathname === "/connected/iq/sessions") {
+    sessionCreates += 1;
+  }
+});
+const getCreates = () => sessionCreates;
 
 try {
   await runGuarded(async () => {
-    const initReply = await page
-      .context()
-      .request.get(new URL("/connected/iq/sessions", server.endpoint).href);
+    const initReply = await apiGet(page, new URL("/connected/iq/sessions", server.endpoint).href);
     assert.equal(initReply.status(), 200);
     const seededSess = (await initReply.json()).sessions.find((s) => s.state === "open");
     assert.ok(seededSess, "Seeded drift chain session exists");
-    await verifyPlainAndMenus(page, server.endpoint, outDir);
+    await verifyPlainAndMenus(page, server.endpoint, outDir, getCreates);
     await verifyEvidenceAndDraft(page, server.endpoint, outDir);
     await verifyChainsAndViewFirst(page, server.endpoint, outDir, seededSess.id);
-    await verifyPrivateWarning(page, server.endpoint, outDir);
+    await verifyPrivateWarning(page, server.endpoint, outDir, getCreates);
   }, [guard]);
 } finally {
   await page.close();

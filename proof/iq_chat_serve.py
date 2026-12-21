@@ -284,10 +284,9 @@ def _seed_2_7(root: Path, accounts: Path, admin_id: int, base_bytes: int, now: d
     WatchlistStore(accounts).create(admin_acct, wl_form, now=now)
     rv_path = root / "_engine" / "proof-rv.xlsx"
     _write_rv_xlsx(rv_path)
-    desk = market.Desk(root)
-    desk.configure(market.Options(str(rv_path), enabled=True))
-    desk.refresh_due()
-    desk.close()
+    with closing(market.Desk(root)) as desk:
+        desk.configure(market.Options(str(rv_path), enabled=True))
+        desk.refresh_due()
 
     install.ensure(accounts, thesis.FAMILY)
     install.ensure(accounts, workflows_schema.FAMILY)
