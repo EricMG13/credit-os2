@@ -360,7 +360,8 @@ function useMonitorQuery({
   const queryMode = lens === "screener" ? screenerMode : "issuers";
   const rawSort = lens === "screener" ? view.screener.sort : undefined;
   const [activeSort, setActiveSort] = useState(rawSort);
-  if (!sameSort(activeSort, rawSort)) setActiveSort(rawSort);
+  const effectiveSort = sameSort(activeSort, rawSort) ? activeSort : rawSort;
+  if (effectiveSort !== activeSort) setActiveSort(effectiveSort);
   const baseKey = JSON.stringify([
     selection.scope,
     selection.reference,
@@ -380,14 +381,14 @@ function useMonitorQuery({
     async (signal: AbortSignal) => {
       if (unsupported) return undefined;
       const snapshotRevision = revision.current;
-      const spec = buildQuerySpec(snapshotRevision, selection, periodKey, queryMode, activeSort);
+      const spec = buildQuerySpec(snapshotRevision, selection, periodKey, queryMode, effectiveSort);
       const cellFilter = selection.filters.heatmap ? filterAst(selection.filters) : null;
       let reply = await queryWithRevisionRecovery(spec, cellFilter, refreshRevision, signal).catch(
         asHttpError,
       );
       // A scope or revision change can remove the field used by the previous Screener sort.
       if (
-        activeSort &&
+        effectiveSort &&
         reply instanceof CoverageHttpError &&
         reply.message === "field_not_available"
       ) {
@@ -403,9 +404,9 @@ function useMonitorQuery({
       if (revision.current !== reply.snapshotRevision) refreshRevision(reply.snapshotRevision);
       const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
       refreshedNotice.current = false;
-      return { ...reply, baseKey, queryMode, selection, activeSort, refreshed };
+      return { ...reply, baseKey, queryMode, selection, activeSort: effectiveSort, refreshed };
     },
-    [selection, baseKey, periodKey, queryMode, activeSort, refreshRevision, unsupported],
+    [selection, baseKey, periodKey, queryMode, effectiveSort, refreshRevision, unsupported],
   );
   const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const reloadRevision = useCallback<typeof refreshRevision>(
@@ -426,7 +427,7 @@ function useMonitorQuery({
     preview,
     view,
     queryMode,
-    activeSort,
+    activeSort: effectiveSort,
     baseKey,
     issuer,
     periodKey,

@@ -516,8 +516,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(queries.at(-1)).toContain('"snapshotRevision":"r2"');
     expect(click).toHaveBeenCalledTimes(1);
     await settle("Issuers");
-    for (const text of ["30 Sep 2024", "Proposed"])
-      expect(screen.getByText(text)).toBeVisible();
+    for (const text of ["30 Sep 2024", "Proposed"]) expect(screen.getByText(text)).toBeVisible();
     expect(screen.queryByText("Moody's")).toBeNull();
     const betaRow = screen.getByRole("row", { name: /Beta Corp/ });
     const ratingTrigger = within(betaRow).getByRole("button", { name: /B2.*30 Sep 2024/ });

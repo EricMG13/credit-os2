@@ -119,11 +119,15 @@ async function checkInstrumentIdentity(page, table) {
   assert.equal(await table.locator('[title^="instrument:"]').count(), 0);
 }
 
-async function checkCompositeRatings(page, tbl) {
+async function checkCompositeRatings(page, tbl, activeTab) {
   const headers = await tbl.getByRole("columnheader").allInnerTexts();
   const ratingIdx = headers.findIndex((text) => /Composite rating/.test(text));
   assert.ok(ratingIdx >= 0, "Composite rating column present");
-  const cellAt = (name) => tbl.getByRole("row", { name }).getByRole("cell").nth(ratingIdx);
+  const cellAt = (name) =>
+    tbl
+      .getByRole("row", { name })
+      .locator(':scope > [role="cell"], :scope > [role="rowheader"]')
+      .nth(ratingIdx);
   const dual = cellAt(/Alpha Corp/);
   const dualText = await dual.innerText();
   assert.match(dualText, /BB-/);
@@ -132,8 +136,7 @@ async function checkCompositeRatings(page, tbl) {
   const dualBtn = dual.getByRole("button", { name: /BB-.*15 Jun 2025/ });
   const lineBox = await dualBtn.boundingBox();
   assert.ok(lineBox && lineBox.height <= 36, "Single-line composite rating cell");
-  await page.keyboard.press("Shift");
-  await dualBtn.focus();
+  await dualBtn.hover();
   const tip = page.getByRole("tooltip");
   await tip.waitFor();
   assert.equal(await tbl.getByRole("tooltip").count(), 0, "Tooltip is portalled");
@@ -143,6 +146,7 @@ async function checkCompositeRatings(page, tbl) {
   assert.match(tipText, /S&P.*BB-.*Watch Neg.*15 Jun 2025/s);
   await page.keyboard.press("Escape");
   await tip.waitFor({ state: "detached" });
+  await activeTab.hover();
 
   const undated = cellAt(/Beta Holdings/);
   const undatedText = await undated.innerText();
@@ -279,7 +283,7 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       await ws.getByText("5 issuers", { exact: true }).waitFor();
       await exp.and(page.locator(":enabled")).waitFor();
       await activeTab.click();
-      await checkCompositeRatings(page, tbl);
+      await checkCompositeRatings(page, tbl, activeTab);
       await tbl.getByRole("checkbox", { name: "Select Alpha Corp", exact: true }).click();
       await cols.click();
       await checkPopoverStack(cols);

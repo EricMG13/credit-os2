@@ -81,7 +81,7 @@ function btn(label: string, onClick: Tap, disabled = false) {
 const MISSING_DATES = new Set(
   "|-|–|—|unclassified|nr|n/a|not stated|not supplied|not applicable|not calculated".split("|"),
 );
-const ISO_DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:T.*)?$/;
+const ISO_DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T.*)?)?)?$/;
 
 function parseIsoDate(raw: string): { key: [number, number, number]; text: string } | null {
   const [, yearText, monthText, dayText] = ISO_DATE.exec(raw) ?? [];
@@ -97,12 +97,18 @@ function parseIsoDate(raw: string): { key: [number, number, number]; text: strin
     };
   }
   if (monthText === undefined || day < 1 || day > 31) return null;
-  const probe = new Date(Date.UTC(year, month - 1, day));
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
   const valid =
     probe.getUTCFullYear() === year &&
     probe.getUTCMonth() === month - 1 &&
     probe.getUTCDate() === day;
   return valid ? { key: [year, month, day], text: `${yearText}-${monthText}-${dayText}` } : null;
+}
+
+function formatStatedDate(raw: string): string {
+  const parsed = parseIsoDate(raw);
+  return parsed ? dateText(parsed.text) : raw;
 }
 
 function latestStatedRatingDate(ratings: readonly AgencyRating[] | undefined): string | null {
@@ -134,7 +140,7 @@ function ratingCell(row: QueryRow, text: string, rankNote?: string, shaded = fal
         <span className="font-medium">{text}</span>
         {latestDate ? (
           <span className={cx("text-caption", !shaded && "text-text-small-strong")}>
-            {dateText(latestDate)}
+            {formatStatedDate(latestDate)}
           </span>
         ) : (
           <span className="sr-only">, date not stated</span>
@@ -151,7 +157,7 @@ function ratingCell(row: QueryRow, text: string, rankNote?: string, shaded = fal
         const rawDate = clean(a.date)?.trim() ?? "";
         const dateLabel = MISSING_DATES.has(rawDate.toLowerCase())
           ? "date not stated"
-          : dateText(rawDate);
+          : formatStatedDate(rawDate);
         const watchPart = watch ? ` · Watch ${watch}` : "";
         const line = `${serviceText(a.agency)} ${serviceText(a.symbol)}${watchPart} · ${dateLabel}`;
         return (
