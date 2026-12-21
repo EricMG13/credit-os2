@@ -148,6 +148,17 @@ def test_cr4_02_csv_and_tsv_extract_each_cell_independently(
     with cs.read() as db:
         assert scan(db, fd, 1, "4321.5") == wr(1, True)
 
+    with cs.write() as db:
+        sid2 = chat.new_session(db, 2, MOD, context_bytes=0, label="private", now=NOW).id
+        sid3 = chat.new_session(db, 3, MOD, context_bytes=0, label="private", now=NOW).id
+    _attach_private(cs, fd, sid2, "mid-quote.csv", b'Note,EBITDA "$1,250.50m",next\n')
+    _attach_private(cs, fd, sid3, "older-docx.txt", b"Dormant 6543.21\n")
+    for idx in range(10):
+        _attach_private(cs, fd, sid3, f"corrupt-{idx}.docx", b"not-a-zip")
+    with cs.read() as db:
+        assert scan(db, fd, 2, "1250.5") == wr(0, True)
+        assert scan(db, fd, 3, "6543.21") == wr(0, True)
+
 
 def test_cr4_03_empty_claim_set_blocks_second_save(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

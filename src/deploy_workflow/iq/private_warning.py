@@ -88,7 +88,9 @@ def _delimited_figures(body: str, delimiter: str) -> tuple[frozenset[str], bool]
         while i < n and text[i] not in (delimiter, "\n"):
             i += 1
         if i > start:
-            out.update(_figures(text[start:i]))
+            cell = text[start:i]
+            incomplete |= '"' in cell
+            out.update(_figures(cell))
         if i < n:
             i += 1
     return frozenset(out), incomplete
