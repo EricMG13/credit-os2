@@ -462,7 +462,7 @@ def _retain_review(path: Path, raw: bytes, run_dir: Path | None = None) -> None:
     if run_dir is None:
         _put(path, raw)
     else:
-        _put_inside(run_dir, path.relative_to(run_dir).as_posix(), raw)
+        _put_attempt_authority(run_dir, path, raw)
 
 
 def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> None:
@@ -2367,7 +2367,9 @@ def _verify_delivery_signal_seals(
         if origin := request.legacy_signal_origins.get(module):
             if entry.sha256 != origin.response_sha256:
                 raise SignalAuthorityRevoked("signal_authority_tampered")
-            cpos_history.verify_legacy_attempt(directory, module, entry.path, origin)
+            cpos_history.verify_legacy_attempt(
+                directory, module, Path(entry.path).as_posix(), origin
+            )
         else:
             _verify_delivered_attempt_seal(directory, entry, aggregate_admitted)
 
@@ -2712,6 +2714,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 deliver(delivery_manifest, staging)
                 verify_delivery(delivery_manifest, staging)
                 verify_admitted_signal(aggregate_admitted, verifier)
+            _verify_delivery_signal_seals(directory, delivery_request, aggregate_admitted)
+            if staging is not None:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 platform_io.replace(staging, destination)
         except SignalAuthorityRevoked:
