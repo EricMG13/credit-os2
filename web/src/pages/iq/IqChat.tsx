@@ -283,8 +283,7 @@ export function IqChat({
     setSyncedValue(loaded);
     if (loaded.ok) {
       const incoming = loaded.session;
-      const isFresh =
-        session === null || session.id !== incoming.id || incoming.rev >= session.rev;
+      const isFresh = session === null || session.id !== incoming.id || incoming.rev >= session.rev;
       if (isFresh) {
         setSession((prev) =>
           prev !== null && prev.id === incoming.id && incoming.rev < prev.rev ? prev : incoming,
@@ -699,7 +698,7 @@ export function IqChat({
     if (inflightRef.current !== null || wf.busy || sending) return;
     const tok = epochRef.current;
     const selVer = topicVerRef.current;
-    const selTopics = pickedTopics;
+    const selTopics = pickedTopicsRef.current;
     const selSkills = pickedSkills;
     const selTopicsKey = selectionKey(selTopics.map((t) => t.key));
     const put = (u: Partial<WfState> | ((w: WfState) => WfState)) => {
