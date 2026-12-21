@@ -128,6 +128,18 @@ def _cancel_all(waiters: set[asyncio.Future[None]] | None) -> None:
             waiter.cancel()
 
 
+async def _drain_self_cancel(task: asyncio.Task[Any]) -> None:
+    """Clear a pending self-cancellation if `client_for` exited before raising CancelledError."""
+    try:
+        await asyncio.sleep(0)
+    except asyncio.CancelledError:
+        if task.uncancel() > 0:
+            raise
+    else:
+        if task.uncancel() > 0:
+            raise asyncio.CancelledError
+
+
 def _track_wait(live: _Live, task: asyncio.Future[Any] | None) -> None:
     if task is not None and task not in live.waits:
         live.waits.append(task)
@@ -551,41 +563,33 @@ class Runner:
     async def _client_for(self, live: _Live) -> Any:
         if live.end.done():
             return None
-        with _sdk():
-            task = asyncio.ensure_future(self.runtime.client_for(live.account_id, live.model))
-        abandoned = False
-        drained = False
+        me = asyncio.current_task()
+        if me is None:
+            raise RuntimeError("An IQ client requires an asyncio task.")
+        active = True
+        cancelled_for_end = False
+        caught = False
 
-        def drain(done: asyncio.Future[Any]) -> None:
-            nonlocal drained
-            self._discard(done)
-            if not abandoned or drained:
-                return
-            drained = True
-            error = None if done.cancelled() else done.exception()
-            ours = isinstance(error, RuntimeDied) and live.terminating
-            if isinstance(error, Exception) and not ours:
-                _LOG.warning("IQ client acquisition failed late (%s).", _category(error))
+        def on_end(ended: asyncio.Future[_End]) -> None:
+            nonlocal cancelled_for_end
+            if active and not ended.cancelled():
+                cancelled_for_end = True
+                me.cancel()
 
-        self._track(task, drain)
-        retrieved = False
+        live.end.add_done_callback(on_end)
         try:
-            fs: set[asyncio.Future[Any]] = {task, live.end}
-            await asyncio.wait(fs, return_when=asyncio.FIRST_COMPLETED)
-            if live.end.done():
-                if not task.done():
-                    task.cancel()
-                    await asyncio.wait({task}, timeout=_FORCE_S)
-                return None
-            retrieved = True
             with _sdk():
-                return task.result()
+                return await self.runtime.client_for(live.account_id, live.model)
+        except asyncio.CancelledError:
+            caught = True
+            if cancelled_for_end and live.end.done() and me.uncancel() == 0:
+                return None
+            raise
         finally:
-            if not retrieved:
-                abandoned = True
-                task.cancel()
-                if task.done():
-                    drain(task)
+            active = False
+            live.end.remove_done_callback(on_end)
+            if cancelled_for_end and not caught:
+                await _drain_self_cancel(me)
 
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | _Retry | None:
         """Create or resume the SDK session, or reuse the one made on this same client."""
