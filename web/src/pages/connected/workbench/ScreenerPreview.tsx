@@ -201,24 +201,39 @@ const DIV_SW =
   );
 const LEGEND_CLS =
   "flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-1.5 text-caption text-text-small-strong";
+const RETRY_CLS = `${BTN} cursor-pointer border-border-hairline bg-surface-card text-text-primary hover:bg-surface-subtle`;
 const seqBg = (pct: number) =>
   `color-mix(in srgb, var(--color-text-link) ${String(pct)}%, transparent)`;
 
 function HeatmapLegend(p: {
   loading: boolean;
   mode: ScreenerMode;
+  heatmapMode: Exclude<HeatmapMode, "off">;
+  collectiveError?: string | null;
+  onRetryCollective?: () => void;
   heatmap: NonNullable<ReturnType<typeof computeScreenerHeatmap>>;
 }) {
   const noun = p.mode === "instruments" ? "instruments" : "issuers";
   const { cohortRowCount: n, basis, hasDirectional, hasSequential } = p.heatmap;
   const word = n === 1 ? noun.slice(0, -1) : noun;
-  const scope = basis === "selected" ? `selected ${word}` : `${word} in current view`;
-  const lead = `Relative · ${String(n)} ${scope}`;
-  const note = p.loading
-    ? "Relative · Loading…"
-    : n < 3
-      ? `${lead} · At least 3 comparable ${noun} required for shading`
-      : lead;
+  const isCol = p.heatmapMode === "collective";
+  const scope =
+    basis === "coverage"
+      ? `${word} across coverage`
+      : basis === "selected"
+        ? `selected ${word}`
+        : `${word} in current view`;
+  const lead = `${isCol ? "Collective" : "Relative"} · ${String(n)} ${scope}`;
+  const failed = isCol && Boolean(p.collectiveError);
+  const note = failed
+    ? "Collective · Coverage cohort could not be loaded"
+    : p.loading
+      ? isCol
+        ? "Collective · Loading coverage cohort…"
+        : "Relative · Loading…"
+      : n < 3
+        ? `${lead} · At least 3 comparable ${noun} required for shading`
+        : lead;
   const sw = (c: string, bg?: string) => {
     const style = bg ? { backgroundColor: bg } : undefined;
     return <span key={bg ?? c} aria-hidden="true" className={`${SW} ${c}`} style={style} />;
@@ -226,7 +241,12 @@ function HeatmapLegend(p: {
   return (
     <div role="region" aria-label="Heatmap legend" className={LEGEND_CLS}>
       <span className="tabular-nums">{note}</span>
-      {!p.loading && n >= 3 && (
+      {failed && p.onRetryCollective && (
+        <button type="button" onClick={p.onRetryCollective} className={RETRY_CLS}>
+          Retry
+        </button>
+      )}
+      {!failed && !p.loading && n >= 3 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           {hasDirectional && (
             <span className="inline-flex items-center gap-1">
@@ -256,6 +276,12 @@ export function ScreenerLens(
     initialPack?: ScreenerPackId;
     sort: SortSpec[];
     selectedIssuer?: string | null;
+    heatmapMode?: HeatmapMode;
+    onHeatmapMode?: (mode: HeatmapMode) => void;
+    collectiveRows?: readonly QueryRow[];
+    collectiveLoading?: boolean;
+    collectiveError?: string | null;
+    onRetryCollective?: () => void;
     onRevisionRefresh?: Parameters<typeof A.exportCoverageCsv>[2];
     onModeChange: (m: ScreenerMode) => void;
     onViewStateChange: (columns: string[], sort: SortSpec[]) => void;
@@ -264,7 +290,9 @@ export function ScreenerLens(
 ) {
   const [packId, setPackId] = useState<ScreenerPackId>(p.initialPack ?? "credit_overview");
   const [customIds, setCustomIds] = useState(p.columns);
-  const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>("off");
+  const [localHeatmap, setLocalHeatmap] = useState<HeatmapMode>("off");
+  const activeHeatmap = p.onHeatmapMode ? (p.heatmapMode ?? "off") : localHeatmap;
+  const setHeatmapMode = p.onHeatmapMode ?? setLocalHeatmap;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pending, setPending] = useState<Pending | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -298,9 +326,10 @@ export function ScreenerLens(
   const periodKey = p.periodKey ?? null;
   const sorted = P.sortScreenerRows(p.rows, usableSort, periodKey);
   const heatmap = computeScreenerHeatmap({
-    mode: heatmapMode,
+    mode: activeHeatmap,
     viewRows: sorted,
     selectedIds,
+    collectiveRows: p.collectiveRows ?? sorted,
     columns: cols,
     periodKey,
     unavailableIds: unavailable,
@@ -489,7 +518,7 @@ export function ScreenerLens(
         custom={customIds !== null}
         onMode={switchMode}
         onToggleCol={toggleCol}
-        heatmapMode={heatmapMode}
+        heatmapMode={activeHeatmap}
         onHeatmapMode={setHeatmapMode}
         extraControls={
           <button
@@ -507,7 +536,16 @@ export function ScreenerLens(
           </button>
         }
       />
-      {heatmap && <HeatmapLegend loading={Boolean(p.loading)} mode={p.mode} heatmap={heatmap} />}
+      {heatmap && activeHeatmap !== "off" && (
+        <HeatmapLegend
+          loading={Boolean(p.loading || p.collectiveLoading)}
+          mode={p.mode}
+          heatmapMode={activeHeatmap}
+          collectiveError={p.collectiveError}
+          onRetryCollective={p.onRetryCollective}
+          heatmap={heatmap}
+        />
+      )}
       {toast && (
         <div role="status" aria-live="polite" className={TOAST}>
           <span>{toast}</span>
