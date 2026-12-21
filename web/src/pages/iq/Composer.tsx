@@ -13,6 +13,7 @@ type Props = {
   running: boolean;
   stopping?: boolean;
   disabled?: boolean;
+  sendDisabled?: boolean;
   value?: string;
   onChange?: (text: string) => void;
   onSend: (text: string) => void;
@@ -27,6 +28,7 @@ export function Composer({
   running,
   stopping = false,
   disabled = false,
+  sendDisabled = false,
   value,
   onChange,
   onSend,
@@ -43,12 +45,13 @@ export function Composer({
   const busy = running || stopping;
 
   function update(next: string) {
+    if (disabled) return;
     if (value === undefined) setDraft(next);
     onChange?.(next);
   }
 
   function submit() {
-    if (busy || disabled) return;
+    if (busy || disabled || sendDisabled) return;
     const trimmed = text.trim();
     if (!trimmed) return;
     if (value === undefined) setDraft("");
@@ -132,7 +135,7 @@ export function Composer({
         )}
         <Button
           type="submit"
-          isDisabled={busy || disabled}
+          isDisabled={busy || disabled || sendDisabled}
           aria-describedby={busy ? noticeId : undefined}
         >
           Send
