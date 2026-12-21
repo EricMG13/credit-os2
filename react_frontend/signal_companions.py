@@ -39,9 +39,10 @@ _ABBREVIATIONS = (
     *("mrs", "ms", "dr", "vol", "sec", "ex", "art", "ch", "fig", "pg", "ref"),
     *("jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"),
 )
-_NOT_AFTER = ("[a-z]", *_ABBREVIATIONS)
 _SENTENCE_BREAK = re.compile(
-    r"(?<=[.!?])" + "".join(rf"(?<!(?i:\b{word})\.)" for word in _NOT_AFTER) + r"[ \t]+(?=[A-Z])"
+    r"(?<=[.!?])(?<!\b[A-Za-z]\.[A-Za-z]\.)"
+    + "".join(rf"(?<!(?i:\b{word})\.)" for word in _ABBREVIATIONS)
+    + r"[ \t]+(?=[A-Z])"
 )
 _REF_RE = re.compile(
     r"(?i)(?:^|\n|;\s*)\s*Basis\s*:[^\n]*|\b(?:sha256\s*:\s*)?"
