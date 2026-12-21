@@ -254,12 +254,26 @@ def _vfm_keys(vfm: Mapping[str, Any] | None) -> set[str]:
     }
 
 
+def _is_paused(
+    db: sqlite3.Connection, ch: cp.Chain, step: cp.ChainStep, vfm: Any, ci: int | None
+) -> bool:
+    missing = view_first.missing_points(
+        db,
+        owner_id=ch.owner_id,
+        required=step.required_points,
+        session_id=ch.session_id,
+        chain_id=ch.id,
+        thesis_version_id=ch.thesis_version_id,
+    )
+    return bool(set(missing) - _vfm_keys(vfm)) or (ch.mode == "grill" and ci != step.idx)
+
+
 def _preflight_continue(
     d: Deps, a: Account, ch: cp.Chain, meta: tuple[Any, bool, int | None, str | None, bool]
-) -> tuple[tuple[chat.Pin, ...], bool, tuple[str, ...]]:
+) -> tuple[tuple[chat.Pin, ...], bool, tuple[str, ...], bool]:
     vfm, ap, ci, sp, ack_warn = meta
     if (n := _runnable_step(ch)) is None:
-        return (), False, ()
+        return (), False, (), False
     tkeys = (n.topic_key,) if n.topic_key else ()
     _, pins, priv_pick = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, tkeys)
     rise = priv_pick or any(p.label != "public" for p in pins)
@@ -267,23 +281,15 @@ def _preflight_continue(
         if (cur := chains._load_chain(db, ch.id)).rev != ch.rev:
             raise cp.ChainRevisionConflict(cur.rev)
         found = chat.session(db, ch.session_id)
-        missing = view_first.missing_points(
-            db,
-            owner_id=ch.owner_id,
-            required=n.required_points,
-            session_id=ch.session_id,
-            chain_id=ch.id,
-            thesis_version_id=ch.thesis_version_id,
-        )
-        paused = bool(set(missing) - _vfm_keys(vfm)) or (ch.mode == "grill" and ci != n.idx)
+        paused = found.label == "public" and _is_paused(db, ch, n, vfm, ci)
         if found.label != "public" or paused:
-            return pins, priv_pick, ()
+            return pins, priv_pick, (), paused
         if rise:
             if not ap:
                 raise _e("label_would_rise")
-            return pins, priv_pick, ()
+            return pins, priv_pick, (), False
         flags = iq_chat._scan_private_warning(db, d, a.id, sp, ack_warn) if sp else ()
-    return pins, priv_pick, flags
+    return pins, priv_pick, flags, False
 
 
 def _post_continue(
@@ -302,10 +308,15 @@ def _post_continue(
         raise _e("invalid_request")
     ci = _int(b, "confirmStepIdx", req=False, lo=0)
     sp = _str(b, "stepPrompt", req=False, lim=iq_chat.MAX_TEXT)
+    if sp is not None:
+        with _iq_errors():
+            view_first._vtext(sp, field="step_prompt")
     try:
         if ch.rev != rev:
             raise cp.ChainRevisionConflict(ch.rev)
-        pins, priv_pick, flags = _preflight_continue(d, a, ch, (vfm, ap, ci, sp, ack_warn))
+        pins, priv_pick, flags, paused = _preflight_continue(
+            d, a, ch, (vfm, ap, ci, sp, ack_warn)
+        )
         seat, now = iq_chat._check_seat(d, a.id, found.model), d.clock()
         a = iq_chat._live_account(h, d, a)
         if not iq_chat.may_open_iq(a):
@@ -314,6 +325,13 @@ def _post_continue(
             if ((cur := chains._load_chain(db, cid)).owner_id, cur.session_id) != (a.id, sid):
                 raise LookupError("Not found.")
             if cur.rev != rev:
+                raise cp.ChainRevisionConflict(cur.rev)
+            if (
+                paused
+                and sp is not None
+                and (n := chains._next_runnable(cur.steps)) is not None
+                and not _is_paused(db, cur, n, vfm, ci)
+            ):
                 raise cp.ChainRevisionConflict(cur.rev)
             if vfm:
                 tv_id = cur.thesis_version_id
