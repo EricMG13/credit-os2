@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import logging
 import posixpath
@@ -23,7 +24,7 @@ _LOG = logging.getLogger(__name__)
 _TEXT = frozenset({".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml"})
 _SUPPORTED = _TEXT | frozenset({".xml", ".log", ".docx", ".pptx", ".html", ".htm"})
 _IO_ERR = (files.DamagedFile, EOFError, OSError, UnicodeDecodeError, ValueError)
-_PARSE_ERR = (RecursionError, RuntimeError, SyntaxError, zipfile.BadZipFile, zlib.error)
+_PARSE_ERR = (csv.Error, RecursionError, RuntimeError, SyntaxError, zipfile.BadZipFile, zlib.error)
 _UNREADABLE = _IO_ERR + _PARSE_ERR
 _NUM_RE = re.compile(
     r"(?<![0-9A-Za-z.])(?<![0-9],)(?P<cur>[$€£])?"
@@ -46,6 +47,23 @@ def _figures(text: str) -> frozenset[str]:
         norm = f"{w}.{f}" if f else w
         if len(norm.replace(".", "").lstrip("0")) >= 2 or m.group("cur") or m.group("unit"):
             out.add(norm)
+    return frozenset(out)
+
+
+def _file_figures(suffix: str, body: str) -> frozenset[str]:
+    if suffix not in (".csv", ".tsv"):
+        return _figures(body)
+    delimiter = "\t" if suffix == ".tsv" else ","
+    reader = csv.reader(
+        io.StringIO(body.removeprefix("\ufeff"), newline=""),
+        delimiter=delimiter,
+        skipinitialspace=(delimiter == ","),
+        strict=True,
+    )
+    out: set[str] = set()
+    for row in reader:
+        for cell in row:
+            out.update(_figures(cell))
     return frozenset(out)
 
 
@@ -107,7 +125,7 @@ def _extract(suffix: str, raw: bytes, limit: int) -> tuple[str, int]:
         if len(raw) > limit:
             raise ValueError("File exceeds extracted byte limit.")
         checked, html = len(raw), suffix in (".html", ".htm")
-        text = html_text.convert_html(raw).text if html else raw.decode("utf-8")
+        text = html_text.convert_html(raw).text if html else raw.decode("utf-8-sig")
     body_bytes = len(text.encode("utf-8"))
     if body_bytes > limit:
         raise ValueError("Extracted text exceeds size limit.")
@@ -156,6 +174,7 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
         try:
             raw = _read_verified(files_root, stored)
             body, used_bytes = _extract(suffix, raw, limit)
+            figs = _file_figures(suffix, body)
         except _UNREADABLE as exc:
             _LOG.warning("IQ private warning skipped unreadable file (%s).", type(exc).__name__)
             incomplete = True
@@ -163,5 +182,5 @@ def scan(db: sqlite3.Connection, files_root: Path, owner_id: int, text: str) -> 
                 total_bytes += limit
             continue
         total_bytes += used_bytes
-        matched.update(targets & _figures(body))
+        matched.update(targets & figs)
     return WarningResult(len(matched), incomplete)
