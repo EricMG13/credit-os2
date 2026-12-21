@@ -347,6 +347,7 @@ function useMonitorQuery({
   initialView?: SavedViewV2;
 }) {
   const revision = useRef(initialMeta.snapshotRevision);
+  const revisionEpoch = useRef(0);
   const [meta, setMeta] = useState(initialMeta);
   const refreshedNotice = useRef(false);
   const preview = meta.data.runStates.includes("Test preview");
@@ -374,17 +375,27 @@ function useMonitorQuery({
   const issuer = selection.filters.leaves.find((leaf) => leaf.field === "issuer.key");
   const periodKey = period.kind === "group" ? period.key : null;
   const refreshRevision = useCallback((next: string, freshMeta?: CoverageEnvelope<MetaPayload>) => {
-    revision.current = next;
-    setMeta((cur) => freshMeta ?? { ...cur, snapshotRevision: next });
+    if (next !== revision.current) {
+      revision.current = next;
+      revisionEpoch.current += 1;
+      setMeta((cur) => freshMeta ?? { ...cur, snapshotRevision: next });
+    } else if (freshMeta) setMeta(freshMeta);
     return true;
   }, []);
   const loadQuery = useCallback(
     async (signal: AbortSignal) => {
       if (unsupported) return undefined;
       const snapshotRevision = revision.current;
+      let expectedEpoch = revisionEpoch.current;
+      const onRefresh = (next: string, freshMeta?: CoverageEnvelope<MetaPayload>) => {
+        if (revisionEpoch.current !== expectedEpoch) return false;
+        refreshRevision(next, freshMeta);
+        expectedEpoch = revisionEpoch.current;
+        return true;
+      };
       const spec = buildQuerySpec(snapshotRevision, selection, periodKey, queryMode, effectiveSort);
       const cellFilter = selection.filters.heatmap ? filterAst(selection.filters) : null;
-      let reply = await queryWithRevisionRecovery(spec, cellFilter, refreshRevision, signal).catch(
+      let reply = await queryWithRevisionRecovery(spec, cellFilter, onRefresh, signal).catch(
         asHttpError,
       );
       // A scope or revision change can remove the field used by the previous Screener sort.
@@ -393,18 +404,22 @@ function useMonitorQuery({
         reply instanceof CoverageHttpError &&
         reply.message === "field_not_available"
       ) {
+        expectedEpoch = revisionEpoch.current;
         reply = await queryWithRevisionRecovery(
           { ...spec, snapshotRevision: revision.current, sort: undefined },
           cellFilter,
-          refreshRevision,
+          onRefresh,
           signal,
         ).catch(asHttpError);
       }
       if (reply instanceof CoverageHttpError) return reply;
       signal.throwIfAborted();
-      if (revision.current !== reply.snapshotRevision) refreshRevision(reply.snapshotRevision);
-      const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
-      refreshedNotice.current = false;
+      let refreshed = false;
+      if (revisionEpoch.current === expectedEpoch) {
+        if (revision.current !== reply.snapshotRevision) refreshRevision(reply.snapshotRevision);
+        refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
+        refreshedNotice.current = false;
+      }
       return { ...reply, baseKey, queryMode, selection, activeSort: effectiveSort, refreshed };
     },
     [selection, baseKey, periodKey, queryMode, effectiveSort, refreshRevision, unsupported],
@@ -420,6 +435,7 @@ function useMonitorQuery({
     [refreshRevision, retry],
   );
   const getRevision = useCallback(() => revision.current, []);
+  const getRevisionEpoch = useCallback(() => revisionEpoch.current, []);
   const markRefreshed = useCallback(() => {
     refreshedNotice.current = true;
   }, []);
@@ -438,6 +454,7 @@ function useMonitorQuery({
     retry,
     reloadRevision,
     getRevision,
+    getRevisionEpoch,
     markRefreshed,
   };
 }
@@ -638,7 +655,7 @@ function useCollectiveCohort({
   rows: readonly QueryRow[];
   updating: boolean;
 }) {
-  const { view, meta, queryMode, periodKey, getRevision, reloadRevision } = q;
+  const { view, meta, queryMode, periodKey, getRevision, getRevisionEpoch, reloadRevision } = q;
   const { selection, lens, unsupported } = view;
   const recRef = selection.reference.selector;
   const recKey = selectorKey(recRef);
@@ -667,17 +684,24 @@ function useCollectiveCohort({
 
   useEffect(() => {
     if (!needCollective || cached || error !== null) return;
+    const startRev = getRevision();
+    if (startRev !== meta.snapshotRevision) return;
+    const startEpoch = getRevisionEpoch();
     const controller = new AbortController();
     let handoff = false;
     const onRefresh = (next: string, freshMeta?: CoverageEnvelope<MetaPayload>) => {
+      if (getRevisionEpoch() !== startEpoch) {
+        handoff = getRevision() !== startRev;
+        return false;
+      }
       reloadRevision(next, freshMeta);
-      if (next !== meta.snapshotRevision) {
+      if (next !== startRev) {
         handoff = true;
         return false;
       }
       return true;
     };
-    const spec = monitorQuerySpec(getRevision(), {
+    const spec = monitorQuerySpec(startRev, {
       scope: ALL_COVERAGE,
       recommendationReference: recRef,
       periodKey,
@@ -686,8 +710,8 @@ function useCollectiveCohort({
     });
     void queryWithRevisionRecovery(spec, null, onRefresh, controller.signal)
       .then((reply) => {
-        if (controller.signal.aborted) return;
-        if (reply.snapshotRevision !== getRevision()) reloadRevision(reply.snapshotRevision);
+        if (controller.signal.aborted || getRevisionEpoch() !== startEpoch) return;
+        if (reply.snapshotRevision !== startRev) reloadRevision(reply.snapshotRevision);
         const resolvedKey = collectiveCacheKey(
           reply.snapshotRevision,
           queryMode,
@@ -707,7 +731,7 @@ function useCollectiveCohort({
         setErr(null);
       })
       .catch((cause: unknown) => {
-        if (controller.signal.aborted || handoff) return;
+        if (controller.signal.aborted || handoff || getRevision() !== startRev) return;
         const raw = cause instanceof Error ? cause.message.trim() : "";
         const message = raw.length > 0 ? raw : "Coverage cohort could not be loaded.";
         setErr({ key: collectiveKey, message });
@@ -722,6 +746,7 @@ function useCollectiveCohort({
     collectiveKey,
     meta.snapshotRevision,
     getRevision,
+    getRevisionEpoch,
     reloadRevision,
     recRef,
     recKey,

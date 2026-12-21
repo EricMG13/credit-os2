@@ -271,11 +271,26 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     }
   });
 
-  it("AK-CS5: reuses Collective, fetches/caches filtered, retries errors & 410", async () => {
+  it("AK-CS5: reuses Collective, fetches/caches filtered, retries errors & races", async () => {
+    const defer = () => {
+      let resolve!: (value: Response) => void;
+      const promise = new Promise<Response>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+    type Slot = { d: ReturnType<typeof defer>; sig?: AbortSignal | null };
+    type Q = { snapshotRevision?: string; mode?: string; filter?: unknown };
+    const tick = () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
     const queries: string[] = [];
     let fail = false;
-    let expire = false;
-    let advance = false;
+    let gate: { rev: string; mode: string; nextRev?: string } | null = null;
+    const held: Partial<Record<"load" | "col" | "next", Slot>> = {};
+    const expired = (currentRevision: string) =>
+      Response.json({ error: "snapshot_expired", currentRevision }, { status: 410 });
     const reply = (list: QueryRow[], snapshotRevision: string) => {
       const data = {
         rows: list,
@@ -300,15 +315,20 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
       if (url.endsWith("/connected/coverage/query")) {
         const body = typeof init?.body === "string" ? init.body : "";
         queries.push(body);
-        const isFiltered = body.includes("completeness.forecast");
-        let rev = body.includes('"snapshotRevision":"r2"') ? "r2" : "fixture";
-        if (body.includes('"snapshotRevision":"r3"') || (advance && !isFiltered)) rev = "r3";
-        if (isFiltered) return Promise.resolve(reply(heatRows.slice(0, 2), rev));
-        if (expire) {
-          expire = false;
-          const body410 = { error: "snapshot_expired", currentRevision: "r2" };
-          return Promise.resolve(Response.json(body410, { status: 410 }));
+        const q = JSON.parse(body) as Q;
+        const rev = q.snapshotRevision ?? "fixture";
+        const mode = q.mode ?? "issuers";
+        const isFiltered = Boolean(q.filter);
+        if (gate?.rev === rev && gate.mode === mode) {
+          const slot: Slot = { d: defer(), sig: init?.signal };
+          held[isFiltered ? "load" : "col"] = slot;
+          return slot.d.promise;
         }
+        if (gate?.nextRev === rev && isFiltered) {
+          held.next = { d: defer(), sig: init?.signal };
+          return held.next.d.promise;
+        }
+        if (isFiltered) return Promise.resolve(reply(heatRows.slice(0, 2), rev));
         const err = Response.json({ message: "" }, { status: 500 });
         return Promise.resolve(fail ? err : reply(heatRows, rev));
       }
@@ -318,9 +338,7 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     await screen.findByRole("row", { name: /Issuer 1/ });
     const unfiltered = queries.length;
     pick("Collective");
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await act(tick);
     expect(queries).toHaveLength(unfiltered);
     expect(legend()).toHaveTextContent("Collective · 5 issuers across coverage");
     pick("Off");
@@ -363,31 +381,79 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     expect(queries).toHaveLength(afterFilter + 3);
     pick("Off");
     pick("Collective");
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await act(tick);
     expect(queries).toHaveLength(afterFilter + 3);
-    expire = true;
-    fireEvent.click(screen.getByRole("button", { name: "Instruments" }));
-    await screen.findByText("Coverage snapshot refreshed");
-    await waitFor(() => {
-      expect(legend()).toHaveTextContent("Collective · 5 instruments across coverage");
-      expect(screen.queryByText("Updating view…")).toBeNull();
+    const raceSwitch = async (
+      btn: "Issuers" | "Instruments",
+      rev: string,
+      run: () => Promise<void>,
+      nextRev?: string,
+    ) => {
+      const mode = btn.toLowerCase();
+      gate = { rev, mode, nextRev };
+      Object.assign(held, { load: undefined, col: undefined, next: undefined });
+      fireEvent.click(screen.getByRole("button", { name: btn }));
+      expect(screen.queryByText("Coverage snapshot refreshed")).toBeNull();
+      await waitFor(() => {
+        expect(held.load && held.col).toBeTruthy();
+      });
+      await act(run);
+      if (nextRev) {
+        expect(held.next?.sig?.aborted).toBe(false);
+        await act(async () => {
+          held.next?.d.resolve(reply(heatRows.slice(0, 2), nextRev));
+          await tick();
+        });
+      }
+      await screen.findByText("Coverage snapshot refreshed");
+      await waitFor(() => {
+        expect(legend()).toHaveTextContent(`Collective · 5 ${mode} across coverage`);
+        expect(screen.queryByText("Updating view…")).toBeNull();
+      });
+    };
+    await raceSwitch("Instruments", "fixture", async () => {
+      held.col?.d.resolve(expired("r2"));
+      await tick();
+      expect(held.load?.sig?.aborted).toBe(true);
+      held.load?.d.resolve(reply(heatRows.slice(0, 2), "fixture"));
+      await tick();
     });
     const r2 = (b: string) => b.includes('"snapshotRevision":"r2"');
+    expect(queries).toHaveLength(afterFilter + 7);
     expect(queries.some((b) => r2(b) && b.includes("completeness.forecast"))).toBe(true);
-    const r2All = queries.filter((b) => {
-      const q = JSON.parse(b) as { snapshotRevision?: string; mode?: string; filter?: unknown };
-      return q.snapshotRevision === "r2" && q.mode === "instruments" && q.filter === null;
+    expect(queries.filter((b) => r2(b) && !b.includes("completeness.forecast"))).toHaveLength(1);
+    await raceSwitch("Issuers", "r2", async () => {
+      held.col?.d.resolve(reply(heatRows, "r3"));
+      await tick();
+      expect(held.load?.sig?.aborted).toBe(true);
+      held.load?.d.resolve(reply(heatRows.slice(0, 2), "r2"));
+      await tick();
     });
-    expect(r2All).toHaveLength(1);
-    advance = true;
-    fireEvent.click(screen.getByRole("button", { name: "Issuers" }));
-    await waitFor(() => {
-      expect(legend()).toHaveTextContent("Collective · 5 issuers across coverage");
-      expect(screen.queryByText("Updating view…")).toBeNull();
-    });
-    expect(queries.some((b) => b.includes('"snapshotRevision":"r3"'))).toBe(true);
+    const r3 = queries.filter((b) => b.includes('"snapshotRevision":"r3"'));
+    expect(queries).toHaveLength(afterFilter + 10);
+    expect(r3).toHaveLength(1);
+    expect(r3[0]).toContain("completeness.forecast");
+    await raceSwitch(
+      "Instruments",
+      "r3",
+      async () => {
+        held.load?.d.resolve(expired("r4"));
+        await tick();
+        expect(held.next).toBeDefined();
+        expect(held.col?.sig?.aborted).toBe(false);
+        held.col?.d.resolve(reply(heatRows.slice(0, 4), "r3"));
+        await tick();
+      },
+      "r4",
+    );
+    const firstR4 = queries.findIndex((b) => b.includes('"snapshotRevision":"r4"'));
+    expect(firstR4).toBeGreaterThan(-1);
+    expect(queries.slice(firstR4).some((b) => b.includes('"snapshotRevision":"r3"'))).toBe(false);
+    const beforeToggle = queries.length;
+    pick("Off");
+    pick("Collective");
+    await act(tick);
+    expect(queries).toHaveLength(beforeToggle);
   });
 });
 
