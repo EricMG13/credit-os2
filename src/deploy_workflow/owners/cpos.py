@@ -2361,7 +2361,10 @@ def _verify_delivered_attempt_seal(
 
 
 def _verify_delivery_signal_seals(
-    directory: Path, request: DeliveryRequest, aggregate_admitted: AdmittedSignalSet
+    directory: Path,
+    request: DeliveryRequest,
+    aggregate_admitted: AdmittedSignalSet,
+    execution: str = "host-session",
 ) -> None:
     if directory.is_symlink() or directory.is_junction():
         raise SignalAuthorityRevoked("signal_authority_symlink")
@@ -2374,10 +2377,11 @@ def _verify_delivery_signal_seals(
             )
         else:
             _verify_delivered_attempt_seal(directory, entry, aggregate_admitted)
-    try:
-        cpos_history.requests_signal_authority(directory)
-    except Refused as exc:
-        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+    if execution == "host-session":
+        try:
+            cpos_history.requests_signal_authority(directory)
+        except (Refused, OSError, ValueError) as exc:
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
 
 
 def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrator; events is one more observer
@@ -2706,7 +2710,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         staging: Path | None = None
         written_manifest: Path | None = None
         try:
-            _verify_delivery_signal_seals(directory, delivery_request, aggregate_admitted)
+            _verify_delivery_signal_seals(
+                directory, delivery_request, aggregate_admitted, request.execution
+            )
             _put(delivery_manifest, delivery_raw)
             written_manifest = delivery_manifest
             publication = delivery_files(delivery_manifest)
@@ -2719,7 +2725,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 deliver(delivery_manifest, staging)
                 verify_delivery(delivery_manifest, staging)
                 verify_admitted_signal(aggregate_admitted, verifier)
-            _verify_delivery_signal_seals(directory, delivery_request, aggregate_admitted)
+            _verify_delivery_signal_seals(
+                directory, delivery_request, aggregate_admitted, request.execution
+            )
             if staging is not None:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 platform_io.replace(staging, destination)

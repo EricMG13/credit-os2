@@ -13,9 +13,9 @@ import test_host_cp8_signal_authority as key
 from pytest import MonkeyPatch
 
 from deploy_workflow import handoff_contract as hc
-from deploy_workflow import workflow
 from deploy_workflow.library_index import report_completion
 from deploy_workflow.owners import cpos, cpos_history
+from deploy_workflow.workflow import WorkflowError, _put
 
 offline = host.offline
 Capture = pytest.CaptureFixture[str]
@@ -39,26 +39,23 @@ def _assert_stopped(step: host.Step, reason: str) -> None:
 @pytest.mark.parametrize("mode", ["interrupted", "parallel", "confined-review"])
 def test_host_seals(tmp_path: Path, capsys: Capture, monkeypatch: MonkeyPatch, mode: str) -> None:
     def interrupt(path: Path, _raw: bytes, module_id: str) -> bool:
-        assert module_id == "CP-0"
-        assert path.name == "1.request.json"
+        assert (module_id, path.name) == ("CP-0", "1.request.json")
         assert path.with_name("1.signal_authority.json").read_bytes() == key.EMPTY_AUTHORITY_BYTES
         assert not path.exists()
         raise RuntimeError("interrupted before retaining the request")
-
-    extra = ("CP-1A", "--parallel-modules", "2") if mode == "parallel" else ()
-    argv = host.host_argv(tmp_path, "--modules", "CP-1", *extra, "--no-library")
-    run = tmp_path / "out"
-    if mode == "interrupted":
-        with monkeypatch.context() as patch:
-            patch.setattr(cpos, "_retain_request", interrupt)
-            _assert_stopped(host.launch(argv, capsys), "interrupted before retaining the request")
-        assert not list(run.glob("requests/*/*/*.request.json"))
-    read_bytes = Path.read_bytes
 
     def read(path: Path) -> bytes:
         assert path != review_path, "read the CP-0 review through its run directory"
         return read_bytes(path)
 
+    extra = ("CP-1A", "--parallel-modules", "2") if mode == "parallel" else ()
+    argv = host.host_argv(tmp_path, "--modules", "CP-1", *extra, "--no-library")
+    run, read_bytes = tmp_path / "out", Path.read_bytes
+    if mode == "interrupted":
+        with monkeypatch.context() as patch:
+            patch.setattr(cpos, "_retain_request", interrupt)
+            _assert_stopped(host.launch(argv, capsys), "interrupted before retaining the request")
+        assert not list(run.glob("requests/*/*/*.request.json"))
     modules = ("CP-0", "CP-1", "CP-1A") if extra else key.MODULES
     with monkeypatch.context() as patch:
         for batch in (modules[:1], modules[1:]):
@@ -78,8 +75,7 @@ def test_host_seals(tmp_path: Path, capsys: Capture, monkeypatch: MonkeyPatch, m
 @pytest.mark.parametrize("raw", [FORGED_AUTHORITY, None, b"null", b'["signal_authority_sha256"]'])
 def test_invalid_attempt(pending: PendingAnswer, capsys: Capture, raw: bytes | None) -> None:
     argv, ask = pending
-    review = key._sidecar(ask.answer, "review")
-    bad_seal = raw in (None, FORGED_AUTHORITY)
+    review, bad_seal = key._sidecar(ask.answer, "review"), raw in (None, FORGED_AUTHORITY)
     path = key._sidecar(ask.answer, "signal_authority") if bad_seal else review
     if bad_seal:
         path.unlink()
@@ -98,42 +94,34 @@ def test_invalid_attempt(pending: PendingAnswer, capsys: Capture, raw: bytes | N
 def test_seal_refuses_link(pending: PendingAnswer, capsys: Capture, tmp_path: Path) -> None:
     argv, ask = pending
     ask.request_path.unlink()
-    authority = key._sidecar(ask.answer, "signal_authority")
-    authority.unlink()
-    target = tmp_path / "outside-run.json"
-    target.write_bytes(key.EMPTY_AUTHORITY_BYTES)
+    (authority := key._sidecar(ask.answer, "signal_authority")).unlink()
+    (target := tmp_path / "outside-run.json").write_bytes(key.EMPTY_AUTHORITY_BYTES)
     authority.symlink_to(target)
     with pytest.raises(hc.SignalAuthorityRevoked, match="^signal_authority_symlink$"):
         cpos._check_attempt_ancestors(ask.answer.parents[3], authority)
     _assert_stopped(host.launch(argv, capsys), "signal_authority_symlink")
     assert not ask.request_path.exists()
-    with pytest.raises(workflow.WorkflowError, match="^identity_mismatch$"):
-        workflow._put(authority, key.EMPTY_AUTHORITY_BYTES)
-    assert authority.is_symlink()
-    assert target.read_bytes() == key.EMPTY_AUTHORITY_BYTES
+    with pytest.raises(WorkflowError, match="^identity_mismatch$"):
+        _put(authority, key.EMPTY_AUTHORITY_BYTES)
+    assert authority.is_symlink() and target.read_bytes() == key.EMPTY_AUTHORITY_BYTES
 
 
 def test_attempt_reader_refuses_linked_parent(tmp_path: Path) -> None:
-    run, outside = tmp_path / "run", tmp_path / "outside"
-    run.mkdir()
-    outside.mkdir()
+    (run := tmp_path / "run").mkdir()
+    (outside := tmp_path / "outside").mkdir()
     (run / "requests").symlink_to(outside, target_is_directory=True)
-    folder = run / "requests" / "CP-0" / "fingerprint"
+    seal = run / "requests/CP-0/fingerprint/1.signal_authority.json"
     with pytest.raises(hc.SignalAuthorityRevoked, match="^signal_authority_symlink$"):
-        cpos._existing_attempt_authority(
-            folder / "1.signal_authority.json", folder / "1.review.json", cpos._AttemptCtx()
-        )
+        cpos._existing_attempt_authority(seal, seal.with_name("1.review.json"), cpos._AttemptCtx())
 
 
 def test_put_closes_fd_when_readback_fails(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    path = tmp_path / "retained.json"
-    workflow._put(path, b"retained")
-    workflow._put(path, b"retained")
+    _put(path := tmp_path / "retained.json", b"retained")
+    _put(path, b"retained")
     refuse_reader = Mock(side_effect=OSError("could not wrap the descriptor"))
-    with monkeypatch.context() as patch:
+    with monkeypatch.context() as patch, pytest.raises(WorkflowError, match="^identity_mismatch$"):
         patch.setattr(os, "fdopen", refuse_reader)
-        with pytest.raises(workflow.WorkflowError, match="^identity_mismatch$"):
-            workflow._put(path, b"retained")
+        _put(path, b"retained")
     fd, mode = refuse_reader.call_args.args
     assert (refuse_reader.call_count, mode) == (1, "rb")
     with pytest.raises(OSError) as closed:
@@ -143,18 +131,15 @@ def test_put_closes_fd_when_readback_fails(tmp_path: Path, monkeypatch: MonkeyPa
 
 
 def test_retained_handoff_with_seeded_signal_resumes_without_tamper(tmp_path: Path) -> None:
-    folder = tmp_path / "requests" / "CP-8" / "fingerprint"
-    folder.mkdir(parents=True)
-    authority = folder / "1.signal_authority.json"
-    review = folder / "1.review.json"
+    (folder := tmp_path / "requests" / "CP-8" / "fingerprint").mkdir(parents=True)
     response = b"Retained comparison"
     pinned_review = {
         "response_sha256": sha256(response).hexdigest(),
         "signal_authority_sha256": sha256(key.EMPTY_AUTHORITY_BYTES).hexdigest(),
         "issues": [],
     }
-    authority.write_bytes(key.EMPTY_AUTHORITY_BYTES)
-    review.write_text(json.dumps(pinned_review), encoding="utf-8")
+    (authority := folder / "1.signal_authority.json").write_bytes(key.EMPTY_AUTHORITY_BYTES)
+    (review := folder / "1.review.json").write_bytes(json.dumps(pinned_review).encode())
     item = hc.AdmittedSignalItem(1, "filing", "https://example.test/filing", False, 1, 1)
     seeded = hc.AdmittedSignalSet("store", (item,))
     verified: list[hc.AdmittedSignalSet] = []
@@ -172,7 +157,8 @@ def test_retained_handoff_with_seeded_signal_resumes_without_tamper(tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    "fault", ["unsealed", "unsealed-retry", "deleted", "deleted-retry", "wrong-response"]
+    "fault",
+    ["unsealed", "unsealed-retry", "deleted", "deleted-retry", "wrong-response", "scan-oserror"],
 )
 def test_seal_check(tmp_path: Path, capsys: Capture, monkeypatch: MonkeyPatch, fault: str) -> None:
     run, render = tmp_path / "out", cpos.deliver
@@ -184,18 +170,22 @@ def test_seal_check(tmp_path: Path, capsys: Capture, monkeypatch: MonkeyPatch, f
             if unsealed:
                 key._sidecar(ask.answer, "signal_authority").unlink()
             return key.BAD_ANSWER if rejected_first else host.canned(ask)
-        if fault == "unsealed" and ask.module == "CP-1":
+        if fault in ("unsealed", "scan-oserror") and ask.module == "CP-1":
             view.write_bytes(b"{}")
         return host.canned(ask)
 
     def change_seal(manifest: Path, staging: Path) -> Path:
         assert fault != "unsealed", "an unsealed selected attempt must stop before rendering"
         receipt = render(manifest, staging)
+        if fault == "scan-oserror":
+            assert manifest.is_file() and receipt.is_file() and view.is_file()
+            scan = Mock(side_effect=OSError("io failure"))
+            monkeypatch.setattr(cpos_history, "requests_signal_authority", scan)
+            return receipt
         if unsealed:
             return receipt
         (seal,) = run.glob("requests/CP-0/*/1.signal_authority.json")
-        review = seal.with_name("1.review.json")
-        verdict = json.loads(review.read_bytes())
+        verdict = json.loads((review := seal.with_name("1.review.json")).read_bytes())
         assert verdict["signal_authority_sha256"] == sha256(seal.read_bytes()).hexdigest()
         if rejected_first:
             assert verdict["issues"]
@@ -216,13 +206,12 @@ def test_seal_check(tmp_path: Path, capsys: Capture, monkeypatch: MonkeyPatch, f
         assert ran.last.code == 0, ran.last.err
         assert key._response(run, "CP-0").name == "2.response.md"
         assert cpos_history.run_signal_authority(run) == hc.AdmittedSignalSet()
-    else:
-        reason = INVALID_MANIFEST if fault == "wrong-response" else "signal_authority_missing"
-        _assert_stopped(ran.last, reason)
-        artifacts = ("deliveries", "delivery-*.json", "completed-*.json", "pending-deliveries/*")
-        for pattern in artifacts:
-            assert not list(run.glob(pattern)), pattern
-        assert not view.exists()
+        return
+    missing = fault not in ("wrong-response", "scan-oserror")
+    _assert_stopped(ran.last, "signal_authority_missing" if missing else INVALID_MANIFEST)
+    for pattern in ("deliveries", "delivery-*.json", "completed-*.json", "pending-deliveries/*"):
+        assert not list(run.glob(pattern)), pattern
+    assert not view.exists()
 
 
 def test_windows_legacy_path(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -235,17 +224,21 @@ def test_windows_legacy_path(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     verify = Mock()
     monkeypatch.setattr(cpos, "Path", PureWindowsPath)
     monkeypatch.setattr(cpos_history, "verify_legacy_attempt", verify)
-    cpos._verify_delivery_signal_seals(tmp_path, request, hc.AdmittedSignalSet())
+    (old := tmp_path / "requests" / "CP-0" / "old-fp").mkdir(parents=True)
+    digest = sha256(key.EMPTY_AUTHORITY_BYTES).hexdigest()
+    (old / "1.review.json").write_bytes(json.dumps({"signal_authority_sha256": digest}).encode())
+    admitted = hc.AdmittedSignalSet()
+    cpos._verify_delivery_signal_seals(tmp_path, request, admitted, "live-provider")
     verify.assert_called_once_with(tmp_path, "CP-0", path.replace("\\", "/"), origin)
+    with pytest.raises(hc.SignalAuthorityRevoked, match="^signal_authority_missing$"):
+        cpos._verify_delivery_signal_seals(tmp_path, request, admitted, "host-session")
 
 
 @pytest.mark.parametrize("relative", ["requests", "requests/CP-0"])
 def test_seal_refuses_linked_ancestor(tmp_path: Path, capsys: Capture, relative: str) -> None:
     argv = host.host_argv(tmp_path, "--modules", "CP-1", "--no-library")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    link = tmp_path / "out" / relative
-    link.parent.mkdir(parents=True)
+    (outside := tmp_path / "outside").mkdir()
+    (link := tmp_path / "out" / relative).parent.mkdir(parents=True)
     link.symlink_to(outside, target_is_directory=True)
     _assert_stopped(host.launch(argv, capsys), "signal_authority_symlink")
     assert not list(outside.iterdir())
