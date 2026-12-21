@@ -58,8 +58,8 @@ type PendingPrivate = {
   created: boolean;
   warn?: { matchedCount: number; scanIncomplete: boolean };
 };
-type BoundEv = { issuerKey: string; reply: V2.EvidenceReply };
-type BoundPlan = { issuerKey: string | null; topicsKey: string | null; reply: V2.ChainPlanReply };
+type BoundEv = { topicsKey: string; reply: V2.EvidenceReply };
+type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply };
 const INIT_WF = {
   chains: null as { id: string; items: readonly V2.ChainReply[] } | null,
   drafts: null as { id: string; items: readonly V2.RunDraftReply[] } | null,
@@ -93,6 +93,9 @@ const defaultNavigate = (path: string) => {
 
 const stripToken = (t: string, a: number, b: number) =>
   !t.slice(0, a).trim() && !t.slice(b) ? "" : t.slice(0, a) + t.slice(b);
+
+const selectionKey = (keys: readonly string[]) =>
+  [...new Set(keys.filter(Boolean))].sort().join("\0");
 
 function makeTurn(
   id: number,
@@ -216,7 +219,11 @@ export function IqChat({
   const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
   const [composerText, setComposerText] = useState("");
   const [pickedTopics, setPickedTopics] = useState<readonly PickedTopic[]>([]);
+  const pickedTopicsRef = useRef<readonly PickedTopic[]>([]);
   const [pickedSkills, setPickedSkills] = useState<readonly PickedSkill[]>([]);
+  useEffect(() => {
+    pickedTopicsRef.current = pickedTopics;
+  }, [pickedTopics]);
   const [menuState, setMenuState] = useState<{ open: boolean; activeOptionId?: string }>({
     open: false,
   });
@@ -275,11 +282,18 @@ export function IqChat({
   if (reloadReq !== null && loaded && loaded.id === reloadReq.id && loaded !== syncedValue) {
     setSyncedValue(loaded);
     if (loaded.ok) {
-      setSession(loaded.session);
-      setDeltas((prev) => prev.filter((item) => item.seq > loaded.session.lastSeq));
-      if (!loaded.session.messages.some((msg) => msg.draft)) setStopping(false);
-      if (!loaded.session.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
-        setSummarisingState(false);
+      const incoming = loaded.session;
+      const isFresh =
+        session === null || session.id !== incoming.id || incoming.rev >= session.rev;
+      if (isFresh) {
+        setSession((prev) =>
+          prev !== null && prev.id === incoming.id && incoming.rev < prev.rev ? prev : incoming,
+        );
+        setDeltas((prev) => prev.filter((item) => item.seq > incoming.lastSeq));
+        if (!incoming.messages.some((msg) => msg.draft)) setStopping(false);
+        if (!incoming.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
+          setSummarisingState(false);
+        }
       }
     } else if (loaded.failure.error === "iq_unavailable") {
       setIqOff({ reason: loaded.failure.reason });
@@ -476,17 +490,17 @@ export function IqChat({
     return true;
   }
 
-  function applyPickedTopics(next: readonly PickedTopic[]) {
+  function updatePickedTopics(derive: (prev: readonly PickedTopic[]) => readonly PickedTopic[]) {
+    const next = derive(pickedTopicsRef.current);
+    if (next === pickedTopicsRef.current) return;
+    pickedTopicsRef.current = next;
     topicVerRef.current += 1;
-    const nextKey = next[0]?.key ?? null;
-    const nextTopicsKey = next.map((t) => t.key).join("\0");
+    const nextTopicsKey = selectionKey(next.map((t) => t.key));
     setPickedTopics(next);
     setWf((w) => {
-      const ev = w.ev && w.ev.issuerKey === nextKey ? w.ev : null;
+      const ev = w.ev && w.ev.topicsKey === nextTopicsKey ? w.ev : null;
       const plan =
-        w.plan &&
-        (w.plan.issuerKey === null ||
-          (w.plan.issuerKey === nextKey && w.plan.topicsKey === nextTopicsKey))
+        w.plan && (w.plan.topicsKey === null || w.plan.topicsKey === nextTopicsKey)
           ? w.plan
           : null;
       return ev === w.ev && plan === w.plan ? w : { ...w, ev, plan };
@@ -513,7 +527,7 @@ export function IqChat({
     }
     if (opts.clearComposer) {
       setComposerText((prev) => (prev.trim() === text ? "" : prev));
-      applyPickedTopics([]);
+      updatePickedTopics((prev) => (prev.length ? [] : prev));
       setPickedSkills([]);
     }
     setSession((prev) => {
@@ -675,7 +689,7 @@ export function IqChat({
       setSession(null);
       setDeltas([]);
       setComposerText("");
-      applyPickedTopics([]);
+      updatePickedTopics((prev) => (prev.length ? [] : prev));
       setPickedSkills([]);
     }
     navigate("/iq");
@@ -684,6 +698,10 @@ export function IqChat({
   async function runWfAct(a: WorkflowAction, accept: boolean) {
     if (inflightRef.current !== null || wf.busy || sending) return;
     const tok = epochRef.current;
+    const selVer = topicVerRef.current;
+    const selTopics = pickedTopics;
+    const selSkills = pickedSkills;
+    const selTopicsKey = selectionKey(selTopics.map((t) => t.key));
     const put = (u: Partial<WfState> | ((w: WfState) => WfState)) => {
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
@@ -719,13 +737,17 @@ export function IqChat({
       return r.chain;
     };
     const vfCh = a.kind === "vf" ? chains.find((x) => x.id === a.chainId) : undefined;
-    const t0 = pickedTopics[0];
+    const t0 = selTopics[0];
     const dk = t0?.key ?? chains[0]?.steps[0]?.topicKey;
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
     if ((a.kind === "check" && !t0) || (a.kind === "draft" && !dk) || (a.kind === "vf" && !sid0))
       return;
+    if (a.kind === "check" && selTopics.length !== 1) {
+      put({ err: "Select one topic to check evidence." });
+      return;
+    }
     const needPick = ["plan", "files", "gap"].includes(a.kind);
-    if (needPick && (!pickedSkills.length || !pickedTopics.length)) {
+    if (needPick && (!selSkills.length || !selTopics.length)) {
       put({ err: "Select at least one skill and topic first." });
       return;
     }
@@ -745,17 +767,23 @@ export function IqChat({
       }
       if (a.kind === "continue") upCh(await cont(a.chain));
       else if (a.kind === "check" && t0) {
-        const checkedKey = t0.key;
-        const selVer = topicVerRef.current;
-        const ev = await V2.checkEvidence(sid, { issuerKey: checkedKey });
+        if (topicVerRef.current !== selVer) {
+          shouldNav = true;
+          return;
+        }
+        const ev = await V2.checkEvidence(sid, { issuerKey: t0.key });
         if (epochRef.current !== tok) return;
         if (topicVerRef.current === selVer) {
-          put({ ev: { issuerKey: checkedKey, reply: ev }, plan: null });
+          put({ ev: { topicsKey: selTopicsKey, reply: ev }, plan: null });
         }
       } else if (a.kind === "draft" && dk) {
-        const p0 = pickedSkills.some((s) => s.id.startsWith("earnings")) ? "earnings_update" : null;
-        const p1 = pickedSkills.some((s) => s.id === "covenants") ? "covenant_refinancing" : null;
-        const p2 = pickedSkills.some((s) => s.id === "relative-value") ? "relative_value" : null;
+        if (t0 && topicVerRef.current !== selVer) {
+          shouldNav = true;
+          return;
+        }
+        const p0 = selSkills.some((s) => s.id.startsWith("earnings")) ? "earnings_update" : null;
+        const p1 = selSkills.some((s) => s.id === "covenants") ? "covenant_refinancing" : null;
+        const p2 = selSkills.some((s) => s.id === "relative-value") ? "relative_value" : null;
         const purpose = p0 ?? p1 ?? p2 ?? "lite_credit_assessment";
         const d = await V2.createRunDraft(sid, { issuerKey: dk, purpose });
         if (epochRef.current !== tok) return;
@@ -770,15 +798,19 @@ export function IqChat({
         put({ vf: null });
         if (vfCh) upCh(await cont(vfCh));
       } else {
+        if (a.kind !== "start" && a.kind !== "rerun" && topicVerRef.current !== selVer) {
+          shouldNav = true;
+          return;
+        }
         const src = a.kind === "start" ? a.plan : a.kind === "rerun" ? a.chain : null;
         const ev = a.kind === "files" ? "use_files" : a.kind === "gap" ? "use_run_with_gap" : null;
         const st = src?.steps;
-        const tp = st ? st.map((s) => s.topicKey ?? "") : pickedTopics.map((t) => t.key);
+        const tp = st ? st.map((s) => s.topicKey ?? "") : selTopics.map((t) => t.key);
         const topics = [...new Set(tp.filter(Boolean))];
-        const planIssuerKey = tp.find(Boolean) ?? "";
-        const evForTopic = wf.ev && wf.ev.issuerKey === planIssuerKey ? wf.ev.reply : null;
+        const planTopicsKey = selectionKey(topics);
+        const evForTopic = wf.ev && wf.ev.topicsKey === planTopicsKey ? wf.ev.reply : null;
         const b = {
-          skills: [...new Set(st ? st.map((s) => s.skillId) : pickedSkills.map((s) => s.id))],
+          skills: [...new Set(st ? st.map((s) => s.skillId) : selSkills.map((s) => s.id))],
           topics,
           mode: src?.mode ?? wf.mode,
           evidenceOutcome: ev ?? src?.evidenceOutcome ?? evForTopic?.outcome,
@@ -788,14 +820,12 @@ export function IqChat({
           const ap = accept || undefined;
           upCh(await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap }), true);
         } else {
-          const selVer = topicVerRef.current;
           const plan = await V2.planChain(sid, b);
           if (epochRef.current !== tok) return;
           if (a.kind === "rerun" || topicVerRef.current === selVer) {
             put({
               plan: {
-                issuerKey: a.kind === "rerun" ? null : planIssuerKey,
-                topicsKey: a.kind === "rerun" ? null : pickedTopics.map((t) => t.key).join("\0"),
+                topicsKey: a.kind === "rerun" ? null : planTopicsKey,
                 reply: plan,
               },
             });
@@ -851,8 +881,8 @@ export function IqChat({
   function handlePick(item: PickedTopic | PickedSkill, a: number, b: number) {
     if ("stage" in item) {
       setPickedSkills((prev) => (prev.some((x) => x.id === item.id) ? prev : [...prev, item]));
-    } else if (!pickedTopics.some((x) => x.key === item.key)) {
-      applyPickedTopics([...pickedTopics, item]);
+    } else {
+      updatePickedTopics((prev) => (prev.some((x) => x.key === item.key) ? prev : [...prev, item]));
     }
     setComposerText((prev) => stripToken(prev, a, b));
   }
@@ -975,13 +1005,10 @@ export function IqChat({
     );
   }
   const locked = continuing || summarising || pendingPrivate !== null || wf.priv !== null;
-  const activeIssuerKey = pickedTopics[0]?.key ?? null;
-  const activeTopicsKey = pickedTopics.map((t) => t.key).join("\0");
-  const activeEv = wf.ev && wf.ev.issuerKey === activeIssuerKey ? wf.ev.reply : null;
+  const activeTopicsKey = selectionKey(pickedTopics.map((t) => t.key));
+  const activeEv = wf.ev && wf.ev.topicsKey === activeTopicsKey ? wf.ev.reply : null;
   const activePlan =
-    wf.plan &&
-    (wf.plan.issuerKey === null ||
-      (wf.plan.issuerKey === activeIssuerKey && wf.plan.topicsKey === activeTopicsKey))
+    wf.plan && (wf.plan.topicsKey === null || wf.plan.topicsKey === activeTopicsKey)
       ? wf.plan.reply
       : null;
 
@@ -1096,7 +1123,11 @@ export function IqChat({
           onPick={handlePick}
           onRemove={(kind, k) => {
             if (kind === "skill") setPickedSkills((p) => p.filter((x) => x.id !== k));
-            else applyPickedTopics(pickedTopics.filter((x) => x.key !== k));
+            else {
+              updatePickedTopics((prev) =>
+                prev.some((x) => x.key === k) ? prev.filter((x) => x.key !== k) : prev,
+              );
+            }
           }}
           onSessionError={handleAttachError}
         />

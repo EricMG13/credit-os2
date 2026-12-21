@@ -5,47 +5,38 @@ import { IqChat } from "./IqChat";
 import * as H from "./iqTestHelpers";
 
 const BASE = `/connected/iq/sessions/${H.TEST_SID}`;
-const SKILL: V2.SkillItem = {
-  id: "eq",
-  stage: 3,
-  name: "eq",
-  blurb: "R",
-  mode: "read",
-  topicScope: "one",
-  requiresEvidenceCheck: true,
-  viewFirstPoints: ["d"],
-  available: true,
-  slice: 2,
-  unavailableReason: null,
-};
-const READY = { status: "ready" as const, items: [] };
-const MKT = { available: false, reason: null, items: [] };
-const TOPICS: V2.TopicsReply = {
-  issuers: [
-    { key: "id:a", name: "Issuer Alpha", asOf: null, hasRun: false },
-    { key: "id:b", name: "Issuer Beta", asOf: null, hasRun: false },
-  ],
-  watchlists: [],
-  sectors: READY,
-  industries: READY,
-  markets: MKT,
-};
-const NO_RUN: V2.EvidenceReply = {
-  outcome: "use_files",
-  label: "no run",
-  offers: ["use_files", "draft_run"],
-  gaps: [],
-  runFolder: null,
-};
-const PLAN: V2.ChainPlanReply = {
-  planKey: "k".repeat(64),
-  mode: "auto",
-  thesisVersionId: 1,
-  evidenceOutcome: "use_run",
-  holdPercent: "24.0%",
-  fitsBudget: true,
-  steps: [{ idx: 0, skillId: "eq", topicKey: "id:b", dependsOn: [], stepHoldPercent: "24.0%" }],
-};
+const SID2 = "22222222222222222222222222222222";
+const SK0 = { id: "eq", stage: 3, name: "eq", blurb: "R", mode: "read" as const };
+const SK1 = { ...SK0, topicScope: "one" as const, requiresEvidenceCheck: true, slice: 2 };
+const SK2 = { ...SK1, viewFirstPoints: ["d"], available: true };
+const SKILL: V2.SkillItem = { ...SK2, unavailableReason: null };
+const R = { status: "ready" as const, items: [] };
+const M = { available: false, reason: null, items: [] };
+const ISS = [
+  { key: "id:a", name: "Issuer Alpha", asOf: null, hasRun: false },
+  { key: "id:b", name: "Issuer Beta", asOf: null, hasRun: false },
+];
+const TP: V2.TopicsReply = { issuers: ISS, watchlists: [], sectors: R, industries: R, markets: M };
+const E0 = { outcome: "use_files" as const, label: "no run", gaps: [], runFolder: null };
+const NO_RUN: V2.EvidenceReply = { ...E0, offers: ["use_files", "draft_run"] };
+const P0 = { planKey: "k".repeat(64), mode: "auto" as const, thesisVersionId: 1 };
+const P1 = { ...P0, evidenceOutcome: "use_run" as const, holdPercent: "24.0%", fitsBudget: true };
+const PS = { idx: 0, skillId: "eq", topicKey: "id:b", dependsOn: [], stepHoldPercent: "24.0%" };
+const PLAN: V2.ChainPlanReply = { ...P1, steps: [PS] };
+
+const btn = (name: string) => screen.getByRole("button", { name });
+const click = (name: string) => fireEvent.click(btn(name));
+const evRegion = () => screen.queryByRole("region", { name: "Evidence check" });
+
+function baseRoutes(u: string, sid = H.TEST_SID) {
+  const s = `/connected/iq/sessions/${sid}`;
+  if (u === s) return H.jsonReply(H.makeSession({ id: sid }));
+  if (u === `${s}/chains`) return H.jsonReply({ chains: [] });
+  if (u === `${s}/run-drafts`) return H.jsonReply({ drafts: [] });
+  if (u.startsWith("/connected/iq/skills")) return H.jsonReply({ skills: [SKILL] });
+  if (u.startsWith("/connected/iq/topics")) return H.jsonReply(TP);
+  return null;
+}
 
 async function pickCmd(trigger: string, label: RegExp) {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: trigger } });
@@ -61,44 +52,75 @@ describe("CR6 IQ chat hardening", () => {
     let holdEv = false;
     H.mockFetch((input, init) => {
       const u = H.urlOf(input);
-      if (u === BASE) return H.jsonReply(H.makeSession());
-      if (u.startsWith("/connected/iq/skills")) return H.jsonReply({ skills: [SKILL] });
-      if (u.startsWith("/connected/iq/topics")) return H.jsonReply(TOPICS);
-      if (u === `${BASE}/chains`) return H.jsonReply({ chains: [] });
-      if (u === `${BASE}/run-drafts`) return H.jsonReply({ drafts: [] });
       if (u === `${BASE}/evidence-check`) return holdEv ? evGate.promise : H.jsonReply(NO_RUN);
       if (u === `${BASE}/chains/plan`) {
         planBodies.push(H.parseRequestBody(init));
         return H.jsonReply(PLAN);
       }
-      return H.pendingResponse();
+      return baseRoutes(u) ?? H.pendingResponse();
     });
     render(<IqChat sessionId={H.TEST_SID} />);
     await screen.findByRole("textbox");
     await pickCmd("/", /eq/);
     await pickCmd("@", /Issuer Alpha/);
-    fireEvent.click(screen.getByRole("button", { name: "Check evidence" }));
+    click("Check evidence");
     expect(await screen.findByRole("region", { name: "Evidence check" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Remove Issuer Alpha" }));
-    expect(screen.queryByRole("region", { name: "Evidence check" })).toBeNull();
+    click("Remove Issuer Alpha");
+    expect(evRegion()).toBeNull();
     await pickCmd("@", /Issuer Beta/);
-    fireEvent.click(screen.getByRole("button", { name: "Plan workflow" }));
+    click("Plan workflow");
     expect(await screen.findByRole("region", { name: "Workflow plan" })).toBeVisible();
     const firstPlan = planBodies[0] as { topics?: string[]; evidenceOutcome?: unknown };
     expect(firstPlan.topics).toEqual(["id:b"]);
     expect(firstPlan.evidenceOutcome).toBeUndefined();
 
     holdEv = true;
-    fireEvent.click(screen.getByRole("button", { name: "Remove Issuer Beta" }));
+    click("Remove Issuer Beta");
     await pickCmd("@", /Issuer Alpha/);
-    fireEvent.click(screen.getByRole("button", { name: "Check evidence" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove Issuer Alpha" }));
+    click("Check evidence");
+    click("Remove Issuer Alpha");
     await pickCmd("@", /Issuer Beta/);
     evGate.resolve(Response.json(NO_RUN));
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Check evidence" })).toBeEnabled();
+    await waitFor(() => expect(btn("Check evidence")).toBeEnabled());
+    expect(evRegion()).toBeNull();
+
+    holdEv = false;
+    click("Remove Issuer Beta");
+    await pickCmd("@", /Issuer Alpha/);
+    click("Check evidence");
+    expect(await screen.findByRole("region", { name: "Evidence check" })).toBeVisible();
+    await pickCmd("@", /Issuer Beta/);
+    expect(evRegion()).toBeNull();
+    click("Plan workflow");
+    await waitFor(() => expect(planBodies).toHaveLength(2));
+    const multiPlan = planBodies[1] as { topics?: string[]; evidenceOutcome?: unknown };
+    expect(multiPlan.topics).toEqual(["id:a", "id:b"]);
+    expect(multiPlan.evidenceOutcome).toBeUndefined();
+  });
+
+  it("CR6-02b: aborts checkEvidence if topic changes during createSession", async () => {
+    const createGate = H.makeDeferred();
+    let evCalls = 0;
+    const nav = vi.fn();
+    H.mockFetch((input) => {
+      const u = H.urlOf(input);
+      if (u === "/connected/iq/sessions") return createGate.promise;
+      if (u === `${BASE}/evidence-check`) {
+        evCalls += 1;
+        return H.jsonReply(NO_RUN);
+      }
+      return baseRoutes(u) ?? H.pendingResponse();
     });
-    expect(screen.queryByRole("region", { name: "Evidence check" })).toBeNull();
+    render(<IqChat navigate={nav} />);
+    await pickCmd("/", /eq/);
+    await pickCmd("@", /Issuer Alpha/);
+    click("Check evidence");
+    click("Remove Issuer Alpha");
+    await pickCmd("@", /Issuer Beta/);
+    createGate.resolve(Response.json({ id: H.TEST_SID, label: "public", rev: 1 }, { status: 201 }));
+    await waitFor(() => expect(nav).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`));
+    expect(evCalls).toBe(0);
+    expect(evRegion()).toBeNull();
   });
 
   it("CR6-03: locks composer during initial send and allows drafting while running", async () => {
@@ -107,9 +129,6 @@ describe("CR6 IQ chat hardening", () => {
     const warn = { error: "private_figure_warning", matchedCount: 1, scanIncomplete: false };
     H.mockFetch((input, init) => {
       const u = H.urlOf(input);
-      if (u === BASE) return H.jsonReply(H.makeSession());
-      if (u === `${BASE}/chains`) return H.jsonReply({ chains: [] });
-      if (u === `${BASE}/run-drafts`) return H.jsonReply({ drafts: [] });
       if (u === `${BASE}/messages`) {
         const body = H.parseRequestBody(init) as { acknowledgePrivateWarning?: boolean };
         sentBodies.push(body);
@@ -117,7 +136,7 @@ describe("CR6 IQ chat hardening", () => {
           ? H.jsonReply({ rev: 2, messageId: 10, lastSeq: 2 }, 202)
           : sendGate.promise;
       }
-      return H.pendingResponse();
+      return baseRoutes(u) ?? H.pendingResponse();
     });
     render(<IqChat sessionId={H.TEST_SID} />);
     const box = await screen.findByRole("textbox");
@@ -129,19 +148,15 @@ describe("CR6 IQ chat hardening", () => {
     expect(await screen.findByText("Private figure warning")).toBeVisible();
     expect(box).toBeDisabled();
     expect(box).toHaveValue("Secret 42.5");
-    fireEvent.click(screen.getByRole("button", { name: "Send anyway" }));
-    await waitFor(() => {
-      expect(sentBodies).toHaveLength(2);
-    });
+    click("Send anyway");
+    await waitFor(() => expect(sentBodies).toHaveLength(2));
     expect(sentBodies[1]).toEqual({
       rev: 1,
       text: "Secret 42.5",
       acknowledgePrivateWarning: true,
     });
-    await waitFor(() => {
-      expect(box).toBeEnabled();
-    });
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(btn("Send")).toBeDisabled();
   });
 
   it("CR6-04: serializes session creation across workflow and chat", async () => {
@@ -159,24 +174,25 @@ describe("CR6 IQ chat hardening", () => {
         createCalls += 1;
         return createCalls === 1
           ? createGate.promise
-          : H.jsonReply({ id: H.TEST_SID, label: "public", rev: 1 }, 201);
+          : H.jsonReply({ id: SID2, label: "public", rev: 1 }, 201);
       }
-      if (u.startsWith("/connected/iq/skills")) return H.jsonReply({ skills: [SKILL] });
-      if (u.startsWith("/connected/iq/topics")) return H.jsonReply(TOPICS);
-      if (u === `${BASE}/chains`) return H.jsonReply({ chains: [] });
-      if (u === `${BASE}/run-drafts`) return H.jsonReply({ drafts: [] });
-      if (u === `${BASE}/chains/plan`) return H.jsonReply(PLAN);
-      if (u === `${BASE}/messages`) {
-        return H.jsonReply({ rev: 2, messageId: 10, lastSeq: 2 }, 202);
+      for (const sid of [H.TEST_SID, SID2]) {
+        const sBase = `/connected/iq/sessions/${sid}`;
+        if (u === `${sBase}/chains/plan`) return H.jsonReply(PLAN);
+        if (u === `${sBase}/messages`) {
+          return H.jsonReply({ rev: 2, messageId: 10, lastSeq: 2 }, 202);
+        }
+        const r = baseRoutes(u, sid);
+        if (r) return r;
       }
       return H.pendingResponse();
     });
     view = render(<IqChat navigate={nav} />);
     await pickCmd("/", /eq/);
     await pickCmd("@", /Issuer Beta/);
-    fireEvent.click(screen.getByRole("button", { name: "Plan workflow" }));
+    click("Plan workflow");
     expect(createCalls).toBe(1);
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(btn("Send")).toBeDisabled();
     const box = screen.getByRole("textbox");
     fireEvent.change(box, { target: { value: "Race message" } });
     fireEvent.keyDown(box, { key: "Enter" });
@@ -184,24 +200,23 @@ describe("CR6 IQ chat hardening", () => {
     createGate.resolve(Response.json({ id: H.TEST_SID, label: "public", rev: 1 }, { status: 201 }));
     expect(await screen.findByRole("region", { name: "Workflow plan" })).toBeVisible();
     expect(createCalls).toBe(1);
-    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled();
+    expect(nav).toHaveBeenCalledTimes(1);
+    expect(nav).toHaveBeenLastCalledWith(`/iq/s/${H.TEST_SID}`);
+    expect(btn("Start")).toBeEnabled();
     expect(box).toBeEnabled();
 
-    view.rerender(<IqChat key={2} navigate={nav} />);
+    view.rerender(<IqChat navigate={nav} />);
     H.sendChatPrompt("New chat prompt");
-    await waitFor(() => {
-      expect(nav).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`);
-    });
-    await waitFor(() => {
-      expect(screen.getByRole("textbox")).toBeEnabled();
-    });
+    await waitFor(() => expect(nav).toHaveBeenCalledTimes(2));
+    expect(createCalls).toBe(2);
+    expect(nav).toHaveBeenLastCalledWith(`/iq/s/${SID2}`);
+    await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled());
   });
 
   it("CR6-05: ignores duplicate turn insertion when reload beats send reply", async () => {
     const sendGate = H.makeDeferred();
     const pollGate = H.makeDeferred();
-    let gets = 0;
-    let polls = 0;
+    let [gets, polls] = [0, 0];
     const sentRevs: number[] = [];
     const reloaded = H.makeSession({
       rev: 3,
@@ -217,8 +232,6 @@ describe("CR6 IQ chat hardening", () => {
         gets += 1;
         return H.jsonReply(gets === 1 ? H.makeSession({ rev: 1, lastSeq: 1 }) : reloaded);
       }
-      if (u === `${BASE}/chains`) return H.jsonReply({ chains: [] });
-      if (u === `${BASE}/run-drafts`) return H.jsonReply({ drafts: [] });
       if (u.startsWith(`${BASE}/events`)) {
         polls += 1;
         return polls === 1 ? pollGate.promise : H.pendingResponse();
@@ -229,7 +242,7 @@ describe("CR6 IQ chat hardening", () => {
           ? sendGate.promise
           : H.jsonReply({ rev: 4, messageId: 11, lastSeq: 4 }, 202);
       }
-      return H.pendingResponse();
+      return baseRoutes(u) ?? H.pendingResponse();
     });
     render(<IqChat sessionId={H.TEST_SID} />);
     await screen.findByRole("textbox");
@@ -240,44 +253,56 @@ describe("CR6 IQ chat hardening", () => {
     );
     expect(await screen.findByText("Final answer.")).toBeVisible();
     sendGate.resolve(Response.json({ rev: 2, messageId: 10, lastSeq: 2 }, { status: 202 }));
-    await waitFor(() => {
-      expect(screen.getByRole("textbox")).toBeEnabled();
-    });
+    await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled());
     expect(screen.getAllByText("Check ratio")).toHaveLength(1);
     expect(screen.queryByText("Draft")).toBeNull();
     H.sendChatPrompt("Follow-up");
-    await waitFor(() => {
-      expect(sentRevs).toEqual([1, 3]);
-    });
+    await waitFor(() => expect(sentRevs).toEqual([1, 3]));
   });
 
-  it("CR6-06: clears stopping and reloads when Stop returns stopped=false", async () => {
-    const sendGate = H.makeDeferred();
-    let gets = 0;
+  it("CR6-06: clears stopping on stopped=false and ignores stale rev=1 reload", async () => {
+    const sendGates = [H.makeDeferred(), H.makeDeferred()];
+    const reloadGates = [H.makeDeferred(), H.makeDeferred()];
+    let [gets, sends] = [0, 0];
     H.mockFetch((input) => {
       const u = H.urlOf(input);
       if (u === BASE) {
         gets += 1;
-        return H.jsonReply(H.makeSession());
+        if (gets === 1) return H.jsonReply(H.makeSession({ rev: 1 }));
+        return (reloadGates[gets - 2] ?? reloadGates[1])?.promise ?? H.pendingResponse();
       }
-      if (u === `${BASE}/chains`) return H.jsonReply({ chains: [] });
-      if (u === `${BASE}/run-drafts`) return H.jsonReply({ drafts: [] });
-      if (u === `${BASE}/messages`) return sendGate.promise;
+      if (u === `${BASE}/messages`) {
+        sends += 1;
+        return (sendGates[sends - 1] ?? sendGates[1])?.promise ?? H.pendingResponse();
+      }
       if (u === `${BASE}/stop`) return H.jsonReply({ stopped: false });
-      return H.pendingResponse();
+      return baseRoutes(u) ?? H.pendingResponse();
     });
     render(<IqChat sessionId={H.TEST_SID} />);
     await screen.findByRole("textbox");
     H.sendChatPrompt("Will fail");
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    click("Stop");
     await waitFor(() => {
       expect(gets).toBe(2);
+      expect(btn("Stop")).toBeEnabled();
     });
-    sendGate.resolve(
+    reloadGates[0]?.resolve(Response.json(H.makeSession({ rev: 1 })));
+    sendGates[0]?.resolve(
       Response.json({ error: "runtime_unavailable", message: "Runtime off." }, { status: 409 }),
     );
     expect(await screen.findByText("Runtime off.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(btn("Send")).toBeEnabled();
+
+    H.sendChatPrompt("Accepted turn");
+    click("Stop");
+    await waitFor(() => expect(gets).toBe(3));
+    sendGates[1]?.resolve(Response.json({ rev: 2, messageId: 10, lastSeq: 2 }, { status: 202 }));
+    expect(await screen.findByText("Accepted turn")).toBeVisible();
+    expect(screen.getByText("Draft")).toBeVisible();
+    reloadGates[1]?.resolve(Response.json(H.makeSession({ rev: 1, messages: [] })));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.getByText("Accepted turn")).toBeVisible();
+    expect(screen.getByText("Draft")).toBeVisible();
   });
 });
