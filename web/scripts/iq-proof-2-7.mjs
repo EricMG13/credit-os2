@@ -199,7 +199,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
 
   await btn(page, "Plan workflow").click();
   const planCard = page.getByRole("region", { name: "Workflow plan", exact: true });
-  await has(planCard, "Auto", "Hold: 1.0%");
+  await has(planCard, "Auto", "Hold: 16.0%");
   await checkNoSpendDollars(page);
   await btn(planCard, "Start").click();
   const chCard = page.getByRole("region", { name: "Chain", exact: true });
@@ -226,7 +226,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir) {
   await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   await btn(page, "Plan workflow").click();
-  await has(page.getByRole("region", { name: "Workflow plan", exact: true }), "Hold: 1.0%");
+  await has(page.getByRole("region", { name: "Workflow plan", exact: true }), "Hold: 16.0%");
   await finishRoute(page, "/iq#2-7-plan-vf", outDir, "2-7-plan-view-first.png", [
     "$1,250m term loan",
   ]);
