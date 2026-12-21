@@ -6,7 +6,7 @@ import { CallRow } from "./CallRow";
 import { DatesRow } from "./DatesRow";
 
 const mocks = vi.hoisted(() => ({ rows: [] as unknown[] }));
-vi.mock("../Calendar", () => ({
+vi.mock("../calendarData", () => ({
   buildCalendar: () => ({ rows: mocks.rows, gaps: [] }),
   upcomingCalendarRows: () => mocks.rows,
 }));

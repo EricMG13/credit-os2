@@ -1333,17 +1333,32 @@ def constraint_findings(row: Row, basis: NavBasis, findings: Findings) -> None:
         findings.add(sheet, f"I{row.number}", problem, RULE_FIX["amount_nav"])
 
 
+def _claim_sector(parameter: str, name: str, claimed_spans: list[tuple[int, int]]) -> bool:
+    """Claim spans of `name` in `parameter` not inside a claimed span; True if any."""
+    claimed, start, span = False, 0, len(name)
+    while span and (at := parameter.find(name, start)) >= 0:
+        end = at + span
+        if any(s <= at and end <= e for s, e in claimed_spans):
+            start = at + 1
+            continue
+        claimed_spans.append((at, end))
+        claimed = True
+        start = end
+    return claimed
+
+
 def named_sector_rows(row: Row, sectors: Table) -> list[Row]:
-    """The Sector_Exposure rows whose name is in the row's parameter, keeping the longest name
-    when the others are parts of it ("Leisure" inside "Leisure Facilities & Services")."""
-    found = [s for s in sectors.rows if s.ok("sector") and s.raw["sector"] in row.raw["parameter"]]
-    if not found:
-        return []
-    longest = max(len(s.raw["sector"]) for s in found)
-    top = [s for s in found if len(s.raw["sector"]) == longest]
-    if len(top) == 1 and all(s.raw["sector"] in top[0].raw["sector"] for s in found):
-        return top
-    return found
+    """The Sector_Exposure rows whose name is in the row's parameter, matched longest-first
+    skipping spans contained in a claimed interval so `"Energy & Clean Energy"` keeps both
+    while `"Clean Energy"` keeps only `"Clean Energy"`."""
+    parameter = row.raw["parameter"]
+    names = sorted(
+        {s.raw["sector"] for s in sectors.rows if s.ok("sector")},
+        key=lambda name: (-len(name), name),
+    )
+    claimed_spans: list[tuple[int, int]] = []
+    matched = {name for name in names if _claim_sector(parameter, name, claimed_spans)}
+    return [s for s in sectors.rows if s.ok("sector") and s.raw["sector"] in matched]
 
 
 def sector_row_findings(row: Row, sectors: Table | None, findings: Findings) -> None:

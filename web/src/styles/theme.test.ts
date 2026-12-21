@@ -174,7 +174,7 @@ describe("theme.css", () => {
 
   it("defines the gap text colour from the Gap states table", () => {
     const hex = need(
-      /violet text `(#[0-9A-Fa-f]{6})`/.exec(section("Gap states", "###"))?.[1],
+      /neutral text `(#[0-9A-Fa-f]{6})`/.exec(section("Gap states", "###"))?.[1],
       "gap text hex",
     );
     expect(declared("color-gap-text")?.toUpperCase()).toBe(hex.toUpperCase());

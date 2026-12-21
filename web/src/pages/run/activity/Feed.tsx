@@ -72,8 +72,8 @@ function CompactFeed({ entries, initial }: { entries: Entry[]; initial: Readonly
     ));
   return (
     <>
-      <div role="log">
-        <ul>{rows(newest, true)}</ul>
+      <div role="log" aria-label="Recent run activity">
+        {newest.length > 0 && <ul>{rows(newest, true)}</ul>}
       </div>
       {earlier.length > 0 && (
         // The summary keeps its native triangle (no display override): it reads as a control that opens.

@@ -6,7 +6,6 @@ Answer keys are literal. Every check reads what git tracks, never a disk walk.
 from __future__ import annotations
 
 import ast
-import fnmatch
 import re
 import shutil
 import subprocess  # nosec B404
@@ -22,8 +21,10 @@ REPO = Path(__file__).resolve().parents[1]
 WORKBOOK_WRITERS_ALLOWED: frozenset[str] = frozenset()
 
 _WRITE_MODES = frozenset({"w", "a", "x"})
-_CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12")
+_CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks")
 _CREDENTIAL_DIRS = frozenset({"private", ".copilot-home"})
+_CREDENTIAL_SSH_KEYS = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+_CREDENTIAL_FILENAMES = frozenset({".netrc", ".npmrc", ".pypirc", "credentials.json"})
 
 
 def tracked(*pathspecs: str, cwd: Path = REPO) -> list[str]:
@@ -60,19 +61,20 @@ _SECRET_REF = re.compile(
 
 def is_credential_file(path: str) -> bool:
     """Credential paths: `.gitignore:13-20` (`private/`, `.env`, `.env.*` except
-    `.env.example`, `*.pem`, `*.key`, `.copilot-home/`) plus `*.p12`, `id_rsa*`
-    and `credentials*.json` from the plan."""
+    `.env.example`, `*.pem`, `*.key`, `.copilot-home/`) plus `*.p12`, `*.pfx`, `*.jks`,
+    SSH keys (`id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `id_dsa*`), `.netrc`, `.npmrc`,
+    `.pypirc` and `credentials*.json`."""
     parts = PurePosixPath(path).parts
     name = parts[-1].lower()
     if _CREDENTIAL_DIRS & {part.lower() for part in parts[:-1]}:
         return True
     if name == ".env" or (name.startswith(".env.") and name != ".env.example"):
         return True
-    if name.endswith(_CREDENTIAL_SUFFIXES) or name == "id_rsa" or name.startswith("id_rsa."):
+    if name.endswith(_CREDENTIAL_SUFFIXES) or name in _CREDENTIAL_FILENAMES:
         return True
-    return name == "credentials.json" or (
-        name.startswith("credentials.") and name.endswith(".json")
-    )
+    if any(name == key or name.startswith(f"{key}.") for key in _CREDENTIAL_SSH_KEYS):
+        return True
+    return name.startswith("credentials.") and name.endswith(".json")
 
 
 def provider_secret_refs(text: str) -> list[str]:
@@ -229,7 +231,13 @@ def test_credential_patterns():
         assert is_credential_file(bad), bad
     for bad in ("deploy/SERVER.PEM", "ID_RSA", ".ENV", "Credentials.JSON"):
         assert is_credential_file(bad), bad
+    for bad in (
+        "a.pfx", "b.jks", "keys/id_ed25519", "keys/id_ed25519.pub",
+        "keys/id_ecdsa", "keys/id_dsa.pub", ".netrc", "sub/.npmrc", "sub/.pypirc",
+    ):  # fmt: skip
+        assert is_credential_file(bad), bad
     assert not is_credential_file(".ENV.EXAMPLE")
+    assert not is_credential_file("src/x/id_ed25519_test.py")
 
 
 def test_no_tracked_credential_files():
@@ -308,6 +316,15 @@ def test_only_allowed_modules_write_workbooks():
     assert unlisted_workbook_writers(REPO) == {}
 
 
+def _is_exempt_synthetic_tool(path: str) -> bool:
+    posix = PurePosixPath(path)
+    return (
+        posix.parent == PurePosixPath("tools")
+        and posix.name.startswith("synthetic_")
+        and path.endswith(".py")
+    )
+
+
 def unlisted_workbook_writers(root: Path) -> dict[str, list[int]]:
     """Workbook writers in every git-tracked production `*.py` under `root`, minus the
     allowlist. `tests/` is skipped (it holds the guard's own probe strings), and
@@ -320,7 +337,7 @@ def unlisted_workbook_writers(root: Path) -> dict[str, list[int]]:
     found = {
         p: workbook_writers((root / p).read_text())
         for p in tracked("*.py", cwd=root)
-        if not p.startswith("tests/") and not fnmatch.fnmatchcase(p, "tools/synthetic_*.py")
+        if not p.startswith("tests/") and not _is_exempt_synthetic_tool(p)
     }
     return {p: n for p, n in found.items() if n and p not in WORKBOOK_WRITERS_ALLOWED}
 

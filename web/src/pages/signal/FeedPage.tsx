@@ -3,6 +3,7 @@
 // the filtered list when one is active.
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -446,6 +447,8 @@ function OlderStories({
   );
 }
 
+const EMPTY_SCREEN: { first: FeedEntry[]; rest: FeedEntry[] } = { first: [], rest: [] };
+
 /**
  * What the list draws and what Show older would add. The filter and the search take the whole of
  * the chosen order; where the view says how many to show, the first that many of what passes are
@@ -615,7 +618,12 @@ function useFeedView(
   const [olderShown, setOlderShown] = useState(false);
   const { waiting } = entries;
   const needle = query.trim();
-  const filters = { kind, needle, windowFilter, marketFilter, issuerId };
+  const deferredQuery = useDeferredValue(query);
+  const deferredNeedle = deferredQuery.trim();
+  const deferredFilters = useMemo(
+    () => ({ kind, needle: deferredNeedle, windowFilter, marketFilter, issuerId }),
+    [kind, deferredNeedle, windowFilter, marketFilter, issuerId],
+  );
   const { matches, pending: scopePending } = scope;
   const matchesServerEntry = useCallback(
     (entry: FeedEntry) =>
@@ -639,6 +647,9 @@ function useFeedView(
     actions !== null &&
     serverView !== undefined &&
     (windowFilter !== null || marketFilter !== null);
+  const activeFilters = serverFiltered
+    ? { kind, needle, windowFilter, marketFilter, issuerId }
+    : deferredFilters;
   const policy =
     scene.snapshot.policyEpoch ??
     scene.snapshot.settings.sources
@@ -675,7 +686,11 @@ function useFeedView(
       entries: reconcileFilteredEntries(serverState.entries, snapshotStories),
     });
   }
-  const { first, rest } = entriesOnScreen(entries, order, revealed, filters);
+  const { first, rest } = useMemo(
+    () =>
+      serverFiltered ? EMPTY_SCREEN : entriesOnScreen(entries, order, revealed, deferredFilters),
+    [serverFiltered, entries, order, revealed, deferredFilters],
+  );
   const shown = serverFiltered
     ? serverReady
       ? serverState.entries.filter(matchesServerEntry)
@@ -694,7 +709,7 @@ function useFeedView(
       scope.listMode,
       scope.pending,
       scope.loading,
-      filters,
+      activeFilters,
       order,
       requestKey,
     ]),
@@ -779,7 +794,7 @@ function useFeedView(
 
   const reveal = () => {
     if (filterKey === null) {
-      const waitingEntries = visible(waiting?.entries ?? [], filters);
+      const waitingEntries = visible(waiting?.entries ?? [], activeFilters);
       recordArrival(arrivalScope, {
         kind: "reveal",
         keys: newEntryKeys(waitingEntries, shown),
@@ -945,7 +960,7 @@ function useFeedView(
       setKind,
       query,
       setQuery: changeQuery,
-      needle,
+      needle: activeFilters.needle,
       windowFilter,
       setWindowFilter,
       marketFilter,
@@ -1148,20 +1163,14 @@ export function FeedPage({
     () => feedScope(scopeKeys, covenantKeys, linkedKeys),
     [scopeKeys, covenantKeys, linkedKeys],
   );
-  const feed = useFeedView(
-    scene,
-    scopedEntries(entries, matches),
-    startOn,
-    issuerRoom,
-    serverView,
-    {
-      key: JSON.stringify([data?.scope, scopeKeys, covenant, covenantKeys]),
-      pending: scopePending,
-      matches,
-      listMode,
-      loading,
-    },
-  );
+  const scoped = useMemo(() => scopedEntries(entries, matches), [entries, matches]);
+  const feed = useFeedView(scene, scoped, startOn, issuerRoom, serverView, {
+    key: JSON.stringify([data?.scope, scopeKeys, covenant, covenantKeys]),
+    pending: scopePending,
+    matches,
+    listMode,
+    loading,
+  });
   const shown = feed.listing.shown;
   const active = shown.find((item) => entryKey(item) === selectedKey) ?? shown[0];
   const activeSave: SignalSave = feed.filter.serverFiltered

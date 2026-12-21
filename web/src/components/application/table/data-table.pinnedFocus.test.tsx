@@ -181,3 +181,16 @@ it.each(["wheel", "pointerdown", "touchstart"])(
     expect(scroller.scrollLeft).toBe(250);
   },
 );
+
+it("registers the focus-window scroll listener as passive", () => {
+  vi.useFakeTimers();
+  const scroller = renderSticky();
+  const addSpy = vi.spyOn(scroller, "addEventListener");
+  const cell = screen.getAllByRole("gridcell")[1];
+  if (!cell) throw new Error("no cell");
+  act(() => {
+    cell.focus();
+  });
+  const scrollCalls = addSpy.mock.calls.filter(([type]) => type === "scroll");
+  expect(scrollCalls.map(([, , options]) => options)).toEqual([{ passive: true }]);
+});

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { SourcesAndUses } from "./ForecastCash";
 
@@ -26,4 +26,5 @@ it("draws a thousands-scale cash proxy in millions, as the Forecast grid does", 
   const cell = screen.getByRole("row", { name: /Cash proxy/ });
   expect(cell.textContent).not.toMatch(/thousand/i);
   expect(cell.textContent).toContain("<€1m");
+  expect(within(cell).getByRole("cell")).toHaveAttribute("title", "-3 EUR thousands");
 });

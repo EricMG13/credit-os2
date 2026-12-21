@@ -4,6 +4,7 @@ import { Segmented } from "@/components/kit/Segmented";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { signColour } from "@/utils/creditColour";
 import { cx } from "@/utils/cx";
+import { uniqueKey } from "@/utils/uniqueKey";
 import { containsReference, readerText } from "../publishedReport";
 import { drawnReason } from "./drawnQualifications";
 import { useOverflows } from "../report/leads/kit/useWidth";
@@ -234,6 +235,8 @@ function GridHead({
 }) {
   const bands = spans(columns, ({ band }) => band);
   const once = new Set(bands.flatMap(({ key, items }) => (namedOnce(items, key) ? items : [])));
+  const seenBands = new Map<string, number>();
+  const seenColumns = new Map<string, number>();
   return (
     <thead className="sticky top-0 z-20 bg-surface-subtle">
       <tr>
@@ -244,10 +247,11 @@ function GridHead({
         >
           Measure
         </th>
-        {bands.map(({ key, items }, index) =>
-          namedOnce(items, key) ? (
+        {bands.map(({ key, items }) => {
+          const bandKey = uniqueKey(seenBands, key);
+          return namedOnce(items, key) ? (
             <th
-              key={index}
+              key={bandKey}
               scope="col"
               rowSpan={2}
               title={items[0]?.title}
@@ -259,7 +263,7 @@ function GridHead({
             </th>
           ) : (
             <th
-              key={index}
+              key={bandKey}
               scope="colgroup"
               colSpan={items.length}
               className={cx(
@@ -270,8 +274,8 @@ function GridHead({
             >
               <span className="block max-w-[9rem] text-balance">{key}</span>
             </th>
-          ),
-        )}
+          );
+        })}
         {analysis && (
           <>
             <th
@@ -301,10 +305,10 @@ function GridHead({
         )}
       </tr>
       <tr>
-        {columns.map((column, index) =>
+        {columns.map((column) =>
           once.has(column) ? null : (
             <th
-              key={index}
+              key={uniqueKey(seenColumns, `${column.band}|${column.label}`)}
               scope="col"
               title={column.title}
               className={cx(
@@ -326,15 +330,18 @@ type DrawnRow = GridRow & { runs: CellRun[] };
 
 function MeasureRow({
   row,
+  columns,
   source,
   lender,
   analysis,
 }: {
   row: DrawnRow;
+  columns: GridColumn[];
   source?: RowSource;
   lender: boolean;
   analysis: boolean;
 }) {
+  const seenRuns = new Map<string, number>();
   return (
     <tr
       data-trace-item={source ? true : undefined}
@@ -347,11 +354,16 @@ function MeasureRow({
         {row.label}
       </th>
       {row.runs.map((run, index) => {
+        const column = columns[run.start];
+        const runKey = uniqueKey(
+          seenRuns,
+          column ? `${column.band}|${column.label}` : String(run.start),
+        );
         const trend = !lender && index === row.runs.length - 1 ? row.trend : undefined;
         return run.gap ? (
-          <GapCell key={run.start} run={{ ...run, gap: run.gap }} trend={trend} />
+          <GapCell key={runKey} run={{ ...run, gap: run.gap }} trend={trend} />
         ) : (
-          <ValueCell key={run.start} cell={run.cell} trend={trend} />
+          <ValueCell key={runKey} cell={run.cell} trend={trend} />
         );
       })}
       {analysis && <AnalysisCells row={row} />}
@@ -368,42 +380,59 @@ function MeasureRow({
 
 function GridBody({
   rows,
+  columns,
   width,
   source,
   lender,
   analysis,
 }: {
   rows: DrawnRow[];
+  columns: GridColumn[];
   width: number;
   source?: RowSource;
   lender: boolean;
   analysis: boolean;
 }) {
-  return spans(rows, ({ band }) => band).map(({ key, items }, group) => (
-    <tbody key={group}>
-      <tr className="border-b border-border-hairline bg-surface-subtle">
-        <PinnedCell width={width}>
-          {lender ? key : key && `${key} `}
-          {!lender && <span className="font-normal text-text-secondary">{familyText(items)}</span>}
-        </PinnedCell>
-      </tr>
-      {items.map((row, index) => (
-        <MeasureRow key={index} row={row} source={source} lender={lender} analysis={analysis} />
-      ))}
-    </tbody>
-  ));
+  const seenGroups = new Map<string, number>();
+  return spans(rows, ({ band }) => band).map(({ key, items }) => {
+    const seenRows = new Map<string, number>();
+    return (
+      <tbody key={uniqueKey(seenGroups, key)}>
+        <tr className="border-b border-border-hairline bg-surface-subtle">
+          <PinnedCell width={width}>
+            {lender ? key : key && `${key} `}
+            {!lender && (
+              <span className="font-normal text-text-secondary">{familyText(items)}</span>
+            )}
+          </PinnedCell>
+        </tr>
+        {items.map((row) => (
+          <MeasureRow
+            key={uniqueKey(seenRows, `${row.band}|${row.label}`)}
+            row={row}
+            columns={columns}
+            source={source}
+            lender={lender}
+            analysis={analysis}
+          />
+        ))}
+      </tbody>
+    );
+  });
 }
 
 /** The measures with no figure in any shown column, drawn as one row that discloses them, each
  * then drawn as before: its gap cells with their recorded reasons, and its trace. */
 function BlankRows({
   rows,
+  columns,
   width,
   source,
   lender,
   analysis,
 }: {
   rows: DrawnRow[];
+  columns: GridColumn[];
   width: number;
   source?: RowSource;
   lender: boolean;
@@ -411,6 +440,7 @@ function BlankRows({
 }) {
   const [open, setOpen] = useState(false);
   if (!rows.length) return null;
+  const seenRows = new Map<string, number>();
   return (
     <tbody>
       <tr className="border-b border-border-hairline bg-surface-subtle">
@@ -432,8 +462,15 @@ function BlankRows({
         </PinnedCell>
       </tr>
       {open &&
-        rows.map((row, index) => (
-          <MeasureRow key={index} row={row} source={source} lender={lender} analysis={analysis} />
+        rows.map((row) => (
+          <MeasureRow
+            key={uniqueKey(seenRows, `${row.band}|${row.label}`)}
+            row={row}
+            columns={columns}
+            source={source}
+            lender={lender}
+            analysis={analysis}
+          />
         ))}
     </tbody>
   );
@@ -613,6 +650,7 @@ export function ForecastGrid({
           <GridHead columns={columns} traced={Boolean(source)} analysis={analysis} />
           <GridBody
             rows={shown}
+            columns={columns}
             width={width}
             source={source}
             lender={lender}
@@ -620,6 +658,7 @@ export function ForecastGrid({
           />
           <BlankRows
             rows={collapsed}
+            columns={columns}
             width={width}
             source={source}
             lender={lender}
@@ -649,11 +688,12 @@ export function GridQualifications({
   items: { label: string; text: string; trace: ReactNode }[];
 }) {
   if (!items.length) return null;
+  const seen = new Map<string, number>();
   return (
     <ul aria-label="Qualifications" className="grid gap-2">
-      {items.map(({ label, text, trace }, index) => (
+      {items.map(({ label, text, trace }) => (
         <li
-          key={index}
+          key={uniqueKey(seen, `${label}|${text}`)}
           data-trace-item={trace ? true : undefined}
           className={cx(
             TRACE_HOST,

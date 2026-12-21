@@ -647,12 +647,20 @@ const PUBLIC_FILINGS = "/api/public-filings";
 const query = (values: Record<string, string>) => new URLSearchParams(values).toString();
 export const getPublicStatus = (signal?: AbortSignal) =>
   request<PublicStatus>(`${PUBLIC_FILINGS}/status`, { signal });
-export const searchPublicFilers = (text: string) =>
-  request<{ matches: PublicMatch[] }>(`${PUBLIC_FILINGS}/search?${query({ q: text })}`);
-export const getPublicFilings = (cik: string, asOf: string) =>
-  request<PublicFilings>(`${PUBLIC_FILINGS}/filings?${query({ cik, as_of: asOf })}`);
-export const getPublicDocuments = (cik: string, accession: string, asOf: string) =>
-  request<PublicDocuments>(`${PUBLIC_FILINGS}/documents?${query({ cik, accession, as_of: asOf })}`);
+export const searchPublicFilers = (text: string, signal?: AbortSignal) =>
+  request<{ matches: PublicMatch[] }>(`${PUBLIC_FILINGS}/search?${query({ q: text })}`, { signal });
+export const getPublicFilings = (cik: string, asOf: string, signal?: AbortSignal) =>
+  request<PublicFilings>(`${PUBLIC_FILINGS}/filings?${query({ cik, as_of: asOf })}`, { signal });
+export const getPublicDocuments = (
+  cik: string,
+  accession: string,
+  asOf: string,
+  signal?: AbortSignal,
+) =>
+  request<PublicDocuments>(
+    `${PUBLIC_FILINGS}/documents?${query({ cik, accession, as_of: asOf })}`,
+    { signal },
+  );
 /** Fetches one document of a listed filing into the submission: its stored name and origin. */
 export const fetchPublicDocument = (id: string, ask: PublicAsk) =>
   request<{ name: string; origin: PublicOrigin }>(

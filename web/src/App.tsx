@@ -217,7 +217,7 @@ function useRouteChange(route: string, title: string) {
     const remember = () => {
       if (shown.current !== null) offsets.current.set(shown.current.entry, main.scrollTop);
     };
-    main.addEventListener("scroll", remember);
+    main.addEventListener("scroll", remember, { passive: true });
     return () => {
       main.removeEventListener("scroll", remember);
     };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Alert, Callout } from "@/components/alert/Alert";
@@ -282,29 +282,52 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
     }),
     [allRows, drawnRows, index, hideScopes, watchlists, marks],
   );
+  const { query, sectorL1, sectorL2, rating, period, portfolio, watchlist, analystView } = filters;
+  const deferredQuery = useDeferredValue(query);
   const effectiveFilters = {
     ...filters,
     ...(hideScopes ? { portfolio: null, watchlist: null } : {}),
-    analystView: marks ? filters.analystView : null,
+    analystView: marks ? analystView : null,
   };
   const rows = useMemo(() => {
-    const base = filterLibraryRows(drawnRows, { ...filters, pathway: null });
-    const viewed =
-      marks && filters.analystView
-        ? byAnalystView(base, filters.analystView, marks, groupOf)
-        : base;
+    const base = filterLibraryRows(drawnRows, {
+      query: deferredQuery,
+      sectorL1,
+      sectorL2,
+      pathway: null,
+      rating,
+      period,
+      portfolio,
+      watchlist,
+      analystView,
+    });
+    const viewed = marks && analystView ? byAnalystView(base, analystView, marks, groupOf) : base;
     if (hideScopes) return viewed;
-    const selected = SCOPE_FIELDS.flatMap((field) =>
-      filters[field]
-        ? [new Set(choices[field].find((option) => option.value === filters[field])?.keys)]
-        : [],
-    );
+    const scopeValues = { portfolio, watchlist };
+    const selected = SCOPE_FIELDS.flatMap((field) => {
+      const value = scopeValues[field];
+      return value ? [new Set(choices[field].find((option) => option.value === value)?.keys)] : [];
+    });
     return selected.length
       ? viewed.filter(
           ({ coverageKey }) => coverageKey && selected.every((keys) => keys.has(coverageKey)),
         )
       : viewed;
-  }, [drawnRows, filters, hideScopes, choices, marks, groupOf]);
+  }, [
+    drawnRows,
+    deferredQuery,
+    sectorL1,
+    sectorL2,
+    rating,
+    period,
+    portfolio,
+    watchlist,
+    analystView,
+    hideScopes,
+    choices,
+    marks,
+    groupOf,
+  ]);
   const renderMark = useMemo<LibraryCellRender["mark"]>(
     () =>
       marks
@@ -375,7 +398,11 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       {rows.length === 0 ? (
         <CleanEmptyState
           title="No issuers match these filters."
-          description={activeSummary(effectiveFilters, drawnRows.length, choices)}
+          description={activeSummary(
+            { ...effectiveFilters, query: deferredQuery },
+            drawnRows.length,
+            choices,
+          )}
           statusRole
           icon={SearchLg}
           action={{ label: "Show all issuers", onPress: clear }}

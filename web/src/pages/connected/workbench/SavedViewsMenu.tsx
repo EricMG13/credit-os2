@@ -122,7 +122,7 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
                     <div className="flex flex-wrap items-center gap-1">
                       <AriaButton
                         slot="close"
-                        className={TARGET}
+                        className={`${TARGET} wrap-anywhere`}
                         onPress={onApplyView.bind(null, v)}
                       >
                         {name}
@@ -134,7 +134,7 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
                       {!own && canDesk && shared && action(label, busy, toggle)}
                     </div>
                     {own && (
-                      <div className="flex items-center justify-between gap-2 border-t border-border-hairline pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-1">
                         {action("Edit", busy, edit.bind(null, v))}
                         <DeleteControl
                           name={name}

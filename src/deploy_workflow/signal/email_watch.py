@@ -167,7 +167,39 @@ if sys.platform != "win32":
         with os.fdopen(h_fd, "rb") as handle:
             return handle.read(EMAIL_MAX_BYTES + 1)
 
+    _DIR_COLLISION_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR)
+
+    def _restore_dir_claim(src_fd: int, claim_fd: int, cname: str, fn: str) -> None:
+        # stdlib lacks RENAME_NOREPLACE; stat + retry on collision avoids clobbering a concurrent
+        # target, and a dot-prefixed .retry-* name prevents poll_once treating it as unknown domain.
+        for attempt in range(_RESTORE_ATTEMPTS):
+            target = fn if attempt == 0 else f".retry-{uuid4().hex}"
+            try:
+                os.stat(target, dir_fd=src_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                try:
+                    os.rename(cname, target, src_dir_fd=claim_fd, dst_dir_fd=src_fd)
+                except OSError as err:
+                    if err.errno in _DIR_COLLISION_ERRNOS:
+                        continue
+                    log.warning("drop_dir dir restore %s failed (%s)", cname, err)
+                    return
+                if attempt > 0:
+                    log.warning("drop_dir restored directory %s as %s", fn, target)
+                return
+            except OSError as err:
+                log.warning("drop_dir dir stat %s failed (%s)", target, err)
+                return
+        log.warning("drop_dir left directory claim %s in .claiming after collisions", cname)
+
     def _restore_claim(src_fd: int, claim_fd: int, cname: str, fn: str) -> None:
+        try:
+            is_dir = stat.S_ISDIR(os.lstat(cname, dir_fd=claim_fd).st_mode)
+        except FileNotFoundError:
+            return
+        if is_dir:
+            _restore_dir_claim(src_fd, claim_fd, cname, fn)
+            return
         for attempt in range(_RESTORE_ATTEMPTS):
             target = _restore_target(fn, attempt)
             try:
@@ -180,6 +212,38 @@ if sys.platform != "win32":
             else:
                 os.unlink(cname, dir_fd=claim_fd)
                 return
+
+    def _reject_symlink_staged(
+        db: sqlite3.Connection,
+        fds: tuple[int, int],
+        sid: int | None,
+        name: str,
+        now: datetime,
+    ) -> bool:
+        """Stage a symlink in ``.claiming`` before auditing; restore swapped non-symlinks."""
+        src_fd, claim_fd = fds
+        if not _check_symlink(src_fd, name):
+            return False
+        cname = f"{uuid4().hex}.claim"
+        try:
+            os.rename(name, cname, src_dir_fd=src_fd, dst_dir_fd=claim_fd)
+        except FileNotFoundError:
+            return False
+        if (is_link := _check_symlink(claim_fd, cname)) is None:
+            return False
+        if not is_link:
+            _restore_claim(src_fd, claim_fd, cname, name)
+            return False
+        rejected = not audit_fail(db, sid, "REJECT_SYMLINK", now)
+        try:
+            _cleanup_claim(claim_fd, cname)
+        except OSError as err:
+            log.warning(
+                "drop_dir could not remove a rejected symlink (%s, errno %s)",
+                type(err).__name__,
+                err.errno,
+            )
+        return rejected
 
     def _claim_read(
         src_fd: int,
@@ -455,6 +519,45 @@ else:
             finally:
                 _K32.CloseHandle(wintypes.HANDLE(h))
 
+    def _reject_symlink_staged(
+        db: sqlite3.Connection,
+        fds: tuple[Path, Path],
+        sid: int | None,
+        name: str,
+        now: datetime,
+    ) -> bool:
+        src_ctx, claim_ctx = fds
+        if not _check_symlink(src_ctx, name):
+            return False
+        try:
+            h = _win_open(src_ctx / name, 0x80110000, 0, 3, 0x02200000)
+        except FileNotFoundError:
+            return False
+        except OSError as err:
+            if getattr(err, "winerror", None) in (32, 33):
+                return False
+            raise
+        dispose = False
+        try:
+            if not (_win_attrs(h) & 0x400):
+                return False
+            _win_rename(h, claim_ctx / f"{uuid4().hex}.claim")
+            rejected = not audit_fail(db, sid, "REJECT_SYMLINK", now)
+            dispose = True
+            return rejected
+        finally:
+            try:
+                if dispose:
+                    _win_dispose(h)
+            except OSError as err:
+                log.warning(
+                    "drop_dir could not remove a rejected symlink (%s, errno %s)",
+                    type(err).__name__,
+                    err.errno,
+                )
+            finally:
+                _K32.CloseHandle(wintypes.HANDLE(h))
+
 
 def require_private_directory(path: Path) -> None:
     """Check ownership and privacy before vendor mail can be accepted."""
@@ -490,31 +593,29 @@ def _bound_vendor_domains(db: sqlite3.Connection) -> dict[str, int]:
     }
 
 
-def _reject_symlink(
-    db: sqlite3.Connection, ctx: _Ctx, sid: int | None, name: str, now: datetime
-) -> bool:
-    """Audit a symlink as rejected, then unlink the link itself (never its target), so a rejected
-    file persists nowhere and is not audited on every poll (ruling 2026-12-05, item 5). A link
-    that cannot be removed is logged and left; the next poll audits it again. Returns
-    True once the audit row is written (`audit_fail` returns False for a written row, which this
-    negates), so the caller counts the file as rejected; if the audit cannot be written
-    `audit_fail` raises and the error propagates from here. Removal failure never changes the
-    result."""
-    failed = not audit_fail(db, sid, "REJECT_SYMLINK", now)
+def _is_symlink_entry(ctx: _Ctx, name: str) -> bool:
+    st = os.lstat(name, dir_fd=ctx) if isinstance(ctx, int) else (ctx / name).lstat()
+    if isinstance(ctx, int):
+        return stat.S_ISLNK(st.st_mode)
+    return bool(getattr(st, "st_file_attributes", 0) & 0x400) or stat.S_ISLNK(st.st_mode)
+
+
+def _check_symlink(ctx: _Ctx, name: str) -> bool | None:
     try:
-        if isinstance(ctx, int):
-            os.unlink(name, dir_fd=ctx)
-        else:
-            os.unlink(ctx / name)
+        return _is_symlink_entry(ctx, name)
     except FileNotFoundError:
-        pass
-    except OSError as err:
-        log.warning(
-            "drop_dir could not remove a rejected symlink (%s, errno %s)",
-            type(err).__name__,
-            err.errno,
-        )
-    return failed
+        return None
+
+
+def _reject_symlink(
+    db: sqlite3.Connection,
+    ctx: tuple[_Ctx, _Ctx],
+    sid: int | None,
+    name: str,
+    now: datetime,
+) -> bool:
+    """Stage, audit, and remove a symlink via ``.claiming`` (restoring swapped non-symlinks)."""
+    return _reject_symlink_staged(db, ctx, sid, name, now)
 
 
 class DropDirWatcher:
@@ -615,13 +716,15 @@ class DropDirWatcher:
     def _poll_domain(
         self, db: sqlite3.Connection, inc: _Ctx, name: str, sid: int | None, now: datetime
     ) -> tuple[int, int]:
+        if self._claim is None:
+            raise RuntimeError("drop watcher claim directory not open")
         dom, imp, rej = _dir_open(name, inc), 0, 0
         try:
             for fn, ek in _dir_list(dom):
                 if _is_staging_name(fn):
                     continue
                 if ek == "lnk":
-                    rej += _reject_symlink(db, dom, sid, fn, now)
+                    rej += _reject_symlink(db, (dom, self._claim), sid, fn, now)
                 elif ek == "reg":
                     result = self._ingest_entry(db, dom, sid, fn, now)
                     imp += result.imported
@@ -635,7 +738,7 @@ class DropDirWatcher:
         """Run one exclusive drop-dir pass; returns `locked=False` if lock is held."""
         if (recovered := self.acquire(db, now)) is None:
             return WatcherOutcome(locked=False)
-        if self._drop is None:
+        if self._drop is None or self._claim is None:
             raise RuntimeError("drop watcher root directory not open")
         try:
             inc = _dir_open("incoming", self._drop)
@@ -650,7 +753,7 @@ class DropDirWatcher:
                 if kind == "reg":
                     rej += self._ingest_entry(db, inc, None, name, now).durable
                 elif kind == "lnk":
-                    rej += _reject_symlink(db, inc, None, name, now)
+                    rej += _reject_symlink(db, (inc, self._claim), None, name, now)
                 elif kind == "dir":
                     di, dr = self._poll_domain(
                         db, inc, name, bindings.get(name.strip().lower()), now

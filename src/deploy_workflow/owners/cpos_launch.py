@@ -614,6 +614,7 @@ class Prepared:
     estimate: cpos_custom.Estimate | None = None  # A custom run's estimate and cap; else None.
     sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE  # Sector RV Bloomberg check/refresh.
     prior_workspace: Path | None = None
+    public_changes: str = ""  # Figure-free comparison note for UI surfaces.
 
     @property
     def omitted_titles(self) -> tuple[str, ...]:
@@ -1556,17 +1557,26 @@ def _cp8_hold(  # noqa: PLR0913 - the sizes of CP-8's first request
         f"CP-8's first request (about {size:,} request bytes, estimated from the earlier run's "
         "handoff sizes because this run's are not written yet)"
     )
+    over_cap = False
     try:
         hold = handoff_reservation_usd(config, size, output_limit(config))
     except ContextTooLong as error:
         problem = f"{words} is over the model's context ({error})"
+        public_problem = f"{words} is over the model's context"
     else:
         if hold <= cap:
             return hold
+        over_cap = True
         problem = f"{words} would hold up to USD {hold:.2f}, over the cap USD {cap}"
+        public_problem = f"{words} exceeds the run limit"
     if frozen:
+        if over_cap:
+            raise LaunchCostRefused(f"--cap: {problem}")
         raise LaunchRefused(f"--cap: {problem}")
-    raise _Cp8DoesNotFit(f"changes: not compared: {problem}; the run is planned without CP-8")
+    raise _Cp8DoesNotFit(
+        f"changes: not compared: {problem}; the run is planned without CP-8",
+        public_note=f"changes: not compared: {public_problem}; the run is planned without CP-8",
+    )
 
 
 def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved choice
@@ -1784,9 +1794,10 @@ class _Cp8DoesNotFit(Exception):
     """CP-8 cannot be planned (its first request would hold more than the cap, or its pack cannot
     be built); ``prepare`` plans the run without it."""
 
-    def __init__(self, note: str) -> None:
+    def __init__(self, note: str, *, public_note: str | None = None) -> None:
         super().__init__(note)
         self.note = note
+        self.public_note = note if public_note is None else public_note
 
 
 def _cp8_request_bytes(
@@ -2015,6 +2026,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         left_out: str | None,
         approved: cpos_history.EarlierInputs | None,
         write_stack: contextlib.ExitStack | None,
+        *,
+        public_left_out: str | None = None,
     ) -> Prepared:
         return _prepare(
             resolved,
@@ -2027,6 +2040,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             choice=prior,
             approved=approved,
             left_out=left_out,
+            public_left_out=public_left_out,
             test_adaptations=tuple(test_adaptations),
             reading_notes=reading_notes,
             high_modules=tuple(high_modules),
@@ -2068,7 +2082,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         try:
             return attempt(None, approved, write_stack)
         except _Cp8DoesNotFit as unfit:
-            return attempt(unfit.note, approved, write_stack)
+            return attempt(unfit.note, approved, write_stack, public_left_out=unfit.public_note)
 
 
 def _add_reading_notes(
@@ -2270,6 +2284,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     choice: str | None,
     approved: cpos_history.EarlierInputs | None,
     left_out: str | None,
+    public_left_out: str | None = None,
     test_adaptations: tuple[str, ...],
     reading_notes: Path | None = None,
     high_modules: tuple[str, ...] = (),
@@ -2642,6 +2657,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         estimate,
         sector_rv,
         prior_workspace=workspace,
+        public_changes=public_left_out if public_left_out is not None else (note or ""),
     )
 
 

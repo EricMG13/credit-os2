@@ -483,9 +483,9 @@ def pdf_content(raw: bytes) -> Extraction:
         reader = PdfReader(io.BytesIO(raw), strict=True)
         if reader.is_encrypted:
             raise ValueError(ENCRYPTED_PDF_ERROR)
-        pages = list(reader.pages)
-        if len(pages) > pdf_text.MAX_PDF_PAGES:
+        if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
             raise ValueError(f"PDF exceeds page limit ({pdf_text.MAX_PDF_PAGES})")
+        pages = list(reader.pages)
     # pypdf meets a damaged trailer or page tree (a number where a dictionary belongs, an object
     # that is a reference to itself) with AttributeError; the document has no readable structure.
     except (AttributeError, DependencyError, NotImplementedError) as error:
@@ -613,6 +613,7 @@ def _pdf_pages(pages: list[PageObject], ocr: _Ocr) -> Extraction:
             continue
         kept, limitation = ocr.page(locator, index, page)
         if kept is None:
+            total_chars = _within_text_limit(total_chars, text)
             spans.append(Span(locator=locator, text=text))
             coverage.append(Coverage(locator=locator, status="empty", limitation=limitation))
         else:

@@ -26,6 +26,7 @@ or writes a file.
 
 from __future__ import annotations
 
+import errno
 import functools
 import hashlib
 import json
@@ -89,6 +90,43 @@ def sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _open_error(error: OSError, relative: str) -> Refused:
+    if error.errno == errno.ELOOP:
+        return Refused(f"{relative} is a link")
+    if error.errno == errno.ENOENT:
+        return Refused(f"{relative} is missing")
+    return Refused(f"{relative} is not a file")
+
+
+def _open_regular_inside(folder: Path, parts: list[str], relative: str) -> int:
+    file_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    if os.open not in os.supports_dir_fd:
+        try:
+            return os.open(folder.joinpath(*parts), file_flags)
+        except OSError as error:
+            raise _open_error(error, relative) from error
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        cur_fd = os.open(folder, dir_flags)
+    except OSError as error:
+        raise _open_error(error, relative) from error
+    try:
+        for part in parts[:-1]:
+            next_fd = os.open(part, dir_flags, dir_fd=cur_fd)
+            os.close(cur_fd)
+            cur_fd = next_fd
+        return os.open(parts[-1], file_flags, dir_fd=cur_fd)
+    except OSError as error:
+        raise _open_error(error, relative) from error
+    finally:
+        os.close(cur_fd)
+
+
 def read_inside(folder: Path, relative: str) -> bytes:
     """A regular file at ``relative`` below ``folder``; no absolute path, ``..``, link or hidden
     name on the way, and at most ``MAX_FILE_BYTES``."""
@@ -108,9 +146,22 @@ def read_inside(folder: Path, relative: str) -> bytes:
             raise Refused(f"{relative} is a link")
     if not stat.S_ISREG(mode):
         raise Refused(f"{relative} is not a file")
-    if os.stat(path).st_size > MAX_FILE_BYTES:
+    fd = _open_regular_inside(folder, parts, relative)
+    try:
+        stream = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused(f"{relative} is not a file")
+        if st.st_size > MAX_FILE_BYTES:
+            raise Refused(f"{relative} is larger than 64 MiB")
+        data = stream.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
         raise Refused(f"{relative} is larger than 64 MiB")
-    return path.read_bytes()
+    return data
 
 
 def read_pinned(folder: Path, relative: str, digest: object) -> bytes:

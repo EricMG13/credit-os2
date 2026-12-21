@@ -166,9 +166,11 @@ class Loop:
         chosen = market.fetch_series if self.fetch_fn is None else self.fetch_fn
         return chosen(url, etag, modified)
 
-    def ai_status(self, db: sqlite3.Connection, now: datetime) -> ai_gate.Status:
+    def ai_status(
+        self, db: sqlite3.Connection, now: datetime, purpose: str | None = None
+    ) -> ai_gate.Status:
         """The AI pass's status now (no model is built and no call made)."""
-        return ai_run.status(db, now, self.ai)
+        return ai_run.status(db, now, self.ai, purpose=purpose)
 
     def shown_ai_status(self, db: sqlite3.Connection, now: datetime) -> ai_gate.Status:
         """The status a page shows: off, saying so, when a stored AI setting cannot be read."""

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentProps } from "react";
+import { useEffect, useId, useRef, type ComponentProps } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { FOCUS } from "./ScreenerControls";
@@ -53,6 +53,7 @@ export function DeleteControl(p: DeleteControlProps) {
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
+  const promptId = useId();
   const { confirming, busy } = p;
   useEffect(() => {
     if (confirming) cancelRef.current?.focus();
@@ -62,7 +63,8 @@ export function DeleteControl(p: DeleteControlProps) {
     returnFocus.current = false;
     // ponytail: only reclaim focus the user has not moved elsewhere while the task ran
     const active = document.activeElement;
-    if (active && active !== document.body) return;
+    const dialogEl = deleteRef.current?.closest('[role="dialog"]') ?? null;
+    if (active && active !== document.body && active !== dialogEl) return;
     deleteRef.current?.focus();
   }, [confirming, busy]);
   if (!confirming)
@@ -79,12 +81,19 @@ export function DeleteControl(p: DeleteControlProps) {
       </Button>
     );
   return (
-    <span className="flex flex-wrap items-center gap-1">
-      <span className="text-small">Delete &quot;{p.name}&quot;?</span>
+    <span
+      role="group"
+      aria-labelledby={promptId}
+      className="flex min-w-0 flex-wrap items-center gap-1"
+    >
+      <span id={promptId} className="min-w-0 text-small wrap-anywhere">
+        Delete &quot;{p.name}&quot;?
+      </span>
       <Button
         size="sm"
         color="primary-destructive"
         className="min-h-8 min-w-8 px-2"
+        aria-describedby={promptId}
         isDisabled={p.busy}
         onPress={() => {
           returnFocus.current = true;
@@ -98,6 +107,7 @@ export function DeleteControl(p: DeleteControlProps) {
         size="sm"
         color="secondary"
         className="min-h-8 min-w-8 px-2"
+        aria-describedby={promptId}
         onPress={() => {
           returnFocus.current = true;
           p.onCancel();

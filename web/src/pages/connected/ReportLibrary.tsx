@@ -326,7 +326,7 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
     const follow = () => {
       offset.current = mainScrolls ? main.scrollTop : window.scrollY;
     };
-    target.addEventListener("scroll", follow);
+    target.addEventListener("scroll", follow, { passive: true });
     return () => {
       target.removeEventListener("scroll", follow);
     };

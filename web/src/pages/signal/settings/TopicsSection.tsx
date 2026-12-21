@@ -9,7 +9,6 @@ import { Button } from "@/components/base/buttons/button";
 import { Tags } from "../parts/Tags";
 import type { SignalSettingsTopic } from "../slice";
 import { useSignalActions } from "../actions";
-import { commaList } from "../parts/commaList";
 import { useOpener } from "../parts/focus";
 import { FormDialog, type FormField, type FormValues } from "../parts/FormDialog";
 import { KINDS, writes, type TopicRule } from "../writes";
@@ -39,12 +38,12 @@ function fieldsFor(topic: SignalSettingsTopic | null): FormField[] {
     },
     {
       key: "keywords",
-      kind: "text",
+      kind: "chips",
       label: "Keywords",
-      hint: "Separate keywords with commas. A topic needs at least one.",
-      value: topic?.keywords.join(", "),
+      addLabel: "Add keyword",
+      hint: "Add each keyword with Enter or Add. A topic needs at least one.",
+      value: topic?.keywords ?? [],
       missing: "Enter at least one keyword.",
-      list: true,
     },
     {
       key: "kinds",
@@ -57,10 +56,10 @@ function fieldsFor(topic: SignalSettingsTopic | null): FormField[] {
   ];
 }
 
-function ruleOf({ text, chosen }: FormValues, seed: SignalSettingsTopic | null): TopicRule {
+function ruleOf({ text, chosen }: FormValues): TopicRule {
   return {
     name: (text["name"] ?? "").trim(),
-    keywords: commaList(text["keywords"] ?? "", seed?.keywords),
+    keywords: chosen["keywords"] ?? [],
     kinds: KINDS.filter((k) => chosen["kinds"]?.includes(k.label)).map((k) => k.key),
   };
 }
@@ -87,7 +86,7 @@ function TopicForm({
       fields={fieldsFor(topic)}
       action={topic === null ? "Add topic" : "Save topic"}
       onSend={(values) =>
-        actions.write(writes.topic(topic?.id ?? null, ruleOf(values, topic))).then(refusal)
+        actions.write(writes.topic(topic?.id ?? null, ruleOf(values))).then(refusal)
       }
       other={
         topic === null

@@ -145,7 +145,7 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
                 const owner = own(item);
                 return (
                   <li key={id} className="flex flex-wrap items-center gap-1 p-2">
-                    <span className="text-small font-medium">{name}</span>
+                    <span className="min-w-0 text-small font-medium wrap-anywhere">{name}</span>
                     {deskDefault
                       ? viewBadge("Desk default", "brand")
                       : shared && viewBadge("Shared", "gray")}

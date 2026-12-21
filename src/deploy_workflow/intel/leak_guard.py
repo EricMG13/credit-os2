@@ -10,6 +10,7 @@ from typing import TypedDict, Unpack
 from urllib.parse import unquote, unquote_plus
 
 from deploy_workflow.intel.sanitize import APPROVED_PORTAL_HOSTS
+from deploy_workflow.intel.sanitize import strip_invisible as _strip_invisible
 from deploy_workflow.intel.windows import DateWindow
 
 _PULSE_RAW = (
@@ -32,7 +33,10 @@ BLOCKED_PORTAL_HOST = "blocked_portal_host"
 _STOPWORDS: frozenset[str] = frozenset(_SW.split("|"))
 _BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl[\s_-]?\d{7}(?![a-z0-9])")
 _NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
-_EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.(?:[^\W_]|-){2,}")
+_EMAIL_RE = re.compile(
+    r"[^\s@<>]+@(?:[^\s@<>]+[.\uff0e\u3002\u2024\uff61](?:[^\W_]|-){2,}"
+    r"|\[(?:(?i:IPv6:))?[0-9A-Fa-f:.]+\])"
+)
 _DOT_VARIANTS = str.maketrans({"\u3002": ".", "\uff61": ".", "\u2024": "."})
 _PRIV_RE = re.compile(
     r"(?<![A-Za-z0-9])"
@@ -45,16 +49,6 @@ class _CpnewsOpts(TypedDict, total=False):
     allowed_pillars: Collection[str] | None
     private_names: Iterable[str]
     protected_prose: Iterable[str]
-
-
-def _strip_invisible(text: str, *, separator: str = "") -> str:
-    nfkd = unicodedata.normalize("NFKD", text)
-    kept = "".join(
-        ch if category[0] != "C" or ch in "\t\n\r" else separator
-        for ch in nfkd
-        if (category := unicodedata.category(ch))[0] != "M"
-    )
-    return unicodedata.normalize("NFKC", kept)
 
 
 def _pnorm(text: str) -> str:
