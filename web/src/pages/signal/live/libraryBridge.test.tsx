@@ -84,6 +84,30 @@ afterEach(() => {
 });
 
 describe("Signal <-> Library bridge", () => {
+  it("fetches library and link bridges while the snapshot is pending", async () => {
+    const service = serve(format2With());
+    let resolveSnapshot!: (response: Response) => void;
+    const pendingSnapshot = new Promise<Response>((resolve) => {
+      resolveSnapshot = resolve;
+    });
+    service.replies.set("GET /signal/api/snapshot?format=2", () => pendingSnapshot);
+    service.replies.set("GET /connected/library", () => Response.json(LIBRARY_PAYLOAD));
+    service.replies.set("GET /connected/signal-linked", () => Response.json(LINKED_PAYLOAD));
+
+    showLive("#/signal/main/feed/latest");
+
+    expect(screen.getByRole("region", { name: "Stories", busy: true })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(service.calls).toContain("GET /signal/api/snapshot?format=2");
+      expect(service.calls).toContain("GET /connected/library");
+      expect(service.calls).toContain("GET /connected/signal-linked");
+    });
+    expect(screen.getByRole("region", { name: "Stories", busy: true })).toBeInTheDocument();
+
+    resolveSnapshot(Response.json(format2With()));
+    await screen.findByRole("heading", { level: 1, name: "Latest" });
+  });
+
   it("unfurls real Library metrics and report links on matching StoryCards and ThreadPanel", async () => {
     serveWithLibrary();
     showLive("#/signal/main/feed/latest");
