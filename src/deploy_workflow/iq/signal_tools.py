@@ -68,7 +68,8 @@ _ELIGIBLE_HEAD = (
     "  AND src.ai_permitted = 1\n"
 )
 _ELIGIBLE_CUTOFF = f"  AND ({_PUBLISHED_SEC}, {_PUBLISHED_US}) <= ({_CUTOFF_SEC}, {_CUTOFF_US})\n"
-_ELIGIBLE_IDS = "".join((_ELIGIBLE_HEAD, _ELIGIBLE_CUTOFF))
+_ELIGIBLE_PARTS: tuple[str, ...] = (_ELIGIBLE_HEAD, _ELIGIBLE_CUTOFF)
+_ELIGIBLE_IDS = "".join(_ELIGIBLE_PARTS)
 _MATCH_TERM = """
   AND (s.title LIKE ? OR (
       (src.kind != 'vendor_email' OR src.shared_excerpt_permitted = 1) AND s.summary LIKE ?
