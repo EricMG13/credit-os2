@@ -141,13 +141,16 @@ describe("CR-6 IQ views hardening", () => {
 
     reloadDeferred.resolve(
       Response.json({
-        rows: [makeMemoryRow(11, "Fresh server text", 2)],
+        rows: [makeMemoryRow(11, "Reloaded server text", 2)],
         privatePartExists: false,
       }),
     );
 
-    expect(await screen.findByText("Fresh server text")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+    expect(await screen.findByText("Reloaded server text")).toBeVisible();
+    await waitFor(() => {
+      expect(screen.queryByText(/Private memory exists/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled();
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Updated after reload" } });
