@@ -175,8 +175,8 @@ def _open_regular_inside(folder: Path, parts: list[str], relative: str) -> int:
         for part in parts[:-1]:
             target = part
             next_fd = os.open(part, dir_flags, dir_fd=cur_fd)
-            os.close(cur_fd)
-            cur_fd = next_fd
+            prev_fd, cur_fd = cur_fd, next_fd
+            os.close(prev_fd)
         target = parts[-1]
         return os.open(parts[-1], file_flags, dir_fd=cur_fd)
     except OSError as error:
@@ -203,16 +203,16 @@ def read_inside(folder: Path, relative: str) -> bytes:
         raise Refused(f"{relative} is not a file")
     fd = _open_regular_inside(folder, parts, relative)
     try:
-        stream = os.fdopen(fd, "rb")
-    except BaseException:
-        os.close(fd)
-        raise
-    with stream:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise Refused(f"{relative} is not a file")
         if st.st_size > MAX_FILE_BYTES:
             raise Refused(f"{relative} is larger than 64 MiB")
+        stream = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream:
         data = stream.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise Refused(f"{relative} is larger than 64 MiB")

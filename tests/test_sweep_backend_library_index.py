@@ -523,27 +523,43 @@ def test_deliverables_reply_redacts_oserror_path(
     assert str(tmp_path) not in str(info.value.body)
 
 
+@pytest.mark.parametrize("mode", ["delivery", "completed", "host", "withheld"])
 def test_cpos_recorded_delivery_redacts_oserror_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     run_folder = tmp_path / "run"
     delivery_dir = run_folder / "deliveries" / "d1"
     delivery_dir.mkdir(parents=True)
-    (delivery_dir / "delivery.json").write_text("{}", encoding="utf-8")
+    receipt = delivery_dir / "delivery.json"
+    receipt.write_text(
+        json.dumps({"files": {"forecast_exact.json": "0" * 64, "CP-1.md": "0" * 64}}),
+        encoding="utf-8",
+    )
     completion_bytes = json.dumps({"delivery_sha256": "0" * 64}).encode("utf-8")
-    completion_sha = hashlib.sha256(completion_bytes).hexdigest()
-    (run_folder / f"completed-{completion_sha}.json").write_bytes(completion_bytes)
-    secret = tmp_path / "secret-dir" / "delivery.json"
+    completion_name = f"completed-{hashlib.sha256(completion_bytes).hexdigest()}.json"
+    (run_folder / completion_name).write_bytes(completion_bytes)
+    targets = {
+        "delivery": "deliveries/d1/delivery.json",
+        "completed": completion_name,
+        "host": completion_name,
+        "withheld": "deliveries/d1/forecast_exact.json",
+    }
+    secret = tmp_path / "secret-dir" / targets[mode]
     real_read_inside = library_index.read_inside
 
-    def fail_delivery(folder: Path, relative: str) -> bytes:
-        if relative == "deliveries/d1/delivery.json":
+    def fail_read(folder: Path, relative: str) -> bytes:
+        if relative == targets[mode]:
             raise PermissionError(errno.EACCES, "Permission denied", str(secret))
         return real_read_inside(folder, relative)
 
-    monkeypatch.setattr(library_index, "read_inside", fail_delivery)
+    monkeypatch.setattr(library_index, "read_inside", fail_read)
     with pytest.raises(ValueError, match="PermissionError") as info:
-        cpos._recorded_delivery(run_folder)
+        if mode == "host":
+            cpos._host_delivered(run_folder, b"{}", receipt)
+        elif mode == "withheld":
+            cpos._report_withheld_model(run_folder, receipt)
+        else:
+            cpos._recorded_delivery(run_folder)
     assert str(info.value) == (
         "cpos_delivered: PermissionError; the folder is finished, start a new run"
     )
@@ -567,3 +583,25 @@ def test_cpos_history_run_signal_authority_redacts_oserror_path(
     assert str(info.value) == "signal_authority_manifest_invalid"
     assert str(tmp_path) not in str(info.value)
     assert "secret-dir" not in str(info.value)
+
+
+def test_read_inside_refuses_file_swapped_to_directory_before_fdopen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "note.txt"
+    target.write_text("ok", encoding="utf-8")
+    real_lstat, swapped = os.lstat, False
+
+    def swap_after_lstat(path: Path | str, *args: object, **kwargs: object) -> os.stat_result:
+        nonlocal swapped
+        st = real_lstat(path, *args, **kwargs)
+        if Path(path) == target and not swapped:
+            swapped = True
+            target.unlink()
+            target.mkdir()
+        return st
+
+    monkeypatch.setattr(os, "lstat", swap_after_lstat)
+    with pytest.raises(Refused, match="is not a file"):
+        read_inside(tmp_path, "note.txt")
+    assert swapped

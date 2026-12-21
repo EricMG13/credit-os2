@@ -2632,15 +2632,15 @@ def _recorded_delivery(directory: Path) -> Path | None:
     (CP-8 not produced, the forecast withheld). Delivering again would add a second completion
     record whenever the bytes differ (changed rendering, or a forecast that now passes), and the
     library lists a run with two as ambiguous, so neither delivery would be shown."""
-    records = completion_records(directory)
-    if not records:
-        return None
-    if len(records) > 1:
-        raise ValueError(
-            "cpos_delivered: the folder holds more than one completion record; start a new run"
-        )
-    [(_, record)] = records
     try:  # a record that names no receipt matches no folder
+        records = completion_records(directory)
+        if not records:
+            return None
+        if len(records) > 1:
+            raise ValueError(
+                "cpos_delivered: the folder holds more than one completion record; start a new run"
+            )
+        [(_, record)] = records
         folder, _ = delivery_folder(
             directory, str(record.get("delivery_sha256")), receipt_hash=True
         )
@@ -2699,8 +2699,8 @@ def _host_delivered(directory: Path, workflow_raw: bytes, delivered: Path) -> Pa
     the retained answers (``verify_delivery``). Otherwise ``cpos_delivered`` with the reason.
     Writes nothing. A replay or synthetic run is never admitted to a finished folder
     (`run_handoffs`)."""
-    [(_, record)] = completion_records(directory)  # `_recorded_delivery` found exactly one
     try:
+        [(_, record)] = completion_records(directory)  # `_recorded_delivery` found exactly one
         if record.get("workflow_sha256") != _sha(workflow_raw):
             raise ValueError("the manifest is not the one the delivery was made from")
         if record.get("execution") != "host-session":
@@ -2727,8 +2727,15 @@ def _report_withheld_model(directory: Path, receipt: Path) -> None:
     """Say on stderr that a finished run's delivery holds a forecast model the library no longer
     publishes (D256); the library record and log carry the same reason."""
     folder = receipt.parent.relative_to(directory).as_posix()
-    files = json.loads(receipt.read_bytes())["files"]
-    if (reason := withheld_model(directory, folder, files)) is not None:
+    try:
+        files = json.loads(receipt.read_bytes())["files"]
+        reason = withheld_model(directory, folder, files)
+    except (Refused, OSError) as error:
+        why = error if isinstance(error, Refused) else type(error).__name__
+        raise ValueError(
+            f"cpos_delivered: {why}; the folder is finished, start a new run"
+        ) from error
+    if reason is not None:
         print(f"Forecast model withheld from the library: {reason}", file=sys.stderr)
 
 
