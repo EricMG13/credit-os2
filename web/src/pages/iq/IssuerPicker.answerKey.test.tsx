@@ -1,53 +1,62 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import type { SessionReply } from "./api";
-import { IqChat } from "./IqChat";
-import { IssuerPicker } from "./IssuerPicker";
+import { describe, expect, it, vi } from "vitest";
+import type { Failure } from "./api";
+import { IssuerPicker, type PickerIssuer } from "./IssuerPicker";
 import {
   installIqTestCleanup,
-  type IqMsgBody,
   jsonReply,
   makeDeferred,
-  makeMessage,
-  makeSession,
   mockFetch,
-  parseMsgBody,
   pendingResponse,
-  TEST_SID,
   urlOf,
 } from "./iqTestHelpers";
 
-async function openPickerChat(opts: {
-  session?: SessionReply;
+function openPickerChat(opts: {
   pickerUrl?: string;
   onPicker: (url: string) => Promise<Response>;
-  onMessage?: (init?: RequestInit) => Promise<Response>;
+  onSessionError?: (f: Failure) => void;
   initialInput?: string;
 }) {
-  mockFetch((input, init) => {
-    const url = urlOf(input);
-    if (url === `/connected/iq/sessions/${TEST_SID}`) {
-      return jsonReply(opts.session ?? makeSession());
-    }
-    if (opts.pickerUrl ? url === opts.pickerUrl : url.startsWith("/connected/iq/picker")) {
-      return opts.onPicker(url);
-    }
-    if (url === `/connected/iq/sessions/${TEST_SID}/messages` && opts.onMessage) {
-      return opts.onMessage(init);
-    }
-    return pendingResponse();
+  mockFetch((input) => {
+    const u = urlOf(input);
+    const hit = opts.pickerUrl ? u === opts.pickerUrl : u.startsWith("/connected/iq/picker");
+    return hit ? opts.onPicker(u) : pendingResponse();
   });
-  render(<IqChat sessionId={TEST_SID} />);
-  const textbox = await screen.findByRole("textbox");
-  if (opts.initialInput !== undefined) {
-    fireEvent.change(textbox, { target: { value: opts.initialInput } });
+  function Harness() {
+    const [text, setText] = useState(opts.initialInput ?? "");
+    const [picked, setPicked] = useState<readonly PickerIssuer[]>([]);
+    return (
+      <>
+        <input
+          aria-label="Draft"
+          value={text}
+          onChange={(e) => {
+            setText(e.currentTarget.value);
+          }}
+        />
+        <IssuerPicker
+          text={text}
+          picked={picked}
+          onPick={(i, s, e) => {
+            setPicked((p) => (p.some((x) => x.key === i.key) ? p : [...p, i]));
+            setText((p) => p.slice(0, s) + p.slice(e));
+          }}
+          onRemove={(k) => {
+            setPicked((p) => p.filter((x) => x.key !== k));
+          }}
+          onSessionError={opts.onSessionError}
+        />
+      </>
+    );
   }
-  return textbox;
+  render(<Harness />);
+  return Promise.resolve(screen.getByLabelText("Draft"));
 }
 
 installIqTestCleanup();
 
-describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
+describe("IssuerPicker (PD-1a-29, 1a-7, PD-27-11)", () => {
   it("draws no issuer list and makes zero picker fetches before @ is typed", async () => {
     const pickerUrls: string[] = [];
     const textbox = await openPickerChat({
@@ -64,8 +73,7 @@ describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
     expect(pickerUrls).toEqual([]);
   });
 
-  it("fetches matching issuers on @Ex, deduplicates chips, and sends topicIds", async () => {
-    const sent: IqMsgBody[] = [];
+  it("fetches matching issuers on @Ex, deduplicates chips, and removes picked chips", async () => {
     const queries: string[] = [];
     const textbox = await openPickerChat({
       onPicker: (url) => {
@@ -76,10 +84,6 @@ describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
             { key: "XQ", name: "Example Q", asOf: "2026-10-15" },
           ],
         });
-      },
-      onMessage: (init) => {
-        sent.push(parseMsgBody(init));
-        return jsonReply({ rev: 2, messageId: 10, lastSeq: 2 }, 202);
       },
       initialInput: "Compare @Ex",
     });
@@ -102,15 +106,6 @@ describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove Example P" }));
     expect(screen.queryByRole("button", { name: "Remove Example P" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove Example Q" })).toBeVisible();
-
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => {
-      expect(sent).toHaveLength(1);
-    });
-    expect(sent[0]).toEqual({ rev: 1, text: "Compare", topicIds: ["XQ"] });
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: "Remove Example Q" })).toBeNull();
-    });
   });
 
   it("ignores stale out-of-order picker responses when query changes", async () => {
@@ -157,49 +152,23 @@ describe("IssuerPicker (PD-1a-29, 1a-7)", () => {
     expect(textbox).toBeVisible();
   });
 
-  it("routes 409 iq_unavailable from picker to IQ unavailable state in IqChat", async () => {
+  it("routes 409 iq_unavailable via onSessionError and hides listbox when disabled", async () => {
+    const onSessionError = vi.fn<(failure: Failure) => void>();
     await openPickerChat({
       pickerUrl: "/connected/iq/picker?q=Ex",
       onPicker: () => jsonReply({ error: "iq_unavailable", message: "IQ off" }, 409),
+      onSessionError,
       initialInput: "@Ex",
     });
-    expect(await screen.findByText("IQ is switched off on this service")).toBeVisible();
-  });
-
-  it("keeps picked issuer chips and omits topicIds when retrying an interrupted turn", async () => {
-    const sent: IqMsgBody[] = [];
-    const sess = makeSession({
-      lastSeq: 2,
-      messages: [
-        makeMessage({ id: 1, seq: 1, role: "analyst", body: "Prior prompt" }),
-        makeMessage({
-          id: 2,
-          seq: 2,
-          role: "assistant",
-          body: "Partial",
-          state: "interrupted",
-        }),
-      ],
-    });
-    const textbox = await openPickerChat({
-      session: sess,
-      pickerUrl: "/connected/iq/picker?q=Ex",
-      onPicker: () =>
-        jsonReply({ issuers: [{ key: "XQ", name: "Example Q", asOf: "2026-10-15" }] }),
-      onMessage: (init) => {
-        sent.push(parseMsgBody(init));
-        return jsonReply({ rev: 2, messageId: 10, lastSeq: 3 }, 202);
-      },
-      initialInput: "Draft @Ex",
-    });
-    fireEvent.click(await screen.findByRole("option", { name: /Example Q/ }));
-    expect(screen.getByRole("button", { name: "Remove Example Q" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {
-      expect(screen.getAllByText("Prior prompt")).toHaveLength(2);
+      expect(onSessionError).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 409, error: "iq_unavailable" }),
+      );
     });
-    expect(sent).toEqual([{ rev: 1, text: "Prior prompt" }]);
-    expect(screen.getByRole("button", { name: "Remove Example Q" })).toBeVisible();
-    expect(textbox).toHaveValue("Draft ");
+    const noop = () => undefined;
+    const xq = [{ key: "XQ", name: "Example Q", asOf: "2026-10-15" }];
+    render(<IssuerPicker text="Draft @Ex" picked={xq} disabled onPick={noop} onRemove={noop} />);
+    expect(screen.getByRole("button", { name: "Remove Example Q" })).toBeDisabled();
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 });

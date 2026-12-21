@@ -31,8 +31,15 @@ function servePrivateFlow(opts: {
     if ((opts.serveSessionGet ?? true) && url === `/connected/iq/sessions/${TEST_SID}`) {
       return jsonReply(makeSession({ rev: 2 }));
     }
-    if (url === "/connected/iq/picker?q=Ex") {
-      return jsonReply({ issuers: [{ key: "XQ", name: "Example Q", asOf: "2026-09-30" }] });
+    if (url === "/connected/iq/topics?q=Ex") {
+      const r = { status: "ready", items: [] };
+      return jsonReply({
+        issuers: [{ key: "XQ", name: "Example Q", asOf: "2026-09-30", hasRun: true }],
+        watchlists: [],
+        sectors: r,
+        industries: r,
+        markets: { available: false, reason: "market_topics_disabled", items: [] },
+      });
     }
     if (url === `/connected/iq/sessions/${TEST_SID}/messages`) {
       opts.sent?.push(parseMsgBody(init));

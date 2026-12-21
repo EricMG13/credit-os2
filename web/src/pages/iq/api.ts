@@ -7,6 +7,8 @@ export type Failure = {
   cause?: string;
   reason?: string;
   current?: SessionReply;
+  matchedCount?: number;
+  scanIncomplete?: boolean;
 };
 
 type Label = "public" | "private";
@@ -78,10 +80,14 @@ function failureFor(status: number, body: unknown): IqApiError {
   if (status === 409 && error === "revision_conflict" && reply.current !== undefined) {
     failure.current = reply.current as SessionReply;
   }
+  if (status === 409 && error === "private_figure_warning") {
+    if (typeof reply.matchedCount === "number") failure.matchedCount = reply.matchedCount;
+    if (typeof reply.scanIncomplete === "boolean") failure.scanIncomplete = reply.scanIncomplete;
+  }
   return new IqApiError(failure);
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, { cache: "no-store", ...init });
@@ -121,7 +127,13 @@ export function readSession(id: string, reason: string): Promise<Omit<SessionRep
 }
 export function sendMessage(
   id: string,
-  message: { rev: number; text: string; topicIds?: string[]; acceptPrivate?: boolean },
+  message: {
+    rev: number;
+    text: string;
+    topicIds?: string[];
+    acceptPrivate?: boolean;
+    acknowledgePrivateWarning?: boolean;
+  },
 ): Promise<{ rev: number; messageId: number; lastSeq: number }> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}/messages`, json("POST", message));
 }

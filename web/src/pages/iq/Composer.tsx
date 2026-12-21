@@ -1,6 +1,8 @@
-import { useId, useState } from "react";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { Label, TextArea, TextField } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
+
+export type MenuAction = "prev" | "next" | "pick" | "close";
 
 const BOX_CLS =
   "w-full resize-y rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] " +
@@ -15,6 +17,10 @@ type Props = {
   onChange?: (text: string) => void;
   onSend: (text: string) => void;
   onStop?: () => void;
+  menuOpen?: boolean;
+  menuListId?: string;
+  activeOptionId?: string;
+  onMenuAction?: (action: MenuAction) => boolean;
 };
 
 export function Composer({
@@ -25,8 +31,13 @@ export function Composer({
   onChange,
   onSend,
   onStop,
+  menuOpen = false,
+  menuListId,
+  activeOptionId,
+  onMenuAction,
 }: Props) {
   const [draft, setDraft] = useState("");
+  const composingRef = useRef(false);
   const noticeId = useId();
   const text = value ?? draft;
   const busy = running || stopping;
@@ -42,6 +53,35 @@ export function Composer({
     if (!trimmed) return;
     if (value === undefined) setDraft("");
     onSend(trimmed);
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    const ev: { readonly keyCode?: number } = e;
+    const k = e.key;
+    const ime =
+      e.nativeEvent.isComposing || k === "Process" || ev.keyCode === 229 || composingRef.current;
+    const enter = k === "Enter" && !e.shiftKey;
+    if (ime) {
+      if (enter || (menuOpen && (k === "Tab" || k === "Escape"))) e.preventDefault();
+      return;
+    }
+    if (menuOpen && onMenuAction) {
+      const hit =
+        k === "ArrowDown" || k === "ArrowUp"
+          ? onMenuAction(k === "ArrowDown" ? "next" : "prev")
+          : enter || k === "Tab"
+            ? onMenuAction("pick") || k === "Enter"
+            : k === "Escape" && onMenuAction("close");
+      if (hit) {
+        e.preventDefault();
+        if (k === "Escape") e.stopPropagation();
+        return;
+      }
+    }
+    if (enter) {
+      e.preventDefault();
+      submit();
+    }
   }
 
   return (
@@ -63,12 +103,20 @@ export function Composer({
           rows={3}
           placeholder="Ask a question…"
           className={BOX_CLS}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
+          aria-autocomplete={menuListId ? "list" : undefined}
+          aria-expanded={menuListId ? menuOpen : undefined}
+          aria-controls={menuOpen ? menuListId : undefined}
+          aria-activedescendant={menuOpen ? activeOptionId : undefined}
+          onCompositionStart={() => {
+            composingRef.current = true;
           }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+          }}
+          onBlur={() => {
+            composingRef.current = false;
+          }}
+          onKeyDown={onKeyDown}
         />
       </TextField>
       {busy && (
