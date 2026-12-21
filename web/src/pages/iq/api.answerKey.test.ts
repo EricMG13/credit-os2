@@ -99,6 +99,19 @@ it("preserves a 402 cause through the public API and drops every other extra key
   await expect(failure).rejects.not.toHaveProperty("remedy");
 });
 
+it("preserves chain on a 413 will_not_fit failure and drops chain on 500", async () => {
+  const chain = { id: "c1", state: "stopped", rev: 2, steps: [] };
+  replyFailure(413, { error: "will_not_fit", message: "Too long.", chain });
+  await expectFailure(getBudget(), {
+    status: 413,
+    error: "will_not_fit",
+    message: "Too long.",
+    chain,
+  });
+  replyFailure(500, { error: "will_not_fit", message: "Too long.", chain });
+  await expect(getBudget()).rejects.not.toHaveProperty("chain");
+});
+
 it("includes the owner's transcript on a 409 revision conflict", async () => {
   const current: SessionReply = {
     id: "s1",
