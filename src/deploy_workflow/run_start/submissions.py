@@ -2956,6 +2956,11 @@ def _prepare_resume_candidate(
     high_modules = BALANCED_HIGH_MODULES if balanced else ()
     custom = old_record.pathway == CUSTOM
     old_plan = _read_old_plan(layout.runs / old_record.id)
+    unpinned_pdfs = tuple(
+        name
+        for name in old_plan.sources
+        if name.lower().endswith(".pdf") and name not in old_plan.source_text_pins
+    )
     try:
         ctx_sha = _sha256_bytes(_read_regular_bytes(drop / _CONTEXT_NAME))
         prior_arg = cpos_history.store_approved(
@@ -2986,6 +2991,7 @@ def _prepare_resume_candidate(
             refresh_rv=False,
             signal_root=layout.root,
             resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
+            unpinned_pdfs=unpinned_pdfs,
         )
     except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
         raise Refused(_preparation_error(err, layout.runs / old_record.id, drop)) from err

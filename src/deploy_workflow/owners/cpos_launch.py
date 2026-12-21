@@ -28,7 +28,7 @@ import sys
 import tempfile
 import textwrap
 import warnings
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -726,6 +726,7 @@ class _PdfStage:
     held: HandoffPlan | None
     pins_trusted: bool
     converted: dict[str, bytes]
+    unpinned_pdfs: frozenset[str]
 
 
 def _pdf_source_pages(name: str, raw: bytes, stage: _PdfStage) -> list[str]:
@@ -742,11 +743,13 @@ def _pdf_source_pages(name: str, raw: bytes, stage: _PdfStage) -> list[str]:
             seed_page_cache(name, raw, cached)
             return cached
     pages, ocr_incomplete = pages_with_status(name, raw)
-    if not ocr_incomplete and _source_path_parts(name):
-        rows = _page_rows(pages)
-        # A resume can restore the pinned bytes. It cannot add a pin to the held workflow.
-        if held is None or (pin is not None and pin.path == relative and _sha(rows) == pin.sha256):
-            stage.converted[relative] = rows
+    if pin is None and (held is not None or name in stage.unpinned_pdfs):
+        return pages
+    rows = _page_rows(pages) if not ocr_incomplete and _source_path_parts(name) else None
+    if pin is not None and (rows is None or pin.path != relative or _sha(rows) != pin.sha256):
+        raise ValueError(f"cpos_launch: staged PDF source text changed for {name}")
+    if rows is not None:
+        stage.converted[relative] = rows
     return pages
 
 
@@ -855,8 +858,14 @@ def _pin_one_issuer_file(
     )
 
 
+class _IssuerFileOptions(TypedDict, total=False):
+    cover_only: bool
+    host: bool
+    unpinned_pdfs: frozenset[str]
+
+
 def _issuer_files(
-    folder: Path, context: Path, directory: Path, *, cover_only: bool = False, host: bool = False
+    folder: Path, context: Path, directory: Path, **options: Unpack[_IssuerFileOptions]
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
     """Every readable file in ``folder``, the converted texts to write, the files left out and each
     pinned source's name and first pages (for the offline document guess). A
@@ -864,13 +873,19 @@ def _issuer_files(
     would come after the module was marked as started and could not be resumed."""
     if not folder.is_dir():
         raise LaunchRefused(f"--sources {folder}: not a folder")
+    cover_only, host = options.get("cover_only", False), options.get("host", False)
     held = None if cover_only else _held_manifest(directory)
+    unpinned = options.get("unpinned_pdfs", frozenset())
+    if not cover_only and held is None:
+        unpinned |= _staged_unpinned_pdfs(directory)
     pinned: dict[str, HandoffInput] = {}
     converted: dict[str, bytes] = {}
     ignored: list[str] = []
     origins: dict[str, str] = {}
     covers: dict[str, Cover] = {}
-    pdf_stage = _PdfStage(directory, held, _resume_pins_trusted(directory, held), converted)
+    pdf_stage = _PdfStage(
+        directory, held, _resume_pins_trusted(directory, held), converted, unpinned
+    )
 
     def read_pages(key: str, raw: bytes, is_html: bool) -> list[str]:
         if (
@@ -1683,6 +1698,26 @@ def _request_records(folder: Path, depth: int) -> Iterator[Path]:
             yield from _request_records(child, depth - 1)
 
 
+def _staged_unpinned_pdfs(directory: Path) -> frozenset[str]:
+    """Preserve the input schema of accepted requests staged by Resume."""
+    root = directory / "requests"
+    if not os.path.lexists(root):
+        return frozenset()
+    unpinned: set[str] = set()
+    for path in _request_records(root, 2):
+        if path.name != "1.request.json":
+            continue
+        relative = path.relative_to(directory).as_posix()
+        record = json_object(read_inside(directory, relative), relative)
+        sources, pins = record.get("sources"), record.get("source_text_pins", {})
+        if not isinstance(sources, dict) or not isinstance(pins, dict):
+            raise LaunchRefused(f"{relative}: invalid staged request sources or source text pins")
+        unpinned.update(
+            name for name in sources if name.lower().endswith(".pdf") and name not in pins
+        )
+    return frozenset(unpinned)
+
+
 def _requests_agree(directory: Path, held: HandoffPlan) -> bool:
     root = directory / "requests"
     if not os.path.lexists(root):
@@ -2123,6 +2158,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     register_scope_path: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    unpinned_pdfs: Collection[str] = (),
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -2150,6 +2186,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
 
     ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
     scheduler's verified resume approval at launch.
+
+    ``unpinned_pdfs`` keeps the earlier manifest's unpinned PDFs during a Resume preview.
 
     ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
     refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
@@ -2216,6 +2254,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             signal_root=signal_root,
             host_writer=host_writer,
             resume_hybrid=resume_hybrid,
+            unpinned_pdfs=frozenset(unpinned_pdfs),
             _write_stack=write_stack,
         )
 
@@ -2380,9 +2419,14 @@ def _out_has_symlink(raw_out: Path) -> bool:
     if abs_out.is_symlink() or abs_out.is_junction():
         return True
     parent = abs_out.parent
-    if len(parent.parts) > 2 and parent.is_symlink():
+    if len(parent.parts) > 2 and (parent.is_symlink() or parent.is_junction()):
         return True
-    return parent.name == "runs" and len(parent.parent.parts) > 2 and parent.parent.is_symlink()
+    grandparent = parent.parent
+    return (
+        parent.name == "runs"
+        and len(grandparent.parts) > 2
+        and (grandparent.is_symlink() or grandparent.is_junction())
+    )
 
 
 def _target_directory(
@@ -2535,6 +2579,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     signal_root: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    unpinned_pdfs: frozenset[str] = frozenset(),
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2635,7 +2680,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
-    pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory, host=host)
+    pinned, converted, ignored, covers = _issuer_files(
+        folder, context_path, directory, host=host, unpinned_pdfs=unpinned_pdfs
+    )
     if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
         _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:

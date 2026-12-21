@@ -210,17 +210,15 @@ def key_index(
         words = key.split()
         if not words:
             continue
-        exact[" ".join(words)] = key
+        phrase = " ".join(words)
+        exact[phrase] = key if exact.get(phrase, key) == key else None
         if FILE_KEY.search(key):
             continue
         for n in range(1, len(words)):
             prefixes.setdefault(" ".join(words[:n]), []).append(key)
     for alias, target in aliases:
         phrase = " ".join(alias.split())
-        if target is None:
-            exact[phrase] = None
-        else:
-            exact.setdefault(phrase, target)
+        exact[phrase] = target if exact.get(phrase, target) == target else None
     phrases = sorted({*exact, *prefixes}, key=len, reverse=True)
     strict = {p for p in exact if FILE_KEY.search(p)} - set(prefixes)
     spaced = [
@@ -579,7 +577,8 @@ def inventory(
                 if normal_hash(registered[1]) != normal_hash(sha):
                     conflicts.add(file)
     for file, entry in filenames.items():
-        result.setdefault(file, entry)
+        if file not in conflicts:
+            result.setdefault(file, entry)
     named = {file for file, _ in result.values()}
     for file, sha in sources_rows(cp0_sections):
         if file not in named and file not in result and (available is None or file in available):
@@ -852,7 +851,7 @@ class Pages:
         file_keys = tuple(
             (file, key)
             for file, key in self.files.items()
-            if (key is None or file not in inv) and FILE_KEY.search(file)
+            if (key is None or file not in inv) and (file in inv or FILE_KEY.search(file))
         )
         blocked_keys = tuple((key, None) for key in sorted(conflicting_keys))
         self.index = key_index(

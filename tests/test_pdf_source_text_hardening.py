@@ -17,6 +17,7 @@ from deploy_workflow.handoff_contract import request_fingerprint
 from deploy_workflow.library_index import REPORT_KIND, Refused
 from deploy_workflow.model import handoff
 from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_host
+from deploy_workflow.run_start import submissions
 from tests import test_pdf_source_text_and_driver as s1
 from tests.test_pdf_source_text_and_driver import NAME, _sha
 from tools import host_codex_driver as driver
@@ -182,6 +183,83 @@ def test_interrupted_staging_then_cache_miss(
     read.assert_not_called()
     (chip,) = s1._published_chips(run, s1._sources_table({NAME: _sha(raw)}), NAME)
     assert chip["hash_matches_inventory"] is True and s1.NATIVE in chip["excerpt"]
+
+
+@pytest.mark.parametrize("incomplete", [False, True])
+def test_missing_pinned_pdf_refuses_unreproducible_text(
+    sources: Path, launch: s1.Launch, monkeypatch: pytest.MonkeyPatch, incomplete: bool
+) -> None:
+    s1._write_pdf(sources, NAME)
+    extract = launch().directory / "source-text" / NAME
+    original = [json.loads(row)["text"] for row in extract.read_bytes().splitlines()]
+    extract.unlink()
+    pages = original if incomplete else ["Changed text"]
+    monkeypatch.setattr(cpos_launch, "pages_with_status", Mock(return_value=(pages, incomplete)))
+    with pytest.raises(ValueError, match="staged PDF source text changed"):
+        launch()
+
+
+@pytest.mark.parametrize("staged", [False, True], ids=["preview", "resumed-launch"])
+def test_pre_s1_pdf_resume_preserves_accepted_fingerprint(
+    sources: Path, launch: s1.Launch, staged: bool
+) -> None:
+    inventory = s1._sources_table({NAME: _sha(s1._write_pdf(sources, NAME))})
+    reply = "\n".join(
+        inventory if heading == "Sources" else f"## {heading}\n" for heading in cpos.HEADINGS
+    ).encode()
+    old = launch()
+    plan = json.loads(old.manifest.read_bytes())
+    del plan["source_text_pins"]
+    old.manifest.write_text(json.dumps(plan), encoding="utf-8")
+    (old.directory / "source-text" / NAME).unlink()
+
+    def execute(task: cpos.HandoffTask) -> bytes:
+        return reply if task.module_id == "CP-0" else cpos_launch_host._ask_host(task)
+
+    with pytest.raises(cpos_launch_host.HostAnswerNeeded):
+        cpos.run_handoffs(old.manifest, old.directory, execute=execute, check=lambda *_: ())
+    (request,) = old.directory.glob("requests/CP-0/*/1.request.json")
+    assert json.loads(request.with_name("1.review.json").read_bytes())["issues"] == []
+    out = old.directory.with_name("resumed")
+    if staged:
+        target = out / request.relative_to(old.directory)
+        target.parent.mkdir(parents=True)
+        target.write_bytes(request.read_bytes())
+    prepared = cpos_launch.prepare(
+        sources.parent / "context.json",
+        sources,
+        out,
+        config="host",
+        cap=None,
+        prior="none",
+        modules=("CP-1",),
+        unpinned_pdfs=() if staged else (NAME,),
+    )
+    assert "source_text_pins" not in json.loads(prepared.manifest.read_bytes())
+    pinned = (
+        cpos._pinned_inputs(out, prepared.plan.sources),
+        cpos._pinned_inputs(out, prepared.plan.instructions),
+    )
+    _, producers = submissions._task_plan(prepared)
+    inputs = submissions._module_task_inputs(prepared, "CP-0", pinned, {}, producers)
+    assert inputs is not None and inputs[2] == request.parent.name
+
+
+@pytest.mark.parametrize("aliases", [False, True], ids=["keys", "filename-aliases"])
+def test_whitespace_collision_withholds_pdf_excerpt(
+    sources: Path, launch: s1.Launch, aliases: bool
+) -> None:
+    names = ("Annual Report.pdf", "Annual  Report.pdf")
+    digests = {name: _sha(s1._write_pdf(sources, name, name)) for name in names}
+    inventory = s1._sources_table(digests)
+    if aliases:
+        inventory = "### Input inventory\n\n| Key | File | sha256 |\n| --- | --- | --- |\n"
+        inventory += "".join(
+            f"| SRC-{n} | {name} | {sha} |\n" for n, (name, sha) in enumerate(digests.items(), 1)
+        )
+    (chip,) = s1._published_chips(launch().directory, inventory, names[0])
+    assert chip["kind"] == "gap" and chip["reason"] == chips.HASH_CONFLICT
+    assert chip["hash_matches_inventory"] is None and chip["excerpt"] is None
 
 
 def test_missing_ocr_tools_leave_no_pin(

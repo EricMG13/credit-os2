@@ -3155,8 +3155,11 @@ def _write_atomic(path: Path, raw: bytes) -> None:
 
 def _read_regular_existing(path: Path) -> bytes:
     fd = platform_io.regular_open(path, os.O_RDONLY | platform_io.flags("O_NONBLOCK"))
-    with os.fdopen(fd, "rb") as stream:
-        return stream.read()
+    try:
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read()
+    finally:
+        os.close(fd)
 
 
 def _link_once(temp: Path, target: Path, raw: bytes, directory_fd: int | None) -> None:
@@ -3189,10 +3192,13 @@ def _replace_view(
     flags = platform_io.flags("O_CREAT", "O_EXCL", "O_WRONLY", "O_NOFOLLOW", "O_BINARY")
     fd = os.open(temp, flags, 0o600, dir_fd=directory_fd)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            os.close(fd)
         if not replace:
             _link_once(temp, target, raw, directory_fd)
         elif directory_fd is None:
