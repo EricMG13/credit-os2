@@ -15,11 +15,20 @@ from urllib.parse import SplitResult, parse_qs, quote
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.credit_os import library_store
-from deploy_workflow.iq import chains, chat, evidence, files, holds, inputs, spend, topic_keys
+from deploy_workflow.iq import (
+    chains,
+    chat,
+    evidence,
+    files,
+    holds,
+    inputs,
+    spend,
+    topic_keys,
+    view_first,
+)
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
-from deploy_workflow.iq import view_first
 
 from . import admission, iq, iq_chat, iq_tools, iq_tools_s2, iq_topics
 
