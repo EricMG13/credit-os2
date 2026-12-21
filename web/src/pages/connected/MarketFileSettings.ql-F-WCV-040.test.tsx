@@ -219,7 +219,7 @@ describe("ql F-WCV-040", () => {
     }
   });
 
-  it("shows edited bands with the first rendered Monitor and Screener rows", async () => {
+  it("shows Monitor and Screener rows without Pastel Shading or temperature dots", async () => {
     mockCoverageBands("3.50");
     render(<Coverage readOnly />);
     const monitorRow = await screen.findByRole("row", { name: /Acme/ });
@@ -230,15 +230,16 @@ describe("ql F-WCV-040", () => {
     const screenerRow = await within(screener).findByRole("row", { name: /Acme/ });
     expect(screenerRow.querySelector("[data-temperature]")).toBeNull();
     const netLev = within(screener).getByRole("button", { name: "Net leverage" });
-    expect(netLev).toHaveAccessibleDescription(/3\.0x–4\.0x \(amber\).*4\.0x and above \(red\)/);
+    expect(netLev.getAttribute("title") ?? "").not.toMatch(/pastel shading|amber|red/i);
     const cell = within(screenerRow).getByText("3.50x").closest('[role="cell"]');
     expect(cell).not.toHaveClass("bg-pastel-amber-fill");
-    fireEvent.click(screen.getByRole("button", { name: "Display" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
-    expect(cell).toHaveClass("bg-pastel-amber-fill");
+    expect(cell).not.toHaveAttribute("data-heatmap");
+    expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Pastel Shading" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Heatmap" })).toBeVisible();
   });
 
-  it("updates Screener pastel shading and bands after a 410 revision hint", async () => {
+  it("refreshes Screener cleanly after a 410 revision hint without Pastel Shading", async () => {
     const fetcher = mockCoverageBands("6.0");
     render(<Coverage readOnly />);
     const monitorRow = await screen.findByRole("row", { name: /Acme/ });
@@ -248,12 +249,9 @@ describe("ql F-WCV-040", () => {
     const screener = within(await screen.findByRole("table", { name: "Screener table" }));
     const cell = () => screener.getByText("6.00x").closest('[role="cell"]');
     expect(cell()?.querySelector("[data-temperature]")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Display" }));
-    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
-    expect(cell()).toHaveClass("bg-pastel-red-fill");
-    expect(screener.getByRole("button", { name: "Net leverage" })).toHaveAccessibleDescription(
-      /4\.0x and above \(red\)/,
-    );
+    expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Pastel Shading" })).toBeNull();
+    expect(cell()).not.toHaveClass("bg-pastel-red-fill");
 
     fetcher.mockClear();
     fetcher.mockImplementationOnce(() =>
@@ -263,11 +261,8 @@ describe("ql F-WCV-040", () => {
     );
     fireEvent.click(screener.getByRole("button", { name: "Net leverage" }));
     await screen.findByText("Coverage snapshot refreshed");
-    expect(cell()).toHaveClass("bg-pastel-amber-fill");
-    expect(cell()).not.toHaveClass("bg-pastel-red-fill");
-    expect(screener.getByRole("button", { name: "Net leverage" })).toHaveAccessibleDescription(
-      /5\.5x–7\.0x \(amber\)/,
-    );
+    expect(cell()?.querySelector("[data-temperature]")).toBeNull();
+    expect(cell()).not.toHaveClass("bg-pastel-amber-fill", "bg-pastel-red-fill");
     expect(
       fetcher.mock.calls.map(([address, init]) => [address, init?.method, init?.body]),
     ).toEqual([
