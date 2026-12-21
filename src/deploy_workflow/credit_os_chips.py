@@ -429,20 +429,54 @@ def parse_locators(
     return [loc for _, loc in scan(text, index)]
 
 
+class InventoryColumns(NamedTuple):
+    key: int
+    file: int
+    sha: int
+    role: int | None
+    register: bool
+
+
+def _table_cell(cell: str) -> str:
+    return cell.strip().strip("`").strip()
+
+
+def _inventory_columns(headers: list[str], *, legacy: bool) -> InventoryColumns | None:
+    names = [_table_cell(header).lower() for header in headers]
+    sha = next((i for i, name in enumerate(names) if "sha256" in name), None)
+    if sha is None or (legacy and len(names) < 3):
+        return None
+    role = next((i for i, name in enumerate(names) if "role" in name), None)
+    if legacy:
+        return InventoryColumns(0, 1, sha, role, False)
+    file = next(
+        (i for i, name in enumerate(names) if re.fullmatch(r"file(?:\s*name)?|exact.*name", name)),
+        None,
+    )
+    if file is None:
+        source_headers = {"source", "source name", "source file"}
+        file = next((i for i, name in enumerate(names) if name in source_headers), None)
+    if file is None:
+        return None
+    aliases = {*SOURCE_ID_HEADERS, "alias", "id"}
+    key = next((i for i, name in enumerate(names) if name in aliases), file)
+    return InventoryColumns(key, file, sha, role, True)
+
+
 def inventory_tables(
     cp0_sections: list[dict[str, Any]],
-) -> Iterator[tuple[list[str], list[list[str]], int]]:
-    """(headers, rows' cells, index of the sha256 column) of every inventory table: a section
-    headed "...inventory..." holding a table of three or more columns with a sha256 column."""
+) -> Iterator[tuple[InventoryColumns, list[list[str]]]]:
+    """The columns and rows of each hashed inventory or source register."""
     for section in cp0_sections:
-        if "inventory" not in section["heading"].lower():
+        heading = section["heading"].lower()
+        legacy = "inventory" in heading
+        if not (legacy or "source register" in heading or "input sources" in heading):
             continue
         for block in section["blocks"]:
-            if block["type"] != "table":
-                continue
-            hashes = [i for i, h in enumerate(block["headers"]) if "sha256" in h.lower()]
-            if len(block["headers"]) >= 3 and hashes:
-                yield block["headers"], [r["cells"] for r in block["rows"]], hashes[0]
+            if block["type"] == "table" and (
+                columns := _inventory_columns(block["headers"], legacy=legacy)
+            ):
+                yield columns, [r["cells"] for r in block["rows"]]
 
 
 class Inventory(dict[str, tuple[str, str]]):
@@ -466,30 +500,38 @@ def sources_rows(cp0_sections: list[dict[str, Any]]) -> Iterator[tuple[str, str]
                 # The parser keeps consecutive "* " lines in one block: each line is an entry.
                 for text_line in block["text"].split("\n"):
                     if listed := LISTED_SOURCE.match(text_line.strip()):
-                        yield listed["file"], listed["sha"]
+                        yield _table_cell(listed["file"]), listed["sha"]
                 continue
             if block["type"] != "table":
                 continue
-            hashes = [i for i, h in enumerate(block["headers"]) if h.strip().lower() == "sha256"]
+            headers = [_table_cell(header).lower() for header in block["headers"]]
+            sha = headers.index("sha256") if "sha256" in headers else None
             for row in block["rows"]:
                 cells = row["cells"]
-                if cells and cells[0].strip():
-                    yield cells[0].strip(), cells[hashes[0]].strip() if hashes else ""
+                if cells and (file := _table_cell(cells[0])):
+                    yield file, _table_cell(cells[sha]) if sha is not None else ""
 
 
 def inventory(
     cp0_sections: list[dict[str, Any]], available: Collection[str] | None = None
 ) -> Inventory:
     """key -> (file, sha256). An inventory table gives its key in column 0 and its file name in
-    column 1; ``alternates`` are the keys whose role marks them alternate. A ``## Sources`` row
-    adds its file as its own key (no hash when the table has no sha256 column) unless an
-    inventory key already names the file; with ``available`` (the run's source-text files) a row
-    naming any other file, such as the run settings, is left out rather than guessed."""
+    column 1. A hashed source register also indexes the file's own name. ``alternates`` are the
+    keys whose role marks them alternate. A ``## Sources`` row adds its file as its own key
+    unless an inventory key already names it. With ``available``, only listed source-text files
+    can be added by ``## Sources``."""
     result = Inventory()
     result.alternates = inventory_alternates(cp0_sections)
-    for _, rows, sha_column in inventory_tables(cp0_sections):
+    filenames: dict[str, tuple[str, str]] = {}
+    for columns, rows in inventory_tables(cp0_sections):
         for cells in rows:
-            result[cells[0]] = (cells[1], cells[sha_column])
+            file = _table_cell(cells[columns.file])
+            key = _table_cell(cells[columns.key]) or file
+            result[key] = entry = (file, _table_cell(cells[columns.sha]))
+            if columns.register:
+                filenames.setdefault(file, entry)
+    for file, entry in filenames.items():
+        result.setdefault(file, entry)
     named = {file for file, _ in result.values()}
     for file, sha in sources_rows(cp0_sections):
         if file not in named and file not in result and (available is None or file in available):
@@ -501,11 +543,13 @@ def inventory_alternates(cp0_sections: list[dict[str, Any]]) -> frozenset[str]:
     """The keys whose "Role" cell (the column headed with "role") marks them alternate; runs
     whose inventory has no such column have none."""
     result: set[str] = set()
-    for headers, rows, _ in inventory_tables(cp0_sections):
-        roles = [i for i, h in enumerate(headers) if re.search("role", h, re.IGNORECASE)]
-        for cells in rows if roles else []:
-            if roles[0] < len(cells) and ALTERNATE.search(cells[roles[0]]):
-                result.add(cells[0])
+    for columns, rows in inventory_tables(cp0_sections):
+        role = columns.role
+        if role is None:
+            continue
+        for cells in rows:
+            if role < len(cells) and ALTERNATE.search(_table_cell(cells[role])):
+                result.add(_table_cell(cells[columns.key]) or _table_cell(cells[columns.file]))
     return frozenset(result)
 
 
@@ -651,6 +695,80 @@ def normal_hash(listed: str) -> str:
     return text.strip().lower()
 
 
+def _source_path_parts(name: str, *, allow_nested: bool) -> list[str]:
+    if not allow_nested:
+        return [name] if is_file_name(name) and name != "." else []
+    parts = name.split("/")
+    if any(char in name for char in "\\:\x00") or any(part in {"", ".", ".."} for part in parts):
+        return []
+    return parts
+
+
+def _confined_source_path(folder: Path, name: str, *, allow_nested: bool) -> Path | None:
+    if not (parts := _source_path_parts(name, allow_nested=allow_nested)):
+        return None
+    try:
+        path = folder
+        for part in (".", *parts):
+            path /= part
+            if path.is_symlink() or path.is_junction():
+                return None
+        return path
+    except OSError:
+        return None
+
+
+def _source_text_bytes(folder: Path, name: str) -> tuple[bytes | None, str | None, str | None]:
+    from deploy_workflow.library_index import Refused, read_inside
+
+    if folder.parent.is_symlink() or folder.parent.is_junction():
+        return None, None, "source text unreadable: a link"
+    if _source_path_parts(name, allow_nested=False):
+        return source_bytes(folder / name)
+    path = _confined_source_path(folder, name, allow_nested=True)
+    if path is None:
+        return None, None, "source text unreadable: a link or invalid path"
+    try:
+        raw = read_inside(folder.parent, f"{folder.name}/{name}")
+    except (OSError, Refused) as error:
+        _LOG.debug("source text %s unreadable: %s", path, error)
+        return None, None, "source text unreadable"
+    return raw, hashlib.sha256(raw).hexdigest(), None
+
+
+def _pdf_text_pin(workflow: object, name: str) -> tuple[str, str] | None:
+    if not isinstance(workflow, dict):
+        return None
+    sources, pins = workflow.get("sources"), workflow.get("source_text_pins")
+    if not isinstance(sources, dict) or not isinstance(pins, dict):
+        return None
+    source, pin = sources.get(name), pins.get(name)
+    if not isinstance(source, dict) or not isinstance(pin, dict):
+        return None
+    raw_sha, text_sha = source.get("sha256"), pin.get("sha256")
+    if (
+        pin == {"path": f"source-text/{name}", "sha256": text_sha}
+        and isinstance(raw_sha, str)
+        and isinstance(text_sha, str)
+        and re.fullmatch(r"[0-9a-f]{64}", raw_sha)
+        and re.fullmatch(r"[0-9a-f]{64}", text_sha)
+    ):
+        return raw_sha, text_sha
+    return None
+
+
+def _workflow_record(raw: bytes | None) -> object:
+    try:
+        return json.loads(raw) if raw is not None else None
+    except (ValueError, RecursionError):
+        return None
+
+
+SourceState = tuple[str | None, str | None]
+SourceBytes = tuple[bytes | None, str | None, str | None]
+_CachedChips = tuple[dict[str, list[dict[str, Any]]], dict[str, SourceState], SourceState]
+
+
 class Pages:
     """Source-text files of one run, read once each, with the run's inventory."""
 
@@ -659,6 +777,8 @@ class Pages:
         run_dir: Path,
         inv: dict[str, tuple[str, str]],
         news_pack_ids: frozenset[str] = frozenset(),
+        *,
+        workflow: SourceBytes | None = None,
     ) -> None:
         self.inv = inv
         self.news_pack_ids = news_pack_ids
@@ -669,21 +789,21 @@ class Pages:
                 self.files[file] = None
         self.index = key_index(tuple(inv), getattr(inv, "alternates", frozenset()))
         self.folder = run_dir / "source-text"
+        raw, digest, problem = (
+            source_bytes(run_dir / "workflow.json") if workflow is None else workflow
+        )
+        self.workflow_state = (digest, problem)
+        record = _workflow_record(raw)
+        self.pins = {file: pin for file in self.files if (pin := _pdf_text_pin(record, file))}
         self.cache: dict[str, tuple[dict[int, str], str | None, str | None]] = {}
 
     def get(self, name: str) -> tuple[dict[int, str], str | None, str | None]:
         """(pages, actual sha256 or None when nothing was read, problem or None)."""
         if name not in self.cache:
-            self.cache[name] = self.read(self.folder / name)
+            raw, digest, problem = _source_text_bytes(self.folder, name)
+            texts, problem = ({}, problem) if raw is None else read_pages(raw)
+            self.cache[name] = (texts, digest, problem)
         return self.cache[name]
-
-    @staticmethod
-    def read(path: Path) -> tuple[dict[int, str], str | None, str | None]:
-        raw, digest, problem = source_bytes(path)
-        if raw is None:
-            return {}, None, problem
-        pages, problem = read_pages(raw)
-        return pages, digest, problem
 
 
 def is_file_name(name: str) -> bool:
@@ -702,13 +822,16 @@ def issuer_chip(loc: Locator, line: int, quote: str | None, pages: Pages) -> dic
         return chip(as_gap(loc), line, reason="key not in inventory")
     file, listed = entry
     expected = normal_hash(listed)
-    if not is_file_name(file):
+    if not _source_path_parts(file, allow_nested="/" in file):
         return chip(as_gap(loc), line, reason="source name not a file name")
     texts, actual, problem = pages.get(file)
+    pinned = pages.pins.get(file, (expected, expected))
     fields: dict[str, Any] = {
         "file": file,
         "sha256": listed or None,
-        "hash_matches_inventory": None if actual is None or not expected else actual == expected,
+        "hash_matches_inventory": (
+            None if actual is None or not expected else (expected, actual) == pinned
+        ),
         "quote": quote,
         "reason": problem,
         "avatar": avatar(loc["source"] or ""),
@@ -860,17 +983,13 @@ def chips_with(
     return result
 
 
-SourceState = tuple[str | None, str | None]  # (sha256, None) as read, or (None, why not read)
-
-
 class RunChips:
     """The chips of one run's outputs, kept between publications by what they were made from.
 
     Chips are a function of the output's id and module, its sections (the handoff's sha256 and
-    which of its sections), the run's inventory, the resolved CP-NEWS vendor IDs and the source-text
-    files the citations opened. The files are only known once the chips are made, so they are kept
-    beside the chips with the sha256 of the bytes read (or why none were). Everything else
-    forms the key. Kept chips are used only when those files have the same state in this build."""
+    which of its sections), the inventory, the resolved CP-NEWS vendor IDs, workflow pins and the
+    source-text files the citations opened. The cached result records the state of the workflow
+    and each opened file (its sha256 or why it was unreadable) for revalidation on the next build."""
 
     def __init__(
         self,
@@ -884,11 +1003,12 @@ class RunChips:
         alternates: frozenset[str] = getattr(inv, "alternates", frozenset())
         self.inventory = (tuple(inv.items()), tuple(sorted(alternates)))
         self.states: dict[str, SourceState] = {}
+        self.workflow = source_bytes(run_dir / "workflow.json")
 
     def state(self, name: str) -> SourceState:
         """The state of one source-text file, read once per build."""
         if name not in self.states:
-            _, digest, problem = source_bytes(self.run_dir / "source-text" / name)
+            _, digest, problem = _source_text_bytes(self.run_dir / "source-text", name)
             self.states[name] = (digest, problem)
         return self.states[name]
 
@@ -898,22 +1018,37 @@ class RunChips:
         """Chips of ``sections``, which are the ``which`` (part, handoff sha256) of the output."""
         news_pack_ids = self.news_pack_ids if module == "CP-NEWS" else frozenset()
 
-        def make() -> tuple[dict[str, list[dict[str, Any]]], dict[str, SourceState]]:
-            pages = Pages(self.run_dir, self.inv, news_pack_ids)
+        def make() -> _CachedChips:
+            pages = Pages(self.run_dir, self.inv, news_pack_ids, workflow=self.workflow)
             found = chips_with(pages, output_id, module, sections)
             # A file that was read and could not be parsed has a sha256: its bytes say why.
             opened = {
                 name: (digest, None if digest else problem)
                 for name, (_, digest, problem) in pages.cache.items()
             }
-            return found, opened
+            return found, opened, pages.workflow_state
 
-        def current(kept: tuple[dict[str, list[dict[str, Any]]], dict[str, SourceState]]) -> bool:
-            return all(self.state(name) == state for name, state in kept[1].items())
+        def current(kept: _CachedChips) -> bool:
+            return kept[2] == (self.workflow[1], self.workflow[2]) and all(
+                self.state(name) == state for name, state in kept[1].items()
+            )
 
         return derived(
             ("chips", output_id, module, which, self.inventory, news_pack_ids), make, current
         )[0]
+
+
+def _available_source_text(folder: Path) -> set[str]:
+    if any(path.is_symlink() or path.is_junction() for path in (folder.parent, folder)):
+        return set()
+    available = set()
+    for parent, directories, files in folder.walk():
+        directories[:] = [name for name in directories if not (parent / name).is_junction()]
+        for name in files:
+            path = parent / name
+            if not path.is_symlink() and path.is_file():
+                available.add(path.relative_to(folder).as_posix())
+    return available
 
 
 def chips(workspace: Path, store: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -927,7 +1062,7 @@ def chips(workspace: Path, store: dict[str, Any]) -> dict[str, list[dict[str, An
         folder = output_id.split("/", 1)[0]
         if record["module"] == "CP-0" and not by_run.get(folder):
             texts = workspace / "runs" / folder / "source-text"
-            available = {p.name for p in texts.iterdir()} if texts.is_dir() else set()
+            available = _available_source_text(texts)
             by_run[folder] = inventory(parsed.get(record["sha256"]) or [], available)
     result: dict[str, list[dict[str, Any]]] = {}
     runs: dict[str, RunChips] = {}

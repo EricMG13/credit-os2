@@ -197,6 +197,9 @@ class HandoffPlan(Contract):
 
     run: Run
     sources: dict[str, HandoffInput] = Field(min_length=1)
+    source_text_pins: dict[str, HandoffInput] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
     instructions: dict[str, HandoffInput]
     retained_handoffs: dict[str, RetainedHandoff] = Field(default_factory=dict)
     model: ModelDelivery | None = None

@@ -78,6 +78,7 @@ from deploy_workflow.credit_os_chips import (
     SOURCE_ID_HEADERS,
     KeyIndex,
     Resolved,
+    _confined_source_path,
     key_index,
     module_names,
     scan,
@@ -113,6 +114,7 @@ from deploy_workflow.intel.news_pack import (
     load_sealed_news_pack,
     module_sources,
 )
+from deploy_workflow.library_index import read_pinned
 from deploy_workflow.markdown_delivery import (
     STRIP_FIGURES,
     literal_module,
@@ -149,8 +151,10 @@ from deploy_workflow.model.handoff import (
     Check,
     _pages,
     first_handoff_reservation,
+    pages_with_status,
     pdf_cover_pages,
     recorded_web_lookup,
+    seed_page_cache,
     settled_web_lookup,
     web_lookup_modules,
     web_lookup_offered,
@@ -668,15 +672,60 @@ def _html_page_rows(name: str, raw: bytes) -> bytes:
     return "\n".join(rows).encode() + b"\n"
 
 
+def _pdf_page_rows(pages: Sequence[str]) -> bytes:
+    rows = (json.dumps({"page": n, "text": body}) for n, body in enumerate(pages, 1))
+    return "\n".join(rows).encode("utf-8") + b"\n"
+
+
+def _read_pinned_source_text(directory: Path, rel_name: str, expected_sha: str) -> list[str] | None:
+    if _confined_source_path(directory, f"source-text/{rel_name}", allow_nested=True) is None:
+        return None
+    try:
+        raw = read_pinned(directory, f"source-text/{rel_name}", expected_sha)
+        rows = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]
+    except (OSError, ValueError, RecursionError):
+        return None  # An unreadable or changed extract is a cache miss.
+    pages = []
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or type(row.get("page")) is not int or row["page"] != number:
+            return None
+        body = row.get("text")
+        if not isinstance(body, str) or "OCR failed:" in body:
+            return None
+        pages.append(body)
+    return pages or None
+
+
 def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool) -> list[str]:
-    """The pages read to accept a file. A PDF's first pages suffice for the run-start page, unless
-    they hold no text (a scan): then the pages the launch reads, through the OCR fallback, so the
-    page refuses no file the launch would accept."""
+    """Read the native cover for run-start, with the existing OCR fallback for scans."""
     if cover_only and not is_html and readable.startswith(b"%PDF"):
         cover = pdf_cover_pages(readable, limit=FIRST_PAGES)
         if any(page.strip() for page in cover):
             return cover
     return _pages(key, readable)
+
+
+def _pdf_source_pages(
+    name: str,
+    raw: bytes,
+    directory: Path,
+    held: HandoffPlan | None,
+    converted: dict[str, bytes],
+) -> list[str]:
+    relative = f"source-text/{name}"
+    if held is not None:
+        pin, source = held.source_text_pins.get(name), held.sources.get(name)
+        if pin and source and pin.path == relative and source.sha256 == _sha(raw):
+            if (cached := _read_pinned_source_text(directory, name, pin.sha256)) is not None:
+                seed_page_cache(name, raw, cached)
+                return cached
+    pages, transient_failure = pages_with_status(name, raw)
+    if held is None and not transient_failure:
+        path = _confined_source_path(directory, relative, allow_nested=True)
+        if path is None or (path.exists() and not path.is_file()):
+            raise ValueError("PDF source-text path must be a plain file inside the run")
+        converted[relative] = _pdf_page_rows(pages)
+    return pages
 
 
 def _has_readable_text(pages: Sequence[str]) -> bool:
@@ -748,9 +797,9 @@ def _pin_one_issuer_file(
     path: Path,
     name: str,
     *,
-    cover_only: bool,
     host: bool,
     origins: dict[str, str],
+    read_pages: Callable[[str, bytes, bool], list[str]],
 ) -> tuple[str, bytes, tuple[str, ...], bool, bool]:
     if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
         # A host session reads both the source name and its resolved path in the request block:
@@ -766,7 +815,7 @@ def _pin_one_issuer_file(
     origins[key] = name
     try:
         readable = _html_page_rows(name, raw) if is_html else raw
-        pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
+        pages = read_pages(key, readable, is_html)
     except Exception as error:  # Any parser failure refuses, naming the file.
         raise SourceReadRefused(name, str(error)) from error
     if not any(page.strip() for page in pages):
@@ -780,8 +829,18 @@ def _pin_one_issuer_file(
     )
 
 
+class _IssuerReadMode(TypedDict, total=False):
+    cover_only: bool
+    host: bool
+
+
 def _issuer_files(
-    folder: Path, context: Path, directory: Path, *, cover_only: bool = False, host: bool = False
+    folder: Path,
+    context: Path,
+    directory: Path,
+    *,
+    held: HandoffPlan | None = None,
+    **mode: Unpack[_IssuerReadMode],
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
     """Every readable file in ``folder``, the converted texts to write, the files left out and each
     pinned source's name and first pages (for the offline document guess). A
@@ -789,11 +848,18 @@ def _issuer_files(
     would come after the module was marked as started and could not be resumed."""
     if not folder.is_dir():
         raise LaunchRefused(f"--sources {folder}: not a folder")
+    cover_only, host = mode.get("cover_only", False), mode.get("host", False)
     pinned: dict[str, HandoffInput] = {}
     converted: dict[str, bytes] = {}
     ignored: list[str] = []
     origins: dict[str, str] = {}
     covers: dict[str, Cover] = {}
+
+    def read_pages(key: str, raw: bytes, is_html: bool) -> list[str]:
+        if not (cover_only or is_html) and raw.startswith(b"%PDF"):
+            return _pdf_source_pages(key, raw, directory, held, converted)
+        return _source_pages(key, raw, is_html=is_html, cover_only=cover_only)
+
     for path in _folder_entries(folder):
         name = path.relative_to(folder).as_posix()
         parts = path.relative_to(folder).parts
@@ -812,7 +878,7 @@ def _issuer_files(
             ignored.append(name)
             continue
         key, data, first_pages, readable_text, is_html = _pin_one_issuer_file(
-            path, name, cover_only=cover_only, host=host, origins=origins
+            path, name, host=host, origins=origins, read_pages=read_pages
         )
         covers[key] = (name, first_pages, readable_text)
         if is_html:
@@ -823,6 +889,19 @@ def _issuer_files(
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
+
+
+def _source_text_pins(
+    pinned: Mapping[str, HandoffInput], converted: Mapping[str, bytes], held: HandoffPlan | None
+) -> dict[str, HandoffInput]:
+    if held is not None:
+        return dict(held.source_text_pins)
+    # Existing document conversions are themselves source pins; PDFs have a separate text pin.
+    return {
+        name: HandoffInput(path=relative, sha256=_sha(converted[relative]))
+        for name, source in pinned.items()
+        if (relative := f"source-text/{name}") in converted and source.path != relative
+    }
 
 
 @dataclass(frozen=True)
@@ -1533,6 +1612,8 @@ def _held_manifest(directory: Path) -> HandoffPlan | None:
     """The manifest a run folder already holds, or None when there is none or it cannot be read
     (the request built from the new inputs then differs from it and is refused)."""
     manifest = directory / "workflow.json"
+    if manifest.is_symlink() or manifest.is_junction():
+        raise LaunchRefused(f"--out {directory}: workflow.json must not be a link")
     if not manifest.is_file():
         return None
     try:
@@ -2396,7 +2477,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
-    pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory, host=host)
+    pinned, converted, ignored, covers = _issuer_files(
+        folder, context_path, directory, host=host, held=held
+    )
     if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
         _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
@@ -2550,6 +2633,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     )
     request = HandoffPlan(
         run=run,
+        source_text_pins=_source_text_pins(pinned, converted, held),
         sources={
             **own_sources,
             **{

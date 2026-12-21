@@ -32,6 +32,7 @@ from types import FrameType
 from typing import Any, BinaryIO, overload
 
 from deploy_vii import registry
+from deploy_workflow.credit_os_chips import _confined_source_path, _pdf_text_pin
 
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
@@ -508,6 +509,23 @@ def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
         yield bytes(page)
 
 
+def _verified_pdf_extract(item: BundleInput, run: Path) -> bytes | None:
+    path = _confined_source_path(run, f"source-text/{item.name}", allow_nested=True)
+    if path is None:
+        return None
+    try:
+        pin = _pdf_text_pin(_optional_record(run / "workflow.json"), item.name)
+        if pin is None or pin[0] != item.digest:
+            return None
+        extract = _read_regular(path, "PDF source text")
+        if hashlib.sha256(extract).hexdigest() != pin[1]:
+            return None
+        extract.decode("utf-8")
+        return extract
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None  # Optional derived text is unusable; bundle the admitted PDF itself.
+
+
 def _bundle_file(
     item: BundleInput,
     pinned: set[Path],
@@ -524,6 +542,13 @@ def _bundle_file(
         raise ValueError(f"{item.label} digest changed: {item.path}")
     folder.mkdir()
     local = folder / item.path.name
+    if item.label == "Source" and data.startswith(b"%PDF"):
+        extract = _verified_pdf_extract(item, run)
+        if extract is None:
+            local.write_bytes(data)
+            return [(local, False)]
+        data = extract
+        local = folder / f"{path.name}.jsonl"
     if item.label not in {"Source", "Previous answer"} or len(data) <= PAGE_BYTES:
         local.write_bytes(data)
         return [(local, False)]
