@@ -34,10 +34,8 @@ const POPOVER_PANEL =
 const POPOVER_HEAD =
   "mb-1 border-b border-border-hairline px-1 pb-1 text-caption font-semibold text-text-small-strong";
 const ICON_CLS = "size-4 shrink-0 text-text-small-strong";
-const ACT_ICON = "size-4 shrink-0 text-current";
-const OPT_L = "text-small font-medium text-text-primary";
 const Chevron = ({ active = false }: { active?: boolean }) => (
-  <ChevronDown aria-hidden="true" className={active ? ACT_ICON : ICON_CLS} />
+  <ChevronDown aria-hidden="true" className={active ? "size-4 shrink-0 text-current" : ICON_CLS} />
 );
 const ACTIVE_TRIGGER =
   "border-success-edge bg-surface-selected text-pastel-blue-ink hover:bg-surface-selected";
@@ -118,7 +116,6 @@ function PopoverMenu({
   useEffect(() => {
     if (focusSeq > 0) trigger.current?.focus({ preventScroll: true });
   }, [focusSeq]);
-
   const close = () => {
     setState(closedState);
     setFocusSeq((n) => n + 1);
@@ -195,7 +192,7 @@ function HeatmapMenu({ mode, onSet }: { mode: HeatmapMode; onSet: (m: HeatmapMod
       panelClassName={`${POPOVER_PANEL} w-56`}
       triggerContent={
         <>
-          <Grid01 aria-hidden="true" className={on ? ACT_ICON : ICON_CLS} />
+          <Grid01 aria-hidden="true" className={on ? "size-4 shrink-0 text-current" : ICON_CLS} />
           <span>{on ? "Heatmap · Relative" : "Heatmap"}</span>
           <Chevron active={on} />
         </>
@@ -226,8 +223,12 @@ function HeatmapMenu({ mode, onSet }: { mode: HeatmapMode; onSet: (m: HeatmapMod
                   className={RADIO_CLS}
                 >
                   <span className="grid">
-                    <span id={l} className={OPT_L}>{label}</span>
-                    <span id={n} className="text-caption text-text-small-strong">{note}</span>
+                    <span id={l} className="text-small font-medium text-text-primary">
+                      {label}
+                    </span>
+                    <span id={n} className="text-caption text-text-small-strong">
+                      {note}
+                    </span>
                   </span>
                   {mode === value && (
                     <Check aria-hidden="true" className="size-4 shrink-0 text-pastel-blue-ink" />
@@ -251,7 +252,6 @@ export function ScreenerControls(
     onMode: (m: ScreenerMode) => void;
   },
 ) {
-  const onHeat = p.onHeatmapMode;
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -320,7 +320,7 @@ export function ScreenerControls(
             </li>
           ))}
         </PopoverMenu>
-        {onHeat && <HeatmapMenu mode={p.heatmapMode ?? "off"} onSet={onHeat} />}
+        {p.onHeatmapMode && <HeatmapMenu mode={p.heatmapMode ?? "off"} onSet={p.onHeatmapMode} />}
         {p.extraControls}
       </div>
     </div>
