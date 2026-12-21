@@ -1,7 +1,7 @@
 """Evaluate monitor observations without reading a clock or writing to a store."""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Literal
 
@@ -38,6 +38,20 @@ class Monitor:
     rev: int
 
 
+def _positive_id(value: object, field_name: str = "monitor_id") -> int:
+    number = values.revision(value, field_name)
+    if number == 0 or number >= 2**63:
+        raise values.InvalidValue(field_name)
+    return number
+
+
+def _validate_monitor_binding(monitor: Monitor, state: MonitorState) -> None:
+    _positive_id(monitor.id, "monitor_id")
+    if state.monitor_id is not None:
+        if _positive_id(state.monitor_id, "monitor_id") != monitor.id:
+            raise values.InvalidValue("monitor")
+
+
 @dataclass(frozen=True)
 class MonitorState:
     rev: int
@@ -50,9 +64,12 @@ class MonitorState:
     next_data_from: date | None
     next_expected_at: datetime | None
     open_gap: datetime | None
+    monitor_id: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         values.revision(self.rev)
+        if self.monitor_id is not None:
+            _positive_id(self.monitor_id, "monitor_id")
         for field in ("last_attempt_at", "last_success_at", "next_expected_at", "open_gap"):
             value = getattr(self, field)
             if value is not None:
@@ -102,13 +119,16 @@ class _Event:
 
 
 def initial_state(monitor: Monitor, feed: Feed) -> MonitorState:
+    _positive_id(monitor.id, "monitor_id")
     set_at = values.aware_utc(monitor.set_at, "set_at")
     values.decimal_text(monitor.threshold, "threshold")
     values.revision(monitor.rev)
-    if feed.schedule is None:
-        return MonitorState(0, None, None, None, None, None, None, None, None, None)
-    first = feed.schedule.next_obligation(None, set_at, None)
-    return MonitorState(0, None, None, None, None, None, None, first.data_from, first.due_at, None)
+    due = None if feed.schedule is None else feed.schedule.next_obligation(None, set_at, None)
+    data_from = None if due is None else due.data_from
+    due_at = None if due is None else due.due_at
+    return MonitorState(
+        0, None, None, None, None, None, None, data_from, due_at, None, monitor_id=monitor.id
+    )
 
 
 def _history(
@@ -230,6 +250,7 @@ def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     live: frozenset[str] = LIVE_FEEDS,
 ) -> Evaluation:
     """Apply EV0–EV5, then render every alert with the final feed status."""
+    _validate_monitor_binding(monitor, state)
     for day, value in known.items():
         values.plain_date(day, "known")
         values.decimal_text(value, "known")
@@ -270,4 +291,5 @@ def evaluate(  # noqa: PLR0913 - plan Task 3 signature (seven arguments)
     if feed.kind == "dated" and state.open_gap is None and due is not None and now > due:
         state = replace(state, open_gap=due)
         events.append(_Event("no_data", gap=due))
+    state = replace(state, monitor_id=monitor.id)
     return Evaluation(_render(events, state, feed, now), state, recorded, monitor_id=monitor.id)

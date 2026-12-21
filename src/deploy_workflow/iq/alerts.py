@@ -176,6 +176,7 @@ def _monitor_state(row: sqlite3.Row) -> MonitorState:
         next_data_from=_optional_date(row["next_data_from"]),
         next_expected_at=_optional_time(row["next_expected_at"]),
         open_gap=_optional_time(row["open_gap"]),
+        monitor_id=row["monitor_id"],
     )
 
 
@@ -277,6 +278,8 @@ def _evaluation_rows(
         raise values.InvalidValue("evaluation")
     if evaluation.monitor_id is not None:
         _positive_id(evaluation.monitor_id, "monitor_id")
+    if evaluation.state.monitor_id is not None:
+        _positive_id(evaluation.state.monitor_id, "monitor_id")
     alerts = tuple(_alert_values(alert) for alert in evaluation.alerts)
     if not evaluation.recorded:
         return (), alerts
@@ -581,7 +584,9 @@ def record_evaluation(
     ):
         raise RevisionConflict(monitor_id, current["rev"], current["state"])
     _require_series(evaluation, _series(current))
-    if evaluation.monitor_id is not None and evaluation.monitor_id != monitor_id:
+    if (evaluation.monitor_id is not None and evaluation.monitor_id != monitor_id) or (
+        evaluation.state.monitor_id is not None and evaluation.state.monitor_id != monitor_id
+    ):
         raise values.InvalidValue("monitor")
     updated = db.execute(
         """

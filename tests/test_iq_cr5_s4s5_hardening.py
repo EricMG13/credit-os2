@@ -6,6 +6,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import cast
@@ -135,6 +136,17 @@ def test_cr5_01_empty_recorded_cross_monitor_evaluation_refused(tmp_path: Path) 
         with pytest.raises(values.InvalidValue) as refused, _write(db):
             alerts.record_evaluation(db, mon_p.id, 0, q_eval)
         assert refused.value.field == "monitor"
+        with pytest.raises(values.InvalidValue) as repro_b, _write(db):
+            alerts.record_evaluation(
+                db, mon_p.id, 0, monitors.Evaluation(q_eval.alerts, q_eval.state, q_eval.recorded)
+            )
+        assert repro_b.value.field == "monitor"
+        known_p = alerts.known_values(db, mon_p.id)
+        fail, feed = ReadFailed("source_error", late), _dated_feed()
+        for bad_state in (alerts.state_of(db, mon_q.id), q_eval.state):
+            with pytest.raises(values.InvalidValue) as repro_a:
+                monitors.evaluate(mon_p, bad_state, known_p, fail, feed, late, live=LIVE)
+            assert repro_a.value.field == "monitor"
         assert _snapshot(db) == before
         assert alerts.state_of(db, mon_p.id).last_value == "4.0"
 
@@ -204,7 +216,7 @@ def test_cr5_01_cross_series_still_raises_observations_first(tmp_path: Path) -> 
         assert _snapshot(db) == before
 
 
-@pytest.mark.parametrize("bad_id", [True, 0, -1, "1"])
+@pytest.mark.parametrize("bad_id", [False, True, 0, -1, 2**63, "1"])
 def test_cr5_01_invalid_evaluation_monitor_id_refused_and_three_arg_kept(
     tmp_path: Path, bad_id: object
 ) -> None:
@@ -228,6 +240,20 @@ def test_cr5_01_invalid_evaluation_monitor_id_refused_and_three_arg_kept(
         with pytest.raises(values.InvalidValue) as refused, _write(db):
             alerts.record_evaluation(db, mon_p.id, 1, bad_eval)
         assert refused.value.field == "monitor_id"
+        bad_mon, ok, feed = replace(mon_p, id=cast(int, bad_id)), ReadOk((), t0), _dated_feed()
+        forged_state = replace(state)
+        object.__setattr__(forged_state, "monitor_id", bad_id)
+        for call_fn in (
+            lambda: monitors.evaluate(bad_mon, state, {}, ok, feed, t0, live=LIVE),
+            lambda: replace(state, monitor_id=cast(int, bad_id)),
+            lambda: monitors.evaluate(mon_p, forged_state, {}, ok, feed, t0, live=LIVE),
+        ):
+            with pytest.raises(values.InvalidValue) as err:
+                call_fn()
+            assert err.value.field == "monitor_id"
+        with pytest.raises(values.InvalidValue) as rec_state_err, _write(db):
+            alerts.record_evaluation(db, mon_p.id, 1, monitors.Evaluation((), forged_state, ()))
+        assert rec_state_err.value.field == "monitor_id"
 
 
 def test_cr5_02_delayed_reading_older_than_last_attempt_is_refused() -> None:
