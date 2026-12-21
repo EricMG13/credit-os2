@@ -423,8 +423,10 @@ def pinned_context(folder: Path, issues: list[str]) -> RunContext | None:
         digest = pin.get("sha256")
         raw = read_pinned(folder, f"inputs/{digest}", digest)
         return load_context(raw)
-    except (Refused, ContextRefused) as error:
-        issues.append(f"{folder.name}{CONTEXT_NOT_USED} ({error})")
+    except (Refused, ContextRefused, OSError) as error:
+        # Refusal text is run-relative; an OSError holds absolute paths, so keep only its kind.
+        why = type(error).__name__ if isinstance(error, OSError) else error
+        issues.append(f"{folder.name}{CONTEXT_NOT_USED} ({why})")
         return None
 
 
