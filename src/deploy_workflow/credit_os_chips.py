@@ -212,7 +212,11 @@ def key_index(
         for n in range(1, len(words)):
             prefixes.setdefault(" ".join(words[:n]), []).append(key)
     for file, target in file_keys:
-        exact.setdefault(" ".join(file.split()), target)
+        phrase = " ".join(file.split())
+        if target is None:
+            exact[phrase] = None
+        else:
+            exact.setdefault(phrase, target)
     phrases = sorted({*exact, *prefixes}, key=len, reverse=True)
     strict = {p for p in exact if FILE_KEY.search(p)} - set(prefixes)
     spaced = [
@@ -736,6 +740,7 @@ def _source_path_parts(name: str) -> list[str]:
 
 
 def _source_text_bytes(folder: Path, name: str) -> SourceBytes:
+    from deploy_workflow.credit_os.source import describe
     from deploy_workflow.library_index import Refused, read_inside
 
     if not _source_path_parts(name):
@@ -748,7 +753,11 @@ def _source_text_bytes(folder: Path, name: str) -> SourceBytes:
         if str(error).endswith((" is a link", " is inside a linked folder")):
             return None, None, "source text unreadable: a link"
         _LOG.debug("source text %s unreadable: %s", folder / name, error)
-        return None, None, "source text unreadable"
+        cause = error.__cause__ if isinstance(error.__cause__, OSError) else error
+        reason = "source text unreadable"
+        if isinstance(cause, OSError):
+            reason = f"{reason}: {describe(cause)}"
+        return None, None, reason
     return raw, hashlib.sha256(raw).hexdigest(), None
 
 
@@ -821,7 +830,7 @@ class Pages:
         file_keys = tuple(
             (file, key)
             for file, key in self.files.items()
-            if file not in inv and FILE_KEY.search(file)
+            if (key is None or file not in inv) and FILE_KEY.search(file)
         )
         self.index = key_index(tuple(inv), getattr(inv, "alternates", frozenset()), file_keys)
         self.folder = run_dir / "source-text"

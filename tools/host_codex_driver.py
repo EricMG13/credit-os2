@@ -398,7 +398,7 @@ def _read_regular(path: Path, label: str, *, single_link: bool = False) -> bytes
             raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
         if not stat.S_ISREG(mode):
             raise ValueError(f"{label} is not a regular file: {path}")
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError as error:
         raise FileNotFoundError(f"{label} is missing: {path}") from error
     with os.fdopen(fd, "rb") as stream:
@@ -523,10 +523,8 @@ def _request_pin_agrees(item: BundleInput, request: Request, text_sha: str) -> b
         return True  # A minimal bundle request has no fingerprinted inputs.
     if "module_id" in record:
         inputs = {k: v for k, v in record.items() if k not in {"attempt", "feedback"}}
-        if (
-            request_fingerprint(inputs) != request.answer.parent.name
-            or not _listed_input(request, "sources", item)
-        ):
+        digest = request_fingerprint(inputs)
+        if digest != request.answer.parent.name or not _listed_input(request, "sources", item):
             return False
     pins = record.get("source_text_pins")
     return isinstance(pins, dict) and pins.get(item.name) == text_sha

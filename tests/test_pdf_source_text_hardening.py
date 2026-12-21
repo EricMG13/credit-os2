@@ -14,7 +14,7 @@ from deploy_vii import preparation
 from deploy_workflow import credit_os_chips as chips
 from deploy_workflow.derived import Derived, reuse
 from deploy_workflow.handoff_contract import request_fingerprint
-from deploy_workflow.library_index import REPORT_KIND
+from deploy_workflow.library_index import REPORT_KIND, Refused
 from deploy_workflow.model import handoff
 from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_host
 from tests import test_pdf_source_text_and_driver as s1
@@ -40,6 +40,46 @@ def test_short_inventory_and_sources_rows() -> None:
         ("Alternate", ""),
         ("Alternate", "a"),
     ]
+
+
+def test_conflicting_hashed_source_register_rejects_inline_filename(
+    sources: Path, launch: s1.Launch
+) -> None:
+    digest = _sha(s1._write_pdf(sources, NAME))
+    register = (
+        "### T2 — Source register\n\n"
+        "| Source ID | File | sha256 |\n"
+        "| --- | --- | --- |\n"
+        f"| SRC-01 | {NAME} | {digest} |\n"
+        f"| SRC-02 | {NAME} | {'0' * 64} |\n"
+    )
+    (chip,) = s1._published_chips(launch().directory, register, NAME)
+    assert chip["kind"] == "gap" and "different hashes" in chip["reason"]
+
+
+def test_source_text_reason_keeps_permission_error_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_folder: Path, relative: str) -> bytes:
+        cause = PermissionError(str(tmp_path / relative))
+        raise Refused(f"{relative} is not a file") from cause
+
+    monkeypatch.setattr("deploy_workflow.library_index.read_inside", refuse)
+    assert chips._source_text_bytes(tmp_path / "source-text", NAME) == (
+        None,
+        None,
+        "source text unreadable: PermissionError",
+    )
+
+
+def test_prepare_uses_overridden_pdf_page_reader(
+    sources: Path, launch: s1.Launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = s1._write_pdf(sources, NAME)
+    read_pages = Mock(return_value=[s1.NATIVE])
+    monkeypatch.setattr(cpos_launch, "_source_pages", read_pages)
+    launch()
+    read_pages.assert_called_once_with(NAME, raw, is_html=False, cover_only=False)
 
 
 def test_backticked_row_alias_and_linked_source_text(tmp_path: Path) -> None:

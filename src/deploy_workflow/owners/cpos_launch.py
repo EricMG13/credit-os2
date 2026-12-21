@@ -119,12 +119,12 @@ from deploy_workflow.intel.news_pack import (
 )
 from deploy_workflow.library_index import (
     _COMPLETED,
-    Refused,
     json_object,
     read_inside,
     read_pinned,
     report_completion,
 )
+from deploy_workflow.library_index import Refused as LibraryRefused
 from deploy_workflow.markdown_delivery import (
     STRIP_FIGURES,
     literal_module,
@@ -693,7 +693,7 @@ def _read_pinned_source_text(directory: Path, rel_name: str, expected_sha: str) 
     try:
         raw = read_pinned(directory, f"source-text/{rel_name}", expected_sha)
         rows = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]
-    except (OSError, Refused, ValueError, RecursionError):
+    except (OSError, LibraryRefused, ValueError, RecursionError):
         return None  # An unreadable or changed extract is a cache miss.
     pages = []
     for number, row in enumerate(rows, 1):
@@ -717,6 +717,9 @@ def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool)
     return _pages(key, readable)
 
 
+_DEFAULT_SOURCE_PAGES = _source_pages
+
+
 @dataclass(frozen=True)
 class _PdfStage:
     directory: Path
@@ -731,10 +734,13 @@ def _pdf_source_pages(name: str, raw: bytes, stage: _PdfStage) -> list[str]:
     pin = None if held is None else held.source_text_pins.get(name)
     if held is not None and stage.pins_trusted and pin is not None and pin.path == relative:
         source = held.sources.get(name)
-        if source is not None and source.sha256 == _sha(raw):
-            if (cached := _read_pinned_source_text(stage.directory, name, pin.sha256)) is not None:
-                seed_page_cache(name, raw, cached)
-                return cached
+        if (
+            source is not None
+            and source.sha256 == _sha(raw)
+            and (cached := _read_pinned_source_text(stage.directory, name, pin.sha256)) is not None
+        ):
+            seed_page_cache(name, raw, cached)
+            return cached
     pages, ocr_incomplete = pages_with_status(name, raw)
     if not ocr_incomplete and _source_path_parts(name):
         rows = _page_rows(pages)
@@ -867,7 +873,11 @@ def _issuer_files(
     pdf_stage = _PdfStage(directory, held, _resume_pins_trusted(directory, held), converted)
 
     def read_pages(key: str, raw: bytes, is_html: bool) -> list[str]:
-        if not (cover_only or is_html) and raw.startswith(b"%PDF"):
+        if (
+            not (cover_only or is_html)
+            and raw.startswith(b"%PDF")
+            and _source_pages is _DEFAULT_SOURCE_PAGES
+        ):
             return _pdf_source_pages(key, raw, pdf_stage)
         return _source_pages(key, raw, is_html=is_html, cover_only=cover_only)
 
@@ -1627,7 +1637,7 @@ def _held_workflow_bytes(directory: Path) -> bytes | None:
         return None
     try:
         return read_inside(directory, "workflow.json")
-    except (OSError, Refused) as error:
+    except (OSError, LibraryRefused) as error:
         raise LaunchRefused(f"--out {directory}: cannot read workflow.json: {error}") from error
 
 
@@ -1647,9 +1657,8 @@ def _identity_agrees(directory: Path, held: HandoffPlan) -> bool:
     if not os.path.lexists(directory / name):
         return True
     identity = json_object(read_inside(directory, name), name)
-    return identity.get("source_text_pins") == {
-        k: pin.model_dump(mode="json") for k, pin in held.source_text_pins.items()
-    }
+    pins = {key: pin.model_dump(mode="json") for key, pin in held.source_text_pins.items()}
+    return bool(identity.get("source_text_pins") == pins)
 
 
 def _request_agrees(directory: Path, path: Path, pins: Mapping[str, str]) -> bool:
@@ -1659,12 +1668,13 @@ def _request_agrees(directory: Path, path: Path, pins: Mapping[str, str]) -> boo
     sources = record.get("sources")
     if not isinstance(sources, dict) or request_fingerprint(inputs) != path.parent.name:
         return False
-    return record.get("source_text_pins", {}) == {k: pins[k] for k in pins if k in sources}
+    expected = {k: pins[k] for k in pins if k in sources}
+    return bool(record.get("source_text_pins", {}) == expected)
 
 
 def _request_records(folder: Path, depth: int) -> Iterator[Path]:
     if folder.is_symlink() or folder.is_junction():
-        raise Refused(f"{folder.name} is a linked request folder")
+        raise LibraryRefused(f"{folder.name} is a linked request folder")
     if not depth:
         yield from (path for path in folder.iterdir() if path.name.endswith(".request.json"))
         return
