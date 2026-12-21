@@ -750,7 +750,7 @@ def _check_attempt_ancestors(run_dir: Path, path: Path) -> str:
     except ValueError as exc:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
     parent = run_dir
-    for part in relative.split("/")[:-1]:
+    for part in relative.split("/"):
         parent /= part
         if parent.is_symlink() or parent.is_junction():
             raise SignalAuthorityRevoked("signal_authority_symlink")
@@ -2350,6 +2350,8 @@ def _verify_delivered_attempt_seal(
         raise SignalAuthorityRevoked("signal_authority_missing")
     if _sha(auth_raw) != review["signal_authority_sha256"]:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+    if review.get("response_sha256") != entry.sha256:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
     module_admitted = AdmittedSignalSet.from_bytes(auth_raw)
     if (
         module_admitted.signal_store_id not in (None, aggregate_admitted.signal_store_id)
@@ -2372,6 +2374,10 @@ def _verify_delivery_signal_seals(
             )
         else:
             _verify_delivered_attempt_seal(directory, entry, aggregate_admitted)
+    try:
+        cpos_history.requests_signal_authority(directory)
+    except Refused as exc:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
 
 
 def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrator; events is one more observer
@@ -2697,17 +2703,16 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         delivery_raw = delivery_request.model_dump_json(indent=2).encode()
         manifest_id = _sha(delivery_raw)
         delivery_manifest = directory / f"delivery-{manifest_id}.json"
-        _verify_delivery_signal_seals(directory, delivery_request, aggregate_admitted)
-        _put(delivery_manifest, delivery_raw)
-        publication = delivery_files(delivery_manifest)
-        delivery_id = _sha(
-            json.dumps(
-                {name: _sha(raw) for name, raw in publication.items()}, sort_keys=True
-            ).encode()
-        )
-        destination = directory / "deliveries" / delivery_id
         staging: Path | None = None
+        written_manifest: Path | None = None
         try:
+            _verify_delivery_signal_seals(directory, delivery_request, aggregate_admitted)
+            _put(delivery_manifest, delivery_raw)
+            written_manifest = delivery_manifest
+            publication = delivery_files(delivery_manifest)
+            hashes = {name: _sha(raw) for name, raw in publication.items()}
+            delivery_id = _sha(json.dumps(hashes, sort_keys=True).encode())
+            destination = directory / "deliveries" / delivery_id
             verify_admitted_signal(aggregate_admitted, verifier)
             if not destination.exists():
                 staging = directory / "pending-deliveries" / uuid4().hex
@@ -2720,7 +2725,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 platform_io.replace(staging, destination)
         except SignalAuthorityRevoked:
             _purge_unpublished_on_revocation(
-                modules, retained, sources, preserved_shas, (staging, delivery_manifest)
+                modules, retained, sources, preserved_shas, (staging, written_manifest)
             )
             raise
         receipt = verify_delivery(delivery_manifest, destination)
