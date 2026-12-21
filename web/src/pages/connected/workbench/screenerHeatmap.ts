@@ -4,7 +4,7 @@ import type { ScreenerColumn } from "./screenerPacks";
 import { isEligibleRun } from "./workbenchApi";
 import type { QueryRow } from "./workbenchTypes";
 
-export type HeatmapMode = "off" | "relative";
+export type HeatmapMode = "off" | "relative" | "collective";
 type Scale = "lower" | "higher" | "sequential";
 function mk(step: string, rank: number, count: number, tip: string, cl?: string, bg?: string) {
   return { className: cl, backgroundColor: bg, step, rank, count, tooltip: tip };
@@ -74,15 +74,23 @@ export function computeScreenerHeatmap(p: {
   mode: HeatmapMode;
   viewRows: readonly QueryRow[];
   selectedIds: ReadonlySet<string>;
+  collectiveRows?: readonly QueryRow[];
   columns: readonly ScreenerColumn[];
   periodKey: string | null;
   unavailableIds: ReadonlySet<string>;
 }) {
   if (p.mode === "off") return null;
-  const sel = p.viewRows.filter((r) => p.selectedIds.has(r.key));
-  const basis: "selected" | "view" = sel.length >= 3 ? "selected" : "view";
-  const cohortRows = (basis === "selected" ? sel : p.viewRows).filter(isEligibleRun);
-  const label = basis === "selected" ? "Relative · selected" : "Relative · current view";
+  const sel = p.mode === "relative" ? p.viewRows.filter((r) => p.selectedIds.has(r.key)) : [];
+  let basis: "selected" | "view" | "coverage" = "coverage";
+  let source = p.collectiveRows ?? p.viewRows;
+  let label = "Collective · coverage";
+  if (p.mode === "relative") {
+    const useSel = sel.length >= 3;
+    basis = useSel ? "selected" : "view";
+    source = useSel ? sel : p.viewRows;
+    label = useSel ? "Relative · selected" : "Relative · current view";
+  }
+  const cohortRows = source.filter(isEligibleRun);
   const cells = new Map<string, Map<string, CellStyle>>();
   let [hasDirectional, hasSequential] = [false, false];
   for (const col of p.columns) {

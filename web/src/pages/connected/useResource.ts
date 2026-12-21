@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** A request that never reached the service: the browser's own TypeError (Chrome "Failed to
  * fetch", Firefox "NetworkError when attempting to fetch resource.", Safari "Load failed"). */
@@ -32,6 +32,7 @@ export function useResource<T>(
   const [error, setError] = useState("");
   const [unreachable, setUnreachable] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const active = useRef<AbortController | null>(null);
 
   const loadChanged = prevLoad !== load;
   if (loadChanged) {
@@ -43,6 +44,7 @@ export function useResource<T>(
 
   useEffect(() => {
     const controller = new AbortController();
+    active.current = controller;
     load(controller.signal).then(
       (result) => {
         if (!controller.signal.aborted) {
@@ -58,11 +60,13 @@ export function useResource<T>(
       },
     );
     return () => {
+      if (active.current === controller) active.current = null;
       controller.abort();
     };
   }, [load, attempt]);
 
   const retry = useCallback(() => {
+    active.current?.abort();
     setError("");
     setUnreachable(false);
     setAttempt((count) => count + 1);
