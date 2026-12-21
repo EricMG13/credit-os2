@@ -298,6 +298,7 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       assert.equal(await page.getByRole("switch", { name: "Pastel Shading" }).count(), 0);
       const group = ws.getByRole("radiogroup", { name: "Heatmap shading" });
       await group.getByRole("radio", { name: /^Off/ }).waitFor();
+      await group.getByRole("radio", { name: /^Collective/ }).waitFor();
       await group.getByRole("radio", { name: /^Relative/ }).click();
       const activeHeat = ws.getByRole("button", { name: "Heatmap · Relative", exact: true });
       await activeHeat.waitFor();
@@ -324,15 +325,39 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       const deltaRow = tbl.getByRole("row", { name: /Delta Logistics/ });
       assert.equal(await deltaRow.locator("[data-heatmap]").count(), 0);
       const hdr = await tbl.getByRole("columnheader").allInnerTexts();
-      const ni = hdr.findIndex((t) => /Net leverage/.test(t));
-      assert.ok(ni >= 2);
-      const nc = (n) => {
+      const [ni, ii] = [/Net leverage/, /Interest coverage/].map((re) =>
+        hdr.findIndex((t) => re.test(t)),
+      );
+      assert.ok(ni >= 2 && ii >= 2);
+      const colCell = (n, idx) => {
         const r = tbl.getByRole("row", { name: n });
-        return r.locator('[role="cell"]').nth(ni - 1);
+        return r.locator('[role="cell"]').nth(idx - 1);
       };
       for (const [n, s] of Object.entries({ Alpha: "div-2", Beta: "div-0", Gamma: "div--2" }))
-        assert.equal(await nc(new RegExp(n)).getAttribute("data-heatmap"), s);
-      assert.match((await nc(/Alpha Corp/).getAttribute("title")) ?? "", /^Rank 1 of 3/);
+        assert.equal(await colCell(new RegExp(n), ni).getAttribute("data-heatmap"), s);
+      assert.match((await colCell(/Alpha Corp/, ni).getAttribute("title")) ?? "", /^Rank 1 of 3/);
+      const betaCov = colCell(/Beta Holdings/, ii);
+      assert.match(await betaCov.innerText(), /\(1\.50x\)/);
+      assert.equal(await betaCov.getAttribute("data-heatmap"), null);
+      const beforeCol = queryCalls;
+      await activeHeat.click();
+      await group.getByRole("radio", { name: /^Collective/ }).click();
+      const colHeat = ws.getByRole("button", { name: "Heatmap · Collective", exact: true });
+      await colHeat.waitFor();
+      assert.equal(queryCalls, beforeCol, "Unfiltered Collective does not refetch");
+      assert.match(await legend.innerText(), /Collective · 5 issuers across coverage/);
+      assert.equal(await colCell(/Alpha Corp/, ni).getAttribute("data-heatmap"), "div-2");
+      assert.equal(await colCell(/Beta Holdings/, ii).getAttribute("data-heatmap"), null);
+      assert.doesNotMatch(await ws.innerText(), /\bcomputed\b/i);
+      const colTitles = await titled.evaluateAll((els) => els.map((e) => e.title));
+      assert.doesNotMatch(colTitles.join("\n"), /\bcomputed\b/i);
+      await tabs.getByRole("tab", { name: "Market & RV", exact: true }).click();
+      await tbl.getByRole("columnheader", { name: /^Size$/ }).waitFor();
+      const rvHdr = await tbl.getByRole("columnheader").allInnerTexts();
+      const si = rvHdr.findIndex((t) => /^Size$/.test(t.trim()));
+      assert.ok(si >= 2);
+      assert.equal(await colCell(/Alpha Corp/, si).getAttribute("data-heatmap"), null);
+      assert.equal(queryCalls, beforeCol, "Pack switch in Collective does not refetch");
     } finally {
       await page.close();
     }
