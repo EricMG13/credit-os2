@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useId } from "react";
+import { type ReactNode, useId } from "react";
 import { Alert } from "@/components/alert/Alert";
 import type { BadgeColors } from "@/components/base/badges/badge-types";
 import { Badge } from "@/components/base/badges/badges";
@@ -91,18 +91,6 @@ export function WorkflowCards(p: Props) {
   const actRow = (l: string, a: WorkflowAction) => (
     <div className={ROW}>{btn(l, a)}{btn("Draft a new run", { kind: "draft" }, true)}</div>
   );
-  const onVf = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (!vf) return;
-    const fd = new FormData(e.currentTarget);
-    const values = Object.fromEntries(
-      VF.flatMap(([pt]) => {
-        const v = fd.get(pt);
-        return typeof v === "string" && v.trim() ? [[pt, v.trim()]] : [];
-      }),
-    ) as Partial<Record<ViewFirstPoint, string>>;
-    p.onAction({ kind: "vf", chainId: vf.chainId, values });
-  };
   const ps = plan ? toStage("Plan", plan.steps) : [];
   return (
     <div className="flex flex-col gap-3">
@@ -217,7 +205,16 @@ export function WorkflowCards(p: Props) {
           <form
             key={`${vf.chainId}:${vf.missingPoints.join(",")}`}
             className="flex flex-col gap-3"
-            onSubmit={onVf}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              const values: Partial<Record<ViewFirstPoint, string>> = {};
+              for (const [pt] of VF) {
+                const v = fd.get(pt);
+                if (typeof v === "string" && v.trim()) values[pt] = v.trim();
+              }
+              p.onAction({ kind: "vf", chainId: vf.chainId, values });
+            }}
           >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {VF.map(([pt, label]) => (

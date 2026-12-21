@@ -73,7 +73,7 @@ const INIT_WF = {
   err: null as string | null,
   priv: null as
     | { kind: "start"; plan: ChainPlanReply }
-    | { kind: "continue"; chain: ChainReply }
+    | { kind: "continue" | "rerun"; chain: ChainReply }
     | null,
 };
 type WfState = typeof INIT_WF;

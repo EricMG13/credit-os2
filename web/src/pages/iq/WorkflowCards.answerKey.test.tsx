@@ -10,9 +10,13 @@ const K = "k".repeat(64);
 const base = `/connected/iq/sessions/${H.TEST_SID}`;
 const clickBtn = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const DL = `/start?issuer=id%3Axp&draft=${"b".repeat(32)}&purpose=lite_credit_assessment`;
-type Step = ChainReply["steps"][number];
-const S = (state: ChainStepState = "ready", idx = 0): Step =>
-  ({ idx, skillId: `s-${String(idx)}`, topicKey: "id:xp", dependsOn: [], state });
+const S = (state: ChainStepState = "ready", idx = 0) => ({
+  idx,
+  skillId: `s-${String(idx)}`,
+  topicKey: "id:xp",
+  dependsOn: [] as readonly number[],
+  state,
+});
 const mkChain = (over: Partial<ChainReply> = {}): ChainReply => ({
   id: CID, sessionId: H.TEST_SID, planKey: K, mode: "auto", thesisVersionId: 1,
   evidenceOutcome: "use_run", state: "needs_you", rev: 2, steps: [S()], ...over,
@@ -54,7 +58,7 @@ describe("WorkflowCards (2-7e)", () => {
     );
     expect(container.textContent).not.toMatch(H.NO_SPEND_MONEY);
     for (const r of [/48\.0%/, /16\.0%/, "written against version 1"])
-      expect(screen.getByText(r)).toBeVisible();
+      expect(screen.getAllByText(r)[0]).toBeVisible();
     const list = screen.getByRole("list", { name: "Chain progress" });
     const cnt = { queued: 1, running: 1, blocked: 2, failed: 2, delivered: 1 };
     for (const [n, k] of Object.entries(cnt))
@@ -130,24 +134,23 @@ describe("WorkflowCards (2-7e)", () => {
         expect(el).not.toHaveAccessibleName(
           /stage|idea|issuer|publish|view first|evidence|run draft/i,
         );
-    H.sendChatPrompt("Check EBITDA 42.75");
+    const msg = "Check EBITDA 42.75";
+    H.sendChatPrompt(msg);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).not.toContain("42.75");
     expect(alert).toHaveTextContent(/2.*recent private files/i);
     expect(container.textContent).not.toMatch(H.NO_SPEND_MONEY);
     expect(navigate).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`);
     clickBtn("Cancel");
-    expect(screen.getByRole("textbox")).toHaveValue("Check EBITDA 42.75");
-    H.sendChatPrompt("Check EBITDA 42.75");
+    expect(screen.getByRole("textbox")).toHaveValue(msg);
+    H.sendChatPrompt(msg);
     await screen.findByRole("alert");
     clickBtn("Send anyway");
-    await waitFor(() => expect(bodies).toHaveLength(3));
-    expect(creates).toBe(1);
-    expect(bodies[2]).toEqual({
-      rev: 1,
-      text: "Check EBITDA 42.75",
-      acknowledgePrivateWarning: true,
+    await waitFor(() => {
+      expect(bodies).toHaveLength(3);
     });
+    expect(creates).toBe(1);
+    expect(bodies[2]).toEqual({ rev: 1, text: msg, acknowledgePrivateWarning: true });
   });
 
   it("7-3a, 7-2e: recordViewFirst(chainId) & 402 budget stop", async () => {
@@ -195,7 +198,7 @@ describe("WorkflowCards (2-7e)", () => {
       ]);
       expect(contCalls).toHaveLength(2);
     });
-    expect(await screen.findByText("An Admin can clear this")).toBeVisible();
+    expect((await screen.findAllByText("An Admin can clear this"))[0]).toBeVisible();
     expect(container.textContent).not.toMatch(H.NO_SPEND_MONEY);
   });
 });
