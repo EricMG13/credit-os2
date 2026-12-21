@@ -1031,6 +1031,9 @@ def use_legacy_handoff_contracts(monkeypatch):
         "FORECAST_BLOCK",
         cpos_launch.FORECAST_BLOCK.replace(FORECAST_LINES_RULE, "\n\n"),
     )
+    layer1_pin = f"{cpos_launch.LAYER1_FORECAST_CHECK_PIN}. "
+    legacy_layer1 = cpos_launch.LAYER1_FORECAST_BLOCK.removeprefix(layer1_pin)
+    monkeypatch.setattr(cpos_launch, "LAYER1_FORECAST_BLOCK", legacy_layer1)
 
 
 def _provider(monkeypatch, calls):
@@ -6050,15 +6053,8 @@ def test_a_bad_layer1_block_withholds_the_model_and_never_rejects_cp1(
     provider: typing.Any,
     capsys: pytest.CaptureFixture[str],
     case: tuple[str | None, str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deploy_workflow.owners import cpos_launch_prompts
-
     cp1_block, reason = case
-    pin = getattr(cpos_launch_prompts, "LAYER1_FORECAST_CHECK_PIN", "")
-    if pin:
-        legacy = cpos_launch.LAYER1_FORECAST_BLOCK.replace(pin, "", 1)
-        monkeypatch.setattr(cpos_launch, "LAYER1_FORECAST_BLOCK", legacy)
     code, out, seen = forecast_run(
         tmp_path,
         provider,
@@ -6082,7 +6078,10 @@ def test_fresh_layer1_forecast_is_repaired_on_attempt_two_and_published(
 ) -> None:
     from deploy_workflow.owners import cpos_launch_prompts
 
-    use_legacy_handoff_contracts(monkeypatch)  # Preserve the fresh layer-1 instruction pin.
+    use_legacy_handoff_contracts(monkeypatch)
+    monkeypatch.setattr(
+        cpos_launch, "LAYER1_FORECAST_BLOCK", cpos_launch_prompts.LAYER1_FORECAST_BLOCK
+    )
     prepared = prepare(
         context_file(tmp_path, "covenant_refinancing"),
         issuer_folder(tmp_path),
@@ -6103,7 +6102,9 @@ def test_fresh_layer1_forecast_is_repaired_on_attempt_two_and_published(
         context = {
             "module_id": task.module_id,
             "run": task.run.model_dump(mode="json"),
-            "sources": {name: hashlib.sha256(raw).hexdigest() for name, raw in task.sources.items()},
+            "sources": {
+                name: hashlib.sha256(raw).hexdigest() for name, raw in task.sources.items()
+            },
             "handoffs": {
                 name: {"sha256": hashlib.sha256(raw).hexdigest()}
                 for name, raw in task.handoffs.items()

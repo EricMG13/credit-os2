@@ -70,7 +70,13 @@ from deploy_workflow.cp2_scorecard import (
 )
 from deploy_workflow.credit_os_catalogue import pathway_title, period_order
 from deploy_workflow.markdown_delivery import visible
-from deploy_workflow.method_scripts import _one_start_each, _register_start, currency_of, scale_of
+from deploy_workflow.method_scripts import (
+    _TABLE_TAG,
+    _one_start_each,
+    _register_start,
+    currency_of,
+    scale_of,
+)
 from deploy_workflow.owners.cpos_cp1_check import (
     METRICS,
     NET_DEBT_COLUMNS,
@@ -98,9 +104,8 @@ COPIED, GAP, COMPUTED, ENTERED, ANALYST, BLANK = (
     "blank",
 )
 NOT_IN_HANDOFF = "not in handoff"
-_NON_SHEET_SUFFIXES = frozenset(
-    {".pdf", ".htm", ".html", ".docx", ".pptx", ".md", ".txt", ".json", ".jsonl"}
-)
+_ZIP_DOCUMENT_SUFFIXES = frozenset({".docx", ".pptx", ".docm", ".pptm", ".odt", ".odp"})
+_NON_SHEET_SUFFIXES = frozenset({".pdf", ".htm", ".html", ".md", ".txt", ".json", ".jsonl"})
 BREACHED = "breached"  # a limit outcome, and the word the Matrix counts
 CONTROL_CHARACTER = "text holds a control character"
 # Excel's restricted controls plus code points excluded from XML 1.0 character data.
@@ -737,8 +742,13 @@ class _Doc:
             )
         start = found[0]
         end = next(
-            (i for i in range(start + 1, len(self.lines)) if hd.heading_of(self.lines[i])),
-            len(self.lines),
+            (
+                i
+                for i in range(start + 1, len(lines))
+                if hd.heading_of(lines[i])
+                or (_TABLE_TAG.match(lines[i]) and pattern.match(lines[i]) is None)
+            ),
+            len(lines),
         )
         label = self._label(self.lines[start], ident)
         return self._table(
@@ -3109,7 +3119,12 @@ def _market_source(
         return []
     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
     file = str(path)
-    if Path(file).suffix.lower() in _NON_SHEET_SUFFIXES or raw.startswith(b"%PDF"):
+    suffixes = {Path(file).suffix.lower(), Path(name).suffix.lower()}
+    if (
+        raw.startswith(b"%PDF")
+        or suffixes & _ZIP_DOCUMENT_SUFFIXES
+        or (suffixes & _NON_SHEET_SUFFIXES and not raw.startswith(b"PK\x03\x04"))
+    ):
         _LOG.debug(
             "credit snapshot: source %s is not a spreadsheet; skipped for RV market lookup", name
         )

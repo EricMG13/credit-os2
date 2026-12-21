@@ -1968,14 +1968,20 @@ def require_layer1_scale(cp1: bytes) -> None:
 
 def _require_layer1_decline(document: dict[str, object]) -> None:
     drivers = document.get("base_drivers")
-    if not isinstance(drivers, dict) or set(drivers) != set(cp2g.DRIVERS) or not all(
-        isinstance(driver, dict) and driver.get("values") == [None, None, None]
-        for driver in drivers.values()
+    if (
+        not isinstance(drivers, dict)
+        or set(drivers) != set(cp2g.DRIVERS)
+        or not all(
+            isinstance(driver, dict) and driver.get("values") == [None, None, None]
+            for driver in drivers.values()
+        )
     ):
         raise ValueError("a layer-1 decline needs all seven drivers with three nulls each")
     limits = document.get("scope_limits")
-    if not isinstance(limits, list) or not limits or not all(
-        isinstance(limit, str) and limit.strip() for limit in limits
+    if (
+        not isinstance(limits, list)
+        or not limits
+        or not all(isinstance(limit, str) and limit.strip() for limit in limits)
     ):
         raise ValueError("a layer-1 decline needs at least one non-blank reason in scope_limits")
     if any(

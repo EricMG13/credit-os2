@@ -93,7 +93,7 @@ def _layer1_issues(block: str, *, fresh: bool = True) -> tuple[str, ...]:
     task = SimpleNamespace(
         module_id="CP-1", instructions=instructions, handoffs={}, prior_issues=None
     )
-    handoff = _cp1_doc("", head="Figures in USD millions.\n\n").replace("__BLOCK__", block)
+    handoff = _cp1_doc("", key="", head="Figures in USD millions.\n\n").replace("__BLOCK__", block)
     return cpos_launch._forecast_issues(task, handoff)
 
 
@@ -136,8 +136,9 @@ def test_fresh_layer1_accepts_valid_signed_forecast_inputs() -> None:
         (["0.05", None, None], ["No supported run-rate anchors."], False),
         ([None, None], ["No supported run-rate anchors."], False),
         ([None, None, None], [], False),
+        ([None, None, None], ["   "], False),
     ],
-    ids=["complete", "missing-driver", "partial-null", "short-vector", "no-limits"],
+    ids=["complete", "missing-driver", "partial-null", "short-vector", "no-limits", "blank-limit"],
 )
 def test_fresh_layer1_decline_requires_seven_complete_vectors_and_a_reason(
     values: list[str | None] | None, limits: list[str], allowed: bool
@@ -151,6 +152,13 @@ def test_fresh_layer1_decline_requires_seven_complete_vectors_and_a_reason(
     else:
         issues = _layer1_issues(block)
         assert any(issue.startswith("Forecast inputs:") for issue in issues), issues
+
+
+def test_fresh_layer1_decline_refuses_a_downside_shock() -> None:
+    drivers = {name: _driver([None] * 3) for name in DRIVER_VALUES}
+    block = legacy_forecast_block(scale=1, currency="USD", base_drivers=drivers)
+    (issue,) = _layer1_issues(block)
+    assert issue.startswith("Forecast inputs:") and "leaves the shock" in issue
 
 
 @pytest.mark.parametrize(
@@ -171,9 +179,9 @@ def test_market_lookup_warns_for_an_unreadable_workbook_and_skips_documents(
     digest = hashlib.sha256(raw).hexdigest()
     (inputs / digest).write_bytes(raw)
     with caplog.at_level(logging.WARNING, logger=credit_snapshot.__name__):
-        assert credit_snapshot._market_sheets(
-            tmp_path, {name: {"path": name, "sha256": digest}}
-        ) == ()
+        assert (
+            credit_snapshot._market_sheets(tmp_path, {name: {"path": name, "sha256": digest}}) == ()
+        )
     warnings = [
         record.message for record in caplog.records if record.name == credit_snapshot.__name__
     ]
@@ -183,6 +191,29 @@ def test_market_lookup_warns_for_an_unreadable_workbook_and_skips_documents(
         assert "it cannot be read as a sheet:" in warning
     else:
         assert warnings == []
+
+
+@pytest.mark.parametrize(
+    ("name", "level", "message"),
+    [
+        ("memo.docx", logging.DEBUG, "skipped for RV market lookup"),
+        ("rv.txt", logging.WARNING, "cannot be read as a sheet"),
+    ],
+)
+def test_market_lookup_uses_logical_document_names_and_workbook_magic(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str, level: int, message: str
+) -> None:
+    raw = b"PK\x03\x04unreadable archive"
+    digest = hashlib.sha256(raw).hexdigest()
+    file = Path("inputs") / digest if name == "memo.docx" else Path(name)
+    pin = {"path": file.as_posix(), "sha256": digest}
+    (tmp_path / "inputs").mkdir()
+    (tmp_path / "inputs" / digest).write_bytes(raw)
+    with caplog.at_level(logging.DEBUG, logger=credit_snapshot.__name__):
+        assert credit_snapshot._market_source(tmp_path, name, pin) == []
+    (record,) = [record for record in caplog.records if record.name == credit_snapshot.__name__]
+    assert record.levelno == level
+    assert message in record.message
 
 
 @pytest.mark.parametrize("starts", [(HEADING, TAG), (TAG, HEADING)])
@@ -209,6 +240,16 @@ def test_completeness_keeps_both_subtables_under_a_paired_register() -> None:
     ]
 
 
+def test_register_readers_stop_before_a_foreign_table_tag() -> None:
+    text = f"{HEADING}\n{TAG}\n<!-- table-id: T2D.2 -->\n{TABLE}"
+    doc = credit_snapshot._doc("CP-2D", text.encode())
+    with pytest.raises(credit_snapshot._Unreadable, match="Expected a populated Markdown table"):
+        doc.register(REGISTER)
+    expected = f"{REGISTER} has no table under its heading"
+    assert method_scripts_completeness.tables(text, REGISTER) == expected
+    assert [row.cells for row in doc.register("T2D.2").rows] == [("A", "B")]
+
+
 @pytest.mark.parametrize(
     ("line", "flagged"),
     [
@@ -232,3 +273,25 @@ def test_ocr_marker_is_scoped_to_its_parenthetical_citation(
     assert len(issues) == len(flagged)
     for issue, page in zip(issues, flagged, strict=True):
         assert issue.startswith(f"`{PDF}` page {page} was read by OCR,")
+
+
+@pytest.mark.parametrize(
+    ("citation", "flagged"),
+    [
+        ("(annual.pdf, page 2; other.pdf, page 1; read by OCR)", ("annual.pdf",)),
+        ("(AR (2025) [final]+.pdf, page 2; read by OCR)", ()),
+        ("(AR (2025) [final]+.pdf, page 2)", ("AR (2025) [final]+.pdf",)),
+        ("(see (annual.pdf, page 2; read by OCR))", ()),
+        ("annual.pdf, page 2 (read by OCR)", ("annual.pdf",)),
+    ],
+)
+def test_ocr_marks_only_the_preceding_item_in_each_balanced_group(
+    monkeypatch: pytest.MonkeyPatch, citation: str, flagged: tuple[str, ...]
+) -> None:
+    ocr_pages = {"annual.pdf": {2}, "other.pdf": {1}, "AR (2025) [final]+.pdf": {2}}
+    monkeypatch.setattr(cpos_launch, "_ocr_pages", lambda task: ocr_pages)
+    task = SimpleNamespace(prior_issues=None, sources=dict.fromkeys(ocr_pages, b""))
+    issues = cpos_launch._ocr_citation_issues(task, f"| Notes | {citation} |")
+    assert len(issues) == len(flagged)
+    for issue, name in zip(issues, flagged, strict=True):
+        assert issue.startswith(f"`{name}` page 2 was read by OCR,")

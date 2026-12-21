@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, TypedDict, Unpack, cast
@@ -2837,23 +2838,27 @@ def _marked_ocr(line: str) -> bool:
 
 
 def _ocr_marks(segment: str) -> tuple[bool, list[tuple[int, int]]]:
-    """Return a whole-segment mark and the offsets of separately marked citation groups."""
+    """Return a whole-segment mark and the offsets of marked items inside parentheses."""
     if "(" not in segment or segment.strip().startswith(BASIS_LINE):
         return _marked_ocr(segment), []
     groups: list[tuple[int, int]] = []
-    depth, item_start = 0, 0
-    group_start: int | None = None
+    stack: list[tuple[int, list[tuple[int, int]]]] = []
+    item_start = 0
     for token in re.finditer(r"[()]|; ", segment):
         if token[0] == "(":
-            group_start = None if depth else token.end()
-            depth += 1
-        elif token[0] == ")" and depth:
-            depth -= 1
-            if depth == 0 and group_start is not None:
-                items = segment[group_start : token.start()].split("; ")
-                if len(items) > 1 and BASIS_OCR in (item.strip() for item in items):
-                    groups.append((group_start, token.start()))
-        elif token[0] == "; " and not depth:
+            stack.append((token.end(), []))
+        elif token[0] == ")" and stack:
+            start, items = stack.pop()
+            items.append((start, token.start()))
+            for previous, (start, end) in pairwise(items):
+                if segment[start:end].strip() == BASIS_OCR:
+                    groups.append(previous)
+        elif token[0] == "; ":
+            if stack:
+                start, items = stack[-1]
+                items.append((start, token.start()))
+                stack[-1] = (token.end(), items)
+                continue
             if segment[item_start : token.start()].removesuffix(".").strip() == BASIS_OCR:
                 return True, []
             item_start = token.end()
