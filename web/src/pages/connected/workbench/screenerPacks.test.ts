@@ -258,7 +258,7 @@ describe("desk RV columns", () => {
       icol("rv.RV Signal"),
       null,
     );
-    expect([rich.text, rich.shade, cheap.text, cheap.shade]).toEqual(["RICH", "", "CHEAP", ""]);
+    expect([rich.text, cheap.text]).toEqual(["RICH", "CHEAP"]);
     const dm = P.screenerCell(
       { key: "c", rv: { "DM vs Peer": -120 } },
       icol("rv.DM vs Peer"),
@@ -531,13 +531,13 @@ describe("useVirtualRows & Screener live lens", () => {
     });
     expect(screen.getByLabelText("Above cohort median")).toBeVisible();
     expect(container.querySelector("[data-temperature]")).toBeNull();
-    clk("Display");
-    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
-    expect(container.querySelectorAll(".bg-pastel-amber-fill,.bg-pastel-green-fill")).toHaveLength(
-      2,
-    );
+    expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Pastel Shading" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Sparklines" })).toBeNull();
     expect(screen.queryByRole("img", { name: "Net leverage trend" })).toBeNull();
+    clk("Heatmap");
+    expect(screen.getByRole("radio", { name: /^Off/ })).toHaveAttribute("aria-checked", "true");
+    fireEvent.keyDown(screen.getByRole("radio", { name: /^Off/ }), { key: "Escape" });
     fireEvent.click(screen.getByRole("tab", { name: "Risk, Covenants & Posture" }));
     await settle("Minimum covenant headroom (x)");
     expect(hdr(/headroom \(x\)/)).toHaveAttribute("aria-sort", "ascending");

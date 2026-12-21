@@ -1,4 +1,4 @@
-import { ChevronDown, Columns03, Sliders04 } from "@untitledui/icons";
+import { Check, ChevronDown, Columns03, Grid01 } from "@untitledui/icons";
 import { MotionConfigContext, MotionGlobalConfig, motion } from "motion/react";
 import {
   createElement as h,
@@ -8,11 +8,13 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { Segmented } from "@/components/kit/Segmented";
 import { ENVELOPE } from "@/motion/tokens";
 import { cx } from "@/utils/cx";
+import type { HeatmapMode } from "./screenerHeatmap";
 import * as P from "./screenerPacks";
 import type { ScreenerMode } from "./screenerPacks";
 
@@ -32,14 +34,16 @@ const POPOVER_PANEL =
 const POPOVER_HEAD =
   "mb-1 border-b border-border-hairline px-1 pb-1 text-caption font-semibold text-text-small-strong";
 const ICON_CLS = "size-4 shrink-0 text-text-small-strong";
-const Chevron = () => <ChevronDown aria-hidden="true" className={ICON_CLS} />;
-
-type DisplayOption = {
-  id: string;
-  label: string;
-  checked: boolean;
-  onToggle: () => void;
-};
+const Chevron = ({ active = false }: { active?: boolean }) => (
+  <ChevronDown aria-hidden="true" className={active ? "size-4 shrink-0 text-current" : ICON_CLS} />
+);
+const ACTIVE_TRIGGER =
+  "border-success-edge bg-surface-selected text-pastel-blue-ink hover:bg-surface-selected";
+const HEAT_OPTS: readonly [HeatmapMode, string, string][] = [
+  ["off", "Off", "Plain tabular figures"],
+  ["relative", "Relative", "vs selected issuers"],
+];
+const RADIO_CLS = `flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-ds-xs px-1.5 py-1 text-left hover:bg-surface-subtle ${FOCUS}`;
 
 type ColumnProps = {
   mode: ScreenerMode;
@@ -63,6 +67,7 @@ const columnOpacity = { open: { opacity: 1 }, closed: { opacity: 0 } };
 function PopoverMenu({
   hostClassName,
   title,
+  triggerClassName,
   triggerContent,
   panelClassName,
   heading,
@@ -70,15 +75,17 @@ function PopoverMenu({
 }: {
   hostClassName: string;
   title: string;
+  triggerClassName?: string;
   triggerContent: ReactNode;
   panelClassName: string;
   heading: string;
-  children: ReactNode;
+  children: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const id = useId();
   const host = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<ChooserState>("closed");
+  const [focusSeq, setFocusSeq] = useState(0);
   const { reducedMotion } = useContext(MotionConfigContext);
   const instant = MotionGlobalConfig.skipAnimations || reducedMotion === "always";
   if (instant && state === "closing") setState("closed");
@@ -106,6 +113,13 @@ function PopoverMenu({
       container.removeEventListener("keydown", escape);
     };
   }, [open, closedState]);
+  useEffect(() => {
+    if (focusSeq > 0) trigger.current?.focus({ preventScroll: true });
+  }, [focusSeq]);
+  const close = () => {
+    setState(closedState);
+    setFocusSeq((n) => n + 1);
+  };
 
   return (
     <div
@@ -119,7 +133,7 @@ function PopoverMenu({
       <button
         ref={trigger}
         type="button"
-        className={QUIET_TRIGGER}
+        className={cx(QUIET_TRIGGER, triggerClassName)}
         title={title}
         aria-expanded={open}
         aria-controls={id}
@@ -148,16 +162,92 @@ function PopoverMenu({
         }}
       >
         <li className={POPOVER_HEAD}>{heading}</li>
-        {children}
+        {typeof children === "function" ? children(close) : children}
       </motion.ul>
     </div>
+  );
+}
+
+function HeatmapMenu({ mode, onSet }: { mode: HeatmapMode; onSet: (m: HeatmapMode) => void }) {
+  const groupId = useId();
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const on = mode !== "off";
+  const onKey = (i: number, close: () => void) => (e: ReactKeyboardEvent) => {
+    const [act, n] = [e.key === "Enter" || e.key === " ", HEAT_OPTS.length];
+    const nav = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 };
+    const next = act ? i : (nav as Record<string, number>)[e.key];
+    const target = next === undefined ? undefined : HEAT_OPTS[next];
+    if (next === undefined || !target) return;
+    e.preventDefault();
+    onSet(target[0]);
+    if (act) close();
+    else refs.current[next]?.focus();
+  };
+  return (
+    <PopoverMenu
+      hostClassName="relative text-small"
+      title="Heatmap shading"
+      heading="Heatmap"
+      triggerClassName={on ? ACTIVE_TRIGGER : undefined}
+      panelClassName={`${POPOVER_PANEL} w-56`}
+      triggerContent={
+        <>
+          <Grid01 aria-hidden="true" className={on ? "size-4 shrink-0 text-current" : ICON_CLS} />
+          <span>{on ? "Heatmap · Relative" : "Heatmap"}</span>
+          <Chevron active={on} />
+        </>
+      }
+    >
+      {(close) => (
+        <li role="none">
+          <div role="radiogroup" aria-label="Heatmap shading" className="grid gap-0.5">
+            {HEAT_OPTS.map(([value, label, note], i) => {
+              const [l, n] = [`${groupId}-${value}-l`, `${groupId}-${value}-n`];
+              return (
+                <button
+                  key={value}
+                  ref={(el) => {
+                    refs.current[i] = el;
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === value}
+                  aria-labelledby={l}
+                  aria-describedby={n}
+                  tabIndex={mode === value ? 0 : -1}
+                  onClick={() => {
+                    onSet(value);
+                    close();
+                  }}
+                  onKeyDown={onKey(i, close)}
+                  className={RADIO_CLS}
+                >
+                  <span className="grid">
+                    <span id={l} className="text-small font-medium text-text-primary">
+                      {label}
+                    </span>
+                    <span id={n} className="text-caption text-text-small-strong">
+                      {note}
+                    </span>
+                  </span>
+                  {mode === value && (
+                    <Check aria-hidden="true" className="size-4 shrink-0 text-pastel-blue-ink" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </li>
+      )}
+    </PopoverMenu>
   );
 }
 
 export function ScreenerControls(
   p: ColumnProps & {
     totalCount: number;
-    displayOptions?: readonly DisplayOption[];
+    heatmapMode?: HeatmapMode;
+    onHeatmapMode?: (mode: HeatmapMode) => void;
     extraControls?: ReactNode;
     onMode: (m: ScreenerMode) => void;
   },
@@ -230,52 +320,7 @@ export function ScreenerControls(
             </li>
           ))}
         </PopoverMenu>
-        {p.displayOptions && p.displayOptions.length > 0 && (
-          <PopoverMenu
-            hostClassName="relative text-small"
-            title="Display options"
-            heading="Display"
-            panelClassName={`${POPOVER_PANEL} w-56`}
-            triggerContent={
-              <>
-                <Sliders04 aria-hidden="true" className={ICON_CLS} />
-                <span>Display</span>
-                <Chevron />
-              </>
-            }
-          >
-            {p.displayOptions.map((opt) => (
-              <li key={opt.id}>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={opt.checked}
-                  onClick={opt.onToggle}
-                  className={cx(
-                    "flex min-h-8 w-full cursor-pointer items-center justify-between gap-3 rounded-ds-xs px-1 py-1 text-small font-medium text-text-primary hover:bg-surface-subtle",
-                    FOCUS,
-                  )}
-                >
-                  <span>{opt.label}</span>
-                  <span
-                    aria-hidden="true"
-                    className={cx(
-                      "flex h-5 w-9 shrink-0 rounded-ds-full p-0.5 transition-colors duration-150 motion-reduce:transition-none",
-                      opt.checked ? "bg-action" : "bg-border-control",
-                    )}
-                  >
-                    <span
-                      className={cx(
-                        "size-4 rounded-ds-full transition-transform duration-150 motion-reduce:transition-none",
-                        opt.checked ? "translate-x-4 bg-text-on-action" : "bg-surface-card",
-                      )}
-                    />
-                  </span>
-                </button>
-              </li>
-            ))}
-          </PopoverMenu>
-        )}
+        {p.onHeatmapMode && <HeatmapMenu mode={p.heatmapMode ?? "off"} onSet={p.onHeatmapMode} />}
         {p.extraControls}
       </div>
     </div>
