@@ -329,8 +329,10 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
         hdr.findIndex((t) => re.test(t)),
       );
       assert.ok(ni >= 2 && ii >= 2);
-      const colCell = (n, idx) =>
-        tbl.getByRole("row", { name: n }).locator('[role="cell"]').nth(idx - 1);
+      const colCell = (n, idx) => {
+        const r = tbl.getByRole("row", { name: n });
+        return r.locator('[role="cell"]').nth(idx - 1);
+      };
       for (const [n, s] of Object.entries({ Alpha: "div-2", Beta: "div-0", Gamma: "div--2" }))
         assert.equal(await colCell(new RegExp(n), ni).getAttribute("data-heatmap"), s);
       assert.match((await colCell(/Alpha Corp/, ni).getAttribute("title")) ?? "", /^Rank 1 of 3/);
@@ -347,9 +349,7 @@ export async function checkDesignGrillS5(context, { endpoint, artifacts, channel
       assert.equal(await colCell(/Alpha Corp/, ni).getAttribute("data-heatmap"), "div-2");
       assert.equal(await colCell(/Beta Holdings/, ii).getAttribute("data-heatmap"), null);
       assert.doesNotMatch(await ws.innerText(), /\bcomputed\b/i);
-      const colTitles = await ws
-        .locator("[title]:visible")
-        .evaluateAll((els) => els.map((e) => e.title));
+      const colTitles = await titled.evaluateAll((els) => els.map((e) => e.title));
       assert.doesNotMatch(colTitles.join("\n"), /\bcomputed\b/i);
       await tabs.getByRole("tab", { name: "Market & RV", exact: true }).click();
       await tbl.getByRole("columnheader", { name: /^Size$/ }).waitFor();
