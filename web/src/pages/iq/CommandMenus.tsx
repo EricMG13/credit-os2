@@ -29,7 +29,9 @@ const PILL =
   "inline-flex items-center gap-1.5 rounded-full border border-[var(--cs-border-control)] " +
   "bg-[var(--cs-surface)] px-2 py-0.5";
 const OPT = "cs-palette-option cursor-pointer";
-const META = "flex shrink-0 items-center gap-2 text-xs text-[var(--cs-ink-secondary)]";
+const ACTIVE = `${OPT} is-active bg-surface-selected ring-1 ring-inset ring-success-edge`;
+const DISABLED = "cs-palette-option cursor-not-allowed text-text-disabled! **:text-inherit!";
+const META = "flex shrink-0 items-center gap-2 text-caption text-text-small-strong";
 const ERR = "cs-ops-card text-small text-[var(--color-error-text)] shadow-none";
 
 function activeTrigger(text: string): Trigger | null {
@@ -215,13 +217,16 @@ export function CommandMenus(p: {
       {chips.length > 0 && (
         <ul aria-label="Selected topics" className="flex flex-wrap items-center gap-2">
           {chips.map((c) => (
-            <li key={c.id} className={`${PILL} text-small text-[var(--cs-ink)]`}>
+            <li
+              key={c.id}
+              className="inline-flex min-w-0 items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface)] pl-3 pr-1 text-small text-[var(--cs-ink)]"
+            >
               <span className="font-medium">{c.name}</span>
               <button
                 type="button"
                 disabled={p.disabled}
                 aria-label={`Remove ${c.name}`}
-                className="text-xs text-[var(--cs-ink-secondary)] hover:text-[var(--cs-ink)]"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--cs-radius-chip)] text-small text-text-small-strong hover:bg-[var(--cs-surface-muted)] disabled:text-text-disabled"
                 onClick={() => {
                   p.onRemove(c.skill ? "skill" : "topic", c.key);
                 }}
@@ -238,7 +243,7 @@ export function CommandMenus(p: {
         </p>
       )}
       {!hide && empty && (
-        <p role="status" className="text-small text-[var(--cs-ink-secondary)]">
+        <p role="status" className="text-small text-text-small-strong">
           No matching options
         </p>
       )}
@@ -256,7 +261,7 @@ export function CommandMenus(p: {
             <ListBoxSection key={secItem.heading} aria-label={secItem.heading}>
               <Header className="cs-palette-heading">{secItem.heading}</Header>
               {secItem.items.map((e) => {
-                const act = activeId === e.id ? `${OPT} is-active bg-[var(--cs-accent-soft)]` : OPT;
+                const act = activeId === e.id ? ACTIVE : OPT;
                 const ttl = e.dis ? "cs-palette-detail" : "font-medium text-[var(--cs-ink)]";
                 return (
                   <ListBoxItem
@@ -268,7 +273,7 @@ export function CommandMenus(p: {
                       if (n) optRefs.current.set(e.id, n);
                       else optRefs.current.delete(e.id);
                     }}
-                    className={e.dis ? `${OPT} cursor-not-allowed opacity-50` : act}
+                    className={e.dis ? DISABLED : act}
                   >
                     <span className="flex min-w-0 flex-col">
                       <span className={ttl}>{e.title}</span>

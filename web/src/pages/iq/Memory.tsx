@@ -74,13 +74,11 @@ function MemoryRowCard(p: {
             }}
             className="flex flex-col gap-1.5"
           >
-            <Label className="text-sm font-medium text-[var(--cs-ink-secondary)]">
-              Memory text
-            </Label>
+            <Label className="text-sm font-medium text-text-small-strong">Memory text</Label>
             <TextArea rows={3} className={BOX_CLS} />
           </TextField>
           {row.label === "public" && (
-            <label className="inline-flex items-center gap-2 text-small">
+            <label className="inline-flex min-h-8 items-center gap-2 text-small">
               <input
                 type="checkbox"
                 checked={draft.isPrivate}

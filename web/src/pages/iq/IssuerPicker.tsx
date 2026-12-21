@@ -105,7 +105,7 @@ export function IssuerPicker({
                 onClick={() => {
                   onRemove(item.key);
                 }}
-                className="text-xs text-[var(--cs-ink-secondary)] hover:text-[var(--cs-ink)]"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--cs-radius-chip)] text-small text-text-small-strong hover:bg-[var(--cs-surface-muted)] disabled:text-text-disabled"
               >
                 ×
               </button>
@@ -119,7 +119,7 @@ export function IssuerPicker({
         </div>
       )}
       {activeReply !== null && activeReply.issuers.length === 0 && (
-        <p role="status" className="text-small text-[var(--cs-ink-secondary)]">
+        <p role="status" className="text-small text-text-small-strong">
           No matching options
         </p>
       )}
@@ -141,7 +141,7 @@ export function IssuerPicker({
               className={OPTION_CLS}
             >
               <span className="font-medium text-[var(--cs-ink)]">{item.name}</span>
-              <span className="flex items-center gap-2 text-xs text-[var(--cs-ink-secondary)]">
+              <span className="flex items-center gap-2 text-xs text-text-small-strong">
                 <span>{item.key}</span>
                 {item.asOf ? <span>{item.asOf}</span> : null}
               </span>

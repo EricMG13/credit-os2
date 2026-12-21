@@ -42,11 +42,11 @@ export function BudgetMeter({
     <div
       role="group"
       aria-label="Account budget"
-      className={cx("flex flex-wrap items-center gap-2.5", className)}
+      className={cx("flex flex-wrap items-center gap-x-2 gap-y-1", className)}
     >
       <StatusBadge set="Status" state={badgeState(budget.state)} label={budget.state} />
       {clamped === null || budget.percent === null ? (
-        <span className="text-small text-[var(--cs-ink-secondary)]">No budget set</span>
+        <span className="text-small text-text-small-strong">No budget set</span>
       ) : (
         <ProgressBar
           value={clamped}
@@ -59,13 +59,11 @@ export function BudgetMeter({
         <span className="text-small text-[var(--cs-ink)]">{budget.cause}</span>
       )}
       {budget.state === "Stopped" && budget.since !== null && budget.since !== "" && (
-        <time dateTime={budget.since} className="text-small text-[var(--cs-ink-secondary)]">
+        <time dateTime={budget.since} className="text-small text-text-small-strong">
           {budget.since}
         </time>
       )}
-      {remedy !== null && (
-        <span className="text-small text-[var(--cs-ink-secondary)]">{remedy}</span>
-      )}
+      {remedy !== null && <span className="text-small text-text-small-strong">{remedy}</span>}
     </div>
   );
 }

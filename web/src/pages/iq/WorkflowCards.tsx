@@ -44,9 +44,10 @@ const VF: readonly [V2.ViewFirstPoint, string][] = [
   ["what_would_change", "What would change the view"],
 ];
 const ROW = "flex flex-wrap items-center gap-2";
-const SUB = "text-xs text-[var(--cs-ink-secondary)]";
-const CTL = "rounded border border-[var(--cs-border-control)] bg-[var(--cs-surface)]";
-const INP = `w-full ${CTL} px-3 py-1.5 text-xs text-[var(--cs-ink)]`;
+const SUB = "text-caption text-text-small-strong";
+const CTL =
+  "min-h-8 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)]";
+const INP = `w-full ${CTL} px-3 py-1.5 text-small text-[var(--cs-ink)]`;
 const NO_RUN = "No retained run. Work from files or draft a run.";
 const cap = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const TONE: Record<string, BadgeColors> = { ready: "success", running: "brand", failed: "error" };
@@ -68,9 +69,9 @@ function isSafeStartHref(href: string): boolean {
   }
 }
 const Card = ({ t, r, children }: { t: string; r?: ReactNode; children: ReactNode }) => (
-  <section aria-label={t} className="cs-ops-card flex flex-col gap-3 shadow-none">
+  <section aria-label={t} className="cs-ops-card flex flex-col gap-3">
     <div className={`${ROW} justify-between`}>
-      <h2 className="text-sm font-semibold text-[var(--cs-ink)]">{t}</h2>
+      <h2 className="text-small font-semibold text-[var(--cs-ink)]">{t}</h2>
       {r && <div className={ROW}>{r}</div>}
     </div>
     {children}
@@ -139,7 +140,7 @@ export function WorkflowCards(p: Props) {
             aria-label="Chain mode"
             value={r.mode}
             disabled={wfDis}
-            className={`${CTL} px-2 py-1 text-xs`}
+            className={`${CTL} px-2 py-1 text-small text-[var(--cs-ink)]`}
             onChange={(e) => {
               p.onAction({ kind: "mode", mode: e.target.value as V2.ChainMode });
             }}
@@ -151,7 +152,7 @@ export function WorkflowCards(p: Props) {
           {r.skills.some((s) => s.id === "check-evidence" || s.requiresEvidenceCheck) &&
             btn("Check evidence", { kind: "check" }, true)}
           {r.skills.some((s) => s.mode === "read" || s.mode === "plan") &&
-            btn("Plan workflow", { kind: "plan" })}
+            btn("Plan workflow", { kind: "plan" }, Boolean(plan || ev))}
           {r.skills.some((s) => s.mode === "draft_run") && draftBtn}
         </div>
       )}

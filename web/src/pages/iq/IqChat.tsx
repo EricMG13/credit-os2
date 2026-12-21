@@ -139,7 +139,7 @@ function RefusalBanner({ notice }: { notice: Notice }) {
         {notice.cause !== null && notice.cause !== "" && (
           <p className="text-small text-[var(--cs-ink)]">{notice.cause}</p>
         )}
-        <p className="text-small text-[var(--cs-ink-secondary)]">{remedyText}</p>
+        <p className="text-small text-text-small-strong">{remedyText}</p>
       </div>
     );
   }
@@ -147,7 +147,7 @@ function RefusalBanner({ notice }: { notice: Notice }) {
     return (
       <div role="alert" className="cs-ops-card flex flex-col gap-1 shadow-none">
         <p className="text-body font-semibold text-[var(--color-error-text)]">{T8_HEADLINE}</p>
-        <p className="text-small text-[var(--cs-ink-secondary)]">{T8_REMEDY}</p>
+        <p className="text-small text-text-small-strong">{T8_REMEDY}</p>
       </div>
     );
   }
@@ -870,7 +870,7 @@ export function IqChat({
         >
           <p className="text-body font-semibold text-[var(--cs-ink)]">{IQ_OFF_TITLE}</p>
           {reasonSentence !== null && (
-            <p className="text-small text-[var(--cs-ink-secondary)]">{reasonSentence}</p>
+            <p className="text-small text-text-small-strong">{reasonSentence}</p>
           )}
         </section>
       </div>
@@ -903,7 +903,7 @@ export function IqChat({
       </header>
       {effectiveOpening !== null && (
         <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
-          <p className="text-small text-[var(--cs-ink-secondary)]">
+          <p className="text-small text-text-small-strong">
             {effectiveOpening === "summary" ? OPENING_SUMMARY_NOTICE : OPENING_EMPTY_NOTICE}
           </p>
         </div>
@@ -965,42 +965,44 @@ export function IqChat({
           </Button>
         </div>
       )}
-      <Composer
-        running={running}
-        stopping={stopping}
-        disabled={locked}
-        value={composerText}
-        onChange={setComposerText}
-        menuOpen={menuState.open}
-        menuListId={menuListId}
-        activeOptionId={menuState.activeOptionId}
-        onMenuAction={(action) => menuActionRef.current?.(action) ?? false}
-        onSend={(text) => {
-          void sendTurn(text);
-        }}
-        onStop={
-          session
-            ? () => {
-                void stopTurn();
-              }
-            : undefined
-        }
-      />
-      <CommandMenus
-        listId={menuListId}
-        text={composerText}
-        pickedTopics={pickedTopics}
-        pickedSkills={pickedSkills}
-        disabled={running || stopping || locked}
-        actionRef={menuActionRef}
-        onMenuStateChange={setMenuState}
-        onPick={handlePick}
-        onRemove={(kind, k) => {
-          if (kind === "skill") setPickedSkills((p) => p.filter((x) => x.id !== k));
-          else setPickedTopics((p) => p.filter((x) => x.key !== k));
-        }}
-        onSessionError={handleAttachError}
-      />
+      <div className="flex min-w-0 flex-col gap-[var(--cs-gap)]">
+        <Composer
+          running={running}
+          stopping={stopping}
+          disabled={locked}
+          value={composerText}
+          onChange={setComposerText}
+          menuOpen={menuState.open}
+          menuListId={menuListId}
+          activeOptionId={menuState.activeOptionId}
+          onMenuAction={(action) => menuActionRef.current?.(action) ?? false}
+          onSend={(text) => {
+            void sendTurn(text);
+          }}
+          onStop={
+            session
+              ? () => {
+                  void stopTurn();
+                }
+              : undefined
+          }
+        />
+        <CommandMenus
+          listId={menuListId}
+          text={composerText}
+          pickedTopics={pickedTopics}
+          pickedSkills={pickedSkills}
+          disabled={running || stopping || locked}
+          actionRef={menuActionRef}
+          onMenuStateChange={setMenuState}
+          onPick={handlePick}
+          onRemove={(kind, k) => {
+            if (kind === "skill") setPickedSkills((p) => p.filter((x) => x.id !== k));
+            else setPickedTopics((p) => p.filter((x) => x.key !== k));
+          }}
+          onSessionError={handleAttachError}
+        />
+      </div>
       {session && (
         <AttachFile
           key={session.id}
@@ -1025,8 +1027,8 @@ export function IqChat({
                 className="flex flex-wrap items-baseline justify-between gap-4 text-small"
               >
                 <span className="font-medium text-[var(--cs-ink)]">{entry.name}</span>
-                <span className="text-[var(--cs-ink-secondary)]">{entry.reason}</span>
-                <time dateTime={entry.at} className="text-xs text-[var(--cs-ink-secondary)]">
+                <span className="text-text-small-strong">{entry.reason}</span>
+                <time dateTime={entry.at} className="text-xs text-text-small-strong">
                   {entry.at}
                 </time>
               </li>

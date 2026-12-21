@@ -137,10 +137,10 @@ export function NoteDialog({
         onChange={setText}
         name={`note-${folder}`}
       />
-      <label className="flex items-start gap-2 text-small text-text-primary">
+      <label className="flex min-h-8 cursor-pointer items-center gap-2 text-small text-text-primary">
         <input
           type="checkbox"
-          className="mt-1 size-4"
+          className="size-4 shrink-0 accent-action"
           checked={confirmed}
           onChange={(event) => {
             setConfirmed(event.target.checked);

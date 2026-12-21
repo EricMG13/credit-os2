@@ -1,5 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { MissingMark } from "@/components/gap/MissingValue";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { useResource } from "../connected/useResource";
@@ -46,7 +47,7 @@ function IqOffState({ reason }: { reason?: string }) {
       >
         <p className="text-body font-semibold text-[var(--cs-ink)]">{IQ_OFF_TITLE}</p>
         {reasonSentence !== null && (
-          <p className="text-small text-[var(--cs-ink-secondary)]">{reasonSentence}</p>
+          <p className="text-small text-text-small-strong">{reasonSentence}</p>
         )}
       </section>
     </AdminFrame>
@@ -185,10 +186,10 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
                   <th scope="col" className="px-3 py-2 font-medium">
                     Cause
                   </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
                     Month
                   </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
+                  <th scope="col" className="px-3 py-2 text-right font-medium">
                     Opened
                   </th>
                   <th scope="col" className="py-2 pl-3 font-medium">
@@ -209,10 +210,10 @@ export function IqAdmin({ readOnly = false }: { readOnly?: boolean }) {
                         {row.account.name}
                       </td>
                       <td className="px-3 py-2.5 text-[var(--cs-ink)]">{row.cause}</td>
-                      <td className="px-3 py-2.5 tabular-nums text-[var(--cs-ink-secondary)]">
-                        {row.month ?? "—"}
+                      <td className="px-3 py-2.5 tabular-nums text-text-small-strong">
+                        {row.month ?? <MissingMark />}
                       </td>
-                      <td className="px-3 py-2.5 tabular-nums text-[var(--cs-ink-secondary)]">
+                      <td className="px-3 py-2.5 tabular-nums text-text-small-strong">
                         <time dateTime={row.at}>{row.at}</time>
                       </td>
                       <td className="py-2.5 pl-3">
