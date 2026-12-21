@@ -280,7 +280,7 @@ async function verifyPrivateWarning(page, endpoint, outDir, getCreates) {
   await has(alert, "Warning: Private figure warning");
   const alertText = await alert.innerText();
   assert.ok(
-    alertText.includes("This message contains 1 figure that also appear in your private files."),
+    alertText.includes("This message contains 1 figure that also appears in your private files."),
   );
   assert.equal(/42\.75|secret-m/i.test(alertText), false, "No snippet or filename leak");
   await has(page.locator("main header"), "Public");

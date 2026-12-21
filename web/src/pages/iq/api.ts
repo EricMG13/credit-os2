@@ -91,7 +91,8 @@ function failureFor(status: number, body: unknown): IqApiError {
   }
   if (
     ((status === 409 && (error === "view_first_required" || error === "revision_conflict")) ||
-      (status === 402 && error === "stopped")) &&
+      (status === 402 && error === "stopped") ||
+      (status === 413 && error === "will_not_fit")) &&
     reply.chain !== undefined
   ) {
     failure.chain = reply.chain;
