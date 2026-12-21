@@ -224,7 +224,7 @@ class _Live:
     termination: asyncio.Future[Any] | None = None
     terminating: bool = False
     acked: bool = False
-    enforcing: bool = False
+    enforce_task: asyncio.Task[None] | None = None
     waits: list[asyncio.Future[Any]] = field(default_factory=list)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     sent: bool = False
@@ -241,6 +241,10 @@ class _Live:
     parts: list[str] = field(default_factory=list, repr=False)
     size: int = 0
     timer: asyncio.TimerHandle | None = None
+
+    @property
+    def enforcing(self) -> bool:
+        return self.enforce_task is not None and not self.enforce_task.done()
 
     def latch(self, end: _End) -> None:
         """Record the first terminal input; later ones are no-ops."""
@@ -501,7 +505,7 @@ class Runner:
                     live.waits.clear()
                     live.session = live.fresh = live.watch = live.client = None
                     live.resume_slot = None
-                    live.abort_task = live.termination = None
+                    live.abort_task = live.termination = live.enforce_task = None
                     live.finished.set()
 
     @staticmethod
@@ -535,15 +539,33 @@ class Runner:
             return
         live.sent = True
         if self._swap(live, connected):
-            try:
-                await self._beside_terminated(live, self._send(live, connected.session))
-            except RuntimeDied:
-                live.latch(live.death())
-            except SdkFailure as failure:
-                _LOG.warning("IQ send failed (%s).", failure.type_name)
-                if live.early is None:
-                    live.latch(_End("failed", _safe_cause(failure.type_name)))
+            await self._send_and_handle(live, connected.session)
         await asyncio.shield(live.end)  # a cancel must not cancel the shared end (R22-25)
+
+    async def _send_and_handle(self, live: _Live, session: IqSession) -> None:
+        try:
+            await self._beside_terminated(live, self._send(live, session))
+        except RuntimeDied:
+            live.latch(live.death())
+        except SdkFailure as failure:
+            _LOG.warning("IQ send failed (%s).", failure.type_name)
+            self._latch_failed_or_stop(live, _safe_cause(failure.type_name))
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if me is not None and me.cancelling() > 0:
+                raise
+            _LOG.warning("IQ send failed (CancelledError).")
+            self._latch_failed_or_stop(live, "CancelledError")
+
+    def _latch_failed_or_stop(self, live: _Live, cause: str) -> None:
+        if live.early is not None:
+            if not live.end.done():
+                self._early(live, live.early)
+            return
+        if self._message_status(live)[1]:
+            self._early(live, _End("stopped"))
+        else:
+            live.latch(_End("failed", cause))
 
     async def _send(self, live: _Live, session: IqSession) -> None:
         live.send_id = _opt_str(await session.send(live.prompt))
@@ -1110,8 +1132,10 @@ class Runner:
             client = live.client if live.client is not None else connected.client
             for each in tuple(self._watched.get(client, ())):
                 each.terminating = True
+                _track_wait(each, self._idle_abort.get(each.session_id))
                 each.latch(each.death())
             live.terminating = True
+            _track_wait(live, self._idle_abort.get(live.session_id))
             await self._terminate(live.account_id, client)
 
     def _publish(self, live: _Live, connected: _Connected) -> bool:
@@ -1224,12 +1248,10 @@ class Runner:
         if call_id is not None and turn_id is not None:
             live.announced.append((call_id, turn_id))
 
-    @staticmethod
-    def _record_session_error(live: _Live, data: dict[str, Any]) -> None:
+    def _record_session_error(self, live: _Live, data: dict[str, Any]) -> None:
         error_type = data.get("errorType")
         if isinstance(error_type, str) and error_type in runtime.REPORTED_ERRORS:
-            if live.early is None:
-                live.latch(_End("failed", _safe_cause(error_type)))
+            self._latch_failed_or_stop(live, _safe_cause(error_type))
         else:
             live.latch(live.death())
 
@@ -1373,38 +1395,48 @@ class Runner:
 
     def _early(self, live: _Live, end: _End) -> None:
         """Ask for an early end once; the first reason wins (PD-1a-41)."""
-        if live.enforcing or live.finished.is_set():
+        if live.finished.is_set() or live.terminating or live.enforcing:
             return
         if not live.end.done() and live.early is None:
             live.early = end
-        live.enforcing = True
         task = asyncio.get_running_loop().create_task(self._enforce(live))
+        live.enforce_task = task
         self._track(task, self._done)
 
     async def _enforce(self, live: _Live) -> None:
         """Abort, then wait `_ABORT_S` for the acknowledgement and `_FORCE_S` more for the last
         act. Each deadline is decided on the latch in the step that wakes, and a forced end is
         latched in that same step, so nothing later settles it (PD-1a-41, -42; R23-3)."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + (0.0 if live.end.done() else _ABORT_S)
-        if live.sent and live.session is not None and not live.end.done():
-            await self._abort(live, live.session)
-        await asyncio.wait({live.end}, timeout=max(0.0, deadline - loop.time()))
+        try:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + (0.0 if live.end.done() else _ABORT_S)
+            if live.sent and live.session is not None and not live.end.done():
+                await self._abort(live, live.session)
+            await asyncio.wait({live.end}, timeout=max(0.0, deadline - loop.time()))
+            await self._wait_for_finish(live, deadline)
+            if not live.finished.is_set():
+                await self._force_terminate(live)
+        finally:
+            if live.enforce_task is asyncio.current_task():
+                live.enforce_task = None
+
+    async def _wait_for_finish(self, live: _Live, deadline: float) -> None:
         acked_or_dead = (
             not live.sent
             or live.acked
             or live.early is None
             or (live.end.done() and live.end.result().dead)
         )
-        if live.end.done() and acked_or_dead:
-            finished = asyncio.ensure_future(live.finished.wait())
-            try:
-                left = max(0.0, deadline + _FORCE_S - loop.time())
-                await asyncio.wait({finished}, timeout=left)
-            finally:
-                finished.cancel()
-        if live.finished.is_set():
+        if not (live.end.done() and acked_or_dead):
             return
+        finished = asyncio.ensure_future(live.finished.wait())
+        try:
+            left = max(0.0, deadline + _FORCE_S - asyncio.get_running_loop().time())
+            await asyncio.wait({finished}, timeout=left)
+        finally:
+            finished.cancel()
+
+    async def _force_terminate(self, live: _Live) -> None:
         termination = asyncio.ensure_future(self._terminate(live.account_id, live.client))
         self._track(termination, self._termination_done)
         for each in {live, *(live.watch or ())}:  # the runners on its client (V-2, R23-18)
