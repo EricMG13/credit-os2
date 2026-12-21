@@ -1,10 +1,9 @@
 import { Download01 } from "@untitledui/icons";
-import { useContext, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { Tab, TabList, Tabs } from "@/components/application/tabs/tabs";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { cx } from "@/utils/cx";
-import { ReportBands } from "@/utils/creditColour";
 import { serviceText } from "../api";
 import { IssuerNameLink } from "../IssuerNameLink";
 import { IssuerDetailsButton } from "./IssuerDetailsButton";
@@ -13,6 +12,7 @@ import { scrollRegion } from "../report/overview/useFrameWidth";
 import { DivGrid, GridCell, GridGroup, GridRow, GridSpacer } from "./grid/DivGrid";
 import { medianMark, toggleKey } from "./MonitorLens";
 import { BTN, FOCUS, ScreenerControls } from "./ScreenerControls";
+import { computeScreenerHeatmap, type HeatmapMode } from "./screenerHeatmap";
 import * as P from "./screenerPacks";
 import type { ScreenerColumn, ScreenerMode, ScreenerPackId } from "./screenerPacks";
 import { useVirtualRows } from "./useVirtualRows";
@@ -194,6 +194,56 @@ function mapSel(p: Pending, rows: readonly QueryRow[]) {
       : `Selected ${pl(ids.length, "tranche")} for ${pl(ks.size, "issuer")}`,
   };
 }
+const SW = "inline-block size-3 rounded-ds-xs border border-border-hairline";
+const DIV_SW =
+  "bg-pastel-green-fill bg-pastel-green-soft-fill bg-surface-card bg-pastel-red-soft-fill bg-pastel-red-fill".split(
+    " ",
+  );
+const LEGEND_CLS =
+  "flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-1.5 text-caption text-text-small-strong";
+const seqBg = (pct: number) =>
+  `color-mix(in srgb, var(--color-text-link) ${String(pct)}%, transparent)`;
+
+function HeatmapLegend(p: {
+  loading: boolean;
+  mode: ScreenerMode;
+  heatmap: NonNullable<ReturnType<typeof computeScreenerHeatmap>>;
+}) {
+  const noun = p.mode === "instruments" ? "instruments" : "issuers";
+  const { cohortRowCount: n, basis, hasDirectional, hasSequential } = p.heatmap;
+  const word = n === 1 ? noun.slice(0, -1) : noun;
+  const scope = basis === "selected" ? `selected ${word}` : `${word} in current view`;
+  const lead = `Relative · ${String(n)} ${scope}`;
+  const note = p.loading
+    ? "Relative · Loading…"
+    : n < 3
+      ? `${lead} · At least 3 comparable ${noun} required for shading`
+      : lead;
+  const sw = (c: string, bg?: string) => {
+    const style = bg ? { backgroundColor: bg } : undefined;
+    return <span key={bg ?? c} aria-hidden="true" className={`${SW} ${c}`} style={style} />;
+  };
+  return (
+    <div role="region" aria-label="Heatmap legend" className={LEGEND_CLS}>
+      <span className="tabular-nums">{note}</span>
+      {!p.loading && n >= 3 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          {hasDirectional && (
+            <span className="inline-flex items-center gap-1">
+              Better ←{DIV_SW.map((c) => sw(c))}→ Worse (Median unshaded)
+            </span>
+          )}
+          {hasSequential && (
+            <span className="inline-flex items-center gap-1">
+              Low{[0, 8, 16, 24].map((pct) => sw("", pct ? seqBg(pct) : undefined))}High
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ScreenerLens(
   p: Omit<A.ExportSpec, "mode" | "sort" | "columns"> & {
     rows: readonly QueryRow[];
@@ -212,10 +262,9 @@ export function ScreenerLens(
     onIssuer: (k: string, e: { target: Element }) => void;
   },
 ) {
-  const bands = useContext(ReportBands);
   const [packId, setPackId] = useState<ScreenerPackId>(p.initialPack ?? "credit_overview");
   const [customIds, setCustomIds] = useState(p.columns);
-  const [pastel, setPastel] = useState(false);
+  const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>("off");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pending, setPending] = useState<Pending | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -248,6 +297,14 @@ export function ScreenerLens(
   };
   const periodKey = p.periodKey ?? null;
   const sorted = P.sortScreenerRows(p.rows, usableSort, periodKey);
+  const heatmap = computeScreenerHeatmap({
+    mode: heatmapMode,
+    viewRows: sorted,
+    selectedIds,
+    columns: cols,
+    periodKey,
+    unavailableIds: unavailable,
+  });
   const captions = useMemo(
     () => (p.mode === "instruments" ? instrumentCaptions(p.rows) : undefined),
     [p.rows, p.mode],
@@ -343,15 +400,24 @@ export function ScreenerLens(
   };
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
   const cell = (r: QueryRow, c: ScreenerColumn, name: string, caption: string | undefined) => {
-    const { text, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
+    const { text, ratioCell } = P.screenerCell(r, c, periodKey);
     const comparable =
       c.id === "cp1.ratio.net_lev" && A.isEligibleRun(r) && (p.cohortStats?.count ?? 0) >= 3;
     const med = comparable && medianMark(ratioCell, p.cohortStats ?? null);
-    const cls = (pastel && shade ? `${al(c) ?? ""} ${shade}`.trim() : al(c)) || undefined;
+    const hm = heatmap?.cell(r.key, c.id) ?? null;
+    const cls = cx(al(c), hm?.className) || undefined;
+    const shaded = Boolean(hm?.className || hm?.backgroundColor);
     const rec = c.id === "rec.final";
     const issuerKey = issuerTarget(r, p.mode);
     return (
-      <GridCell key={c.id} className={cls} role={c.id === "issuer.name" ? "rowheader" : undefined}>
+      <GridCell
+        key={c.id}
+        className={cls}
+        style={hm?.backgroundColor ? { backgroundColor: hm.backgroundColor } : undefined}
+        data-heatmap={hm?.step}
+        title={c.id === "rating.rank" ? undefined : hm?.tooltip}
+        role={c.id === "issuer.name" ? "rowheader" : undefined}
+      >
         {c.id === "issuer.name" ? (
           <>
             <span className="inline-flex items-center gap-1">
@@ -373,7 +439,7 @@ export function ScreenerLens(
             )}
           </>
         ) : c.id === "rating.rank" ? (
-          ratingCell(r, text)
+          ratingCell(r, text, hm?.tooltip, shaded)
         ) : (
           <span className="inline-flex items-center gap-1.5">
             {med}
@@ -423,16 +489,8 @@ export function ScreenerLens(
         custom={customIds !== null}
         onMode={switchMode}
         onToggleCol={toggleCol}
-        displayOptions={[
-          {
-            id: "pastel",
-            label: "Pastel Shading",
-            checked: pastel,
-            onToggle: () => {
-              setPastel((on) => !on);
-            },
-          },
-        ]}
+        heatmapMode={heatmapMode}
+        onHeatmapMode={setHeatmapMode}
         extraControls={
           <button
             type="button"
@@ -449,6 +507,7 @@ export function ScreenerLens(
           </button>
         }
       />
+      {heatmap && <HeatmapLegend loading={Boolean(p.loading)} mode={p.mode} heatmap={heatmap} />}
       {toast && (
         <div role="status" aria-live="polite" className={TOAST}>
           <span>{toast}</span>
@@ -495,7 +554,7 @@ export function ScreenerLens(
                 {cols.map((c) => {
                   const on = sId === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
-                  const help = P.screenerColumnHelp(c, bands);
+                  const help = P.screenerColumnHelp(c);
                   const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
                   const flip = () => {
                     onViewStateChange(activeIds, [

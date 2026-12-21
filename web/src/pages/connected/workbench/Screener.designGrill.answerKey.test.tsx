@@ -2,7 +2,6 @@ import type { ComponentProps } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToggleChips } from "@/components/kit/ToggleChips";
-import { deskBands, ReportBands } from "@/utils/creditColour";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import { pill, pillButton } from "./ScreenerControls";
 import { ScreenerLens } from "./ScreenerPreview";
@@ -48,21 +47,30 @@ const rows: QueryRow[] = [
 ];
 const band = { min: "3.2", q1: "3.2", median: "5.0", q3: "7.5", max: "7.5" };
 const cohortStats = { count: 3, ...band, cohort_key: CK, excluded: [] };
-const scene = (leverage: [number, number] = [5.5, 7]) => (
-  <ReportBands value={deskBands({ leverage })}>
-    <ScreenerLens
-      rows={rows}
-      totalCount={2}
-      cohortStats={cohortStats}
-      mode="issuers"
-      columns={null}
-      sort={[{ field: "issuer.name", dir: "asc" }]}
-      onModeChange={vi.fn()}
-      onViewStateChange={vi.fn()}
-      onIssuer={vi.fn()}
-    />
-  </ReportBands>
+const scene = (sceneRows: QueryRow[] = rows) => (
+  <ScreenerLens
+    rows={sceneRows}
+    totalCount={sceneRows.length}
+    cohortStats={cohortStats}
+    mode="issuers"
+    columns={null}
+    sort={[{ field: "issuer.name", dir: "asc" }]}
+    onModeChange={vi.fn()}
+    onViewStateChange={vi.fn()}
+    onIssuer={vi.fn()}
+  />
 );
+const ACTIVE = ["border-success-edge", "bg-surface-selected", "text-pastel-blue-ink"] as const;
+const heatRows: QueryRow[] = ["BB+", "BB", "B+", "B", "CCC"].map((composite, i) => ({
+  key: `h${String(i)}`,
+  name: `Issuer ${String(i + 1)}`,
+  composite,
+  ratingRank: [11, 12, 14, 15, 17][i],
+  status: i ? "blank" : "proposed",
+  finalRecommendation: i ? null : "Strong OW",
+  ratings: [{ agency: "S&P", symbol: composite, watch: null, date: "2025-06-15" }],
+  cp1: { ratio: { net_debt_to_ebitda: lev(`${String(i + 2)}.0`) } },
+}));
 
 describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
   it("AK-DG16: renders Row 1 O-25 tabs above Row 2 Segmented and quiet right controls", () => {
@@ -101,19 +109,22 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     fireEvent.click(fullFin);
     expect(fullFin).toHaveAttribute("aria-selected", "true");
 
-    const disp = screen.getByRole("button", { name: "Display" });
-    expect(disp).toHaveClass("min-h-8", "shrink-0", "border-border-hairline");
-    expect(disp.querySelectorAll("svg")).toHaveLength(2);
-    fireEvent.click(disp);
-    const panel = document.getElementById(disp.getAttribute("aria-controls") ?? "");
-    if (!panel) throw new Error("Missing Display panel");
+    const heat = screen.getByRole("button", { name: "Heatmap" });
+    expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+    expect(heat.className).not.toContain("shadow-");
+    expect(heat).toHaveClass("min-h-8", "shrink-0", "border-border-hairline");
+    expect(heat.querySelectorAll("svg")).toHaveLength(2);
+    fireEvent.click(heat);
+    const panel = document.getElementById(heat.getAttribute("aria-controls") ?? "");
+    if (!panel) throw new Error("Missing Heatmap panel");
     expect(panel).toHaveClass("shadow-2", "bg-surface-raised");
-    expect(within(panel).queryByRole("switch", { name: "Sparklines" })).toBeNull();
-    const pastel = within(panel).getByRole("switch", { name: "Pastel Shading" });
-    expect(pastel).toHaveAttribute("aria-checked", "false");
-    fireEvent.keyDown(pastel, { key: "Escape" });
-    expect(disp).toHaveAttribute("aria-expanded", "false");
-    expect(disp).toHaveFocus();
+    expect(within(panel).queryByRole("switch", { name: /Sparklines|Pastel Shading/ })).toBeNull();
+    const grp = within(within(panel).getByRole("radiogroup", { name: "Heatmap shading" }));
+    const [off, rel] = [/^Off/, /^Relative/].map((n) => grp.getByRole("radio", { name: n }));
+    if (!off || !rel) throw new Error("Missing heatmap radios");
+    expect([off, rel].map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    fireEvent.keyDown(off, { key: "Escape" });
+    expect([heat.getAttribute("aria-expanded"), document.activeElement]).toEqual(["false", heat]);
 
     const exp = screen.getByRole("button", { name: "Export CSV" });
     expect(exp).toHaveClass("shrink-0", "border-border-hairline");
@@ -122,26 +133,46 @@ describe("Screener design-grill answer key (AK-DG16 to AK-DG17)", () => {
     expect(exp.querySelectorAll("svg")).toHaveLength(1);
   });
 
-  it("AK-DG17: removes dots and computed text, gates pastel bands, and styles active pills", () => {
-    const { container, rerender } = render(scene([5.5, 7]));
+  it("AK-DG17: removes dots/computed text, gates Relative, and styles active pills", async () => {
+    const { container } = render(scene(heatRows));
     const ws = screen.getByRole("region", { name: "Screener workspace" });
     const table = within(screen.getByRole("table", { name: "Screener table" }));
-    const alphaRow = table.getByRole("row", { name: /Alpha Corp/ });
-    expect(alphaRow.querySelector("[data-temperature]")).toBeNull();
+    const cellOf = (text: string) => table.getByText(text).closest('[role="cell"]');
+    const qr = (r: string, n: string) => screen.queryByRole(r, { name: n });
     expect(within(ws).queryByText(/\bcomputed\b/i)).toBeNull();
     expect(table.getByRole("button", { name: "Composite rating" }).title).not.toMatch(/computed/i);
     expect(table.getByRole("button", { name: "Net leverage" }).title).not.toMatch(/computed|dot/i);
-    expect(container.querySelectorAll('[class*="bg-pastel-"]')).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Display" }));
-    expect(screen.queryByRole("switch", { name: "Sparklines" })).toBeNull();
-    fireEvent.click(screen.getByRole("switch", { name: "Pastel Shading" }));
-    expect(table.getByText("6.00x").closest('[role="cell"]')).toHaveClass("bg-pastel-amber-fill");
-    expect(table.getByText("7.50x").closest('[role="cell"]')).toHaveClass("bg-pastel-red-fill");
-    const owCell = table.getByText("Strong OW").closest('[role="cell"]');
-    expect(owCell).toHaveClass("bg-pastel-green-fill");
+    expect(container.querySelectorAll('[class*="bg-pastel-"],[data-heatmap]')).toHaveLength(0);
+    const leg = "Heatmap legend";
+    const absent = [ws.querySelector("[data-temperature]"), qr("region", leg)];
+    expect([...absent, qr("button", "Display")]).toEqual([null, null, null]);
+    fireEvent.click(screen.getByRole("button", { name: "Heatmap" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Relative/ }));
+    expect(screen.getByRole("button", { name: "Heatmap · Relative" })).toHaveClass(...ACTIVE);
+    expect(qr("region", leg)).toHaveTextContent("Relative · 5 issuers in current view");
+    const [low, high, ow, rt] = ["2.00x", "6.00x", "Strong OW", "BB+"].map(cellOf);
+    const attr = (c: Element | null | undefined) => c?.getAttribute("data-heatmap") ?? null;
+    const g = (c: Element | null | undefined) => c?.classList.contains("bg-pastel-green-fill");
+    expect([low, high, ow, rt].map(attr)).toEqual(["div-2", "div--2", null, "div-2"]);
+    const r1 = /Rank 1 of 5 \(1 = best\)/.test(low?.getAttribute("title") ?? "");
+    expect([g(low), g(rt), r1]).toEqual([true, true, true]);
+    const rtW = within(rt as HTMLElement);
+    expect(rtW.getByText("15 Jun 2025")).not.toHaveClass("text-text-small-strong");
+    const trigger = rtW.getByRole("button", { name: /BB\+.*15 Jun 2025/ });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => {
+      trigger.focus();
+    });
+    const tt = (await screen.findByRole("tooltip")).textContent;
+    expect([/Rank 1 of 5 \(1 = best\)/.test(tt), /computed/i.test(tt)]).toEqual([true, false]);
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    });
+    expect(within(ws).queryByText(/\bcomputed\b/i)).toBeNull();
+    for (const el of ws.querySelectorAll("[title]"))
+      expect(el.getAttribute("title") ?? "").not.toMatch(/computed/i);
     expect(table.queryByRole("img", { name: /trend/i })).toBeNull();
-    rerender(scene([3, 4]));
-    expect(table.getByText("6.00x").closest('[role="cell"]')).toHaveClass("bg-pastel-red-fill");
 
     cleanup();
     const opts = [
@@ -450,13 +481,11 @@ describe("U14 Screener vocabulary and chooser", () => {
     expect(state.length).toBeGreaterThan(0);
   });
 
-  it("U14-S04 guard: Sparklines is removed and Pastel Shading is off by default", () => {
+  it("U14-S04 guard: Sparklines and Pastel Shading are removed; Heatmap defaults to Off", () => {
     render(lens(scored));
-    fireEvent.click(screen.getByRole("button", { name: "Display" }));
-    expect(screen.queryByRole("switch", { name: "Sparklines" })).toBeNull();
-    expect(screen.getByRole("switch", { name: "Pastel Shading" })).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
+    expect(screen.queryByRole("button", { name: "Display" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Heatmap" }));
+    expect(screen.queryByRole("switch", { name: /Sparklines|Pastel Shading/ })).toBeNull();
+    expect(screen.getByRole("radio", { name: /^Off/ })).toHaveAttribute("aria-checked", "true");
   });
 });
