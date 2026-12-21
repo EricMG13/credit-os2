@@ -158,6 +158,21 @@ def _register_open_spy(monkeypatch: pytest.MonkeyPatch, open_spy: object) -> Non
     assert real_open in os.supports_dir_fd
 
 
+def _deny(secret: Path) -> object:
+    def fail(*_args: object) -> object:
+        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+
+    return fail
+
+
+def _snapshot_request(tmp_path: Path) -> tuple[Layout, re.Match[str], dict[str, object]]:
+    layout = Layout(tmp_path)
+    (layout.runs / "run-1").mkdir(parents=True)
+    match = deliverables.SNAPSHOT.fullmatch("/connected/deliverables/run-1/credit-snapshot.html")
+    assert match is not None
+    return layout, match, {"workspace": {"runs": {"r1": {"folder": "run-1"}}}}
+
+
 def test_read_inside_refuses_enotdir_on_root_folder_symlink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -170,10 +185,7 @@ def test_read_inside_refuses_enotdir_on_root_folder_symlink(
     folder.mkdir()
     target = folder / "workflow.json"
     target.write_text('{"ok": true}', encoding="utf-8")
-    real_lstat = os.lstat
-    real_open = os.open
-    swapped = False
-    enotdir_raised = False
+    real_lstat, real_open, swapped, enotdir_raised = os.lstat, os.open, False, False
 
     def swap_folder_after_lstat(
         path: Path | str, *args: object, **kwargs: object
@@ -229,12 +241,8 @@ def test_read_inside_refuses_enotdir_on_intermediate_symlink_before_closing_dir_
     mid = folder / "deliveries" / "d1"
     mid.mkdir(parents=True)
     (mid / "view.json").write_text("ok", encoding="utf-8")
-    real_lstat = os.lstat
-    real_open = os.open
-    real_stat = os.stat
-    swapped = False
-    enotdir_raised = False
-    probed_open_dir_fd = False
+    real_lstat, real_open, real_stat = os.lstat, os.open, os.stat
+    swapped = enotdir_raised = probed_open_dir_fd = False
 
     def swap_mid_after_lstat(path: Path | str, *args: object, **kwargs: object) -> os.stat_result:
         nonlocal swapped
@@ -391,11 +399,7 @@ def test_call_records_and_execution_record_handle_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = tmp_path / "live" / "calls.jsonl"
-
-    def fail_read(folder: Path, relative: str) -> bytes:
-        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
-
-    monkeypatch.setattr(library_index, "read_inside", fail_read)
+    monkeypatch.setattr(library_index, "read_inside", _deny(secret))
     assert library_index.call_records(tmp_path) == []
     record = library_index.execution_record(tmp_path)
     assert record["config"] is None and record["calls"] == 0
@@ -406,15 +410,11 @@ def test_recommendation_review_redacts_oserror_path(
 ) -> None:
     run_folder = tmp_path / "run"
     run_folder.mkdir()
+    run_meta = {"run_id": "run-1", "issuer_id": "issuer-1", "issuer_name": "Acme Corp"}
+    run_meta |= {"as_of": "2026-01-01", "pathway": "full"}
     manifest_bytes = json.dumps(
         {
-            "run": {
-                "run_id": "run-1",
-                "issuer_id": "issuer-1",
-                "issuer_name": "Acme Corp",
-                "as_of": "2026-01-01",
-                "pathway": "full",
-            },
+            "run": run_meta,
             "handoffs": {
                 module: {"path": f"{module}.md", "sha256": "0" * 64}
                 for module in recommendation_review.MODULES
@@ -450,11 +450,7 @@ def test_catalogue_pinned_context_redacts_oserror_path(
 ) -> None:
     secret = tmp_path / "secret-dir" / "workflow.json"
     issues: list[str] = []
-
-    def fail_read(folder: Path, relative: str) -> bytes:
-        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
-
-    monkeypatch.setattr(credit_os_catalogue, "read_inside", fail_read)
+    monkeypatch.setattr(credit_os_catalogue, "read_inside", _deny(secret))
     assert credit_os_catalogue.pinned_context(tmp_path / "run-1", issues) is None
     assert len(issues) == 1
     assert "PermissionError" in issues[0]
@@ -465,11 +461,7 @@ def test_update_library_pack_of_redacts_oserror_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = tmp_path / "secret-dir" / "changes.json"
-
-    def fail_read(folder: Path, relative: str, digest: object) -> bytes:
-        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
-
-    monkeypatch.setattr(update_library, "read_pinned", fail_read)
+    monkeypatch.setattr(update_library, "read_pinned", _deny(secret))
     run = {"id": "run-1", "changes": {"pack": {"path": "changes.json", "sha256": "0" * 64}}}
     pack, problem = update_library.pack_of(tmp_path, run, {})
     assert pack is None
@@ -481,11 +473,7 @@ def test_credit_snapshot_pinned_context_redacts_oserror_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = tmp_path / "secret-dir" / "context.json"
-
-    def fail_read(folder: Path, relative: str, digest: object) -> bytes:
-        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
-
-    monkeypatch.setattr(library_index, "read_pinned", fail_read)
+    monkeypatch.setattr(library_index, "read_pinned", _deny(secret))
     result = credit_snapshot._pinned_context(
         tmp_path,
         {"sha256": "0" * 64},
@@ -499,17 +487,9 @@ def test_credit_snapshot_pinned_context_redacts_oserror_path(
 def test_deliverables_reply_redacts_oserror_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    layout = Layout(tmp_path)
-    (layout.runs / "run-1").mkdir(parents=True)
-    match = deliverables.SNAPSHOT.fullmatch("/connected/deliverables/run-1/credit-snapshot.html")
-    assert match is not None
-    snapshot = {"workspace": {"runs": {"r1": {"folder": "run-1"}}}}
+    layout, match, snapshot = _snapshot_request(tmp_path)
     secret = tmp_path / "secret-dir" / "report.json"
-
-    def fail_load(folder: Path, stores: object) -> object:
-        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
-
-    monkeypatch.setattr(credit_snapshot, "load_run", fail_load)
+    monkeypatch.setattr(credit_snapshot, "load_run", _deny(secret))
     with (
         caplog.at_level(logging.WARNING, logger=deliverables.__name__),
         pytest.raises(http_base.Reply) as info,
@@ -521,6 +501,23 @@ def test_deliverables_reply_redacts_oserror_path(
     assert str(tmp_path) not in caplog.text
     assert "secret-dir" not in caplog.text
     assert str(tmp_path) not in str(info.value.body)
+
+
+def test_deliverables_reply_propagates_asset_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, match, snapshot = _snapshot_request(tmp_path)
+
+    def fake_load(folder: Path, stores: object) -> object:
+        return object()
+
+    def fail_render(run: object, *, assets_dir: Path | None = None) -> bytes:
+        raise FileNotFoundError("missing snapshot.js")
+
+    monkeypatch.setattr(credit_snapshot, "load_run", fake_load)
+    monkeypatch.setattr(deliverables, "_cached_report", fail_render)
+    with pytest.raises(FileNotFoundError, match="missing snapshot.js"):
+        deliverables.reply(match, layout, re.compile(r"[a-z0-9-]+"), snapshot)
 
 
 @pytest.mark.parametrize("mode", ["delivery", "completed", "host", "withheld"])
@@ -573,11 +570,7 @@ def test_cpos_history_run_signal_authority_redacts_oserror_path(
     run_folder = tmp_path / "run"
     run_folder.mkdir()
     secret = tmp_path / "secret-dir" / "delivery.json"
-
-    def fail_read(folder: Path, relative: str) -> bytes:
-        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
-
-    monkeypatch.setattr(library_index, "read_inside", fail_read)
+    monkeypatch.setattr(library_index, "read_inside", _deny(secret))
     with pytest.raises(SignalAuthorityRevoked, match="signal_authority_manifest_invalid") as info:
         cpos_history.run_signal_authority(run_folder, manifest_sha="0" * 64)
     assert str(info.value) == "signal_authority_manifest_invalid"
@@ -585,9 +578,33 @@ def test_cpos_history_run_signal_authority_redacts_oserror_path(
     assert "secret-dir" not in str(info.value)
 
 
+def test_read_inside_refuses_symlink_folder_before_lstat_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    folder = tmp_path / "run"
+    folder.symlink_to(outside)
+    real_lstat, child_checked = os.lstat, False
+
+    def spy_lstat(path: Path | str, *args: object, **kwargs: object) -> os.stat_result:
+        nonlocal child_checked
+        if Path(path) == folder / "workflow.json":
+            child_checked = True
+            raise PermissionError(errno.EACCES, "denied", str(outside / "workflow.json"))
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", spy_lstat)
+    with pytest.raises(Refused, match="workflow.json is a link"):
+        read_inside(folder, "workflow.json")
+    assert not child_checked
+
+
 def test_read_inside_refuses_file_swapped_to_directory_before_fdopen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if os.open not in os.supports_dir_fd:
+        pytest.skip("platform lacks dir_fd open")
     target = tmp_path / "note.txt"
     target.write_text("ok", encoding="utf-8")
     real_lstat, swapped = os.lstat, False

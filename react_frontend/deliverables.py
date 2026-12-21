@@ -368,10 +368,14 @@ def reply(
         raise http_base.refuse(404, "credit snapshot unavailable")
     try:
         run = credit_snapshot.load_run(path, _stores(layout, folder))
-        data = _cached_report(run, assets_dir=serving.assets_dir)
     except (library_index.Refused, OSError) as reason:
         why = reason if isinstance(reason, library_index.Refused) else type(reason).__name__
         _LOG.warning("credit snapshot refused for run %r: %s", folder, why)
+        raise http_base.refuse(404, "credit snapshot unavailable") from None
+    try:
+        data = _cached_report(run, assets_dir=serving.assets_dir)
+    except library_index.Refused as reason:
+        _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
     try:
         issuer_id = library_index.workflow_run(path)[2].get("issuer_id")

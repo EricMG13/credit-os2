@@ -194,6 +194,8 @@ def read_inside(folder: Path, relative: str) -> bytes:
     if "\\" in relative or "\x00" in relative or hidden:
         raise Refused(f"{relative!r} is not a path inside the run")
     path = folder
+    if stat.S_ISLNK(_lstat_mode(folder, relative)):
+        raise Refused(f"{relative} is a link")
     for part in parts:
         path = path / part
         mode = _lstat_mode(path, relative)
