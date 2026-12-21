@@ -195,7 +195,7 @@ export function PurposeFields({ view }: { view: IntakeView }) {
           <OptionControl
             label={CASE_KIND_LABEL}
             value={view.run.case_kind}
-            help="Public and private cases can use host web search (Tavily) and approved public lookups; private runs block uploaded file names and private figures before any request leaves."
+            help="Public and private cases can use host web search (Tavily) and approved public lookups; for private cases, external research blocks detected source file names and private figures before a query or URL leaves."
             choices={CASE_KINDS}
             onChange={(value) => {
               view.changeRun("case_kind", value);

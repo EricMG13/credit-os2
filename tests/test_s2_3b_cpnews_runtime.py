@@ -65,6 +65,8 @@ def test_custom_news_summary(root, tmp_path, monkeypatch, modules, case):
     sid, _ = upload_issuer(layout, tmp_path)
     answers = answers_for(tmp_path, modules=list(modules), effort=effort, level="advanced")
     answers["context"]["run"].update(case_kind=kind, pathway="custom")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("CREDIT_OS_TAVILY_SEARCH_DEPTH", raising=False)
     monkeypatch.setenv("CREDIT_OS_SEARCH_API_KEY", "offline-search-token")
     monkeypatch.setenv("CREDIT_OS_SEARCH_PROVIDER", "tavily")
     result = submissions.summary(layout, sid, answers)
@@ -364,6 +366,8 @@ def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec
 )
 def test_copilot_launcher_names_lookup_modules(tmp_path, monkeypatch, capsys, modules, case):
     kind, flag, key, provider, expected, signal_root = case
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("CREDIT_OS_TAVILY_SEARCH_DEPTH", raising=False)
     monkeypatch.setenv(SEARCH_KEY, key)
     monkeypatch.setenv(SEARCH_PROVIDER, provider)
     argv = launch_fixture.launch(

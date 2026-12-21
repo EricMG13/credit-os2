@@ -278,9 +278,11 @@ def test_real_repository_anchors(tmp_path: Path) -> None:
     anchors = {row["anchor"] for row in rows}
     assert {COVERAGE, "module:CP-4", "cap:custom", "cli:deploy-vii"} <= anchors
     assert {
-        "env:CREDIT_OS_TEAMS_WEBHOOK",
+        "env:CREDIT_OS_SEARCH_API_KEY",
         "env:CREDIT_OS_SEARCH_PROVIDER",
         "env:CREDIT_OS_TAVILY_SEARCH_DEPTH",
+        "env:CREDIT_OS_TEAMS_WEBHOOK",
+        "env:TAVILY_API_KEY",
     } <= anchors
     # The served method and tail pairs of `requires_preparer` and its neighbours, by hand.
     for path, pairs in {

@@ -10,7 +10,7 @@ import pytest
 from deploy_workflow.model.handoff import ModuleTools
 from deploy_workflow.research.weblookup import RunScope, WebLookup
 from tests.quality_loop.test_f_mrs_020 import BLOCKED
-from tests.test_cpdr_websearch import TAVILY_HOST, HOST, _leak_tools
+from tests.test_cpdr_websearch import HOST, TAVILY_HOST, _leak_tools
 from tests.test_weblookup import CUTOFF, Answer, FakeNet, ok
 
 RETURNED = "https://news.example.com/story/37481926"
@@ -102,12 +102,12 @@ def test_another_run_or_a_new_process_clears_nothing(tmp_path: Path) -> None:
 
 def test_only_the_fetch_tool_is_cleared(tmp_path: Path) -> None:
     tools, net = _searched(tmp_path, RETURNED)
-    sent = list(net.requests)
+    connections = list(net.connections)
     for name in ("web_search", "sec_efts_search", "sec_company_search"):
         reply = tools.call(name, {"query": RETURNED})
         assert reply.startswith(BLOCKED), (name, reply)
     assert tools.call("sec_filing_list", {"cik": RETURNED}).startswith(BLOCKED)
-    assert net.requests == sent
+    assert net.connections == connections
 
 
 def test_a_returned_address_holding_a_file_name_is_blocked(tmp_path: Path) -> None:

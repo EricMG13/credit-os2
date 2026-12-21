@@ -345,9 +345,7 @@ def test_high3_private_fund_resolution_and_empty_scope_websearch_block(tmp_path:
             ("empty_pf", "shared_portfolio", "empty-pf"),
             ("empty_fund", "private_fund", "run-empty:custom"),
         ):
-            net = FakePostNet(
-                handler=lambda _h, _p: net_ok(b'{"results":[]}', "application/json")
-            )
+            net = FakePostNet(handler=lambda _h, _p: net_ok(b'{"results":[]}', "application/json"))
             ws_c = WebSearchClient(
                 Runtime(
                     net.resolver,

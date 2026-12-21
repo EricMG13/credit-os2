@@ -846,10 +846,14 @@ def test_launcher_web_line_and_pre_method_mark_prompt_injection(tmp_path: Path) 
         "Web:      CP-DR searches via host Search API (tavily), SEC EDGAR, and public HTTPS fetch",
     )
     assert TAVILY_KEY not in tavily_line[0]
-    invalid_depth = {TAVILY_API_KEY_ENV: TAVILY_KEY, SEARCH_DEPTH_ENV: "bad"}
-    depth_line = _web_line(prep_pub, "copilot-sol-medium", None, invalid_depth)[0]
-    assert "CREDIT_OS_TAVILY_SEARCH_DEPTH is unsupported" in depth_line
-    assert "via host Search API" not in depth_line
+    for setting, env in (
+        (SEARCH_PROVIDER_ENV, {SEARCH_PROVIDER_ENV: "bad"}),
+        (SEARCH_DEPTH_ENV, {SEARCH_DEPTH_ENV: "bad"}),
+        (SEARCH_DEPTH_ENV, {SEARCH_DEPTH_ENV: "bad", TAVILY_API_KEY_ENV: TAVILY_KEY}),
+    ):
+        settings_line = _web_line(prep_pub, "copilot-sol-medium", None, env)[0]
+        assert f"{setting} is unsupported" in settings_line
+        assert "via host Search API" not in settings_line
 
     unset_line = _web_line(prep_pub, "copilot-sol-medium", None, {})
     assert unset_line == (

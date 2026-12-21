@@ -1655,14 +1655,14 @@ def _host_search_disclosure(
     if len(research_modules) > 1:
         subject, searches, uses = "The research modules", "search", "use"
     fallback = f"{subject} {uses} SEC EDGAR and public HTTPS pages."
-    if key is None:
-        headline = f"Host web search API is not configured. {fallback}"
-    elif isinstance(provider, LookupRefused):
+    if isinstance(provider, LookupRefused):
         status = "unsupported"
         headline = f"Host web search API provider is unsupported. {fallback}"
     elif isinstance(depth, LookupRefused):
         status = "unsupported"
         headline = f"Host web search API depth is unsupported. {fallback}"
+    elif key is None:
+        headline = f"Host web search API is not configured. {fallback}"
     else:
         provider_name = provider
         provider_label = _PROVIDER_LABELS[provider_name]

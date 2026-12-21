@@ -53,6 +53,7 @@ from deploy_workflow.research.websearch import (
     TAVILY_HOST,
     WebSearchClient,
     configured_provider,
+    configured_search_depth,
     format_search_frame,
     usable_search_key,
 )
@@ -358,6 +359,25 @@ def test_unconfigured_key_budget_and_unknown_provider() -> None:
     assert "budget of 2 web searches is spent" in spent.reason
     assert budgeted.searches_used == 2
     assert len(ok_net.post_requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("env", "reason"),
+    [
+        ({SEARCH_PROVIDER_ENV: "brave"}, "unsupported search provider 'brave'"),
+        ({SEARCH_DEPTH_ENV: "invalid"}, "unsupported search depth 'invalid'"),
+    ],
+)
+def test_invalid_search_setting_takes_precedence_over_missing_key(
+    env: dict[str, str], reason: str
+) -> None:
+    net = FakePostNet()
+    client = WebSearchClient(_runtime(net, env=env), CUTOFF)
+    result = client.search("Northbridge")
+    assert isinstance(result, Refused)
+    assert result.reason.startswith(reason)
+    assert client.searches_used == 0
+    assert net.connections == []
 
 
 # 4. Redaction ----------------------------------------------------------------------------------
@@ -940,6 +960,10 @@ def test_invalid_search_depth_refuses_without_spending_budget_or_echoing_keys() 
     assert client.searches_used == 0 and net.connections == []
 
 
+def test_search_depth_override_is_normalized_and_takes_precedence() -> None:
+    assert configured_search_depth({SEARCH_DEPTH_ENV: "basic"}, " Advanced ") == "advanced"
+
+
 def test_check_outgoing_query_allows_numeric_issuer_name_in_allowed_terms() -> None:
     files = {"lender-pack.pdf": "777 Partners Q3 FY2025 EBITDA was $425m and leverage 4.75x."}
     assert (
@@ -1248,7 +1272,7 @@ def test_check_outgoing_query_blocks_cc_nul_and_mn_obfuscation(tmp_path: Path) -
     ):
         reply = tools.call(tool_name, args)
         assert reply.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, args, reply)
-    assert net.requests == []
+    assert net.connections == []
 
     # Whitespace Cc chars (\t, \n, \r) still separate tokens rather than fusing "4" and "25".
     assert check_outgoing_query("Northbridge 4\t25", {"lender-pack.txt": "EBITDA 425"}) is None
@@ -1285,7 +1309,7 @@ def test_check_outgoing_query_blocks_me_mc_post_nfkc_mn_and_pre_nfkc_combining(
         for query in obfuscated_queries:
             reply = tools.call(tool_name, {"query": query})
             assert reply.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, query, reply)
-    assert net.requests == []
+    assert net.connections == []
 
 
 def test_check_outgoing_query_blocks_u0130_and_post_casefold_expansions(tmp_path: Path) -> None:
@@ -1311,7 +1335,7 @@ def test_check_outgoing_query_blocks_u0130_and_post_casefold_expansions(tmp_path
     ):
         reply = tools.call(tool_name, args)
         assert reply.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, args, reply)
-    assert net.requests == []
+    assert net.connections == []
 
     audit_files = {"audit-pack.txt": "Northbridge Holdings EBITDA 425."}
     for blocked_query in (

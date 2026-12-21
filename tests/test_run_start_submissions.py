@@ -2289,21 +2289,25 @@ def test_host_search_disclosure_when_api_key_is_unconfigured(
     }
 
 
+@pytest.mark.parametrize("api_key", [None, "synthetic-unsupported-val"])
 @pytest.mark.parametrize("setting", ["provider", "depth"])
 def test_host_search_disclosure_for_unsupported_setting_never_echoes_raw_value(
-    layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+    layout: Layout,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    api_key: str | None,
 ) -> None:
     raw_value = "unsupported-raw-value-xyz"
-    secret = "synthetic-unsupported-val"
     _set_search_env(
-        monkeypatch, provider=raw_value if setting == "provider" else None, api_key=secret
+        monkeypatch, provider=raw_value if setting == "provider" else None, api_key=api_key
     )
     if setting == "depth":
         monkeypatch.setenv("CREDIT_OS_TAVILY_SEARCH_DEPTH", raw_value)
     result = _host_search_summary(layout, tmp_path, case_kind="private")
     serialized = json.dumps(result)
     assert raw_value not in serialized
-    assert secret not in serialized
+    assert api_key is None or api_key not in serialized
     text = result["copilot_search"]
     assert isinstance(text, str)
     assert text.startswith(f"Host web search API {setting} is unsupported.")

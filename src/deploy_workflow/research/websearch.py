@@ -79,7 +79,8 @@ def configured_provider(env: Mapping[str, str]) -> Literal["tavily"] | Refused:
 
 def configured_search_depth(env: Mapping[str, str], override: str | None = None) -> str | Refused:
     """Resolve a caller override or the launching environment's search depth."""
-    depth = override if override is not None else env.get(SEARCH_DEPTH_ENV, "").strip().lower()
+    raw = override if override is not None else env.get(SEARCH_DEPTH_ENV, "")
+    depth = raw.strip().lower()
     if override is None and not depth:
         return DEFAULT_SEARCH_DEPTH
     if depth not in SUPPORTED_SEARCH_DEPTHS:
@@ -90,11 +91,11 @@ def configured_search_depth(env: Mapping[str, str], override: str | None = None)
 
 def usable_search_key(env: Mapping[str, str]) -> str | None:
     """Return the first usable launching-environment key, preferring Tavily's variable."""
-    for name in (TAVILY_API_KEY_ENV, SEARCH_API_KEY_ENV):
-        value = env.get(name, "").strip()
-        if _KEY_VALUE.fullmatch(value):
-            return value
-    return None
+    preferred = env.get(TAVILY_API_KEY_ENV, "").strip()
+    if _KEY_VALUE.fullmatch(preferred):
+        return preferred
+    fallback = env.get(SEARCH_API_KEY_ENV, "").strip()
+    return fallback if _KEY_VALUE.fullmatch(fallback) else None
 
 
 def _clean_text(value: object, limit: int) -> str:
@@ -158,14 +159,14 @@ class _SearchRequest:
     key: str = field(repr=False)
     query: str
     count: int
-    topic: str
+    topic: Literal["general", "news"]
     search_depth: str
     date_window: tuple[date, date] | None
 
 
 class _SearchOptions(TypedDict, total=False):
-    topic: str
-    search_depth: str | None
+    topic: Literal["general", "news"]
+    search_depth: Literal["basic", "advanced"] | None
 
 
 class WebSearchClient:
@@ -181,7 +182,7 @@ class WebSearchClient:
         **options: Unpack[_SearchOptions],
     ) -> None:
         """Keep the legacy redirect argument for callers; Tavily POST always refuses redirects."""
-        topic = options.get("topic", "general")
+        topic: Literal["general", "news"] = options.get("topic", "general")
         if topic not in SUPPORTED_TOPICS:
             raise ValueError(f"unsupported search topic {topic!r}")
         self._runtime = runtime
@@ -199,15 +200,15 @@ class WebSearchClient:
         provider = configured_provider(self._runtime.env)
         if isinstance(provider, Refused):
             return provider
+        depth = configured_search_depth(self._runtime.env, self._search_depth)
+        if isinstance(depth, Refused):
+            return depth
         key = usable_search_key(self._runtime.env)
         if key is None:
             return Refused(
                 "search_api_unconfigured: set TAVILY_API_KEY or CREDIT_OS_SEARCH_API_KEY; "
                 "use sec_efts_search, sec_company_search, or signal_search"
             )
-        depth = configured_search_depth(self._runtime.env, self._search_depth)
-        if isinstance(depth, Refused):
-            return depth
         return key, depth
 
     def _prepare_search(

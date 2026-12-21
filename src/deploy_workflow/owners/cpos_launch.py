@@ -3822,12 +3822,12 @@ def _copilot_web_line(
     search_provider = configured_provider(environ)
     key = usable_search_key(environ)
     depth = configured_search_depth(environ)
-    if key is None:
-        reason = "set TAVILY_API_KEY or CREDIT_OS_SEARCH_API_KEY"
-    elif isinstance(search_provider, Refused):
+    if isinstance(search_provider, Refused):
         reason = "CREDIT_OS_SEARCH_PROVIDER is unsupported"
     elif isinstance(depth, Refused):
         reason = "CREDIT_OS_TAVILY_SEARCH_DEPTH is unsupported"
+    elif key is None:
+        reason = "set TAVILY_API_KEY or CREDIT_OS_SEARCH_API_KEY"
     else:
         verb = "searches" if len(modules) == 1 else "search"
         return (

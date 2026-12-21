@@ -29,7 +29,12 @@ from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.turn import TurnRequest
 from deploy_workflow.owners import cpos
 from deploy_workflow.research.weblookup import STATUS_LATER, STATUS_USABLE, Refused, Runtime
-from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, SearchHit, WebSearchClient
+from deploy_workflow.research.websearch import (
+    SEARCH_API_KEY_ENV,
+    TAVILY_API_KEY_ENV,
+    SearchHit,
+    WebSearchClient,
+)
 from deploy_workflow.signal import (
     ai_briefing,
     ai_call,

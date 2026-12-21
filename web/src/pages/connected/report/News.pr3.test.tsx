@@ -211,12 +211,7 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
   it("N-02: distinguishes unconfigured search API key runs from active policy refusals without leaking backend names", () => {
     const { run, view } = buildNewsFixture({
       coverageRows: [
-        [
-          "Public web news",
-          "Refused",
-          "0",
-          "TAVILY_API_KEY is not set",
-        ],
+        ["Public web news", "Refused", "0", "TAVILY_API_KEY is not set"],
         ["Vendor wire", "Refused", "0", "Blocked by run compliance policy: domain restricted"],
       ],
       limitations: [

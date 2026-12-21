@@ -304,7 +304,7 @@ def test_golden_cp_news_handoff_passes_all_real_checkers(tmp_path: Path) -> None
         planned_modules=("CP-NEWS",),
     )
     assert executor(task) == GOLDEN_CP_NEWS_HANDOFF.encode()
-    assert executor.budget.spent == 0 and len(network.requests) == 1
+    assert executor.budget.spent == 0 and len(network.post_requests) == 1 and not network.requests
     assert weblookup.read_search_counts(tmp_path / "web") == {"CP-NEWS": 1}
     [tool_log] = tmp_path.glob("modules/*/2.tools.json")
     assert json.loads(tool_log.read_bytes())[0]["text"] == "ACCEPTED"

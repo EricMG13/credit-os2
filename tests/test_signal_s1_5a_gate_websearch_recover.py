@@ -16,8 +16,8 @@ from test_weblookup import CUTOFF, FakeNet, FakeTime, ok
 
 from deploy_workflow.research.weblookup import Refused, Runtime, load_denylist
 from deploy_workflow.research.websearch import (
-    SEARCH_DEPTH_ENV,
     SEARCH_API_KEY_ENV,
+    SEARCH_DEPTH_ENV,
     TAVILY_HOST,
     WebSearchClient,
 )
