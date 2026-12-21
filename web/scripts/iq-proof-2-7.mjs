@@ -262,6 +262,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await btn(fVf, "Save view-first").click();
   await has(fCh, "Failed", "Queued");
   await btn(fCh, "Continue").click();
+  await btn(page, "Turn this chat private").click();
   await has(page, "Example Q liquidity reviewed.");
   await has(fCh, "Ready", "Failed");
 }
