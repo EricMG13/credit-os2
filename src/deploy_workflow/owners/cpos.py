@@ -40,6 +40,7 @@ from uuid import uuid4
 from pydantic import Field, TypeAdapter, ValidationInfo, model_validator
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, Contract, Hash, PathwayId, Run, View
+from deploy_vii.execution import _read_existing_fd
 from deploy_vii.registry import (
     HybridMode,
     dependencies,
@@ -129,7 +130,7 @@ from deploy_workflow.owners.cpos_writers import module_writers
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
-from deploy_workflow.workflow import _put
+from deploy_workflow.workflow import WorkflowError, _put
 
 if TYPE_CHECKING:
     from _thread import _ThreadHandle
@@ -3147,9 +3148,11 @@ def _write_atomic(path: Path, raw: bytes) -> None:
         _replace_view(path, raw, directory_fd)
 
 
-def _replace_view(path: Path, raw: bytes, directory_fd: int | None) -> None:
+def _replace_view(
+    path: Path, raw: bytes, directory_fd: int | None, *, replace: bool = True
+) -> None:
     target = path if directory_fd is None else Path(path.name)
-    temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    temp = target.with_name(f".pending-{uuid4().hex}")
     flags = platform_io.flags("O_CREAT", "O_EXCL", "O_WRONLY", "O_NOFOLLOW", "O_BINARY")
     fd = os.open(temp, flags, 0o600, dir_fd=directory_fd)
     try:
@@ -3157,7 +3160,22 @@ def _replace_view(path: Path, raw: bytes, directory_fd: int | None) -> None:
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        if replace:
+            os.replace(temp, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+        else:
+            if directory_fd is None:
+                raise ValueError("create-once staging requires a directory descriptor")
+            try:
+                os.link(
+                    temp,
+                    target,
+                    src_dir_fd=directory_fd,
+                    dst_dir_fd=directory_fd,
+                    follow_symlinks=False,
+                )
+            except FileExistsError:
+                if _read_existing_fd(directory_fd, target.name) != raw:
+                    raise WorkflowError("identity_mismatch") from None
     finally:
         try:
             os.unlink(temp, dir_fd=directory_fd)

@@ -32,7 +32,8 @@ from types import FrameType
 from typing import Any, BinaryIO, overload
 
 from deploy_vii import registry
-from deploy_workflow.credit_os_chips import _confined_source_path, _pdf_text_pin
+from deploy_workflow.credit_os_chips import _pdf_text_pin, _source_path_parts
+from deploy_workflow.library_index import read_inside, read_pinned
 
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
@@ -510,16 +511,15 @@ def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
 
 
 def _verified_pdf_extract(item: BundleInput, run: Path) -> bytes | None:
-    path = _confined_source_path(run, f"source-text/{item.name}", allow_nested=True)
-    if path is None:
+    relative = f"source-text/{item.name}"
+    if os.open not in os.supports_dir_fd or not _source_path_parts(item.name):
         return None
     try:
-        pin = _pdf_text_pin(_optional_record(run / "workflow.json"), item.name)
+        # Both readers traverse from the run descriptor with O_NOFOLLOW and read the opened fd.
+        pin = _pdf_text_pin(json.loads(read_inside(run, "workflow.json")), item.name)
         if pin is None or pin[0] != item.digest:
             return None
-        extract = _read_regular(path, "PDF source text")
-        if hashlib.sha256(extract).hexdigest() != pin[1]:
-            return None
+        extract = read_pinned(run, relative, pin[1])
         extract.decode("utf-8")
         return extract
     except (OSError, ValueError, TypeError, RecursionError):
@@ -548,7 +548,7 @@ def _bundle_file(
             local.write_bytes(data)
             return [(local, False)]
         data = extract
-        local = folder / f"{path.name}.jsonl"
+        local = folder / f"{local.name}.jsonl"
     if item.label not in {"Source", "Previous answer"} or len(data) <= PAGE_BYTES:
         local.write_bytes(data)
         return [(local, False)]
