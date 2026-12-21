@@ -33,21 +33,21 @@ export function AccountControl({
 
   useEffect(() => {
     if (!enabled) return;
-    let current = true;
-    readAccount()
+    const controller = new AbortController();
+    readAccount(controller.signal)
       .then((result) => {
-        if (!current) return;
+        if (controller.signal.aborted) return;
         setAccount(result);
         setLoaded(true);
         if (!result) setMessage("Your account could not be loaded. Refresh to try again.");
       })
       .catch(() => {
-        if (!current) return;
+        if (controller.signal.aborted) return;
         setLoaded(true);
         setMessage("Your account could not be loaded. Refresh to try again.");
       });
     return () => {
-      current = false;
+      controller.abort();
     };
   }, [enabled]);
 

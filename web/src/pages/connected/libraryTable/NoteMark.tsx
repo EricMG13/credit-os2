@@ -39,6 +39,10 @@ export function NoteMark({
   const dialog = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     if (!shown) return;
+    if (host.current && dialog.current) placeDialog(host.current, dialog.current);
+  }, [shown, text]);
+  useLayoutEffect(() => {
+    if (!shown) return;
     const place = () => {
       if (host.current && dialog.current) placeDialog(host.current, dialog.current);
     };
@@ -46,14 +50,13 @@ export function NoteMark({
       if (event.target instanceof Node && dialog.current?.contains(event.target)) return;
       setShown(false);
     };
-    place();
     window.addEventListener("resize", place);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [shown, text]);
+  }, [shown]);
   useEffect(() => {
     if (!shown) return;
     // Focus moves into the dialog; Escape or Tab returns it to the control.

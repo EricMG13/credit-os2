@@ -447,6 +447,40 @@ describe("report page changes", () => {
       await releaseCalendar();
     }
   });
+
+  it("registers useReportPlace's scroll listener as passive", async () => {
+    const windowAdd = vi.spyOn(window, "addEventListener");
+    const elementAdd = vi.spyOn(HTMLElement.prototype, "addEventListener");
+    try {
+      open("#modules/CP-1");
+      await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
+      const windowScroll = windowAdd.mock.calls.filter(([type]) => type === "scroll");
+      expect(windowScroll.map(([, , options]) => options)).toContainEqual({ passive: true });
+
+      cleanup();
+      windowAdd.mockClear();
+      elementAdd.mockClear();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.resolve(Response.json(snapshot()))),
+      );
+      window.history.replaceState(null, "", "/report/northbridge-2026#modules/CP-1");
+      render(
+        <Shell current="library">
+          <ReportReader id="northbridge-2026" mode="synthetic" />
+        </Shell>,
+      );
+      await screen.findByRole("heading", { level: 2, name: "Financial foundation" });
+      const main = screen.getByRole("main");
+      const mainScroll = elementAdd.mock.calls.filter(
+        (args, index) => elementAdd.mock.contexts[index] === main && args[0] === "scroll",
+      );
+      expect(mainScroll.map(([, , options]) => options)).toEqual([{ passive: true }]);
+    } finally {
+      windowAdd.mockRestore();
+      elementAdd.mockRestore();
+    }
+  });
 });
 
 // D216: the module page draws a name without its closing Bloomberg code; Evidence keeps it.

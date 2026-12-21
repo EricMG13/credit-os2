@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -72,30 +73,34 @@ export function CleanShell(props: Props) {
   const [pinned, setPinned] = useState(() => readPreference(PIN_KEY) === "true");
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
-  const links = railLinks(props.sections);
-  const hasSignal = Boolean(props.sections?.some((entry) => entry.area === "signal"));
-  const paletteItems: PaletteDestination[] = [
-    ...[...links.primary, ...links.utilities, ...links.admin].map((navItem) => ({
-      id: `nav-${navItem.area}`,
-      label: navItem.label,
-      href: navItem.href,
-      group: "Destinations" as const,
-      // The run list is also called Run activity on its page and in the drawer (E-SH-04).
-      ...(navItem.area === "run" ? { keywords: "run activity" } : {}),
-    })),
-    ...(props.action
-      ? [
-          {
-            id: "action-start-run",
-            ...props.action,
-            group: "Actions" as const,
-            detail: "Prepare and submit a run",
-          },
-        ]
-      : []),
-    ...(props.quickItems ?? []),
-    ...registeredItems,
-  ];
+  const { sections, action, quickItems, onPaletteOpenChange } = props;
+  const links = useMemo(() => railLinks(sections), [sections]);
+  const hasSignal = Boolean(sections?.some((entry) => entry.area === "signal"));
+  const paletteItems = useMemo<PaletteDestination[]>(
+    () => [
+      ...[...links.primary, ...links.utilities, ...links.admin].map((navItem) => ({
+        id: `nav-${navItem.area}`,
+        label: navItem.label,
+        href: navItem.href,
+        group: "Destinations" as const,
+        // The run list is also called Run activity on its page and in the drawer (E-SH-04).
+        ...(navItem.area === "run" ? { keywords: "run activity" } : {}),
+      })),
+      ...(action
+        ? [
+            {
+              id: "action-start-run",
+              ...action,
+              group: "Actions" as const,
+              detail: "Prepare and submit a run",
+            },
+          ]
+        : []),
+      ...(quickItems ?? []),
+      ...registeredItems,
+    ],
+    [links, action, quickItems, registeredItems],
+  );
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -110,7 +115,6 @@ export function CleanShell(props: Props) {
     };
   }, []);
 
-  const { onPaletteOpenChange } = props;
   useEffect(() => {
     onPaletteOpenChange?.(paletteOpen);
   }, [onPaletteOpenChange, paletteOpen]);

@@ -342,7 +342,7 @@ export function DataTable<Row>({
       if (watch.current === stop) watch.current = null;
     };
     const timer = window.setTimeout(stop, FOCUS_SCROLL_WINDOW_MS);
-    scroller.addEventListener("scroll", onScroll);
+    scroller.addEventListener("scroll", onScroll, { passive: true });
     for (const kind of USER_SCROLL_EVENTS) scroller.addEventListener(kind, stop, CAPTURE);
     watch.current = stop;
   };

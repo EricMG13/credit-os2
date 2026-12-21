@@ -67,13 +67,14 @@ function alignCurrentEntry(list: HTMLUListElement | null, height: number): void 
 function alignMenu(nav: HTMLElement | null, list: HTMLUListElement | null): void {
   if (nav === null) return;
   if (window.innerWidth < 1001) {
-    nav.style.maxHeight = "";
+    if (nav.style.maxHeight !== "") nav.style.maxHeight = "";
     return;
   }
   const view = nav.getBoundingClientRect();
   if (view.height === 0) return;
   const height = window.innerHeight - Math.max(view.top, 24) - 24;
-  nav.style.maxHeight = height > 0 ? `${String(height)}px` : "";
+  const nextMaxHeight = height > 0 ? `${String(height)}px` : "";
+  if (nav.style.maxHeight !== nextMaxHeight) nav.style.maxHeight = nextMaxHeight;
   alignCurrentEntry(list, height);
 }
 
@@ -99,14 +100,16 @@ function useMenuAlignment(
     const onScroll = (event: Event) => {
       alignOnWindowScroll(event, menu.current, results.current);
     };
-    align();
     window.addEventListener("resize", align);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       window.removeEventListener("resize", align);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [current, menu, results, wanted]);
+  }, [menu, results]);
+  useEffect(() => {
+    alignMenu(menu.current, results.current);
+  }, [current, wanted, menu, results]);
 }
 
 type NavigationProps = {
