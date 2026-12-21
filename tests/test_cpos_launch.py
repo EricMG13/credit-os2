@@ -63,7 +63,6 @@ from deploy_workflow.owners.cpos_launch import (
 from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
 from deploy_workflow.run_events import read_events
 from deploy_workflow.run_expectations import RULES, Item
-from proof.launcher import _layer1_declined_block
 
 ROOT = Path(__file__).resolve().parents[1]
 RULING = ROOT / "docs/rulings/2026-11-05-live-loop-tests.md"  # configs: sol-medium
@@ -879,18 +878,7 @@ def carry_items(context: dict) -> str:
     return "; ".join(f"{names[code]} ({code})" for code in context["handoffs"] if code != "CP-0")
 
 
-def _maybe_layer1_decline(context: dict, pathway: str | None) -> list[str]:
-    if (
-        context["module_id"] == "CP-1"
-        and pathway in {"earnings_update", "relative_value", "portfolio_decision", "custom"}
-        and cpos_launch.LAYER1_FORECAST_CHECK_PIN in cpos_launch.LAYER1_FORECAST_BLOCK
-        and "CP-2G" not in context.get("run", {}).get("requested_modules", ())
-    ):
-        return [_layer1_declined_block()]
-    return []
-
-
-def answer(context: dict, plan_routes: list, *, include_layer1_decline: bool = True) -> str:
+def answer(context: dict, plan_routes: list) -> str:
     # A context a test writes by hand carries no `run`: its pathway is then unnamed (None).
     pathway = context.get("run", {}).get("pathway")
     lines = [f"# {context['module_id']}", "", "## Request", f"{ISSUER} as of {AS_OF}.", ""]
@@ -948,7 +936,6 @@ def answer(context: dict, plan_routes: list, *, include_layer1_decline: bool = T
     # The fixture slice carries the screening's own tables and registers; every other module
     # writes the registers its pathway's method requires.
     lines += screening_sections() if screening else register_rows(context["module_id"], pathway)
-    lines += _maybe_layer1_decline(context, pathway) if include_layer1_decline else []
     for heading in ("Calculations", "Gaps", "Next module"):
         held = heading == "Calculations" and context["module_id"] not in DATA_MODULE_IDS
         # The passage figures (fidelity check) are held in a table outside the passages.
@@ -5373,7 +5360,7 @@ def forecast_answer(
 ) -> str:
     """CP-1 prints the base amounts (and ends with the layer-1 block when `cp1_block` is given);
     CP-2G ends its findings with the inputs block."""
-    text = answer(context, routes, include_layer1_decline=False)
+    text = answer(context, routes)
     if context["module_id"] == "CP-1":
         rows = "\n".join(f"| {k} | {printed(k, v)} |" for k, v in BASE.items())
         # Above the owner's chart table, so the base amounts do not read as rows of that table.

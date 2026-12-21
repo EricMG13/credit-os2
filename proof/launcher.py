@@ -189,6 +189,22 @@ def _layer1_declined_block() -> str:
     return f"{cpos_forecast.HEADING}\n\n```json\n{json.dumps(inputs)}\n```\n"
 
 
+def _maybe_layer1_decline(module: str, findings: str, context: dict[str, Any]) -> str:
+    run = context.get("run", {})
+    pathway = run.get("pathway")
+    requested = tuple(run.get("requested_modules", ()))
+    layer1_pathways = {None, "earnings_update", "relative_value", "portfolio_decision", "custom"}
+    if (
+        module == "CP-1"
+        and cpos_forecast.HEADING not in findings
+        and pathway in layer1_pathways
+        and "CP-2G" not in requested
+    ):
+        decline = _layer1_declined_block()
+        return findings.replace("\n## Calculations", f"\n{decline}\n## Calculations", 1)
+    return findings
+
+
 def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -> str:
     """The synthetic reply for one module: its canned handoff. In a run that declares no legal
     documents (``gated``), CP-4 gets the blocked handoff its source gate requires and CP-3, which
@@ -227,18 +243,7 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
         findings = findings.replace(
             "\n## Calculations", f"\n{capital_structure()}\n## Calculations", 1
         )
-    run = context.get("run", {})
-    pathway = run.get("pathway")
-    requested = tuple(run.get("requested_modules", ()))
-    layer1_pathways = {None, "earnings_update", "relative_value", "portfolio_decision", "custom"}
-    if (
-        module == "CP-1"
-        and cpos_forecast.HEADING not in findings
-        and pathway in layer1_pathways
-        and "CP-2G" not in requested
-    ):
-        decline = _layer1_declined_block()
-        findings = findings.replace("\n## Calculations", f"\n{decline}\n## Calculations", 1)
+    findings = _maybe_layer1_decline(module, findings, context)
     front: tuple[str, ...] = BLOCKED_FRONT if blocked else ()
     if not blocked and findings.startswith("---\n"):
         # A proof variant's own front matter goes to the top of the handoff, above `# CP-n`.

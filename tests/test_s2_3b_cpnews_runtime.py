@@ -44,6 +44,7 @@ from deploy_workflow.owners import cpos_launch as launch
 from deploy_workflow.research import weblookup
 from deploy_workflow.run_events import EVENTS, read_events, stop_fields
 from deploy_workflow.run_start import news_pack, submissions
+from proof.launcher import _layer1_declined_block
 from tests.model.test_copilot_adapter import Await, Invoke, Rig, said, usage
 
 pytest_plugins = ["inbox_fixtures"]
@@ -129,6 +130,9 @@ def _context(request: TurnRequest) -> dict[str, Any]:
 def _upstream(prepared: launch.Prepared, request: TurnRequest) -> AdapterReply:
     context = _context(request)
     markdown = launch_fixture.answer(context, list(prepared.layout.routes))
+    if context["module_id"] == "CP-1":
+        decline = _layer1_declined_block()
+        markdown = markdown.replace("\n## Calculations", f"\n{decline}\n## Calculations", 1)
     markdown = markdown.replace(launch_fixture.AS_OF, context["run"]["as_of"])
     return _write(markdown.replace(launch_fixture.ISSUER, context["run"]["issuer_name"]))
 
