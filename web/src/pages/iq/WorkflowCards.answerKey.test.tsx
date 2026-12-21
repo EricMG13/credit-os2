@@ -103,8 +103,9 @@ describe("WorkflowCards (2-7e)", () => {
     click("Save view-first");
     const links = screen.getAllByRole("link", { name: "Open Start run" });
     expect(links).toHaveLength(5);
-    for (const [k, v] of [["href", DL], ["target", "_blank"], ["rel", "noopener noreferrer"]])
-      expect(links[0]).toHaveAttribute(k, v);
+    expect(links[0]).toHaveAttribute("href", DL);
+    expect(links[0]).toHaveAttribute("target", "_blank");
+    expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
     for (const w of ["Draft", "Queued", "Running", "Stopped", "Ready"])
       expect(screen.getAllByText(w)[0]).toBeVisible();
     expect(screen.queryByRole("button", { name: /submit/i })).toBeNull();

@@ -623,7 +623,7 @@ export function IqChat({
     const put = (u: Partial<WfState> | ((w: WfState) => WfState)) => {
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
-    const upCh = (ch: V2.ChainReply, clr = false) =>
+    const upCh = (ch: V2.ChainReply, clr = false) => {
       put((w) => ({
         ...w,
         priv: null,
@@ -631,6 +631,7 @@ export function IqChat({
         vf: w.vf?.chainId === ch.id ? null : w.vf,
         chains: upsert(w.chains, ch.sessionId, ch),
       }));
+    };
     const cont = (c: V2.ChainReply) => {
       const idx = c.steps.find(
         (s) =>
