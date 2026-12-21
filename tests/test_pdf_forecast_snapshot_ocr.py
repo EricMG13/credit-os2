@@ -168,7 +168,7 @@ def test_fresh_layer1_decline_refuses_a_downside_shock() -> None:
         ("annual1.pdf", b"%PDF-1.7\n\x81"),
         ("presentation", b"%PDF-1.7\n\x00"),
         *((name, b"\x81") for name in ("notes.md", "filing.html", "letter.docx", "metadata.json")),
-        ("rv.xlsx", b"PK\x03\x04corrupt workbook"),
+        ("rv.xlsx", b"\x81\x82\x83"),
     ],
 )
 def test_market_lookup_warns_for_an_unreadable_workbook_and_skips_documents(
@@ -197,7 +197,7 @@ def test_market_lookup_warns_for_an_unreadable_workbook_and_skips_documents(
     ("name", "level", "message"),
     [
         ("memo.docx", logging.DEBUG, "skipped for RV market lookup"),
-        ("rv.txt", logging.WARNING, "cannot be read as a sheet"),
+        ("rv.txt", logging.INFO, "is not an RV worksheet"),
     ],
 )
 def test_market_lookup_uses_logical_document_names_and_workbook_magic(
@@ -254,7 +254,7 @@ def test_register_readers_stop_before_a_foreign_table_tag() -> None:
     ("line", "flagged"),
     [
         (f"| Quality | Cover image ({PDF}, page 2; read by OCR) noted |", ()),
-        (f"| Notes | Cover ({PDF}, page 2; read by OCR) and {PDF}, page 3 |", (3,)),
+        (f"| Notes | Cover ({PDF}, page 2; read by OCR) and ({PDF}, page 3) |", (3,)),
         (f"| Notes | {PDF}, page 2 and (other.pdf, page 1; read by OCR) |", (2,)),
         (f"| Notes | Cover ({PDF}, page 2; read by OCR |", (2,)),
         (f"| Net debt | 4,003.0 | {PDF}, page 2 | other.pdf, page 1; read by OCR |", (2,)),

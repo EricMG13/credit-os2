@@ -725,6 +725,7 @@ def request_context(module):
     """What a CP-OS request carries that the launcher reads: the module, sources and handoffs."""
     return {
         "module_id": module,
+        "run": {"requested_modules": MODULES},
         "sources": {FILING.name: "a" * 64},
         "handoffs": {"CP-0": {"sha256": "b" * 64}},
     }

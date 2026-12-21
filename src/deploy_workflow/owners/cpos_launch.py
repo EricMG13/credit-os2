@@ -3202,7 +3202,8 @@ def _base_operand_issue(message: str, name: str) -> str:
 
 def _layer1_forecast_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     instructions = task.instructions.partition(METHOD_MARK.encode())[0]
-    if LAYER1_FORECAST_CHECK_PIN.encode() not in instructions:
+    pin = f"{LAYER1_FORECAST_CHECK_PIN}. ".encode()
+    if not (instructions.startswith(pin) or (b"\n\n" + pin) in instructions):
         return ()
     decline = (
         "To decline, set all seven drivers' values to [null, null, null] and give a reason "
