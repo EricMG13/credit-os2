@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import json
 import os
 import stat
 from pathlib import Path
@@ -9,7 +12,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from deploy_workflow import library_index
+from deploy_workflow import (
+    credit_os_catalogue,
+    credit_snapshot,
+    library_index,
+    recommendation_review,
+    update_library,
+)
 from deploy_workflow.library_index import Refused, read_inside
 
 
@@ -133,3 +142,348 @@ def test_read_inside_refuses_run_folder_swapped_to_symlink(
     with pytest.raises(Refused, match="is a link"):
         read_inside(folder, "workflow.json")
     assert swapped
+
+
+def _register_open_spy(monkeypatch: pytest.MonkeyPatch, open_spy: object) -> None:
+    real_open = os.open
+    monkeypatch.setattr(os, "open", open_spy)
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {open_spy})
+    assert real_open in os.supports_dir_fd
+
+
+def test_read_inside_refuses_enotdir_on_root_folder_symlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not hasattr(os, "O_NOFOLLOW") or os.open not in os.supports_dir_fd:
+        pytest.skip("platform lacks O_NOFOLLOW or dir_fd open")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "workflow.json").write_text("{}", encoding="utf-8")
+    folder = tmp_path / "run"
+    folder.mkdir()
+    target = folder / "workflow.json"
+    target.write_text('{"ok": true}', encoding="utf-8")
+    real_lstat = os.lstat
+    real_open = os.open
+    swapped = False
+    enotdir_raised = False
+
+    def swap_folder_after_lstat(
+        path: Path | str, *args: object, **kwargs: object
+    ) -> os.stat_result:
+        nonlocal swapped
+        st = real_lstat(path, *args, **kwargs)
+        if Path(path) == target and not swapped:
+            swapped = True
+            target.unlink()
+            folder.rmdir()
+            folder.symlink_to(outside)
+        return st
+
+    def open_spy(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        nonlocal enotdir_raised
+        if (
+            dir_fd is None
+            and Path(os.fsdecode(path)) == folder
+            and flags & getattr(os, "O_DIRECTORY", 0)
+        ):
+            enotdir_raised = True
+            raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(folder))
+        if dir_fd is None:
+            return real_open(path, flags, mode)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "lstat", swap_folder_after_lstat)
+    _register_open_spy(monkeypatch, open_spy)
+    with pytest.raises(Refused, match="is a link"):
+        read_inside(folder, "workflow.json")
+    assert swapped and enotdir_raised
+
+
+def test_read_inside_refuses_enotdir_on_intermediate_symlink_before_closing_dir_fd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if (
+        not hasattr(os, "O_NOFOLLOW")
+        or os.open not in os.supports_dir_fd
+        or os.stat not in os.supports_dir_fd
+    ):
+        pytest.skip("platform lacks O_NOFOLLOW or dir_fd open/stat")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "view.json").write_text("secret", encoding="utf-8")
+    folder = tmp_path / "run"
+    mid = folder / "deliveries" / "d1"
+    mid.mkdir(parents=True)
+    (mid / "view.json").write_text("ok", encoding="utf-8")
+    real_lstat = os.lstat
+    real_open = os.open
+    real_stat = os.stat
+    swapped = False
+    enotdir_raised = False
+    probed_open_dir_fd = False
+
+    def swap_mid_after_lstat(path: Path | str, *args: object, **kwargs: object) -> os.stat_result:
+        nonlocal swapped
+        st = real_lstat(path, *args, **kwargs)
+        if Path(path) == mid and not swapped:
+            swapped = True
+            (mid / "view.json").unlink()
+            mid.rmdir()
+            mid.symlink_to(outside)
+        return st
+
+    def open_spy(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        nonlocal enotdir_raised
+        if (
+            dir_fd is not None
+            and os.fsdecode(path) == "d1"
+            and flags & getattr(os, "O_DIRECTORY", 0)
+        ):
+            enotdir_raised = True
+            raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), "d1")
+        if dir_fd is None:
+            return real_open(path, flags, mode)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    def stat_spy(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        *,
+        dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> os.stat_result:
+        nonlocal probed_open_dir_fd
+        if dir_fd is not None and os.fsdecode(path) == "d1" and not follow_symlinks:
+            assert stat.S_ISDIR(os.fstat(dir_fd).st_mode)
+            probed_open_dir_fd = True
+        if dir_fd is None:
+            return real_stat(path, follow_symlinks=follow_symlinks)
+        return real_stat(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(os, "lstat", swap_mid_after_lstat)
+    monkeypatch.setattr(os, "open", open_spy)
+    monkeypatch.setattr(os, "stat", stat_spy)
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {open_spy, stat_spy})
+    with pytest.raises(Refused, match="is a link"):
+        read_inside(folder, "deliveries/d1/view.json")
+    assert swapped and enotdir_raised and probed_open_dir_fd
+
+
+def test_read_inside_maps_non_symlink_enotdir_to_not_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.open not in os.supports_dir_fd:
+        pytest.skip("platform lacks dir_fd open")
+    (tmp_path / "note.txt").write_text("ok", encoding="utf-8")
+
+    def open_spy(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        raise OSError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(path))
+
+    _register_open_spy(monkeypatch, open_spy)
+    with pytest.raises(Refused, match="is not a file"):
+        read_inside(tmp_path, "note.txt")
+
+
+@pytest.mark.parametrize(
+    ("code", "exc_type"), [(errno.EACCES, PermissionError), (errno.EIO, OSError)]
+)
+def test_read_inside_propagates_open_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, exc_type: type[OSError]
+) -> None:
+    if os.open not in os.supports_dir_fd:
+        pytest.skip("platform lacks dir_fd open")
+    target = tmp_path / "note.txt"
+    target.write_text("ok", encoding="utf-8")
+    real_open = os.open
+
+    def open_spy(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        if Path(os.fsdecode(path)).name == target.name:
+            raise OSError(code, os.strerror(code), str(target))
+        if dir_fd is None:
+            return real_open(path, flags, mode)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    _register_open_spy(monkeypatch, open_spy)
+    with pytest.raises(exc_type) as info:
+        read_inside(tmp_path, "note.txt")
+    assert not isinstance(info.value, Refused)
+    assert info.value.errno == code
+
+
+@pytest.mark.parametrize(
+    ("code", "exc_type"), [(errno.EACCES, PermissionError), (errno.EIO, OSError)]
+)
+def test_read_inside_propagates_lstat_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, exc_type: type[OSError]
+) -> None:
+    target = tmp_path / "note.txt"
+    target.write_text("ok", encoding="utf-8")
+
+    def lstat_spy(path: Path | str, *args: object, **kwargs: object) -> os.stat_result:
+        raise OSError(code, os.strerror(code), str(path))
+
+    monkeypatch.setattr(os, "lstat", lstat_spy)
+    with pytest.raises(exc_type) as info:
+        read_inside(tmp_path, "note.txt")
+    assert not isinstance(info.value, Refused)
+    assert info.value.errno == code
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (errno.ENOENT, "is missing"),
+        (errno.ENOTDIR, "is missing"),
+        (errno.EILSEQ, "is missing"),
+        (errno.EINVAL, "is missing"),
+        (errno.ENAMETOOLONG, "is missing"),
+        (errno.ELOOP, "is a link"),
+    ],
+)
+def test_read_inside_maps_lstat_refusal_errnos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, message: str
+) -> None:
+    def lstat_spy(path: Path | str, *args: object, **kwargs: object) -> os.stat_result:
+        raise OSError(code, os.strerror(code), str(path))
+
+    monkeypatch.setattr(os, "lstat", lstat_spy)
+    with pytest.raises(Refused, match=message):
+        read_inside(tmp_path, "note.txt")
+
+
+def test_read_inside_refuses_dcff_as_missing(tmp_path: Path) -> None:
+    with pytest.raises(Refused, match="is missing"):
+        read_inside(tmp_path, chr(0xDCFF))
+
+
+def test_call_records_and_execution_record_handle_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "live" / "calls.jsonl"
+
+    def fail_read(folder: Path, relative: str) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+
+    monkeypatch.setattr(library_index, "read_inside", fail_read)
+    assert library_index.call_records(tmp_path) == []
+    record = library_index.execution_record(tmp_path)
+    assert record["config"] is None and record["calls"] == 0
+
+
+def test_recommendation_review_redacts_oserror_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_folder = tmp_path / "run"
+    run_folder.mkdir()
+    manifest_bytes = json.dumps(
+        {
+            "run": {
+                "run_id": "run-1",
+                "issuer_id": "issuer-1",
+                "issuer_name": "Acme Corp",
+                "as_of": "2026-01-01",
+                "pathway": "full",
+            },
+            "handoffs": {
+                module: {"path": f"{module}.md", "sha256": "0" * 64}
+                for module in recommendation_review.MODULES
+            },
+        }
+    ).encode("utf-8")
+    manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    (run_folder / f"delivery-{manifest_sha}.json").write_bytes(manifest_bytes)
+    completion_bytes = json.dumps(
+        {"kind": library_index.REPORT_KIND, "delivery_manifest_sha256": manifest_sha}
+    ).encode("utf-8")
+    completion_sha = hashlib.sha256(completion_bytes).hexdigest()
+    (run_folder / f"completed-{completion_sha}.json").write_bytes(completion_bytes)
+    secret = tmp_path / "secret-dir" / "CP-2.md"
+    real_read_inside = library_index.read_inside
+
+    def fail_handoff(folder: Path, relative: str) -> bytes:
+        if relative == "CP-2.md":
+            raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+        return real_read_inside(folder, relative)
+
+    monkeypatch.setattr(library_index, "read_inside", fail_handoff)
+    result = recommendation_review.review_run(run_folder)
+    assert not result.ran
+    assert result.not_run == recommendation_review.FACTORS
+    assert "PermissionError" in result.reason
+    assert str(tmp_path) not in result.reason
+    assert "secret-dir" not in result.reason
+
+
+def test_catalogue_pinned_context_redacts_oserror_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "secret-dir" / "workflow.json"
+    issues: list[str] = []
+
+    def fail_read(folder: Path, relative: str) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+
+    monkeypatch.setattr(credit_os_catalogue, "read_inside", fail_read)
+    assert credit_os_catalogue.pinned_context(tmp_path / "run-1", issues) is None
+    assert len(issues) == 1
+    assert "PermissionError" in issues[0]
+    assert str(tmp_path) not in issues[0]
+
+
+def test_update_library_pack_of_redacts_oserror_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "secret-dir" / "changes.json"
+
+    def fail_read(folder: Path, relative: str, digest: object) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+
+    monkeypatch.setattr(update_library, "read_pinned", fail_read)
+    run = {"id": "run-1", "changes": {"pack": {"path": "changes.json", "sha256": "0" * 64}}}
+    pack, problem = update_library.pack_of(tmp_path, run, {})
+    assert pack is None
+    assert problem == "changes.json could not be read (PermissionError)"
+    assert str(tmp_path) not in problem
+
+
+def test_credit_snapshot_pinned_context_redacts_oserror_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = tmp_path / "secret-dir" / "context.json"
+
+    def fail_read(folder: Path, relative: str, digest: object) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied", str(secret))
+
+    monkeypatch.setattr(library_index, "read_pinned", fail_read)
+    result = credit_snapshot._pinned_context(
+        tmp_path,
+        {"sha256": "0" * 64},
+        {"issuer_name": "Acme", "as_of": "2026-01-01", "pathway": "full"},
+    )
+    assert isinstance(result, credit_snapshot.ContextGap)
+    assert "PermissionError" in result.reason
+    assert str(tmp_path) not in result.reason

@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, Overflow
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 from deploy_vii.contracts import Run
@@ -89,12 +89,68 @@ def sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _open_error(error: OSError, relative: str) -> Refused:
+_NOT_FILE_ERRNOS = frozenset({errno.ENOTDIR, errno.EISDIR, errno.ENXIO})
+_MISSING_ERRNOS = frozenset(
+    {errno.ENOENT, errno.ENOTDIR, errno.EILSEQ, errno.EINVAL, errno.ENAMETOOLONG}
+)
+
+
+def _is_symlink_at(target: Path | str, *, dir_fd: int | None = None) -> bool:
+    """Disambiguate Linux ``ENOTDIR`` from ``O_DIRECTORY | O_NOFOLLOW`` on a symlink."""
+    try:
+        if dir_fd is None:
+            mode = os.stat(target, follow_symlinks=False).st_mode
+        elif os.stat in os.supports_dir_fd:
+            mode = os.stat(target, dir_fd=dir_fd, follow_symlinks=False).st_mode
+        else:
+            return False
+    except OSError as error:
+        # Only disambiguates ENOTDIR; fall back to the original open error if stat fails too.
+        _LOG.debug("symlink probe failed (%s)", type(error).__name__)
+        return False
+    return stat.S_ISLNK(mode)
+
+
+def _open_error(error: OSError, relative: str) -> Refused | None:
     if error.errno == errno.ELOOP:
         return Refused(f"{relative} is a link")
     if error.errno == errno.ENOENT:
         return Refused(f"{relative} is missing")
-    return Refused(f"{relative} is not a file")
+    if error.errno in _NOT_FILE_ERRNOS:
+        return Refused(f"{relative} is not a file")
+    return None
+
+
+def _raise_open_error(
+    error: OSError,
+    relative: str,
+    *,
+    target: Path | str | None = None,
+    dir_fd: int | None = None,
+) -> NoReturn:
+    if (
+        error.errno == errno.ENOTDIR
+        and target is not None
+        and _is_symlink_at(target, dir_fd=dir_fd)
+    ):
+        raise Refused(f"{relative} is a link") from error
+    refused = _open_error(error, relative)
+    if refused is not None:
+        raise refused from error
+    raise error
+
+
+def _lstat_mode(path: Path, relative: str) -> int:
+    try:
+        return os.lstat(path).st_mode
+    except UnicodeEncodeError as error:  # a lone surrogate has no file name
+        raise Refused(f"{relative} is missing") from error
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise Refused(f"{relative} is a link") from error
+        if error.errno in _MISSING_ERRNOS:
+            raise Refused(f"{relative} is missing") from error
+        raise
 
 
 def _open_regular_inside(folder: Path, parts: list[str], relative: str) -> int:
@@ -108,20 +164,23 @@ def _open_regular_inside(folder: Path, parts: list[str], relative: str) -> int:
         try:
             return os.open(folder.joinpath(*parts), file_flags)
         except OSError as error:
-            raise _open_error(error, relative) from error
+            _raise_open_error(error, relative)
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         cur_fd = os.open(folder, dir_flags)
     except OSError as error:
-        raise _open_error(error, relative) from error
+        _raise_open_error(error, relative, target=folder)
+    target = parts[-1]
     try:
         for part in parts[:-1]:
+            target = part
             next_fd = os.open(part, dir_flags, dir_fd=cur_fd)
             os.close(cur_fd)
             cur_fd = next_fd
+        target = parts[-1]
         return os.open(parts[-1], file_flags, dir_fd=cur_fd)
     except OSError as error:
-        raise _open_error(error, relative) from error
+        _raise_open_error(error, relative, target=target, dir_fd=cur_fd)
     finally:
         os.close(cur_fd)
 
@@ -137,10 +196,7 @@ def read_inside(folder: Path, relative: str) -> bytes:
     path = folder
     for part in parts:
         path = path / part
-        try:
-            mode = os.lstat(path).st_mode
-        except (OSError, UnicodeEncodeError) as error:  # a lone surrogate has no file name
-            raise Refused(f"{relative} is missing") from error
+        mode = _lstat_mode(path, relative)
         if stat.S_ISLNK(mode):
             raise Refused(f"{relative} is a link")
     if not stat.S_ISREG(mode):
@@ -553,11 +609,30 @@ def decimal_text(value: object) -> Decimal | None:
     return amount if amount.is_finite() else None
 
 
+def _read_optional(folder: Path, relative: str) -> bytes | None:
+    try:
+        return read_inside(folder, relative)
+    except Refused:
+        return None
+    except OSError as error:
+        _LOG.warning("run %s: %s unreadable (%s)", folder.name, relative, type(error).__name__)
+        return None
+
+
+def _optional_json(folder: Path, relative: str, name: str) -> dict[str, Any]:
+    raw = _read_optional(folder, relative)
+    if raw is None:
+        return {}
+    try:
+        return json_object(raw, name)
+    except Refused:
+        return {}
+
+
 def call_records(folder: Path) -> list[dict[str, Any]]:
     """The run's model-call records; an unreadable line is kept as an empty record."""
-    try:
-        raw = read_inside(folder, "live/calls.jsonl")
-    except Refused:
+    raw = _read_optional(folder, "live/calls.jsonl")
+    if raw is None:
         return []
     calls = []
     for line in raw.decode("utf-8", errors="replace").splitlines():
@@ -573,10 +648,7 @@ def execution_record(folder: Path) -> dict[str, Any]:
     """Model, effort, spend and start time, as the run's own call records state them; a charge
     too large to add (decimal.Overflow) is an unknown charge and is left out of the spend."""
     calls = call_records(folder)
-    try:
-        loop = json_object(read_inside(folder, "live/loop.json"), "loop.json")
-    except Refused:
-        loop = {}
+    loop = _optional_json(folder, "live/loop.json", "loop.json")
     settled = [decimal_text(call.get("settled_usd")) for call in calls]
     total, unknown = Decimal(0), 0
     for amount in settled:
