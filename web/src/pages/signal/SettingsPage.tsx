@@ -170,6 +170,7 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
             topics={settings.topics}
             topicsHref={sceneHref(scene, "settings/topics")}
             visibility={(g) => visible.get(g.id) ?? g.visibility}
+            visibilityPending={(g) => visible.has(g.id)}
             onVisibility={(g, value) => {
               see(g.id, value);
             }}

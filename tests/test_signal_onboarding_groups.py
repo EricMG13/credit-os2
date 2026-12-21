@@ -84,6 +84,18 @@ def test_seed_and_invite_enrollment(tmp_path: Path) -> None:
         assert groups.members(db, private) == ["Desk Analyst"]
 
 
+def test_enrollment_skips_a_full_group(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(groups, "MAX_MEMBERS", 2)
+    with closing(store.open_db(tmp_path)) as db:
+        full = groups.create_group(db, MANAGER, "Full", "everyone", onboarding_mode="auto_join")
+        groups.add_member(db, MANAGER, full, "Existing Reader")
+        available = groups.create_group(db, MANAGER, "Available", "everyone")
+
+        assert groups.enroll_new_member(db, "New Reader", [available]) == [available]
+        assert groups.members(db, full) == ["Desk Analyst", "Existing Reader"]
+        assert groups.members(db, available) == ["Desk Analyst", "New Reader"]
+
+
 def test_v15_triggers_reject_private_onboarding_and_upgrade_v14(tmp_path: Path) -> None:
     folder = tmp_path / "signal"
     folder.mkdir()

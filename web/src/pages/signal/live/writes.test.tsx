@@ -499,7 +499,7 @@ describe("what a form does with the answer", () => {
     type(/^Remove a member/, "Amir S");
     press("Save members");
     expect(await screen.findByRole("alert")).toHaveTextContent("no user Ines Q");
-    const writes = () => service.writes().filter((call) => call.startsWith("POST "));
+    const writes = () => service.writes().filter((call) => call !== "GET /auth/accounts");
     expect(writes()).toEqual(["POST /signal/api/groups/2/members"]);
     service.replies.delete("POST /signal/api/groups/2/members");
     press("Save members");

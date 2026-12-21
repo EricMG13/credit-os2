@@ -10,7 +10,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import { Select } from "@/components/base/select/select";
-import { request } from "@/pages/connected/api";
+import { RequestError, request } from "@/pages/connected/api";
 import { AvatarLabelGroup } from "../parts/Avatar";
 import { AvatarGroup } from "../parts/AvatarGroup";
 import { Tags } from "../parts/Tags";
@@ -71,8 +71,8 @@ const typed = (values: FormValues, key: string) => (values.text[key] ?? "").trim
 const modeOf = (values: FormValues) =>
   ONBOARDING_MODES.find((mode) => mode.id === values.text["onboarding"])?.id ?? "none";
 
-function onboardingFields(group?: SignalSettingsGroup, seenBy?: string): FormField[] {
-  const membersOnly = (seenBy ?? group?.visibility) === VISIBILITY[1].label;
+function onboardingFields(group?: SignalSettingsGroup): FormField[] {
+  const membersOnly = group?.visibility === VISIBILITY[1].label;
   return [
     {
       key: "description",
@@ -92,7 +92,11 @@ function onboardingFields(group?: SignalSettingsGroup, seenBy?: string): FormFie
   ];
 }
 
-function useMemberDirectory(open: boolean) {
+function useMemberDirectory(
+  open: boolean,
+  readUnauthorized?: (text: string) => void,
+  refresh?: () => void,
+) {
   const [names, setNames] = useState<string[]>([]);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -111,16 +115,23 @@ function useMemberDirectory(open: boolean) {
         }
       })
       .catch((error: unknown) => {
-        // Local work-PC and offline sessions continue with the display-name input.
-        if (!controller.signal.aborted) {
-          setNames([]);
-          console.warn("Signal account directory unavailable. Use the display-name field.", error);
+        if (controller.signal.aborted) return;
+        setNames([]);
+        if (error instanceof RequestError && error.status === 401) {
+          readUnauthorized?.("Your sign-in has ended.");
+          return;
         }
+        if (error instanceof RequestError && error.status === 403) {
+          refresh?.();
+          return;
+        }
+        // Local work-PC and offline sessions continue with the display-name input.
+        console.warn("Signal account directory unavailable. Use the display-name field.", error);
       });
     return () => {
       controller.abort();
     };
-  }, [open]);
+  }, [open, readUnauthorized, refresh]);
   return open ? names : [];
 }
 
@@ -172,7 +183,7 @@ function topicsForm(
 function GroupForm({
   form,
   group,
-  effectiveVisibility,
+  visibilityPending,
   topics,
   topicsHref,
   onClose,
@@ -180,7 +191,7 @@ function GroupForm({
 }: {
   form: Form;
   group: SignalSettingsGroup | null;
-  effectiveVisibility?: string;
+  visibilityPending: boolean;
   topics: SignalSettingsTopic[];
   topicsHref: string;
   onClose: () => void;
@@ -195,7 +206,7 @@ function GroupForm({
     form.open &&
     purpose === "members" &&
     group !== null;
-  const directory = useMemberDirectory(directoryOpen);
+  const directory = useMemberDirectory(directoryOpen, actions?.readUnauthorized, actions?.refresh);
   if (
     actions === null ||
     (form.groupId !== null && group === null) ||
@@ -254,18 +265,27 @@ function GroupForm({
                 ],
           action: "Save members",
           send: (values) => {
+            const manual = typed(values, "add");
             const picked = typed(values, "account");
             const chosen = directory.includes(picked) ? picked : "";
-            return members(group.id, typed(values, "add") || chosen, typed(values, "remove"));
+            if (manual !== "" && chosen !== "" && manual !== chosen) {
+              return Promise.resolve("Choose an account or enter a display name, not both.");
+            }
+            return members(group.id, manual || chosen, typed(values, "remove"));
           },
         };
       case "onboarding": {
-        const membersOnly = (effectiveVisibility ?? group.visibility) === VISIBILITY[1].label;
+        const membersOnly = group.visibility === VISIBILITY[1].label;
         return {
           title: `Onboarding for ${group.name}`,
-          fields: onboardingFields(group, effectiveVisibility),
+          fields: onboardingFields(group),
           action: "Save onboarding",
           send: (values) => {
+            if (visibilityPending) {
+              return Promise.resolve(
+                "Wait for the visibility change to finish, then save onboarding.",
+              );
+            }
             const mode = membersOnly ? "none" : modeOf(values);
             return sent(writes.groupOnboarding(group.id, mode, typed(values, "description")));
           },
@@ -343,6 +363,7 @@ function Row({
   topics,
   writer,
   visibility,
+  visibilityPending,
   onVisibility,
   onOpen,
 }: {
@@ -350,6 +371,7 @@ function Row({
   topics: SignalSettingsTopic[];
   writer: boolean;
   visibility: string;
+  visibilityPending: boolean;
   onVisibility: (value: string) => void;
   onOpen: (purpose: Purpose) => void;
 }) {
@@ -369,9 +391,9 @@ function Row({
         ) : null}
       </div>
       {group.members.length === 0 ? (
-        <span className="text-small text-text-tertiary">
-          {writer ? "Add a member to start" : group.memberSummary}
-        </span>
+        writer ? (
+          <span className="text-small text-text-tertiary">Add a member to start</span>
+        ) : null
       ) : (
         <>
           <AvatarGroup monograms={group.members.map((m) => m.initials)} more={group.moreMembers} />
@@ -392,6 +414,7 @@ function Row({
         <Management
           group={group}
           visibility={visibility}
+          visibilityPending={visibilityPending}
           onVisibility={onVisibility}
           onOpen={onOpen}
         />
@@ -404,9 +427,13 @@ function Row({
 function Management({
   group,
   visibility,
+  visibilityPending,
   onVisibility,
   onOpen,
-}: Pick<Parameters<typeof Row>[0], "group" | "visibility" | "onVisibility" | "onOpen">) {
+}: Pick<
+  Parameters<typeof Row>[0],
+  "group" | "visibility" | "visibilityPending" | "onVisibility" | "onOpen"
+>) {
   const off = useSampleOff(REASON_ID);
   const live = useSignalActions() !== null;
   const viewer = useContext(SignalViewerContext);
@@ -456,6 +483,7 @@ function Management({
             color="tertiary"
             aria-label={`${word}: ${group.name}`}
             className={ACTION}
+            isDisabled={purpose === "onboarding" && visibilityPending}
             onPress={() => {
               onOpen(purpose);
             }}
@@ -474,6 +502,7 @@ export function GroupsSection({
   writer,
   topicsHref,
   visibility,
+  visibilityPending = () => false,
   onVisibility,
 }: {
   groups: SignalSettingsGroup[];
@@ -483,6 +512,7 @@ export function GroupsSection({
   /** Settings, Topics: where a topic is made. */
   topicsHref: string;
   visibility: (group: SignalSettingsGroup) => string;
+  visibilityPending?: (group: SignalSettingsGroup) => boolean;
   onVisibility: (group: SignalSettingsGroup, value: string) => void;
 }) {
   const off = useSampleOff(REASON_ID);
@@ -546,7 +576,7 @@ export function GroupsSection({
             key={form.groupId === null ? "new" : `${form.purpose} ${form.groupId}`}
             form={form}
             group={liveGroup}
-            effectiveVisibility={liveGroup === null ? undefined : visibility(liveGroup)}
+            visibilityPending={liveGroup !== null && visibilityPending(liveGroup)}
             topics={topics}
             topicsHref={topicsHref}
             onClose={() => {
@@ -567,6 +597,7 @@ export function GroupsSection({
               topics={topics}
               writer={writer}
               visibility={visibility(group)}
+              visibilityPending={visibilityPending(group)}
               onVisibility={(value) => {
                 onVisibility(group, value);
               }}
