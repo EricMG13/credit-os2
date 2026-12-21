@@ -368,5 +368,9 @@ def test_propose_draft_rejects_colliding_library_name_with_generic_refusal(cr1_c
             "SELECT issuer_key FROM iq_run_drafts WHERE session_id=? ORDER BY issuer_key",
             (spub,),
         ).fetchall()
-        assert pub_keys == [("name:Example Q",), ("name:NoSuchIssuer",), ("name:Secret Co",)]
+        assert [row[0] for row in pub_keys] == [
+            "name:Example Q",
+            "name:NoSuchIssuer",
+            "name:Secret Co",
+        ]
         assert not db.execute("SELECT 1 FROM iq_run_drafts WHERE session_id=?", (spriv,)).fetchone()
