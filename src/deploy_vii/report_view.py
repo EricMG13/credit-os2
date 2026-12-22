@@ -1800,7 +1800,8 @@ def _clip(full: str, pieces: list[tuple[str, str]]) -> str:
 #: A prose figure kept whole: digits (with commas and a decimal part), space-grouped thousands
 #: (``1 234 567``) and an immediately following scale word, so a cut never leaves part of it.
 _PROSE_FIGURE = (
-    r"(?<!\S)\d[\d,]*(?:\.\d+)?(?: \d{3})*"
+    r"(?<!\S)[(+\-\u2212\u2013]?[$\u00a3\u20ac\u00a5]?[(+\-\u2212\u2013]?"
+    r"\d[\d,]*(?:\.\d+)?(?: \d{3})*"
     r"(?:\s+(?:thousand|million|billion|trillion|mn|bn|tn|m|k)(?![\w]))?[%,.;:)]*(?!\S)"
 )
 _PROSE_PIECE = re.compile(f"{_PROSE_FIGURE}|\\S+", re.IGNORECASE)

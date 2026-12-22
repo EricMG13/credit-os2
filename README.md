@@ -26,6 +26,8 @@ CP-OS publishes completed runs to `_engine/library/data.js` and checked handoff 
 
 Credit analysts can provide Excel workbooks as analysis inputs. The app generates no Excel workbook. The Credit Snapshot is a self-contained interactive HTML report, opened in a browser tab or saved offline with the analyst's state through Save HTML. See the [owner ruling](docs/rulings/2026-12-14-interactive-html-credit-snapshot.md).
 
+Issuer source files and CP-OS run inputs must be regular files, not symbolic links: the run-inputs and run-start readers open them through `regular_open`, which refuses a symlink on POSIX (owner ruling D1559). Other tools, such as `prepare` and the engine CLI `--context`, may follow links.
+
 ## Sign-in and accounts
 
 The ordinary loopback launch reports sign-in as off when no account store is named.
