@@ -381,6 +381,7 @@ def test_good_ruling_construction_touches_nothing_and_complete_reads_the_three_k
         "GH_TOKEN",
         "GITHUB_TOKEN",
         "CREDIT_OS_SEARCH_API_KEY",
+        "TAVILY_API_KEY",
     }
     assert reads_after_second == reads_after_first  # a second complete reads no variable
     assert os_trap.touched == []
