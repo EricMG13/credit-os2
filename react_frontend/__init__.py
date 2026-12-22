@@ -1681,6 +1681,7 @@ def _iq_1b_deps(
         locks=chat_deps.runner.locks,
         system=iq_chat.SYSTEM,
         files_root=iq_deps.accounts,
+        base_bytes=chat_deps.runner.base_bytes,
     )
     return iq_1b.Deps(
         accounts=iq_deps.accounts,

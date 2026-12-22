@@ -505,6 +505,8 @@ def _post_fork(
             409, {"error": "feature_off", "message": "Chat forks are switched off."}
         ) from None
     req = _fork_request(sid, iq_chat._read_write_body(handler))
+    account = iq_chat._live_account(handler, deps.chat_deps, account)
+    iq_chat._require_admin(account)
     try:
         iq_forks.validate_request(req)
         with deps.chats.read() as db:

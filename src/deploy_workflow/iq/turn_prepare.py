@@ -65,9 +65,10 @@ class _PrepareOptions(TypedDict, total=False):
     include_memory: bool
 
 
-def _prior_context(
+def prior_context(
     db: sqlite3.Connection, sess: chat.Session, base_bytes: int, system_bytes: int
 ) -> tuple[int, int]:
+    """Read the recorded context baseline or reconstruct it for a legacy session."""
     row = db.execute(
         "SELECT recorded_base_bytes, continuation_framing_bytes FROM session_context_state "
         "WHERE session_id = ?",
@@ -111,7 +112,7 @@ def prepare_turn(
     if not has_workbench or current_system is None or current_base_bytes is None:
         return PreparedTurn(prompt, input_bytes, selected_memory=selected)
     encoded = current_system.encode("utf-8")
-    prior_base, prior_framing = _prior_context(db, sess, current_base_bytes, len(encoded))
+    prior_base, prior_framing = prior_context(db, sess, current_base_bytes, len(encoded))
     opening = db.execute(
         "SELECT 1 FROM messages WHERE session_id = ? AND role = 'host' "
         "AND kind = 'opening' LIMIT 1",

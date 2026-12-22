@@ -12,8 +12,10 @@ from test_iq_chat_http_files import _std_headers, _upload
 from test_iq_chat_http_wiring import IQ, Case
 
 from deploy_workflow.accounts import store as accounts
-from deploy_workflow.iq import chat, forks, gates
+from deploy_workflow.http_base import Handler
+from deploy_workflow.iq import chat, forks, gates, turn_prepare
 from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.model import pricing
 from proof import iq_scripted_runtime as scripted
 from react_frontend import iq_chat
 from tests import test_iq_chat_v2_http as _v2_http
@@ -33,17 +35,20 @@ def test_fork_admission_order_with_gate_off(iq_service: Callable[..., Case]) -> 
     assert _j(case, f"GET {path}")["capabilities"]["fork"] is False
     assert _Client(case.server).send("POST", IQ + endpoint)[:2] == (
         401,
-        {"error": "unauthorized", "message": "Sign in first."},
+        {"error": "sign in first"},
     )
     with closing(accounts.open_db(case.folder)) as db:
         accounts.disable_account(db, case.sessions["admin2"][0].id)
+    assert case.call("POST", endpoint, who="admin2")[:2] == (401, {"error": "sign in first"})
     for who, status, code in (
-        ("admin2", 401, "unauthorized"),
+        ("admin2", 401, "sign in first"),
         ("a", 403, "forbidden"),
         ("admin", 409, "feature_off"),
     ):
         found, raw, _ = case.raw("POST", endpoint, b"{", who=who)
         assert found == status and f'"{code}"'.encode() in raw
+    status, _, headers = case.raw("GET", endpoint, who="admin")
+    assert status == 405 and headers.get("allow") == "POST"
 
     off = iq_service(listen=False)
     with closing(sqlite3.connect(off.iq_path)) as db, db:
@@ -175,7 +180,7 @@ def test_fork_refusals_and_sdk_failure(enabled_case: Case, monkeypatch: pytest.M
 
     monkeypatch.setattr(scripted.ScriptedClient, "fork_session", unavailable)
     status, body, raw = case.call("POST", f"{path}/fork", req, who="admin")
-    assert status in (409, 502) and body["error"] == "fork_failed"
+    assert status == 502 and body["error"] == "fork_failed"
     assert "SDK diagnostic" not in raw
     store = ChatStore(case.folder)
     with store.write() as db:
@@ -184,6 +189,93 @@ def test_fork_refusals_and_sdk_failure(enabled_case: Case, monkeypatch: pytest.M
         chat.archive(db, sid)
     assert case.raw("GET", f"/sessions/{failed}", who="admin")[:2] == (404, _NOT_FOUND)
     assert _j(case, f"POST {path}/fork", req, 409)["error"] == "session_closed"
+
+
+def test_legacy_source_and_fork_have_the_same_context_boundary(
+    enabled_case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = enabled_case
+    fresh, _ = _new(case)
+    store = ChatStore(case.folder)
+    old_text = "Prior café question"
+    transcript_bytes = len(old_text.encode("utf-8"))
+    with store.write() as db:
+        current = chat.session(db, fresh)
+        current_base = current.context_bytes
+        legacy_base = current_base - 301
+        source = chat.new_session(
+            db, current.owner_id, current.model, context_bytes=legacy_base, now=NOW
+        )
+        chat.set_fork_sdk_session(db, source.id, "legacy-sdk-session")
+        analyst, answer = chat.add_turn(
+            db, source, text=old_text, pins=(), raise_private=False, now=NOW
+        )
+        chat.set_state(db, answer.id, "stopped", now=NOW)
+        forks.record_message_event(db, analyst.id, "legacy-sdk-event")
+    req = {"kind": "edit", "sourceMessageId": analyst.id}
+    target = _j(case, f"POST /sessions/{source.id}/fork", req, 201)["targetSessionId"]
+
+    sql = (
+        "SELECT system_sha256, recorded_base_bytes, continuation_framing_bytes "
+        "FROM session_context_state WHERE session_id = ?"
+    )
+    text = "Café"
+    fit_bytes = current_base + transcript_bytes + len(text.encode("utf-8"))
+    seat = pricing.handoff_input_bound(current.model, fit_bytes)
+    for _ in range(2):
+        if pricing.handoff_input_bound(current.model, fit_bytes + 1) > seat:
+            break
+        fit_bytes += 1
+        text += "x"
+    assert pricing.handoff_input_bound(current.model, fit_bytes + 1) > seat
+    monkeypatch.setattr(iq_chat, "_check_seat", lambda *_: seat)
+    with store.read() as db:
+        assert db.execute(sql, (source.id,)).fetchone() is None
+        assert tuple(db.execute(sql, (target,)).fetchone()) == ("0" * 64, legacy_base, 0)
+        pair = (chat.session(db, source.id), chat.session(db, target))
+        for session in pair:
+            prepared = turn_prepare.prepare_turn(
+                db,
+                session,
+                turn_prepare.TurnPrompt(text, text),
+                current_system=iq_chat.SYSTEM,
+                current_base_bytes=current_base,
+            )
+            assert prepared.system_delta_bytes == 301
+            assert session.context_bytes + prepared.prepared_bytes == fit_bytes
+    for session in pair:
+        endpoint = f"POST /sessions/{session.id}/messages"
+        body = {"rev": session.rev, "text": text + "x"}
+        assert _j(case, endpoint, body, 413)["error"] == "will_not_fit"
+
+
+@pytest.mark.parametrize(
+    ("disable", "status", "code"), [(True, 401, "unauthorized"), (False, 403, "forbidden")]
+)
+def test_fork_rechecks_admin_after_body_read(
+    enabled_case: Case, monkeypatch: pytest.MonkeyPatch, disable: bool, status: int, code: str
+) -> None:
+    case = enabled_case
+    sid, mid, _ = _source(case)
+    account = case.sessions["admin"][0]
+    read = iq_chat._read_write_body
+
+    def revoke_during_read(handler: Handler) -> bytes | None:
+        body = read(handler)
+        with closing(accounts.open_db(case.folder)) as db:
+            if disable:
+                accounts.disable_account(db, account.id)
+            else:
+                accounts.set_profile_type(db, account.id, "analyst")
+        return body
+
+    def forbidden_fork(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("fork must not run")
+
+    monkeypatch.setattr(iq_chat, "_read_write_body", revoke_during_read)
+    monkeypatch.setattr(forks, "fork", forbidden_fork)
+    req = {"kind": "edit", "sourceMessageId": mid}
+    assert _j(case, f"POST /sessions/{sid}/fork", req, status)["error"] == code
 
 
 def test_pending_and_failed_forks_are_hidden_across_route_families(enabled_case: Case) -> None:
@@ -210,11 +302,20 @@ def test_pending_and_failed_forks_are_hidden_across_route_families(enabled_case:
         )
 
     read_paths = (
-        "", "/events", "/tool-events", "/queries", "/drafts", "/queue", "/chains", "/run-drafts"
+        "",
+        "/events",
+        "/tool-events",
+        "/queries",
+        "/drafts",
+        "/queue",
+        "/chains",
+        "/run-drafts",
     )
     for target in targets:
         path = f"/sessions/{target}"
         for method, suffix, body, who in (
+            ("GET", "", None, "admin2"),
+            ("POST", "/read", b'{"reason":"Desk review"}', "admin"),
             ("POST", "/read", b'{"reason":"Desk review"}', "admin2"),
             ("POST", "/fork", b'{"kind":"edit","sourceMessageId":1}', "admin"),
             ("POST", "/queue", b'{"text":"Follow up"}', "admin"),

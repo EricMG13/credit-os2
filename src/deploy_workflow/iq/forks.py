@@ -24,6 +24,7 @@ from deploy_workflow.iq import (
     safelog,
     session_locks,
     signal_carry,
+    turn_prepare,
     workbench_schema,
 )
 from deploy_workflow.iq.chat_store import ChatStore
@@ -171,6 +172,7 @@ class ForkDeps:
     locks: session_locks.SessionLocks
     system: str
     files_root: Path
+    base_bytes: int | None = None
 
 
 def record_message_event(db: sqlite3.Connection, message_id: int, sdk_event_id: str) -> None:
@@ -242,6 +244,32 @@ def _check_actor_owns(deps: ForkDeps, actor: Account, session_id: str) -> None:
             raise chat.Missing("The chat does not exist.")
 
 
+def _copy_context_state(
+    db: sqlite3.Connection, deps: ForkDeps, source: chat.Session, target_id: str, at: str
+) -> None:
+    copied = db.execute(
+        """INSERT INTO session_context_state
+           (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+            updated_at)
+           SELECT ?, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+                  updated_at FROM session_context_state WHERE session_id = ?""",
+        (target_id, source.id),
+    )
+    if copied.rowcount == 0:
+        system_bytes = len(deps.system.encode("utf-8"))
+        current_base = system_bytes if deps.base_bytes is None else deps.base_bytes
+        prior_base, prior_framing = turn_prepare.prior_context(
+            db, source, current_base, system_bytes
+        )
+        # Legacy sessions have no recorded system hash.
+        db.execute(
+            """INSERT INTO session_context_state
+               (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+                updated_at) VALUES (?, ?, ?, ?, ?)""",
+            (target_id, "0" * 64, prior_base, prior_framing, at),
+        )
+
+
 def _create_pending(
     deps: ForkDeps, actor: Account, req: ForkRequest, now: datetime
 ) -> tuple[int, chat.Session, str, str]:
@@ -264,16 +292,9 @@ def _create_pending(
             source_id=source.id,
             now=now,
         )
-        if workbench_schema.has_workbench_tables(db):
-            db.execute(
-                """INSERT INTO session_context_state
-                   (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes,
-                    updated_at)
-                   SELECT ?, system_sha256, recorded_base_bytes, continuation_framing_bytes,
-                          updated_at FROM session_context_state WHERE session_id = ?""",
-                (target.id, source.id),
-            )
         at = utc_text(now)
+        if workbench_schema.has_workbench_tables(db):
+            _copy_context_state(db, deps, source, target.id, at)
         base = (source.id, target.id, actor.id, req.kind)
         vals = (*base, req.source_message_id, to_event_id, source.label, at, at)
         row: sqlite3.Row | None = db.execute(
