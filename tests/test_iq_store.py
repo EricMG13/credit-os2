@@ -183,7 +183,7 @@ def test_a_refusal_keeps_another_connections_write_lock(path):
 
 def test_failed_schema_creation_can_retry(path, monkeypatch):
     with monkeypatch.context() as patch:
-        patch.setattr(iq_store, "_SCHEMA", iq_store._SCHEMA + "\nBROKEN SQL;")
+        patch.setattr(iq_store, "_STATEMENTS", (*iq_store._STATEMENTS, "BROKEN SQL"))
         with pytest.raises(sqlite3.OperationalError, match='near "BROKEN"'):
             Store(path.parent)
     assert _sql(path, "SELECT name FROM sqlite_master") == []

@@ -165,9 +165,19 @@ def _wire_client(
     exe = tmp_path / "copilot-runtime"
     exe.touch()
     ruling = tmp_path / "ruling.md"
-    ruling.write_text(f"lifts: live-provider-pause\nby: u\ndate: 2026-12-20\nconfigs: {LUNA}\n")
-    orig = adapter.check_ruling
-    monkeypatch.setattr(adapter, "check_ruling", lambda c, _p, **kw: orig(c, ruling, **kw))
+    ruling.write_text(
+        f"lifts: live-provider-pause\nby: user\ndate: 2026-12-20\nconfigs: {LUNA}\nscope: iq\n",
+        encoding="utf-8",
+    )
+    original = adapter.check_ruling
+
+    def check_ruling(
+        config: str, path: Path, *, rulings_root: Path | None, scope: str | None
+    ) -> adapter.GateResult:
+        assert path == runtime.IQ_RULING and rulings_root is None
+        return original(config, ruling, rulings_root=tmp_path, scope=scope)
+
+    monkeypatch.setattr(adapter, "check_ruling", check_ruling)
     server = _WireServer()
 
     async def start_server(self: Any) -> None:

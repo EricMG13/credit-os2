@@ -259,9 +259,10 @@ def test_vi3_second_open_writes_nothing(live, monkeypatch):
 def _holds_families(path: Path, present: frozenset[str]) -> None:
     from deploy_workflow.iq import alerts_schema, schema_1b
 
-    with closing(sqlite3.connect(path)) as db:
+    # Keep first-pass WAL pages in place for the second-pass byte comparison.
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
         names = [r[0] for r in db.execute("SELECT name FROM sqlite_master")]
-    meta = dict(_meta(path))
+        meta = dict(db.execute("SELECT key, value FROM meta"))
     specs = {
         "chat": (_CHAT_NAMES, "chat_schema_version", "chat_schema_sha256", CHAT_SHA256),
         "iq1b": (
