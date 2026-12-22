@@ -627,10 +627,17 @@ def test_each_gated_job_detects_for_itself(job, output):
 
 def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     job = _jobs()["web-browser"]
-    assert job["name"] == "connected browser proof (${{ matrix.browser }})"
+    assert job["name"] == "connected browser proof (${{ matrix.browser }} ${{ matrix.shard }}/4)"
     assert job["timeout-minutes"] == 45
     assert job["strategy"]["fail-fast"] is False
-    assert [leg["browser"] for leg in job["strategy"]["matrix"]["include"]] == ["chrome", "msedge"]
+    matrix = job["strategy"]["matrix"]
+    assert "include" not in matrix
+    # pull requests prove Chrome only; the merge queue and dispatch add Edge
+    assert matrix["browser"] == (
+        "${{ fromJSON(github.event_name == 'pull_request' && '[\"chrome\"]' "
+        '|| \'["chrome","msedge"]\') }}'
+    )
+    assert matrix["shard"] == [1, 2, 3, 4]
     assert "continue-on-error" not in job
     commands = (
         "run proof:connected",
@@ -641,12 +648,18 @@ def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     assert len(proofs) == 3  # connected application, Credit Snapshot and development dashboard
     for step in proofs:
         assert step["env"]["CREDIT_OS_PROOF_BROWSER"] == "${{ matrix.browser }}"
+    (connected,) = [s for s in proofs if "run proof:connected" in s.get("run", "")]
+    assert connected["env"]["CREDIT_OS_PROOF_SHARD"] == "${{ matrix.shard }}/4"
+    (snapshot,) = [s for s in proofs if "run proof:snapshot" in s.get("run", "")]
+    assert snapshot.get("if") == "matrix.shard == 1 && steps.browser.outputs.connected == 'true'"
+    (dashboard,) = [s for s in proofs if "dev-dashboard-proof.mjs" in s.get("run", "")]
+    assert dashboard.get("if") == "matrix.shard == 1 && steps.browser.outputs.dashboard == 'true'"
     (front,) = [s for s in job["steps"] if "run proof:front" in s.get("run", "")]
     assert "--channel ${{ matrix.browser }}" in front["run"]
-    assert front.get("if") == "steps.browser.outputs.connected == 'true'"
+    assert front.get("if") == "matrix.shard == 1 && steps.browser.outputs.connected == 'true'"
     (upload,) = [s for s in job["steps"] if "actions/upload-artifact@" in s.get("uses", "")]
-    assert (
-        upload["with"]["name"] == "connected-browser-proof-${{ matrix.browser }}-${{ github.sha }}"
+    assert upload["with"]["name"] == (
+        "connected-browser-proof-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.sha }}"
     )
 
 
@@ -670,3 +683,22 @@ def test_a_browser_job_that_does_not_succeed_fails_the_connected_application_che
     gate = aggregator["steps"][0]
     assert "if" not in gate and "continue-on-error" not in gate
     assert gate["run"].rstrip().endswith('[[ "$CHECKS" == "success" && "$SHARDS" == "success" ]]')
+
+
+def test_the_runner_override_is_an_allowlist_that_excludes_fork_code():
+    """vars.CI_RUNNER (possibly self-hosted) is read only for workflow_dispatch and same-repository
+    pull requests. merge_group (a queue branch can hold a fork PR's code) and any other event,
+    pull_request_target included, run on a hosted runner."""
+    expected = (
+        "${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' "
+        "&& github.event.pull_request.head.repo.full_name == github.repository)) "
+        "&& vars.CI_RUNNER || 'ubuntu-latest' }}"
+    )
+    reading = [name for name, job in _jobs().items() if "CI_RUNNER" in str(job.get("runs-on"))]
+    assert reading  # the check is not vacuous
+    for name, job in _jobs().items():
+        if "CI_RUNNER" in str(job.get("runs-on")):
+            assert job["runs-on"] == expected, name
+    assert "CI_RUNNER" not in str(
+        [step for job in _jobs().values() for step in job.get("steps", [])]
+    ), "CI_RUNNER is read only in runs-on"
