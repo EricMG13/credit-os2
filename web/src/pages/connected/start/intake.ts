@@ -689,10 +689,14 @@ export function draftIssuerIdNotice(draft: AuthorizedRunDraft): string | undefin
   return undefined;
 }
 
+function isRunType(value: unknown): value is "primary" | "secondary" | "research" {
+  return value === "primary" || value === "secondary" || value === "research";
+}
+
 export function startingDraftContext(
   template: Context,
   profiles: Readonly<Record<string, PathwayProfile>>,
-  draft: AuthorizedRunDraft & { run_type?: unknown },
+  draft: AuthorizedRunDraft & { runType?: string; run_type?: string },
 ): Context | undefined {
   if (
     typeof draft.purpose !== "string" ||
@@ -708,9 +712,12 @@ export function startingDraftContext(
   const [, issuerId = ""] = DRAFT_ISSUER_ID.exec(draft.issuerKey) ?? [];
   const run = { ...template.run, pathway: draft.purpose };
   if (run.pathway === "relative_value") {
-    const { run_type: marketView } = draft;
-    if (marketView === "primary" || marketView === "secondary" || marketView === "research") {
-      run.run_type = marketView;
+    // IQ drafts will send camelCase runType in P3-08/P4-03, with run_type as the legacy fallback.
+    const { runType, run_type: legacyRunType } = draft;
+    if (isRunType(runType)) {
+      run.run_type = runType;
+    } else if (isRunType(legacyRunType)) {
+      run.run_type = legacyRunType;
     } else if (run.run_type !== "primary") {
       run.run_type = "secondary";
     }
