@@ -19,6 +19,8 @@ from deploy_workflow.iq import chat, chat_schema, install, workbench_schema
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.spend import Spend
+from deploy_workflow.signal import issuers as signal_issuers
+from deploy_workflow.signal import store as signal_store
 from proof import iq_scripted_runtime as scripted
 from tests import test_iq_chat_http_sessions as _http_sessions
 from tests.test_iq_chat_http_sessions import IQ, UNKNOWN_HEX, _create_session, _raw_404
@@ -79,7 +81,15 @@ def test_workbench_history_is_append_only(session_service: Callable[..., Case]) 
             "INSERT INTO session_context_state VALUES (?, ?, 142, 0, ?)", (sid, "a" * 64, at)
         )
         db.execute("INSERT INTO queue_pause VALUES (?, 1, 'stopped', ?)", (sid, at))
-        _assert_tool_pairs(db, (sid, analyst.id, answer.id), at)
+        for table in ("session_context_state", "queue_pause"):
+            with pytest.raises(sqlite3.IntegrityError, match="update refused"):
+                db.execute(f"UPDATE {table} SET session_id=?", (other,))
+        second = db.execute(
+            "INSERT INTO messages (session_id, seq, role, kind, body, state, created_at) "
+            "VALUES (?, 3, 'assistant', 'turn', '', 'complete', ?) RETURNING id",
+            (sid, at),
+        ).fetchone()[0]
+        _assert_tool_pairs(db, (sid, second, answer.id), at)
         for statement in (
             "UPDATE turn_inputs SET model_prompt='Changed'",
             "UPDATE tool_events SET outcome='failed' WHERE phase='end'",
@@ -103,8 +113,8 @@ def _assert_workbench_guards(
         (1, sid, analyst, "one", "run_figures"),
         (0, sid, answer, "one", "run_figures"),
         (-1, sid, answer, "one", "run_figures"),
-        (1, sid, answer, " \t", "run_figures"),
-        (1, sid, answer, "one", " "),
+        (1, sid, answer, "\xa0", "run_figures"),
+        (1, sid, answer, "one", "\u2003"),
     ):
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(insert, (*event, at))
@@ -131,23 +141,25 @@ def _assert_workbench_guards(
 
 
 def _assert_tool_pairs(db: sqlite3.Connection, ids: tuple[str, int, int], at: str) -> None:
-    sid, analyst, answer = ids
-    insert = "INSERT INTO tool_events VALUES (NULL, ?, ?, ?, ?, ?, ?, ?)"
-    db.execute(insert, (sid, answer, "one", "run_figures", "start", None, at))
-    for message, key, tool, outcome in (
-        (answer, "one", "run_figures", None),
-        (analyst, "one", "run_figures", "ok"),
-        (answer, "one", "run_findings", "ok"),
-        (answer, "missing", "run_figures", "ok"),
+    sid, second, answer = ids
+    insert = "INSERT INTO tool_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    db.execute(insert, (10, sid, answer, "one", "run_figures", "start", None, at))
+    for event_id, message, key, tool, outcome in (
+        (5, answer, "one", "run_figures", "ok"),
+        (None, answer, "one", "run_figures", None),
+        (None, second, "one", "run_figures", "ok"),
+        (None, answer, "one", "run_findings", "ok"),
+        (None, answer, "missing", "run_figures", "ok"),
     ):
         with pytest.raises(sqlite3.IntegrityError):
-            db.execute(insert, (sid, message, key, tool, "end", outcome, at))
-    db.execute(insert, (sid, answer, "one", "run_figures", "end", "ok", at))
-    with pytest.raises(sqlite3.IntegrityError, match="row already exists"):
-        db.execute(
-            insert.replace("INSERT", "INSERT OR REPLACE"),
-            (sid, answer, "one", "run_figures", "end", "failed", at),
-        )
+            db.execute(insert, (event_id, sid, message, key, tool, "end", outcome, at))
+    db.execute(insert, (None, sid, answer, "one", "run_figures", "end", "ok", at))
+    for event_id, key in ((None, "one"), (10, "fresh")):
+        with pytest.raises(sqlite3.IntegrityError, match="row already exists"):
+            db.execute(
+                insert.replace("INSERT", "INSERT OR REPLACE"),
+                (event_id, sid, answer, key, "run_figures", "end", "failed", at),
+            )
     rows = db.execute("SELECT phase, outcome FROM tool_events ORDER BY id")
     assert [tuple(row) for row in rows] == [("start", None), ("end", "ok")]
 
@@ -173,6 +185,9 @@ def test_owner_title_and_capabilities_stay_out_of_admin_audit(
     assert status == 200 and listing["sessions"][0]["title"] == title
     status, audit, audited = case.call("POST", f"{path}/read", {"reason": "Review"}, who="admin2")
     assert status == 200 and set(audit) == AUDIT_KEYS
+    assert title not in audited
+    with pytest.raises(AssertionError):
+        _walk_no_spending_dollars(audit | {"title": "$5.00"})
     for raw in (patch, owner, listed, audited):
         assert not any(currency in raw for currency in ("$", "£", "€", "USD"))
 
@@ -237,8 +252,11 @@ def test_rename_without_workbench_family(
     monkeypatch.setattr(install, "ensure", install_without_workbench)
     case = session_service()
     sid = _create_session(case)["id"]
-    code, payload, _ = case.call("PATCH", f"/sessions/{sid}", {"title": "Manual"}, who="admin")
+    path, body = f"/sessions/{sid}", {"title": "Manual"}
+    code, payload, _ = case.call("PATCH", path, body, who="admin")
     assert (code, payload["error"]) == (409, "iq_unavailable")
+    assert case.call("PATCH", path, body, who="admin2")[0] == 403
+    assert case.call("PATCH", path, body, who="a")[0] == 404
 
 
 def test_sidebar_activity_and_offered_forks(session_service: Callable[..., Case]) -> None:
@@ -266,8 +284,9 @@ def test_sidebar_activity_and_offered_forks(session_service: Callable[..., Case]
         )
         db.execute(
             "INSERT INTO messages (session_id, seq, role, kind, body, state, created_at) "
-            "VALUES (?, 5, 'host', 'opening', 'Internal opening', 'complete', ?)",
-            (recent.id, last.isoformat()),
+            "VALUES (?, 5, 'assistant', 'turn', ?, 'complete', ?), "
+            "(?, 6, 'host', 'opening', 'Internal opening', 'complete', ?)",
+            (recent.id, " \t\xa0", later.isoformat(), recent.id, last.isoformat()),
         )
     status, result, _ = case.call("GET", "/sessions", who="admin")
     assert status == 200
@@ -281,7 +300,7 @@ def test_sidebar_activity_and_offered_forks(session_service: Callable[..., Case]
         "updatedAt": last.isoformat(),
         "title": None,
         "preview": "Key finding " + "x" * 108,
-        "messageCount": 4,
+        "messageCount": 5,
     }
     assert fork["id"] == ready and fork["updatedAt"] == later.isoformat()
     assert fork["preview"] == "Another Q" and fork["title"] is None
@@ -305,13 +324,20 @@ def _new_fork(db: sqlite3.Connection, source: chat.Session, at: datetime, state:
     return target.id
 
 
-@pytest.mark.parametrize("mode", ["first", "older", "renamed"])
+@pytest.mark.parametrize("mode", ["first", "older", "renamed", "unlinked", "chain"])
 def test_first_sent_question_titles(session_service: Callable[..., Case], mode: str) -> None:
-    question = "Compare $310m cash vs USD 1,250m debt."
+    question = (
+        "Summarize this issuer" if mode == "unlinked" else "Compare $310m cash vs USD 1,250m debt."
+    )
     script = scripted.Script(
         [scripted.Delta(question), scripted.Charge("r1", 1_000_000_000), scripted.Idle()]
     )
-    case = session_service(scripts={question: script})
+    case = session_service(listen=mode != "unlinked", scripts={question: script})
+    if mode == "unlinked":
+        form = signal_issuers.Form("Studio 54", ("S54",))
+        with closing(signal_store.open_db(case.layout.root)) as signal_db:
+            signal_issuers.add_issuer(signal_db, form, "Admin")
+        case.serve()
     owner = case.sessions["admin"][0].id
     sid = _create_session(case)["id"]
     path = f"/sessions/{sid}"
@@ -322,27 +348,39 @@ def test_first_sent_question_titles(session_service: Callable[..., Case], mode: 
         assert (status, refusal["error"]) == (402, "stopped")
         item = case.call("GET", "/sessions", who="admin")[1]["sessions"][0]
         assert (item["title"], item["preview"]) == (None, None)
-    titles = {"first": question, "older": "Review maturities " + "x" * 62, "renamed": "Manual"}
+    titles = {"older": "Review maturities " + "x" * 62, "renamed": "Manual"}
+    prior = {"older": "Review\n   maturities " + "x" * 80, "chain": "/earnings-refresh id:xp"}
     if mode == "renamed":
         assert case.call("PATCH", path, {"title": "Manual"}, who="admin")[0] == 200
     with ChatStore(case.folder).write() as db:
-        if mode == "older":
-            prior = "Review\n   maturities " + "x" * 80
+        if mode in prior:
             _, answer = chat.add_turn(
-                db, chat.session(db, sid), text=prior, pins=(), raise_private=False, now=NOW
+                db, chat.session(db, sid), text=prior[mode], pins=(), raise_private=False, now=NOW
             )
             db.execute("UPDATE messages SET state='complete' WHERE id=?", (answer.id,))
         rev = chat.session(db, sid).rev
         Spend().set_budget(db, owner, Decimal(1000), MODEL, actor_id=owner, now=datetime.now(UTC))
-    code, _, _ = case.call("POST", f"{path}/messages", {"rev": rev, "text": question}, who="admin")
+    topics = ["name:Studio 54"] if mode == "unlinked" else []
+    code, _, _ = case.call(
+        "POST", f"{path}/messages", {"rev": rev, "text": question, "topicIds": topics}, who="admin"
+    )
     assert code == 202
     detail = case.call("GET", path, who="admin")[1]
     item = case.call("GET", "/sessions", who="admin")[1]["sessions"][0]
-    assert detail["title"] == item["title"] == titles[mode]
-    assert item["preview"] == question
+    assert detail["title"] == item["title"] == titles.get(mode, question)
+    suffix = " Selected issuer (no retained run): Studio 54" if topics else ""
+    assert item["preview"] == question + suffix
     _walk_no_spending_dollars([detail, item])
     for key in ("title", "preview"):
+        for value in ("$16.00", {"price": "sanitized"}):
+            with pytest.raises(AssertionError):
+                _walk_no_spending_dollars(item | {key: value})
+    lookalike = {"id": 1, "label": "public", "state": "active", "rev": 1}
+    for node in (
+        detail | {"preview": "$5.00"},
+        lookalike | {"text": "x", "title": "$5.00"},
+        lookalike | {"state": "off", "url": "u", "preview": "USD 5"},
+        item | {"title": ["$5.00"]},
+    ):
         with pytest.raises(AssertionError):
-            _walk_no_spending_dollars(item | {key: "$16.00"})
-        with pytest.raises(AssertionError):
-            _walk_no_spending_dollars(item | {key: {"price": "sanitized"}})
+            _walk_no_spending_dollars(node)

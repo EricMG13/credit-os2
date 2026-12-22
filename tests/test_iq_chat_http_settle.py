@@ -38,6 +38,12 @@ SPENDING_AMOUNTS = ("16.00", "17.50", "17.5", "1.60", "1.6", "100.00", "90.00")
 AMOUNT_RE = re.compile(
     "|".join(rf"(?<![\d.]){re.escape(amt)}(?![\d.])" for amt in SPENDING_AMOUNTS)
 )
+_SESSION_LIST_KEYS = frozenset(
+    {"id", "label", "state", "rev", "createdAt", "updatedAt", "title", "preview", "messageCount"}
+)
+_OWNER_DETAIL_KEYS = frozenset(
+    "id label state rev lastSeq messages files budget adminReads title capabilities".split()
+)
 
 
 def _make_factory(
@@ -190,21 +196,21 @@ def _is_exempt_body_holder(node: Mapping[str, Any]) -> bool:
     return "role" not in node and node.get("kind") == "delta"
 
 
-def _is_session_holder(node: Mapping[str, Any]) -> bool:
-    return {"id", "label", "state", "rev"} <= node.keys()
+def _exempt_currency(node: Mapping[str, Any], key: str, value: object) -> bool:
+    if key == "body" and _is_exempt_body_holder(node):
+        return True
+    if not isinstance(value, str):
+        return False
+    return (key in ("title", "preview") and _SESSION_LIST_KEYS <= node.keys()) or (
+        key == "title" and _OWNER_DETAIL_KEYS <= node.keys()
+    )
 
 
 def _walk_no_spending_dollars(node: Any, *, exempt_currency: bool = False) -> None:
     if isinstance(node, dict):
-        exempt_holder = _is_exempt_body_holder(node)
-        session_holder = _is_session_holder(node)
         for key, value in node.items():
             assert not any(bad in str(key).lower() for bad in FORBIDDEN_KEYS), key
-            _walk_no_spending_dollars(
-                value,
-                exempt_currency=(exempt_holder and key == "body")
-                or (session_holder and key in ("title", "preview")),
-            )
+            _walk_no_spending_dollars(value, exempt_currency=_exempt_currency(node, key, value))
         return
     if isinstance(node, list):
         for item in node:

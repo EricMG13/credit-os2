@@ -27,7 +27,7 @@ DDL: tuple[str, ...] = (
     ),
     source TEXT NOT NULL CHECK (source IN ('auto', 'user')),
     updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text' AND length(updated_at) > 0)
-);""",
+) WITHOUT ROWID;""",
     """CREATE TRIGGER session_titles_guard_update BEFORE UPDATE ON session_titles
 WHEN OLD.session_id IS NOT NEW.session_id OR (OLD.source = 'user' AND NEW.source = 'auto')
 BEGIN
@@ -40,9 +40,7 @@ BEGIN
     SELECT RAISE(ABORT, 'title downgrade refused');
 END;""",
     """CREATE TRIGGER session_titles_no_delete BEFORE DELETE ON session_titles
-BEGIN
-    SELECT RAISE(ABORT, 'delete refused');
-END;""",
+BEGIN SELECT RAISE(ABORT, 'delete refused'); END;""",
     """CREATE TABLE session_context_state (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) CHECK (
         typeof(session_id) = 'text' AND length(session_id) = 32
@@ -60,10 +58,11 @@ END;""",
     ),
     updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text' AND length(updated_at) > 0)
 );""",
+    """CREATE TRIGGER session_context_state_guard_update BEFORE UPDATE ON session_context_state
+WHEN OLD.session_id IS NOT NEW.session_id
+BEGIN SELECT RAISE(ABORT, 'update refused'); END;""",
     """CREATE TRIGGER session_context_state_no_delete BEFORE DELETE ON session_context_state
-BEGIN
-    SELECT RAISE(ABORT, 'delete refused');
-END;""",
+BEGIN SELECT RAISE(ABORT, 'delete refused'); END;""",
     """CREATE TABLE turn_inputs (
     message_id INTEGER PRIMARY KEY NOT NULL REFERENCES messages(id) CHECK (
         typeof(message_id) = 'integer' AND message_id > 0
@@ -101,13 +100,9 @@ BEGIN
     WHERE EXISTS (SELECT 1 FROM turn_inputs WHERE message_id = NEW.message_id);
 END;""",
     """CREATE TRIGGER turn_inputs_no_update BEFORE UPDATE ON turn_inputs
-BEGIN
-    SELECT RAISE(ABORT, 'update refused');
-END;""",
+BEGIN SELECT RAISE(ABORT, 'update refused'); END;""",
     """CREATE TRIGGER turn_inputs_no_delete BEFORE DELETE ON turn_inputs
-BEGIN
-    SELECT RAISE(ABORT, 'delete refused');
-END;""",
+BEGIN SELECT RAISE(ABORT, 'delete refused'); END;""",
     """CREATE TABLE tool_events (
     id INTEGER PRIMARY KEY NOT NULL,
     session_id TEXT NOT NULL REFERENCES sessions(id) CHECK (
@@ -119,11 +114,11 @@ END;""",
     ),
     seq_key TEXT NOT NULL CHECK (
         typeof(seq_key) = 'text' AND length(seq_key) BETWEEN 1 AND 64
-        AND instr(seq_key, char(0)) = 0 AND length(trim(seq_key, char(9,10,11,12,13,32))) > 0
+        AND instr(seq_key, char(0)) = 0 AND seq_key NOT GLOB '*[^0-9A-Za-z._:-]*'
     ),
     tool_name TEXT NOT NULL CHECK (
         typeof(tool_name) = 'text' AND length(tool_name) BETWEEN 1 AND 64
-        AND instr(tool_name, char(0)) = 0 AND length(trim(tool_name, char(9,10,11,12,13,32))) > 0
+        AND instr(tool_name, char(0)) = 0 AND tool_name NOT GLOB '*[^0-9A-Za-z._:-]*'
     ),
     phase TEXT NOT NULL CHECK (phase IN ('start', 'end')),
     outcome TEXT CHECK (
@@ -154,21 +149,19 @@ WHEN NEW.rowid <= 0
 BEGIN
     SELECT RAISE(ABORT, 'invalid row id');
 END;""",
-    """CREATE TRIGGER tool_events_pair_end BEFORE INSERT ON tool_events WHEN NEW.phase = 'end'
+    # Check ordering once SQLite has assigned an implicit row ID.
+    """CREATE TRIGGER tool_events_pair_end AFTER INSERT ON tool_events WHEN NEW.phase = 'end'
 BEGIN
     SELECT RAISE(ABORT, 'missing matching start') WHERE NOT EXISTS (
         SELECT 1 FROM tool_events WHERE session_id = NEW.session_id AND seq_key = NEW.seq_key
             AND phase = 'start' AND message_id = NEW.message_id AND tool_name = NEW.tool_name
+            AND id < NEW.id
     );
 END;""",
     """CREATE TRIGGER tool_events_no_update BEFORE UPDATE ON tool_events
-BEGIN
-    SELECT RAISE(ABORT, 'update refused');
-END;""",
+BEGIN SELECT RAISE(ABORT, 'update refused'); END;""",
     """CREATE TRIGGER tool_events_no_delete BEFORE DELETE ON tool_events
-BEGIN
-    SELECT RAISE(ABORT, 'delete refused');
-END;""",
+BEGIN SELECT RAISE(ABORT, 'delete refused'); END;""",
     """CREATE TABLE queue_pause (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) CHECK (
         typeof(session_id) = 'text' AND length(session_id) = 32
@@ -183,10 +176,11 @@ END;""",
     ),
     updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text' AND length(updated_at) > 0)
 );""",
+    """CREATE TRIGGER queue_pause_guard_update BEFORE UPDATE ON queue_pause
+WHEN OLD.session_id IS NOT NEW.session_id
+BEGIN SELECT RAISE(ABORT, 'update refused'); END;""",
     """CREATE TRIGGER queue_pause_no_delete BEFORE DELETE ON queue_pause
-BEGIN
-    SELECT RAISE(ABORT, 'delete refused');
-END;""",
+BEGIN SELECT RAISE(ABORT, 'delete refused'); END;""",
 )
 FAMILY: Final[install.Family] = install.Family(name="iq2workbench", version=1, ddl=DDL)
 
@@ -215,9 +209,7 @@ def validate_title(value: object) -> str | None:
 def derive_auto_title(text: str) -> str | None:
     """Use a short, single-line excerpt of the analyst's first question."""
     clean = "".join(
-        " " if ch.isspace() else ch
-        for ch in text
-        if ch.isspace() or unicodedata.category(ch) not in _DISALLOWED
+        ch for ch in text if ch.isspace() or unicodedata.category(ch) not in _DISALLOWED
     )
     return " ".join(clean.split())[:_AUTO_TITLE_LEN].rstrip() or None
 

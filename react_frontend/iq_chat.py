@@ -69,6 +69,7 @@ _LOG = logging.getLogger(__name__)
 _SEAT_CHECK_S = 10.0
 _PICKER_LIMIT = 20
 _SESSION_PREVIEW_LEN = 120
+_UNLINKED_ISSUER_MARKER = "\n\nSelected issuer (no retained run): "
 # SQLite's default trim only removes spaces. Match Python's preview splitting.
 _PREVIEW_WHITESPACE = (
     "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
@@ -621,22 +622,26 @@ def _reserve_message(
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
         if isinstance(result, Sent):
-            _maybe_auto_title(db, found.id, title_text, now)
+            _maybe_auto_title(db, found.id, result.analyst.id, title_text, now)
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
 
 
 def _maybe_auto_title(
-    db: sqlite3.Connection, session_id: str, fallback: str, now: datetime
+    db: sqlite3.Connection, session_id: str, current_analyst_id: int, typed: str, now: datetime
 ) -> None:
     if not workbench_schema.has_workbench_tables(db):
         return
     row = db.execute(
-        "SELECT body FROM messages WHERE session_id = ? AND kind = 'turn' AND role = 'analyst' "
+        "SELECT id, body FROM messages WHERE session_id = ? AND kind = 'turn' AND role = 'analyst' "
         "AND state <> 'refused' ORDER BY seq LIMIT 1",
         (session_id,),
     ).fetchone()
-    source_text = fallback if row is None else row[0]
-    if title := workbench_schema.derive_auto_title(source_text):
+    title = None
+    if row is not None and int(row["id"]) != current_analyst_id:
+        first = str(row["body"]).partition(_UNLINKED_ISSUER_MARKER)[0]
+        if not first.startswith("/"):
+            title = workbench_schema.derive_auto_title(first)
+    if title := title or workbench_schema.derive_auto_title(typed):
         workbench_schema.set_title(db, session_id, title, source="auto", now=now)
 
 
@@ -676,7 +681,7 @@ def _with_unlinked_issuers(text: str, issuers: Sequence[str], pins: Sequence[cha
     missing = [n for n in names if not re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text)]
     if not missing:
         return text
-    return f"{text}\n\nSelected issuer (no retained run): {', '.join(missing)}"
+    return f"{text}{_UNLINKED_ISSUER_MARKER}{', '.join(missing)}"
 
 
 def _post_session_messages(
