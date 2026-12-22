@@ -692,7 +692,7 @@ export function draftIssuerIdNotice(draft: AuthorizedRunDraft): string | undefin
 export function startingDraftContext(
   template: Context,
   profiles: Readonly<Record<string, PathwayProfile>>,
-  draft: AuthorizedRunDraft,
+  draft: AuthorizedRunDraft & { run_type?: unknown },
 ): Context | undefined {
   if (
     typeof draft.purpose !== "string" ||
@@ -706,15 +706,22 @@ export function startingDraftContext(
   }
   // A retained issuer may have a collision-resolved ID distinct from the slug of its name.
   const [, issuerId = ""] = DRAFT_ISSUER_ID.exec(draft.issuerKey) ?? [];
+  const run = { ...template.run, pathway: draft.purpose };
+  if (run.pathway === "relative_value") {
+    const { run_type: marketView } = draft;
+    if (marketView === "primary" || marketView === "secondary" || marketView === "research") {
+      run.run_type = marketView;
+    } else if (run.run_type !== "primary") {
+      run.run_type = "secondary";
+    }
+  }
   return startingContext({
     ...template,
     run: {
-      ...template.run,
-      pathway: draft.purpose,
+      ...run,
       ...(draft.label === "private" && template.run.case_kind !== "synthetic"
         ? { case_kind: "private" }
         : {}),
-      ...(draft.purpose === "relative_value" ? { run_type: "secondary" } : {}),
     },
     identity: { ...template.identity, issuer_name: draft.issuerName.trim(), issuer_id: issuerId },
   });

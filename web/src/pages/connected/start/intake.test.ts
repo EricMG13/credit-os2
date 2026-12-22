@@ -1,11 +1,41 @@
 import { describe, expect, it } from "vitest";
 import { RequestError, type PriorInputs, type Reading } from "../api";
-import { intakeDocuments, lostDraftText, storedForm } from "./intake";
+import { intakeDocuments, lostDraftText, startingDraftContext, storedForm } from "./intake";
 
 const prior = (...names: string[]) => ({
   prior: { files: names.map((name) => ({ name, size: 1 })) } as unknown as PriorInputs,
 });
 const names = (rows: { name: string }[]) => rows.map((row) => row.name);
+
+describe("startingDraftContext for relative value", () => {
+  const profiles = { relative_value: { typical_minutes: null, depth: 2 } };
+  const draft = {
+    id: "draft-1",
+    issuerKey: "id:example-issuer",
+    issuerName: "Example Issuer",
+    purpose: "relative_value",
+    label: "public",
+    state: "draft",
+  } as const;
+
+  it.each([
+    ["a primary template", "primary", undefined, "primary"],
+    ["an explicit primary draft", "secondary", { run_type: "primary" }, "primary"],
+    ["an explicit secondary draft", "primary", { run_type: "secondary" }, "secondary"],
+    ["an explicit research draft", "secondary", { run_type: "research" }, "research"],
+    ["an unspecified draft and template", undefined, undefined, "secondary"],
+    ["the usual research template", "research", undefined, "secondary"],
+    ["an incompatible earnings value", "research", { run_type: "earnings" }, "secondary"],
+    ["an invalid value on a primary template", "primary", { run_type: null }, "primary"],
+  ] as const)("prefills the market view for %s", (_case, templateType, draftRun, expected) => {
+    const template = {
+      run: { as_of: "", case_kind: "public", pathway: "credit_snapshot", run_type: templateType },
+      identity: { issuer_name: "", issuer_id: "" },
+    };
+    const authorizedDraft = { ...draft, ...draftRun };
+    expect(startingDraftContext(template, profiles, authorizedDraft)?.run.run_type).toBe(expected);
+  });
+});
 
 describe("storedForm", () => {
   it("mirrors filing.safe_name for each path part", () => {
