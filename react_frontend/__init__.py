@@ -14,6 +14,7 @@ import threading
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
@@ -1734,10 +1735,7 @@ def _iq_chat_deps(
         signal_root=signal_root,
     )
 
-    async def on_complete(sid: str, _state: str) -> None:
-        await iq_admission.drain_next(chat_deps, sid)
-
-    runner.on_complete = on_complete
+    runner.on_complete = partial(iq_admission.drain_next, chat_deps)
     return chat_deps
 
 

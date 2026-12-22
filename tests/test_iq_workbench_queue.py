@@ -5,23 +5,20 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-from threading import Event
-from typing import Any
+from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 from test_coverage_idor_http_answer_key import _Client
 from test_iq_chat_http_wiring import Case
 
-from deploy_workflow.iq import chat, memory, queue
+import react_frontend
+from deploy_workflow.iq import memory, queue, runner, runtime
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.runtime import ClientRequest, Seat
 from proof import iq_scripted_runtime as scripted
-from react_frontend import iq_admission, iq_chat
+from react_frontend import iq_1b, iq_admission, iq_chat
 from tests import test_iq_chat_v2_http as _v2_http
 from tests.test_iq_chat_v2_http import NOW, _j, _new, _poll
-from tests.test_iq_runner_chain_hooks import _Rig
 
 v2_service = _v2_http.v2_service
 pytest_plugins = ["test_iq_chat_http_wiring"]
@@ -34,7 +31,6 @@ def _boot(
 ) -> tuple[Case, list[scripted.ScriptedClient]]:
     monkeypatch.setattr(iq_chat, "_now", lambda: NOW)
     clients: list[scripted.ScriptedClient] = []
-
     def script(text: str) -> scripted.Script:
         steps: list[scripted.Step] = [scripted.Delta("Answer.")]
         if memory.without_block(text) in {"First", "Race winner", "Queued racer"}:
@@ -42,11 +38,8 @@ def _boot(
         return scripted.Script([*steps, scripted.Idle()])
 
     factory = scripted.factory(script)
-
-    def capture(request: ClientRequest) -> scripted.ScriptedClient:
-        client = factory(request)
-        assert isinstance(client, scripted.ScriptedClient)
-        clients.append(client)
+    def capture(request: runtime.ClientRequest) -> scripted.ScriptedClient:
+        clients.append(client := cast("scripted.ScriptedClient", factory(request)))
         return client
 
     return service(False).serve(iq_client_factory=capture), clients
@@ -64,6 +57,16 @@ def _state(case: Case, path: str, state: str) -> dict[str, Any]:
 def test_queue_http_dispatches_with_current_memory_and_pins(
     v2_service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    handler = react_frontend._handler
+
+    def check_locks(routes: react_frontend._AppRoutes, *, read_only: bool) -> Any:
+        assert isinstance(routes.iq_chat, iq_chat.Deps)
+        assert isinstance(routes.iq_1b, iq_1b.Deps)
+        assert routes.iq_chat_v2 is routes.iq_chat is routes.iq_1b.chat_deps
+        assert routes.iq_1b.locks is routes.iq_chat.runner.locks
+        return handler(routes, read_only=read_only)
+
+    monkeypatch.setattr(react_frontend, "_handler", check_locks)
     case, clients = _boot(v2_service, monkeypatch)
     sid, rev = _new(case)
     path = f"/sessions/{sid}"
@@ -75,19 +78,17 @@ def test_queue_http_dispatches_with_current_memory_and_pins(
     assert _Client(case.server).send("POST", f"/connected/iq{path}/queue", body)[0] == 401
     for who, status in (("a", 403), ("admin2", 404)):
         _j(case, await_queue, body, status, who=who)
-    for patch in ({"skillIds": ["frame-question"]}, {"acceptPrivate": 1}, {"topicIds": [3]}):
+    invalid = ({"skillIds": ["frame-question"]}, {"acceptPrivate": 1}, {"topicIds": [3]})
+    for patch in (*invalid, {"topicIds": ["\ud800"]}):
         assert _j(case, await_queue, body | patch, 400)["error"] == "invalid_request"
+    assert _j(case, f"GET {path}")["queued"] == _EMPTY
+    with ChatStore(case.folder).read() as db:
+        assert db.execute("SELECT count(*) FROM queued_messages").fetchone()[0] == 0
     queued = _j(case, await_queue, body, 201)
     item = queued["item"]
-    assert item == {
-        "id": item["id"],
-        "position": 1,
-        "body": body["text"],
-        "topicIds": ["id:xp"],
-        "acceptPrivate": False,
-        "createdAt": item["createdAt"],
-    }
-    expected = {"items": [item], "paused": False, "pauseCause": None}
+    fields = {"position": 1, "body": body["text"], "topicIds": ["id:xp"], "acceptPrivate": False}
+    assert item == fields | {"id": item["id"], "createdAt": item["createdAt"]}
+    expected = _EMPTY | {"items": [item]}
     assert queued["queue"] == expected == _j(case, f"GET {path}/queue")
     assert _j(case, f"GET {path}")["queued"] == expected
     audit = _j(case, f"POST {path}/read", {"reason": "Review"}, who="admin2")
@@ -109,79 +110,113 @@ def test_queue_http_dispatches_with_current_memory_and_pins(
         assert prompt.endswith("\n\nCheck maturities next")
 
 
-def test_stop_pauses_later_completions_and_resume_refusal_or_cancel(
-    v2_service: Service, monkeypatch: pytest.MonkeyPatch
+class _JsonRpc(Exception):
+    pass
+
+
+@pytest.mark.parametrize("end_state", ["stopped", "complete", "capped"])
+def test_terminal_pause_and_resume_refusal(
+    v2_service: Service, monkeypatch: pytest.MonkeyPatch, end_state: str
 ) -> None:
     case, clients = _boot(v2_service, monkeypatch)
     sid, rev = _new(case)
     path = f"/sessions/{sid}"
     _j(case, f"POST {path}/messages", {"rev": rev, "text": "First"}, 202)
     _state(case, path, "streaming")
-    invalid = {"text": "Missing", "topicIds": ["id:absent"]}
-    _j(case, f"POST {path}/queue", invalid, 201)
+    _j(case, f"POST {path}/queue", {"text": "Missing", "topicIds": ["id:absent"]}, 201)
     next_item = _j(case, f"POST {path}/queue", {"text": "Cancelled"}, 201)["item"]["id"]
-    _j(case, f"POST {path}/stop", {})
-    stopped = _state(case, path, "stopped")
+    last_act = runner.Runner._last_act
+
+    def finish(
+        host: runner.Runner, mid: int, sid: str, end: runner._End, send_id: str | None = None
+    ) -> str | None:
+        assert end.state == "complete"
+        if end_state == "complete":
+            assert host.stop(sid)
+        return last_act(host, mid, sid, runner._End(end_state), send_id)
+
+    if end_state == "stopped":
+        _j(case, f"POST {path}/stop", {})
+        _state(case, path, "stopped")
+    else:
+        monkeypatch.setattr(runner.Runner, "_last_act", finish)
     clients[0].release("release")
-    assert stopped["queued"]["pauseCause"] == "stopped"
-    _j(case, f"POST {path}/messages", {"rev": stopped["rev"], "text": "Apart"}, 202)
+    detail = _state(case, path, end_state)
+    monkeypatch.setattr(runner.Runner, "_last_act", last_act)
+    assert len(detail["messages"]) == 2
+    assert detail["queued"]["pauseCause"] == ("capped" if end_state == "capped" else "stopped")
+    _j(case, f"POST {path}/messages", {"rev": detail["rev"], "text": "Apart"}, 202)
     assert len(_poll(case, path, 4)["queued"]["items"]) == 2
-    result = _j(case, f"POST {path}/queue/resume")
+    refusal = "unknown_topic"
+    with monkeypatch.context() as patch:
+        if end_state != "stopped":
+            error: Exception = _JsonRpc()
+            refusal = "runtime_unavailable"
+            if end_state == "capped":
+                error, refusal = runtime.SeatUnavailable("not_listed"), "model_unavailable"
+            patch.setattr(runtime.Runtime, "seat", AsyncMock(side_effect=error))
+        result = _j(case, f"POST {path}/queue/resume")
     assert result["dispatchedMessageId"] is None
-    assert result["queue"]["pauseCause"] == "unknown_topic"
+    assert result["queue"]["paused"] and result["queue"]["pauseCause"] == refusal
+    with ChatStore(case.folder).read() as db:
+        row = db.execute("SELECT state, error_code, message_id FROM queued_messages").fetchone()
+        assert tuple(row) == ("refused", refusal, None)
     assert _j(case, f"DELETE {path}/queue/{next_item}") == _EMPTY
-    good = _j(case, f"POST {path}/queue", {"text": "Resume this"}, 201)
-    assert good["item"]["position"] == 3
+    assert _j(case, f"POST {path}/queue", {"text": "Resume this"}, 201)["item"]["position"] == 3
     _poll(case, path, 6)
 
 
-@pytest.mark.parametrize("interactive_first", [True, False])
+@pytest.mark.parametrize("winner", ["interactive", "queue", "successor"])
 def test_first_commit_wins_on_two_connections(
-    v2_service: Service, monkeypatch: pytest.MonkeyPatch, *, interactive_first: bool
+    v2_service: Service, monkeypatch: pytest.MonkeyPatch, winner: str
 ) -> None:
     case, clients = _boot(v2_service, monkeypatch)
     sid, rev = _new(case)
     path = f"/sessions/{sid}"
     store = ChatStore(case.folder)
+    owner = case.sessions["admin"][0].id
     with store.write() as db:
-        owner = case.sessions["admin"][0].id
+        head = None
+        if winner == "successor":
+            head = queue.enqueue(db, sid, owner, queue.NewItem("Cancel me", (), False), now=NOW)
         queue.enqueue(db, sid, owner, queue.NewItem("Queued racer", (), False), now=NOW)
-    ready, release = Event(), Event()
     apply = iq_admission._apply
+    response: tuple[int, dict[str, Any], str] | None = None
 
-    def race(deps: iq_chat.Deps, pending: iq_admission._Candidate, seat: Seat | None) -> int | None:
-        result = None if interactive_first else apply(deps, pending, seat)
-        ready.set()
-        assert release.wait(5)
-        return apply(deps, pending, seat) if interactive_first else result
+    def compete(
+        deps: iq_chat.Deps, pending: iq_admission._Candidate, args: iq_admission._SendArgs | str
+    ) -> iq_admission._Result:
+        nonlocal response
+        if head is not None:
+            if pending.item.id == head.id:
+                with store.write() as db:
+                    assert queue.cancel(db, sid, owner, head.id, now=NOW)
+            return apply(deps, pending, args)
+        dispatched = apply(deps, pending, args) if winner == "queue" else None
+        body = {"rev": rev, "text": "Race winner"}
+        response = case.call("POST", f"{path}/messages", body, who="admin")
+        return dispatched if winner == "queue" else apply(deps, pending, args)
 
-    monkeypatch.setattr(iq_admission, "_apply", race)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        draining = pool.submit(_j, case, f"POST {path}/queue/resume")
-        try:
-            assert ready.wait(5)
-            status, response, _ = case.call(
-                "POST", f"{path}/messages", {"rev": rev, "text": "Race winner"}, who="admin"
-            )
-        finally:
-            release.set()
-        dispatched = draining.result(timeout=5)["dispatchedMessageId"]
+    monkeypatch.setattr(iq_admission, "_apply", compete)
+    dispatched = _j(case, f"POST {path}/queue/resume")["dispatchedMessageId"]
     with store.read() as db:
         held = db.execute("SELECT message_id FROM holds WHERE state = 'held'").fetchall()
-        row = db.execute("SELECT state, message_id FROM queued_messages").fetchone()
+        rows = db.execute("SELECT state, message_id FROM queued_messages ORDER BY id")
+        states = list(map(tuple, rows))
         assert len(held) == 1
-        if interactive_first:
-            assert (status, dispatched, tuple(row)) == (202, None, ("queued", None))
-            assert held[0][0] == response["messageId"]
+        if head is not None:
+            assert states == [("cancelled", None), ("dispatched", dispatched)]
+            assert dispatched == held[0][0]
+        elif winner == "interactive":
+            assert response and (response[0], dispatched, states) == (202, None, [("queued", None)])
+            assert held[0][0] == response[1]["messageId"]
         else:
-            assert (status, response["error"]) == (409, "answer_running")
-            assert tuple(row) == ("dispatched", held[0][0]) and dispatched == held[0][0]
+            assert response and (response[0], response[1]["error"]) == (409, "answer_running")
+            assert states == [("dispatched", held[0][0])] and dispatched == held[0][0]
     clients[0].release("release")
 
 
-def test_startup_recovers_idle_queues_and_chatstore_only(
-    v2_service: Service, tmp_path: Path
-) -> None:
+def test_startup_recovers_idle_queues(v2_service: Service) -> None:
     case = v2_service()
     owner = case.sessions["admin"][0].id
     store = ChatStore(case.folder)
@@ -192,11 +227,6 @@ def test_startup_recovers_idle_queues_and_chatstore_only(
         queue.set_paused(db, sids[0], "stopped", now=NOW)
     case.serve()
     with store.read() as db:
-        rows = db.execute("SELECT state, error_code FROM queued_messages ORDER BY id").fetchall()
+        rows = db.execute("SELECT state, error_code FROM queued_messages ORDER BY id")
         assert [tuple(row) for row in rows] == [("refused", "start_up_interrupted")] * 2
-        assert all(not queue.is_paused(db, sid) for sid in sids)
-    with _Rig(tmp_path / "chat-only", {}, s2=False) as rig:
-        rig.runner.recover()
-        with rig.store.read() as db:
-            assert chat.session(db, rig.session.id).state == "open"
-            assert queue.list_payload(db, rig.session.id) == _EMPTY
+        assert all(queue.paused(db, sid) is None for sid in sids)

@@ -400,7 +400,7 @@ class Runner:
     locks: session_locks.SessionLocks = field(
         kw_only=True, default_factory=session_locks.SessionLocks
     )
-    on_complete: Callable[[str, str], Awaitable[None]] | None = field(kw_only=True, default=None)
+    on_complete: Callable[[str], Awaitable[object]] | None = field(kw_only=True, default=None)
     hook_policy_for: Callable[[sqlite3.Connection, str], outbound.Policy] | None = field(
         kw_only=True, default=None
     )
@@ -606,7 +606,7 @@ class Runner:
                     live.abort_task = live.termination = live.enforce_task = None
                     live.finished.set()
                 if committed == "complete" and self.on_complete is not None:
-                    await self.on_complete(live.session_id, committed)
+                    await self.on_complete(live.session_id)
 
     @staticmethod
     async def _enforced(live: _Live) -> None:
@@ -1496,7 +1496,7 @@ class Runner:
         try:
             with self.store.write() as db:
                 was_running = db.execute(
-                    "SELECT 1 FROM messages WHERE id = ? AND state IN (?, ?, ?)",
+                    "SELECT stop_requested FROM messages WHERE id = ? AND state IN (?, ?, ?)",
                     (message_id, *chat.RUNNING),
                 ).fetchone()
                 now = self.clock()
@@ -1512,8 +1512,9 @@ class Runner:
                 q = "SELECT 1 FROM messages WHERE id = ? AND state = ?"
                 finished = db.execute(q, (message_id, end.state)).fetchone()
                 committed = was_running is not None and finished is not None
-                if committed and end.state != "complete" and queue.head(db, session_id):
-                    queue.set_paused(db, session_id, end.state, now=now)
+                cause = "stopped" if was_running and was_running["stop_requested"] else end.state
+                if committed and cause != "complete" and queue.head(db, session_id) is not None:
+                    queue.set_paused(db, session_id, cause, now=now)
                 if end.state == "failed" and end.cause == CONTINUE:
                     chat.archive(db, session_id)
                 if was_running is not None:

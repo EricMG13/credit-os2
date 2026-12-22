@@ -184,11 +184,30 @@ def _queue_item(handler: http_base.Handler) -> queue.NewItem:
         or text is None
         or (isinstance(raw, str) and len(raw) > iq_chat.MAX_TEXT)
         or not isinstance(topics, list)
-        or not all(map(queue.valid_topic, topics))
         or not isinstance(accept, bool)
     ):
         raise _error("invalid_request")
     return queue.NewItem(text, tuple(topics), accept)
+
+
+def _write_queue_change(
+    deps: Deps, account: Account, sid: str, leaf: str | None, item: queue.NewItem | None
+) -> queue.QueuedItem | None:
+    now = deps.clock()
+    with deps.locks.hold(sid), deps.chats.write() as db:
+        found = _queue_session(db, account, sid)
+        if item is not None:
+            if found.state != "open":
+                raise iq_chat._error("session_closed")
+            try:
+                return queue.enqueue(db, sid, account.id, item, now=now)
+            except queue.InvalidItem:
+                raise _error("invalid_request") from None
+        elif leaf == "resume":
+            queue.set_paused(db, sid, None, now=now)
+        elif not queue.cancel(db, sid, account.id, _positive_id(leaf or ""), now=now):
+            raise _error("not_found")
+    return None
 
 
 def _mutate_queue(
@@ -198,26 +217,10 @@ def _mutate_queue(
     if handler.command not in method.split(", "):
         raise _method_not_allowed(method)
     item = _queue_item(handler) if leaf is None else None
-    created: queue.QueuedItem | None = None
-    now = deps.clock()
-    with deps.locks.hold(sid), deps.chats.write() as db:
-        found = _queue_session(db, account, sid)
-        if item is not None:
-            if found.state != "open":
-                raise iq_chat._error("session_closed")
-            try:
-                created = queue.enqueue(db, sid, account.id, item, now=now)
-            except queue.InvalidItem:
-                raise _error("invalid_request") from None
-        elif leaf == "resume":
-            queue.clear_paused(db, sid, now=now)
-        elif leaf is not None:
-            if queue.cancel(db, sid, account.id, _positive_id(leaf), now=now) is None:
-                raise _error("not_found")
+    created = _write_queue_change(deps, account, sid, leaf, item)
     deps.chat_deps.waiters.bump(sid)
-    dispatched = (
-        iq_admission.drain_from_request(deps.chat_deps, sid) if handler.command == "POST" else None
-    )
+    pending = iq_admission._peek(deps.chat_deps, sid)
+    dispatched = iq_admission.drain_from_request(deps.chat_deps, pending) if pending else None
     with deps.chats.read() as db:
         payload = queue.list_payload(db, sid)
     if handler.command == "DELETE":
