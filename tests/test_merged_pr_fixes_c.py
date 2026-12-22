@@ -292,3 +292,97 @@ def test_late_revocation_retries_unpurged_module_after_writer_drains(tmp_path: P
     loop._purge_late_revocation(board, interrupt, purge, known)
     assert not held_file.exists()
     assert loop.unpurged_modules == set() and loop.purged_modules == {"CP-1A"}
+
+
+def test_failed_retry_purge_preserves_unpurged_modules_until_deletion_succeeds(
+    tmp_path: Path,
+) -> None:
+    """F1: a failed retry purge must keep unpurged_modules intact until deletion succeeds."""
+    idle = tmp_path / "requests" / "CP-1" / "fp" / "1.request.json"
+    held = tmp_path / "requests" / "CP-1A" / "fp" / "1.request.json"
+    for path in (idle, held):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"{}")
+    modules = _modules_stub(tmp_path, frozenset({"CP-1A"}), {"CP-1", "CP-1A"})
+    with pytest.raises(cpos._PersistenceDrainTimeout):
+        cpos._purge_unpublished_on_revocation(modules, {}, {}, ())  # type: ignore[arg-type]
+    assert not idle.exists() and held.exists()
+    assert modules.purged_modules == {"CP-1"} and modules.unpurged_modules == {"CP-1A"}
+
+    modules.stop_persistence = lambda: frozenset()
+    error = KeyboardInterrupt("stop")
+    with patch.object(cpos, "_purge_requests_modules", side_effect=OSError("disk busy")):
+        cpos._purge_after_stop(
+            error,
+            lambda: cpos._purge_unpublished_on_revocation(  # type: ignore[arg-type]
+                modules, {}, {}, ()
+            ),
+        )
+    assert error.__notes__ == ["revocation purge failed: OSError"]
+    assert modules.unpurged_modules == {"CP-1A"}
+    assert "CP-1A" not in modules.purged_modules
+    assert held.exists()
+
+    cpos._purge_unpublished_on_revocation(modules, {}, {}, ())  # type: ignore[arg-type]
+    assert not held.exists()
+    assert modules.unpurged_modules == set()
+    assert modules.purged_modules == {"CP-1", "CP-1A"}
+
+
+def test_retry_purge_includes_prior_unpurged_even_when_no_longer_reported(
+    tmp_path: Path,
+) -> None:
+    """F2: prior unpurged modules remain in scope even if no longer returned as affected."""
+    live_idle = tmp_path / "live" / "modules" / "CP-1" / "out.md"
+    live_held = tmp_path / "live" / "modules" / "CP-1A" / "out.md"
+    req_idle = tmp_path / "requests" / "CP-1" / "fp" / "1.request.json"
+    req_held = tmp_path / "requests" / "CP-1A" / "fp" / "1.request.json"
+    for path in (live_idle, live_held, req_idle, req_held):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"{}")
+    modules = _modules_stub(tmp_path, frozenset({"CP-1A"}), {"CP-1", "CP-1A"})
+    with pytest.raises(cpos._PersistenceDrainTimeout):
+        cpos._purge_unpublished_on_revocation(modules, {}, {}, ())  # type: ignore[arg-type]
+    assert not live_idle.exists() and not req_idle.exists()
+    assert live_held.exists() and req_held.exists()
+    assert modules.purged_modules == {"CP-1"} and modules.unpurged_modules == {"CP-1A"}
+
+    modules.stop_persistence = lambda: frozenset()
+    modules.affected_modules_on_revocation = lambda: {"CP-1"}
+    cpos._purge_unpublished_on_revocation(modules, {}, {}, ())  # type: ignore[arg-type]
+    assert not live_held.exists() and not req_held.exists()
+    assert modules.purged_modules == {"CP-1", "CP-1A"}
+    assert modules.unpurged_modules == set()
+
+
+def test_shared_retained_sha_kept_while_held_and_purged_after_drain(tmp_path: Path) -> None:
+    """F3: shared retained SHA bytes survive while one module is held, then purge on drain."""
+    shared_bytes = b"shared handoff bytes"
+    shared_input = tmp_path / "inputs" / cpos._sha(shared_bytes)
+    shared_input.parent.mkdir(parents=True)
+    shared_input.write_bytes(shared_bytes)
+    retained = {"CP-1": shared_bytes, "CP-1A": shared_bytes}
+    modules = _modules_stub(tmp_path, frozenset({"CP-1A"}), {"CP-1", "CP-1A"})
+
+    with pytest.raises(cpos._PersistenceDrainTimeout):
+        cpos._purge_unpublished_on_revocation(modules, retained, {}, ())  # type: ignore[arg-type]
+    assert modules.purged_modules == {"CP-1"} and modules.unpurged_modules == {"CP-1A"}
+    assert shared_input.exists()
+
+    modules.stop_persistence = lambda: frozenset()
+    cpos._purge_unpublished_on_revocation(modules, retained, {}, ())  # type: ignore[arg-type]
+    assert not shared_input.exists()
+    assert modules.purged_modules == {"CP-1", "CP-1A"}
+    assert modules.unpurged_modules == set()
+
+
+def test_persist_cleans_writer_tracking_when_body_raises() -> None:
+    """_persist must clear _writers_by_module and _active_writers if the body raises."""
+    loop = _loop_stub()
+    with pytest.raises(RuntimeError, match="boom"):
+        with loop._persist("CP-1A"):
+            assert loop._active_writers == 1
+            assert loop._writers_by_module == {"CP-1A": 1}
+            raise RuntimeError("boom")
+    assert loop._writers_by_module == {}
+    assert loop._active_writers == 0

@@ -2308,34 +2308,34 @@ def _purge_unpublished_on_revocation(
     # is purged, and the timeout is raised at the end so the incomplete note is recorded.
     held = modules.stop_persistence()
     directory = modules.directory
-    all_affected = modules.affected_modules_on_revocation() | modules.purged_modules
-    unpurged_held = held & (all_affected - modules.purged_modules)
-    affected = all_affected - modules.purged_modules - held
     with modules._persistence_changed:
-        modules.unpurged_modules.clear()
+        prior_unpurged = set(modules.unpurged_modules)
+        purged_snapshot = set(modules.purged_modules)
+    all_affected = modules.affected_modules_on_revocation() | purged_snapshot | prior_unpurged
+    unpurged_held = held & (all_affected - purged_snapshot)
+    affected = all_affected - purged_snapshot - held
+    if affected or not purged_snapshot:
+        staging, delivery_manifest = pending
+        _purge_live_tree(directory, affected)
+        _purge_requests_modules(directory, affected)
+        extra = (
+            ({_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)})
+            | ({modules.changes.sha256} if modules.changes is not None else set())
+            if "CP-8" in affected
+            else set()
+        )
+        remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
+        keep_shas = set(preserved_shas) | {
+            _sha(raw) for mod, raw in retained.items() if mod not in all_affected or mod in held
+        }
+        _purge_inputs(directory, remove_shas, keep_shas)
+        if _is_plain_dir(inputs := directory / "inputs"):
+            (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
+        _purge_staging(staging, delivery_manifest)
+    with modules._persistence_changed:
+        modules.purged_modules.update(affected)
+        modules.unpurged_modules.difference_update(affected)
         modules.unpurged_modules.update(unpurged_held)
-    if not affected and modules.purged_modules:
-        if unpurged_held:
-            raise _PersistenceDrainTimeout(unpurged_held)
-        return
-    staging, delivery_manifest = pending
-    _purge_live_tree(directory, affected)
-    _purge_requests_modules(directory, affected)
-    extra = (
-        ({_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)})
-        | ({modules.changes.sha256} if modules.changes is not None else set())
-        if "CP-8" in affected
-        else set()
-    )
-    remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
-    keep_shas = set(preserved_shas) | {
-        _sha(raw) for mod, raw in retained.items() if mod not in all_affected or mod in held
-    }
-    _purge_inputs(directory, remove_shas, keep_shas)
-    if _is_plain_dir(inputs := directory / "inputs"):
-        (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
-    _purge_staging(staging, delivery_manifest)
-    modules.purged_modules.update(affected)
     if unpurged_held:
         raise _PersistenceDrainTimeout(unpurged_held)
 
