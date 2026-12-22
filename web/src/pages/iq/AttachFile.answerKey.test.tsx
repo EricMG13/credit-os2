@@ -71,6 +71,7 @@ describe("AttachFile (1a-8, R-17)", () => {
       return jsonReply({ ...row, rev: 3 }, 201);
     });
     const { container } = render(<IqChat sessionId={TEST_SID} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Attach file" }));
     const input = await screen.findByLabelText("Attach file");
     const pub = screen.getByRole("radio", { name: "Public file" });
     const attach = screen.getByRole("button", { name: "Attach" });
@@ -112,9 +113,10 @@ describe("AttachFile (1a-8, R-17)", () => {
         : jsonReply({ ...row, rev: 5 }, 201);
     });
     render(<IqChat sessionId={TEST_SID} navigate={navigate} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Attach file" }));
     await screen.findByLabelText("Attach file");
     attachFromForm("memo.pdf", "Private file", "application/pdf");
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Make this chat private?" });
     expect(within(dialog).getByText(PRIVATE_SENTENCE)).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Start a separate chat" })).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Turn this chat private" }));

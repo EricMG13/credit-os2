@@ -71,10 +71,10 @@ const IQ: Section = { area: "iq", href: "/iq" };
 const ADMIN: Section = { area: "admin", href: "/admin" };
 
 /** Help and account information are available in every connected mode. */
-function sectionsFor(signal: boolean, admin: boolean): Section[] {
+function sectionsFor(signal: boolean, admin: boolean, iq: boolean): Section[] {
   const sections = [COVERAGE, LIBRARY, RUNS];
   if (signal) sections.push(SIGNAL);
-  if (admin) sections.push(IQ);
+  if (iq) sections.push(IQ);
   return [...sections, ...UTILITY_AREAS, ...(admin ? [ADMIN] : [])];
 }
 
@@ -145,8 +145,10 @@ function CurrentPage({
   route,
   prior,
   draftIssuer,
+  startKey,
   mode,
   readOnly,
+  bleed,
   navigate,
   signIn,
   signedIn,
@@ -157,8 +159,10 @@ function CurrentPage({
   route: Route;
   prior: string | null;
   draftIssuer: string | null;
+  startKey: string;
   mode: Mode;
   readOnly: boolean;
+  bleed: boolean;
   navigate: (path: string) => void;
   signIn: boolean;
   signedIn: boolean;
@@ -166,7 +170,7 @@ function CurrentPage({
   admin: boolean;
   adminPending: boolean;
 }) {
-  if (isAdminRoute(route) && adminPending) return <LoadingPage />;
+  if (isAdminRoute(route) && adminPending) return <LoadingPage bleed={bleed} />;
   if (route.kind === "settings")
     return (
       <AccountSettings
@@ -188,7 +192,7 @@ function CurrentPage({
   if (route.kind === "start")
     return (
       <StartRun
-        key={`${prior ?? ""}:${draftIssuer ?? ""}`}
+        key={startKey}
         mode={mode}
         navigate={navigate}
         from={prior ?? undefined}
@@ -199,7 +203,10 @@ function CurrentPage({
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
-  if (readOnly && isIqRoute(route.kind)) return <PageNotFound readOnly={readOnly} />;
+  if (readOnly && isIqRoute(route.kind)) {
+    const missing = <PageNotFound readOnly={readOnly} />;
+    return bleed ? <div className="p-6">{missing}</div> : missing;
+  }
   if (route.kind === "iq-memory") return <IqMemory readOnly={readOnly} />;
   if (route.kind === "iq" || route.kind === "iq-session")
     return (
@@ -290,7 +297,8 @@ export function ConnectedApp({
   }
   const adminAccess = useAdminAccess(signedIn, accountRestores);
   const admin = adminAccess === "admin";
-  const routed = routeOf(spaPath ?? path, hasSignal, signedIn);
+  const spaUrl = spaPath === null ? null : new URL(spaPath, window.location.origin);
+  const routed = routeOf(spaUrl?.pathname ?? path, hasSignal, signedIn);
   // With sign-in on, /admin and IQ routes are page-not-found for any non-Admin profile.
   const isAdminOnly = isAdminRoute(routed);
   const route: Route = isAdminOnly && adminAccess === "other" ? { kind: "missing" } : routed;
@@ -301,15 +309,16 @@ export function ConnectedApp({
           setSpaPath(nextPath);
         }
       : navigate;
-  const params = new URLSearchParams(search);
+  const params = new URLSearchParams(spaUrl?.search ?? search);
   const prior = params.get("from");
   const draftIssuer = params.get("issuer");
+  const startKey = JSON.stringify([prior, draftIssuer, params.get("draft"), params.get("purpose")]);
   // While the profile read is pending /admin shows the loading page, so it takes no console title.
   const title = isAdminOnly && adminAccess === "loading" ? "Loading" : routeTitle(route);
   useEffect(() => {
     if (spaPath === null) return;
     const onPopState = () => {
-      setSpaPath(window.location.pathname);
+      setSpaPath(window.location.pathname + window.location.search);
     };
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -333,7 +342,7 @@ export function ConnectedApp({
     document.title = `${title} — Credit OS`;
   }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
-  const bleed = route.kind === "signal";
+  const bleed = route.kind === "signal" || route.kind === "iq" || route.kind === "iq-session";
   const { items: globalItems, notice: paletteNotice } = useGlobalPaletteItems({
     open: paletteOpen && !(signedIn && sessionEnded),
     routeKind: route.kind,
@@ -341,7 +350,8 @@ export function ConnectedApp({
     preview: preview || mode === "synthetic",
     hasSignal,
   });
-  const sections = useMemo(() => sectionsFor(hasSignal, admin), [hasSignal, admin]);
+  const iq = !readOnly && (admin || adminAccess === "off");
+  const sections = useMemo(() => sectionsFor(hasSignal, admin, iq), [hasSignal, admin, iq]);
   const quickItems = useMemo<PaletteDestination[]>(
     () => [
       {
@@ -400,8 +410,10 @@ export function ConnectedApp({
               route={route}
               prior={prior}
               draftIssuer={draftIssuer}
+              startKey={startKey}
               mode={mode}
               readOnly={readOnly}
+              bleed={bleed}
               navigate={isIqRoute(route.kind) ? navigateIq : navigate}
               signIn={signIn}
               signedIn={signedIn}

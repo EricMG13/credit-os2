@@ -108,7 +108,7 @@ describe("IqChat continuation (1a-45)", () => {
     const statusText = await screen.findByText("Summarising the earlier chat");
     expect(statusText).toBeVisible();
     expect(statusText.closest('[role="status"]')).toBeVisible();
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(statusText.closest('[role="status"]')?.querySelector("a")).toBeNull();
     expect(screen.getByRole("button", { name: "Continue in a new chat" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(screen.getByRole("textbox")).toBeDisabled();

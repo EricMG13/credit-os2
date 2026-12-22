@@ -146,7 +146,8 @@ function failureFor(status: number, body: unknown): IqApiError {
   return new IqApiError(failure);
 }
 
-export async function call<T>(path: string, init?: RequestInit): Promise<T> {
+type Reply<T> = { status: number; body: T };
+export async function callStatus<T>(path: string, init?: RequestInit): Promise<Reply<T>> {
   let response: Response;
   try {
     response = await fetch(path, { cache: "no-store", ...init });
@@ -161,8 +162,9 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok || body === null) {
     throw failureFor(response.status, body);
   }
-  return body as T;
+  return { status: response.status, body: body as T };
 }
+export const call = async <T>(p: string, i?: RequestInit) => (await callStatus<T>(p, i)).body;
 
 function json(method: string, value?: unknown): RequestInit {
   return {
@@ -326,6 +328,7 @@ type EventCallbacks = {
   onEvent?: (event: EventReply) => void;
   onToolEvents?: (events: readonly ToolEventReply[]) => void;
   onReload?: () => void;
+  onIdle?: () => void;
   onError?: (failure: Failure) => void;
 };
 type EventPoller = { stop: () => void };
@@ -470,6 +473,7 @@ export function useEvents(
       }
       const progressed = cursor.highest > beforeHighest;
       if (active() && reload) callbacksRef.current.onReload?.();
+      if (active() && batch.events.length === 0) callbacksRef.current.onIdle?.();
       if (active() && toolActivity && callbacksRef.current.onToolEvents) void scheduleToolFetch();
       if (!active()) return;
       if (batch.more) {

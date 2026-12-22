@@ -165,7 +165,7 @@ describe("WorkflowCards (2-7e)", () => {
     });
     H.mockFetch((input, init) => {
       const u = H.urlOf(input);
-      if (u === "/connected/iq/sessions") return sess();
+      if (u === "/connected/iq/sessions" && init?.method === "POST") return sess();
       if (u === `${base}/messages`) {
         const p = H.parseRequestBody(init) as { acknowledgePrivateWarning?: boolean };
         bodies.push(p);

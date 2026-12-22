@@ -284,7 +284,9 @@ async function verifyPrivateWarning(page, endpoint, outDir, getCreates) {
   );
   assert.equal(/42\.75|secret-m/i.test(alertText), false, "No snippet or filename leak");
   await has(page.locator("main header"), "Public");
-  await finishRoute(page, "/iq#2-7-private-warning", outDir, "2-7-private-warning.png");
+  await finishRoute(page, "/iq#2-7-private-warning", outDir, "2-7-private-warning.png", [
+    "$1,250m",
+  ]);
 
   await btn(alert, "Send anyway").click();
   await has(page, "Checked 42.75 leverage reference.");
