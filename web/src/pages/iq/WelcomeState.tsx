@@ -3,8 +3,7 @@ import { watchlistsApi } from "../connected/workbench/workbenchApi";
 import { listTopics } from "./apiV2";
 import type { PickedTopic } from "./workbenchTypes";
 
-const UNSUITABLE =
-  /[$£€]|\b(?:USD|plan|evidence|view[- ]first|publish|chain|draft|stage|idea|issuer)\b/i;
+const UNSUITABLE = /[$£€]|^(?:Stage Co|Idea Co|Issuer Co)$/i;
 
 async function loadStarters(signal: AbortSignal) {
   const [topics, watchlists] = await Promise.allSettled([
@@ -21,7 +20,10 @@ async function loadStarters(signal: AbortSignal) {
   const members = new Set(lists.flatMap(({ kind, items }) => (kind === "issuers" ? items : [])));
   const names = new Map<string, number>();
   for (const { name } of topics.value.issuers) names.set(name, (names.get(name) ?? 0) + 1);
-  const eligible = topics.value.issuers.filter(({ name }) => name.trim() && !UNSUITABLE.test(name));
+  const eligible = topics.value.issuers.filter(({ name }) => {
+    const label = name.trim();
+    return label !== "" && !UNSUITABLE.test(label);
+  });
   const priority = eligible.filter(
     ({ key, name, publicKey }) =>
       members.has(key) ||
