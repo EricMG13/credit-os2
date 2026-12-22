@@ -2215,9 +2215,23 @@ function observeConnectedAssets(context, endpoint, builtBundles) {
       )
         return;
 
+      // Chrome drops a response buffer once the page navigates away; fetch that
+      // one asset again from the server and hash-verify the bytes the same way.
+      const readAssetBody = async () => {
+        try {
+          return await response.body();
+        } catch (error) {
+          if (!/No resource with given identifier|navigated away/u.test(String(error?.message)))
+            throw error;
+          const again = await context.request.get(response.url());
+          assert.equal(again.status(), 200, `connected asset ${url.pathname} fetched again`);
+          return await again.body();
+        }
+      };
+
       const capture = (async () => {
         assert.equal(response.status(), 200, `connected asset ${url.pathname} loaded`);
-        const sha256 = verifyServedBundle(url.pathname, await response.body(), builtBundles);
+        const sha256 = verifyServedBundle(url.pathname, await readAssetBody(), builtBundles);
         const hashes = observed.get(url.pathname) ?? new Set();
         hashes.add(sha256);
         observed.set(url.pathname, hashes);
