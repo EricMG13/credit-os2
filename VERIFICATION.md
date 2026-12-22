@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — Restrict CI_RUNNER to same-repo PRs/dispatch (#1255; base `23f589500`)
+
+- **Scope:** Split PR-A `#1255` from draft `#1093` (`fix/1093a-ci-runner-guard`, sensitive, items `#1`, `#30`; 2 files, `+107/-14`): replaces raw `vars.CI_RUNNER` fallback across all 8 jobs in `.github/workflows/checks.yml` with a non-fork `pull_request`/`workflow_dispatch` allowlist; hardens `tests/test_ci_scope.py` with full-document YAML parse, trigger allowlist, strict `runs-on` exact match, and recursive case-insensitive `ci_runner` sweep. Reconciled onto `origin/main` `23f589500` via merge commit (prior head `e411424ee`).
+- **Reviews & Named Gaps:** `mx-precise` **PASS** (`0H/0M/1L/1I`) & `mx-adversary` **REOPEN** (`1M` substring filter) on `41f9acd06`; `mx-adversary` scoped re-review **PASS** (`0H/0M/1L/3I`, 57/58 reconstructed mutants killed) on Fix Round 1 `e411424ee`. Named gaps (owner-approved): D539 Claude seat, `pr_combined_check.py` waived (HTTP 402), `fast-tests.yml` waived (`51123392766` hit 3 unrelated pre-existing failures + 2 cancellations; per `docs/rulings/2026-12-15-no-fast-test-gate.md`), residual fork-edit workflow trust boundary.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `e411424ee` (`51108693065` att 2); reconciled merge head awaits `checks.yml` 14/14.
+- `task=split-1093a agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=1 gates-first-pass=n` (PR #1255)
+
 ## 2026-12-22 — Compaction-only timeout settles unknown and holds budget (#1254; base `e25b3dd64`, D1562)
 
 - **Scope:** Split PR-D `#1254` from draft `#1093` (`fix/1093d-compaction-timeout-hold`, sensitive, item `#8`; 2 files, `+27/-2`): `copilot_adapter.py:1625-1626` returns `None` when `not by_index` so a timed-out call reporting only compaction usage settles as unknown and keeps its budget hold; adds causal test in `tests/model/test_copilot_adapter.py`. Reconciled onto `origin/main` `1d98cb0d0` via merge commit (prior head `b12174d0d`).
@@ -939,58 +946,3 @@ Ledger:
 Parked: the D-06 auto-switch example nit and the two Lows above (end batch). Owner items: PR-manager SKILL.md lines 17, 57 and 73–75 (D600 follow-up); the two TOMLs' read-only rule is prose only.
 
 Not verified: no test covers the prose beyond `tests/test_repo_rules.py`; cloud sessions' reading of CLAUDE.md; xloop per-role routes until O8; the global `~/.claude` and `~/.codex` copies keep the old routes until O5.
-
-## 2026-12-12 — Factory gaps Plan 3, PR C2 (T3): run record import, escapes and outcome report
-
-Branch `claude/fg3-c2-run-record`. Commits:
-- `8b179fdc0`: answer keys, built by the reviewer.
-- `a1d329e17`: the build.
-- `22b5454c4`: fix round 1.
-- `b93b6e785`: fixes for sweep defects D1 and D2.
-- `1a08b16b0`: the pre-merge root-cause fixes.
-
-Main `141e702c7` is merged in (latest merge).
-
-What it does:
-- `dev_ledger.py import-records` rebuilds `task_records` from the `VERIFICATION.md` versions on the revision's first-parent line. It keeps identity across versions and records corrections, trims and ambiguity. Rows it cannot parse, and damaged lines, stay as unparsed rows.
-- It classifies revert escapes across all reachable history. `post_merge` comes from main's first-parent line and is NULL when containment is unknown.
-- It links owner route switches to the stored policy bytes.
-- `link-escape` confirms an escape, and `report` prints the outcome counts.
-
-Answer keys:
-- K3.1–K3.4, K3.8b, K3.15, K3.16 and K3.18 pass unedited.
-- K3.4 ran under ruling R-T3-K34 in this full clone: 1 passed, not skipped, exit 0.
-- Full real-history import into a temporary database: exit 0 in about 8 s.
-
-Reviews:
-- Task review: Sol xhigh, `mx-precise` and `mx-adversary` raised eight findings (Medium and Low). Fix round 1 closed them all.
-- Confidence review: clean.
-- Rewrite tournament: the incumbent holds.
-- Sweep discover: found D1 and D2 (Low). Both fixed.
-- Pre-merge (D539), three reviewers, seven Mediums in total:
-  - Fable 5.2 `mx-architect`: PM-C2-01.
-  - Astra high: C2-01 (192 rows had the wrong PR), C2-02 and C2-03.
-  - Gemini neon-xhigh: G1 and G2.
-  - CI separately caught a path-load regression in `test_sweep_t1_budget_deadline`.
-  - Root-cause round: an `mx-autonomous` plan, then a fresh Sol.
-  - Scoped re-review: Opus PASS. Sol xhigh left three Mediums on inputs no historical ledger contains. The owner parked them as Lows (D595).
-
-Gates on `1a08b16b0`:
-- ledger, dashboard, budget-deadline and repo-rules tests: 125 passed;
-- quality gate: 0;
-- `--checks security`: 0.
-
-Ledger:
-- `task=T3-keys agent=answer-keys route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a`
-- `task=T3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=y`
-- `task=T3-sweep-D1-D2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y`
-- `task=615-review-nits agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=0 gates-first-pass=y` (#618, merged `70de0504d`)
-- `task=617-review-nits agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n` (owner-requested /code-review nits; the security gate failed on two new git call sites and was fixed by routing them through `git_bytes`)
-
-T3's two rounds are fix round 1 and the pre-merge root-cause round (`mx-autonomous` plan, then Sol), which also fixed the CI regression.
-
-Not verified:
-- the full suite (weekly CI);
-- K3.4 in CI if objects are missing there (it skips by ruling);
-- `post_merge` in a shallow clone;
-- the Lows parked under D595.
