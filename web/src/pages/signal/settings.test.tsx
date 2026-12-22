@@ -27,15 +27,15 @@ describe("the section list", () => {
     expect(page().getByRole("heading", { level: 2 }).textContent).toBe("Thread rules");
   });
 
-  it("lists Topics and Notifications only for a reader", () => {
+  it("lists Groups, Topics and Notifications for a reader", () => {
     show("/signal/reader/settings/notifications");
     const items = within(tabs()).getAllByRole("tab");
-    expect(items.map((t) => t.textContent)).toEqual(["Topics", "Notifications"]);
-    expect(items.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    expect(items.map((t) => t.textContent)).toEqual(["Groups", "Topics", "Notifications"]);
+    expect(items.map((t) => t.getAttribute("aria-selected"))).toEqual(["false", "false", "true"]);
   });
 
   it("says a reader's address for a writer's section is for writers, with no section marked", () => {
-    show("/signal/reader/settings/groups");
+    show("/signal/reader/settings/thread-rules");
     expect(page().getByRole("heading", { level: 1 }).textContent).toBe("Settings");
     expect(page().getByText("This section is for writers")).toBeTruthy();
     expect(page().queryByRole("button", { name: /Visibility/ })).toBeNull();
@@ -44,7 +44,7 @@ describe("the section list", () => {
       within(tabs())
         .getAllByRole("tab")
         .map((t) => t.getAttribute("aria-selected")),
-    ).toEqual(["false", "false"]);
+    ).toEqual(["false", "false", "false"]);
   });
 
   it("says an unknown section does not exist, with no section marked", () => {
