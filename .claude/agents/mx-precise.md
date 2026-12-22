@@ -1,7 +1,7 @@
 ---
 name: mx-precise
 description: Opus 5.5 @ high. Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash, mcp__decision-maker__LogDecision
 ---

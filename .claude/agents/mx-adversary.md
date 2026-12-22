@@ -1,7 +1,7 @@
 ---
 name: mx-adversary
 description: Opus 5.5 @ xhigh (Opus cap). Pre-merge security review, two-connection race verification, invariant tournaments. Read-only; reports findings, never edits.
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: xhigh
 tools: Read, Grep, Glob, Bash, mcp__decision-maker__LogDecision
 ---
