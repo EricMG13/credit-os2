@@ -15,7 +15,12 @@ export function DraftsList({
   reloadKey?: number;
 }) {
   const { items, status } = useSessionItemsState(sessionId, reloadKey, fetchDrafts, "drafts");
-  if (status === "error") return <p role="alert">Could not load drafts.</p>;
+  if (status === "error")
+    return (
+      <p role="alert" className="text-small text-[var(--color-error-text)]">
+        Could not load drafts.
+      </p>
+    );
   if (items.length === 0) return null;
 
   return (

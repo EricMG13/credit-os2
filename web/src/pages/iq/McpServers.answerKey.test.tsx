@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IqAdmin } from "./IqAdmin";
 import type { McpServer } from "./iq1bApi";
@@ -37,8 +37,10 @@ afterEach(() => {
 describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
   it.each([
     [409, { error: "feature_off", message: "Outside MCP is switched off." }],
+    [409, { error: "iq_unavailable", message: "IQ is switched off.", reason: "not_this_build" }],
+    [403, { error: "forbidden", message: "Admin access required." }],
     [404, { error: "not_found", message: "Not found." }],
-  ])("renders nothing on status %i", async (status, payload) => {
+  ])("hides only feature-off (%i)", async (status, payload) => {
     let calls = 0;
     mockFetch(() => {
       calls += 1;
@@ -48,7 +50,9 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
     await waitFor(() => {
       expect(calls).toBe(1);
     });
-    expect(container.firstChild).toBeNull();
+    await act(() => Promise.resolve());
+    if (payload.error === "feature_off") expect(container.firstChild).toBeNull();
+    else expect(screen.getByRole("alert")).toBeVisible();
     expect(screen.queryByRole("heading")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -78,7 +82,8 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
     await waitFor(() => {
       expect(mcpCalls).toBe(1);
     });
-    expect(screen.queryByRole("heading", { name: /mcp/i })).toBeNull();
+    await act(() => Promise.resolve());
+    expect(container.textContent).not.toMatch(/mcp/i);
     expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
   });
 

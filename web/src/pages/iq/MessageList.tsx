@@ -4,7 +4,7 @@ import type { MessageReply } from "./api";
 import type { ForkRequest } from "./iq1bApi";
 import { CopyTextButton, StructuredBody } from "./StructuredBody";
 import { ToolTimeline } from "./ToolTimeline";
-import type { MessageListProps, MessageRetryPayload } from "./workbenchTypes";
+import type { MessageListProps } from "./workbenchTypes";
 
 const REPLACED_FLAG = "file replaced";
 const TURN = "flex min-w-0 flex-col gap-2 text-[var(--cs-ink)]";
@@ -26,53 +26,14 @@ function roleLabel(message: MessageReply) {
   return "Note";
 }
 
-function retryMetadata(message: MessageReply): MessageRetryPayload {
-  return {
-    topicIds: message.pins.map(({ key }) => key),
-    skillIds: message.skillIds,
-    skillTopicId: message.skillTopicId,
-  };
-}
-
-function Sources({
-  cites,
-  owner,
-  onNavigate,
-}: {
-  cites: MessageReply["cites"];
-  owner: boolean;
-  onNavigate: MessageListProps["onNavigate"];
-}) {
-  if (!cites.length) return null;
-  return (
-    <ul aria-label="Sources cited" className="space-y-1 border-t border-border-subtle pt-2">
-      {cites.map(({ source, run, asOf }, index) => {
-        const href = owner && run ? `/r/${encodeURIComponent(run)}` : null;
-        return (
-          <li key={index} className="flex flex-wrap gap-2 wrap-anywhere text-caption text-tertiary">
-            {href ? (
-              <a
-                href={href}
-                className="font-medium text-[var(--cs-accent)] underline underline-offset-2"
-                onClick={(event) => {
-                  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                  if (!onNavigate) return;
-                  event.preventDefault();
-                  onNavigate(href);
-                }}
-              >
-                {source}
-              </a>
-            ) : (
-              <span className="font-medium">{source}</span>
-            )}
-            {run && <span>{run}</span>}
-            {asOf && <span>{asOf}</span>}
-          </li>
-        );
-      })}
-    </ul>
-  );
+function priorAnalysts(messages: readonly MessageReply[]): Map<number, MessageReply> {
+  const priors = new Map<number, MessageReply>();
+  let prior: MessageReply | undefined;
+  for (const message of messages) {
+    if (message.role === "analyst") prior = message;
+    else if (message.role === "assistant" && prior) priors.set(message.id, prior);
+  }
+  return priors;
 }
 
 export function MessageList({
@@ -90,14 +51,14 @@ export function MessageList({
   if (visible.length === 0) return null;
   const owner = viewMode === "owner";
   const fork = owner && capabilities?.fork ? onFork : undefined;
-  let analyst: MessageReply | undefined;
+  const priors = priorAnalysts(visible);
   return (
     <ol aria-label="Messages" className="flex min-w-0 flex-col gap-6">
       {visible.map((message) => {
+        const cites = !message.draft && message.cites.length > 0 ? message.cites : [];
         const isAnalyst = message.role === "analyst";
         const isAssistant = message.role === "assistant";
-        if (isAnalyst) analyst = message;
-        const prior = analyst;
+        const prior = priors.get(message.id);
         const interrupted = message.state === "interrupted";
         const retry = owner && isAssistant && interrupted && !message.isChainStep && onRetry;
         const prompt = retry ? prior?.body.trim() : undefined;
@@ -126,14 +87,6 @@ export function MessageList({
             ) : (
               <p className="whitespace-pre-wrap wrap-anywhere text-body">{message.body}</p>
             )}
-            {message.flags.includes(REPLACED_FLAG) && (
-              <p role="note" className="text-small font-medium text-[var(--color-warning-text)]">
-                A file this answer used was replaced
-              </p>
-            )}
-            {!message.draft && (
-              <Sources cites={message.cites} owner={owner} onNavigate={onNavigate} />
-            )}
             {owner && isAssistant && !message.draft && (
               <div className="flex flex-wrap items-center gap-2">
                 {message.body && <CopyTextButton text={message.body} />}
@@ -143,7 +96,11 @@ export function MessageList({
                     color="secondary"
                     isDisabled={busy}
                     onPress={() => {
-                      retry(prompt, retryMetadata(message));
+                      retry(prompt, {
+                        topicIds: message.pins.map(({ key }) => key),
+                        skillIds: message.skillIds,
+                        skillTopicId: message.skillTopicId,
+                      });
                     }}
                   >
                     Retry
@@ -165,6 +122,44 @@ export function MessageList({
                     </Button>
                   ))}
               </div>
+            )}
+            {message.flags.includes(REPLACED_FLAG) && (
+              <p role="note" className="text-small font-medium text-[var(--color-warning-text)]">
+                A file this answer used was replaced
+              </p>
+            )}
+            {cites.length > 0 && (
+              <ul
+                aria-label="Sources cited"
+                className="mt-1 flex flex-col gap-1 border-t border-[var(--cs-border)] pt-2"
+              >
+                {cites.map(({ source, run, asOf }, index) => {
+                  const href = owner && run ? `/report/${encodeURIComponent(run)}` : null;
+                  return (
+                    <li key={index} className="flex flex-wrap gap-2 text-caption text-tertiary">
+                      {href ? (
+                        <a
+                          href={href}
+                          className="wrap-anywhere font-medium text-[var(--cs-accent)] underline"
+                          onClick={(event) => {
+                            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+                              return;
+                            if (!onNavigate) return;
+                            event.preventDefault();
+                            onNavigate(href);
+                          }}
+                        >
+                          {source}
+                        </a>
+                      ) : (
+                        <span className="wrap-anywhere font-medium">{source}</span>
+                      )}
+                      {run && <span className="wrap-anywhere">{run}</span>}
+                      {asOf && <span>{asOf}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </li>
         );

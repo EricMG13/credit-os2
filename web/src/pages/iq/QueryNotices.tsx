@@ -12,7 +12,12 @@ export function QueryNotices({
   reloadKey?: number;
 }) {
   const { items, status } = useSessionItemsState(sessionId, reloadKey, fetchQueries, "queries");
-  if (status === "error") return <p role="alert">Could not load outbound queries.</p>;
+  if (status === "error")
+    return (
+      <p role="alert" className="text-small text-[var(--color-error-text)]">
+        Could not load outbound queries.
+      </p>
+    );
   if (items.length === 0) return null;
 
   return (

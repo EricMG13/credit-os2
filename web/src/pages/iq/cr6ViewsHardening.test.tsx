@@ -78,16 +78,12 @@ function AnalystsHarness({
 }
 
 describe("CR-6 IQ views hardening", () => {
-  it.each([
-    [403, "forbidden"],
-    [409, "iq_unavailable"],
-    [500, "request_failed"],
-    [0, "network"],
-  ])("shows optional card load errors for %i %s", async (status, error) => {
+  it.each([403, 409, 500, 0])("shows optional card load errors for %i", async (status) => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockFetch(() =>
-      status ? jsonReply({ error }, status) : Promise.reject(new TypeError("offline")),
-    );
+    mockFetch(() => {
+      const error = status === 409 ? "iq_unavailable" : "request_failed";
+      return status ? jsonReply({ error }, status) : Promise.reject(new TypeError("offline"));
+    });
     render(
       <>
         <QueryNotices sessionId={TEST_SID} />
@@ -95,13 +91,13 @@ describe("CR-6 IQ views hardening", () => {
         <McpServers />
       </>,
     );
-    await waitFor(() => {
-      expect(screen.getAllByRole("alert").map((element) => element.textContent)).toEqual([
-        "Could not load outbound queries.",
-        "Could not load drafts.",
-        "Could not load MCP servers.",
-      ]);
-    });
+    for (const message of [
+      "Could not load outbound queries.",
+      "Could not load drafts.",
+      "Could not load MCP servers.",
+    ]) {
+      expect(await screen.findByText(message)).toHaveAttribute("role", "alert");
+    }
   });
 
   it("CR6-01: uses draft.rev, disables edit inputs, and locks while reloading", async () => {

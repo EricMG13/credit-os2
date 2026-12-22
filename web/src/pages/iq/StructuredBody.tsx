@@ -1,13 +1,15 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, memo, useMemo, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { parseStructuredText } from "./structuredText";
 import type { Block, Inline } from "./structuredText";
 import type { StructuredBodyProps, ViewMode } from "./workbenchTypes";
 
-const PROSE = "whitespace-pre-wrap wrap-anywhere";
+const PROSE = "whitespace-pre-wrap wrap-anywhere text-body";
 const HEADINGS = { h2: "text-h3", h3: "text-h4", h4: "text-body" };
 const CELL = "border-b border-[var(--cs-border)] px-3 py-2 align-top whitespace-nowrap";
 const SCROLL = "overflow-x-auto focus-visible:outline-2 focus-visible:outline-[var(--cs-accent)]";
+const CODE_SCROLL = `${SCROLL} py-1 text-small`;
+const SCROLL_ROLE = "region";
 
 export function CopyTextButton({ text }: { text: string }) {
   const [feedback, setFeedback] = useState<{ text: string; copied: boolean }>();
@@ -50,7 +52,7 @@ function renderInline(nodes: Inline[]) {
 function Table({ block }: { block: Extract<Block, { kind: "table" }> }) {
   const { header, rows, align } = block;
   return (
-    <div role="region" aria-label="Answer table" tabIndex={0} className={SCROLL}>
+    <div role={SCROLL_ROLE} aria-label="Answer table" tabIndex={0} className={SCROLL}>
       <table className="min-w-full text-small tabular-nums">
         <thead className="bg-[var(--cs-surface-muted)]">
           <tr>
@@ -96,14 +98,17 @@ function renderBlock(block: Block, viewMode: ViewMode) {
         </blockquote>
       );
     case "list": {
-      const List = block.start === undefined ? "ul" : "ol";
-      const marker = List === "ul" ? "list-disc" : "list-decimal";
-      return (
-        <List start={block.start} className={`${marker} space-y-1 ps-6`}>
-          {block.items.map((item, index) => (
-            <li key={index}>{renderInline(item)}</li>
-          ))}
-        </List>
+      const items = block.items.map(({ depth, content }, index) => (
+        <li key={index} style={{ marginInlineStart: `${String(depth)}rem` }}>
+          {renderInline(content)}
+        </li>
+      ));
+      return block.start === undefined ? (
+        <ul className="list-disc space-y-1 ps-6">{items}</ul>
+      ) : (
+        <ol start={block.start} className="list-decimal space-y-1 ps-6">
+          {items}
+        </ol>
       );
     }
     case "table":
@@ -111,11 +116,13 @@ function renderBlock(block: Block, viewMode: ViewMode) {
     case "code":
       return (
         <div className="min-w-0 rounded-lg bg-[var(--cs-surface-muted)] px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
-            {block.language && <span className="wrap-anywhere">{block.language}</span>}
-            {viewMode === "owner" && <CopyTextButton text={block.text} />}
-          </div>
-          <pre className={`${SCROLL} py-1 text-small`}>
+          {(block.language || viewMode === "owner") && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-caption">
+              {block.language && <span className="wrap-anywhere">{block.language}</span>}
+              {viewMode === "owner" && <CopyTextButton text={block.text} />}
+            </div>
+          )}
+          <pre role={SCROLL_ROLE} aria-label="Code block" tabIndex={0} className={CODE_SCROLL}>
             <code>{block.text}</code>
           </pre>
         </div>
@@ -125,13 +132,14 @@ function renderBlock(block: Block, viewMode: ViewMode) {
   }
 }
 
-export function StructuredBody({ body, viewMode = "admin-audit" }: StructuredBodyProps) {
+export const StructuredBody = memo(function StructuredBody(props: StructuredBodyProps) {
+  const { body, viewMode = "admin-audit" } = props;
   const blocks = useMemo(() => parseStructuredText(body), [body]);
   return (
-    <div className="flex min-w-0 flex-col gap-3 wrap-anywhere text-body [content-visibility:auto]">
+    <div className="flex min-w-0 flex-col gap-3 wrap-anywhere text-body">
       {blocks.map((block, index) => (
         <Fragment key={index}>{renderBlock(block, viewMode)}</Fragment>
       ))}
     </div>
   );
-}
+});

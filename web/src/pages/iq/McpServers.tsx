@@ -39,7 +39,7 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
       },
       (err: unknown) => {
         if (controller.signal.aborted) return;
-        setLoadError(!featureOff(err) && !(err instanceof Iq1bError && err.status === 404));
+        setLoadError(!featureOff(err));
         setServers(null);
       },
     );
@@ -95,7 +95,12 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
   }
 
   if (readOnly) return null;
-  if (loadError) return <section role="alert">Could not load MCP servers.</section>;
+  if (loadError)
+    return (
+      <p role="alert" className="text-small text-[var(--color-error-text)]">
+        Could not load MCP servers.
+      </p>
+    );
   if (servers === null) return null;
 
   const textInputs = [

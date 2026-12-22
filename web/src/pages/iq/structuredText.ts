@@ -3,13 +3,14 @@ type Alignment = "left" | "center" | "right";
 export type Block =
   | { kind: "paragraph" | "quote"; content: Inline[] }
   | { kind: "heading"; level: "h2" | "h3" | "h4"; content: Inline[] }
-  | { kind: "list"; start?: number; items: Inline[][] }
+  | { kind: "list"; start?: number; items: { depth: number; content: Inline[] }[] }
   | { kind: "table"; header: Inline[][]; align: Alignment[]; rows: Inline[][][] }
   | { kind: "code"; language: string; text: string }
   | { kind: "rule" };
 
-const INLINE =
-  /`([^`\n]+)`|<\/?[A-Za-z][^<>\n]*>|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*|\*(?=\S)([^*\n]+?)(?<=\S)\*/g;
+const LITERAL_OR_BOLD = /`([^`\n]+)`|<\/?[A-Za-z][^<>\n]*>|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*/;
+const ITALIC = /(?<![\p{L}\p{N}_*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\p{L}\p{N}_*])/u;
+const INLINE = new RegExp(`${LITERAL_OR_BOLD.source}|${ITALIC.source}`, "gu");
 const LINE_BREAK = /\r\n?|\n/;
 const HEADING = /^\s*(#{1,6})\s+(\S.*)$/;
 const FENCE = /^\s*(`{3,})([^`]*)$/;
@@ -17,15 +18,15 @@ const FENCE_CLOSE = /^`+$/;
 const SPACE = /\s+/;
 const QUOTE = /^\s*>[ \t]?(.*)$/;
 const RULE = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
-const LIST = /^\s*(?:([-+*])|(\d{1,9})[.)])[ \t]+(\S.*)$/;
-const ALIGNMENT = /^:?-{3,}:?$/;
+const LIST = /^([ \t]*)(?:[-+*]|(\d{1,9})[.)])[ \t]+(\S.*)$/;
+const ALIGNMENT = /^:?-+:?$/;
 const TABLE_TOKEN = /\\[\\|]|`[^`]+`|\|/g;
 
 function inline(value: string): Inline[] {
   const nodes: Inline[] = [];
   let cursor = 0;
   for (const match of value.matchAll(INLINE)) {
-    const { 0: token, 1: code, 2: bold, 3: italic, index = 0 } = match;
+    const { 0: token, 1: code, 2: bold, 3: italic, index } = match;
     if (index > cursor) nodes.push({ kind: "text", text: value.slice(cursor, index) });
     if (code !== undefined) nodes.push({ kind: "code", text: code });
     else if (bold !== undefined) nodes.push({ kind: "bold", text: bold });
@@ -42,7 +43,7 @@ function tableCells(line: string): string[] {
   const cells: string[] = [];
   let cell = "";
   let cursor = 0;
-  for (const { 0: token, index = 0 } of value.matchAll(TABLE_TOKEN)) {
+  for (const { 0: token, index } of value.matchAll(TABLE_TOKEN)) {
     cell += value.slice(cursor, index);
     cursor = index + token.length;
     if (token === "|") {
@@ -73,8 +74,8 @@ function readTable(lines: string[], start: number, line: string): [Block, number
     const row = lines[end];
     if (!row?.includes("|") || HEADING.test(row)) break;
     const cells = tableCells(row);
-    if (cells.length !== header.length) break;
-    rows.push(cells.map(inline));
+    if (cells.length > header.length) break;
+    rows.push(header.map((_, index) => inline(cells[index] ?? "")));
   }
   return [{ kind: "table", header: header.map(inline), align, rows }, end];
 }
@@ -99,12 +100,13 @@ function readBlock(lines: string[], start: number, line: string): [Block, number
   }
   const list = LIST.exec(line);
   if (list) {
-    const items: Inline[][] = [];
+    const items: Extract<Block, { kind: "list" }>["items"] = [];
     let end = start;
     while (end < lines.length && !RULE.test(lines[end] ?? "")) {
       const item = LIST.exec(lines[end] ?? "");
       if (!item?.[3] || Boolean(item[2]) !== Boolean(list[2])) break;
-      items.push(inline(item[3]));
+      const indent = item[1]?.replaceAll("\t", "    ").length ?? 0;
+      items.push({ depth: Math.min(Math.floor(indent / 2), 4), content: inline(item[3]) });
       end += 1;
     }
     return [{ kind: "list", items, start: list[2] ? Number(list[2]) : undefined }, end];

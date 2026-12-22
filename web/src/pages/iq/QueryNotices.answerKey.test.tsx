@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueryNotice } from "./iq1bApi";
 import { QueryNotices } from "./QueryNotices";
@@ -62,8 +62,7 @@ describe("QueryNotices (1b-8b-1, 1B-3, D1218, D1474)", () => {
     rerender(<QueryNotices sessionId={SID} />);
     expect(await screen.findByText("Web search: leverage")).toBeVisible();
     rerender(<QueryNotices sessionId={SID_404} />);
-    await waitFor(() => {
-      expect(container.firstChild).toBeNull();
-    });
+    await act(() => Promise.resolve());
+    expect(container.firstChild).toBeNull();
   });
 });

@@ -21,13 +21,9 @@ const LIST = "mx-3 mb-2 space-y-2 border-s border-border-subtle ps-3 text-captio
 
 function groupTools(events: ToolTimelineProps["events"]): ToolEventGroup[] {
   const groups = new Map<string, ToolEventGroup>();
-  for (const { seqKey, toolName, phase, outcome, at } of events) {
+  for (const { seqKey, toolName, phase, outcome } of events) {
     const group: ToolEventGroup = groups.get(seqKey) ?? { seqKey, toolName, status: "running" };
-    if (phase === "start") group.startedAt = at;
-    else if (outcome !== null) {
-      group.endedAt = at;
-      group.status = outcome;
-    }
+    if (phase === "end" && outcome !== null) group.status = outcome;
     groups.set(seqKey, group);
   }
   return [...groups.values()];

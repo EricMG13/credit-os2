@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftsList, SANDBOX_NOT_CHECKED } from "./DraftsList";
 import type { DraftItem, IqLabel } from "./iq1bApi";
@@ -71,8 +71,7 @@ describe("DraftsList (1b-8b-1, PD-12, D1218, D1474)", () => {
     rerender(<DraftsList sessionId={SID} />);
     expect(await screen.findByText("memo.md")).toBeVisible();
     rerender(<DraftsList sessionId={SID_404} />);
-    await waitFor(() => {
-      expect(container.firstChild).toBeNull();
-    });
+    await act(() => Promise.resolve());
+    expect(container.firstChild).toBeNull();
   });
 });

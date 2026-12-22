@@ -25,13 +25,10 @@ it("hides activity in audit and collapses live, paired and tail-only tool calls"
     phase: "end",
     outcome: "capped",
   };
-  const toolEventsByMessageId = new Map([[4, [tail, start]]]);
-  const { container, rerender } = render(
-    <MessageList messages={messages} toolEventsByMessageId={toolEventsByMessageId} />,
-  );
+  const props = { messages, toolEventsByMessageId: new Map([[4, [tail, start]]]) };
+  const { container, rerender } = render(<MessageList {...props} />);
   expect(screen.queryByText("Read findings")).toBeNull();
-  const props = { messages, toolEventsByMessageId, viewMode: "owner" } as const;
-  rerender(<MessageList {...props} />);
+  rerender(<MessageList {...props} viewMode="owner" />);
   const live = screen.getByRole("button", { name: "Tools running" });
   expect(live).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText("Running")).toBeVisible();
@@ -39,7 +36,8 @@ it("hides activity in audit and collapses live, paired and tail-only tool calls"
   expect(container).not.toHaveTextContent(/opaque-/);
 
   const end = { ...start, id: 3, phase: "end", outcome: "ok" } as const;
-  rerender(<MessageList {...props} toolEventsByMessageId={new Map([[4, [tail, start, end]]])} />);
+  const finished = new Map([[4, [tail, start, end]]]);
+  rerender(<MessageList messages={messages} viewMode="owner" toolEventsByMessageId={finished} />);
   const toggle = screen.getByRole("button", { name: "Used 2 tools" });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByText("Read findings")).not.toBeVisible();
