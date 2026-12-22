@@ -6,10 +6,13 @@ import { StructuredBody } from "./StructuredBody";
 
 installIqTestCleanup();
 
+const formulas =
+  "Coverage = 4*2 + 5*3\n4 *2 + 5* 3\n2**3 + 4**5\n" +
+  "(a+b)*(c+d) + (e+f)*(g+h)\n5%*(1+g) + 3%*(1+h)";
 const body = [
-  "## Bottom line\r\n<b>x</b>\r\n\r\nCoverage = 4*2 + 5*3",
-  "- **Leverage** rose\r\n  - *Liquidity* fell\r\n3. Read `footnote`",
-  "\r\n| Metric | Q3 |\r\n|:--|--:|\r\nNet \\| leverage | 4.2x\r\nCash |\r\n",
+  `## Bottom line\r\n<b>x</b>\r\n\r\n${formulas}`,
+  "- **Leverage** rose\r\n  - *Liquidity* fell\r\n3. Read `footnote`\r\n  1. Child\r\n4. Next",
+  "\r\n| Metric | Q3 |\r\n|:--|--:|\r\nNet \\| leverage | 4.2x\r\nCash |\r\n- Debt | 8",
   "> Figures as reported\r\n---\r\n```text\r\ncash = 42\r\n```",
 ].join("\r\n");
 
@@ -17,18 +20,21 @@ it("renders structured answers and displays literal HTML as exact text", () => {
   const { container } = render(<StructuredBody body={body} />);
   expect(screen.getByRole("heading", { level: 2, name: "Bottom line" })).toBeVisible();
   expect(screen.getByText("<b>x</b>").textContent).toBe("<b>x</b>");
-  expect(screen.getByText("Coverage = 4*2 + 5*3").textContent).toBe("Coverage = 4*2 + 5*3");
+  expect(screen.getByText(formulas, { normalizer: (text) => text }).textContent).toBe(formulas);
   expect(container.querySelector("b")).toBeNull();
   expect(screen.getByText("Leverage", { selector: "ul strong" })).toBeVisible();
   expect(screen.getByText("Liquidity", { selector: "ul em" })).toBeVisible();
   expect(screen.getByText("fell")).toHaveStyle({ marginInlineStart: "1rem" });
   expect(container.querySelector("ol")).toHaveAttribute("start", "3");
+  const numbers = Array.from(container.querySelectorAll("ol li"), (li) => li.getAttribute("value"));
+  expect(numbers).toEqual(["3", "1", "4"]);
   expect(screen.getByText("footnote", { selector: "ol code" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Answer table" })).toHaveClass("overflow-x-auto");
   expect(screen.getByRole("table")).toHaveClass("tabular-nums");
   expect(screen.getByRole("cell", { name: "Net | leverage" })).toBeVisible();
   expect(screen.getByRole("cell", { name: "4.2x" })).toHaveStyle({ textAlign: "right" });
   expect(screen.getByRole("cell", { name: "" })).toBeEmptyDOMElement();
+  expect(screen.getByText("Debt | 8", { selector: "li" })).toBeVisible();
   expect(screen.getByText("Figures as reported", { selector: "blockquote" })).toBeVisible();
   expect(screen.getByRole("separator")).toBeVisible();
   expect(screen.getByText("cash = 42", { selector: "pre code" })).toBeVisible();
@@ -77,8 +83,7 @@ it("defaults to audit and gates copy, citations, retries and forks on the owner 
   expect(props.onFork).toHaveBeenCalledWith({ kind: "edit", sourceMessageId: 1 });
   fireEvent.click(screen.getByRole("button", { name: "Branch" }));
   expect(props.onFork).toHaveBeenCalledWith({ kind: "branch", afterEventId: "event-ref" });
-  const copies = screen.getAllByRole("button", { name: "Copy" });
-  for (const copy of copies) fireEvent.click(copy);
+  for (const copy of screen.getAllByRole("button", { name: "Copy" })) fireEvent.click(copy);
   expect(writeText.mock.calls).toEqual([["cash = 42"], [body]]);
   expect(await screen.findAllByRole("button", { name: "Copied" })).toHaveLength(2);
 

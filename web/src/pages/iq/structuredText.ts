@@ -3,14 +3,15 @@ type Alignment = "left" | "center" | "right";
 export type Block =
   | { kind: "paragraph" | "quote"; content: Inline[] }
   | { kind: "heading"; level: "h2" | "h3" | "h4"; content: Inline[] }
-  | { kind: "list"; start?: number; items: { depth: number; content: Inline[] }[] }
+  | { kind: "list"; start?: number; items: { depth: number; num?: number; content: Inline[] }[] }
   | { kind: "table"; header: Inline[][]; align: Alignment[]; rows: Inline[][][] }
   | { kind: "code"; language: string; text: string }
   | { kind: "rule" };
 
-const LITERAL_OR_BOLD = /`([^`\n]+)`|<\/?[A-Za-z][^<>\n]*>|\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*/;
-const ITALIC = /(?<![\p{L}\p{N}_*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\p{L}\p{N}_*])/u;
-const INLINE = new RegExp(`${LITERAL_OR_BOLD.source}|${ITALIC.source}`, "gu");
+const LITERAL = /`([^`\n]+)`|<\/?[A-Za-z][^<>\n]*>/;
+const OPEN = /(?<![\p{L}\p{N}_*)\]}%])(\*\*?)(?![\s*]|(?<=\p{N}[^\S\r\n]+\*{1,2})\p{N})/u;
+const CLOSE = /(?![\p{L}\p{N}_*([{%]|(?<=\p{N}\*{1,2})[^\S\r\n]+\p{N})/u;
+const INLINE = RegExp(`${LITERAL.source}|${OPEN.source}([^*\\n]+)(?<!\\s)\\2${CLOSE.source}`, "gu");
 const LINE_BREAK = /\r\n?|\n/;
 const HEADING = /^\s*(#{1,6})\s+(\S.*)$/;
 const FENCE = /^\s*(`{3,})([^`]*)$/;
@@ -26,12 +27,10 @@ function inline(value: string): Inline[] {
   const nodes: Inline[] = [];
   let cursor = 0;
   for (const match of value.matchAll(INLINE)) {
-    const { 0: token, 1: code, 2: bold, 3: italic, index } = match;
+    const { 0: token, 1: code, 2: marker, 3: emphasis, index } = match;
     if (index > cursor) nodes.push({ kind: "text", text: value.slice(cursor, index) });
-    if (code !== undefined) nodes.push({ kind: "code", text: code });
-    else if (bold !== undefined) nodes.push({ kind: "bold", text: bold });
-    else if (italic !== undefined) nodes.push({ kind: "italic", text: italic });
-    else nodes.push({ kind: "text", text: token });
+    if (emphasis) nodes.push({ kind: marker === "**" ? "bold" : "italic", text: emphasis });
+    else nodes.push({ kind: code ? "code" : "text", text: code ?? token });
     cursor = index + token.length;
   }
   if (cursor < value.length) nodes.push({ kind: "text", text: value.slice(cursor) });
@@ -72,7 +71,8 @@ function readTable(lines: string[], start: number, line: string): [Block, number
   let end = start + 2;
   for (; end < lines.length; end += 1) {
     const row = lines[end];
-    if (!row?.includes("|") || HEADING.test(row)) break;
+    if (!row?.includes("|") || HEADING.test(row) || LIST.test(row)) break;
+    if (QUOTE.test(row) || FENCE.test(row)) break;
     const cells = tableCells(row);
     if (cells.length > header.length) break;
     rows.push(header.map((_, index) => inline(cells[index] ?? "")));
@@ -106,7 +106,8 @@ function readBlock(lines: string[], start: number, line: string): [Block, number
       const item = LIST.exec(lines[end] ?? "");
       if (!item?.[3] || Boolean(item[2]) !== Boolean(list[2])) break;
       const indent = item[1]?.replaceAll("\t", "    ").length ?? 0;
-      items.push({ depth: Math.min(Math.floor(indent / 2), 4), content: inline(item[3]) });
+      const num = item[2] ? Number(item[2]) : undefined;
+      items.push({ depth: Math.min(Math.floor(indent / 2), 4), num, content: inline(item[3]) });
       end += 1;
     }
     return [{ kind: "list", items, start: list[2] ? Number(list[2]) : undefined }, end];

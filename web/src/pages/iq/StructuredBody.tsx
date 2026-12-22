@@ -98,8 +98,8 @@ function renderBlock(block: Block, viewMode: ViewMode) {
         </blockquote>
       );
     case "list": {
-      const items = block.items.map(({ depth, content }, index) => (
-        <li key={index} style={{ marginInlineStart: `${String(depth)}rem` }}>
+      const items = block.items.map(({ depth, num, content }, index) => (
+        <li key={index} value={num} style={{ marginInlineStart: `${String(depth)}rem` }}>
           {renderInline(content)}
         </li>
       ));

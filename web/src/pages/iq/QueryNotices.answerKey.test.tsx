@@ -62,7 +62,11 @@ describe("QueryNotices (1b-8b-1, 1B-3, D1218, D1474)", () => {
     rerender(<QueryNotices sessionId={SID} />);
     expect(await screen.findByText("Web search: leverage")).toBeVisible();
     rerender(<QueryNotices sessionId={SID_404} />);
-    await act(() => Promise.resolve());
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
     expect(container.firstChild).toBeNull();
   });
 });

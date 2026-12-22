@@ -71,7 +71,11 @@ describe("DraftsList (1b-8b-1, PD-12, D1218, D1474)", () => {
     rerender(<DraftsList sessionId={SID} />);
     expect(await screen.findByText("memo.md")).toBeVisible();
     rerender(<DraftsList sessionId={SID_404} />);
-    await act(() => Promise.resolve());
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
     expect(container.firstChild).toBeNull();
   });
 });

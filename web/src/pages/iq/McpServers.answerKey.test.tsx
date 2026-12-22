@@ -19,6 +19,10 @@ const urlOf = (i: RequestInfo | URL) =>
   typeof i === "string" ? i : i instanceof URL ? i.href : i.url;
 const json = (data: unknown, status = 200) => Promise.resolve(Response.json(data, { status }));
 const mockFetch = (fn: typeof fetch) => vi.stubGlobal("fetch", vi.fn<typeof fetch>(fn));
+const settle = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
 
 function deferred() {
   let resolve!: (r: Response | PromiseLike<Response>) => void;
@@ -40,7 +44,7 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
     [409, { error: "iq_unavailable", message: "IQ is switched off.", reason: "not_this_build" }],
     [403, { error: "forbidden", message: "Admin access required." }],
     [404, { error: "not_found", message: "Not found." }],
-  ])("hides only feature-off (%i)", async (status, payload) => {
+  ])("handles MCP list refusals (%i)", async (status, payload) => {
     let calls = 0;
     mockFetch(() => {
       calls += 1;
@@ -50,9 +54,11 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
     await waitFor(() => {
       expect(calls).toBe(1);
     });
-    await act(() => Promise.resolve());
-    if (payload.error === "feature_off") expect(container.firstChild).toBeNull();
-    else expect(screen.getByRole("alert")).toBeVisible();
+    await act(settle);
+    if (status === 404 || payload.error === "feature_off") {
+      expect(container.firstChild).toBeNull();
+      expect(container.textContent).not.toMatch(/mcp/i);
+    } else expect(await screen.findByRole("alert")).toBeVisible();
     expect(screen.queryByRole("heading")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -82,7 +88,7 @@ describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
     await waitFor(() => {
       expect(mcpCalls).toBe(1);
     });
-    await act(() => Promise.resolve());
+    await act(settle);
     expect(container.textContent).not.toMatch(/mcp/i);
     expect(container.textContent).not.toMatch(NO_SPEND_MONEY);
   });

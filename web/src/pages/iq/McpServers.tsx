@@ -1,8 +1,14 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { approveMcpServer, Iq1bError, listMcpServers, removeMcpServer } from "./iq1bApi";
-import type { IqLabel, McpServer } from "./iq1bApi";
+import {
+  approveMcpServer,
+  Iq1bError,
+  listMcpServers,
+  removeMcpServer,
+  type IqLabel,
+  type McpServer,
+} from "./iq1bApi";
 
 const LABEL_CLS = "flex flex-col gap-1 text-caption text-text-small-strong";
 const HEAD_ROW = "border-b border-[var(--cs-border)] text-caption text-text-small-strong";
@@ -39,7 +45,7 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
       },
       (err: unknown) => {
         if (controller.signal.aborted) return;
-        setLoadError(!featureOff(err));
+        setLoadError(!featureOff(err) && !(err instanceof Iq1bError && err.status === 404));
         setServers(null);
       },
     );
@@ -94,14 +100,13 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
     setSubmittingIds((prev) => new Set([...prev].filter((item) => item !== row.id)));
   }
 
-  if (readOnly) return null;
-  if (loadError)
+  if (!readOnly && loadError)
     return (
       <p role="alert" className="text-small text-[var(--color-error-text)]">
         Could not load MCP servers.
       </p>
     );
-  if (servers === null) return null;
+  if (readOnly || servers === null) return null;
 
   const textInputs = [
     ["Name", name, "filings", "text", "w-40", setName],
