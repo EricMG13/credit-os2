@@ -49,7 +49,7 @@ from deploy_workflow.model.turn import (
     load_json,
     turn_from_json,
 )
-from deploy_workflow.platform_io import flags, regular_open
+from deploy_workflow.platform_io import flags, regular_open, runtime_asset_dir
 
 ReplyKind = Literal["ok", "not_sent", "sent_known", "sent_usage", "sent_unknown"]
 _ERROR_KINDS: tuple[str, ...] = ("not_sent", "sent_known", "sent_usage", "sent_unknown")
@@ -68,7 +68,7 @@ KEY_VARIABLES: Mapping[str, str] = {
 }
 COPILOT_RUNTIME_VARIABLE = "COPILOT_CLI_PATH"
 COPILOT_GH_LOGIN_VARIABLE = "COPILOT_USE_GH_LOGIN"  # exactly "1": use the gh CLI login
-LIVE_RULINGS_ROOT = Path(__file__).resolve().parents[3] / "docs" / "rulings"
+LIVE_RULINGS_ROOT = runtime_asset_dir("docs/rulings")
 _REFLECTED_RAW = b'"[redacted]"'
 _UNPARSABLE_RAW = b'"[withheld: UnparsableReply]"'
 _PAUSE_LIFT = "live-provider-pause"

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from deploy_workflow.owners.cpos_launch_methods import judged_instruction_contains
+from deploy_workflow.platform_io import runtime_asset_path
 from deploy_workflow.prose_checks import ISO_4217
 
 _LOG = logging.getLogger(__name__)
@@ -108,19 +109,21 @@ def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def registered(root: Path = ROOT) -> dict[str, str]:
+def registered(root: Path | None = None) -> dict[str, str]:
     """The sha256 `manifest.json` registers for each archive path."""
-    data = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    manifest = runtime_asset_path(MANIFEST, root=ROOT if root is None else root)
+    data = json.loads(manifest.read_text(encoding="utf-8"))
     return {entry["archive_path"]: entry["sha256"] for entry in data["files"]}
 
 
-def _verified(root: Path, path: str, hashes: dict[str, str]) -> bytes:
+def _verified(root: Path, path: str, hashes: dict[str, str]) -> tuple[Path, bytes]:
     if path not in hashes:
         raise ScriptRefused(f"{path} is not registered in {MANIFEST}")
-    raw = (root / path).read_bytes()
+    source = runtime_asset_path(path, root=root)
+    raw = source.read_bytes()
     if _sha(raw) != hashes[path]:
         raise ScriptRefused(f"{path}: its bytes are not the registered ones ({hashes[path][:12]})")
-    return raw
+    return source, raw
 
 
 @contextmanager
@@ -150,22 +153,25 @@ def _execute(name: str, file: Path, raw: bytes) -> types.ModuleType:
     return module
 
 
-def load(path: str, root: Path = ROOT) -> Loaded:
+def load(path: str, root: Path | None = None) -> Loaded:
     """Execute the registered script at ``path`` (an archive path) from its verified bytes, with
     the shared modules it imports by name; refuse any file whose bytes are not registered."""
+    root = ROOT if root is None else root
     hashes = registered(root)
     shared = {name: _verified(root, f"{SHARED}{name}.py", hashes) for name in SHARED_MODULES}
-    own = _verified(root, path, hashes)
+    source, own = _verified(root, path, hashes)
     name = f"_method_script_{Path(path).stem}"
     with _LOCK, _isolated((*SHARED_MODULES, name)):
-        modules = {n: _execute(n, root / f"{SHARED}{n}.py", raw) for n, raw in shared.items()}
-        script = _execute(name, root / path, own)
+        modules = {n: _execute(n, *verified) for n, verified in shared.items()}
+        script = _execute(name, source, own)
     return Loaded(script, modules["cp_tables"], _sha(own))
 
 
-@cache
+_load_cached = cache(load)
+
+
 def _loaded(path: str) -> Loaded:
-    return load(path)
+    return _load_cached(path, ROOT)
 
 
 # --- reading a register -------------------------------------------------------------------------

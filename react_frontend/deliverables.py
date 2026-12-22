@@ -35,6 +35,7 @@ from deploy_workflow import (
 )
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.platform_io import RuntimeAssetEscape, runtime_asset_dir
 from deploy_workflow.run_start import reference_portfolio
 from deploy_workflow.run_start.submissions import Refused as NoRunStore
 
@@ -239,20 +240,29 @@ def _feed_asset(hasher: Any, path: Path) -> None:
         hasher.update(b"MISS" if data is None else hashlib.sha256(data).digest())
 
 
-def _cache_key(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> str:
+def _cache_key(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> str | None:
     """The run's fingerprint, the resolved bundle folder (the default one when none is given) and
     the state of every asset the page inlines, so an edited or replaced asset never serves stale."""
-    root = credit_snapshot_html.default_project_root() / "web"
-    effective = assets_dir if assets_dir is not None else root / "dist" / "snapshot-assets"
+    root = credit_snapshot_html.default_project_root()
+    try:
+        public = runtime_asset_dir("web/public", root=root)
+        effective = (
+            assets_dir
+            if assets_dir is not None
+            else runtime_asset_dir("web/dist/snapshot-assets", root=root)
+        )
+    except RuntimeAssetEscape:
+        # Leave the refusal to the renderer and bypass cached pages.
+        return None
     hasher = hashlib.sha256()
     for asset in (
         effective,
         effective / "snapshot.js",
         effective / "snapshot.css",
-        root / "public",
-        root / "public" / "symbol.svg",
-        root / "public" / "fonts",
-        *(root / "public" / "fonts" / name for _, name, _, _ in credit_snapshot_html.FONT_FILES),
+        public,
+        public / "symbol.svg",
+        public / "fonts",
+        *(public / "fonts" / name for _, name, _, _ in credit_snapshot_html.FONT_FILES),
     ):
         _feed_asset(hasher, asset)
     return f"{_run_fingerprint(run)}:{effective.resolve()}:{hasher.hexdigest()}"
@@ -296,6 +306,8 @@ def _cached_report(run: credit_snapshot.SnapshotRun, *, assets_dir: Path | None 
         digest = _cache_key(run, assets_dir)
     except TypeError as error:
         _LOG.warning("credit snapshot fingerprint skipped (%s); building uncached", error)
+        digest = None
+    if digest is None:
         with _BUILD_SEMAPHORE:
             return _build_html(run, assets_dir)
 

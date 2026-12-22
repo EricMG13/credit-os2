@@ -68,6 +68,7 @@ from deploy_workflow.library_index import (
     without_reader_lead,
 )
 from deploy_workflow.owners import cpos_forecast
+from deploy_workflow.platform_io import logical_asset_key, runtime_asset_dir
 from deploy_workflow.run_events import read_events
 
 FILES = "/files/"
@@ -697,12 +698,19 @@ def _method_inputs() -> tuple[library_index.MethodText, library_index.MethodHead
 
 def _method_digest(method: tuple[library_index.MethodText, library_index.MethodHeadings]) -> str:
     text, headings = method
-    paths = [(STORE_ROOT / "catalog.json"), Path(method_specs.__file__)]
+    paths = {
+        "src/deploy_workflow/credit_os/catalog.json": STORE_ROOT / "catalog.json",
+        "src/deploy_workflow/method_specs.py": Path(method_specs.__file__),
+    }
     for folder in ("docs/reuse/selected-methods", "src/deploy_vii/methods", "prompts"):
-        paths.extend(p for p in (ROOT / folder).rglob("*.md") if p.is_file())
+        directory = runtime_asset_dir(folder, root=ROOT)
+        paths.update(
+            (logical_asset_key(path, root=ROOT), path)
+            for path in directory.rglob("*.md")
+            if path.is_file()
+        )
     files = [
-        (p.relative_to(ROOT).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())
-        for p in sorted(set(paths))
+        (key, hashlib.sha256(paths[key].read_bytes()).hexdigest()) for key in sorted(paths, key=Path)
     ]
     effective = [(name, text(name), headings(name)) for name in sorted(method_specs.METHODS)]
     return _digest([files, effective])

@@ -1,0 +1,202 @@
+"""The Work-PC asset layout, using retained repository files and a synthetic Snapshot build."""
+
+import hashlib
+import json
+import shutil
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from deploy_workflow import credit_snapshot_html, method_scripts, method_specs, update_library
+from deploy_workflow.credit_snapshot import SnapshotRun
+from deploy_workflow.inbox import startup
+from deploy_workflow.model import adapter
+from deploy_workflow.platform_io import (
+    RUNTIME_ASSET_MANIFEST,
+    iter_runtime_files,
+    logical_asset_key,
+    project_root,
+    runtime_asset_dir,
+    runtime_asset_path,
+)
+from react_frontend import deliverables
+
+ROOT = Path(__file__).resolve().parents[1]
+ARCHIVE = "docs/reuse/selected-methods"
+MANIFEST = f"{ARCHIVE}/manifest.json"
+METHOD_DIRS = (ARCHIVE, "src/deploy_vii/methods", "prompts")
+RULING = "docs/rulings/2026-11-11-run-start-submit.md"
+
+
+def test_bundle_precedence_and_checkout_fallback(tmp_path: Path) -> None:
+    assert project_root() == ROOT
+    root = tmp_path.resolve()
+    checkout = root / MANIFEST
+    checkout.parent.mkdir(parents=True)
+    checkout.write_text("checkout", encoding="utf-8")
+
+    assert runtime_asset_path(MANIFEST, root=root) == checkout
+    assert runtime_asset_dir(ARCHIVE, root=root) == checkout.parent
+
+    bundled = root / "_runtime_assets" / MANIFEST
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text("bundle", encoding="utf-8")
+
+    assert runtime_asset_path(Path(MANIFEST), root=root) == bundled
+    assert runtime_asset_dir(ARCHIVE, root=root) == bundled.parent
+    assert runtime_asset_path(r"docs\reuse\selected-methods\manifest.json", root=root) == bundled
+    assert logical_asset_key(bundled, root=root) == MANIFEST
+    assert logical_asset_key(checkout, root=root) == MANIFEST
+    assert list(iter_runtime_files(root=root)) == [(MANIFEST, bundled)]
+
+
+def test_directory_lookup_falls_back_when_bundled_path_is_a_file(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    checkout = root / "web/public"
+    checkout.mkdir(parents=True)
+    bundled = root / "_runtime_assets/web/public"
+    bundled.parent.mkdir(parents=True)
+    bundled.touch()
+
+    assert runtime_asset_dir("web/public", root=root) == checkout
+    assert runtime_asset_path("web/public", root=root) == bundled
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ["", ".", "../secret", "/etc/passwd", "a/../b", r"a\..\b", "C:secret", r"C:\secret", "\0"],
+)
+def test_invalid_relative_asset_is_refused(rel: str, tmp_path: Path) -> None:
+    for resolve in (runtime_asset_path, runtime_asset_dir):
+        with pytest.raises(ValueError):
+            resolve(rel, root=tmp_path)
+
+
+@pytest.mark.parametrize("prefix", ["_runtime_assets", ""])
+def test_asset_link_cannot_leave_its_root(tmp_path: Path, prefix: str) -> None:
+    root = tmp_path / "project"
+    candidate = root / prefix / "docs"
+    candidate.parent.mkdir(parents=True)
+    outside = (root if prefix else tmp_path) / "outside"
+    outside.mkdir()
+    (outside / "asset.md").touch()
+    try:
+        candidate.symlink_to(outside, target_is_directory=True)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        pytest.skip("creating symlinks requires Windows developer mode or privilege")
+
+    with pytest.raises(ValueError, match="escapes"):
+        runtime_asset_path("docs/asset.md", root=root)
+    with pytest.raises(ValueError, match="escapes"):
+        runtime_asset_dir("docs", root=root)
+    with pytest.raises(ValueError, match="escapes"):
+        logical_asset_key(candidate / "asset.md", root=root)
+
+
+@pytest.fixture
+def bundled_root(tmp_path: Path) -> Path:
+    root = tmp_path.resolve()
+    assets = root / "_runtime_assets"
+    for rel in (*METHOD_DIRS, "web/public"):
+        shutil.copytree(ROOT / rel, assets / rel, ignore=shutil.ignore_patterns("__pycache__"))
+    ruling = assets / RULING
+    ruling.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / RULING, ruling)
+    snapshot = assets / "web/dist/snapshot-assets"
+    snapshot.mkdir(parents=True)
+    (snapshot / "snapshot.js").write_text('document.title = "Bundled snapshot";', encoding="utf-8")
+    (snapshot / "snapshot.css").write_text("body { margin: 0; }", encoding="utf-8")
+    assert list(root.iterdir()) == [assets]
+    return root
+
+
+def test_manifest_covers_the_asset_trees() -> None:
+    assert {
+        *METHOD_DIRS,
+        "cases/context",
+        "docs/methodology/portfolio-recommendation.md",
+        "docs/rulings",
+        "docs/visualisations/catalogue.csv",
+        "web/dist/snapshot-assets",
+        "web/public",
+    }.issubset(RUNTIME_ASSET_MANIFEST)
+
+
+def test_registered_calculator_loads_from_bundle(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(method_scripts, "ROOT", bundled_root)
+    name = method_scripts.LIQUIDITY_BRIDGE
+    bundled = bundled_root / "_runtime_assets"
+    loaded = method_scripts.load(name)
+    assert loaded.script.__file__ == str(bundled / name)
+    assert loaded.tables.__file__ == str(bundled / f"{ARCHIVE}/scripts/cp_tables.py")
+    assert loaded.sha256 == hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+
+
+def test_publisher_digest_matches_the_checkout_encoding(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = [ROOT / "src/deploy_workflow/credit_os/catalog.json", Path(method_specs.__file__)]
+    for folder in METHOD_DIRS:
+        paths.extend(path for path in (ROOT / folder).rglob("*.md") if path.is_file())
+    files = [
+        (path.relative_to(ROOT).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in sorted(set(paths))
+    ]
+    text, headings = update_library._method_inputs()
+    methods = [(name, text(name), headings(name)) for name in sorted(method_specs.METHODS)]
+    encoded = json.dumps([files, methods], separators=(",", ":")).encode("ascii")
+    expected = hashlib.sha256(encoded).hexdigest()
+
+    monkeypatch.setattr(update_library, "ROOT", bundled_root)
+    monkeypatch.setattr(method_specs, "ROOT", bundled_root)
+
+    assert update_library._method_digest(update_library._method_inputs()) == expected
+
+
+def test_standing_ruling_works_from_bundle(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ruling = bundled_root / "_runtime_assets" / RULING
+    monkeypatch.setattr(adapter, "LIVE_RULINGS_ROOT", bundled_root / "_runtime_assets/docs/rulings")
+    monkeypatch.setattr(startup, "STANDING_RULING", ruling)
+
+    result = adapter.check_ruling("copilot-sol-medium", ruling)
+    assert result.path == ruling
+    assert result.date == date(2026, 11, 11)
+    assert result.sha256 == hashlib.sha256((ROOT / RULING).read_bytes()).hexdigest()
+    startup.check_launchable(ruling)
+    with pytest.raises(adapter.LivePauseInForce, match="not under docs/rulings"):
+        adapter.check_ruling("copilot-sol-medium", ROOT / RULING)
+
+
+def test_snapshot_render_inlines_bundled_assets(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(credit_snapshot_html, "default_project_root", lambda: bundled_root)
+
+    page = credit_snapshot_html.render_html({"meta": {"issuer": "Northbridge"}})
+
+    assert "<title>Northbridge · Credit Snapshot</title>" in page
+    assert '<script>document.title = "Bundled snapshot";</script>' in page
+    assert "body { margin: 0; }" in page
+    assert page.count("data:font/woff2;base64,") == 6
+    assert 'href="data:image/svg+xml;base64,' in page
+
+
+def test_snapshot_cache_key_tracks_bundled_fonts(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(credit_snapshot_html, "default_project_root", lambda: bundled_root)
+    run = SnapshotRun("Northbridge", "2026-12-22", "credit_snapshot", "run", {}, None, ())
+    before = deliverables._cache_key(run, None)
+    asset = bundled_root / "_runtime_assets/web/public/fonts/Geist-Regular.woff2"
+    with asset.open("ab") as font:
+        font.write(b"extra bytes")
+
+    assert before is not None
+    assert deliverables._cache_key(run, None) != before

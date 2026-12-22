@@ -17,10 +17,11 @@ from deploy_workflow.model.adapter import (
     check_ruling,
 )
 from deploy_workflow.model.configs import CONFIGS
+from deploy_workflow.platform_io import runtime_asset_path
 
 ROOT = Path(__file__).resolve().parents[3]
 # The only ruling the service runs under; ``Settings.ruling`` defaults to it and start-up checks it.
-STANDING_RULING = ROOT / "docs/rulings/2026-11-11-run-start-submit.md"
+STANDING_RULING = runtime_asset_path("docs/rulings/2026-11-11-run-start-submit.md", root=ROOT)
 
 
 LAYER_1_RULING = "docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md"
