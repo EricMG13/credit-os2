@@ -219,8 +219,7 @@ def _mutate_queue(
     item = _queue_item(handler) if leaf is None else None
     created = _write_queue_change(deps, account, sid, leaf, item)
     deps.chat_deps.waiters.bump(sid)
-    pending = iq_admission._peek(deps.chat_deps, sid)
-    dispatched = iq_admission.drain_from_request(deps.chat_deps, pending) if pending else None
+    dispatched = iq_admission.drain_from_request(deps.chat_deps, sid)
     with deps.chats.read() as db:
         payload = queue.list_payload(db, sid)
     if handler.command == "DELETE":

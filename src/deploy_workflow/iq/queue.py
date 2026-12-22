@@ -95,11 +95,11 @@ def head(db: sqlite3.Connection, sid: str) -> QueuedItem | None:
 
 
 def paused(db: sqlite3.Connection, sid: str) -> sqlite3.Row | None:
-    if has_table(db, "queue_pause"):
-        return db.execute(
-            "SELECT cause FROM queue_pause WHERE session_id = ? AND paused = 1", (sid,)
-        ).fetchone()
-    return None
+    if not has_table(db, "queue_pause"):
+        return None
+    q = "SELECT cause FROM queue_pause WHERE session_id = ? AND paused = 1"
+    row: sqlite3.Row | None = db.execute(q, (sid,)).fetchone()
+    return row
 
 
 def list_payload(db: sqlite3.Connection, sid: str) -> dict[str, object]:

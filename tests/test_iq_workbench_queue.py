@@ -31,6 +31,7 @@ def _boot(
 ) -> tuple[Case, list[scripted.ScriptedClient]]:
     monkeypatch.setattr(iq_chat, "_now", lambda: NOW)
     clients: list[scripted.ScriptedClient] = []
+
     def script(text: str) -> scripted.Script:
         steps: list[scripted.Step] = [scripted.Delta("Answer.")]
         if memory.without_block(text) in {"First", "Race winner", "Queued racer"}:
@@ -38,6 +39,7 @@ def _boot(
         return scripted.Script([*steps, scripted.Idle()])
 
     factory = scripted.factory(script)
+
     def capture(request: runtime.ClientRequest) -> scripted.ScriptedClient:
         clients.append(client := cast("scripted.ScriptedClient", factory(request)))
         return client
@@ -110,10 +112,6 @@ def test_queue_http_dispatches_with_current_memory_and_pins(
         assert prompt.endswith("\n\nCheck maturities next")
 
 
-class _JsonRpc(Exception):
-    pass
-
-
 @pytest.mark.parametrize("end_state", ["stopped", "complete", "capped"])
 def test_terminal_pause_and_resume_refusal(
     v2_service: Service, monkeypatch: pytest.MonkeyPatch, end_state: str
@@ -150,7 +148,7 @@ def test_terminal_pause_and_resume_refusal(
     refusal = "unknown_topic"
     with monkeypatch.context() as patch:
         if end_state != "stopped":
-            error: Exception = _JsonRpc()
+            error: Exception = runtime.RuntimeUnavailable("unusable")
             refusal = "runtime_unavailable"
             if end_state == "capped":
                 error, refusal = runtime.SeatUnavailable("not_listed"), "model_unavailable"
@@ -159,8 +157,8 @@ def test_terminal_pause_and_resume_refusal(
     assert result["dispatchedMessageId"] is None
     assert result["queue"]["paused"] and result["queue"]["pauseCause"] == refusal
     with ChatStore(case.folder).read() as db:
-        row = db.execute("SELECT state, error_code, message_id FROM queued_messages").fetchone()
-        assert tuple(row) == ("refused", refusal, None)
+        q = "SELECT state, error_code, message_id FROM queued_messages ORDER BY id"
+        assert tuple(db.execute(q).fetchone()) == ("refused", refusal, None)
     assert _j(case, f"DELETE {path}/queue/{next_item}") == _EMPTY
     assert _j(case, f"POST {path}/queue", {"text": "Resume this"}, 201)["item"]["position"] == 3
     _poll(case, path, 6)

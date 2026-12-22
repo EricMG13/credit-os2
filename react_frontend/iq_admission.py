@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, Future
 from typing import Literal, NamedTuple, cast
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.iq import chat, forks, holds, queue, runner
-from deploy_workflow.iq.runtime import RuntimeDied, RuntimeUnavailable, Seat, SeatUnavailable
+from deploy_workflow.iq.runtime import RuntimeDied, Seat, SeatUnavailable
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import LabelWouldRise, Refused
 from deploy_workflow.iq.workbench_schema import has_table
@@ -115,7 +115,6 @@ def _apply(deps: iq_chat.Deps, pending: _Candidate, args: _SendArgs | str) -> _R
             queue.set_paused(db, sid, result, now=now)
     deps.waiters.bump(sid)
     if isinstance(result, int):
-        # A request timeout can cancel the await while this worker is committing.
         deps.runner.start(sid, result)
         return result
     return None
@@ -135,7 +134,7 @@ async def _prepare(deps: iq_chat.Deps, candidate: _Candidate) -> _SendArgs | str
                     seat = await deps.runner.runtime.seat(found.owner_id, found.model)
                 except SeatUnavailable:
                     return "model_unavailable"
-    except (RuntimeDied, RuntimeUnavailable, runner.SdkFailure, TimeoutError) as error:
+    except (RuntimeDied, runner.SdkFailure, TimeoutError) as error:
         error_frames(_LOG, "IQ queue seat unavailable", error)
         return "runtime_unavailable"
     return await asyncio.to_thread(_send_args, deps, candidate, seat, owner)
@@ -153,19 +152,23 @@ async def drain_next(deps: iq_chat.Deps, sid: str) -> int | None:
     return None
 
 
-def drain_from_request(deps: iq_chat.Deps, pending: _Candidate) -> int | None:
-    """Wait on the request thread while the seat check runs on the runtime loop."""
-    sid = pending.session.id
+def _log_drain_error(done: Future[int | None]) -> None:
+    if not done.cancelled() and (exc := done.exception()) is not None:
+        error_frames(_LOG, "IQ queue drain failed", exc)
+
+
+def drain_from_request(deps: iq_chat.Deps, sid: str) -> int | None:
+    if (pending := _peek(deps, sid)) is None:
+        return None
     try:
         future = deps.runner.runtime.run(drain_next(deps, sid))
     except RuntimeError:
         _LOG.warning("IQ queue drain unavailable (runtime_closed).")
         _apply(deps, pending, "runtime_unavailable")
         return None
+    future.add_done_callback(_log_drain_error)
     try:
         return future.result(timeout=iq_chat._SEAT_CHECK_S + 5.0)
     except (TimeoutError, CancelledError) as error:
-        if isinstance(error, TimeoutError):
-            future.cancel()
-        error_frames(_LOG, "IQ queue drain interrupted", error)
+        _LOG.warning("IQ queue drain wait ended (%s).", type(error).__name__)
         return None
