@@ -13,8 +13,8 @@ import pytest
 import signal_ai_fakes as fakes
 import test_signal_ai_briefing_r2 as r2
 from signal_app import PAGE, short_folder, start_serving
-from test_cpdr_websearch import BRAVE_KEY
-from test_weblookup import FakeNet, FakeTime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
+from test_weblookup import FakeTime
 from test_weblookup import ok as net_ok
 
 from deploy_workflow import reference_portfolios as rp
@@ -42,14 +42,15 @@ def _foc(name: str, kind: str, ref: str, **kw: Any) -> dict[str, Any]:
 def _ws(
     db: sqlite3.Connection, h: SignalHost, a: Account, guard: ai_call.Guard, f: dict[str, Any]
 ) -> tuple[str, list[Any]]:
-    net = FakeNet(handler=lambda _h, _p: net_ok(b'{"web":{"results":[]}}', "application/json"))
+    net = FakePostNet(handler=lambda _h, _p: net_ok(b'{"results":[]}', "application/json"))
     rt = Runtime(
         net.resolver,
         net.connect,
         FakeTime().clock,
         FakeTime().sleep,
         lambda: NOW,
-        {SEARCH_API_KEY_ENV: BRAVE_KEY},
+        {SEARCH_API_KEY_ENV: TAVILY_KEY},
+        post_connect=net.post_connect,
     )
     bid, _ = r2._queue(h, a, f)
     pa = r2._principal(a)
@@ -63,7 +64,7 @@ def _ws(
         web_search=WebSearchClient(rt, NOW.date()),
     )
     res = r2._api(h, a, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"]
-    return str(res["lanes_status"]["web_search"]), net.requests
+    return str(res["lanes_status"]["web_search"]), net.post_requests
 
 
 def test_task1_traversal_symlinks_no_fallback_and_local_user(tmp_path: Path) -> None:

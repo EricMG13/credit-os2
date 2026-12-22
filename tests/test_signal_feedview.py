@@ -315,9 +315,15 @@ def test_for_you_is_the_newest_of_the_followed_topics_and_the_shared_stories(tmp
         db.executemany("INSERT INTO topic_stories VALUES(2, ?)", [(15,), (30,)])
         db.executemany("INSERT INTO topic_stories VALUES(3, ?)", [(99,)])
         db.execute("INSERT INTO topic_follows VALUES('ak', 2)")
-        db.execute("INSERT INTO groups VALUES(1, 'Desk', 'everyone', 'x', 'x')")
+        db.execute(
+            "INSERT INTO groups(id, name, visibility, created_by, created_at)"
+            " VALUES(1, 'Desk', 'everyone', 'x', 'x')"
+        )
         db.execute("INSERT INTO group_members VALUES(1, 'ak')")
-        db.execute("INSERT INTO groups VALUES(2, 'Other', 'everyone', 'x', 'x')")
+        db.execute(
+            "INSERT INTO groups(id, name, visibility, created_by, created_at)"
+            " VALUES(2, 'Other', 'everyone', 'x', 'x')"
+        )
         for story, group in ((25, 1), (80, 2), (25, 2), (None, 1)):
             db.execute(
                 "INSERT INTO threads(group_id, story_id, created_at, note, last_activity_at)"

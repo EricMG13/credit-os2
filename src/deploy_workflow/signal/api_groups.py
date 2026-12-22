@@ -59,7 +59,14 @@ def _now() -> datetime:
 
 def _create(req: Req) -> Any:
     body = req.body()
-    made = groups.create_group(req.db, req.person, body.get("name"), body.get("visibility"))
+    made = groups.create_group(
+        req.db,
+        req.person,
+        body.get("name"),
+        body.get("visibility"),
+        onboarding_mode=body.get("onboarding_mode", "none"),
+        description=body.get("description", ""),
+    )
     return {"group": str(made)}
 
 
@@ -76,6 +83,28 @@ def _delete(req: Req) -> Any:
 def _visibility(req: Req) -> Any:
     groups.set_visibility(req.db, req.person, _path_id(req), req.body().get("visibility"))
     return {"group": req.groups[0]}
+
+
+def _join(req: Req) -> Any:
+    groups.join_group(req.db, req.person, _path_id(req))
+    return {"group": req.groups[0], "joined": True}
+
+
+def _leave(req: Req) -> Any:
+    groups.leave_group(req.db, req.person, _path_id(req))
+    return {"group": req.groups[0], "joined": False}
+
+
+def _onboarding(req: Req) -> Any:
+    body = req.body()
+    mode, desc = groups.set_onboarding(
+        req.db, req.person, _path_id(req), body.get("onboarding_mode"), body.get("description")
+    )
+    return {"group": req.groups[0], "onboarding_mode": mode, "description": desc}
+
+
+def _seed(req: Req) -> Any:
+    return {"groups": [str(gid) for gid in groups.seed_starter_groups(req.db, req.person)]}
 
 
 def _add_member(req: Req) -> Any:
@@ -168,6 +197,10 @@ ROUTES: tuple[Route, ...] = (
     _route("DELETE", f"/api/groups/{ID}", _delete),
     _route("POST", f"/api/groups/{ID}/rename", _rename),
     _route("POST", f"/api/groups/{ID}/visibility", _visibility),
+    _route("POST", f"/api/groups/{ID}/join", _join),
+    _route("POST", f"/api/groups/{ID}/leave", _leave),
+    _route("POST", f"/api/groups/{ID}/onboarding", _onboarding),
+    _route("POST", "/api/groups/seed-starter", _seed),
     _route("POST", f"/api/groups/{ID}/members", _add_member),
     _route("POST", f"/api/groups/{ID}/members/remove", _remove_member),
     _route("POST", f"/api/groups/{ID}/topics", _topics),

@@ -1,10 +1,12 @@
 """Display-only fail-opens keep their return values and now log the cause."""
 
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from web_serving import short_root
 
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import ensure_layout
@@ -75,19 +77,24 @@ def test_module_outputs_logs_why_it_is_unavailable(
     assert "run-x" in message and "module outputs unavailable" in message
 
 
+@pytest.fixture
+def root() -> Iterator[Path]:
+    yield from short_root()
+
+
 def test_library_admission_with_no_publication_is_quietly_unknown(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    root: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    layout = ensure_layout(tmp_path)
+    layout = ensure_layout(root)
     with caplog.at_level(logging.WARNING):
         assert run_metadata.library_admission(layout, _record()) is None
     assert _messages(caplog, "react_frontend.run_metadata") == []
 
 
 def test_library_admission_logs_why_it_is_unknown(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    root: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    layout = ensure_layout(tmp_path)
+    layout = ensure_layout(root)
     (layout.engine / "library" / "data.js").mkdir(parents=True)
     with caplog.at_level(logging.WARNING):
         assert run_metadata.library_admission(layout, _record()) is None

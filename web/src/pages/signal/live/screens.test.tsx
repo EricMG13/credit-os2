@@ -48,6 +48,7 @@ const PRESSABLE = [
   /^(Agree|Disagree|Seen)(, \d+)?: comment by /, // a reaction
   /^Send$/, // a comment or a reply
   /^(New group|New topic|Propose a source|Save digest)$/,
+  /^(Seed starter groups|(Join|Leave) group|(Join|Leave|Onboarding): .+)$/,
   /^(Import feed|Approve|Pause): /, // a source row's buttons, named for the source
   /^(Edit members|Edit|Delete|Run once now): /, // a group's members, a topic, a digest, a group
   /^(Topics|Rename): /, // a group's topics and its name

@@ -18,11 +18,11 @@ import test_cp_news_registration as golden
 import test_cpos_launch as launch_fixture
 from inbox_fixtures import layout as inbox_layout
 from inbox_fixtures import settings
-from test_cpdr_websearch import BRAVE_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_cpos_news_pack_isolation import _ctx_json
 from test_cpos_signal_authority_runtime import _ok, _upd
 from test_cpos_signal_provenance_purge import _snapshot
-from test_handoff_cpnews_web_budget import _brave_hits, _LockedClock
+from test_handoff_cpnews_web_budget import _LockedClock, _tavily_hits
 from test_handoff_loop import turn
 from test_run_start_news_pack import AS_OF, ENT, P_IN, PORTAL, VE, _eml, _seed
 from test_run_start_submissions import answers_for, upload_issuer
@@ -66,8 +66,10 @@ def test_custom_news_summary(root, tmp_path, monkeypatch, modules, case):
     sid, _ = upload_issuer(layout, tmp_path)
     answers = answers_for(tmp_path, modules=list(modules), effort=effort, level="advanced")
     answers["context"]["run"].update(case_kind=kind, pathway="custom")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("CREDIT_OS_TAVILY_SEARCH_DEPTH", raising=False)
     monkeypatch.setenv("CREDIT_OS_SEARCH_API_KEY", "offline-search-token")
-    monkeypatch.setenv("CREDIT_OS_SEARCH_PROVIDER", "brave")
+    monkeypatch.setenv("CREDIT_OS_SEARCH_PROVIDER", "tavily")
     result = submissions.summary(layout, sid, answers)
     assert result["error"] == ""
     [news] = [row for row in result["estimate"]["rows"] if row["module"] == "CP-NEWS"]
@@ -306,13 +308,13 @@ def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec
     layout, record, original = _submitted(root, tmp_path, MODULES)
 
     def transport(host: str, _: str) -> tuple[int, dict[str, str], bytes]:
-        if host == "api.search.brave.com":
-            return _brave_hits(("Clearance", golden.WEB_PAGE_URL), published="2026-10-09")
+        if host == "api.tavily.com":
+            return _tavily_hits(("Clearance", golden.WEB_PAGE_URL), published="2026-10-09")
         assert host == "www.sec.gov"
         return ok(SEC_COMPANIES, "application/json")
 
-    env = {UA_ENV: UA_VALUE, SEARCH_KEY: BRAVE_KEY}
-    old_net = FakeNet(handler=transport)
+    env = {UA_ENV: UA_VALUE, SEARCH_KEY: TAVILY_KEY}
+    old_net = FakePostNet(handler=transport)
 
     def interrupted(request: TurnRequest, index: int) -> AdapterReply:
         if _context(request)["module_id"] != "CP-NEWS":
@@ -325,7 +327,8 @@ def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec
         _execute(original, _Recorded(interrupted), _runtime(old_net, env=env))
     old_web = original.directory / "live/web"
     assert weblookup.read_search_counts(old_web) == {"CP-NEWS": 0 if sec_only else 11}
-    assert len(old_net.requests) == (1 if sec_only else 11)
+    assert len(old_net.requests) == int(sec_only)
+    assert len(old_net.post_requests) == (0 if sec_only else 11)
     assert len(weblookup.retained_rows(original.directory / "live", module="CP-NEWS")) == int(
         sec_only
     )
@@ -334,7 +337,7 @@ def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec
         module for module in original.ordered if module != "CP-NEWS"
     )
     assert plan.remaining == ("CP-NEWS",)
-    new_net = FakeNet(handler=transport)
+    new_net = FakePostNet(handler=transport)
 
     def finish(request: TurnRequest, index: int) -> AdapterReply:
         assert _context(request)["module_id"] == "CP-NEWS"
@@ -347,7 +350,7 @@ def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec
         return _news_answer(request)
 
     assert _execute(resumed, _Recorded(finish), _runtime(new_net, env=env)).is_file()
-    assert len(new_net.requests) == (12 if sec_only else 1)
+    assert len(new_net.post_requests) == (12 if sec_only else 1)
     assert weblookup.read_search_counts(resumed.directory / "live/web") == {"CP-NEWS": 12}
     _assert_accepted(resumed)
 
@@ -356,17 +359,19 @@ def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec
 @pytest.mark.parametrize(
     "case",
     [
-        ("public", "default", "offline-key", "brave", "host Search API (brave)", False),
-        ("private", "default", "", "brave", "CREDIT_OS_SEARCH_API_KEY not set", False),
-        ("private", "default", "", "brave", "CREDIT_OS_SEARCH_API_KEY not set", True),
+        ("public", "default", "offline-key", "tavily", "host Search API (tavily)", False),
+        ("private", "default", "", "tavily", "TAVILY_API_KEY or CREDIT_OS_SEARCH_API_KEY", False),
+        ("private", "default", "", "tavily", "TAVILY_API_KEY or CREDIT_OS_SEARCH_API_KEY", True),
         ("private", "default", "offline-key", "invalid-provider", "is unsupported", False),
         ("private", "default", "offline-key", "invalid-provider", "is unsupported", True),
-        ("public", "off", "offline-key", "brave", "--web-lookup off", False),
-        ("synthetic", "default", "offline-key", "brave", "synthetic case", False),
+        ("public", "off", "offline-key", "tavily", "--web-lookup off", False),
+        ("synthetic", "default", "offline-key", "tavily", "synthetic case", False),
     ],
 )
 def test_copilot_launcher_names_lookup_modules(tmp_path, monkeypatch, capsys, modules, case):
     kind, flag, key, provider, expected, signal_root = case
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("CREDIT_OS_TAVILY_SEARCH_DEPTH", raising=False)
     monkeypatch.setenv(SEARCH_KEY, key)
     monkeypatch.setenv(SEARCH_PROVIDER, provider)
     argv = launch_fixture.launch(
@@ -394,7 +399,7 @@ def test_copilot_launcher_names_lookup_modules(tmp_path, monkeypatch, capsys, mo
     assert "offline-key" not in output and "invalid-provider" not in output
     if kind == "synthetic" or flag == "off":
         assert "off" in web and "off" in lookup
-    elif key and provider == "brave":
+    elif key and provider == "tavily":
         assert "SEC EDGAR" in web and "allowlisted public pages" in lookup
     else:
         assert ("local Signal archive" in web) is (signal_root and "CP-DR" in modules)
