@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useReducedMotionConfig } from "motion/react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -23,10 +23,8 @@ import * as V2 from "./apiV2";
 import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
-import { CommandMenus } from "./CommandMenus";
-import type { PickedSkill, PickedTopic } from "./CommandMenus";
-import { Composer } from "./Composer";
-import type { MenuAction } from "./Composer";
+import { CommandMenus, type PickedSkill, type PickedTopic } from "./CommandMenus";
+import { Composer, type MenuAction } from "./Composer";
 import { InspectorPane } from "./InspectorPane";
 import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
@@ -69,10 +67,10 @@ type PendingPrivate = {
 };
 type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null };
 type BoundEv = { topicsKey: string; reply: V2.EvidenceReply };
-type PlanPrompt = { skillsKey?: string; prompt?: string };
-type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply } & PlanPrompt;
+type PlanContext = { skillsKey: string; rerunPrompt?: string };
+type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply } & PlanContext;
 type WorkflowWarning = NonNullable<PendingPrivate["warn"]> & { chain: V2.ChainReply };
-const NEW_CAPABILITIES = { queue: true, fork: false, memory: true };
+const UNPRINTABLE_NON_NEWLINE = /(?!\n)[\p{Cc}\p{Cf}\p{Cs}]/u;
 const PURPOSE_BY_SKILL = new Map([
   ["earnings-refresh", "earnings_update"],
   ["earnings-quality", "earnings_update"],
@@ -91,16 +89,17 @@ function isDirectSendEligible(skill: V2.SkillItem) {
 function sendPicks({ topicIds, skillIds, skillTopicId }: MessageRetryPayload) {
   const topics = skillIds?.length && skillTopicId ? [skillTopicId] : topicIds;
   return {
-    ...(topics?.length ? { topicIds: topics } : {}),
-    ...(skillIds?.length ? { skillIds } : {}),
+    topicIds: topics?.length ? topics : undefined,
+    skillIds: skillIds?.length ? skillIds : undefined,
   };
 }
 function chainPrompt(cache: Map<string, string>, sid: string, cid: string, prompt?: string) {
   const key = `iq-step-prompt:${sid}:${cid}`;
   try {
-    if (!prompt) return cache.get(key) ?? sessionStorage.getItem(key) ?? undefined;
+    if (prompt === undefined) return (cache.get(key) ?? sessionStorage.getItem(key)) || undefined;
     cache.set(key, prompt);
-    sessionStorage.setItem(key, prompt);
+    if (prompt) sessionStorage.setItem(key, prompt);
+    else sessionStorage.removeItem(key);
   } catch (error: unknown) {
     console.warn("IQ workflow prompt storage is unavailable", error);
   }
@@ -233,7 +232,7 @@ function SessionPoller(p: {
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
-    onIdle: queued?.items.length ? p.onReload : undefined,
+    onIdle: queued?.items.length || queued?.paused ? p.onReload : undefined,
     onError: p.onError,
     onToolEvents: p.onToolEvents,
   };
@@ -291,12 +290,14 @@ export function IqChat({
   const [continueRefused, setContinueRefused] = useState(false);
   const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
   const [composerText, setComposerText] = useState("");
+  const composerTextRef = useRef(composerText);
   const [pickedTopics, setPickedTopics] = useState<readonly PickedTopic[]>([]);
   const pickedTopicsRef = useRef<readonly PickedTopic[]>([]);
   const [pickedSkills, setPickedSkills] = useState<readonly PickedSkill[]>([]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    composerTextRef.current = composerText;
     pickedTopicsRef.current = pickedTopics;
-  }, [pickedTopics]);
+  }, [composerText, pickedTopics]);
   const [menuState, setMenuState] = useState<{ open: boolean; activeOptionId?: string }>({
     open: false,
   });
@@ -312,6 +313,7 @@ export function IqChat({
   const [reloadReq, setReloadReq] = useState<{ id: string; nonce: number } | null>(() =>
     sessionId ? { id: sessionId, nonce: 0 } : null,
   );
+  const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
@@ -350,8 +352,8 @@ export function IqChat({
     try {
       return { ok: true, id: reloadReq.id, session: await getSession(reloadReq.id) };
     } catch (error: unknown) {
-      if (isFailure(error)) return { ok: false, id: reloadReq.id, failure: error };
-      throw error;
+      const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
+      return { ok: false, id: reloadReq.id, failure: isFailure(error) ? error : fallback };
     }
   }, [reloadReq]);
   const resource = useResource(loadSession, { keepPreviousValue: true });
@@ -377,6 +379,8 @@ export function IqChat({
       setIqOff({ reason: loaded.failure.reason });
     } else if (loaded.failure.status === 403 && loaded.failure.error === "read_not_logged") {
       setAdminReadNeeded(true);
+    } else if (session && !isPageMissingFailure(loaded.failure)) {
+      setNotice({ kind: "message", text: loaded.failure.message });
     } else {
       setNotFound(true);
     }
@@ -656,14 +660,14 @@ export function IqChat({
         files: same?.files ?? [],
         budget: same?.budget ?? EMPTY_BUDGET,
         adminReads: same?.adminReads ?? [],
-        capabilities: same?.capabilities ?? NEW_CAPABILITIES,
+        capabilities: same?.capabilities ?? { queue: true, fork: false, memory: true },
       };
     });
     if (opts.navigateToCreated) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
   }
 
   async function sendTurn(text: string, picks: MessageRetryPayload, clearComposer = true) {
-    if (inflightRef.current !== null || sending || wf.busy) return;
+    if (inflightRef.current !== null || sending || wf.busy || sessionPending) return;
     const token = epochRef.current;
     inflightRef.current = "send";
     setSending(true);
@@ -809,10 +813,8 @@ export function IqChat({
     const draftPrompt = composerText.trim();
     let stepPrompt = planning ? draftPrompt : undefined;
     if (a.kind === "rerun") stepPrompt = chainPrompt(cache, a.chain.sessionId, a.chain.id);
-    if (a.kind === "start" && activePlan?.reply === a.plan) {
-      const { prompt, topicsKey } = activePlan;
-      if (topicsKey === null || prompt === draftPrompt) stepPrompt = prompt;
-    }
+    if (a.kind === "start" && activePlan?.reply === a.plan)
+      stepPrompt = activePlan.topicsKey === selTopicsKey ? draftPrompt : activePlan.rerunPrompt;
     const put = (u: Partial<WfState> | ((w: WfState) => WfState)) => {
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
@@ -851,27 +853,24 @@ export function IqChat({
     };
     const vfCh = a.kind === "vf" ? chains.find((x) => x.id === a.chainId) : undefined;
     const t0 = selTopics[0];
-    const dk = t0?.key ?? chains[0]?.steps[0]?.topicKey;
+    const draftSkill = selSkills.some(({ id }) => id === "draft-run");
+    const dk = t0?.key ?? (draftSkill ? undefined : chains[0]?.steps[0]?.topicKey);
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
-    if (a.kind === "vf" && !sid0) return;
+    if (!sid0 && (sessionPending || a.kind === "vf")) return;
     if (a.kind === "check" && selTopics.length !== 1) {
       put({ err: "Select one topic to check evidence." });
       return;
     }
     if (a.kind === "draft" && (!dk || selTopics.length > 1)) {
-      put({ err: "Select a single issuer to draft a run." });
+      const issuer = dk ? "a single issuer" : "an issuer";
+      put({ err: `Select ${issuer} to draft a run.` });
       return;
     }
     if (planning && (!selSkills.length || !selTopics.length)) {
       put({ err: "Select at least one skill and topic first." });
       return;
     }
-    if (
-      stepPrompt &&
-      ([...stepPrompt].length > 2000 ||
-        stepPrompt.includes("\t") ||
-        /[\p{Cc}\p{Cf}\p{Cs}]/u.test(stepPrompt.replaceAll("\n", "")))
-    ) {
+    if (stepPrompt && ([...stepPrompt].length > 2000 || UNPRINTABLE_NON_NEWLINE.test(stepPrompt))) {
       put({ err: "Use up to 2,000 printable characters for workflow instructions, without tabs." });
       return;
     }
@@ -943,7 +942,10 @@ export function IqChat({
           const tv = a.plan.thesisVersionId ?? undefined;
           const ap = accept || undefined;
           const chain = await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap });
-          if (stepPrompt) chainPrompt(cache, sid, chain.id, stepPrompt);
+          if (epochRef.current !== tok) return;
+          if (!chains.some(({ id }) => id === chain.id)) {
+            chainPrompt(cache, sid, chain.id, stepPrompt ?? "");
+          }
           upCh(chain, true);
         } else {
           const plan = await V2.planChain(sid, b);
@@ -953,7 +955,7 @@ export function IqChat({
               plan: {
                 topicsKey: a.kind === "rerun" ? null : planTopicsKey,
                 skillsKey,
-                prompt: stepPrompt,
+                rerunPrompt: a.kind === "rerun" ? stepPrompt : undefined,
                 reply: plan,
               },
             });
@@ -972,14 +974,9 @@ export function IqChat({
         const chain = a.kind === "continue" ? a.chain : vfCh;
         if (er === "private_figure_warning" && chain) {
           setInspector(undefined);
-          put({
-            priv: null,
-            warning: {
-              chain: (e.chain as V2.ChainReply | undefined) ?? chain,
-              matchedCount: e.matchedCount ?? 0,
-              scanIncomplete: e.scanIncomplete ?? false,
-            },
-          });
+          const { matchedCount = 0, scanIncomplete = false } = e;
+          const warnedChain = (e.chain as V2.ChainReply | undefined) ?? chain;
+          put({ priv: null, warning: { chain: warnedChain, matchedCount, scanIncomplete } });
         } else if (er === "label_would_rise" && priv) put({ priv });
         else if (er === "view_first_required" && cid) {
           const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
@@ -1116,11 +1113,8 @@ export function IqChat({
       ensured.current = null;
       if (!session) return false;
     }
-    const pageError =
-      failure.error === "iq_unavailable" ||
-      isPageMissingFailure(failure) ||
-      failure.error === "revision_conflict";
-    if (!pageError) return false;
+    const known = failure.error === "iq_unavailable" || failure.error === "revision_conflict";
+    if (!known && !isPageMissingFailure(failure)) return false;
     void applySendFailure(failure, epochRef.current);
     return true;
   }
@@ -1135,30 +1129,19 @@ export function IqChat({
   }
   function handleWorkbenchError(error: unknown, token: number) {
     if (epochRef.current !== token) return;
+    console.warn("IQ workbench action failed", error);
     const text = isFailure(error) ? error.message : "The request could not be completed.";
     setNotice({ kind: "message", text });
     handleReload();
   }
-  async function updateQueue(action?: number | string) {
+  async function runQueue(request: (sid: string) => Promise<NonNullable<SessionReply["queued"]>>) {
     if (!session || queueBusy) return;
-    const text = typeof action === "string" ? action : null;
-    if (text !== null && (!text || !running || stopping || pickedSkills.length)) return;
     const token = epochRef.current;
     setQueueBusy(true);
     try {
-      const sid = session.id;
-      const topicIds = pickedTopics.map(({ key }) => key);
-      const queued = text
-        ? (await enqueueMessage(sid, { text, topicIds })).queue
-        : typeof action === "number"
-          ? await cancelQueued(sid, action)
-          : (await resumeQueue(sid)).queue;
+      const queued = await request(session.id);
       if (epochRef.current !== token) return;
       setSession((prev) => prev && { ...prev, queued });
-      if (text) {
-        setComposerText((prev) => (prev.trim() === text ? "" : prev));
-        updatePickedTopics(() => []);
-      }
       handleReload();
     } catch (error: unknown) {
       handleWorkbenchError(error, token);
@@ -1166,8 +1149,26 @@ export function IqChat({
       if (epochRef.current === token) setQueueBusy(false);
     }
   }
-  function queueAction(action?: number | string) {
-    void updateQueue(action);
+  function queueMessage(text: string) {
+    if (!text || !running || stopping || pickedSkills.length) return;
+    const token = epochRef.current;
+    const topicVer = topicVerRef.current;
+    void runQueue(async (sid) => {
+      const topicIds = pickedTopicsRef.current.map((topic) => topic.key);
+      const { queue } = await enqueueMessage(sid, { text, topicIds });
+      const sameDraft = composerTextRef.current.trim() === text && topicVerRef.current === topicVer;
+      if (epochRef.current === token && sameDraft) {
+        setComposerText("");
+        updatePickedTopics((prev) => (prev.length ? [] : prev));
+      }
+      return queue;
+    });
+  }
+  function cancelQueueItem(id: number) {
+    void runQueue((sid) => cancelQueued(sid, id));
+  }
+  function resumeQueued() {
+    void runQueue(async (sid) => (await resumeQueue(sid)).queue);
   }
   function forkFrom(request: ForkRequest) {
     if (!session || forkBusy.current) return;
@@ -1187,13 +1188,7 @@ export function IqChat({
   function renameChat(id: string, title: string) {
     setSession((previous) => (previous?.id === id ? { ...previous, title } : previous));
   }
-  if (notFound || resource.error) {
-    return (
-      <div className="p-6">
-        <PageNotFound readOnly={readOnly} />
-      </div>
-    );
-  }
+  if (notFound || resource.error) return <PageNotFound readOnly={readOnly} />;
   if (iqOff !== null) {
     const reasonSentence = iqOffReason(iqOff.reason);
     return (
@@ -1214,13 +1209,9 @@ export function IqChat({
       </div>
     );
   }
-  if (adminReadNeeded && sessionId)
-    return (
-      <div className="p-6">
-        <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />
-      </div>
-    );
-  const loading = sessionId !== undefined && !session;
+  if (adminReadNeeded && sessionId) {
+    return <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
+  }
   const locked = continuing || summarising || Boolean(pendingPrivate || wf.priv || wf.warning);
   const ready =
     pickedSkills.length && pickedTopics.length && !locked
@@ -1295,7 +1286,7 @@ export function IqChat({
           </p>
         </div>
       )}
-      {loading ? (
+      {sessionPending ? (
         <div role="status" aria-label="Loading chat">
           <Skeleton lines={3} />
         </div>
@@ -1330,11 +1321,11 @@ export function IqChat({
       {notice !== null && <RefusalBanner notice={notice} />}
     </div>
   );
-  const workflow = (
-    <>
+  function renderWorkflow() {
+    return (
       <WorkflowCards
         busy={sending || wf.busy}
-        locked={locked || attachment !== null}
+        locked={locked || attachment !== null || sessionPending}
         evidence={wf.ev?.reply}
         plan={activePlan?.reply}
         chains={chains}
@@ -1345,8 +1336,8 @@ export function IqChat({
         ready={ready}
         onAction={handleWfAction}
       />
-    </>
-  );
+    );
+  }
   const privateActions = (
     <div className="mx-auto w-full max-w-3xl px-5">
       {((pendingPrivate !== null && !pendingPrivate.warn) || wf.priv !== null) && (
@@ -1375,14 +1366,12 @@ export function IqChat({
     </div>
   );
   function attachmentProps() {
-    let attached = false;
     return {
       sessionId: session?.id,
       rev: session?.rev,
       droppedFile: attachment === true ? null : attachment,
       onEnsureSession: ensureProvisionalSession,
       onAttached: (id: string) => {
-        attached = true;
         setReloadReq((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
         if (id !== session?.id) {
           setJustCreatedId(id);
@@ -1391,15 +1380,18 @@ export function IqChat({
         selectInspector("context");
       },
       onClose: () => {
-        if (!session && !attached) ensured.current = null;
+        ensured.current = null;
         setAttachment(null);
       },
       onNavigate: startSeparateChat,
       onSessionError: handleAttachError,
     };
   }
-  const composerDisabled = locked || sending || (!session && wf.busy);
+  const composerDisabled = locked || sending;
+  const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
+  const queueTray =
+    queue && { queue, disabled: queueBusy, onCancel: cancelQueueItem, onResume: resumeQueued };
   const canQueue = session?.capabilities?.queue;
   const menuDisabled = !!attachment || stopping || composerDisabled || (running && !canQueue);
   const dock = (
@@ -1412,7 +1404,7 @@ export function IqChat({
           running={running}
           stopping={stopping}
           disabled={composerDisabled}
-          sendDisabled={wf.busy || attachment !== null}
+          sendDisabled={wf.busy || attachment !== null || sessionPending}
           value={composerText}
           onChange={setComposerText}
           menuOpen={attachment === null && menuState.open}
@@ -1432,14 +1424,14 @@ export function IqChat({
           mode={tab === "activity" && ready ? undefined : wf.mode}
           onModeChange={changeMode}
           onOpenAttach={() => {
-            setAttachment((file) => file ?? true);
+            if (!attachBlocked) setAttachment((file) => file ?? true);
           }}
-          onDropFile={setAttachment}
+          onDropFile={(file) => {
+            if (!attachBlocked) setAttachment(file);
+          }}
           attachment={attachment ? attachmentProps() : undefined}
-          onQueue={canQueue ? queueAction : undefined}
-          queueTray={
-            queue && { queue, disabled: queueBusy, onCancel: queueAction, onResume: queueAction }
-          }
+          onQueue={canQueue ? queueMessage : undefined}
+          queueTray={queueTray}
         />
         <CommandMenus
           listId={menuListId}
@@ -1521,7 +1513,7 @@ export function IqChat({
           {privateActions}
           <div ref={scrollEndRef} />
         </div>
-        {(!loading || inlineCreated) && dock}
+        {(!sessionPending || inlineCreated) && dock}
       </div>
       <InspectorPane
         id={inspectorId}
@@ -1529,7 +1521,7 @@ export function IqChat({
         setTab={selectInspector}
         session={session?.adminReads.length ? { ...session, adminReads: [] } : session}
         onActivity={setActivity}
-        workflow={workflow}
+        workflow={renderWorkflow()}
         files={files}
         onNavigate={navigate}
         onClose={selectInspector}
