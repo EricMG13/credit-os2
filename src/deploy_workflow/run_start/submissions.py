@@ -953,9 +953,7 @@ def _identity(path: Path) -> tuple[int, int, int, int]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def _roll_back(
-    layout: Layout, sid: str, made: list[tuple[str, tuple[int, int, int, int]]]
-) -> None:
+def _roll_back(layout: Layout, sid: str, made: list[tuple[str, tuple[int, int, int, int]]]) -> None:
     """Remove the files this carry created, each only while it is still the very file it wrote."""
     if not made:
         return
