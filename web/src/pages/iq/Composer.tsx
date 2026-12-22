@@ -1,28 +1,19 @@
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { File05 } from "@untitledui/icons";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import type { KeyboardEvent, SyntheticEvent } from "react";
 import { Label, TextArea, TextField } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
+import { AttachPopover } from "./AttachPopover";
+import { QueueTray } from "./QueueTray";
+import type { ComposerProps, QueueTrayProps } from "./workbenchTypes";
 
-export type MenuAction = "prev" | "next" | "pick" | "close";
+export type { MenuAction } from "./workbenchTypes";
 
+type DockProps = { attachment?: Parameters<typeof AttachPopover>[0]; queueTray?: QueueTrayProps };
+const SPACE = /\s/;
 const BOX_CLS =
-  "w-full resize-y rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] " +
-  "bg-[var(--cs-surface)] px-3 py-2 text-body text-[var(--cs-ink)] " +
-  "placeholder:text-[var(--cs-ink-muted)] focus:border-[var(--cs-accent)] focus:outline-none";
-
-type Props = {
-  running: boolean;
-  stopping?: boolean;
-  disabled?: boolean;
-  sendDisabled?: boolean;
-  value?: string;
-  onChange?: (text: string) => void;
-  onSend: (text: string) => void;
-  onStop?: () => void;
-  menuOpen?: boolean;
-  menuListId?: string;
-  activeOptionId?: string;
-  onMenuAction?: (action: MenuAction) => boolean;
-};
+  "max-h-48 min-h-12 w-full resize-none overflow-y-auto [field-sizing:content] px-1 py-2 " +
+  "text-body text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] focus:outline-none";
 
 export function Composer({
   running,
@@ -37,16 +28,53 @@ export function Composer({
   menuListId,
   activeOptionId,
   onMenuAction,
-}: Props) {
-  const [draft, setDraft] = useState("");
+  onCursorChange,
+  onOpenAttach,
+  onDropFile,
+  onQueue,
+  pickedSkillCount = 0,
+  mode,
+  onModeChange,
+  attachment,
+  queueTray,
+}: ComposerProps & DockProps) {
+  const [input, setInput] = useState("");
   const composingRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const selectionRef = useRef<number | null>(null);
+  const queueHintId = useId();
   const noticeId = useId();
-  const text = value ?? draft;
+  const text = value ?? input;
   const busy = running || stopping;
+
+  useLayoutEffect(() => {
+    const caret = selectionRef.current;
+    selectionRef.current = null;
+    if (caret !== null) textareaRef.current?.setSelectionRange(caret, caret);
+  }, [text]);
+
+  function reportCursor(e: SyntheticEvent<HTMLTextAreaElement>) {
+    onCursorChange?.(e.currentTarget.selectionStart);
+  }
+
+  function insertTrigger(trigger: "/" | "@") {
+    const box = textareaRef.current;
+    if (!box) return;
+    const before = text.slice(0, box.selectionStart);
+    const after = text.slice(box.selectionEnd);
+    const prefix = before && !SPACE.test(before.slice(-1)) ? `${before} ` : before;
+    const caret = prefix.length + 1;
+    box.focus();
+    const next = `${prefix}${trigger}${after && !SPACE.test(after[0] ?? "") ? " " : ""}${after}`;
+    if (next === text) box.setSelectionRange(caret, caret);
+    else selectionRef.current = caret;
+    update(next);
+    onCursorChange?.(caret);
+  }
 
   function update(next: string) {
     if (disabled) return;
-    if (value === undefined) setDraft(next);
+    if (value === undefined) setInput(next);
     onChange?.(next);
   }
 
@@ -54,7 +82,7 @@ export function Composer({
     if (busy || disabled || sendDisabled) return;
     const trimmed = text.trim();
     if (!trimmed) return;
-    if (value === undefined) setDraft("");
+    if (value === undefined) setInput("");
     onSend(trimmed);
   }
 
@@ -68,12 +96,12 @@ export function Composer({
       if (enter || (menuOpen && (k === "Tab" || k === "Escape"))) e.preventDefault();
       return;
     }
-    if (menuOpen && onMenuAction) {
+    if (onMenuAction && (menuOpen || enter || k === "Escape")) {
       const hit =
         k === "ArrowDown" || k === "ArrowUp"
           ? onMenuAction(k === "ArrowDown" ? "next" : "prev")
           : enter || k === "Tab"
-            ? onMenuAction("pick") || k === "Enter"
+            ? onMenuAction("pick") || (menuOpen && enter)
             : k === "Escape" && onMenuAction("close");
       if (hit) {
         e.preventDefault();
@@ -88,59 +116,146 @@ export function Composer({
   }
 
   return (
-    <form
-      className="cs-ops-card flex flex-col gap-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
-      <TextField
-        value={text}
-        onChange={update}
-        isDisabled={disabled}
-        className="flex flex-col gap-2"
+    <div className="sticky bottom-0 z-10 min-w-0 [anchor-name:--iq-composer]">
+      {queueTray && <QueueTray {...queueTray} />}
+      {attachment && <AttachPopover {...attachment} />}
+      <form
+        className="flex flex-col gap-2 rounded-2xl border border-border-control bg-surface-raised p-3 focus-within:border-action"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+        onDragOver={(e) => {
+          if (onDropFile && e.dataTransfer.types.includes("Files")) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          if (!onDropFile || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          const file = e.dataTransfer.files[0];
+          if (!disabled && file) onDropFile(file);
+        }}
       >
-        <Label className="text-sm font-medium text-text-small-strong">Question</Label>
-        <TextArea
-          rows={3}
-          placeholder="Ask a question…"
-          className={BOX_CLS}
-          aria-autocomplete={menuListId ? "list" : undefined}
-          aria-expanded={menuListId ? menuOpen : undefined}
-          aria-controls={menuOpen ? menuListId : undefined}
-          aria-activedescendant={menuOpen ? activeOptionId : undefined}
-          onCompositionStart={() => {
-            composingRef.current = true;
+        <TextField
+          value={text}
+          onChange={(next) => {
+            update(next);
+            const box = textareaRef.current;
+            if (box) onCursorChange?.(box.selectionStart);
           }}
-          onCompositionEnd={() => {
-            composingRef.current = false;
-          }}
-          onBlur={() => {
-            composingRef.current = false;
-          }}
-          onKeyDown={onKeyDown}
-        />
-      </TextField>
-      {busy && (
-        <p id={noticeId} role="status" className="text-small text-text-small-strong">
-          An answer is running. Stop it to send another.
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {busy && onStop && (
-          <Button color="secondary" isDisabled={stopping} onPress={onStop}>
-            Stop
-          </Button>
-        )}
-        <Button
-          type="submit"
-          isDisabled={busy || disabled || sendDisabled}
-          aria-describedby={busy ? noticeId : undefined}
+          isDisabled={disabled}
+          className="flex flex-col"
         >
-          Send
-        </Button>
-      </div>
-    </form>
+          <Label className="sr-only">Question</Label>
+          <TextArea
+            ref={textareaRef}
+            rows={2}
+            placeholder="Ask a question…"
+            className={BOX_CLS}
+            aria-autocomplete={menuListId ? "list" : undefined}
+            aria-expanded={menuListId ? menuOpen : undefined}
+            aria-controls={menuOpen ? menuListId : undefined}
+            aria-activedescendant={menuOpen ? activeOptionId : undefined}
+            onSelect={reportCursor}
+            onKeyUp={reportCursor}
+            onClick={reportCursor}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
+            onBlur={() => {
+              composingRef.current = false;
+            }}
+            onKeyDown={onKeyDown}
+          />
+        </TextField>
+        {busy && (
+          <p id={noticeId} role="status" className="text-small text-text-small-strong">
+            An answer is running. Stop it to send another.
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-1">
+          {(["/", "@"] as const).map((trigger) => (
+            <Button
+              key={trigger}
+              type="button"
+              size="sm"
+              color="tertiary"
+              isDisabled={disabled || (busy && (trigger === "/" || !onQueue))}
+              onPress={() => {
+                insertTrigger(trigger);
+              }}
+            >
+              <span aria-hidden="true">{trigger}</span> {trigger === "/" ? "Skills" : "Topics"}
+            </Button>
+          ))}
+          {onOpenAttach && (
+            <Button
+              type="button"
+              size="sm"
+              color="tertiary"
+              iconLeading={File05}
+              isDisabled={disabled}
+              onPress={onOpenAttach}
+            >
+              Attach file
+            </Button>
+          )}
+          {pickedSkillCount > 0 && mode && onModeChange && (
+            <select
+              aria-label="Chain mode"
+              className="min-h-8 rounded-lg border border-border-control bg-surface-card px-2 text-small"
+              value={mode}
+              disabled={disabled || busy}
+              onChange={(e) => {
+                const next = e.currentTarget.value;
+                if (next === "auto" || next === "guided" || next === "grill") onModeChange(next);
+              }}
+            >
+              <option value="auto">Auto</option>
+              <option value="guided">Guided</option>
+              <option value="grill">Grill</option>
+            </select>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {busy && onStop && (
+              <Button size="sm" color="secondary" isDisabled={stopping} onPress={onStop}>
+                Stop
+              </Button>
+            )}
+            {busy && onQueue && (
+              <>
+                {pickedSkillCount > 0 && (
+                  <span id={queueHintId} className="text-small text-text-small-strong">
+                    Remove skills to queue a follow-up
+                  </span>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  color="secondary"
+                  isDisabled={disabled || pickedSkillCount > 0 || !text.trim()}
+                  aria-describedby={pickedSkillCount > 0 ? queueHintId : undefined}
+                  onPress={() => {
+                    onQueue(text.trim());
+                  }}
+                >
+                  Queue
+                </Button>
+              </>
+            )}
+            <Button
+              type="submit"
+              size="sm"
+              isDisabled={busy || disabled || sendDisabled}
+              aria-describedby={busy ? noticeId : undefined}
+            >
+              Send
+            </Button>
+          </div>
+        </div>
+      </form>
+    </div>
   );
 }

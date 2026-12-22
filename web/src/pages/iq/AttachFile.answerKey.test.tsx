@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import type { SessionReply } from "./api";
 import { AttachFile } from "./AttachFile";
+import { AttachPopover } from "./AttachPopover";
 import { IqChat } from "./IqChat";
 import {
   installIqTestCleanup,
@@ -182,5 +183,71 @@ describe("AttachFile (1a-8, R-17)", () => {
     });
     expect(await screen.findByText("new.txt")).toBeVisible();
     expect(screen.getByText("Replaced")).toBeVisible();
+  });
+});
+
+describe("AttachPopover", () => {
+  it("creates a session on marked drop submission and uses the new revision", async () => {
+    const onEnsureSession = vi.fn().mockResolvedValue({ id: TEST_SID, rev: 7 });
+    const onAttached = vi.fn();
+    const onClose = vi.fn();
+    const upload = vi.fn(() => jsonReply({ id: 1, rev: 8 }, 201));
+    serveChat([], upload);
+    const droppedFile = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const props = { droppedFile, onEnsureSession, onAttached, onClose };
+    render(<AttachPopover {...props} />);
+    const attach = screen.getByRole("button", { name: "Attach", exact: true });
+    expect(screen.getByText("notes.txt")).toBeVisible();
+    expect(attach).toBeDisabled();
+    fireEvent.submit(attach.closest("form") ?? attach);
+    expect(onEnsureSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "Public file" }));
+    fireEvent.click(attach);
+    await waitFor(() => {
+      expect(onAttached).toHaveBeenCalledExactlyOnceWith(TEST_SID);
+    });
+    expect(onEnsureSession).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(upload).toHaveBeenCalledExactlyOnceWith(
+      { name: "notes.txt", mark: "public", rev: "7", replaces: null, acceptPrivate: null },
+      1,
+    );
+  });
+
+  it("keeps the same lazy session when a private attachment needs confirmation", async () => {
+    const onEnsureSession = vi.fn().mockResolvedValue({ id: TEST_SID, rev: 4 });
+    const onAttached = vi.fn();
+    const uploads: HeadersSeen[] = [];
+    serveChat([], (headers, attempt) => {
+      uploads.push(headers);
+      return attempt === 1
+        ? jsonReply({ error: "label_would_rise", message: PRIVATE_SENTENCE }, 409)
+        : jsonReply({ id: 2, rev: 5 }, 201);
+    });
+    render(
+      <AttachPopover onEnsureSession={onEnsureSession} onAttached={onAttached} onClose={vi.fn()} />,
+    );
+    attachFromForm("private.txt", "Private file");
+    const dialog = await screen.findByRole("dialog", { name: "Make this chat private?" });
+    expect(onAttached).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Turn this chat private" }));
+    await waitFor(() => {
+      expect(onAttached).toHaveBeenCalledExactlyOnceWith(TEST_SID);
+    });
+    expect(onEnsureSession).toHaveBeenCalledOnce();
+    expect(uploads.map(({ rev, acceptPrivate }) => [rev, acceptPrivate])).toEqual([
+      ["4", null],
+      ["4", "true"],
+    ]);
+  });
+
+  it("requires a fresh mark when a different file is dropped into the open popover", () => {
+    const props = { sessionId: TEST_SID, rev: 1, onAttached: vi.fn(), onClose: vi.fn() };
+    const { rerender } = render(<AttachPopover {...props} droppedFile={new File([], "old.txt")} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Public file" }));
+    expect(screen.getByRole("button", { name: "Attach" })).toBeEnabled();
+    rerender(<AttachPopover {...props} droppedFile={new File([], "new.txt")} />);
+    expect(screen.getByText("new.txt")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Attach" })).toBeDisabled();
   });
 });

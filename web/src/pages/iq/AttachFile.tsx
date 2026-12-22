@@ -2,21 +2,27 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { attachFile, type Failure, type SessionReply } from "./api";
+import { attachFile } from "./api";
+import type { Failure, SessionReply } from "./api";
 import { isFailure, LABEL_WOULD_RISE_NOTICE } from "./refusals";
+import type { AttachPopoverProps } from "./workbenchTypes";
 
 type AttachedFile = SessionReply["files"][number];
 type FileMark = "public" | "private";
-type Pending = { file: File; mark: FileMark | ""; rev: number; replaces?: number };
+type Target = { id: string; rev: number };
+type Pending = { file: File; mark: FileMark; target: Target; replaces?: number };
+type PopoverUpload = AttachPopoverProps & { popover: true; onNavigate?: (path: string) => void };
 const MARKS = ["public", "private"] as const;
 
 function UploadForm(p: {
   busy: boolean;
   replaceId?: number;
-  onSubmit: (file: File, mark: FileMark | "") => void;
+  droppedFile?: File | null;
+  uploading?: boolean;
+  onSubmit: (file: File, mark: FileMark) => void;
   onCancel?: () => void;
 }) {
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFile] = useState<File | null>(p.droppedFile ?? null);
   const [mark, setMark] = useState<FileMark | "">("");
   const inputId = useId();
   const radioName = `${inputId}-mark`;
@@ -25,7 +31,7 @@ function UploadForm(p: {
       className="flex flex-wrap items-center gap-3"
       onSubmit={(e) => {
         e.preventDefault();
-        if (file && !p.busy) p.onSubmit(file, mark);
+        if (file && mark && !p.busy) p.onSubmit(file, mark);
       }}
     >
       <label htmlFor={inputId} className="text-small font-medium text-text-small-strong">
@@ -37,9 +43,11 @@ function UploadForm(p: {
         disabled={p.busy}
         className="min-h-8 max-w-full text-small text-[var(--cs-ink)] file:mr-2 file:min-h-8 file:rounded-[var(--cs-radius-control)] file:border file:border-[var(--cs-border-control)] file:bg-[var(--cs-surface)] file:px-3 file:text-small file:font-medium file:text-[var(--cs-ink)] disabled:file:bg-[var(--cs-surface-muted)] disabled:file:text-text-disabled"
         onChange={(e) => {
+          if (file) setMark("");
           setFile(e.target.files?.[0] ?? null);
         }}
       />
+      {file && file === p.droppedFile && <span className="wrap-anywhere text-small">{file.name}</span>}
       <fieldset className="flex items-center gap-4">
         <legend className="sr-only">File mark</legend>
         {MARKS.map((value) => (
@@ -67,7 +75,7 @@ function UploadForm(p: {
         {p.replaceId === undefined ? "Attach" : "Confirm replace"}
       </Button>
       {p.onCancel && (
-        <Button size="sm" color="secondary" isDisabled={p.busy} onPress={p.onCancel}>
+        <Button size="sm" color="secondary" isDisabled={p.uploading ?? p.busy} onPress={p.onCancel}>
           Cancel
         </Button>
       )}
@@ -93,7 +101,7 @@ export function FileBadges({ file }: { file: AttachedFile }) {
   );
 }
 
-export function AttachFile(p: {
+type AttachFileProps = {
   sessionId: string;
   rev: number;
   files: readonly AttachedFile[];
@@ -101,48 +109,72 @@ export function AttachFile(p: {
   onUploaded: (result: AttachedFile & { rev: number; replaces?: number }) => void;
   onSessionError?: (failure: Failure) => boolean;
   onNavigate?: (path: string) => void;
-}) {
+};
+
+export function AttachFile(p: AttachFileProps | PopoverUpload) {
+  const popover = "popover" in p ? p : null;
+  const files = "files" in p ? p.files : [];
+  const [drop, setDrop] = useState(popover?.droppedFile);
   const [resetCount, setResetCount] = useState(0);
   const [replacingId, setReplacingId] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const created = useRef<Target | null>(null);
   const epochRef = useRef(0);
   useEffect(() => {
     return () => {
       epochRef.current += 1;
     };
   }, [p.sessionId]);
+  if (drop !== popover?.droppedFile) {
+    setDrop(popover?.droppedFile);
+    setResetCount((n) => n + 1);
+  }
   const baseId = useId();
-  const busy = Boolean(p.disabled) || uploading;
+  const hasTarget = p.sessionId ? p.rev !== undefined : Boolean(popover?.onEnsureSession);
+  const busy = Boolean(p.disabled) || uploading || !hasTarget;
 
   async function runUpload(
     file: File,
-    mark: FileMark | "",
+    mark: FileMark,
     replaces?: number,
     accept = false,
-    rev = p.rev,
+    target?: Target,
   ) {
     const token = epochRef.current;
+    let current = target;
     setUploading(true);
     setErrorMessage(null);
     try {
-      const reply = await attachFile(p.sessionId, file, file.name, mark, rev, replaces, accept);
+      current ??=
+        (p.sessionId && p.rev !== undefined ? { id: p.sessionId, rev: p.rev } : created.current) ??
+        (await popover?.onEnsureSession?.());
+      if (!current || epochRef.current !== token) return;
+      if (!p.sessionId) created.current = current;
+      const { id, rev } = current;
+      const reply = await attachFile(id, file, file.name, mark, rev, replaces, accept);
       if (epochRef.current !== token) return;
       setPending(null);
-      if (replaces === undefined) setResetCount((n) => n + 1);
-      else setReplacingId(null);
-      p.onUploaded({ ...reply, replaces });
+      if ("onUploaded" in p) {
+        if (replaces === undefined) setResetCount((n) => n + 1);
+        else setReplacingId(null);
+        p.onUploaded({ ...reply, replaces });
+      } else {
+        p.onAttached(id);
+        p.onClose();
+      }
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
-      if (isFailure(error) && error.status === 409 && error.error === "label_would_rise") {
-        setPending({ file, mark, rev, replaces });
+      const failure = isFailure(error) ? error : null;
+      if (current && failure?.status === 409 && failure.error === "label_would_rise") {
+        setPending({ file, mark, target: current, replaces });
         return;
       }
       setPending(null);
-      if (isFailure(error) && p.onSessionError?.(error)) return;
-      if (!isFailure(error)) console.warn("IQ file upload failed", error);
-      setErrorMessage(isFailure(error) ? error.message : "Could not attach this file.");
+      if (failure && "onSessionError" in p && p.onSessionError?.(failure)) return;
+      if (!failure) console.warn("IQ file upload failed", error);
+      setErrorMessage(failure?.message ?? "Could not attach this file.");
     } finally {
       if (epochRef.current === token) setUploading(false);
     }
@@ -152,19 +184,30 @@ export function AttachFile(p: {
     setPending(null);
     if (p.onNavigate) p.onNavigate("/iq");
     else window.history.pushState(null, "", "/iq");
+    popover?.onClose();
   };
   const confirm = () => {
     if (!pending || busy) return;
-    void runUpload(pending.file, pending.mark, pending.replaces, true, pending.rev);
+    void runUpload(pending.file, pending.mark, pending.replaces, true, pending.target);
   };
   return (
-    <section aria-labelledby={`${baseId}-h`} className="cs-ops-card flex flex-col gap-4">
+    <section
+      aria-labelledby={`${baseId}-h`}
+      className={
+        popover
+          ? "absolute inset-x-0 bottom-full z-20 mb-2 grid gap-3 rounded-xl border border-border-control bg-surface-raised p-3 shadow-lg"
+          : "cs-ops-card flex flex-col gap-4"
+      }
+    >
       <h2 id={`${baseId}-h`} className="text-h4 font-semibold text-[var(--cs-ink)]">
-        Files
+        {popover ? "Add a file" : "Files"}
       </h2>
       <UploadForm
         key={resetCount}
         busy={busy}
+        droppedFile={drop}
+        uploading={uploading}
+        onCancel={popover?.onClose}
         onSubmit={(f, m) => {
           void runUpload(f, m);
         }}
@@ -174,9 +217,9 @@ export function AttachFile(p: {
           {errorMessage}
         </div>
       )}
-      {p.files.length > 0 && (
+      {files.length > 0 && (
         <ul aria-label="Attached files" className="flex flex-col gap-2">
-          {p.files.map((row) => (
+          {files.map((row) => (
             <li key={row.id} className="flex flex-col gap-2 border-t border-[var(--cs-border)]">
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
