@@ -141,14 +141,17 @@ def preserve_chain_step(
     db: sqlite3.Connection, message_id: int, skill_id: str, step_ref: str, *, now: datetime
 ) -> None:
     if workbench_schema.has_workbench_tables(db):
+        fallback = f"SKILL: /{skill_id}"
         db.execute(
-            """INSERT INTO turn_inputs
-               (message_id, skill_ids, chain_step_ref, memory_revs, model_prompt, input_bytes,
-                system_delta_bytes, created_at)
-               SELECT id, ?, ?, '[]', ?, 0, 0, ? FROM messages
-               WHERE id = ? AND role = 'assistant'
-                 AND NOT EXISTS (SELECT 1 FROM turn_inputs WHERE message_id = messages.id)""",
-            (json.dumps([skill_id]), step_ref, f"SKILL: /{skill_id}", utc_text(now), message_id),
+            """INSERT INTO turn_inputs (message_id, skill_ids, chain_step_ref, memory_revs,
+                 model_prompt, input_bytes, system_delta_bytes, created_at)
+               SELECT m.id, ?, ?, '[]', COALESCE(NULLIF(p.body, ''), ?),
+                 length(CAST(COALESCE(NULLIF(p.body, ''), ?) AS BLOB)), 0, ?
+               FROM messages AS m LEFT JOIN messages AS p
+                 ON p.session_id = m.session_id AND p.seq = m.seq - 1 AND p.role = 'analyst'
+               WHERE m.id = ? AND m.role = 'assistant'
+                 AND NOT EXISTS (SELECT 1 FROM turn_inputs WHERE message_id = m.id)""",
+            (json.dumps([skill_id]), step_ref, fallback, fallback, utc_text(now), message_id),
         )
 
 
