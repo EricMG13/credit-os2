@@ -896,7 +896,7 @@ export function IqChat({
           put({ ev: { topicsKey: selTopicsKey, reply: ev }, plan: null });
         }
       } else if (a.kind === "draft" && dk) {
-        if (t0 && topicVerRef.current !== selVer) {
+        if (topicVerRef.current !== selVer) {
           shouldNav = true;
           return;
         }
@@ -1358,7 +1358,7 @@ export function IqChat({
       )}
     </div>
   );
-  const attachProps = attachment && {
+  const attachProps = {
     sessionId: session?.id,
     rev: session?.rev,
     droppedFile: attachment === true ? null : attachment,
@@ -1417,7 +1417,7 @@ export function IqChat({
           onDropFile={(file) => {
             if (!attachBlocked) setAttachment(file);
           }}
-          attachment={attachProps ?? undefined}
+          attachment={attachment ? attachProps : undefined}
           onQueue={canQueue ? queueMessage : undefined}
           queueTray={queue && { queue, disabled: queueBusy, onCancel, onResume }}
         />

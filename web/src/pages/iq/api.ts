@@ -146,7 +146,8 @@ function failureFor(status: number, body: unknown): IqApiError {
   return new IqApiError(failure);
 }
 
-export async function callStatus<T>(path: string, init?: RequestInit) {
+type Reply<T> = { status: number; body: T };
+export async function callStatus<T>(path: string, init?: RequestInit): Promise<Reply<T>> {
   let response: Response;
   try {
     response = await fetch(path, { cache: "no-store", ...init });
