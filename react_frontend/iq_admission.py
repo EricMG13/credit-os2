@@ -43,11 +43,6 @@ def _peek(deps: iq_chat.Deps, sid: str) -> _Candidate | None:
         return _candidate(db, sid)
 
 
-def _owner(deps: iq_chat.Deps, owner_id: int) -> accounts.Account | None:
-    owner = next((a for a in iq_chat._accounts_ro(deps.tools.accounts) if a.id == owner_id), None)
-    return owner if owner and not owner.disabled and iq_chat.may_open_iq(owner) else None
-
-
 def offered(db: sqlite3.Connection, sid: str) -> bool:
     return not has_table(db, "forks") or forks.is_offered(db, sid)
 
@@ -57,7 +52,9 @@ def _eligible(deps: iq_chat.Deps, candidate: _Candidate) -> accounts.Account | s
         return "not_found"
     if candidate.session.state != "open":
         return "session_closed"
-    return _owner(deps, candidate.session.owner_id) or "forbidden"
+    owner_id = candidate.session.owner_id
+    owner = next((a for a in iq_chat._accounts_ro(deps.tools.accounts) if a.id == owner_id), None)
+    return owner if owner and not owner.disabled and iq_chat.may_open_iq(owner) else "forbidden"
 
 
 def _send_args(
@@ -95,18 +92,16 @@ def _send(
     return result.answer.id
 
 
-def _apply(deps: iq_chat.Deps, pending: _Candidate, args: _SendArgs | str) -> _Result:
+def _apply_once(deps: iq_chat.Deps, pending: _Candidate, args: _SendArgs | str) -> _Result:
     sid = pending.session.id
     with deps.runner.locks.hold(sid), deps.store.write() as db:
-        candidate = _candidate(db, sid)
-        if candidate is None:
+        if (candidate := _candidate(db, sid)) is None:
             return None
         if candidate.item.id != pending.item.id:
             return "retry"
         owner = _eligible(deps, candidate)
-        if isinstance(owner, str):
-            args = owner
-        result = args if isinstance(args, str) else _send(db, deps, candidate, args)
+        chosen = owner if isinstance(owner, str) else args
+        result = chosen if isinstance(chosen, str) else _send(db, deps, candidate, chosen)
         now = deps.clock()
         if isinstance(result, int):
             queue.mark_dispatched(db, candidate.item.id, result, now=now)
@@ -118,6 +113,14 @@ def _apply(deps: iq_chat.Deps, pending: _Candidate, args: _SendArgs | str) -> _R
         deps.runner.start(sid, result)
         return result
     return None
+
+
+def _apply(deps: iq_chat.Deps, pending: _Candidate, args: _SendArgs | str) -> _Result:
+    try:
+        return _apply_once(deps, pending, args)
+    except sqlite3.Error as error:
+        error_frames(_LOG, "IQ queue drain write failed", error)
+        return _apply_once(deps, pending, args if isinstance(args, str) else "runtime_unavailable")
 
 
 async def _prepare(deps: iq_chat.Deps, candidate: _Candidate) -> _SendArgs | str:
@@ -142,12 +145,10 @@ async def _prepare(deps: iq_chat.Deps, candidate: _Candidate) -> _SendArgs | str
 
 async def drain_next(deps: iq_chat.Deps, sid: str) -> int | None:
     for _ in range(queue.MAX_QUEUED + 2):
-        candidate = await asyncio.to_thread(_peek, deps, sid)
-        if candidate is None:
+        if (candidate := await asyncio.to_thread(_peek, deps, sid)) is None:
             break
         args = await _prepare(deps, candidate)
-        result = await asyncio.to_thread(_apply, deps, candidate, args)
-        if result != "retry":
+        if (result := await asyncio.to_thread(_apply, deps, candidate, args)) != "retry":
             return result
     return None
 
