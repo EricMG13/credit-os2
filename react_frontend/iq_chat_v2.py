@@ -21,6 +21,7 @@ from deploy_workflow.iq import (
     chat,
     evidence,
     files,
+    forks,
     holds,
     inputs,
     spend,
@@ -512,6 +513,14 @@ def _route(method: str, sub: str) -> tuple[str, Any]:
     raise _e("not_found")
 
 
+def _require_owned_session(deps: Deps, acct: Account, sid: str) -> None:
+    if not _SID_RX.fullmatch(sid) or not iq_chat.may_open_iq(acct):
+        raise _e("not_found")
+    with deps.store.read() as db, _iq_errors():
+        if chat.session(db, sid).owner_id != acct.id or not forks.is_offered(db, sid):
+            raise LookupError
+
+
 def reply(
     h: http_base.Handler, url: SplitResult, deps: Deps | iq.Off | None, acct: Account | None
 ) -> http_base.Reply | None:
@@ -529,9 +538,5 @@ def reply(
             raise _e("forbidden")
         return _get_skills(url) if sub == "/skills" else _get_topics(url, deps, acct)
     sid, fn = _route(method, sub)
-    if not _SID_RX.fullmatch(sid) or not iq_chat.may_open_iq(acct):
-        raise _e("not_found")
-    with deps.store.read() as db, _iq_errors():
-        if chat.session(db, sid).owner_id != acct.id:
-            raise LookupError
+    _require_owned_session(deps, acct, sid)
     return cast("http_base.Reply", fn(h, deps, acct, sid, iq_chat._read_write_body(h)))

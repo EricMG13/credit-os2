@@ -24,6 +24,7 @@ from deploy_workflow.iq import (
     safelog,
     session_locks,
     signal_carry,
+    workbench_schema,
 )
 from deploy_workflow.iq.chat_store import ChatStore
 
@@ -182,7 +183,8 @@ def record_message_event(db: sqlite3.Connection, message_id: int, sdk_event_id: 
     )
 
 
-def _validate_request(req: ForkRequest) -> None:
+def validate_request(req: ForkRequest) -> None:
+    """Check the mutually exclusive boundary fields before using a fork request."""
     if not isinstance(req, ForkRequest):
         raise ForkError("bad_ask")
     if req.kind in ("edit", "regenerate"):
@@ -209,7 +211,7 @@ def _query_one(db: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> Any
 
 def boundary_of(db: sqlite3.Connection, req: ForkRequest) -> str:
     """Resolve the exclusive SDK event boundary for a fork request."""
-    _validate_request(req)
+    validate_request(req)
     if req.kind in ("edit", "regenerate"):
         sql = (
             "SELECT fme.sdk_event_id FROM fork_message_events AS fme JOIN messages AS m "
@@ -262,6 +264,15 @@ def _create_pending(
             source_id=source.id,
             now=now,
         )
+        if workbench_schema.has_workbench_tables(db):
+            db.execute(
+                """INSERT INTO session_context_state
+                   (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+                    updated_at)
+                   SELECT ?, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+                          updated_at FROM session_context_state WHERE session_id = ?""",
+                (target.id, source.id),
+            )
         at = utc_text(now)
         base = (source.id, target.id, actor.id, req.kind)
         vals = (*base, req.source_message_id, to_event_id, source.label, at, at)
@@ -387,7 +398,7 @@ def fork(
 ) -> ForkRecord:
     """Fork an open owned session at an exclusive SDK event boundary."""
     gates.require("fork")
-    _validate_request(req)
+    validate_request(req)
     timeout_s = _timeout_seconds(timeout)
     _check_actor_owns(deps, actor, req.source_session_id)
     pending = _create_pending(deps, actor, req, now)
@@ -415,6 +426,8 @@ def fork(
 
 def is_offered(db: sqlite3.Connection, session_id: str) -> bool:
     """Return True unless the session is a fork whose state is not ready."""
+    if not workbench_schema.has_table(db, "forks"):
+        return True
     q = "SELECT 1 FROM forks WHERE target_session_id = ? AND state <> 'ready'"
     return db.execute(q, (session_id,)).fetchone() is None
 

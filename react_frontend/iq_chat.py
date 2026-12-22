@@ -201,7 +201,7 @@ def _access(
 ) -> Session:
     if not _SESSION_ID.fullmatch(session_id):
         raise _error("not_found")
-    if not may_open_iq(account):
+    if not may_open_iq(account) or not forks.is_offered(db, session_id):
         raise _error("not_found")
     try:
         found = chat.session(db, session_id)

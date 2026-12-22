@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
@@ -16,9 +17,10 @@ from urllib.parse import SplitResult
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import chat, gates, install, mcp_servers, memory, queue, session_locks
+from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.outbound import Label
+from deploy_workflow.iq.outbound import Label, unique_json_object
 
 from . import iq, iq_admission, iq_chat
 
@@ -28,7 +30,7 @@ _MEMORY_PREFIX = f"{iq.PREFIX}/memory"
 _MCP_PREFIX = f"{iq.PREFIX}/admin/mcp-servers"
 _MEMORY_ID = re.compile(r"/memory/([^/]+)")
 _MEMORY_REMOVE = re.compile(r"/memory/([^/]+)/remove")
-_SESSION_ROUTE = re.compile(r"/sessions/([^/]+)/(queries|drafts)")
+_SESSION_ROUTE = re.compile(r"/sessions/([^/]+)/(queries|drafts|fork)")
 _QUEUE_ROUTE = re.compile(r"/sessions/([^/]+)/queue(?:/([^/]+))?")
 _MCP_REMOVE = re.compile(r"/admin/mcp-servers/([^/]+)/remove")
 
@@ -49,6 +51,7 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "iq_unavailable": (409, iq._MESSAGES["iq_unavailable"]),
         "revision_conflict": (409, "This changed elsewhere."),
         "feature_off": (409, "Outside MCP is switched off."),
+        "fork_failed": (502, "Could not fork this chat."),
         "body_length_required": (411, "A request body needs Content-Length."),
         "body_too_large": (413, "A request body is at most 64 KiB."),
     }
@@ -64,6 +67,7 @@ class Deps:
     locks: session_locks.SessionLocks
     clock: Callable[[], datetime]
     chat_deps: iq_chat.Deps
+    forks: iq_forks.ForkDeps
 
 
 def _is_mcp_path(path: str) -> bool:
@@ -159,15 +163,13 @@ def _owned_session(db: sqlite3.Connection, account: Account, sid: str) -> chat.S
         session = chat.session(db, sid)
     except chat.Missing:
         raise _error("not_found") from None
-    if session.owner_id != account.id:
+    if session.owner_id != account.id or not iq_forks.is_offered(db, sid):
         raise _error("not_found")
     return session
 
 
 def _queue_session(db: sqlite3.Connection, account: Account, sid: str) -> chat.Session:
     found = _owned_session(db, account, sid)
-    if not iq_admission.offered(db, sid):
-        raise _error("not_found")
     if not queue.available(db):
         raise _error("iq_unavailable")
     return found
@@ -474,6 +476,59 @@ def _dispatch_mcp(
     raise _error("not_found")
 
 
+def _fork_request(sid: str, raw: bytes | None) -> iq_forks.ForkRequest:
+    if raw is None:
+        raise _error("invalid_request")
+    try:
+        body: object = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_object)
+    except (ValueError, RecursionError):
+        raise _error("invalid_request") from None
+    if isinstance(body, dict) and len(body) == 2:
+        match body:
+            case {"kind": ("edit" | "regenerate") as kind, "sourceMessageId": int(mid)}:
+                return iq_forks.ForkRequest(sid, kind, source_message_id=mid)
+            case {"kind": "branch", "afterEventId": str(event)}:
+                return iq_forks.ForkRequest(sid, "branch", after_event_id=event)
+    raise _error("invalid_request")
+
+
+def _post_fork(
+    handler: http_base.Handler, deps: Deps, account: Account, sid: str
+) -> http_base.Reply:
+    iq_chat._require_admin(account)
+    if handler.command != "POST":
+        raise _method_not_allowed("POST")
+    try:
+        gates.require("fork")
+    except gates.Off:
+        raise http_base.Reply(
+            409, {"error": "feature_off", "message": "Chat forks are switched off."}
+        ) from None
+    req = _fork_request(sid, iq_chat._read_write_body(handler))
+    try:
+        iq_forks.validate_request(req)
+        with deps.chats.read() as db:
+            _owned_session(db, account, sid)
+        rec = iq_forks.fork(deps.forks, account, req, now=deps.clock())
+    except chat.Missing:
+        raise _error("not_found") from None
+    except iq_forks.ForkError as error:
+        if error.code == "closed":
+            raise iq_chat._error("session_closed") from None
+        raise _error("invalid_request" if error.code == "bad_ask" else error.code) from None
+    return http_base.Reply(
+        201,
+        {
+            "id": rec.id,
+            "sourceSessionId": rec.source_session_id,
+            "targetSessionId": rec.target_session_id,
+            "kind": rec.kind,
+            "state": rec.state,
+            "label": rec.source_label,
+        },
+    )
+
+
 def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
@@ -488,6 +543,8 @@ def _dispatch(
     if url.path == _MEMORY_PREFIX or url.path.startswith(f"{_MEMORY_PREFIX}/"):
         return _dispatch_memory(handler, path, deps, account)
     if match := _SESSION_ROUTE.fullmatch(path):
+        if match[2] == "fork":
+            return _post_fork(handler, deps, account, match[1])
         if handler.command != "GET":
             raise _method_not_allowed("GET")
         return (
