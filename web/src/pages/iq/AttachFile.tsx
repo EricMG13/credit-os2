@@ -41,13 +41,19 @@ function UploadForm(p: {
         id={inputId}
         type="file"
         disabled={p.busy}
-        className="min-h-8 max-w-full text-small text-[var(--cs-ink)] file:mr-2 file:min-h-8 file:rounded-[var(--cs-radius-control)] file:border file:border-[var(--cs-border-control)] file:bg-[var(--cs-surface)] file:px-3 file:text-small file:font-medium file:text-[var(--cs-ink)] disabled:file:bg-[var(--cs-surface-muted)] disabled:file:text-text-disabled"
+        className="min-h-8 max-w-full text-small text-[var(--cs-ink)] file:mr-2 file:min-h-8
+          file:rounded-[var(--cs-radius-control)] file:border file:border-[var(--cs-border-control)]
+          file:bg-[var(--cs-surface)] file:px-3 file:text-small file:font-medium
+          file:text-[var(--cs-ink)] disabled:file:bg-[var(--cs-surface-muted)]
+          disabled:file:text-text-disabled"
         onChange={(e) => {
-          if (file) setMark("");
+          setMark("");
           setFile(e.target.files?.[0] ?? null);
         }}
       />
-      {file && file === p.droppedFile && <span className="wrap-anywhere text-small">{file.name}</span>}
+      {file && file === p.droppedFile && (
+        <span className="wrap-anywhere text-small">{file.name}</span>
+      )}
       <fieldset className="flex items-center gap-4">
         <legend className="sr-only">File mark</legend>
         {MARKS.map((value) => (
@@ -113,6 +119,7 @@ type AttachFileProps = {
 
 export function AttachFile(p: AttachFileProps | PopoverUpload) {
   const popover = "popover" in p ? p : null;
+  const close = popover?.onClose;
   const files = "files" in p ? p.files : [];
   const [drop, setDrop] = useState(popover?.droppedFile);
   const [resetCount, setResetCount] = useState(0);
@@ -122,14 +129,34 @@ export function AttachFile(p: AttachFileProps | PopoverUpload) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const created = useRef<Target | null>(null);
   const epochRef = useRef(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const isPopover = popover !== null;
+  useEffect(() => {
+    if (isPopover) headingRef.current?.focus();
+  }, [isPopover]);
+  useEffect(() => {
+    const panel = headingRef.current?.parentElement;
+    if (!close || !panel || uploading || pending) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.stopPropagation();
+      close();
+    };
+    panel.addEventListener("keydown", escape);
+    return () => {
+      panel.removeEventListener("keydown", escape);
+    };
+  }, [close, pending, uploading]);
   useEffect(() => {
     return () => {
       epochRef.current += 1;
     };
   }, [p.sessionId]);
-  if (drop !== popover?.droppedFile) {
+  if (!uploading && drop !== popover?.droppedFile) {
     setDrop(popover?.droppedFile);
     setResetCount((n) => n + 1);
+    setPending(null);
+    setErrorMessage(null);
   }
   const baseId = useId();
   const hasTarget = p.sessionId ? p.rev !== undefined : Boolean(popover?.onEnsureSession);
@@ -171,6 +198,10 @@ export function AttachFile(p: AttachFileProps | PopoverUpload) {
         setPending({ file, mark, target: current, replaces });
         return;
       }
+      const rev = failure?.current?.rev;
+      if (failure?.error === "revision_conflict" && created.current && rev !== undefined) {
+        created.current = { ...created.current, rev };
+      }
       setPending(null);
       if (failure && "onSessionError" in p && p.onSessionError?.(failure)) return;
       if (!failure) console.warn("IQ file upload failed", error);
@@ -195,11 +226,17 @@ export function AttachFile(p: AttachFileProps | PopoverUpload) {
       aria-labelledby={`${baseId}-h`}
       className={
         popover
-          ? "absolute inset-x-0 bottom-full z-20 mb-2 grid gap-3 rounded-xl border border-border-control bg-surface-raised p-3 shadow-lg"
+          ? "absolute inset-x-0 bottom-full z-20 mb-2 grid gap-3 rounded-xl " +
+            "border border-border-control bg-surface-raised p-3 shadow-lg"
           : "cs-ops-card flex flex-col gap-4"
       }
     >
-      <h2 id={`${baseId}-h`} className="text-h4 font-semibold text-[var(--cs-ink)]">
+      <h2
+        id={`${baseId}-h`}
+        ref={headingRef}
+        tabIndex={isPopover ? -1 : undefined}
+        className="text-h4 font-semibold text-[var(--cs-ink)]"
+      >
         {popover ? "Add a file" : "Files"}
       </h2>
       <UploadForm

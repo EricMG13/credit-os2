@@ -29,6 +29,8 @@ it("shows follow-ups in position order and supports cancel and resume", () => {
   fireEvent.click(screen.getByRole("button", { name: "Resume queue" }));
   expect(actions.onCancel).toHaveBeenCalledExactlyOnceWith(31);
   expect(actions.onResume).toHaveBeenCalledOnce();
+  rerender(<QueueTray {...actions} queue={{ ...queue, pauseCause: "will_not_fit" }} />);
+  expect(screen.getByRole("status")).toHaveTextContent("A follow-up could not be sent.");
   rerender(<QueueTray {...actions} queue={{ items: [], paused: false, pauseCause: null }} />);
   expect(container).toBeEmptyDOMElement();
 });

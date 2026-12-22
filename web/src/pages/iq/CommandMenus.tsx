@@ -8,7 +8,8 @@ import type { CommandMenusProps, PickedTopic } from "./workbenchTypes";
 export type { PickedTopic } from "./workbenchTypes";
 export type PickedSkill = SkillItem;
 type Trigger = { kind: "skill" | "topic"; stage?: number; q: string; start: number; end: number };
-type Lookup = { key: string; skills?: readonly SkillItem[]; topics?: TopicsReply; err?: string };
+type Request = { key: string | null; delay: number };
+type Lookup = { req: Request; skills?: readonly SkillItem[]; topics?: TopicsReply; err?: string };
 type Entry = {
   id: string;
   tv?: string;
@@ -21,8 +22,8 @@ type Entry = {
 };
 type Sec = { heading: string; items: readonly Entry[] };
 
-const TOPIC_RE = /(?:^|\s)(@([^\s]*))(?![\s\S])/;
-const SKILL_RE = /(?:^|\s)(\/(?:([0-6])[ \t]*)?(\S*))(?![\s\S])/;
+const TOPIC_RE = /(?:^|\s)(@(\S*))$/;
+const SKILL_RE = /(?:^|\s)(\/(?:([0-6])[ \t]*)?(\S*))$/;
 const STAGES = ["Setup", "Triage", "Frame", "Analysis", "Challenge", "Output", "Monitor"];
 const OFF_MKT = "Market topics are switched off.";
 const PILL =
@@ -33,7 +34,7 @@ const ACTIVE = `${OPT} is-active bg-surface-selected ring-1 ring-inset ring-succ
 const DISABLED = "cs-palette-option cursor-not-allowed text-text-disabled! **:text-inherit!";
 const META = "flex shrink-0 items-center gap-2 text-caption text-text-small-strong";
 const POPOVER =
-  "absolute bottom-full z-20 mb-2 w-full rounded-xl border border-border-control " +
+  "absolute z-20 mb-2 rounded-xl border border-border-control " +
   "bg-surface-raised shadow-lg [position-anchor:--iq-composer] [bottom:anchor(top,100%)] " +
   "[left:anchor(left,0px)] [width:anchor-size(width,100%)] [position-try-fallbacks:flip-block]";
 
@@ -44,10 +45,11 @@ function activeTrigger(value: string, cursorPos?: number): Trigger | null {
   const ts = tm?.[1] && tm[2] !== undefined ? text.length - tm[1].length : -1;
   const ss = sm?.[1] ? text.length - sm[1].length : -1;
   if (ts < 0 && ss < 0) return null;
-  if (ts > ss) return { kind: "topic", q: tm?.[2] ?? "", start: ts, end: text.length };
+  const end = text.length + (value.slice(text.length).match(/^\S*/)?.[0].length ?? 0);
+  if (ts > ss) return { kind: "topic", q: tm?.[2] ?? "", start: ts, end };
   const q = sm?.[3] ?? "";
   const stage = sm?.[2] ? Number(sm[2]) : undefined;
-  return { kind: "skill", stage, q, start: ss, end: text.length };
+  return { kind: "skill", stage, q, start: ss, end };
 }
 
 const sec = (heading: string, items: Entry[]): Sec[] => (items.length ? [{ heading, items }] : []);
@@ -127,53 +129,54 @@ function buildSecs(tr: Trigger | null, cur: Lookup | null): { secs: Sec[]; empty
 
 export function CommandMenus(p: CommandMenusProps) {
   const tr = p.disabled ? null : activeTrigger(p.text, p.cursorPos);
-  const reqKey = tr ? `${tr.kind}:${String(tr.stage ?? "")}:${tr.q}` : null;
   const [kind, stage, q] = [tr?.kind ?? null, tr?.stage, tr?.q ?? ""];
-  const triggerKey = tr ? `${String(tr.end)}:${p.text}` : null;
+  const triggerKey = tr ? `${String(p.cursorPos ?? p.text.length)}:${p.text}` : null;
   const debounceMs = p.debounceMs ?? 150;
   const [dismissed, setDismissed] = useState<string | null>(null);
   const hide = dismissed !== null && dismissed === triggerKey;
+  const reqKey = tr && !hide ? `${tr.kind}:${String(stage ?? "")}:${q}` : null;
+  const [request, setRequest] = useState<Request>({ key: reqKey, delay: debounceMs });
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const errRef = useRef(p.onSessionError);
-  const nonceRef = useRef(0);
   const optRefs = useRef(new Map<string, HTMLElement>());
   const lastRep = useRef("false:");
 
   if (dismissed !== null && dismissed !== triggerKey) setDismissed(null);
+  if (request.key !== reqKey || request.delay !== debounceMs)
+    setRequest({ key: reqKey, delay: debounceMs });
   useEffect(() => {
-    if (!reqKey || !kind || hide) return;
+    if (!request.key || !kind) return;
     const ctrl = new AbortController();
     const sig = ctrl.signal;
-    const nonce = (nonceRef.current += 1);
-    async function load(key: string) {
+    async function load() {
       try {
         const next: Lookup =
           kind === "skill"
-            ? { key, skills: (await listSkills({ stage, query: q, signal: sig })).skills }
-            : { key, topics: await listTopics(q, sig) };
-        if (!sig.aborted && nonce === nonceRef.current) setLookup(next);
+            ? { req: request, skills: (await listSkills({ stage, query: q, signal: sig })).skills }
+            : { req: request, topics: await listTopics(q, sig) };
+        if (!sig.aborted) setLookup(next);
       } catch (err: unknown) {
-        if (sig.aborted || nonce !== nonceRef.current) return;
+        if (sig.aborted) return;
         if (isFailure(err) && err.error === "iq_unavailable" && errRef.current) {
           errRef.current(err);
           return;
         }
         if (!isFailure(err)) console.warn("IQ command menu lookup failed", err);
-        setLookup({ key, err: isFailure(err) ? err.message : "Could not load options." });
+        setLookup({ req: request, err: isFailure(err) ? err.message : "Could not load options." });
       }
     }
     const timer = setTimeout(() => {
-      void load(reqKey);
-    }, debounceMs);
+      void load();
+    }, request.delay);
     return () => {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [reqKey, kind, stage, q, debounceMs, hide]);
+  }, [request, kind, stage, q]);
 
-  const cur = lookup?.key === reqKey ? lookup : null;
-  const { secs, empty } = buildSecs(tr, hide ? null : cur);
+  const cur = lookup?.req === request ? lookup : null;
+  const { secs, empty } = buildSecs(tr, cur);
   const enabled = secs.flatMap((s) => s.items).filter((i) => !i.dis);
   const open = secs.length > 0;
   const activeId = enabled.some((i) => i.id === activeKey) ? activeKey : (enabled[0]?.id ?? null);
@@ -216,7 +219,7 @@ export function CommandMenus(p: CommandMenusProps) {
     ...p.pickedSkills.map((s) => ({ id: `s:${s.id}`, key: s.id, name: s.name, skill: true })),
     ...p.pickedTopics.map((x) => ({ id: `t:${x.key}`, key: x.key, name: x.name, skill: false })),
   ];
-  if (!chips.length && cur === null) return null;
+  if (!chips.length && (hide || cur === null)) return null;
 
   return (
     <div className="flex flex-col gap-2">
@@ -225,14 +228,18 @@ export function CommandMenus(p: CommandMenusProps) {
           {chips.map((c) => (
             <li
               key={c.id}
-              className="inline-flex min-w-0 items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface)] pl-3 pr-1 text-small text-[var(--cs-ink)]"
+              className="inline-flex min-w-0 items-center gap-1 rounded-[var(--cs-radius-control)]
+                border border-[var(--cs-border)] bg-[var(--cs-surface)] pl-3 pr-1
+                text-small text-[var(--cs-ink)]"
             >
               <span className="font-medium">{c.name}</span>
               <button
                 type="button"
                 disabled={p.disabled}
                 aria-label={`Remove ${c.name}`}
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--cs-radius-chip)] text-small text-text-small-strong hover:bg-[var(--cs-surface-muted)] disabled:text-text-disabled"
+                className="inline-flex size-8 shrink-0 items-center justify-center
+                  rounded-[var(--cs-radius-chip)] text-small text-text-small-strong
+                  hover:bg-[var(--cs-surface-muted)] disabled:text-text-disabled"
                 onClick={() => {
                   p.onRemove(c.skill ? "skill" : "topic", c.key);
                 }}
@@ -261,7 +268,7 @@ export function CommandMenus(p: CommandMenusProps) {
           onAction={(key) => {
             pickEntry(enabled.find((e) => e.id === String(key)));
           }}
-          className={`cs-palette-list ${POPOVER} max-h-72 gap-1 p-2`}
+          className={`cs-palette-list ${POPOVER} mb-2! max-h-72 gap-1 p-2`}
         >
           {secs.map((secItem) => (
             <ListBoxSection key={secItem.heading} aria-label={secItem.heading}>

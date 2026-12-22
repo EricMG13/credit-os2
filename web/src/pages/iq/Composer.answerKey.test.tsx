@@ -35,15 +35,8 @@ describe("Composer (1a-1, D1200, U-1)", () => {
     const onDropFile = vi.fn<(file: File) => void>();
     const onOpenAttach = vi.fn<() => void>();
     const onCursorChange = vi.fn<(position: number) => void>();
-    render(
-      <Composer
-        running={false}
-        onSend={vi.fn()}
-        onOpenAttach={onOpenAttach}
-        onDropFile={onDropFile}
-        onCursorChange={onCursorChange}
-      />,
-    );
+    const props = { running: false, onSend: vi.fn(), onOpenAttach, onDropFile, onCursorChange };
+    const { rerender } = render(<Composer {...props} />);
     const box = screen.getByRole("textbox");
     if (!(box instanceof HTMLTextAreaElement)) throw new Error("Expected a textarea");
     fireEvent.change(box, { target: { value: "Compare on leverage" } });
@@ -54,24 +47,36 @@ describe("Composer (1a-1, D1200, U-1)", () => {
     expect(box).toHaveValue("Compare @ on leverage");
     expect(box.selectionStart).toBe(9);
     expect(onCursorChange).toHaveBeenLastCalledWith(9);
-    fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
+    const attach = screen.getByRole("button", { name: "Attach file" });
+    fireEvent.click(attach);
     expect(onOpenAttach).toHaveBeenCalledOnce();
     const file = new File(["notes"], "notes.txt");
     fireEvent.drop(box, { dataTransfer: { files: [file], types: ["Files"] } });
     expect(onDropFile).toHaveBeenCalledExactlyOnceWith(file);
+    const attachment = { onClose: vi.fn(), onAttached: vi.fn(), sessionId: "chat", rev: 1 };
+    rerender(<Composer {...props} attachment={attachment} />);
+    expect(attach).toHaveAttribute("aria-expanded", "true");
+    const heading = screen.getByRole("heading", { name: "Add a file" });
+    expect(heading).toHaveFocus();
+    fireEvent.keyDown(heading, { key: "Escape" });
+    expect(attachment.onClose).toHaveBeenCalledOnce();
+    expect(attach).toHaveFocus();
   });
 
   it("queues text only when no skill is picked and exposes mode only for picked skills", () => {
     const onQueue = vi.fn<(text: string) => void>();
     const onModeChange = vi.fn();
-    const props = { value: " Check maturities ", onSend: vi.fn(), onQueue, onModeChange };
+    const props = { onSend: vi.fn(), onQueue, onModeChange };
     const { rerender } = render(<Composer {...props} running mode="auto" />);
     const queue = screen.getByRole("button", { name: "Queue" });
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: " Check maturities " } });
     fireEvent.click(queue);
     expect(onQueue).toHaveBeenCalledExactlyOnceWith("Check maturities");
-    rerender(<Composer {...props} running pickedSkillCount={1} mode="auto" />);
+    expect(box).toHaveValue("");
+    rerender(<Composer {...props} running value="Follow-up" pickedSkillCount={1} mode="auto" />);
     expect(queue).toBeDisabled();
     expect(queue).toHaveAccessibleDescription("Remove skills to queue a follow-up");
     rerender(<Composer {...props} running={false} pickedSkillCount={1} mode="auto" />);

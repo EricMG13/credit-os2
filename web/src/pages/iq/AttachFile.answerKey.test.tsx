@@ -196,7 +196,7 @@ describe("AttachPopover", () => {
     const droppedFile = new File(["notes"], "notes.txt", { type: "text/plain" });
     const props = { droppedFile, onEnsureSession, onAttached, onClose };
     render(<AttachPopover {...props} />);
-    const attach = screen.getByRole("button", { name: "Attach", exact: true });
+    const attach = screen.getByRole("button", { name: "Attach" });
     expect(screen.getByText("notes.txt")).toBeVisible();
     expect(attach).toBeDisabled();
     fireEvent.submit(attach.closest("form") ?? attach);

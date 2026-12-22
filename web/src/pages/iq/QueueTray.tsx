@@ -6,7 +6,7 @@ const PAUSE_REASONS = new Map([
   ["stopped", "The answer was stopped."],
   ["capped", "The answer reached its limit."],
   ["failed", "The answer ended with an error."],
-  ["refused", "A follow-up could not be sent."],
+  ["interrupted", "The previous answer was interrupted."],
 ]);
 
 export function QueueTray({ queue, disabled, onCancel, onResume }: QueueTrayProps) {
@@ -24,7 +24,9 @@ export function QueueTray({ queue, disabled, onCancel, onResume }: QueueTrayProp
             <Badge size="sm" color="warning">
               Queue paused
             </Badge>
-            {PAUSE_REASONS.get(queue.pauseCause ?? "") ?? "Resume to send queued follow-ups."}
+            {queue.pauseCause === null
+              ? "Resume to send queued follow-ups."
+              : (PAUSE_REASONS.get(queue.pauseCause) ?? "A follow-up could not be sent.")}
           </p>
           <Button size="sm" color="secondary" isDisabled={disabled} onPress={onResume}>
             Resume queue
@@ -39,7 +41,6 @@ export function QueueTray({ queue, disabled, onCancel, onResume }: QueueTrayProp
                 {item.body}
               </span>
               <Button
-                type="button"
                 size="sm"
                 color="tertiary"
                 isDisabled={disabled}

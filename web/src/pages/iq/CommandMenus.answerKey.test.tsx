@@ -61,34 +61,29 @@ describe("CommandMenus (2-7d)", () => {
       return H.jsonReply(tp({ issuers: [XQ] }));
     });
     H.mockFetch(request);
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     vi.useFakeTimers();
     try {
       const onPick = vi.fn();
       const props = { listId: "matches", pickedTopics: [], pickedSkills: [], onPick };
-      const text = "Compare @ExP on leverage";
+      const text = "Compare @ExPample on leverage";
       const onRemove = vi.fn();
       const menu = (cursorPos: number) => (
         <CommandMenus {...props} text={text} cursorPos={cursorPos} onRemove={onRemove} />
       );
       const { rerender } = render(menu(10));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(149);
-      });
+      await advance(149);
       expect(request).not.toHaveBeenCalled();
       rerender(menu(12));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(149);
-      });
+      await advance(149);
       expect(request).not.toHaveBeenCalled();
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1);
-      });
+      await advance(1);
       expect(request).toHaveBeenCalledOnce();
       fireEvent.click(screen.getByRole("option", { name: /Example Q/ }));
       expect(onPick).toHaveBeenCalledExactlyOnceWith(
         { key: XQ.key, name: XQ.name, asOf: XQ.asOf },
         8,
-        12,
+        17,
       );
     } finally {
       vi.useRealTimers();
@@ -194,6 +189,11 @@ describe("CommandMenus (2-7d)", () => {
     first.resolve(Response.json(tp({ issuers: [{ ...XQ, key: "old", name: "Stale" }] })));
     await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(screen.queryByText("Stale")).toBeNull();
+    onMenu2.mockImplementationOnce(() => H.jsonReply({ message: "Access changed." }, 403));
+    ch(box, "Draft");
+    ch(box, "@Ex");
+    expect(screen.queryByRole("option", { name: /Example Q/ })).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Access changed.");
     fireEvent.click(opt(/Example Q/, await openMenu(box, "Draft @Ready")));
     ch(box, "Draft @Lib");
     expect(within(await screen.findByRole("alert")).getByText("Lib off")).toBeVisible();
