@@ -20,18 +20,7 @@ from types import MappingProxyType
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from deploy_workflow.iq import (
-    chains,
-    chat,
-    files,
-    forks,
-    labels,
-    outbound,
-    runtime,
-    sdk_config,
-    turn_prepare,
-    workbench_schema,
-)
+from deploy_workflow.iq import chains, chat, files, forks, labels, outbound, runtime, sdk_config
 from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import (
@@ -43,6 +32,8 @@ from deploy_workflow.iq.runtime import (
 )
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import Hold, Spend, _hold, month_of, usage_of_event
+from deploy_workflow.iq.turn_prepare import framed_opening
+from deploy_workflow.iq.workbench_schema import has_workbench_tables
 from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S, ToolDef
 
 UNPROVEN = "a tool call from an earlier answer"
@@ -455,7 +446,7 @@ class Runner:
                 if row is None:
                     raise chat.Missing("The message has no hold.")
                 prompt = str(row["prompt"])
-                if workbench_schema.has_workbench_tables(db):
+                if has_workbench_tables(db):
                     ti = db.execute(
                         "SELECT model_prompt FROM turn_inputs WHERE message_id = ?", (message_id,)
                     ).fetchone()
@@ -664,7 +655,7 @@ class Runner:
     def _system_for(self, live: _Live) -> str:
         if live.opening is None:
             return self.system
-        return self.system + turn_prepare.framed_opening(live.opening, secrets.token_hex(8))
+        return self.system + framed_opening(live.opening, secrets.token_hex(8))
 
     async def _open_session(self, live: _Live, client: Any) -> _Connected:
         holder: list[IqSession | None] = [None]
@@ -1314,17 +1305,13 @@ class Runner:
         budget = self.spend.budget(db, int(row["owner_id"]), month_of(now))
         model = budget[1] if budget is not None else str(row["model"])
         opening = str(row["body"]) if state == "complete" else None
-        base = self.base_bytes
         dest = chat.continue_into(
             db,
             str(row["session_id"]),
             model=model,
-            base_bytes=base,
+            base_bytes=self.base_bytes,
             opening=opening,
             now=now,
-        )
-        turn_prepare.init_session_context_state(
-            db, dest.id, system=self.system, base_bytes=base, now=now
         )
         return dest.id
 

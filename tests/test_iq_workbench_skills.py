@@ -14,7 +14,7 @@ from test_iq_chat_http_wiring import Case
 from deploy_workflow.iq import chains, chat, holds, skills_catalog, turn_prepare, workbench_schema
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.spend import _turn_bytes
+from deploy_workflow.iq.spend import Spend, _turn_bytes
 from deploy_workflow.model import pricing
 from proof import iq_scripted_runtime as scripted
 from react_frontend import iq_chat
@@ -30,20 +30,11 @@ Service = Callable[..., Case]
 
 
 def test_catalog_contract() -> None:
-    assert {s.id for s in skills_catalog.SKILLS if s.available} == {
-        "set-up-issuer",
-        "whats-changed",
-        "frame-question",
-        "check-evidence",
-        "draft-run",
-        "earnings-refresh",
-        "earnings-quality",
-        "liquidity",
-        "covenants",
-        "relative-value",
-        "doubt-check",
-        "tear-sheet",
-    }
+    active = """
+        set-up-issuer whats-changed frame-question check-evidence draft-run
+        earnings-refresh earnings-quality liquidity covenants relative-value doubt-check tear-sheet
+    """
+    assert {s.id for s in skills_catalog.SKILLS if s.available} == set(active.split())
     eligible = {s.id for s in skills_catalog.SKILLS if skills_catalog.is_direct_send_eligible(s)}
     assert eligible == {"set-up-issuer", "frame-question", "check-evidence"}
 
@@ -53,6 +44,10 @@ def test_direct_skill_and_audit_projection(
 ) -> None:
     script = scripted.Script([scripted.Delta("Framed."), scripted.Idle()])
     case = v2_service(False).serve(iq_client_factory=scripted.factory(lambda _: script))
+    store = ChatStore(case.folder)
+    empty, _ = _new(case)
+    with store.write() as db:
+        db.execute("DELETE FROM sessions WHERE id = ?", (empty,))
     sid, rev = _new(case)
     path = f"/sessions/{sid}"
     question = "Frame this for comité."
@@ -71,25 +66,28 @@ def test_direct_skill_and_audit_projection(
         assert _j(case, f"POST {path}/messages", body, 409)["error"] == "iq_unavailable"
     assert _j(case, f"GET {path}")["messages"] == []
     body["topicIds"] = ["id:xp"]
+    with monkeypatch.context() as patch:
+        patch.setattr(iq_chat, "_check_seat", lambda *_: 1)
+        assert _j(case, f"POST {path}/messages", body, 413)["error"] == "will_not_fit"
+    body["rev"] = _j(case, f"GET {path}")["rev"]
     _j(case, f"POST {path}/messages", body, 202)
-    analyst, answer = _poll(case, path, 2)["messages"]
+    messages = _poll(case, path, 4)["messages"]
+    analyst, answer = messages[-2:]
     assert analyst["body"] == question and "skillIds" not in analyst
-    assert (answer["skillIds"], answer["isChainStep"], answer["skillTopicId"]) == (
-        ["frame-question"],
-        False,
-        "id:xp",
-    )
-    with ChatStore(case.folder).read() as db:
-        row = db.execute("SELECT model_prompt FROM turn_inputs WHERE message_id=?", (answer["id"],))
-        (prompt,) = row.fetchone()
+    assert answer["skillIds"] == ["frame-question"]
+    assert answer["isChainStep"] is False and answer["skillTopicId"] == "id:xp"
+    with store.read() as db:
+        prompt, delta = db.execute(
+            "SELECT model_prompt, system_delta_bytes FROM turn_inputs WHERE message_id=?",
+            (answer["id"],),
+        ).fetchone()
+        assert delta == 0
         assert prompt.startswith("SKILL: /frame-question id:xp\n")
         assert prompt.endswith(f"\n\nAnalyst request:\n{question}")
     audit = _j(case, f"POST {path}/read", {"reason": "Review"}, who="admin2")
     assert set(audit) == {"id", "label", "state", "rev", "lastSeq", "messages", "files", "budget"}
-    assert audit["messages"] == [
-        analyst,
-        {k: v for k, v in answer.items() if k not in {"skillIds", "isChainStep", "skillTopicId"}},
-    ]
+    extra = {"skillIds", "isChainStep", "skillTopicId"}
+    assert audit["messages"] == [{k: v for k, v in m.items() if k not in extra} for m in messages]
 
 
 @pytest.mark.parametrize("old_tools", [False, True])
@@ -123,12 +121,11 @@ def test_prepared_context_ceiling(
     monkeypatch.setattr(iq_chat, "_check_seat", lambda *_: seat)
     path = f"/sessions/{legacy.id}"
     body = {"rev": legacy.rev, "text": text, "skillIds": ["frame-question"]}
-    assert _j(case, f"POST {path}/messages", body | {"text": text + "x"}, 413)["error"] == (
-        "will_not_fit"
-    )
+    refused = _j(case, f"POST {path}/messages", body | {"text": text + "x"}, 413)
+    assert refused["error"] == "will_not_fit"
     with store.read() as db:
         assert db.execute("SELECT count(*) FROM turn_inputs").fetchone()[0] == 0
-        assert db.execute("SELECT session_id FROM session_context_state").fetchone()[0] == sid
+        assert db.execute("SELECT count(*) FROM session_context_state").fetchone()[0] == 0
         current = chat.session(db, legacy.id)
         assert current.context_bytes == legacy.context_bytes
     _j(case, f"POST {path}/messages", body | {"rev": current.rev}, 202)
@@ -147,27 +144,17 @@ def test_continuation_and_cold_runner_reload(tmp_path: Path, question: str | Non
     script = scripted.Script([scripted.Delta("Framed."), scripted.Idle()])
     with _Rig(tmp_path, {"/frame-question id:xp": script}) as rig:
         with rig.store.write() as db:
-            base = rig.runner.base_bytes
+            base, system = rig.runner.base_bytes, rig.runner.system
             dest = chat.continue_into(
                 db, rig.session.id, model=_MODEL, base_bytes=base, opening="Cash flow €", now=NOW
-            )
-            turn_prepare.init_session_context_state(
-                db, dest.id, system=rig.runner.system, base_bytes=base, now=NOW
             )
             spec = chains.ChainSpec(("frame-question",), ("id:xp",), "auto", Decimal(16), None)
             chain = chains.start_chain(
                 db, session_id=dest.id, owner_id=1, plan=chains.plan_chain(spec), now=NOW
             ).chain
-            req = chains.AdvanceRequest(
-                chain.id,
-                1,
-                chain.rev,
-                step_prompt=question,
-                system=rig.runner.system,
-                base_bytes=base,
-                topic_label="Example P",
-            )
-            mid = chains.advance_next_step(db, rig.spend, req, now=NOW).message_id
+            req = chains.AdvanceRequest(chain.id, 1, chain.rev, system=system, base_bytes=base)
+            pick = replace(req, step_prompt=question, topic_label="Example P")
+            mid = chains.advance_next_step(db, rig.spend, pick, now=NOW).message_id
         rig.runner = replace(rig.runner, store=ChatStore(tmp_path))
         assert mid is not None and rig.go_step(mid, dest.id) == "complete"
         sdk = rig.clients[0].sessions[-1]
@@ -199,10 +186,9 @@ def test_legacy_summary_admission(v2_service: Service, monkeypatch: pytest.Monke
     path, req = f"/sessions/{legacy.id}/continue", {"rev": legacy.rev}
     seat = pricing.handoff_input_bound(_MODEL, legacy.context_bytes + 123)
     monkeypatch.setattr(iq_chat, "_check_seat", lambda *_: seat)
-    empty = _j(case, f"POST {path}", req, 201)
+    _j(case, f"POST {path}", req, 201)
     with store.read() as db:
-        states = db.execute("SELECT session_id FROM session_context_state")
-        assert {r[0] for r in states} == {sid, empty["id"]}
+        assert db.execute("SELECT count(*) FROM session_context_state").fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM turn_inputs").fetchone()[0] == 0
     monkeypatch.setattr(iq_chat, "_check_seat", lambda *_: None)
     monkeypatch.setattr(iq_runner.Runner, "start", lambda *_: None)
@@ -210,7 +196,41 @@ def test_legacy_summary_admission(v2_service: Service, monkeypatch: pytest.Monke
     with store.read() as db:
         row = db.execute("SELECT * FROM turn_inputs WHERE message_id = ?", (summary["messageId"],))
         assert row.fetchone()["system_delta_bytes"] == 616
+        assert db.execute("SELECT session_id FROM session_context_state").fetchone()[0] == legacy.id
         assert chat.session(db, legacy.id).context_bytes == legacy.context_bytes + 739
+
+
+def test_private_chain_refusals_preserve_legacy_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _Rig(tmp_path, {}) as rig:
+        sid, skill = rig.session.id, "frame-question"
+        spec = chains.ChainSpec((skill,), ("id:xp",), "auto", Decimal(16), None)
+        with monkeypatch.context() as patch:
+            patch.setattr(workbench_schema, "has_workbench_tables", lambda _: False)
+            chain, old = rig.start(spec)
+        with rig.store.write() as db:
+            gen = chat.acquire_generation(db, old)
+            assert gen is not None and chat.begin_send(db, old, gen, 2, now=NOW)
+        rig.runner.recover()
+        with rig.store.write() as db:
+            assert not db.execute("SELECT 1 FROM turn_inputs").fetchone()
+            meta = ([skill], True, None)
+            assert turn_prepare.owner_metadata(db, sid)[old] == meta
+            rev = chains._load_chain(db, chain.id).rev
+            req = chains.AdvanceRequest(chain.id, 1, rev, accept_private=True, private_pick=True)
+            expensive = Spend(call=lambda _: Decimal(100))
+            for seat, cause in ((None, "monthly budget"), (1, "too long for its model")):
+                private = replace(req, rev=rev, seat_tokens=seat, topic_label="Private Target Co")
+                result = chains.advance_next_step(db, expensive, private, now=NOW)
+                assert (result.status, result.cause) == ("refused", cause)
+                assert [m.body for m in chat.transcript(db, sid)[-2:]] == ["Frame Question", ""]
+                assert chat.session(db, sid).label == "public"
+                rev = result.chain.rev
+            req = chains.AdvanceRequest(chain.id, 1, rev)
+            retried = chains.advance_next_step(db, rig.spend, req, now=NOW)
+            assert retried.message_id is not None and retried.message_id != old
+            assert turn_prepare.owner_metadata(db, sid) == {old: meta, retried.message_id: meta}
 
 
 @pytest.mark.parametrize(

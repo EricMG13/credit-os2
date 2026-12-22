@@ -155,6 +155,12 @@ def _pause_result(
     return AdvanceResult("needs_you", ch2, ch2.steps[step.idx], missing, cause, None, None)
 
 
+def _step_display(name: str, chat_label: chat.Label, topic: str | None, req: AdvanceRequest) -> str:
+    private = req.private_pick or any(p.label != "public" for p in req.pins)
+    label = None if chat_label == "public" and private else topic
+    return req.step_prompt or (f"{name} — {label}" if label else name)
+
+
 def _send_step(
     db: sqlite3.Connection,
     ctx: tuple[spend.Spend, Chain, ChainStep],
@@ -164,16 +170,17 @@ def _send_step(
     sp, ch, step = ctx
     ts, sess = utc_text(now), chat.session(db, ch.session_id)
     skill = skills_catalog.get_skill(step.skill_id)
+    step_ref = f"{ch.id}:{step.idx}"
     if workbench.has_workbench_tables(db):
         label = req.topic_label or step.topic_key
-        display = req.step_prompt or (f"{skill.name} — {label}" if label else skill.name)
+        display = _step_display(skill.name, sess.label, label, req)
         prompt = skill_prompts.prompt_for(skill.id, step.topic_key, user_text=req.step_prompt)
     else:
         display = prompt = req.step_prompt or f"/{step.skill_id} {step.topic_key or ''}".strip()
     prepared = turn_prepare.prepare_turn(
         db,
         sess,
-        turn_prepare.TurnPrompt(display, prompt, (skill.id,), f"{ch.id}:{step.idx}"),
+        turn_prepare.TurnPrompt(display, prompt, (skill.id,), step_ref),
         current_system=req.system,
         current_base_bytes=req.base_bytes,
     )
@@ -199,6 +206,8 @@ def _send_step(
         ch_st, res_st, cause, a_id, h_id = "stopped", "refused", sent.cause, None, None
     else:
         turn_prepare.commit_prepared_in_tx(db, ch.session_id, sent.answer.id, prepared, now=now)
+        if step.message_id is not None and step.message_id != sent.answer.id:
+            turn_prepare.preserve_chain_step(db, step.message_id, skill.id, step_ref, now=now)
         db.execute(
             "UPDATE iq_chain_steps SET state = 'running', message_id = ?, hold_id = ?, "
             "cause = NULL WHERE chain_id = ? AND idx = ?",

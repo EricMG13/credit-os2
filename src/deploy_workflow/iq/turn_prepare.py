@@ -11,9 +11,6 @@ from hashlib import sha256
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, skill_prompts, workbench_schema
 
-_INSERT_STATE_IGNORE = """INSERT INTO session_context_state
-    (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes, updated_at)
-    VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO NOTHING"""
 _UPSERT_STATE = """INSERT INTO session_context_state
     (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes, updated_at)
     VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET
@@ -57,16 +54,6 @@ class PreparedTurn:
         return self.input_bytes + self.system_delta_bytes
 
 
-def init_session_context_state(
-    db: sqlite3.Connection, session_id: str, *, system: str, base_bytes: int, now: datetime
-) -> None:
-    if workbench_schema.has_workbench_tables(db):
-        db.execute(
-            _INSERT_STATE_IGNORE,
-            (session_id, sha256(system.encode("utf-8")).hexdigest(), base_bytes, 0, utc_text(now)),
-        )
-
-
 def _prior_context(
     db: sqlite3.Connection, sess: chat.Session, base_bytes: int, system_bytes: int
 ) -> tuple[int, int]:
@@ -77,15 +64,14 @@ def _prior_context(
     ).fetchone()
     if row is not None:
         return int(row[0]), int(row[1])
-    transcript_bytes = db.execute(
-        "SELECT COALESCE(SUM(length(CAST(body AS BLOB))), 0) FROM messages "
+    transcript_bytes, has_turns = db.execute(
+        "SELECT COALESCE(SUM(length(CAST(body AS BLOB))), 0), MAX(role <> 'host') FROM messages "
         "WHERE session_id = ? AND state <> 'refused'",
         (sess.id,),
-    ).fetchone()[0]
-    # Legacy stores accounted for accepted transcript bytes, but recorded no separate baseline.
+    ).fetchone()
     prior_overhead = max(0, sess.context_bytes - int(transcript_bytes))
-    tools_bytes = max(0, base_bytes - system_bytes)
-    return min(prior_overhead, workbench_schema.LEGACY_SYSTEM_BYTES + tools_bytes), 0
+    legacy_base = workbench_schema.LEGACY_SYSTEM_BYTES + max(0, base_bytes - system_bytes)
+    return min(prior_overhead, legacy_base if has_turns else base_bytes), 0
 
 
 def prepare_turn(
@@ -149,6 +135,21 @@ def commit_prepared_in_tx(
     )
     if prepared.baseline is not None:
         db.execute(_UPSERT_STATE, (session_id, *prepared.baseline, at))
+
+
+def preserve_chain_step(
+    db: sqlite3.Connection, message_id: int, skill_id: str, step_ref: str, *, now: datetime
+) -> None:
+    if workbench_schema.has_workbench_tables(db):
+        db.execute(
+            """INSERT INTO turn_inputs
+               (message_id, skill_ids, chain_step_ref, memory_revs, model_prompt, input_bytes,
+                system_delta_bytes, created_at)
+               SELECT id, ?, ?, '[]', ?, 0, 0, ? FROM messages
+               WHERE id = ? AND role = 'assistant'
+                 AND NOT EXISTS (SELECT 1 FROM turn_inputs WHERE message_id = messages.id)""",
+            (json.dumps([skill_id]), step_ref, f"SKILL: /{skill_id}", utc_text(now), message_id),
+        )
 
 
 def owner_metadata(

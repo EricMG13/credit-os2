@@ -119,7 +119,6 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "not_found": (404, "Not found."),
         "revision_conflict": (409, "This changed elsewhere."),
         "answer_running": (409, "An answer is running. Stop it to send another."),
-        "skill_requires_workflow": (409, "This skill requires a workflow plan or run draft."),
         "label_would_rise": (
             409,
             (
@@ -298,7 +297,6 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
 ) -> dict[str, object]:
     budget = spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
-    empty: tuple[list[str], bool, str | None] | None = ([], False, None) if owner else None
     payload: dict[str, object] = {
         "id": s.id,
         "label": s.label,
@@ -306,7 +304,8 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
         "rev": s.rev,
         "lastSeq": chat.last_seq(db, s.id),
         "messages": [
-            _message_reply(m, metadata.get(m.id, empty)) for m in chat.transcript(db, s.id)
+            _message_reply(m, metadata.get(m.id) or (([], False, None) if owner else None))
+            for m in chat.transcript(db, s.id)
         ],
         "files": [
             {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
@@ -365,9 +364,6 @@ def _post_sessions(deps: Deps, account: Account, raw: bytes | None) -> http_base
         model = budget[1] if budget is not None else holds.DEFAULT_MODEL
         base = deps.runner.base_bytes
         created = chat.new_session(db, account.id, model, context_bytes=base, now=now)
-        turn_prepare.init_session_context_state(
-            db, created.id, system=deps.runner.system, base_bytes=base, now=now
-        )
     return http_base.Reply(201, {"id": created.id, "label": created.label, "rev": created.rev})
 
 
@@ -488,17 +484,17 @@ def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
         raise _error("invalid_request")
     if not raw:
         return ()
-    if len(raw) != 1:
-        raise _error("skill_requires_workflow")
-    try:
-        skill = skills_catalog.get_skill(raw[0])
-    except LookupError:
-        raise _error("invalid_request") from None
-    if not skills_catalog.is_direct_send_eligible(skill):
-        raise _error("skill_requires_workflow")
-    if skill.topic_scope == "one" and topic_count > 1:
-        raise _error("invalid_request")
-    return (skill.id,)
+    if len(raw) == 1:
+        try:
+            skill = skills_catalog.get_skill(raw[0])
+        except LookupError:
+            raise _error("invalid_request") from None
+        if skills_catalog.is_direct_send_eligible(skill):
+            if skill.topic_scope == "one" and topic_count > 1:
+                raise _error("invalid_request")
+            return (skill.id,)
+    message = "This skill requires a workflow plan or run draft."
+    raise http_base.Reply(409, {"error": "skill_requires_workflow", "message": message})
 
 
 def _parse_message_body(raw: bytes | None) -> _MessageBody:
@@ -1141,9 +1137,6 @@ def _reserve_continue(
                 base_bytes=base,
                 opening=None,
                 now=now,
-            )
-            turn_prepare.init_session_context_state(
-                db, dest.id, system=deps.runner.system, base_bytes=base, now=now
             )
             dest_body = {"id": dest.id, "label": dest.label, "rev": dest.rev}
             return http_base.Reply(201, dest_body), None, dest.id, ""
