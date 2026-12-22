@@ -11,15 +11,22 @@ import pytest
 
 import proof.iq_scripted_runtime as sr
 from deploy_workflow.iq import chains, chat, install, runner, runtime, thesis, workflows_schema
+from deploy_workflow.iq import skill_prompts, workbench_schema
 from deploy_workflow.iq import view_first as vf
 from tests import test_iq_runner as tr
+
+
+class _SkillScripts(dict[str, Any]):
+    def get(self, key: str, default: Any = None) -> Any:
+        return super().get(skill_prompts.header_key(key) or key, default)
 
 
 class _Rig(tr.Rig):
     def __init__(self, root: Path, scripts: dict[str, Any], s2: bool = True) -> None:
         root.mkdir(mode=0o700, exist_ok=True)
-        super().__init__(root, scripts)
-        for fam in (thesis.FAMILY, workflows_schema.FAMILY) if s2 else ():
+        super().__init__(root, _SkillScripts(scripts))
+        families = (thesis.FAMILY, workflows_schema.FAMILY, workbench_schema.FAMILY)
+        for fam in families if s2 else ():
             install.ensure(root, fam)
         with self.store.write() as db:
             self.session = chat.new_session(db, 1, tr.MODEL, context_bytes=0, now=tr.NOW)

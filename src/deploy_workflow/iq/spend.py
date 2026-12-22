@@ -995,11 +995,18 @@ class Spend:
         seat_tokens: int | None,
         flags: Sequence[str] = (),
         now: datetime,
+        prepared_bytes: int | None = None,
     ) -> Sent | Refused:
         """Reserve a turn inside the caller's BEGIN IMMEDIATE transaction."""
         chat.check_turn(db, s, rev=rev)
         if not isinstance(private_pick, bool) or not isinstance(accept_private, bool):
             raise TypeError("The private pick and acceptance flags must be booleans.")
+        if prepared_bytes is not None:
+            if isinstance(prepared_bytes, bool) or not isinstance(prepared_bytes, int):
+                raise TypeError("The prepared byte count must be an integer.")
+            if prepared_bytes < 0:
+                raise ValueError("The prepared byte count must be non-negative.")
+        turn_bytes = len(text.encode("utf-8")) if prepared_bytes is None else prepared_bytes
         checked_pins = chat._checked_pins(pins)
         checked_flags = _checked_flags(flags)
         # The label and context can change without a revision change.
@@ -1013,7 +1020,7 @@ class Spend:
         settings = self.settings(db)
         amount = holds.hold(current.model, settings.cap, settings.allowance, call=self._call)
         context_tokens = holds.ceiling(seat_tokens)
-        context_bytes = current.context_bytes + len(text.encode("utf-8"))
+        context_bytes = current.context_bytes + turn_bytes
         if not holds.fits(current.model, context_bytes, context_tokens):
             analyst, answer = chat.refuse_turn(db, current, text=text, cause=TOO_LONG, now=now)
             return Refused(analyst, answer, 413, TOO_LONG)
@@ -1026,7 +1033,13 @@ class Spend:
 
         with chat._savepoint(db):
             analyst, answer = chat.add_turn(
-                db, current, text=text, pins=checked_pins, raise_private=raise_private, now=now
+                db,
+                current,
+                text=text,
+                pins=checked_pins,
+                raise_private=raise_private,
+                now=now,
+                context_bytes_delta=turn_bytes,
             )
             if checked_flags:
                 db.execute(

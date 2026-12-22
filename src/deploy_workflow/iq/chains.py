@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import chat, spend, view_first
+from deploy_workflow.iq import chat, skill_prompts, skills_catalog, spend, turn_prepare, view_first
 from deploy_workflow.iq.chains_plan import (
     AdvanceRequest,
     AdvanceResult,
@@ -162,18 +162,31 @@ def _send_step(
 ) -> AdvanceResult:
     sp, ch, step = ctx
     ts, sess = utc_text(now), chat.session(db, ch.session_id)
-    prompt = req.step_prompt or f"/{step.skill_id} {step.topic_key or ''}".strip()
+    skill = skills_catalog.get_skill(step.skill_id)
+    label = req.topic_label or step.topic_key
+    display = req.step_prompt or (f"{skill.name} — {label}" if label else skill.name)
+    prepared = turn_prepare.prepare_turn(
+        db,
+        sess,
+        display_text=display,
+        model_prompt=skill_prompts.prompt_for(skill.id, step.topic_key, user_text=req.step_prompt),
+        current_system=req.system,
+        current_base_bytes=req.base_bytes,
+        skill_ids=(skill.id,),
+        chain_step_ref=f"{ch.id}:{step.idx}",
+    )
     sent = sp.send(
         db,
         sess,
         rev=sess.rev,
-        text=prompt,
+        text=prepared.display_text,
         pins=req.pins,
         private_pick=req.private_pick,
         accept_private=req.accept_private,
         seat_tokens=req.seat_tokens,
         flags=req.flags,
         now=now,
+        prepared_bytes=prepared.prepared_bytes,
     )
     if isinstance(sent, spend.Refused):
         can_refresh = (
@@ -183,6 +196,7 @@ def _send_step(
             db.execute(_UP_ST_C, ("stopped", sent.cause, ch.id, step.idx))
         ch_st, res_st, cause, a_id, h_id = "stopped", "refused", sent.cause, None, None
     else:
+        turn_prepare.commit_prepared_in_tx(db, ch.session_id, sent.answer.id, prepared, now=now)
         db.execute(
             "UPDATE iq_chain_steps SET state = 'running', message_id = ?, hold_id = ?, "
             "cause = NULL WHERE chain_id = ? AND idx = ?",

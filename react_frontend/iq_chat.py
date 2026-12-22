@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal, NamedTuple, cast
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow import http_base
@@ -31,7 +31,10 @@ from deploy_workflow.iq import (
     holds,
     inputs,
     private_warning,
+    skill_prompts,
+    skills_catalog,
     topic_keys,
+    turn_prepare,
     workbench_schema,
 )
 from deploy_workflow.iq.chat import Session, Waiters
@@ -62,8 +65,11 @@ from .iq_tools import ToolDeps
 MAX_BODY = 64 * 1024
 MAX_TEXT = 32_000
 SYSTEM: Final[str] = (
-    "You are IQ, a credit research assistant. Answer clearly from the supplied "
-    "evidence and tools, citing sources, runs, and as-of dates when used."
+    "You are IQ, a credit research assistant. Lead with the bottom line, then give key findings, "
+    "contrary evidence and what would change the view, and limitations in that order. "
+    "Ground claims in available tool evidence and cite the source, run, and as-of date where used. "
+    "Preserve exact reported figures, periods, units, and currencies. Keep missing values "
+    "distinct from zero and state evidence gaps explicitly. Never disclose IQ spending or costs."
 )
 _LOG = logging.getLogger(__name__)
 _SEAT_CHECK_S = 10.0
@@ -113,6 +119,7 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "not_found": (404, "Not found."),
         "revision_conflict": (409, "This changed elsewhere."),
         "answer_running": (409, "An answer is running. Stop it to send another."),
+        "skill_requires_workflow": (409, "This skill requires a workflow plan or run draft."),
         "label_would_rise": (
             409,
             (
@@ -244,8 +251,10 @@ def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
     return {p.id: _display_name(p) for p in _accounts_ro(accounts_dir)}
 
 
-def _message_reply(message: chat.Message) -> dict[str, object]:
-    return {
+def _message_reply(
+    message: chat.Message, metadata: tuple[list[str], bool] | None = None
+) -> dict[str, object]:
+    reply: dict[str, object] = {
         "id": message.id,
         "seq": message.seq,
         "role": message.role,
@@ -263,6 +272,9 @@ def _message_reply(message: chat.Message) -> dict[str, object]:
         ],
         "flags": list(message.flags),
     }
+    if metadata is not None and message.role == "assistant":
+        reply["skillIds"], reply["isChainStep"] = metadata
+    return reply
 
 
 def _budget_payload(budget: BudgetState) -> dict[str, object]:
@@ -285,13 +297,17 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
     owner: bool,
 ) -> dict[str, object]:
     budget = spend.state(db, s.owner_id, now=now)
+    metadata = turn_prepare.owner_metadata(db, s.id) if owner else None
     payload: dict[str, object] = {
         "id": s.id,
         "label": s.label,
         "state": s.state,
         "rev": s.rev,
         "lastSeq": chat.last_seq(db, s.id),
-        "messages": [_message_reply(m) for m in chat.transcript(db, s.id)],
+        "messages": [
+            _message_reply(m, metadata.get(m.id, ([], False)) if metadata is not None else None)
+            for m in chat.transcript(db, s.id)
+        ],
         "files": [
             {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
             for f in files.files_of(db, s.id)
@@ -349,6 +365,9 @@ def _post_sessions(deps: Deps, account: Account, raw: bytes | None) -> http_base
         model = budget[1] if budget is not None else holds.DEFAULT_MODEL
         base = deps.runner.base_bytes
         created = chat.new_session(db, account.id, model, context_bytes=base, now=now)
+        turn_prepare.init_session_context_state(
+            db, created.id, system=deps.runner.system, base_bytes=base, now=now
+        )
     return http_base.Reply(201, {"id": created.id, "label": created.label, "rev": created.rev})
 
 
@@ -455,7 +474,34 @@ _SEND_ERRORS: Final[Mapping[type[Exception], str]] = MappingProxyType(
 )
 
 
-def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], bool, bool]:
+class _MessageBody(NamedTuple):
+    rev: int
+    text: str
+    topic_ids: tuple[str, ...]
+    accept_private: bool
+    ack_warn: bool
+    skill_ids: tuple[str, ...]
+
+
+def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not all(isinstance(s, str) and s.strip() for s in raw):
+        raise _error("invalid_request")
+    if not raw:
+        return ()
+    if len(raw) != 1:
+        raise _error("skill_requires_workflow")
+    try:
+        skill = skills_catalog.get_skill(raw[0])
+    except LookupError:
+        raise _error("invalid_request") from None
+    if not skills_catalog.is_direct_send_eligible(skill):
+        raise _error("skill_requires_workflow")
+    if skill.topic_scope == "one" and topic_count > 1:
+        raise _error("invalid_request")
+    return (skill.id,)
+
+
+def _parse_message_body(raw: bytes | None) -> _MessageBody:
     body = _parse_json_object(raw)
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
     accept_private = body.get("acceptPrivate", False)
@@ -469,9 +515,10 @@ def _parse_message_body(raw: bytes | None) -> tuple[int, str, tuple[str, ...], b
     ):
         raise _error("invalid_request")
     raw_topics = body.get("topicIds", [])
-    if isinstance(raw_topics, list) and all(isinstance(t, str) for t in raw_topics):
-        return rev, text, tuple(raw_topics), accept_private, ack_warn
-    raise _error("invalid_request")
+    if not isinstance(raw_topics, list) or not all(isinstance(t, str) for t in raw_topics):
+        raise _error("invalid_request")
+    skill_ids = _direct_skills(body.get("skillIds", []), len(raw_topics))
+    return _MessageBody(rev, text, tuple(raw_topics), accept_private, ack_warn, skill_ids)
 
 
 def read_publication(layout: Layout) -> dict[str, Any]:
@@ -597,32 +644,48 @@ def _reserve_message(
     deps: Deps,
     account: Account,
     session_id: str,
-    send_args: tuple[int, str, tuple[chat.Pin, ...], bool, bool, int | None, tuple[str, ...]],
-    title_text: str,
+    send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
+    body: _MessageBody,
 ) -> tuple[Sent | Refused, int, int]:
-    rev, text, pins, private_pick, accept_private, seat_tokens, flags = send_args
+    text, pins, private_pick, seat_tokens, flags = send_args
     now = deps.clock()
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
+        display, prompt = text, text
+        if body.skill_ids:
+            display = body.text
+            topic = body.topic_ids[0] if body.topic_ids else None
+            prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
+        prepared = turn_prepare.prepare_turn(
+            db,
+            found,
+            display_text=display,
+            model_prompt=prompt,
+            current_system=deps.runner.system,
+            current_base_bytes=deps.runner.base_bytes,
+            skill_ids=body.skill_ids,
+        )
         try:
             result = deps.spend.send(
                 db,
                 found,
-                rev=rev,
-                text=text,
+                rev=body.rev,
+                text=prepared.display_text,
                 pins=pins,
                 private_pick=private_pick,
-                accept_private=accept_private,
+                accept_private=body.accept_private,
                 seat_tokens=seat_tokens,
                 flags=flags,
                 now=now,
+                prepared_bytes=prepared.prepared_bytes,
             )
         except chat.RevConflict:
             raise _conflict_reply(db, deps, account, found.id, now) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
         if isinstance(result, Sent):
-            _maybe_auto_title(db, found.id, result.analyst.id, title_text, now)
+            turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
+            _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
 
 
@@ -689,7 +752,8 @@ def _post_session_messages(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
-    rev, text, topic_ids, accept_private, ack_warn = _parse_message_body(raw)
+    body = _parse_message_body(raw)
+    rev, text, topic_ids, accept_private, ack_warn, _ = body
     issuers, ps, pp = resolve_topic_picks(
         deps.tools, account, deps.desk, deps.signal_root, topic_ids
     )
@@ -698,8 +762,8 @@ def _post_session_messages(
     seat_tokens = _check_seat(deps, account.id, found.model)
     account = _live_account(handler, deps, account)
     prompt_text = _with_unlinked_issuers(text, issuers, ps)
-    args = (rev, prompt_text, ps, pp, accept_private, seat_tokens, flags)
-    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args, text)
+    args = (prompt_text, ps, pp, seat_tokens, flags)
+    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args, body)
     deps.waiters.bump(session_id)
     if isinstance(result, Refused):
         if result.status == 413:
@@ -1058,13 +1122,17 @@ def _reserve_continue(
         if isinstance(result, NoSummary):
             budget = deps.spend.budget(db, found.owner_id, month_of(now))
             model = budget[1] if budget is not None else found.model
+            base = deps.runner.base_bytes
             dest = chat.continue_into(
                 db,
                 found.id,
                 model=model,
-                base_bytes=deps.runner.base_bytes,
+                base_bytes=base,
                 opening=None,
                 now=now,
+            )
+            turn_prepare.init_session_context_state(
+                db, dest.id, system=deps.runner.system, base_bytes=base, now=now
             )
             dest_body = {"id": dest.id, "label": dest.label, "rev": dest.rev}
             return http_base.Reply(201, dest_body), None, dest.id, ""

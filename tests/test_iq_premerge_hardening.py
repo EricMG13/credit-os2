@@ -14,7 +14,7 @@ from test_iq_chat_http_wiring import Case
 
 from deploy_workflow.accounts import sessions as acct_sessions
 from deploy_workflow.accounts import store as acct_store
-from deploy_workflow.iq import chains, chat, chat_store, files, holds, labels, spend
+from deploy_workflow.iq import chains, chat, chat_store, files, holds, labels, skill_prompts, spend
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.release import ReleaseOutcome, release_result
@@ -54,7 +54,10 @@ def v2_case(iq_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch) ->
         sp, aid = spend.Spend(call=lambda _m: Decimal("1.00")), c.sessions["admin"][0].id
         with chat_store.ChatStore(c.folder).write() as db:
             sp.set_budget(db, aid, Decimal(limit), "copilot-luna-xhigh", actor_id=aid, now=NOW)
-        return c.serve(scripts=scripts) if listen else c
+        def select(text: str) -> scripted.Script:
+            return (scripts or {}).get(skill_prompts.header_key(text) or text, scripted.Script([]))
+
+        return c.serve(iq_client_factory=scripted.factory(select)) if listen else c
 
     return start
 
@@ -131,7 +134,7 @@ def test_pm1_continue_rev_conflict_and_validation_before_seat(
 
 
 def test_pm2_concurrent_view_first_toctou(v2_case: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    c = v2_case(scripts={"Check 42.75": _ok_script()})
+    c = v2_case(scripts={"/earnings-refresh id:xp": _ok_script()})
     (sa, ra), (spub, _) = _new(c), _new(c)
     cs = chat_store.ChatStore(c.folder)
     kw = {"replaces": None, "accept_private": True, "now": NOW}
@@ -179,7 +182,7 @@ def test_pm2_concurrent_view_first_toctou(v2_case: Any, monkeypatch: pytest.Monk
 def test_pm2_continue_step_prompt_private_warning(
     v2_case: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    c = v2_case(scripts={"Check 42.75": _ok_script()})
+    c = v2_case(scripts={"/earnings-refresh id:xp": _ok_script()})
     (sa, ra), (spub, _) = _new(c), _new(c)
     cs = chat_store.ChatStore(c.folder)
     kw = {"replaces": None, "accept_private": True, "now": NOW}

@@ -32,6 +32,7 @@ from deploy_workflow.iq import (
     files,
     holds,
     install,
+    skill_prompts,
     thesis,
     workflows_schema,
 )
@@ -465,7 +466,8 @@ def _script_selector() -> Callable[[str], scripted.Script]:
                     scripted.Idle(),
                 ]
             )
-        steps, nano = presets.get(text, ([scripted.Delta("Scripted answer.")], _NANO_PER_USD))
+        key = skill_prompts.header_key(text) or text
+        steps, nano = presets.get(key, ([scripted.Delta("Scripted answer.")], _NANO_PER_USD))
         return scripted.Script([*steps, scripted.Charge(req_id, nano), scripted.Idle()])
 
     return select

@@ -147,6 +147,7 @@ class _Turn:
     raise_private: bool = False
     state: Literal["saved", "refused"] = "saved"
     cause: str | None = None
+    context_bytes_delta: int | None = None
 
 
 def _session(row: sqlite3.Row) -> Session:
@@ -440,7 +441,10 @@ def _store_turn(
     at = utc_text(now)
     turn_pins = _checked_pins(turn.pins)
     refused = turn.state == "refused"
-    rev = _advance_turn(db, s, 0 if refused else len(turn.text.encode("utf-8")))
+    delta = turn.context_bytes_delta
+    if delta is None:
+        delta = len(turn.text.encode("utf-8"))
+    rev = _advance_turn(db, s, 0 if refused else delta)
     if turn.raise_private:
         raise_label(db, s.id, now=now)
     # Fail closed if a non-public pin reaches storage while the session is still public.
@@ -503,6 +507,7 @@ def add_turn(  # noqa: PLR0913 - signature fixed by plan Task 10
     raise_private: bool,
     kind: str = "turn",
     now: datetime,
+    context_bytes_delta: int | None = None,
 ) -> tuple[Message, Message]:
     """Add a turn after check_turn passes in the same write() that read s.
 
@@ -510,8 +515,9 @@ def add_turn(  # noqa: PLR0913 - signature fixed by plan Task 10
     """
     if kind not in ("turn", "summary"):
         raise ValueError("A turn must be a chat turn or summary.")
+    turn = _Turn(text, pins, kind, raise_private, context_bytes_delta=context_bytes_delta)
     with _savepoint(db):
-        return _store_turn(db, s, _Turn(text, pins, kind, raise_private=raise_private), now)
+        return _store_turn(db, s, turn, now)
 
 
 def refuse_turn(

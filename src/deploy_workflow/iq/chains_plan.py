@@ -130,6 +130,9 @@ class AdvanceRequest:
     confirm_step_idx: int | None = None
     step_prompt: str | None = None
     flags: tuple[str, ...] = ()
+    system: str | None = None
+    base_bytes: int | None = None
+    topic_label: str | None = None
 
 
 def _check_dec(value: object, label: str) -> Decimal:
