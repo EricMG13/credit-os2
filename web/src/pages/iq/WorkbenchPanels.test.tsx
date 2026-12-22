@@ -102,20 +102,72 @@ it("restores search focus when a saved title no longer matches", async () => {
   expect(search).toHaveFocus();
 });
 
-it.each([true, false])("preserves outside focus when rename succeeds (%s)", async (ok) => {
+function beginRename(ok: boolean) {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const rename = vi.spyOn(api, "renameSession");
   if (ok) rename.mockResolvedValue({ id: "a", title: "Edited" });
   else rename.mockRejectedValue(new Error("Offline"));
-  render(<button type="button">Elsewhere</button>);
-  render(<SessionTitle id="a" title="Chat A" onRename={vi.fn()} />);
+  render(
+    <>
+      <button type="button">Elsewhere</button>
+      <SessionTitle id="a" title="Chat A" onRename={vi.fn()} />
+    </>,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Chat A" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
-  elsewhere.focus();
+}
+
+async function waitForRename(ok: boolean) {
   if (ok) await screen.findByRole("button", { name: "Chat A" });
   else await screen.findByRole("alert");
-  expect(elsewhere).toHaveFocus();
+}
+
+it.each([
+  [true, "elsewhere"],
+  [false, "elsewhere"],
+  [true, "blur"],
+  [false, "blur"],
+  [true, "pointerdown"],
+  [false, "pointerdown"],
+] as const)("preserves %s settlement focus after %s", async (ok, move) => {
+  beginRename(ok);
+  const input = screen.getByRole("textbox");
+  const save = screen.getByRole("button", { name: "Save" });
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  if (move === "pointerdown") save.focus();
+  fireEvent.click(save);
+  expect(save).toBeDisabled();
+  if (move === "elsewhere") elsewhere.focus();
+  if (move === "blur") input.blur();
+  if (move === "pointerdown") {
+    elsewhere.focus();
+    elsewhere.blur();
+    const active = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+    try {
+      fireEvent.pointerDown(document.body);
+    } finally {
+      active.mockRestore();
+    }
+  }
+  const target = move === "elsewhere" ? elsewhere : document.body;
+  expect(target).toHaveFocus();
+  await waitForRename(ok);
+  expect(target).toHaveFocus();
+});
+
+it.each([true, false])("restores focus when Save blurs on disable (%s)", async (ok) => {
+  beginRename(ok);
+  const save = screen.getByRole("button", { name: "Save" });
+  save.focus();
+  fireEvent.click(save);
+  expect(save).toBeDisabled();
+  // Simulate the browser dropping focus when the button becomes disabled.
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  elsewhere.focus();
+  elsewhere.blur();
+  expect(document.body).toHaveFocus();
+  await waitForRename(ok);
+  const target = ok ? screen.getByRole("button", { name: "Chat A" }) : screen.getByRole("textbox");
+  expect(target).toHaveFocus();
 });
 
 it("leaves focus alone when a reload removes a blurred rename form", async () => {

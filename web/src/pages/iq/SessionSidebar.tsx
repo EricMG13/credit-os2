@@ -8,8 +8,7 @@ const OPEN = "flex w-[260px] shrink-0 flex-col gap-3 border-r border-border-subt
 const ACTIVE_ROW = "aria-[current=page]:bg-[var(--cs-accent-soft)]";
 const SIDEBAR_INPUT =
   "w-full min-w-0 rounded-md border border-border-control bg-bg-primary px-2.5 py-1.5 " +
-  "text-sm text-text-primary placeholder:text-placeholder focus:outline-none " +
-  "focus-visible:ring-2 focus-visible:ring-focus-ring";
+  "text-sm text-text-primary placeholder:text-placeholder";
 type Rename = (id: string, title: string) => void;
 type EditState = "idle" | "closed" | "saved" | "edit" | "saving" | "failed" | "blank";
 type TitleProps = {
@@ -29,16 +28,15 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
-  function focusInside(saving: boolean) {
+  const bodyFocus = useRef(false);
+  function focusInside() {
     const focus = document.activeElement;
-    const form = input.current?.form;
-    return Boolean(
-      focus &&
-        (form?.contains(focus) || focus === trigger.current || (saving && focus === document.body)),
-    );
+    if (!focus) return false;
+    if (focus === trigger.current || input.current?.form?.contains(focus)) return true;
+    return bodyFocus.current && focus === document.body;
   }
   const restoreSearchFocus = useEffectEvent(() => {
-    if (focusInside(state === "saving")) searchInputRef?.current?.focus();
+    if (focusInside()) searchInputRef?.current?.focus();
   });
   useLayoutEffect(() => {
     mounted.current = true;
@@ -53,6 +51,18 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
     if (state === "closed" || (state === "saved" && document.activeElement === document.body)) {
       trigger.current?.focus();
     }
+    if (state !== "saving") {
+      bodyFocus.current = false;
+      return;
+    }
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || !input.current?.form?.contains(e.target))
+        bodyFocus.current = false;
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+    };
   }, [state]);
 
   function save(event: SyntheticEvent<HTMLFormElement>) {
@@ -64,17 +74,19 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
       input.current?.focus();
       return;
     }
+    const active = document.activeElement;
+    bodyFocus.current = active !== input.current && event.currentTarget.contains(active);
     setState("saving");
     void renameSession(id, nextTitle).then(
       (result) => {
         if (!mounted.current) return;
-        setState(focusInside(true) ? "saved" : "idle");
+        setState(focusInside() ? "saved" : "idle");
         onRename(result.id, result.title);
       },
       (error: unknown) => {
         console.warn("Failed to rename IQ session", error);
         if (!mounted.current) return;
-        if (focusInside(true)) input.current?.focus();
+        if (focusInside()) input.current?.focus();
         setState("failed");
       },
     );
@@ -99,6 +111,9 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
         maxLength={120}
         required
         readOnly={state === "saving"}
+        onFocus={() => {
+          bodyFocus.current = false;
+        }}
       />
       <button type="submit" className="cs-util-btn" disabled={state === "saving"}>
         Save

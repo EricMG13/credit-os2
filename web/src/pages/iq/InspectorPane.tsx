@@ -78,81 +78,79 @@ export function InspectorPane(p: {
   const reads = session?.adminReads ?? [];
   const reloadKey = (session?.rev ?? 0) + (session?.lastSeq ?? 0);
   return (
-      <aside id={p.id} aria-label="Chat inspector" hidden={tab === null} className={PANE}>
-        <button type="button" className="cs-util-btn mb-2" onClick={close}>
-          Close inspector
-        </button>
-        <Tabs
-          selectedKey={tab ?? "activity"}
-          onSelectionChange={(key) => {
-            if (key === "activity" || key === "context" || key === "sources") p.setTab(key);
-          }}
+    <aside id={p.id} aria-label="Chat inspector" hidden={tab === null} className={PANE}>
+      <button type="button" className="cs-util-btn mb-2" onClick={close}>
+        Close inspector
+      </button>
+      <Tabs
+        selectedKey={tab ?? "activity"}
+        onSelectionChange={(key) => {
+          if (key === "activity" || key === "context" || key === "sources") p.setTab(key);
+        }}
+      >
+        <TabList aria-label="Inspector views" className="mb-3 flex flex-wrap gap-1">
+          {TABS.map(([key, label]) => (
+            <Tab key={key} id={key} className={TAB}>
+              {label}
+            </Tab>
+          ))}
+        </TabList>
+        <TabPanel
+          id="activity"
+          shouldForceMount
+          className={({ isInert }) => (isInert ? "hidden" : "grid gap-3")}
         >
-          <TabList aria-label="Inspector views" className="mb-3 flex flex-wrap gap-1">
-            {TABS.map(([key, label]) => (
-              <Tab key={key} id={key} className={TAB}>
+          <div ref={activity} className="peer grid gap-3">
+            {p.workflow}
+            {sid && <QueryNotices sessionId={sid} reloadKey={reloadKey} />}
+            {sid && <DraftsList sessionId={sid} reloadKey={reloadKey} />}
+          </div>
+          <p className="hidden text-small peer-empty:block">No activity yet.</p>
+        </TabPanel>
+        <TabPanel id="context" className="grid gap-3 text-small wrap-anywhere">
+          <div className="peer empty:hidden flex flex-col gap-3">
+            {hasMemory && (
+              <p>
+                <a href="/iq/memory" className="cs-quiet-link" onClick={follow}>
+                  Memory
+                </a>{" "}
+                · {memory.activeCount}{" "}
+                {memory.activeCount === 1 ? "active entry" : "active entries"}
+              </p>
+            )}
+            {memory?.privatePartExists && session?.label === "public" && (
+              <p>Private memory exists and is not loaded in a public chat.</p>
+            )}
+            {p.files}
+            {reads.length > 0 && (
+              <>
+                <h3 className="text-caption font-medium text-text-small-strong">Admin reads</h3>
+                <ul aria-label="Admin reads">
+                  {reads.map(({ name, at, reason }, index) => (
+                    <li key={index}>
+                      {name} · <time dateTime={at}>{at}</time> · {reason}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+          <p className="hidden text-small peer-empty:block">No context or files yet.</p>
+        </TabPanel>
+        <TabPanel id="sources" className="grid gap-2 text-small wrap-anywhere">
+          {sources.length === 0 && <p>No sources yet.</p>}
+          {sources.map(([key, { href, names, metadata }]) => {
+            const label = [...names, ...metadata].join(" · ");
+            return href ? (
+              <a key={key} href={href} className="cs-quiet-link" onClick={follow}>
                 {label}
-              </Tab>
-            ))}
-          </TabList>
-          <TabPanel
-            id="activity"
-            shouldForceMount
-            className={({ isInert }) => (isInert ? "hidden" : "grid gap-3")}
-          >
-            <div ref={activity} className="peer grid gap-3">
-              {p.workflow}
-              {sid && <QueryNotices sessionId={sid} reloadKey={reloadKey} />}
-              {sid && <DraftsList sessionId={sid} reloadKey={reloadKey} />}
-            </div>
-            <p className="hidden text-small peer-empty:block">No activity yet.</p>
-          </TabPanel>
-          <TabPanel id="context" className="grid gap-3 text-small wrap-anywhere">
-            <div className="peer empty:hidden flex flex-col gap-3">
-              {hasMemory && (
-                <p>
-                  <a href="/iq/memory" className="cs-quiet-link" onClick={follow}>
-                    Memory
-                  </a>{" "}
-                  · {memory.activeCount}{" "}
-                  {memory.activeCount === 1 ? "active entry" : "active entries"}
-                </p>
-              )}
-              {memory?.privatePartExists && session?.label === "public" && (
-                <p>Private memory exists and is not loaded in a public chat.</p>
-              )}
-              {p.files}
-              {reads.length > 0 && (
-                <>
-                  <h3 className="text-xs font-medium text-text-secondary">Admin reads</h3>
-                  <ul aria-label="Admin reads">
-                    {reads.map(({ name, at, reason }, index) => (
-                      <li key={index}>
-                        {name} · <time dateTime={at}>{at}</time> · {reason}
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </div>
-            <p className="hidden peer-empty:block text-sm text-text-tertiary">
-              No context or files yet.
-            </p>
-          </TabPanel>
-          <TabPanel id="sources" className="grid gap-2 text-small wrap-anywhere">
-            {sources.length === 0 && <p>No sources yet.</p>}
-            {sources.map(([key, { href, names, metadata }]) => {
-              const label = [...names, ...metadata].join(" · ");
-              return href ? (
-                <a key={key} href={href} className="cs-quiet-link" onClick={follow}>
-                  {label}
-                </a>
-              ) : (
-                <p key={key}>{label}</p>
-              );
-            })}
-          </TabPanel>
-        </Tabs>
-      </aside>
+              </a>
+            ) : (
+              <p key={key}>{label}</p>
+            );
+          })}
+        </TabPanel>
+      </Tabs>
+    </aside>
   );
 }
