@@ -207,6 +207,8 @@ class HandoffTask:
     protected_prose: tuple[str, ...] = ()
     run_local_filenames: tuple[str, ...] = ()
     withheld_vendor_prose: tuple[str, ...] = ()
+    # Pinned PDF extract digests for the raw sources in this request.
+    source_text_pins: Mapping[str, str] = MappingProxyType({})
     # Resolved by CP-OS for this task. Runtime only, never fingerprinted.
     signal_authority_verifier: SignalAuthorityVerifier | None = field(
         default=None, repr=False, compare=False

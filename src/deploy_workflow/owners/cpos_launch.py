@@ -16,17 +16,19 @@ delivery, 1 a stopped run, 2 a refusal before anything is written.
 
 import argparse
 import contextlib
+import errno
 import functools
 import hashlib
 import json
 import logging
 import os
 import re
+import stat
 import sys
 import tempfile
 import textwrap
 import warnings
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -45,7 +47,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, OCR_MISSING
 from deploy_vii.registry import HybridMode, hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
@@ -79,6 +81,7 @@ from deploy_workflow.credit_os_chips import (
     SOURCE_ID_HEADERS,
     KeyIndex,
     Resolved,
+    _source_path_parts,
     key_index,
     module_names,
     scan,
@@ -87,6 +90,7 @@ from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
     SignalAuthorityRevoked,
+    request_fingerprint,
     verify_admitted_signal,
 )
 from deploy_workflow.handoff_delivery import (
@@ -114,6 +118,14 @@ from deploy_workflow.intel.news_pack import (
     load_sealed_news_pack,
     module_sources,
 )
+from deploy_workflow.library_index import (
+    _COMPLETED,
+    json_object,
+    read_inside,
+    read_pinned,
+    report_completion,
+)
+from deploy_workflow.library_index import Refused as LibraryRefused
 from deploy_workflow.markdown_delivery import (
     STRIP_FIGURES,
     literal_module,
@@ -150,8 +162,10 @@ from deploy_workflow.model.handoff import (
     Check,
     _pages,
     first_handoff_reservation,
+    pages_with_status,
     pdf_cover_pages,
     recorded_web_lookup,
+    seed_page_cache,
     settled_web_lookup,
     web_lookup_modules,
     web_lookup_offered,
@@ -186,6 +200,7 @@ from deploy_workflow.owners.cpos import (
     WEB_SEARCH_GRANT,
     HandoffPlan,
     HandoffTask,
+    _replace_view,
     _require_live_route,
     effective_hybrid_mode,
     effective_width,
@@ -670,8 +685,31 @@ def _html_page_rows(name: str, raw: bytes) -> bytes:
                 page = ""
             page += piece + "\n"
     pages.append(page)
+    return _page_rows(pages)
+
+
+def _page_rows(pages: Sequence[str]) -> bytes:
     rows = (json.dumps({"page": n, "text": body}) for n, body in enumerate(pages, 1))
-    return "\n".join(rows).encode() + b"\n"
+    return "\n".join(rows).encode("utf-8") + b"\n"
+
+
+def _read_pinned_source_text(directory: Path, rel_name: str, expected_sha: str) -> list[str] | None:
+    if not _source_path_parts(rel_name):
+        return None
+    try:
+        raw = read_pinned(directory, f"source-text/{rel_name}", expected_sha)
+        rows = [json.loads(line) for line in raw.decode("utf-8").split("\n") if line.strip()]
+    except (OSError, LibraryRefused, ValueError, RecursionError):
+        return None  # An unreadable or changed extract is a cache miss.
+    pages = []
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or type(row.get("page")) is not int or row["page"] != number:
+            return None
+        body = row.get("text")
+        if not isinstance(body, str) or "OCR failed:" in body or OCR_MISSING in body:
+            return None
+        pages.append(body)
+    return pages if any(page.strip() for page in pages) else None
 
 
 def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool) -> list[str]:
@@ -683,6 +721,46 @@ def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool)
         if any(page.strip() for page in cover):
             return cover
     return _pages(key, readable)
+
+
+_DEFAULT_SOURCE_PAGES = _source_pages
+
+
+@dataclass(frozen=True)
+class _PdfStage:
+    directory: Path
+    held: HandoffPlan | None
+    pins_trusted: bool
+    converted: dict[str, bytes]
+    unpinned_pdfs: frozenset[str]
+    expected_pins: Mapping[str, str]
+
+
+def _pdf_source_pages(name: str, raw: bytes, stage: _PdfStage) -> list[str]:
+    relative = f"source-text/{name}"
+    held = stage.held
+    pin = None if held is None else held.source_text_pins.get(name)
+    if held is not None and stage.pins_trusted and pin is not None and pin.path == relative:
+        source = held.sources.get(name)
+        if (
+            source is not None
+            and source.sha256 == _sha(raw)
+            and (cached := _read_pinned_source_text(stage.directory, name, pin.sha256)) is not None
+        ):
+            seed_page_cache(name, raw, cached)
+            return cached
+    pages, ocr_incomplete = pages_with_status(name, raw)
+    expected = stage.expected_pins.get(name)
+    if expected is None and (held is not None or name in stage.unpinned_pdfs):
+        return pages
+    rows = _page_rows(pages) if not ocr_incomplete and _source_path_parts(name) else None
+    if expected is not None and (
+        rows is None or (pin is not None and pin.path != relative) or _sha(rows) != expected
+    ):
+        raise ValueError(f"cpos_launch: staged PDF source text changed for {name}")
+    if rows is not None:
+        stage.converted[relative] = rows
+    return pages
 
 
 def _has_readable_text(pages: Sequence[str]) -> bool:
@@ -754,14 +832,18 @@ def _pin_one_issuer_file(
     path: Path,
     name: str,
     *,
-    cover_only: bool,
     host: bool,
     origins: dict[str, str],
+    read_pages: Callable[[str, bytes, bool], list[str]],
 ) -> tuple[str, bytes, tuple[str, ...], bool, bool]:
     if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
         # A host session reads both the source name and its resolved path in the request block:
         # a line break or control character in either could forge a line of it.
         raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
+    if not _source_path_parts(name):
+        raise LaunchRefused(
+            f"--sources: {name!r} has an unsupported path character; rename the file"
+        )
     raw = path.read_bytes()
     is_html = path.suffix.lower() in CONVERTED_SUFFIXES
     key = f"{name}.jsonl" if is_html else name
@@ -772,7 +854,7 @@ def _pin_one_issuer_file(
     origins[key] = name
     try:
         readable = _html_page_rows(name, raw) if is_html else raw
-        pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
+        pages = read_pages(key, readable, is_html)
     except Exception as error:  # Any parser failure refuses, naming the file.
         raise SourceReadRefused(name, str(error)) from error
     if not any(page.strip() for page in pages):
@@ -786,8 +868,37 @@ def _pin_one_issuer_file(
     )
 
 
+class _IssuerFileOptions(TypedDict, total=False):
+    cover_only: bool
+    host: bool
+    unpinned_pdfs: frozenset[str]
+    pinned_pdfs: Mapping[str, str]
+
+
+def _pdf_stage(
+    directory: Path, converted: dict[str, bytes], options: _IssuerFileOptions
+) -> _PdfStage:
+    cover_only = options.get("cover_only", False)
+    held = None if cover_only else _held_manifest(directory)
+    unpinned = options.get("unpinned_pdfs", frozenset())
+    expected = dict(options.get("pinned_pdfs", {}))
+    if held is not None:
+        expected = {name: pin.sha256 for name, pin in held.source_text_pins.items()}
+    elif not cover_only:
+        staged_unpinned, staged_pins = _staged_pdf_pins(directory)
+        unpinned |= staged_unpinned
+        for name, digest in staged_pins.items():
+            if expected.setdefault(name, digest) != digest:
+                raise LaunchRefused(f"conflicting staged source text pin for {name}")
+        if conflicts := unpinned.intersection(expected):
+            raise LaunchRefused(f"conflicting staged source text pin for {min(conflicts)}")
+    return _PdfStage(
+        directory, held, _resume_pins_trusted(directory, held), converted, unpinned, expected
+    )
+
+
 def _issuer_files(
-    folder: Path, context: Path, directory: Path, *, cover_only: bool = False, host: bool = False
+    folder: Path, context: Path, directory: Path, **options: Unpack[_IssuerFileOptions]
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
     """Every readable file in ``folder``, the converted texts to write, the files left out and each
     pinned source's name and first pages (for the offline document guess). A
@@ -795,11 +906,23 @@ def _issuer_files(
     would come after the module was marked as started and could not be resumed."""
     if not folder.is_dir():
         raise LaunchRefused(f"--sources {folder}: not a folder")
+    cover_only, host = options.get("cover_only", False), options.get("host", False)
     pinned: dict[str, HandoffInput] = {}
     converted: dict[str, bytes] = {}
     ignored: list[str] = []
     origins: dict[str, str] = {}
     covers: dict[str, Cover] = {}
+    pdf_stage = _pdf_stage(directory, converted, options)
+
+    def read_pages(key: str, raw: bytes, is_html: bool) -> list[str]:
+        if (
+            not (cover_only or is_html)
+            and raw.startswith(b"%PDF")
+            and _source_pages is _DEFAULT_SOURCE_PAGES
+        ):
+            return _pdf_source_pages(key, raw, pdf_stage)
+        return _source_pages(key, raw, is_html=is_html, cover_only=cover_only)
+
     for path in _folder_entries(folder):
         name = path.relative_to(folder).as_posix()
         parts = path.relative_to(folder).parts
@@ -818,7 +941,7 @@ def _issuer_files(
             ignored.append(name)
             continue
         key, data, first_pages, readable_text, is_html = _pin_one_issuer_file(
-            path, name, cover_only=cover_only, host=host, origins=origins
+            path, name, host=host, origins=origins, read_pages=read_pages
         )
         covers[key] = (name, first_pages, readable_text)
         if is_html:
@@ -829,6 +952,19 @@ def _issuer_files(
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
+
+
+def _source_text_pins(
+    pinned: Mapping[str, HandoffInput], converted: Mapping[str, bytes], held: HandoffPlan | None
+) -> dict[str, HandoffInput]:
+    if held is not None:
+        return dict(held.source_text_pins)
+    # Existing document conversions are themselves source pins; PDFs have a separate text pin.
+    return {
+        name: HandoffInput(path=relative, sha256=_sha(converted[relative]))
+        for name, source in pinned.items()
+        if (relative := f"source-text/{name}") in converted and source.path != relative
+    }
 
 
 @dataclass(frozen=True)
@@ -1535,16 +1671,109 @@ NO_PRIOR = "none"  # `--prior none`: the approval named no earlier run ("first r
 REQUEST_ALLOWANCE = 16_384
 
 
-def _held_manifest(directory: Path) -> HandoffPlan | None:
-    """The manifest a run folder already holds, or None when there is none or it cannot be read
-    (the request built from the new inputs then differs from it and is refused)."""
+def _held_workflow_bytes(directory: Path) -> bytes | None:
     manifest = directory / "workflow.json"
-    if not manifest.is_file():
+    if any(path.is_symlink() or path.is_junction() for path in (directory, manifest)):
+        raise LaunchRefused(f"--out {directory}: the run and workflow.json must not be links")
+    if not os.path.lexists(manifest):
         return None
     try:
-        return HandoffPlan.model_validate_json(manifest.read_bytes())
+        return read_inside(directory, "workflow.json")
+    except (OSError, LibraryRefused) as error:
+        raise LaunchRefused(f"--out {directory}: cannot read workflow.json: {error}") from error
+
+
+def _held_manifest(directory: Path) -> HandoffPlan | None:
+    """The workflow already held here, if it is a valid plan."""
+    raw = _held_workflow_bytes(directory)
+    if raw is None:
+        return None
+    try:
+        return HandoffPlan.model_validate_json(raw)
     except ValueError:
         return None
+
+
+def _identity_agrees(directory: Path, held: HandoffPlan) -> bool:
+    name = "identity.json"
+    if not os.path.lexists(directory / name):
+        return True
+    identity = json_object(read_inside(directory, name), name)
+    pins = {key: pin.model_dump(mode="json") for key, pin in held.source_text_pins.items()}
+    return bool(identity.get("source_text_pins") == pins)
+
+
+def _request_agrees(directory: Path, path: Path, pins: Mapping[str, str]) -> bool:
+    relative = path.relative_to(directory).as_posix()
+    record = json_object(read_inside(directory, relative), relative)
+    inputs = {k: v for k, v in record.items() if k not in {"attempt", "feedback"}}
+    sources = record.get("sources")
+    if not isinstance(sources, dict) or request_fingerprint(inputs) != path.parent.name:
+        return False
+    expected = {k: pins[k] for k in pins if k in sources}
+    return bool(record.get("source_text_pins", {}) == expected)
+
+
+def _request_records(folder: Path, depth: int) -> Iterator[Path]:
+    if folder.is_symlink() or folder.is_junction():
+        raise LibraryRefused(f"{folder.name} is a linked request folder")
+    if not depth:
+        yield from (path for path in folder.iterdir() if path.name.endswith(".request.json"))
+        return
+    for child in folder.iterdir():
+        if child.is_symlink() or child.is_junction() or child.is_dir():
+            yield from _request_records(child, depth - 1)
+
+
+def _staged_pdf_pins(directory: Path) -> tuple[frozenset[str], dict[str, str]]:
+    """Preserve the source-text digests and absence of pins in staged Resume requests."""
+    root = directory / "requests"
+    if not os.path.lexists(root):
+        return frozenset(), {}
+    seen: dict[str, str | None] = {}
+    for path in _request_records(root, 2):
+        if path.name != "1.request.json":
+            continue
+        relative = path.relative_to(directory).as_posix()
+        record = json_object(read_inside(directory, relative), relative)
+        sources, pins = record.get("sources"), record.get("source_text_pins", {})
+        if (
+            not isinstance(sources, dict)
+            or not isinstance(pins, dict)
+            or not set(pins).issubset(sources)
+            or any(not isinstance(digest, str) or not digest for digest in pins.values())
+        ):
+            raise LaunchRefused(f"{relative}: invalid staged request sources or source text pins")
+        for name in sources:
+            digest = pins.get(name)
+            if seen.setdefault(name, digest) != digest:
+                raise LaunchRefused(f"{relative}: conflicting staged source text pin for {name}")
+    return (
+        frozenset(name for name, digest in seen.items() if digest is None),
+        {name: digest for name, digest in seen.items() if digest is not None},
+    )
+
+
+def _requests_agree(directory: Path, held: HandoffPlan) -> bool:
+    root = directory / "requests"
+    if not os.path.lexists(root):
+        return True
+    pins = {k: pin.sha256 for k, pin in held.source_text_pins.items()}
+    return all(_request_agrees(directory, path, pins) for path in _request_records(root, 2))
+
+
+def _resume_pins_trusted(directory: Path, held: HandoffPlan | None) -> bool:
+    if held is None or not held.source_text_pins:
+        return False
+    try:
+        if any(_COMPLETED.match(entry) for entry in os.listdir(directory)):
+            workflow = read_inside(directory, "workflow.json")
+            if report_completion(directory).get("workflow_sha256") != _sha(workflow):
+                return False
+        return _identity_agrees(directory, held) and _requests_agree(directory, held)
+    except (OSError, ValueError, RecursionError) as error:
+        log.debug("PDF source-text provenance in %s unreadable: %s", directory, error)
+        return False
 
 
 def _cp8_hold(  # noqa: PLR0913 - the sizes of CP-8's first request
@@ -1965,6 +2194,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     register_scope_path: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    unpinned_pdfs: Collection[str] = (),
+    pinned_pdfs: Mapping[str, str] | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1992,6 +2223,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
 
     ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
     scheduler's verified resume approval at launch.
+
+    ``pinned_pdfs`` and ``unpinned_pdfs`` preserve the earlier PDF text pins during Resume preview.
 
     ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
     refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
@@ -2058,6 +2291,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             signal_root=signal_root,
             host_writer=host_writer,
             resume_hybrid=resume_hybrid,
+            unpinned_pdfs=frozenset(unpinned_pdfs),
+            pinned_pdfs=pinned_pdfs,
             _write_stack=write_stack,
         )
 
@@ -2121,6 +2356,77 @@ def _add_reading_notes(
         raise LaunchRefused(f"--reading-notes: {folder} holds no notes for any module of this run")
 
 
+def _workflow_absent_fd(root: int) -> bool:
+    try:
+        os.stat("workflow.json", dir_fd=root, follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _put_source_text_fd(
+    directory: Path, parts: list[str], content: bytes, *, restore_pinned: bool
+) -> None:
+    flags = platform_io.flags("O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC")
+    with contextlib.ExitStack() as stack:
+        root = parent = os.open(directory, flags)
+        stack.callback(os.close, root)
+        replace = restore_pinned or _workflow_absent_fd(root)
+        for part in parts[:-1]:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, dir_fd=parent)
+            parent = os.open(part, flags, dir_fd=parent)
+            stack.callback(os.close, parent)
+        name = parts[-1]
+        with contextlib.suppress(FileNotFoundError):
+            if not stat.S_ISREG(os.lstat(name, dir_fd=parent).st_mode):
+                raise LaunchRefused(f"{'/'.join(parts)}: PDF source text must be a regular file")
+        _replace_view(Path(name), content, parent, replace=replace)
+        os.fsync(parent)
+
+
+def _require_source_text_directory(path: Path) -> None:
+    if path.is_symlink() or path.is_junction() or not path.is_dir():
+        raise LaunchRefused(f"{path}: PDF source text requires a regular directory")
+
+
+def _put_source_text_path(
+    directory: Path, parts: list[str], content: bytes, *, restore_pinned: bool
+) -> None:
+    current = directory
+    _require_source_text_directory(current)
+    for part in parts[:-1]:
+        current /= part
+        if not os.path.lexists(current):
+            current.mkdir(exist_ok=True)
+        _require_source_text_directory(current)
+    target = current / parts[-1]
+    if os.path.lexists(target) and (
+        target.is_symlink() or target.is_junction() or not target.is_file()
+    ):
+        raise LaunchRefused(f"{target}: PDF source text must be a regular file")
+    replace = restore_pinned or not os.path.lexists(directory / "workflow.json")
+    _replace_view(target, content, None, replace=replace)
+    platform_io.fsync_directory(current)
+
+
+def _put_source_text(
+    directory: Path, relative: str, content: bytes, *, restore_pinned: bool
+) -> None:
+    parts = _source_path_parts(relative)
+    if len(parts) < 2 or parts[0] != "source-text":
+        raise LaunchRefused("PDF source text must be inside source-text/")
+    put = _put_source_text_fd if os.open in os.supports_dir_fd else _put_source_text_path
+    try:
+        put(directory, parts, content, restore_pinned=restore_pinned)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise LaunchRefused(
+                f"{relative}: PDF source text requires regular directories"
+            ) from error
+        raise
+
+
 def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     directory: Path,
     manifest: Path,
@@ -2132,9 +2438,13 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     texts: Mapping[str, bytes],
     held: HandoffPlan | None,
     sector_rv: srv.SectorRvCheck,
+    pdf_text: set[str],
 ) -> None:
     for relative, content in (*converted.items(), *earlier.items(), *staged_rv.items()):
-        _put(directory / relative, content)
+        if relative in pdf_text:
+            _put_source_text(directory, relative, content, restore_pinned=held is not None)
+        else:
+            _put(directory / relative, content)
     for module, text in texts.items():
         _put(directory / "instructions" / f"{module}.md", text)
     if held is None and sector_rv.workbooks:
@@ -2144,12 +2454,17 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
 
 def _out_has_symlink(raw_out: Path) -> bool:
     abs_out = Path(os.path.abspath(raw_out))
-    if abs_out.is_symlink():
+    if abs_out.is_symlink() or abs_out.is_junction():
         return True
     parent = abs_out.parent
-    if len(parent.parts) > 2 and parent.is_symlink():
+    if len(parent.parts) > 2 and (parent.is_symlink() or parent.is_junction()):
         return True
-    return parent.name == "runs" and len(parent.parent.parts) > 2 and parent.parent.is_symlink()
+    grandparent = parent.parent
+    return (
+        parent.name == "runs"
+        and len(grandparent.parts) > 2
+        and (grandparent.is_symlink() or grandparent.is_junction())
+    )
 
 
 def _target_directory(
@@ -2189,8 +2504,8 @@ def _lock_for_write(
         return
     directory.mkdir(parents=True, exist_ok=True)
     stack.enter_context(_single_writer(directory))
-    manifest = directory / "workflow.json"
-    if manifest.exists() and manifest.read_bytes() != raw:
+    held_raw = _held_workflow_bytes(directory)
+    if held_raw is not None and held_raw != raw:
         raise LaunchRefused(
             f"--out {directory}: holds a different request"
             f"{_cap_differs(_held_manifest(directory), request)}; choose a new --out"
@@ -2302,6 +2617,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     signal_root: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    unpinned_pdfs: frozenset[str] = frozenset(),
+    pinned_pdfs: Mapping[str, str] | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2402,7 +2719,14 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
-    pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory, host=host)
+    pinned, converted, ignored, covers = _issuer_files(
+        folder,
+        context_path,
+        directory,
+        host=host,
+        unpinned_pdfs=unpinned_pdfs,
+        pinned_pdfs=pinned_pdfs or {},
+    )
     if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
         _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
@@ -2556,6 +2880,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     )
     request = HandoffPlan(
         run=run,
+        source_text_pins=_source_text_pins(pinned, converted, held),
         sources={
             **own_sources,
             **{
@@ -2616,7 +2941,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         )
     raw = request.model_dump_json(indent=2).encode()
     manifest = directory / "workflow.json"
-    if manifest.exists() and manifest.read_bytes() != raw:
+    held_raw = _held_workflow_bytes(directory)
+    if held_raw is not None and held_raw != raw:
         cap_advice = (
             _custom_resume_advice(
                 held,
@@ -2644,6 +2970,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         texts=texts,
         held=held,
         sector_rv=sector_rv,
+        pdf_text={pin.path for pin in request.source_text_pins.values()},
     )
     return Prepared(
         directory,

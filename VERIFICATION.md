@@ -4,10 +4,52 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## P0-1 — Main reconciliation into IQ
+
+- Merged main `e25b3dd64a4056ce3907ebef0718b6140508e9a7` (#1235, #1239, #1240, #1258, #1268) into IQ `7008e1752817839025912bbed0b9ff6d4d469ba1`, which retains Workbench W0 through W6 (#1242 through #1266).
+- The pinned IQ revision is the D-IQ-13 baseline. All 15 paths in `is_frozen_drift` in `.github/workflows/iq-tests.yml` match it byte for byte. The IQ workflows, Workbench proof files, and dispatch tools match that revision as well.
+- Actions configuration groups `checks` by ref, `iq-tests` by PR, `iq-proof` by PR or SHA and script, and `fast-tests` by SHA. The merge diff matches neither IQ workflow's PR path filters. `iq-proof` and `fast-tests` support manual dispatch.
+- **Not verified:** GitHub Actions checks, live runner capacity, and rendered browser fidelity on this merge.
+
+## 2026-12-22 — Bump `pypdf` `6.21.4` -> `7.2.0` for CVE-2026-150312 (PR pending; base `1d98cb0d0`)
+
+- **Scope:** Standalone security PR (`fix/bump-pypdf-7-2-0`): bumps `pypdf` `6.21.4` -> `7.2.0` in `pyproject.toml`, `uv.lock` (only `pypdf` changed; 0 new transitive packages; wheel `upload-time` `2026-11-26T15:38:52.262Z`, 26 days old < 30 days), `apps/issuer-library/packaging/runtime.py`, and `tests/test_final_audit_tools.py`, plus `docs/rulings/2026-12-22-pypdf-7-2-0.md`. Verified all `pypdf` symbol usages across `src/`, `react_frontend/`, `tools/`, and `tests/` for 7.x compatibility.
+- **Reviews & Named Gaps:** Local `pytest`/`ruff`/`mypy`/`quality_gate.py` skipped per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`; `checks.yml` (including `security` / `pip-audit`) pending PR open.
+- **Fidelity:** `uv lock --upgrade-package pypdf`, `git diff --check`, and `ast.parse` on changed Python files exited 0; live CI checks pending PR open.
+- `task=bump-pypdf-720 agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=0 gates-first-pass=n/a` (PR pending)
+
+## 2026-12-22 — Unreadable invite expiry, locked invite dialog, optional copilot_models (#1258; base `a4013a2f1`)
+
+- **Scope:** Split PR-H `#1258` from draft `#1093` (`fix/1093h-ui-invite-admin`, items `#31`, `#32`, plus unlisted `AdminConsole.tsx` `copilot_models: undefined` fix; 4 files, `+203/-20` prior to Prettier ternary fix `e7f578211`): preserves `dc2f2c089`'s `export function readDirectory`, renders unreadable invite expiry raw (or `"Invited · Invite expiry unavailable"` as a single string inside `<Badge>`), sets `isDismissable={false}` and `isKeyboardDismissDisabled` on `InviteCode` `ModalOverlay`, and accepts omitted `copilot_models` as `{}` while still rejecting `null`.
+- **Reviews & Named Gaps:** `mx-precise` on `0f418ca49` REOPEN (`1M` flex-item `Badge` split dropping space after `·`, `1L` tick-0 `waitFor`); Fix Round 1 `84600b374` `mx-precise` scoped re-review **PASS** (`0H/0M`); Prettier format fix `e7f578211` (`eslint` passed, unwrapped non-JSX ternary). Named gaps (owner-approved): D539 Claude pre-merge seat, `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), local Chrome/Impeccable waived in favor of CI web tests + 4 Chrome proof shards per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`.
+- **Fidelity:** `checks.yml` 14/14 PASS on `e7f578211` (`51115540468`); updated head with `VERIFICATION.md` awaits `checks.yml` 14/14.
+- `task=split-1093h agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=1 gates-first-pass=n` (PR #1258; `mx-feature` R1 fixed Badge flex split; Prettier fix `e7f578211` by `mx-scaffold`; UI-only, no `fast-tests.yml` needed)
+
+## 2026-12-22 — PDF chip verification & hashed source registers (#1240; base `70e558d5c`, D-PDF-04, D-PDF-S1-POST-R2)
+
+- **Scope:** `S1b` `#1240` (`fix/pdf-chips-source-register`, sensitive, 799 lines prior vs `#1239`): verifies pinned PDF `source-text/` extracts against `workflow.json` (`source_text_pins` + raw PDF SHA-256) and completion seals in `credit_os_chips.py`, parses multi-column/2-column hashed Source registers and `## Sources` fallback with conflict/shadowing gap detection, adds frozen answer key `tests/test_pdf_source_text_and_driver.py` (blob `e6997edaf`) and `tests/test_pdf_chips_hardening.py`. Retargeted to `main` after `#1239` merged and reconciled with `origin/main` `70e558d5c` via merge commit (prior head `b8c5af8f5`).
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-c569d0e7-r2` (`D-PDF-04`, Gemini + Codex only); split re-reviews `s1b-split-rerev-a1` (Astra high, `0H/0M`) & `s1b-split-rerev-b1-native` (Neon `mx-architect`, `0H/0M/0L/1I`) PASS on `9951cc393`; `s4-air-canada-5pdf-retest-proof` passed. Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `b8c5af8f5` (`50838545663`); reconciled merge head awaits `checks.yml` 14/14.
+- `task=pdf-s1b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=8 gates-first-pass=n` (PR #1240; shared S1 history `s1-fix1..4` + `s1-prfix-a1..a4` across prior runs plus `s1b-tests-a1`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
+
+## 2026-12-22 — PDF source-text staging & host driver (#1239; base `ea422bda4`, D-PDF-04, D-PDF-S1-POST-R2)
+
+- **Scope:** `S1a` `#1239` (`fix/pdf-source-text-staging-driver`, 798 lines prior, base of S1 split): stages PDF `source-text/` extracts, pins OCR digests in `workflow.json`, bundles UTF-8 JSONL chunks for `tools/host_codex_driver.py`, and hardens Resume/driver handling (`tests/test_pdf_staging_and_driver_hardening.py`). Reconciled with `origin/main` `ea422bda4` via merge commit (prior head `6c8c3dd12`; 1-line import conflict in `cpos.py` resolved keeping `WorkflowError, _put, _put_inside`).
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-c569d0e7-r2` (`D-PDF-04`, Gemini + Codex only); split reviews `s1-split-rev-a1` (Astra high) & `s1-split-rev-b1-native` (Neon `mx-architect`) passed S1a `0fc24c5cd` (`0H/0M`; 1 test-only Medium was on S1b `#1240`); `s4-air-canada-5pdf-retest-proof` passed. Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `6c8c3dd12` (`50838538552`); reconciled merge head awaits `checks.yml` 14/14.
+- `task=pdf-s1a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=8 gates-first-pass=n` (PR #1239; shared S1 history `s1-fix1..4` + `s1-prfix-a1..a4` across prior runs plus `s1a-tests-a1`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
+
+## 2026-12-22 — Host-session signal authority sealing (#1235; base `307f3327b`, D-PDF-04)
+
+- **Scope:** `S2` `#1235` (`fix/host-cp8-signal-authority`, sensitive, 796 lines prior): seals `<attempt>.signal_authority.json` before `<attempt>.request.json` across all host-session modules, adds confined atomic `_put_inside` in `workflow.py`, and verifies delivery seals twice inside the `SignalAuthorityRevoked` 6-tree cleanup boundary (`tests/test_host_cp8_signal_authority*.py`). Reconciled with `origin/main` `307f3327b` via merge commit (prior head `d8468f30b`).
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-b928f6aa` (`D-PDF-04`, Gemini + Codex only); task reviews (`s2-rerev3-a1`, `s2-rerev3-b1-native`), `confidence-review` & `rewrite-tournament` (incumbent holds), Combined Pass 1 (`s2-pr-rerev3-a1`, Astra high, `0H/0M/0L`) & Pass 2 (`s2-pr-rerev3-b1-native`, Neon `mx-architect`, `0H/0M/1L`) PASS; `s4-air-canada-5pdf-retest-proof` passed (run `c569d0e7-r2`). Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `d8468f30b`; reconciled merge head awaits `checks.yml` 14/14.
+- `task=pdf-s2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=n` (PR #1235; `s2-fix1..3` + `s2-prfix-a1..a2` builder attempts in `dev.sqlite`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
+
 ## 2026-12-22 — PDF/CLI forecast, snapshot & OCR citations (#1234; base `4d3a2a9e1`, D-PDF-01, D-PDF-02, D-PDF-04)
 
 - **Scope:** `S3` `#1234` (`fix/forecast-snapshot-ocr-citations`, 798 lines prior): signed `tax_wc_pct_revenue` in `[-1, 1]` (`D-PDF-01`), paragraph-anchored `LAYER1_FORECAST_CHECK_PIN` (`D-PDF-02`, `docs/rulings/2026-12-21-layer1-forecast-acceptance.md`), PDF RV skip, paired register tags, and scoped OCR citations. Reconciled with `origin/main` `4d3a2a9e1` via merge commit (prior head `04c9fca11`).
-- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-c569d0e7-r2` (`D-PDF-04`, Gemini + Codex only); Combined Pass 1 (`s3-pr-rerev3-a1`, Astra high) & Pass 2 (`s3-pr-rerev3-b1-native`, Neon `mx-architect`) PASS (`0H/0M/0L`); `s4-air-canada-5pdf-retest-proof` passed. Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-b928f6aa` (`D-PDF-04`, Gemini + Codex only); Combined Pass 1 (`s3-pr-rerev3-a1`, Astra high, `0H/0M/2L`) & Pass 2 (`s3-pr-rerev3-b1-native`, Neon `mx-architect`, `0H/0M/0L`) PASS; `s4-air-canada-5pdf-retest-proof` passed (run `c569d0e7-r2`). Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
 - **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `04c9fca11`; reconciled merge head awaits `checks.yml` 14/14.
 - `task=pdf-s3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=6 gates-first-pass=n` (PR #1234; `s3-fix1..2` + `s3-prfix-a1..a4` builder attempts in `dev.sqlite`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
 
