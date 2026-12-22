@@ -286,6 +286,15 @@ export function IqChat({
   const [composerText, setComposerText] = useState("");
   const composerTextRef = useRef(composerText);
   const [pickedTopics, setPickedTopics] = useState<readonly PickedTopic[]>([]);
+  const topicNames = useMemo(
+    () =>
+      new Map(
+        pickedTopics.flatMap<[string, string]>(({ key, name, publicKey }) =>
+          publicKey ? [[key, name], [publicKey, name]] : [[key, name]],
+        ),
+      ),
+    [pickedTopics],
+  );
   const pickedTopicsRef = useRef<readonly PickedTopic[]>([]);
   const [pickedSkills, setPickedSkills] = useState<readonly PickedSkill[]>([]);
   useLayoutEffect(() => {
@@ -1324,6 +1333,7 @@ export function IqChat({
         plan={activePlan?.reply}
         chains={chains}
         runDrafts={runDrafts}
+        topicNames={topicNames}
         viewFirstTarget={wf.vf}
         privateWarning={warning}
         workflowError={wf.err}
