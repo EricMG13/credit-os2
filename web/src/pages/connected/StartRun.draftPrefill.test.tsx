@@ -48,11 +48,16 @@ function service(
   draft = () => Response.json(AUTHORIZED),
   template = TEMPLATE,
   collision?: { id: string; issuerName: string },
+  latestPrior?: typeof EARLIER,
 ) {
   const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>((path) => {
     if (path === LOOKUP) return Promise.resolve(draft());
     if (path === "/connected/context") return Promise.resolve(Response.json(template));
     if (path === "/api/runs/earlier/inputs") return Promise.resolve(Response.json(EARLIER));
+    if (latestPrior && path === `/api/issuers/${latestPrior.issuer_id}`)
+      return Promise.resolve(Response.json({ latest_run: "latest" }));
+    if (latestPrior && path === "/api/runs/latest/inputs")
+      return Promise.resolve(Response.json(latestPrior));
     if (collision && path === `/api/issuers/${collision.id}`)
       return Promise.resolve(
         Response.json({ latest_run: "other-run", issuer_name: collision.issuerName }),
@@ -154,11 +159,38 @@ it("uses the issuer slug and shows a notice when the drafted ID is unsupported",
   expect(screen.getByRole("radio", { name: "Earnings Update" })).toBeChecked();
 });
 
-it("preserves a supported collision ID without showing a notice", async () => {
+it("restores the drafted collision ID after undoing an issuer name edit", async () => {
   service(() => Response.json({ ...AUTHORIZED, issuerKey: "id:example-p-2" }));
   render(<StartRun mode="live" navigate={vi.fn()} draftId={ID} />);
-  expect(await screen.findByLabelText("Issuer ID")).toHaveValue("example-p-2");
+  const issuer = await screen.findByLabelText("Issuer name");
+  const issuerId = screen.getByLabelText("Issuer ID");
+  expect(issuerId).toHaveValue("example-p-2");
   expect(screen.queryByText(ISSUER_ID_NOTICE)).toBeNull();
+  fireEvent.change(issuer, { target: { value: "Example Px" } });
+  expect(issuerId).toHaveValue("example-px");
+  fireEvent.change(issuer, { target: { value: "Example P" } });
+  expect(issuerId).toHaveValue("example-p-2");
+});
+
+it("keeps private case kind and the locked issuer ID when carrying public inputs", async () => {
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  service(
+    () => Response.json({ ...AUTHORIZED, issuerKey: "id:example-p-2", label: "private" }),
+    TEMPLATE,
+    undefined,
+    { ...EARLIER, issuer_id: "example-p-2", issuer_name: "Example P" },
+  );
+  render(<StartRun mode="live" navigate={vi.fn()} draftId={ID} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Use inputs from latest run" }));
+  await screen.findByText(/Using an earlier run as a starting point/);
+  expect(confirm).toHaveBeenCalledOnce();
+  const issuerId = screen.getByLabelText("Issuer ID");
+  expect(issuerId).toHaveAttribute("readonly");
+  fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Example Px" } });
+  expect(issuerId).toHaveValue("example-p-2");
+  await documentsToPurpose();
+  expect(screen.getByRole("button", { name: "Private", pressed: true })).toBeVisible();
 });
 
 it("loads the earlier run first and skips draft lookup when from is present", async () => {
@@ -177,7 +209,7 @@ it("reads a trimmed prior run from the URL before looking up the draft", async (
   expect(fetchMock.mock.calls.map(([path]) => path)).not.toContain(LOOKUP);
 });
 
-it.each([undefined, ""] as const)("ignores an empty prior run from %s", async (from) => {
+it.each([undefined, "", "   "] as const)("ignores a blank prior run from %s", async (from) => {
   window.history.replaceState(null, "", `/start?from=&draft=${ID}`);
   service();
   render(<StartRun mode="live" navigate={vi.fn()} from={from} />);

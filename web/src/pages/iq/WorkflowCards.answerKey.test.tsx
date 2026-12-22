@@ -42,7 +42,7 @@ const D1 = {
   purpose: "lite_credit_assessment",
   label: "public" as const,
 };
-const dl = (i: number) => (i === 1 ? "//evil.example/start" : i === 2 ? "javascript:alert(1)" : DL);
+const dl = (i: number) => (i === 2 ? "//evil.example/start" : i === 3 ? "javascript:alert(1)" : DL);
 const rid = (i: number) => `${String(i)}${"b".repeat(31)}`;
 const VF0 = { direction: "Constructive", call: "Hold 1L", order_of_names: "Example P over Q" };
 const VFV = { ...VF0, what_would_change: "Leverage > 5.0x" };
@@ -50,7 +50,7 @@ const NODES = { queued: 1, running: 1, blocked: 2, failed: 2, delivered: 1 };
 const BDG = { percent: 100, state: "Stopped", cause: "x", since: "2026", remedy: "clear" };
 const VF_REQ = { chainId: CID, thesisVersionId: 1, point: "direction", text: "Positive" };
 const drift = { pinnedN: 1, latestN: 2, stale: true, label: "written against version 1" };
-const ds = ["draft", "queued", "running", "stopped", "ready"] as const;
+const ds = ["draft", "queued", "draft", "queued", "running", "stopped", "ready"] as const;
 const ST = ["queued", "running", "needs_you", "blocked", "stopped", "failed", "ready"] as const;
 const RDS = ds.map((state, i) => ({
   ...D1,
@@ -127,11 +127,18 @@ describe("WorkflowCards (2-7e)", () => {
     }
     click("Save view-first");
     const links = screen.getAllByRole("link", { name: "Open Start run" });
-    expect(links).toHaveLength(3);
+    expect(links).toHaveLength(2);
     expect(links[0]).toHaveAttribute("href", DL);
     expect(links[0]).toHaveAttribute("target", "_blank");
     expect(links[0]).toHaveAttribute("rel", "noopener noreferrer");
-    expect(screen.getAllByText("Start run link unavailable")).toHaveLength(2);
+    const drafts = screen.getByRole("region", { name: "Run drafts" });
+    const unavailable = within(drafts).getAllByText("Start run link unavailable");
+    expect(unavailable).toHaveLength(5);
+    for (const state of ["Running", "Stopped"]) {
+      expect(within(drafts).getByText(state).closest("li")).toHaveTextContent(
+        "Start run link unavailable",
+      );
+    }
     expect(container.querySelector('a[href*="evil"],a[href^="javascript:"]')).toBeNull();
     expect(screen.queryByRole("button", { name: /submit/i })).toBeNull();
     const kinds = ["files", "draft", "start", "continue", "rerun", "vf"];

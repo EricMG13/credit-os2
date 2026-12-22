@@ -303,22 +303,22 @@ export function StartRun({
     document.title = "Start a run — Credit OS";
   }, []);
   const query = new URLSearchParams(window.location.search);
-  const priorRun = from === undefined ? query.get("from")?.trim() || undefined : from || undefined;
+  const priorRun = (from === undefined ? query.get("from") : from)?.trim() || undefined;
   const requestedDraft = draftId ?? query.get("draft");
   // The URL's purpose distinguishes navigations. Only the authorized response seeds the form.
   const requestedPurpose = draftPurpose ?? query.get("purpose");
   const load = useCallback(
     async (signal: AbortSignal) => {
+      const cancelled = () => signal.aborted;
       const runOptions = await getContext(signal, signIn);
-      if (signal.aborted || (signIn && runOptions.runAccess?.can_prepare === false))
-        return runOptions;
+      if (cancelled() || (signIn && runOptions.runAccess?.can_prepare === false)) return runOptions;
       if (priorRun === undefined) {
         if (requestedDraft === null) return runOptions;
         let draft: AuthorizedRunDraft | undefined;
         try {
           if (requestedDraft) draft = await getRunDraft(requestedDraft, signal);
         } catch (error) {
-          if (signal.aborted) return runOptions;
+          if (cancelled()) return runOptions;
           if (!isFailure(error) || error.status !== 404)
             console.warn("Failed to load IQ run draft", error);
         }
@@ -501,7 +501,7 @@ function IntakeForm({
   bics = NO_BICS,
   initial,
   warning,
-  draftContext,
+  draftContext: initialDraftContext,
   navigate,
   mode,
   initialIssuer,
@@ -521,6 +521,7 @@ function IntakeForm({
   signIn: boolean;
   runAccess?: RunAccess;
 }) {
+  const [draftContext, setDraftContext] = useState(initialDraftContext);
   const identityState = useIntakeIdentityState(
     template,
     initial,
@@ -755,8 +756,11 @@ function IntakeForm({
     const issuerChanged = key === "issuer_name" && typed.trim() !== identity.issuer_name.trim();
     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
     if (issuerChanged) {
-      if (draftContext?.identity.issuer_id && customSlug === draftContext.identity.issuer_id) {
-        setCustomSlug(undefined);
+      const drafted = draftContext?.identity;
+      if (!copy && drafted?.issuer_id) {
+        const matchesDraft = typed.trim() === drafted.issuer_name;
+        if (matchesDraft && customSlug === undefined) setCustomSlug(drafted.issuer_id);
+        if (!matchesDraft && customSlug === drafted.issuer_id) setCustomSlug(undefined);
       }
       if (!identity.sector?.trim()) manualSectorRef.current = false;
       clearRvMatch();
@@ -1095,7 +1099,7 @@ function IntakeForm({
       return;
     }
     if (
-      hasRunEdits &&
+      (hasRunEdits || draftContext) &&
       !window.confirm(
         "Replace the current run inputs with the latest run’s inputs? Your selected files will be kept. Any SEC filings fetched into this draft will be dropped.",
       )
@@ -1103,7 +1107,9 @@ function IntakeForm({
       return;
     if (settled) setSettledSlug(settled);
     setCopy({ run: latestRun, prior });
-    setContext(startingContext(prior.context ? template : context, prior));
+    const copiedContext = startingContext(prior.context ? template : context, prior);
+    if (draftContext?.run.case_kind === "private") copiedContext.run.case_kind = "private";
+    setContext(copiedContext);
     if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector_l1);
     clearRvMatch();
     setPurposeTouched(Boolean(prior.context));
@@ -1573,6 +1579,7 @@ function IntakeForm({
       return;
     setLastReview(undefined);
     setCopy(undefined);
+    setDraftContext(undefined);
     setSettledSlug(undefined);
     reviewedRef.current = null;
     setContext(startingContext(template));

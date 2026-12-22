@@ -339,7 +339,7 @@ export function WorkflowCards(p: Props) {
                   {d.label && tag(d.label === "private" ? "warning" : "gray", cap(d.label))}
                   {tag(tone(d.state), cap(d.state))}
                 </div>
-                {isSafeStartHref(d.deepLink) ? (
+                {(d.state === "draft" || d.state === "queued") && isSafeStartHref(d.deepLink) ? (
                   <a
                     href={d.deepLink}
                     target="_blank"
