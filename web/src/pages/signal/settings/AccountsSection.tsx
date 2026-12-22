@@ -755,9 +755,7 @@ export function AccountsSection({
                         {account.details.expiry === null ? (
                           statusLabel[account.details.state]
                         ) : account.details.expiry.label === null ? (
-                          <>
-                            Invited · <span>Invite expiry unavailable</span>
-                          </>
+                          "Invited · Invite expiry unavailable"
                         ) : (
                           `Invited · until ${account.details.expiry.label}`
                         )}

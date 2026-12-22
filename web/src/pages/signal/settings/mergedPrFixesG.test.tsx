@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AccountsSection } from "./AccountsSection";
 
@@ -60,7 +60,7 @@ it.each(["", "   "])("falls back safely when invite_expires_at is %j", async (ex
   stub([adminRow, invitedRow(expires)]);
   render(<AccountsSection profileType="admin" />);
   expect(await screen.findByText("Ben Example")).toBeVisible();
-  expect(screen.getByText("Invite expiry unavailable")).toBeVisible();
+  expect(screen.getByText("Invited · Invite expiry unavailable")).toBeVisible();
   expect(screen.queryByText(/^Invited · until\b/u)).toBeNull();
 });
 
@@ -97,9 +97,15 @@ it("keeps the invite dialog open on Escape and backdrop click, closes on Done", 
   if (!overlay) throw new Error("Expected modal overlay");
   for (const ev of ["pointerDown", "mouseDown", "pointerUp", "mouseUp", "click"] as const)
     fireEvent[ev](overlay);
-  await waitFor(() => {
-    expect(screen.getByText("CODE-ONCE-1234")).toBeVisible();
+  // react-aria's useOverlay handles Escape and outside-interaction synchronously on keydown/click
+  // (no delayed close timers); flush microtasks and a macrotask turn so any async close settles.
+  await act(async () => {
+    await Promise.resolve();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
   });
+  expect(screen.getByText("CODE-ONCE-1234")).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => {
     expect(screen.queryByRole("dialog", { name: "Invite code for Ben Example" })).toBeNull();
