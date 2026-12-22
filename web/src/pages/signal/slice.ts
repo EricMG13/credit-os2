@@ -202,7 +202,14 @@ export type SignalThreadSummary = {
   /** The delivered time of the latest activity. */
   lastActivity: string | null;
 };
-export type SignalGroup = {
+type GroupMembership = {
+  description?: string;
+  onboardingMode?: "none" | "selectable" | "auto_join";
+  isMember?: boolean;
+  canJoin?: boolean;
+};
+
+export type SignalGroup = GroupMembership & {
   id: string;
   name: string;
   /** Delivered, e.g. "Open to everyone" or "Invited only". */
@@ -262,7 +269,7 @@ export type SignalThread = {
  * One group as Settings lists it: the delivered member line and avatars, who can see it (a word from
  * `visibilityOptions`, which the Select offers). A group may hold no members ("No members yet").
  */
-export type SignalSettingsGroup = {
+export type SignalSettingsGroup = GroupMembership & {
   id: string;
   name: string;
   members: { initials: string; name: string }[];
@@ -861,7 +868,18 @@ function repeatedName(members: { name: string }[], path: string): Got<never> | n
     ? null
     : bad(`${path}.members[${String(at)}].name`, "a name the group does not repeat");
 }
+const groupMembership = {
+  description: optional(str, undefined),
+  onboardingMode: optional(
+    oneOf(["none", "selectable", "auto_join"] as const, "a group onboarding mode"),
+    undefined,
+  ),
+  isMember: optional(bool, undefined),
+  canJoin: optional(bool, undefined),
+};
+
 const groupBase = shape<SignalGroup>({
+  ...groupMembership,
   id,
   name: str,
   visibility: str,
@@ -1171,6 +1189,7 @@ const threadRecord: Reader<SignalThread> = (v, path) => {
 };
 const settingsRule = shape<SignalSettingsRule>({ id: str, label: str, hint: strOrNull, on: bool });
 const settingsGroupBase = shape<SignalSettingsGroup>({
+  ...groupMembership,
   id,
   name: str,
   members: list(shape({ initials: str, name: str })),

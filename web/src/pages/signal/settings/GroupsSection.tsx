@@ -4,20 +4,24 @@
 // would write, are disabled with the reason in view. On a service the visibility is written, each
 // of the two opens a form, and a row also has Rename and Delete, and Topics where the service says
 // which topics post their new stories into the group (the row then lists them).
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Users01 } from "@untitledui/icons";
+import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import { Select } from "@/components/base/select/select";
+import { RequestError, request } from "@/pages/connected/api";
 import { AvatarLabelGroup } from "../parts/Avatar";
 import { AvatarGroup } from "../parts/AvatarGroup";
 import { Tags } from "../parts/Tags";
 import type { SignalSettingsGroup, SignalSettingsTopic } from "../slice";
-import { useSignalActions } from "../actions";
+import { usePageWrite, useSignalActions } from "../actions";
 import { useOpener } from "../parts/focus";
 import { FormDialog, type FormField, type FormValues } from "../parts/FormDialog";
-import { VISIBILITY, writes } from "../writes";
+import { GroupMembershipButton } from "../parts/GroupMembershipButton";
+import { ONBOARDING_MODES, VISIBILITY, writes } from "../writes";
 import { SignalViewerContext } from "../viewer";
+import { readDirectory } from "./AccountsSection";
 import { Section } from "./Section";
 import { SampleReason, useSampleOff } from "./SampleReason";
 
@@ -50,8 +54,8 @@ const MEMBERS: readonly FormField[] = [
 ];
 
 /** What a form is for: a new group (no group), or one of a group's own. */
-type Purpose = "members" | "rename" | "delete" | "topics" | "moderate";
-type Form = { open: boolean; group: SignalSettingsGroup | null; purpose: Purpose };
+type Purpose = "members" | "onboarding" | "rename" | "delete" | "topics" | "moderate";
+type Form = { open: boolean; groupId: string | null; purpose: Purpose };
 type Sent = Promise<string | null>;
 /** The parts of the form dialog that differ by purpose. */
 type FormParts = {
@@ -64,6 +68,72 @@ type FormParts = {
 };
 
 const typed = (values: FormValues, key: string) => (values.text[key] ?? "").trim();
+const modeOf = (values: FormValues) =>
+  ONBOARDING_MODES.find((mode) => mode.id === values.text["onboarding"])?.id ?? "none";
+
+function onboardingFields(group?: SignalSettingsGroup): FormField[] {
+  const membersOnly = group?.visibility === VISIBILITY[1].label;
+  return [
+    {
+      key: "description",
+      kind: "text",
+      label: "Description",
+      maxLength: 160,
+      value: group?.description ?? "",
+    },
+    {
+      key: "onboarding",
+      kind: "choice",
+      label: "Sign-up onboarding",
+      hint: "Sign-up onboarding applies to groups set to Visible to everyone.",
+      options: membersOnly ? [ONBOARDING_MODES[0]] : ONBOARDING_MODES,
+      value: membersOnly ? "none" : (group?.onboardingMode ?? "none"),
+    },
+  ];
+}
+
+function useMemberDirectory(
+  open: boolean,
+  readUnauthorized?: (text: string) => void,
+  refresh?: () => void,
+) {
+  const [names, setNames] = useState<string[]>([]);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setNames([]);
+  }
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void request<unknown>("/auth/accounts", { signal: controller.signal })
+      .then(readDirectory)
+      .then(({ accounts }) => {
+        const active = accounts.filter((account) => !account.disabled).slice(0, 1000);
+        if (!controller.signal.aborted) {
+          setNames([...new Set(active.map((account) => account.display_name))]);
+        }
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setNames([]);
+        if (error instanceof RequestError && error.status === 401) {
+          readUnauthorized?.("Your sign-in has ended.");
+          return;
+        }
+        if (error instanceof RequestError && error.status === 403) {
+          refresh?.();
+          return;
+        }
+        // Local work-PC and offline sessions continue with the display-name input.
+        console.warn("Signal account directory unavailable. Use the display-name field.", error);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [open, readUnauthorized, refresh]);
+  return open ? names : [];
+}
 
 /** Which topics post their new stories into the group: every topic by name, the group's own switched on. */
 function topicsForm(
@@ -112,12 +182,16 @@ function topicsForm(
 /** The form a service's New group (`group` null) and a row's Edit members, Topics, Rename and Delete open. */
 function GroupForm({
   form,
+  group,
+  visibilityPending,
   topics,
   topicsHref,
   onClose,
   onGone,
 }: {
   form: Form;
+  group: SignalSettingsGroup | null;
+  visibilityPending: boolean;
   topics: SignalSettingsTopic[];
   topicsHref: string;
   onClose: () => void;
@@ -125,8 +199,19 @@ function GroupForm({
 }) {
   const actions = useSignalActions();
   const viewer = useContext(SignalViewerContext);
-  const { group, purpose } = form;
-  if (actions === null || (purpose === "moderate" && viewer?.profileType !== "admin")) {
+  const { purpose } = form;
+  const directoryOpen =
+    actions !== null &&
+    viewer?.profileType !== undefined &&
+    form.open &&
+    purpose === "members" &&
+    group !== null;
+  const directory = useMemberDirectory(directoryOpen, actions?.readUnauthorized, actions?.refresh);
+  if (
+    actions === null ||
+    (form.groupId !== null && group === null) ||
+    (purpose === "moderate" && viewer?.profileType !== "admin")
+  ) {
     return null;
   }
   const sent = (request: Parameters<typeof actions.write>[0]): Sent =>
@@ -142,12 +227,21 @@ function GroupForm({
     if (group === null) {
       return {
         title: "New group",
-        fields: NEW_GROUP,
+        fields: [...NEW_GROUP, ...onboardingFields()],
         action: "Add group",
         send: (values) => {
           const seen =
             VISIBILITY.find((v) => v.label === values.text["visibility"])?.key ?? "everyone";
-          return sent(writes.group(typed(values, "name"), seen));
+          const mode = seen === "everyone" ? modeOf(values) : "none";
+          const desc = typed(values, "description");
+          return sent(
+            writes.group(
+              typed(values, "name"),
+              seen,
+              mode === "none" ? undefined : mode,
+              desc || undefined,
+            ),
+          );
         },
       };
     }
@@ -156,10 +250,47 @@ function GroupForm({
         return {
           title: `Members of ${group.name}`,
           intro: group.memberSummary,
-          fields: MEMBERS,
+          fields:
+            directory.length === 0
+              ? MEMBERS
+              : [
+                  {
+                    key: "account",
+                    kind: "choice",
+                    label: "Choose an account to add",
+                    options: [{ id: "", label: "Choose an account" }, ...directory],
+                    value: "",
+                  },
+                  ...MEMBERS,
+                ],
           action: "Save members",
-          send: (values) => members(group.id, typed(values, "add"), typed(values, "remove")),
+          send: (values) => {
+            const manual = typed(values, "add");
+            const picked = typed(values, "account");
+            const chosen = directory.includes(picked) ? picked : "";
+            if (manual !== "" && chosen !== "" && manual !== chosen) {
+              return Promise.resolve("Choose an account or enter a display name, not both.");
+            }
+            return members(group.id, manual || chosen, typed(values, "remove"));
+          },
         };
+      case "onboarding": {
+        const membersOnly = group.visibility === VISIBILITY[1].label;
+        return {
+          title: `Onboarding for ${group.name}`,
+          fields: onboardingFields(group),
+          action: "Save onboarding",
+          send: (values) => {
+            if (visibilityPending) {
+              return Promise.resolve(
+                "Wait for the visibility change to finish, then save onboarding.",
+              );
+            }
+            const mode = membersOnly ? "none" : modeOf(values);
+            return sent(writes.groupOnboarding(group.id, mode, typed(values, "description")));
+          },
+        };
+      }
       case "rename":
         return {
           title: `Rename ${group.name}`,
@@ -230,30 +361,21 @@ function PostsFrom({
 function Row({
   group,
   topics,
+  writer,
   visibility,
+  visibilityPending,
   onVisibility,
   onOpen,
 }: {
   group: SignalSettingsGroup;
   topics: SignalSettingsTopic[];
+  writer: boolean;
   visibility: string;
+  visibilityPending: boolean;
   onVisibility: (value: string) => void;
   onOpen: (purpose: Purpose) => void;
 }) {
-  const off = useSampleOff(REASON_ID);
   const live = useSignalActions() !== null;
-  const viewer = useContext(SignalViewerContext);
-  const admin = live && viewer?.profileType === "admin";
-  // On a service only: the sample has nothing to write to, and draws no control that would.
-  const more: [Purpose, string][] = [
-    ["topics", "Topics"],
-    ["rename", "Rename"],
-    ["delete", "Delete"],
-  ];
-  const offered = more.filter(
-    ([purpose]) => live && (purpose !== "topics" || group.topics !== null),
-  );
-  if (admin) offered.push(["moderate", "Remove group and threads"]);
   return (
     <li className="@container flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border-hairline py-4">
       <div className="min-w-48 flex-1">
@@ -264,9 +386,14 @@ function Row({
           title={group.name}
           subtitle={group.memberSummary}
         />
+        {group.description ? (
+          <p className="mt-1 text-small text-text-secondary">{group.description}</p>
+        ) : null}
       </div>
       {group.members.length === 0 ? (
-        <span className="text-small text-text-tertiary">Add a member to start</span>
+        writer ? (
+          <span className="text-small text-text-tertiary">Add a member to start</span>
+        ) : null
       ) : (
         <>
           <AvatarGroup monograms={group.members.map((m) => m.initials)} more={group.moreMembers} />
@@ -277,6 +404,56 @@ function Row({
           </ul>
         </>
       )}
+      {group.onboardingMode === "auto_join" || group.onboardingMode === "selectable" ? (
+        <Badge size="sm">
+          {group.onboardingMode === "auto_join" ? "Auto-join" : "Sign-up option"}
+        </Badge>
+      ) : null}
+      <GroupMembershipButton group={group} compact />
+      {writer ? (
+        <Management
+          group={group}
+          visibility={visibility}
+          visibilityPending={visibilityPending}
+          onVisibility={onVisibility}
+          onOpen={onOpen}
+        />
+      ) : null}
+      {live ? <PostsFrom group={group} topics={topics} /> : null}
+    </li>
+  );
+}
+
+function Management({
+  group,
+  visibility,
+  visibilityPending,
+  onVisibility,
+  onOpen,
+}: Pick<
+  Parameters<typeof Row>[0],
+  "group" | "visibility" | "visibilityPending" | "onVisibility" | "onOpen"
+>) {
+  const off = useSampleOff(REASON_ID);
+  const live = useSignalActions() !== null;
+  const viewer = useContext(SignalViewerContext);
+  const admin = live && viewer?.profileType === "admin";
+  // On a service only: the sample has nothing to write to, and draws no control that would.
+  const more: [Purpose, string][] = [
+    ["onboarding", "Onboarding"],
+    ["topics", "Topics"],
+    ["rename", "Rename"],
+    ["delete", "Delete"],
+  ];
+  const offered = more.filter(
+    ([purpose]) =>
+      live &&
+      (purpose !== "topics" || group.topics !== null) &&
+      (purpose !== "onboarding" || group.onboardingMode !== undefined),
+  );
+  if (admin) offered.push(["moderate", "Remove group and threads"]);
+  return (
+    <>
       <Select
         aria-label={`Visibility: ${group.name}`}
         className="w-50"
@@ -306,6 +483,7 @@ function Row({
             color="tertiary"
             aria-label={`${word}: ${group.name}`}
             className={ACTION}
+            isDisabled={purpose === "onboarding" && visibilityPending}
             onPress={() => {
               onOpen(purpose);
             }}
@@ -314,66 +492,100 @@ function Row({
           </Button>
         ))}
       </div>
-      {live ? <PostsFrom group={group} topics={topics} /> : null}
-    </li>
+    </>
   );
 }
 
 export function GroupsSection({
   groups,
   topics,
+  writer,
   topicsHref,
   visibility,
+  visibilityPending = () => false,
   onVisibility,
 }: {
   groups: SignalSettingsGroup[];
+  writer: boolean;
   /** Settings' topics, which a group's Topics form lists by name. */
   topics: SignalSettingsTopic[];
   /** Settings, Topics: where a topic is made. */
   topicsHref: string;
   visibility: (group: SignalSettingsGroup) => string;
+  visibilityPending?: (group: SignalSettingsGroup) => boolean;
   onVisibility: (group: SignalSettingsGroup, value: string) => void;
 }) {
   const off = useSampleOff(REASON_ID);
+  const page = usePageWrite();
+  const [seeding, setSeeding] = useState(false);
+  const seedingRef = useRef(false);
+  const seed = async () => {
+    if (page === null || seedingRef.current) return;
+    seedingRef.current = true;
+    setSeeding(true);
+    try {
+      await page.send(writes.seedStarterGroups());
+    } finally {
+      seedingRef.current = false;
+      setSeeding(false);
+    }
+  };
   // A deleted group's row goes with its Delete: New group then takes focus.
   const first = useRef<HTMLButtonElement>(null);
   const opener = useOpener(() => first.current);
-  const [form, setForm] = useState<Form>({ open: false, group: null, purpose: "members" });
-  const open = (group: SignalSettingsGroup | null, purpose: Purpose = "members") => {
+  const [form, setForm] = useState<Form>({ open: false, groupId: null, purpose: "members" });
+  const liveGroup =
+    form.groupId === null ? null : (groups.find((group) => group.id === form.groupId) ?? null);
+  const open = (groupId: string | null, purpose: Purpose = "members") => {
     opener.remember();
-    setForm({ open: true, group, purpose });
+    setForm({ open: true, groupId, purpose });
   };
   return (
     <Section
       title="Groups"
       hint="A group has a thread for every story shared to it."
       action={
-        <Button
-          ref={first}
-          color="primary"
-          iconLeading={Plus}
-          {...off}
-          onPress={() => {
-            open(null);
-          }}
-        >
-          New group
-        </Button>
+        writer ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {page !== null ? (
+              <Button color="secondary" isDisabled={seeding} onPress={() => void seed()}>
+                Seed starter groups
+              </Button>
+            ) : null}
+            <Button
+              ref={first}
+              color="primary"
+              iconLeading={Plus}
+              {...off}
+              onPress={() => {
+                open(null);
+              }}
+            >
+              New group
+            </Button>
+          </div>
+        ) : undefined
       }
     >
-      <SampleReason id={REASON_ID}>
-        Sample data: groups and their members cannot be changed here.
-      </SampleReason>
-      <GroupForm
-        key={form.group === null ? "new" : `${form.purpose} ${form.group.id}`}
-        form={form}
-        topics={topics}
-        topicsHref={topicsHref}
-        onClose={() => {
-          setForm((current) => (current === form ? { ...current, open: false } : current));
-        }}
-        onGone={opener.restore}
-      />
+      {writer ? (
+        <>
+          <SampleReason id={REASON_ID}>
+            Sample data: groups and their members cannot be changed here.
+          </SampleReason>
+          <GroupForm
+            key={form.groupId === null ? "new" : `${form.purpose} ${form.groupId}`}
+            form={form}
+            group={liveGroup}
+            visibilityPending={liveGroup !== null && visibilityPending(liveGroup)}
+            topics={topics}
+            topicsHref={topicsHref}
+            onClose={() => {
+              setForm((current) => (current === form ? { ...current, open: false } : current));
+            }}
+            onGone={opener.restore}
+          />
+        </>
+      ) : null}
       {groups.length === 0 ? (
         <p className="text-small text-text-tertiary">No groups yet.</p>
       ) : (
@@ -383,12 +595,14 @@ export function GroupsSection({
               key={group.id}
               group={group}
               topics={topics}
+              writer={writer}
               visibility={visibility(group)}
+              visibilityPending={visibilityPending(group)}
               onVisibility={(value) => {
                 onVisibility(group, value);
               }}
               onOpen={(purpose) => {
-                open(group, purpose);
+                open(group.id, purpose);
               }}
             />
           ))}

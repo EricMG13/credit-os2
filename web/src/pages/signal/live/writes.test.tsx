@@ -255,6 +255,7 @@ const CASES: Case[] = [
     steps: () => {
       press("New group");
       type(/^Name/, " Rates desk ");
+      choose(/Sign-up onboarding/, "Auto-join new accounts");
       choose(/Who can see it/, "Members only");
       press("Add group");
     },
@@ -414,13 +415,11 @@ const CASES: Case[] = [
 
 /** A thread's panel asks for its thread in full, which may still be on its way when the steps begin. */
 const READ_AGAIN = /^GET \/signal\/api\/snapshot\?format=2(&thread=\d+)?$/;
-const sinceFirstWrite = (calls: string[]) =>
-  calls.slice(
-    Math.max(
-      0,
-      calls.findIndex((call) => !call.startsWith(READ)),
-    ),
-  );
+const sinceFirstWrite = (calls: string[]) => {
+  const actions = calls.filter((call) => call !== "GET /auth/accounts");
+  const first = actions.findIndex((call) => !call.startsWith(READ));
+  return actions.slice(Math.max(0, first));
+};
 
 const drawn = (name: string) => screen.findByRole("heading", { name, hidden: true });
 const parsed = (bodies: unknown[]) => bodies.map((body) => JSON.parse(body as string) as unknown);
@@ -500,11 +499,12 @@ describe("what a form does with the answer", () => {
     type(/^Remove a member/, "Amir S");
     press("Save members");
     expect(await screen.findByRole("alert")).toHaveTextContent("no user Ines Q");
-    expect(service.writes()).toEqual(["POST /signal/api/groups/2/members"]);
+    const writes = () => service.writes().filter((call) => call !== "GET /auth/accounts");
+    expect(writes()).toEqual(["POST /signal/api/groups/2/members"]);
     service.replies.delete("POST /signal/api/groups/2/members");
     press("Save members");
     await waitFor(() => {
-      expect(service.writes()).toEqual([
+      expect(writes()).toEqual([
         "POST /signal/api/groups/2/members",
         "POST /signal/api/groups/2/members",
         "POST /signal/api/groups/2/members/remove",
@@ -774,10 +774,10 @@ describe("a reader on a service", () => {
         content()
           .getAllByRole("tab")
           .map((tab) => tab.textContent),
-      ).toEqual(["Topics", "Digests", "Notifications"]);
+      ).toEqual(["Groups", "Topics", "Digests", "Notifications"]);
     });
     expect(screen.queryByRole("button", { name: /^(New topic|Edit: )/ })).toBeNull();
-    window.location.hash = "#/signal/main/settings/groups";
+    window.location.hash = "#/signal/main/settings/thread-rules";
     expect(await screen.findByText("This section is for writers")).toBeInTheDocument();
   });
 
@@ -794,7 +794,7 @@ describe("a reader on a service", () => {
         content()
           .getAllByRole("tab")
           .map((tab) => tab.textContent),
-      ).toEqual(["Topics", "Notifications"]);
+      ).toEqual(["Groups", "Topics", "Notifications"]);
     });
     expect(screen.getByText("This section is for writers")).toBeInTheDocument();
   });

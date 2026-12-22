@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-21 — Tavily, launcher & Signal invites Wave 1 (#1228; base `90687e702`, D-TLS-DIFF-WAIVER, D-TLS-FIX3-APPROVED)
+
+- **Scope:** `S3` `#1228` (`dev/tls-w1-s3`, sensitive + analyst-visible): Signal schema v15 (`onboarding_mode`, `description`, visibility/onboarding triggers), 5 starter desk presets (`seed_starter_groups`), Reader self-join/leave (`POST /api/groups/{id}/join|/leave|/onboarding|/seed-starter`), Settings › Groups opened to Readers, and live `/auth/accounts` member picker (`docs/rulings/2026-12-21-signal-onboarding-groups.md`). Reconciled with `origin/main` `90687e702` via merge commit (prior head `f85e18285`).
+- **Reviews & Named Gaps:** Run `tavily-launcher-signal-invites-w1` rev 1; dual-vendor task reviews (`s3-reva-a1`, `s3-revb-a2-native`), `mx-invariants` + `mx-adversary` (`s3-inv-a1-native`, `s3-adv-a2-native`), `mx-autonomous` RC plan, Fix Round 3 (`D-TLS-FIX3-APPROVED`), `confidence-review`, `rewrite-tournament` (incumbent holds), Combined Pass 1 (`s3-pr-comb1-a2`, Astra high, 0H/0M/3L) & Pass 2 (`s3-pr-comb2-a2-native`, Neon `mx-architect`, 0H/0M/0L). Named gaps (owner-approved): D539 Claude pre-merge seat + built-in `/code-review`/`/security-review` (`dev_dispatch.py --client claude` refused), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `D-TLS-DIFF-WAIVER` (1,407 lines), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `f85e18285` (`50819519125`) + Impeccable audit of Chrome `proof:connected` screenshots; reconciled merge head awaits `checks.yml` 14/14.
+- `task=tls-w1-s3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n` (PR #1228; >2 rounds approved under `D-TLS-FIX3-APPROVED`)
+
 ## 2026-12-21 — Main re-check fixes (#1214, #1216, #1212, #1213; base `928f6aad6`, D-02, D-03)
 
 - **Scope:** `S1a` `#1214` (`F6`, sensitive): replaces `os.replace in os.supports_dir_fd` with `os.rename in os.supports_dir_fd` plus `O_DIRECTORY`/`O_NOFOLLOW` guards in `src/deploy_vii/execution.py` so `Execution.create` enforces `dir_fd` TOCTOU/symlink protection on Linux/macOS, with causal regression and `_cleanup_created` tests in `tests/test_sweep_engine_execution.py`.

@@ -233,7 +233,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, c
     )
     parts.settings_groups = [_settings_group(db, row, viewer) for row in _ordered(db, managed)]
     seen = _ordered(db, groups.visible_group_ids(db, user.name))
-    pages = [_page(db, group) for group in seen]
+    pages = [_page(db, group, viewer) for group in seen]
     picking = _Picking(story_cost)
     fixed = encoded_size(parts.settings_groups) + sum(_page_cost(page) for page in pages)
     picking.main.left = max(GROUP_BUDGET - fixed, 0)
@@ -272,10 +272,21 @@ def _members(db: sqlite3.Connection, group_id: int) -> Json:
     }
 
 
+def _membership(row: sqlite3.Row, viewer: _Viewer) -> Json:
+    member = int(row["id"]) in viewer.members_of
+    return {
+        "description": str(row["description"]),
+        "onboardingMode": str(row["onboarding_mode"]),
+        "isMember": member,
+        "canJoin": row["visibility"] == "everyone" and not member,
+    }
+
+
 def _settings_group(db: sqlite3.Connection, row: sqlite3.Row, viewer: _Viewer) -> Json:
     return {
         "id": str(row["id"]),
         "name": row["name"],
+        **_membership(row, viewer),
         **_members(db, row["id"]),  # members, moreMembers, memberSummary: as the group page
         "visibility": SETTINGS_VISIBILITY[row["visibility"]],
         "visibilityOptions": list(SETTINGS_VISIBILITY.values()),
@@ -285,12 +296,13 @@ def _settings_group(db: sqlite3.Connection, row: sqlite3.Row, viewer: _Viewer) -
     }
 
 
-def _page(db: sqlite3.Connection, group: sqlite3.Row) -> Json:
+def _page(db: sqlite3.Connection, group: sqlite3.Row, viewer: _Viewer) -> Json:
     """The group's page record; its `threads` and `more` are filled in once they are chosen."""
     held = _members(db, group["id"])
     return {
         "id": str(group["id"]),
         "name": str(group["name"]),
+        **_membership(group, viewer),
         "visibility": _PAGE_VISIBILITY[group["visibility"]],
         **{key: held[key] for key in ("memberSummary", "members", "moreMembers")},
         "threads": [],

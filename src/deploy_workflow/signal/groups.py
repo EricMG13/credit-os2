@@ -13,14 +13,25 @@ from __future__ import annotations
 
 import sqlite3
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from deploy_workflow.signal import identity
 from deploy_workflow.signal.identity import User
 from deploy_workflow.signal.store import _utc_text, _write_transaction
 
 VISIBILITIES = ("everyone", "invited")
+ONBOARDING_MODES = ("none", "selectable", "auto_join")
+MAX_DESCRIPTION = 160
+STARTER_GROUPS = (
+    ("General Desk", "auto_join", "Desk-wide credit updates and shared commentary."),
+    ("High Yield & Leveraged Loans", "selectable", "High yield issuers, loans, and covenants."),
+    ("Investment Grade", "selectable", "Corporate credit and primary issuance."),
+    ("Distressed & Restructuring", "selectable", "Special situations, LMEs, and recoveries."),
+    ("Macro & Rates", "selectable", "Central banks, rates, and macro credit drivers."),
+)
 MAX_GROUP_NAME = 60
 MAX_GROUPS = 100
 MAX_MEMBERS = 200
@@ -146,18 +157,52 @@ def _visibility(raw: object) -> str:
     return str(raw)
 
 
-def create_group(db: sqlite3.Connection, actor: User, name: object, visibility: object) -> int:
+def _onboarding_mode(raw: object) -> str:
+    if not isinstance(raw, str) or raw not in ONBOARDING_MODES:
+        raise GroupError("onboarding mode must be none, selectable, or auto_join")
+    return raw
+
+
+def _description(raw: object) -> str:
+    if not isinstance(raw, str):
+        raise GroupError("a group description must be text")
+    text = unicodedata.normalize("NFC", raw)
+    if len(text) > MAX_DESCRIPTION or not text.isprintable():
+        raise GroupError(
+            f"a group description must be at most {MAX_DESCRIPTION} printable characters"
+        )
+    return text.strip()
+
+
+def _check_onboarding(visibility: str, mode: str) -> None:
+    if visibility != "everyone" and mode != "none":
+        raise GroupError("only groups visible to everyone can be offered at sign-up")
+
+
+def create_group(  # noqa: PLR0913 -- store, actor, and four group attributes
+    db: sqlite3.Connection,
+    actor: User,
+    name: object,
+    visibility: object,
+    *,
+    onboarding_mode: object = "none",
+    description: object = "",
+) -> int:
     """A new group whose first member is its creator (owner D143), added in the same transaction as
     the group, so a failure to add the member leaves no group. Nobody else is added."""
     require_manager(actor)
     cleaned, seen_by = _group_name(name), _visibility(visibility)
+    mode = _onboarding_mode(onboarding_mode)
+    _check_onboarding(seen_by, mode)
+    desc = _description(description)
     with _write_transaction(db):
         if db.execute("SELECT COUNT(*) FROM groups").fetchone()[0] >= MAX_GROUPS:
             raise Conflict(f"Signal holds at most {MAX_GROUPS} groups")
         try:
             cur = db.execute(
-                "INSERT INTO groups(name, visibility, created_by, created_at) VALUES(?, ?, ?, ?)",
-                (cleaned, seen_by, actor.name, _utc_text(_now())),
+                "INSERT INTO groups(name, visibility, created_by, created_at, onboarding_mode,"
+                " description) VALUES(?, ?, ?, ?, ?, ?)",
+                (cleaned, seen_by, actor.name, _utc_text(_now()), mode, desc),
             )
         except sqlite3.IntegrityError:
             raise Conflict(f"a group named {cleaned!r} already exists") from None
@@ -167,6 +212,20 @@ def create_group(db: sqlite3.Connection, actor: User, name: object, visibility: 
             (cur.lastrowid, actor.name),
         )
     return cur.lastrowid
+
+
+def seed_starter_groups(db: sqlite3.Connection, actor: User) -> list[int]:
+    require_manager(actor)
+    with _write_transaction(db):
+        rows = db.execute("SELECT name FROM groups").fetchall()
+        existing = {str(row["name"]).casefold() for row in rows}
+        missing = [spec for spec in STARTER_GROUPS if spec[0].casefold() not in existing]
+        if len(rows) + len(missing) > MAX_GROUPS:
+            raise Conflict(f"Signal holds at most {MAX_GROUPS} groups")
+        return [
+            create_group(db, actor, name, "everyone", onboarding_mode=mode, description=desc)
+            for name, mode, desc in missing
+        ]
 
 
 def rename_group(db: sqlite3.Connection, actor: User, group_id: int, name: object) -> None:
@@ -217,7 +276,128 @@ def set_visibility(db: sqlite3.Connection, actor: User, group_id: int, visibilit
     seen_by = _visibility(visibility)
     with _write_transaction(db):
         require_group(db, group_id)
-        db.execute("UPDATE groups SET visibility=? WHERE id=?", (seen_by, group_id))
+        db.execute(
+            "UPDATE groups SET visibility=?,"
+            " onboarding_mode=CASE WHEN ?='invited' THEN 'none' ELSE onboarding_mode END"
+            " WHERE id=?",
+            (seen_by, seen_by, group_id),
+        )
+
+
+def set_onboarding(
+    db: sqlite3.Connection,
+    actor: User,
+    group_id: int,
+    onboarding_mode: object,
+    description: object = None,
+) -> tuple[str, str]:
+    require_manager(actor)
+    mode = _onboarding_mode(onboarding_mode)
+    cleaned_desc = None if description is None else _description(description)
+    with _write_transaction(db):
+        row = db.execute(
+            "SELECT visibility, description FROM groups WHERE id=?", (group_id,)
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"no group with id {group_id}")
+        _check_onboarding(row["visibility"], mode)
+        desc = str(row["description"]) if cleaned_desc is None else cleaned_desc
+        db.execute(
+            "UPDATE groups SET onboarding_mode=?, description=? WHERE id=?", (mode, desc, group_id)
+        )
+    return mode, desc
+
+
+def _join_if_room(db: sqlite3.Connection, group_id: int, name: str) -> bool:
+    existing = db.execute(
+        "SELECT 1 FROM group_members WHERE group_id=? AND user_name=?", (group_id, name)
+    ).fetchone()
+    if existing is not None:
+        return True
+    cur = db.execute(
+        "INSERT OR IGNORE INTO group_members(group_id, user_name)"
+        " SELECT ?, ? WHERE (SELECT COUNT(*) FROM group_members WHERE group_id=?) < ?",
+        (group_id, name, group_id, MAX_MEMBERS),
+    )
+    return cur.rowcount == 1
+
+
+def join_group(db: sqlite3.Connection, actor: User, group_id: int) -> None:
+    with _write_transaction(db):
+        open_group = db.execute(
+            "SELECT 1 FROM groups WHERE id=? AND visibility='everyone'", (group_id,)
+        ).fetchone()
+        if open_group is None:
+            raise NotFound(f"no group with id {group_id}")
+        if not _join_if_room(db, group_id, actor.name):
+            raise Conflict(f"a group holds at most {MAX_MEMBERS} members")
+
+
+def leave_group(db: sqlite3.Connection, actor: User, group_id: int) -> None:
+    with _write_transaction(db):
+        require_visible(db, actor.name, group_id)
+        db.execute(
+            "DELETE FROM group_members WHERE group_id=? AND user_name=?", (group_id, actor.name)
+        )
+
+
+def _id_set(ids: Sequence[int]) -> frozenset[int]:
+    return frozenset(n for n in ids if isinstance(n, int) and not isinstance(n, bool))
+
+
+def onboarding_groups(
+    db: sqlite3.Connection, *, granted_group_ids: Sequence[int] = ()
+) -> list[dict[str, Any]]:
+    """Project sign-up choices from Signal for the host's validated invite."""
+    granted_ids = _id_set(granted_group_ids)
+    ranked: list[tuple[int, dict[str, Any]]] = []
+    for row in db.execute("SELECT * FROM groups ORDER BY id"):
+        gid, mode = int(row["id"]), str(row["onboarding_mode"])
+        granted = gid in granted_ids
+        if not granted and (row["visibility"] != "everyone" or mode == "none"):
+            continue
+        rank = 0 if mode == "auto_join" else 1 if granted else 2
+        choice = {
+            "id": str(gid),
+            "name": str(row["name"]),
+            "description": str(row["description"]),
+            "onboarding_mode": mode,
+            "granted": granted,
+            "member_count": len(members(db, gid)),
+            "topics": [
+                str(topic["name"])
+                for topic in db.execute(
+                    "SELECT t.name FROM group_topics g JOIN topics t ON t.id=g.topic_id"
+                    " WHERE g.group_id=? ORDER BY t.id",
+                    (gid,),
+                )
+            ],
+        }
+        ranked.append((rank, choice))
+    return [choice for _, choice in sorted(ranked, key=lambda item: item[0])]
+
+
+def enroll_new_member(
+    db: sqlite3.Connection,
+    user_name: str,
+    selected_group_ids: Sequence[int],
+    granted_group_ids: Sequence[int] = (),
+) -> list[int]:
+    """Enroll a registered account in automatic, selected open, and explicitly granted groups."""
+    name = _member_name(user_name)
+    selected_ids = _id_set(selected_group_ids)
+    granted_ids = _id_set(granted_group_ids)
+    with _write_transaction(db):
+        targets = [
+            int(row["id"])
+            for row in db.execute("SELECT id, visibility, onboarding_mode FROM groups ORDER BY id")
+            if int(row["id"]) in granted_ids
+            or (
+                row["visibility"] == "everyone"
+                and (row["onboarding_mode"] == "auto_join" or int(row["id"]) in selected_ids)
+            )
+        ]
+        return [gid for gid in targets if _join_if_room(db, gid, name)]
 
 
 def _member_name(raw: object) -> str:

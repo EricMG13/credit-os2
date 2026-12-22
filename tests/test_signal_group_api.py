@@ -39,7 +39,7 @@ MARA = ""
 INES = ""
 TOBIAS = ""
 reader_says = group_snapshot.reader_says
-ROUTE_PATH = re.compile("/api/[a-z0-9]+(/[a-z0-9]+)*")
+ROUTE_PATH = re.compile("/api/[a-z0-9-]+(/[a-z0-9-]+)*")
 
 
 def seed(root: Path) -> None:
@@ -104,6 +104,8 @@ WRITES = [
     ("DELETE", "/api/groups/3", None),
     ("POST", "/api/groups/1/rename", {"name": "Desk two"}),
     ("POST", "/api/groups/1/visibility", {"visibility": "invited"}),
+    ("POST", "/api/groups/1/onboarding", {"onboarding_mode": "selectable", "description": "Desk"}),
+    ("POST", "/api/groups/seed-starter", None),
     ("POST", "/api/groups/1/members", {"name": "Amir S"}),
     ("POST", "/api/groups/1/members/remove", {"name": "Tobias O"}),
     ("POST", "/api/groups/1/topics", {"topics": ["1"]}),
@@ -117,6 +119,8 @@ WRITES = [
     ("DELETE", "/api/comments/1/reactions/agree", None),
 ]
 OPEN_TO_READERS = [
+    ("POST", "/api/groups/1/join", None),
+    ("POST", "/api/groups/1/leave", None),
     ("POST", "/api/threads/1/read", None),
     ("POST", "/api/notifications", {"event": "threads", "channel": "inSignal", "on": False}),
 ]
@@ -206,6 +210,9 @@ def test_readers_mark_read_and_set_their_own_switches(svc, checked):
         ("DELETE", "/api/groups/99", None),
         ("POST", "/api/groups/99/rename", {"name": "X"}),
         ("POST", "/api/groups/99/visibility", {"visibility": "invited"}),
+        ("POST", "/api/groups/99/onboarding", {"onboarding_mode": "selectable"}),
+        ("POST", "/api/groups/99/join", None),
+        ("POST", "/api/groups/99/leave", None),
         ("POST", "/api/groups/99/members", {"name": "X"}),
         ("POST", "/api/groups/99/members/remove", {"name": "X"}),
         ("POST", "/api/groups/99/topics", {"topics": []}),
