@@ -1623,7 +1623,7 @@ def _timeout_compaction_usages(
             return None  # only the first completion per attempt reaches the ledger
         del by_index[matches[0]]  # this charge is already on the compaction completion
     if not by_index:
-        return Usage(), Decimal(0)
+        return None  # D1562: no usage of its own arrived; unknown, hold kept
     if records[next(reversed(by_index))]["data"].get("finishReason") in _TOOL_FINISH:
         return None
     counts = _sum_usage_counts([records[i]["data"] for i in by_index])
