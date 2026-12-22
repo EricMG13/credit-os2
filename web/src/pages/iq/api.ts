@@ -326,6 +326,7 @@ type EventCallbacks = {
   onEvent?: (event: EventReply) => void;
   onToolEvents?: (events: readonly ToolEventReply[]) => void;
   onReload?: () => void;
+  onIdle?: () => void;
   onError?: (failure: Failure) => void;
 };
 type EventPoller = { stop: () => void };
@@ -470,6 +471,7 @@ export function useEvents(
       }
       const progressed = cursor.highest > beforeHighest;
       if (active() && reload) callbacksRef.current.onReload?.();
+      if (active() && batch.events.length === 0) callbacksRef.current.onIdle?.();
       if (active() && toolActivity && callbacksRef.current.onToolEvents) void scheduleToolFetch();
       if (!active()) return;
       if (batch.more) {

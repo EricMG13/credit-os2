@@ -118,7 +118,13 @@ export const startChain = (s: string, b: ChainReq & { acceptPrivate?: boolean })
   post<ChainReply>(u(s, "chains"), b);
 export const listChains = (s: string, signal?: AbortSignal) =>
   call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
-type ContReq = { rev: number; confirmStepIdx?: number; acceptPrivate?: boolean };
+type ContReq = {
+  rev: number;
+  confirmStepIdx?: number;
+  acceptPrivate?: boolean;
+  stepPrompt?: string;
+  acknowledgePrivateWarning?: boolean;
+};
 type ContinueChainReply = { status: string; chain: ChainReply; messageId?: number | null };
 export const continueChain = (s: string, c: string, b: ContReq) =>
   post<ContinueChainReply>(u(s, `chains/${encodeURIComponent(c)}/continue`), b);

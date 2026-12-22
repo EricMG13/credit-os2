@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionReply } from "./api";
 import { IqChat } from "./IqChat";
@@ -107,10 +107,8 @@ describe("IqChat continuation (1a-45)", () => {
     });
     const statusText = await screen.findByText("Summarising the earlier chat");
     expect(statusText).toBeVisible();
-    const statusEl = statusText.closest<HTMLElement>('[role="status"]');
-    if (!statusEl) throw new Error("Expected summarising status");
-    expect(statusEl).toBeVisible();
-    expect(within(statusEl).queryByRole("link")).toBeNull();
+    expect(statusText.closest('[role="status"]')).toBeVisible();
+    expect(statusText.closest('[role="status"]')?.querySelector("a")).toBeNull();
     expect(screen.getByRole("button", { name: "Continue in a new chat" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(screen.getByRole("textbox")).toBeDisabled();

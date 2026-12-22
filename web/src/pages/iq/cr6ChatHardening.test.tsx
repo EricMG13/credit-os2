@@ -126,9 +126,7 @@ describe("CR6 IQ chat hardening", () => {
     const nav = vi.fn();
     H.mockFetch((input, init) => {
       const u = H.urlOf(input);
-      if (u === "/connected/iq/sessions" && init?.method === "POST") {
-        return createGate.promise;
-      }
+      if (u === "/connected/iq/sessions" && init?.method === "POST") return createGate.promise;
       if (u === `${BASE}/evidence-check`) {
         evCalls += 1;
         return H.jsonReply(NO_RUN);

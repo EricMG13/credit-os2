@@ -41,7 +41,7 @@ import {
 
 export { preloadPage } from "./connectedRoutes";
 
-/** On edge-to-edge pages, the loading state supplies its own padding. */
+/** `bleed`: the page is drawn edge to edge, so the loading state takes the padding the shell left out. */
 function LoadingPage({ bleed = false }: { bleed?: boolean }) {
   return (
     <div
@@ -148,6 +148,7 @@ function CurrentPage({
   startKey,
   mode,
   readOnly,
+  bleed,
   navigate,
   signIn,
   signedIn,
@@ -161,6 +162,7 @@ function CurrentPage({
   startKey: string;
   mode: Mode;
   readOnly: boolean;
+  bleed: boolean;
   navigate: (path: string) => void;
   signIn: boolean;
   signedIn: boolean;
@@ -168,7 +170,7 @@ function CurrentPage({
   admin: boolean;
   adminPending: boolean;
 }) {
-  if (isAdminRoute(route) && adminPending) return <LoadingPage />;
+  if (isAdminRoute(route) && adminPending) return <LoadingPage bleed={bleed} />;
   if (route.kind === "settings")
     return (
       <AccountSettings
@@ -201,7 +203,10 @@ function CurrentPage({
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
-  if (readOnly && isIqRoute(route.kind)) return <PageNotFound readOnly={readOnly} />;
+  if (readOnly && isIqRoute(route.kind)) {
+    const missing = <PageNotFound readOnly={readOnly} />;
+    return bleed ? <div className="p-6">{missing}</div> : missing;
+  }
   if (route.kind === "iq-memory") return <IqMemory readOnly={readOnly} />;
   if (route.kind === "iq" || route.kind === "iq-session")
     return (
@@ -336,6 +341,7 @@ export function ConnectedApp({
   useLayoutEffect(() => {
     document.title = `${title} — Credit OS`;
   }, [title]);
+  // The Signal screens fill the page region edge to edge, as they do in the design reference.
   const bleed = route.kind === "signal" || route.kind === "iq" || route.kind === "iq-session";
   const { items: globalItems, notice: paletteNotice } = useGlobalPaletteItems({
     open: paletteOpen && !(signedIn && sessionEnded),
@@ -407,6 +413,7 @@ export function ConnectedApp({
               startKey={startKey}
               mode={mode}
               readOnly={readOnly}
+              bleed={bleed}
               navigate={isIqRoute(route.kind) ? navigateIq : navigate}
               signIn={signIn}
               signedIn={signedIn}

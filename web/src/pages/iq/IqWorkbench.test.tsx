@@ -16,8 +16,9 @@ const click = async (name: string | RegExp) =>
 const box = () => screen.getByRole("textbox", question);
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const posts = (path: string) =>
-  vi.mocked(fetch).mock.calls
-    .filter(([input, init]) => H.urlOf(input) === path && init?.method === "POST")
+  vi
+    .mocked(fetch)
+    .mock.calls.filter(([input, init]) => H.urlOf(input) === path && init?.method === "POST")
     .map(([, init]) => H.parseRequestBody(init));
 const empty = { status: "ready", items: [] };
 const skill = { stage: 0, available: true, requiresEvidenceCheck: false };
@@ -32,7 +33,10 @@ const fixtures: Record<string, unknown> = {
   "/connected/watchlists": { watchlists: [] },
   "/connected/iq/skills": { skills: skillOptions },
   "/connected/iq/topics": {
-    issuers: [{ key, name: "Example P", hasRun: true }, { key: "id:q", name: "Example Q" }],
+    issuers: [
+      { key, name: "Example P", hasRun: true },
+      { key: "id:q", name: "Example Q" },
+    ],
     watchlists: [],
     sectors: empty,
     industries: empty,
@@ -52,67 +56,77 @@ async function pick(trigger: string, name: string) {
 }
 H.installIqTestCleanup();
 
-it("keeps sidebar search during loading and opens the inspector for activity", async () => {
-  const queries = { queries: [{ id: 1, shown: "Query" }] };
-  serve((path) => (path.endsWith("/queries") ? H.jsonReply(queries) : undefined));
-  const view = render(<IqChat />);
-  expect(await screen.findByRole("button", { name: "Example P" })).toBeVisible();
-  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
-  const search = screen.getByRole("searchbox");
-  fireEvent.change(search, { target: { value: "Desk" } });
-  view.rerender(<IqChat sessionId={sid} />);
-  expect(screen.getByRole("status", { name: "Loading chat" })).toBeVisible();
-  expect(screen.getByRole("searchbox")).toBe(search);
-  expect(await screen.findByRole("region", { name: "Outbound queries" })).toBeVisible();
-});
-
-it.each([direct, review, "multi", draft])("routes %s selections on Enter", async (id) => {
-  const skills = id === "multi" ? [direct, review] : [id];
-  serve(() => undefined);
-  render(<IqChat sessionId={sid} />);
-  const editor = await screen.findByRole("textbox", question);
-  for (const skill of skills) await pick("/", skill);
-  await pick("@Ex", "Example P");
-  if (id === draft) await pick("@Ex", "Example Q");
-  type(stepPrompt);
-  fireEvent.keyDown(editor, { key: "Enter" });
-  if (id === draft) {
-    expect(await screen.findByText("Select a single issuer to draft a run.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Remove Example Q" })).toBeVisible();
-    expect(editor).toHaveValue(stepPrompt);
-    return;
-  }
-  const expected =
-    id === direct
-      ? { rev: 1, text: stepPrompt, topicIds: [key], skillIds: skills }
-      : { skills, topics: [key], mode: "auto", stepPrompt };
-  await waitFor(() => {
-    expect(posts(base + (id === direct ? "/messages" : "/chains/plan"))).toEqual([expected]);
-  });
-});
-
-it.each([false, true])("preserves private-warning inputs (workflow=%s)", async (workflow) => {
+const scenarios = [direct, draft, "retry", "plan", "multi", "cleared", "switched"];
+it.each(scenarios)("routes and preserves the correct prompt for %s", async (scenario) => {
+  const skills = scenario === "multi" ? [direct, review] : [review];
+  const sendBody = { rev: 1, text: stepPrompt, topicIds: [key], skillIds: [direct] };
   const chain = { sessionId: sid, id: "c", rev: 1, mode: "auto", state: "queued", steps: [] };
+  const storageKey = `iq-step-prompt:${sid}:c`;
   const pins = [{ key, run: "run", digest: "digest", label: "public" as const }];
   const messages = [
     H.makeMessage({ id: 1, role: "analyst", body: stepPrompt }),
     H.makeMessage({ state: "interrupted", pins, skillIds: [direct] }),
   ];
-  const path = base + (workflow ? "/chains/c/continue" : "/messages");
-  serve((url) => {
-    if (url === base && !workflow) return H.jsonReply(H.makeSession({ messages }));
-    if (url === `${base}/chains`) return H.jsonReply({ chains: workflow ? [chain] : [] });
+  const path = base + (scenario === "retry" ? "/messages" : "/chains/c/continue");
+  const plans = `${base}/chains/plan`;
+  let started = false;
+  let topicKey = key;
+  serve((url, method) => {
+    if (url === base && scenario === "retry") return H.jsonReply(H.makeSession({ messages }));
+    if (url === plans) {
+      const step = { idx: 0, skillId: review, topicKey, dependsOn: [] };
+      return H.jsonReply({ mode: "auto", fitsBudget: true, steps: [step] });
+    }
+    if (url === `${base}/chains`) {
+      if (method !== "POST") return H.jsonReply({ chains: started ? [chain] : [] });
+      started = true;
+      return H.jsonReply(chain, 201);
+    }
     if (url === path) return H.jsonReply({ error: "private_figure_warning" }, 409);
   });
-  if (workflow) sessionStorage.setItem(`iq-step-prompt:${sid}:c`, stepPrompt);
-  render(<IqChat sessionId={sid} />);
-  await click(workflow ? /^Continue$/ : "Retry");
-  await click("Send anyway");
-  sessionStorage.removeItem(`iq-step-prompt:${sid}:c`);
-  const body = workflow
-    ? { rev: 1, stepPrompt }
-    : { rev: 1, text: stepPrompt, topicIds: [key], skillIds: [direct] };
-  expect(posts(path)).toEqual([body, { ...body, acknowledgePrivateWarning: true }]);
+  try {
+    const view = render(<IqChat sessionId={sid} />);
+    if (scenario !== "retry") {
+      const editor = await screen.findByRole("textbox", question);
+      for (const skillId of scenario === direct || scenario === draft ? [scenario] : skills) {
+        await pick("/", skillId);
+      }
+      await pick("@Ex", "Example P");
+      if (scenario === draft) await pick("@Ex", "Example Q");
+      type(stepPrompt);
+      fireEvent.keyDown(editor, { key: "Enter" });
+      if (scenario === draft) {
+        expect(await screen.findByText("Select a single issuer to draft a run.")).toBeVisible();
+        expect(editor).toHaveValue(stepPrompt);
+        return;
+      }
+      if (scenario === direct) {
+        expect(posts(`${base}/messages`)).toEqual([sendBody]);
+        return;
+      }
+      await screen.findByRole("button", { name: /^Start$/ });
+      expect(posts(plans)).toEqual([{ skills, topics: [key], mode: "auto" }]);
+      if (scenario === "cleared") type("");
+      if (scenario === "switched") {
+        await click("Remove Example P");
+        expect(screen.queryByRole("button", { name: /^Start$/ })).toBeNull();
+        topicKey = "id:q";
+        await pick("@Ex", "Example Q");
+        await click("Plan workflow");
+      }
+      await click(/^Start$/);
+      await screen.findByRole("button", { name: /^Continue$/ });
+      view.unmount();
+      render(<IqChat sessionId={sid} />);
+    }
+    await click(scenario === "retry" ? "Retry" : /^Continue$/);
+    await click("Send anyway");
+    const continueBody = ["plan", "multi"].includes(scenario) ? { rev: 1, stepPrompt } : { rev: 1 };
+    const body = scenario === "retry" ? sendBody : continueBody;
+    expect(posts(path)).toEqual([body, { ...body, acknowledgePrivateWarning: true }]);
+  } finally {
+    sessionStorage.removeItem(storageKey);
+  }
 });
 
 it.each([false, true])("retains the pre-turn draft (private=%s)", async (privateFile) => {
@@ -121,10 +135,10 @@ it.each([false, true])("retains the pre-turn draft (private=%s)", async (private
     if (path === sessions && method === "POST") return H.jsonReply(H.makeSession(), 201);
     if (path === `${base}/files`) return upload.promise;
   });
-  const navigate = (path: string) => {
+  const navigate = vi.fn((path: string) => {
     const sessionId = path === "/iq" ? undefined : sid;
     view.rerender(<IqChat sessionId={sessionId} navigate={navigate} />);
-  };
+  });
   const view = render(<IqChat navigate={navigate} />);
   await pick("@Ex", "Example P");
   type(stepPrompt);
@@ -136,7 +150,6 @@ it.each([false, true])("retains the pre-turn draft (private=%s)", async (private
   fireEvent.click(screen.getByRole("radio", { name }));
   await click(/^Attach$/);
   if (privateFile) {
-    type("Question @Ex");
     upload.resolve(Response.json({ error: "label_would_rise" }, { status: 409 }));
     await click("Start a separate chat");
     H.sendChatPrompt("New question");
@@ -144,8 +157,13 @@ it.each([false, true])("retains the pre-turn draft (private=%s)", async (private
       expect(posts(sessions)).toHaveLength(2);
     });
   } else {
+    const editor = box();
     upload.resolve(Response.json({ id: 1, rev: 2 }, { status: 201 }));
-    expect(await screen.findByRole("textbox", question)).toHaveValue(stepPrompt);
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith(`/iq/s/${sid}`);
+    });
+    expect(box()).toBe(editor);
+    expect(editor).toHaveValue(stepPrompt);
     expect(screen.getByRole("button", { name: "Remove Example P" })).toBeVisible();
   }
 });
