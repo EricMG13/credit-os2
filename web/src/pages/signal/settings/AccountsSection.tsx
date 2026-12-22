@@ -752,13 +752,11 @@ export function AccountsSection({
                         }
                         className="max-w-full rounded-ds-sm wrap-anywhere whitespace-normal"
                       >
-                        {account.details.expiry === null ? (
-                          statusLabel[account.details.state]
-                        ) : account.details.expiry.label === null ? (
-                          "Invited · Invite expiry unavailable"
-                        ) : (
-                          `Invited · until ${account.details.expiry.label}`
-                        )}
+                        {account.details.expiry === null
+                          ? statusLabel[account.details.state]
+                          : account.details.expiry.label === null
+                            ? "Invited · Invite expiry unavailable"
+                            : `Invited · until ${account.details.expiry.label}`}
                       </Badge>
                     ) : account.disabled ? (
                       "Disabled"
