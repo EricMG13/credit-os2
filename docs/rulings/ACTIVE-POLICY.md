@@ -5,6 +5,14 @@ The owner-approved Credit OS2 and Credit OS IQ Master Completion Specification, 
 an earlier record differs. Linked rulings retain their authority for provisions outside these
 amendments. Implementation and verification follow the approved plan's slice boundaries.
 
+| Owner-approved Revision 3 artifact | SHA-256 |
+| --- | --- |
+| `master-spec-v3.md` | `5fa60ccaf890599a631e534dbf72b3a0c0f48620a97c577e18bbe8955cc57ff9` |
+| `master-plan-v3.md` | `ac4881daabad51a2be3cf88ee7d51d94e967e0a4b0102cf48a0574e0ac0f1fdd` |
+| `dispatch-policy-v3.json` | `8889e1661f195b3403525e196102bf33f8e1b40a3cfd485171e633b013992c4b` |
+
+This index lifts no paid-run pause; paid issuer execution remains governed by explicit analyst approval under the standing pause.
+
 ## R-DELIV — Delivery and deterministic operations
 
 Delivery selects and orders module-written passages. Preserve exact values, periods, units,
@@ -31,10 +39,10 @@ Evidence only. Paginate operands where needed. [Coverage and Start run design ru
 
 ## R-F5 — Working routes and Admin spend
 
-Keep provider prices, estimates, spending caps, holds, charges, settled spend and progress bars
-off working surfaces for every role, including Admin and sign-in-off sessions. This covers
-`/report`, `/start`, `/iq` and exported Snapshots. Strip unambiguous provider-spend keys recursively
-on every HTTP route except `/admin/api/spend`. These keys include `submission_caps_usd`,
+Keep provider prices, estimates, spending caps, holds, charges, settled spend and progress bars off
+every route except the `/admin` spend views. The omission applies to all exported Snapshots and
+every role, including Admin and sign-in-off sessions. Strip unambiguous provider-spend keys
+recursively on every HTTP route except `/admin/api/spend`. These keys include `submission_caps_usd`,
 `settled_spent`, `estimated_remaining`, `previous_spent`, `previous_unsettled`, `nano_aiu`,
 `cap_ceiling`, `cap_usd`, `provider_cost_usd`, `hold_usd` and `step_holds`. Preserve issuer and
 market amounts such as `USD 1,250m` and domain fields such as `cap`, `hold`, `held` and `estimate`
@@ -84,18 +92,19 @@ label guardrails. [Interactive HTML Snapshot, ICS-3](2026-12-14-interactive-html
 
 ## R-HOST-PDF — Private subscription-CLI validation
 
-AE-9 authorizes CP-OS `--config host` at width `2` for identical, owner-supplied real issuer PDF
-packages on Codex CLI `gpt-6.2-sol` at medium effort and tier `ultrafast`, and Claude CLI
-`claude-opus-5-6` at medium effort. Use `tools/host_codex_driver.py` and `tools/host_claude_driver.py`
-with the #1239 PDF staging and bundle confinement. Use unmetered subscriptions and a fresh private
-output directory outside the repository. Keep raw inputs and outputs private, leave historical
-runs intact, and record only anonymized pass/fail and parity receipts. Check confinement, delivery
-seals, rubric discrimination, `readiness_blockers[]`, Provisional Terms, separate Cash Tax and
-Working Capital, browser calculation parity and downstream Issuer Library and Snapshot delivery.
+AE-9 is the paired live subscription-CLI proof over identical owner-supplied real issuer source
+PDFs. Run CP-OS `--config host` at width `2` with Codex `gpt-6.2-sol` at medium effort and tier
+`ultrafast` via `tools/host_codex_driver.py`, and Claude `claude-opus-5-6` at medium effort via
+`tools/host_claude_driver.py` (planned in P2-20). Use #1239 PDF staging and bundle confinement, a
+fresh private output directory outside the repository, and zero API billing. Keep raw inputs and
+outputs private, leave historical runs intact, and record only anonymized pass/fail and parity
+receipts. Check confinement, delivery seals, rubric discrimination, `readiness_blockers[]`,
+Provisional Terms, separate Cash Tax and Working Capital, browser calculation parity and downstream
+Issuer Library and Snapshot delivery.
 
-Keep real issuer PDFs and retained-run data out of the public repository and CI under D1254.
-Historical 282-handoff replay still
-awaits D1215 or an owner-authorized private runner. `REM-D4` / `D1046` keeps paid Copilot SDK module
+Keep real issuer content and retained-run data out of the public repository and GitHub Actions under
+D1254. Historical 282-handoff replay still awaits D1215 or an owner-authorized private runner.
+`REM-D4` / `D1046` keeps paid Copilot SDK module
 width at `1`. Paid streaming stays default-off and awaits an authorized trial. Unit, integration,
 build, gate and browser verification stays in GitHub Actions for the programme. The private CLI
 proof is the specific `R-HOST-PDF` exception for real PDF validation.
@@ -107,7 +116,7 @@ proof is the specific `R-HOST-PDF` exception for real PDF validation.
 | Ruling | Active policy | Earlier record |
 | --- | --- | --- |
 | `R-D1004` | Grant Research Notes (IQ) access per user or role in `/admin/users` via `host_private.db::user_feature_grants`. An authorized Analyst may open `/iq` without being an Admin. `/admin` stays Admin-only. | [IQ chat, D1004](2026-12-14-iq-chat.md) |
-| `R-D1011` | Reserve an additive `iq2stepholds` child hold for each billable request atomically with its parent. `holds.usd` is the sum of active child reservations. Release unsent zero-dispatch holds and settle attributable requests in exact USD. Retain ambiguous exposure as unknown with reserved max and observed partial USD, the exact D1558 settlement floor, and the hard monthly admission stop. | [IQ chat, D1011/D1558](2026-12-14-iq-chat.md), [IQ spec §11](../superpowers/specs/2026-12-14-iq.md#11-spending-d513-d1009-d1011-h5-a3) |
+| `R-D1011` | Reserve an additive `iq2stepholds` child hold for each billable request atomically with its parent. `holds.usd` is the sum of active child reservations. Release unsent zero-dispatch holds and settle attributable requests in exact USD. Retain ambiguous exposure as unknown with reserved max and observed partial USD, the exact D1558 settlement floor, and the hard monthly admission stop. | [IQ spec, D1011](../superpowers/specs/2026-12-14-iq.md#11-spending-d513-d1009-d1011-h5-a3), [IQ chat, D1558](2026-12-14-iq-chat.md) |
 | `R-D1061` | Restore a Designated Coverage Owner and House View pin on Overview via `host_private.db::coverage_owners`. Show other analysts' published views and dissent below it. | [IQ analyst inputs, D1061](2026-12-14-iq-analyst-inputs.md) |
 | `R-D1066` | Publish human recommendations from Overview, Snapshot or Research Notes through one authenticated API. Gate private Notes and Snapshot editions by ownership or the relevant issuer's explicit `deal_entitlements`, with `private_write` or `owner` for entitled writers. Published editions are immutable. | [IQ analyst inputs, D1066](2026-12-14-iq-analyst-inputs.md) |
 | `R-D1190` | Approve versioned claims policy v2 with `approved=True` through a signed policy digest. Replace prose quantity bans with `Cited`, `Derived` and `Analyst` pills. Block publication on an MNPI breach or a contradicted `Cited` or `Derived` claim. Label unpilled prose figures `Analyst prose — unchecked` and flag analyst overrides for advisory reconciliation. | [IQ spec, D1190](../superpowers/specs/2026-12-14-iq.md) |
@@ -116,7 +125,7 @@ proof is the specific `R-HOST-PDF` exception for real PDF validation.
 | `R-F10` | Use plain `Cited`, `Derived` and `Analyst` provenance pills with at least 32 px hit targets. Keep `computed` badges, text, formulas and exact operands in Trace and Evidence only. Check 1024, 1280, 1360 and 1440 px desktop widths. | [Coverage design F-10](2026-12-16-coverage-and-start-run-design-grill.md), [Design taste rules](../../DESIGN.md#taste-rules) |
 | `R-GATES` | Keep witness eligibility in reviewed code constants. `adm_settings` stores operational on/off toggles only. Both eligibility and the toggle must pass, with fail-closed settings reads. `SG3_WITNESSED`, `fork`, `web_search` and `outside_mcp` stay code-pinned off pending witnesses. Signal-backed comparisons and passage searches retain the Signal carry checks. Production refuses the test-only browser proof profile. | [IQ workbench, D-IQ-20c](2026-12-22-iq-workbench.md) |
 | `R-GATES-CALC` | Make sandbox `calculate_table` eligible only after offline contract and security proof. Run registered `Decimal` operations (`sum`, `diff`, `ratio`, `cagr`, `pct_change`, `median`, `weighted_avg`, `spread_per_turn`, `ltm`, `ebitda_bridge`) synchronously, with zero `exec`, network or threads and caps of 500 rows, 50 columns, 38 digits, 10,000 operations and an absolute CAGR exponent of at most 100. | [IQ workbench capability boundary](2026-12-22-iq-workbench.md) |
-| `R-ROUTES` | Builders and fixers use Codex `gpt-6.2-sol` xhigh with `--service-tier ultrafast`. The independent native Claude `claude-opus-5-6` xhigh role authors K1–K8 and does not review them. Per-PR review uses `/code-review`, `/security-review` for sensitive changes, native `claude-opus-5-6` xhigh (fast mode when available), and `gemini-4-neon-xhigh`. Wave and branch sign-off uses `gpt-6.3-astra` high on the default tier, native `claude-fable-5-2` high (`mx-architect`), and `gemini-4-neon-xhigh`. Limit substantive fix rounds to two (D610/D627). Apply the approved independent key-review seats and the medium-effort AE-9 routes in their own slices. | [Development routing](2026-12-12-dev-routing-v2.md), [IQ workbench](2026-12-22-iq-workbench.md) |
+| `R-ROUTES` | Applies only to the Credit OS2 Completion programme P0–P5 and supersedes D-IQ-24 for that programme. D-IQ-24 remains the historical W0–W6 record. The [Model routes](../superpowers/specs/2026-11-27-dev-coordinator.md#model-routes) section governs all other work. Builders and fixers use Codex `gpt-6.2-sol` xhigh with `--service-tier ultrafast` across two Codex accounts. The independent native Claude `claude-opus-5-6` xhigh role authors K1–K8 and does not review them. Per-PR review uses `/code-review` on every PR and `/security-review` for sensitive changes. Seat A uses native `claude-opus-5-6` xhigh (fast mode when available) and Seat B uses `gemini-4-neon-xhigh`. Wave and branch sign-off uses `gpt-6.3-astra` high on the default tier, native `claude-fable-5-2` high (`mx-architect`), and `gemini-4-neon-xhigh`. Limit substantive fix rounds to two (D610/D627). Apply the approved independent key-review seats and the medium-effort AE-9 routes in their own slices. | [Development routing](2026-12-12-dev-routing-v2.md), [IQ workbench, D-IQ-24](2026-12-22-iq-workbench.md) |
 | `R-DIQ28` | Pending the owner's disposition of the P0-2 discrepancy register for all 15 deferred D-IQ-13 files. Keep all 15 untouched through W6. P0-3 alone may apply the owner-authorized expectation changes and lift the CI skip after authorization. | [IQ workbench, D-IQ-28](2026-12-22-iq-workbench.md) |
 
 The no-generated-Excel rule continues under ICS-1. D-IQ-23 reserves every merge for the owner's

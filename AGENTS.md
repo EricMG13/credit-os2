@@ -103,8 +103,11 @@ Use the [active policy index](docs/rulings/ACTIVE-POLICY.md) for the Revision 3 
   the existing code outside that scope is not in the gate.
 - Never run tests, gates, builds, dev servers, browser proofs or other heavy processes on the owner's Mac: they run in a cloud sub-session, Codespace or GitHub Actions (`docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`).
   While working, run fast targeted tests only (each run within a few minutes; `timeout 300`). No fast-test run is required before a PR merges (owner, 2026-12-15, `docs/rulings/2026-12-15-no-fast-test-gate.md`). The full suite, slow tests included, runs weekly (Sunday 01:00 UTC) in GitHub Actions (docs/QUALITY-GATE.md); a failure there not in tests/known-failures.txt is new.
-  [R-HOST-PDF](docs/rulings/ACTIVE-POLICY.md#r-host-pdf--private-subscription-cli-validation) authorizes only the
-  AE-9 private subscription-CLI run over issuer PDFs. The D1254 public-data boundary and D1046 paid width of 1 stand.
+  [D1177](docs/rulings/2026-12-15-nothing-heavy-runs-locally.md) retains its local exception for the three designated
+  Codex CLI host runs and their two-call smoke test, with one launcher and at most four `codex exec` clients.
+  A spare run still requires owner approval. [R-HOST-PDF](docs/rulings/ACTIVE-POLICY.md#r-host-pdf--private-subscription-cli-validation)
+  authorizes AE-9 private subscription-CLI validation over issuer PDFs. The D1254 public-data boundary
+  and D1046 paid width of 1 stand.
 - Keep one concise verification record. VERIFICATION.md stays under 1,000 lines (checked: tests/test_repo_rules.py); trim its oldest entries (git history keeps them). No review/brief/lease proliferation.
 - Never mutate predecessor repositories or historical live run directories.
 
