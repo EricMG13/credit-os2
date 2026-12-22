@@ -1,14 +1,23 @@
 """Per-root log (ORCHESTRATION-Q-017)."""
 
+from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
+from web_serving import short_root
 
 from deploy_workflow.inbox.layout import ensure_layout
 from deploy_workflow.inbox.startup import close_log, open_log
 
 
-def test_a_dotted_root_does_not_leak_into_another_roots_log(tmp_path: Path) -> None:
-    a = ensure_layout(tmp_path / "root.a")
-    b = ensure_layout(tmp_path / "rootb")
+@pytest.fixture
+def root() -> Iterator[Path]:
+    yield from short_root()
+
+
+def test_a_dotted_root_does_not_leak_into_another_roots_log(root: Path) -> None:
+    a = ensure_layout(root / "root.a")
+    b = ensure_layout(root / "rootb")
     log_a = open_log(a, "deploy_workflow.inbox.scheduler")
     log_b = open_log(b, "deploy_workflow.inbox.scheduler")
     log_b.info("ONLY-FOR-B")

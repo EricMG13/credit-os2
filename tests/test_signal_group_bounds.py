@@ -23,7 +23,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from signal_reader_check import react_refusal, reader_part  # noqa: F401 (autouse)
 
-from deploy_workflow.signal import groups, snapshot, threads
+from deploy_workflow.signal import group_view, groups, snapshot, threads
 from deploy_workflow.signal.groups import Conflict
 from deploy_workflow.signal.identity import User
 from deploy_workflow.signal.store import _utc_text, open_db
@@ -35,6 +35,12 @@ INES = User("Ines K", "writer")
 STRANGER = User("Somebody Else", "reader")
 BOMB = "\U0001f4a3"  # four UTF-8 bytes
 LONGEST = BOMB * threads.MAX_TEXT  # a note or comment at its limit: 16,000 bytes
+
+
+def _budget_page_cost(db: sqlite3.Connection, row: sqlite3.Row) -> int:
+    member_ids = frozenset(groups.member_group_ids(db, STRANGER.name))
+    viewer = group_view._Viewer(STRANGER, NOW, member_ids, {})
+    return group_view._page_cost(group_view._page(db, row, viewer))
 
 
 def _bytes(built: dict[str, Any]) -> int:
@@ -699,7 +705,7 @@ def test_a_group_whose_next_thread_does_not_fit_shows_no_later_one(db, monkeypat
     threads.share(db, INES, desk, threads.Item(None, "Newest, small"), NOW - timedelta(hours=1))
     pages = group_view.build(db, STRANGER, NOW).settings_groups
     (row,) = group_view._ordered(db, [desk])
-    fixed = group_view.encoded_size(pages) + group_view._page_cost(group_view._page(db, row))
+    fixed = group_view.encoded_size(pages) + _budget_page_cost(db, row)
     monkeypatch.setattr(group_view, "GROUP_BUDGET", fixed + 2000)  # two small notes, no card
     monkeypatch.setattr(group_view, "SUMMARY_BUDGET", 0)
     page = _read(db, STRANGER)["groups"][0]
@@ -748,7 +754,7 @@ def test_a_members_heavy_threads_cannot_starve_another_groups_floor(db, monkeypa
     _notes(db, groups.create_group(db, MARA, "Theirs", "everyone"), 10)
     pages = group_view.build(db, STRANGER, NOW).settings_groups
     fixed = group_view.encoded_size(pages) + sum(
-        group_view._page_cost(group_view._page(db, row)) for row in group_view._ordered(db, [1, 2])
+        _budget_page_cost(db, row) for row in group_view._ordered(db, [1, 2])
     )
     monkeypatch.setattr(group_view, "GROUP_BUDGET", fixed + 40_000)  # the floor and a little more
     monkeypatch.setattr(group_view, "SUMMARY_BUDGET", 0)
@@ -943,9 +949,7 @@ def test_one_groups_floor_never_spends_another_groups_share(db, monkeypatch):
         threads.share(db, MARA, light, threads.Item(None, f"Light {n}"), _ago(hours=n + 1))
     pages = group_view.build(db, STRANGER, NOW).settings_groups
     rows = group_view._ordered(db, [heavy, light])
-    fixed = group_view.encoded_size(pages) + sum(
-        group_view._page_cost(group_view._page(db, row)) for row in rows
-    )
+    fixed = group_view.encoded_size(pages) + sum(_budget_page_cost(db, row) for row in rows)
     monkeypatch.setattr(group_view, "GROUP_BUDGET", fixed + 6_000)  # about 5 maximal summaries
     monkeypatch.setattr(group_view, "SUMMARY_BUDGET", 0)
     snap = _read(db, STRANGER)
@@ -986,7 +990,7 @@ def test_identical_groups_get_the_same_floor_whatever_their_names_sort_to(
             )
     parts = group_view.build(held, STRANGER, NOW)
     fixed = group_view.encoded_size(parts.settings_groups) + sum(
-        group_view._page_cost(group_view._page(held, row))
+        _budget_page_cost(held, row)
         for row in group_view._ordered(held, groups.visible_group_ids(held, STRANGER.name))
     )
     tight = group_view.GROUP_BUDGET
@@ -1025,9 +1029,7 @@ def test_the_floor_is_paid_before_any_thread_is_upgraded_to_its_whole_note(db, m
         threads.share(db, MARA, light, threads.Item(None, "tiny"), _ago(hours=1))
     pages = group_view.build(db, STRANGER, NOW).settings_groups
     rows = group_view._ordered(db, [heavy, *lights])
-    fixed = group_view.encoded_size(pages) + sum(
-        group_view._page_cost(group_view._page(db, row)) for row in rows
-    )
+    fixed = group_view.encoded_size(pages) + sum(_budget_page_cost(db, row) for row in rows)
 
     def sizes(main: int, spare: int) -> tuple[int, int]:
         """Bytes of the heavy group's newest thread and of a light one, as delivered."""

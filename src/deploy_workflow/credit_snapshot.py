@@ -70,7 +70,13 @@ from deploy_workflow.cp2_scorecard import (
 )
 from deploy_workflow.credit_os_catalogue import pathway_title, period_order
 from deploy_workflow.markdown_delivery import visible
-from deploy_workflow.method_scripts import _register_start, currency_of, scale_of
+from deploy_workflow.method_scripts import (
+    _TABLE_TAG,
+    _one_start_each,
+    _register_start,
+    currency_of,
+    scale_of,
+)
 from deploy_workflow.owners.cpos_cp1_check import (
     METRICS,
     NET_DEBT_COLUMNS,
@@ -98,6 +104,8 @@ COPIED, GAP, COMPUTED, ENTERED, ANALYST, BLANK = (
     "blank",
 )
 NOT_IN_HANDOFF = "not in handoff"
+_ZIP_DOCUMENT_SUFFIXES = frozenset({".docx", ".pptx", ".docm", ".pptm", ".odt", ".odp"})
+_NON_SHEET_SUFFIXES = frozenset({".pdf", ".htm", ".html", ".md", ".txt", ".json", ".jsonl"})
 BREACHED = "breached"  # a limit outcome, and the word the Matrix counts
 CONTROL_CHARACTER = "text holds a control character"
 # Excel's restricted controls plus code points excluded from XML 1.0 character data.
@@ -725,7 +733,8 @@ class _Doc:
         """The table of the register `ident`, found as the launcher finds it."""
         self.check()
         pattern = _register_start(ident)
-        found = [i for i, line in enumerate(self.lines) if pattern.match(line)]
+        lines = list(self.lines)
+        found = _one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
         if len(found) != 1:
             count = "no" if not found else str(len(found))
             raise _Unreadable(
@@ -733,8 +742,13 @@ class _Doc:
             )
         start = found[0]
         end = next(
-            (i for i in range(start + 1, len(self.lines)) if hd.heading_of(self.lines[i])),
-            len(self.lines),
+            (
+                i
+                for i in range(start + 1, len(lines))
+                if hd.heading_of(lines[i])
+                or (_TABLE_TAG.match(lines[i]) and pattern.match(lines[i]) is None)
+            ),
+            len(lines),
         )
         label = self._label(self.lines[start], ident)
         return self._table(
@@ -2882,6 +2896,11 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
     )
 
 
+def _error_reason(error: li.Refused | OSError) -> str:
+    # Refusal text is run-relative; an OSError holds absolute paths, so keep only its kind.
+    return str(error) if isinstance(error, li.Refused) else type(error).__name__
+
+
 def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]:
     """The completion record's `module_execution` as module -> word (text of any non-text value),
     read as the app and the Library read it: a run with adapter calls only is `synthetic`."""
@@ -2890,7 +2909,9 @@ def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]
         return {}
     try:
         _, workflow, _ = li.workflow_run(folder)
-    except li.Refused:
+    except (li.Refused, OSError) as error:
+        if isinstance(error, OSError):
+            _LOG.warning("credit snapshot: workflow.json unreadable (%s)", type(error).__name__)
         return {str(module): str(how) for module, how in held.items()}
     shown = li.displayed_execution(folder, workflow, held, unproven_on_refusal=True)
     return {str(module): str(how) for module, how in shown.items()}
@@ -2945,8 +2966,8 @@ def _pinned_context(
         return _refused("the pin for the run's context is malformed")
     try:
         context = load_context(li.read_pinned(folder, f"inputs/{digest}", digest))
-    except li.Refused as error:
-        return _refused(f"the pinned context file cannot be read: {error}")
+    except (li.Refused, OSError) as error:
+        return _refused(f"the pinned context file cannot be read: {_error_reason(error)}")
     except ContextRefused as error:
         first = error.problems[0] if error.problems else str(error)
         return _refused(f"the pinned context file is not a valid context: {first}")
@@ -3073,8 +3094,8 @@ def _market_sheets(
     """Every pinned source (the context aside) that is an RV worksheet: a CSV or a workbook sheet
     whose first non-empty row has `FIGI`, `Bloomberg ID` (or `Bloomberg`) and `Company` or
     `Borrower Name` headers.
-    A source that cannot be read as a sheet is skipped with a logged reason (the documented
-    fail-open: a PDF or a text file is a source too); a pin that did not verify gives no sheet.
+    Known document formats are skipped. A source that cannot be read as a sheet is skipped with
+    a logged reason. A pin that did not verify gives no sheet.
     With no sheet read, one refused for a repeated column is a gap that says so."""
     market, _ = _read_market(folder, sources)
     return market
@@ -3100,11 +3121,21 @@ def _market_source(
         return []
     try:
         raw = li.read_pinned(folder, f"inputs/{digest}", digest)
-    except li.Refused as error:
-        _LOG.warning("credit snapshot: source %s is skipped: %s", name, error)
+    except (li.Refused, OSError) as error:
+        _LOG.warning("credit snapshot: source %s is skipped: %s", name, _error_reason(error))
         return []
     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
     file = str(path)
+    suffixes = {Path(file).suffix.lower(), Path(name).suffix.lower()}
+    if (
+        raw.startswith(b"%PDF")
+        or suffixes & _ZIP_DOCUMENT_SUFFIXES
+        or (suffixes & _NON_SHEET_SUFFIXES and not raw.startswith(b"PK\x03\x04"))
+    ):
+        _LOG.debug(
+            "credit snapshot: source %s is not a spreadsheet; skipped for RV market lookup", name
+        )
+        return []
     try:
         # This workbook is parsed once, then released before the next source.
         with pe.reading(cached_formulas=True):

@@ -1,8 +1,10 @@
 // Every write the Signal service takes from the screens, as the request to make. Paths are the
 // service's own under its API; the live page puts them under /signal/api, which the application's
-// server answers. A path segment holds lowercase letters and digits only, as the service's route
-// table requires, which its decimal ids and the three reaction words are.
+// server answers. A path segment can contain lowercase letters, digits, and hyphens.
 import type { SignalWrite } from "./actions";
+import type { SignalGroup } from "./slice";
+
+type OnboardingMode = NonNullable<SignalGroup["onboardingMode"]>;
 
 const part = encodeURIComponent;
 const post = (path: string, body?: Record<string, unknown>): SignalWrite =>
@@ -39,6 +41,12 @@ export const VISIBILITY = [
   { key: "invited", label: "Members only" },
 ] as const;
 
+export const ONBOARDING_MODES = [
+  { id: "none", label: "Not shown at sign-up" },
+  { id: "selectable", label: "Selectable at sign-up" },
+  { id: "auto_join", label: "Auto-join new accounts" },
+] as const;
+
 export const writes = {
   save: (story: string, on: boolean) => held(on, `/stories/${part(story)}/save`),
   follow: (topic: string, on: boolean) => held(on, `/topics/${part(topic)}/follow`),
@@ -58,7 +66,27 @@ export const writes = {
   /** `seen` is the build time of the snapshot the thread was drawn from: nothing later is marked read. */
   readThread: (thread: string, seen: string | null = null) =>
     post(`/threads/${part(thread)}/read`, seen === null ? undefined : { seen }),
-  group: (name: string, visibility: string) => post("/groups", { name, visibility }),
+  group: (
+    name: string,
+    visibility: string,
+    onboardingMode?: OnboardingMode,
+    description?: string,
+  ) =>
+    post("/groups", {
+      name,
+      visibility,
+      onboarding_mode: onboardingMode,
+      description,
+    }),
+  joinGroup: (group: string) => post(`/groups/${part(group)}/join`),
+  // Leaving a private group removes access, so the reread drops held view state.
+  leaveGroup: (group: string): SignalWrite => ({
+    ...post(`/groups/${part(group)}/leave`),
+    fresh: true,
+  }),
+  groupOnboarding: (group: string, onboardingMode: OnboardingMode, description: string) =>
+    post(`/groups/${part(group)}/onboarding`, { onboarding_mode: onboardingMode, description }),
+  seedStarterGroups: () => post("/groups/seed-starter"),
   renameGroup: (group: string, name: string) => post(`/groups/${part(group)}/rename`, { name }),
   /** Refused while the group holds threads or a digest names it. */
   dropGroup: (group: string) => remove(`/groups/${part(group)}`),

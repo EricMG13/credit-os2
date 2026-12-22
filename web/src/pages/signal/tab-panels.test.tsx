@@ -62,9 +62,9 @@ describe("Settings' section tabs have a panel", () => {
     expect(within(panelOf(tab)).getByText("Shipping")).toBeInTheDocument();
   });
 
-  it("draws a reader's two sections, and the panel of the one chosen", () => {
+  it("draws a reader's three sections, and the panel of the one chosen", () => {
     show("/signal/reader/settings/notifications");
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
     expect(selected()).toHaveTextContent("Notifications");
     expect(panelOf(selected())).toBeInTheDocument();
   });

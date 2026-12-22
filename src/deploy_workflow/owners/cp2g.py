@@ -164,7 +164,7 @@ class BaseDrivers(Contract):
     revenue_growth: GrowthDriver
     ebitda_margin: FractionDriver
     capex_pct_revenue: FractionDriver
-    tax_wc_pct_revenue: FractionDriver
+    tax_wc_pct_revenue: GrowthDriver
     interest_rate: FractionDriver
     dividends: AmountDriver
     debt_repayment: AmountDriver
@@ -225,7 +225,7 @@ DRIVER_LABEL = {
     "revenue_growth": "Revenue growth",
     "ebitda_margin": "EBITDA margin",
     "capex_pct_revenue": "Capital expenditure, share of revenue",
-    "tax_wc_pct_revenue": "Cash taxes and working capital outflow, share of revenue",
+    "tax_wc_pct_revenue": "Cash taxes and working capital (% of revenue, negative for inflow)",
     "interest_rate": "Cash interest rate on opening debt",
     "dividends": "Distributions to shareholders (outflow)",
     "debt_repayment": "Debt repayment (outflow)",

@@ -20,7 +20,7 @@ from typing import Any
 import pypdf
 import pytest
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
-from test_cpdr_websearch import BRAVE_KEY, FakePostNet, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_handoff_loop import task
 from test_weblookup import (
     CUTOFF,
@@ -261,17 +261,15 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
     search_url = "https://ir.acme-peer.example/investor-day"
     signal_url = "https://press.acme-peer.example/release"
     efts_doc_url = "https://www.sec.gov/Archives/edgar/data/1260221/000126022125000012/tdg-10q.htm"
-    brave_payload = {
-        "web": {
-            "results": [
-                {
-                    "title": "Acme Investor Day",
-                    "url": search_url,
-                    "description": "Presentation summary.",
-                    "page_age": "2025-05-01",
-                }
-            ]
-        }
+    tavily_payload = {
+        "results": [
+            {
+                "title": "Acme Investor Day",
+                "url": search_url,
+                "content": "Presentation summary.",
+                "published_date": "2025-05-01",
+            }
+        ]
     }
     efts_payload = {
         "hits": {
@@ -292,8 +290,8 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
 
     net = FakePostNet(
         {
-            ("api.search.brave.com", "/res/v1/web/search?q=Acme+Peer+outlook&count=8"): ok(
-                json.dumps(brave_payload).encode(), "application/json"
+            ("api.tavily.com", "/search"): ok(
+                json.dumps(tavily_payload).encode(), "application/json"
             ),
             ("ir.acme-peer.example", "/investor-day"): ok(html("<p>Investor day</p>")),
             ("press.acme-peer.example", "/release"): ok(html("<p>Press release</p>")),
@@ -319,7 +317,7 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
             }
         ]
 
-    rt = _runtime(net, env={SEARCH_API_KEY_ENV: BRAVE_KEY, UA_ENV: UA_VALUE}, signal_search=sig_cb)
+    rt = _runtime(net, env={SEARCH_API_KEY_ENV: TAVILY_KEY, UA_ENV: UA_VALUE}, signal_search=sig_cb)
     lookup = weblookup.WebLookup(weblookup.RunScope(tmp_path / "run", CUTOFF, "CP-DR"), rt)
     folder = tmp_path / "module"
     folder.mkdir(exist_ok=True)
@@ -334,6 +332,11 @@ def test_discovery_from_web_search_signal_search_and_sec_efts(tmp_path: Path) ->
 
     search_out = tools.web_search("Acme Peer outlook")
     assert not search_out.startswith("ERROR:"), search_out
+    payload = net.post_requests[0][3]
+    assert payload is not None
+    body = json.loads(payload)
+    assert body["query"] == "Acme Peer outlook"
+    assert body["max_results"] == 8
     assert lookup.is_discovered(search_url)
     fetched_search = retained(lookup.fetch_page(search_url))
     assert fetched_search.trust_tier == "tier2_open"
@@ -551,10 +554,12 @@ def test_real_subprocess_pdf_extraction_retains_sidecar_neutralises_and_checks_q
 
     # Secret env vars are stripped by _safe_subprocess_env().
     monkeypatch.setenv("CREDIT_OS_SEARCH_API_KEY", "secret-search-key")
+    monkeypatch.setenv("TAVILY_API_KEY", "secret-tavily-key")
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "ghu_secret_token")
     monkeypatch.setenv("DEPLOY_WORKFLOW_SEC_USER_AGENT", "Acme legal@acme.invalid")
     safe_env = pdf_extract._safe_subprocess_env()
     assert "CREDIT_OS_SEARCH_API_KEY" not in safe_env
+    assert "TAVILY_API_KEY" not in safe_env
     assert "COPILOT_GITHUB_TOKEN" not in safe_env
     assert "DEPLOY_WORKFLOW_SEC_USER_AGENT" not in safe_env
     assert safe_env["PYTHONNOUSERSITE"] == "1"

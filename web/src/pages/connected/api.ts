@@ -109,7 +109,7 @@ export type ReadinessItem = {
   inherited_from?: string[];
 };
 export type HostSearchSummary = {
-  provider: "brave" | "tavily" | null;
+  provider: "tavily" | null;
   provider_label: string | null;
   provider_status: "configured" | "unconfigured" | "unsupported";
   case_kind: "public" | "private";

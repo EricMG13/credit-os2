@@ -16,8 +16,8 @@ from account_fixtures import account as value_account
 from account_fixtures import make_account
 from signal_app import PAGE, short_folder
 from signal_briefing_api import _api, _queue
-from test_cpdr_websearch import BRAVE_KEY
-from test_weblookup import FakeNet, FakeTime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
+from test_weblookup import FakeTime
 from test_weblookup import ok as net_ok
 
 from deploy_workflow import reference_portfolios as rp
@@ -345,9 +345,7 @@ def test_high3_private_fund_resolution_and_empty_scope_websearch_block(tmp_path:
             ("empty_pf", "shared_portfolio", "empty-pf"),
             ("empty_fund", "private_fund", "run-empty:custom"),
         ):
-            net = FakeNet(
-                handler=lambda _h, _p: net_ok(b'{"web":{"results":[]}}', "application/json")
-            )
+            net = FakePostNet(handler=lambda _h, _p: net_ok(b'{"results":[]}', "application/json"))
             ws_c = WebSearchClient(
                 Runtime(
                     net.resolver,
@@ -355,7 +353,8 @@ def test_high3_private_fund_resolution_and_empty_scope_websearch_block(tmp_path:
                     FakeTime().clock,
                     FakeTime().sleep,
                     lambda: NOW,
-                    {SEARCH_API_KEY_ENV: BRAVE_KEY},
+                    {SEARCH_API_KEY_ENV: TAVILY_KEY},
+                    post_connect=net.post_connect,
                 ),
                 NOW.date(),
             )
@@ -380,7 +379,8 @@ def test_high3_private_fund_resolution_and_empty_scope_websearch_block(tmp_path:
                 web_search=ws_c,
             )
             res = _api(h2, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"]
-            assert res["lanes_status"]["web_search"] == "blocked_leak_guard" and net.requests == []
+            assert res["lanes_status"]["web_search"] == "blocked_leak_guard"
+            assert not net.connections
 
 
 def test_high4_strip_urls_preserves_credit_ratios_and_strips_domains(tmp_path: Path) -> None:
@@ -519,7 +519,7 @@ def test_medium7_and_tiny_lows(tmp_path: Path) -> None:
 
     def ws_factory(today: date) -> WebSearchClient:
         cutoffs.append(today)
-        net = FakeNet(handler=lambda _h, _p: net_ok(b'{"web":{"results":[]}}', "application/json"))
+        net = FakePostNet(handler=lambda _h, _p: net_ok(b'{"results":[]}', "application/json"))
         return WebSearchClient(
             Runtime(
                 net.resolver,
@@ -527,7 +527,8 @@ def test_medium7_and_tiny_lows(tmp_path: Path) -> None:
                 FakeTime().clock,
                 FakeTime().sleep,
                 lambda: NOW,
-                {SEARCH_API_KEY_ENV: BRAVE_KEY},
+                {SEARCH_API_KEY_ENV: TAVILY_KEY},
+                post_connect=net.post_connect,
             ),
             today,
             max_searches=8,

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_cpdr_websearch import BRAVE_KEY, TAVILY_KEY, _runtime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
 from test_handoff_loop import Adapter, task, turn
 from test_weblookup import CUTOFF, UA_ENV, UA_VALUE, FakeNet, ok
 
@@ -51,7 +51,12 @@ from deploy_workflow.research.plan import (
     save_research_plan,
     validate_research_plan,
 )
-from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, SEARCH_PROVIDER_ENV
+from deploy_workflow.research.websearch import (
+    SEARCH_API_KEY_ENV,
+    SEARCH_DEPTH_ENV,
+    SEARCH_PROVIDER_ENV,
+    TAVILY_API_KEY_ENV,
+)
 from deploy_workflow.run_events import EVENTS, read_events
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.feeds import Entry
@@ -154,17 +159,17 @@ def _article_html(quote: str) -> tuple[int, dict[str, str], bytes]:
     return ok(body, "text/html")
 
 
-def _brave_hits(*urls: tuple[str, str]) -> tuple[int, dict[str, str], bytes]:
+def _tavily_hits(*urls: tuple[str, str]) -> tuple[int, dict[str, str], bytes]:
     results = [
         {
             "title": title,
             "url": url,
-            "description": f"Snippet for {title}",
-            "page_age": "2025-05-10",
+            "content": f"Snippet for {title}",
+            "published_date": "2025-05-10",
         }
         for title, url in urls
     ]
-    return ok(json.dumps({"web": {"results": results}}).encode("utf-8"), "application/json")
+    return ok(json.dumps({"results": results}).encode("utf-8"), "application/json")
 
 
 def _handoff_doc(
@@ -268,14 +273,14 @@ def test_shallow_completion_triggers_free_depth_pushback_preserving_max_writes(
     tmp_path: Path,
 ) -> None:
     quote = "Northbridge Holdings signed an aftermarket service extension."
-    net = FakeNet(
+    net = FakePostNet(
         handler=lambda host, _path: (
-            _brave_hits(("Article", NEWS_URL))
-            if host == "api.search.brave.com"
+            _tavily_hits(("Article", NEWS_URL))
+            if host == "api.tavily.com"
             else _article_html(quote)
         )
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
 
     # Inspect the retained web source id deterministically from content hash:
     import hashlib
@@ -371,14 +376,14 @@ def test_copilot_host_search_enforces_fetch_before_cite_and_zero_search_fee(
     body_bytes = _article_html(quote)[2]
     web_id = f"web-{hashlib.sha256(body_bytes).hexdigest()[:12]}"
 
-    net = FakeNet(
+    net = FakePostNet(
         handler=lambda host, _path: (
-            _brave_hits(("Article", NEWS_URL))
-            if host == "api.search.brave.com"
+            _tavily_hits(("Article", NEWS_URL))
+            if host == "api.tavily.com"
             else _article_html(quote)
         )
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
 
     # Cites NEWS_URL without having called fetch_page -> must fail _unfetched ("not fetched")!
     unfetched_md = _handoff_doc(
@@ -456,14 +461,14 @@ def test_private_case_two_pass_happy_path_and_leak_guard(tmp_path: Path) -> None
     body_bytes = _article_html(quote)[2]
     web_id = f"web-{hashlib.sha256(body_bytes).hexdigest()[:12]}"
 
-    net = FakeNet(
+    net = FakePostNet(
         handler=lambda host, _path: (
-            _brave_hits(("Private Lead", NEWS_URL))
-            if host == "api.search.brave.com"
+            _tavily_hits(("Private Lead", NEWS_URL))
+            if host == "api.tavily.com"
             else _article_html(quote)
         )
     )
-    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
 
     accepted_md = _handoff_doc(
         source_rows=f"| {web_id} | {NEWS_URL} | News | 2025-05-10 | Financial press |",
@@ -587,7 +592,7 @@ def test_depth_tracker_resume_reconstruction_and_corrupt_fail_closed(tmp_path: P
 def test_read_cap_caps_search_tools_without_hitting_network_once_full(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
+    net = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Hit", NEWS_URL)))
     sig_calls: list[str] = []
 
     def fake_sig(q: str, _c: date, _l: int) -> list[dict[str, Any]]:
@@ -604,7 +609,7 @@ def test_read_cap_caps_search_tools_without_hitting_network_once_full(
 
     rt = _runtime(
         net,
-        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY},
         signal_search=fake_sig,
     )
 
@@ -633,14 +638,14 @@ def test_read_cap_caps_search_tools_without_hitting_network_once_full(
         lookup_runtime=rt,
     )
     executor(_cpdr_base_task())
-    assert net.requests == []
+    assert net.connections == []
     assert sig_calls == []
     tool_msgs = [m.text for m in adapter.requests[1].messages if m.role == "tool"]
     assert tool_msgs == [READS_FULL, READS_FULL, READS_FULL]
 
     # Also test partial mid-turn saturation: 1st call executes and exceeds cap -> latches READS_FULL
     # so 2nd & 3rd calls in the same turn never hit network/callback!
-    net2 = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
+    net2 = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Hit", NEWS_URL)))
     sig_calls2: list[str] = []
 
     def fake_sig2(q: str, _c: date, _l: int) -> list[dict[str, Any]]:
@@ -649,7 +654,7 @@ def test_read_cap_caps_search_tools_without_hitting_network_once_full(
 
     rt2 = _runtime(
         net2,
-        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY},
         signal_search=fake_sig2,
     )
     adapter2 = CopilotFakeAdapter(
@@ -688,7 +693,8 @@ def test_read_cap_caps_search_tools_without_hitting_network_once_full(
         lookup_runtime=rt2,
     )
     executor2(_cpdr_base_task())
-    assert len(net2.requests) == 1  # only the 1st call hit the network
+    assert len(net2.connections) == 1
+    assert len(net2.post_requests) == 1  # only the 1st call hit the network
     assert sig_calls2 == []  # 3rd call never ran after 1st exceeded read_cap
     tool_msgs2 = [m.text for m in adapter2.requests[1].messages if m.role == "tool"]
     assert tool_msgs2 == [READS_FULL, READS_FULL, READS_FULL]
@@ -831,32 +837,33 @@ def test_launcher_web_line_and_pre_method_mark_prompt_injection(tmp_path: Path) 
     )
     prep_oai = prepare(pub_ctx, issuer, tmp_path / "out_oai", config="sol-medium", cap="20")
 
-    # _web_line with Brave, Tavily, unset key, and synthetic case; key never echoed!
-    brave_line = _web_line(prep_pub, "copilot-sol-medium", None, {SEARCH_API_KEY_ENV: BRAVE_KEY})
-    assert brave_line == (
-        "Web:      CP-DR searches via host Search API (brave), SEC EDGAR, and public HTTPS fetch",
-    )
-    assert BRAVE_KEY not in brave_line[0]
-
     tavily_line = _web_line(
         prep_pub,
         "copilot-sol-medium",
         None,
-        {SEARCH_API_KEY_ENV: TAVILY_KEY, SEARCH_PROVIDER_ENV: "tavily"},
+        {TAVILY_API_KEY_ENV: TAVILY_KEY},
     )
     assert tavily_line == (
         "Web:      CP-DR searches via host Search API (tavily), SEC EDGAR, and public HTTPS fetch",
     )
     assert TAVILY_KEY not in tavily_line[0]
+    for setting, env in (
+        (SEARCH_PROVIDER_ENV, {SEARCH_PROVIDER_ENV: "bad"}),
+        (SEARCH_DEPTH_ENV, {SEARCH_DEPTH_ENV: "bad"}),
+        (SEARCH_DEPTH_ENV, {SEARCH_DEPTH_ENV: "bad", TAVILY_API_KEY_ENV: TAVILY_KEY}),
+    ):
+        settings_line = _web_line(prep_pub, "copilot-sol-medium", None, env)[0]
+        assert f"{setting} is unsupported" in settings_line
+        assert "via host Search API" not in settings_line
 
     unset_line = _web_line(prep_pub, "copilot-sol-medium", None, {})
     assert unset_line == (
         (
             "Web:      CP-DR uses SEC EDGAR, local Signal archive, and public HTTPS fetch "
-            "(CREDIT_OS_SEARCH_API_KEY not set)"
+            "(set TAVILY_API_KEY or CREDIT_OS_SEARCH_API_KEY)"
         ),
     )
-    assert _web_line(prep_syn, "copilot-sol-medium", None, {SEARCH_API_KEY_ENV: BRAVE_KEY}) == (
+    assert _web_line(prep_syn, "copilot-sol-medium", None, {SEARCH_API_KEY_ENV: TAVILY_KEY}) == (
         "Web:      off: synthetic case",
     )
 
@@ -1044,13 +1051,15 @@ def test_depth_tracker_blocks_unread_id_and_sources_table_stuffing(tmp_path: Pat
     id_unread = f"web-{hashlib.sha256(body_unread).hexdigest()[:12]}"
 
     def answer(host: str, path: str) -> tuple[int, dict[str, str], bytes]:
-        if host == "api.search.brave.com":
-            return _brave_hits(("Read", url_read), ("Unread", url_unread))
+        if host == "api.tavily.com":
+            return _tavily_hits(("Read", url_read), ("Unread", url_unread))
         if path == "/read-page":
             return _article_html("Northbridge read source content.")
         return _article_html("Northbridge unread source content.")
 
-    rt = _runtime(FakeNet(handler=answer), env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(
+        FakePostNet(handler=answer), env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY}
+    )
 
     # Mode A: read ID only in ## Request/## Sources while ## Findings cites unread ID -> pushback!
     unread_findings_md = (
@@ -1141,8 +1150,8 @@ def test_refused_sec_and_web_searches_do_not_pollute_depth_tracker(tmp_path: Pat
     from deploy_workflow.research.websearch import WebSearchClient
 
     # Refused SEC & web_search calls must not record queries or bear_case_searched.
-    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
-    rt_no_ua = _runtime(net, env={SEARCH_API_KEY_ENV: BRAVE_KEY, SEARCH_PROVIDER_ENV: "unknown_x"})
+    net = FakePostNet(handler=lambda _h, _p: _tavily_hits(("Hit", NEWS_URL)))
+    rt_no_ua = _runtime(net, env={SEARCH_API_KEY_ENV: TAVILY_KEY, SEARCH_PROVIDER_ENV: "unknown_x"})
     lookup = WebLookup(RunScope(tmp_path / "run_refused", CUTOFF, "CP-DR"), rt_no_ua)
     attempt = tmp_path / "attempt_refused"
     attempt.mkdir()
@@ -1165,7 +1174,7 @@ def test_refused_sec_and_web_searches_do_not_pollute_depth_tracker(tmp_path: Pat
         "ERROR:"
     )
     assert tools.call("web_search", {"query": "Northbridge covenant breach"}).startswith("ERROR:")
-    assert net.requests == []
+    assert net.connections == []
     assert tracker.search_queries == []
     assert tracker.bear_case_searched is False
 
@@ -1179,14 +1188,14 @@ def test_read_cap_overflow_rolls_back_depth_state(
     quote = "Northbridge Holdings signed an aftermarket service extension."
     body_bytes = _article_html(quote)[2]
     web_id = f"web-{hashlib.sha256(body_bytes).hexdigest()[:12]}"
-    net_cap = FakeNet(
+    net_cap = FakePostNet(
         handler=lambda host, _path: (
-            _brave_hits(("Article", NEWS_URL))
-            if host == "api.search.brave.com"
+            _tavily_hits(("Article", NEWS_URL))
+            if host == "api.tavily.com"
             else _article_html(quote)
         )
     )
-    rt_cap = _runtime(net_cap, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt_cap = _runtime(net_cap, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY})
     valid_md = _handoff_doc(
         source_rows="",
         findings="No external reads fit.",
@@ -1497,7 +1506,7 @@ def test_remaining_cpdr_invariants_loop_crash_resume_and_web_line(tmp_path: Path
         cap="20",
         modules=("CP-DR",),
     )
-    unsupported_env = {SEARCH_API_KEY_ENV: BRAVE_KEY, SEARCH_PROVIDER_ENV: "secret_bad_provider"}
+    unsupported_env = {SEARCH_API_KEY_ENV: TAVILY_KEY, SEARCH_PROVIDER_ENV: "secret_bad_provider"}
     bad_prov_line = _web_line(prep_pub, "copilot-sol-medium", None, unsupported_env)
     assert bad_prov_line == (
         (
@@ -1506,10 +1515,10 @@ def test_remaining_cpdr_invariants_loop_crash_resume_and_web_line(tmp_path: Path
         ),
     )
     assert "secret_bad_provider" not in bad_prov_line[0]
-    assert BRAVE_KEY not in bad_prov_line[0]
+    assert TAVILY_KEY not in bad_prov_line[0]
 
     off_line = _web_line(
-        prep_pub, "copilot-sol-medium", None, {SEARCH_API_KEY_ENV: BRAVE_KEY}, web_lookup="off"
+        prep_pub, "copilot-sol-medium", None, {SEARCH_API_KEY_ENV: TAVILY_KEY}, web_lookup="off"
     )
     assert off_line == ("Web:      off: web lookup is off (--web-lookup off)",)
 
@@ -1727,8 +1736,8 @@ def test_depth_tracker_calculations_bypass_rejected_with_real_checker(tmp_path: 
     id_unread = f"web-{hashlib.sha256(body_unread).hexdigest()[:12]}"
 
     def answer(host: str, path: str) -> tuple[int, dict[str, str], bytes]:
-        if host == "api.search.brave.com":
-            return _brave_hits(("Read", url_read), ("Unread", url_unread))
+        if host == "api.tavily.com":
+            return _tavily_hits(("Read", url_read), ("Unread", url_unread))
         if path == "/read-page":
             return _article_html("Northbridge read source content.")
         return _article_html("Northbridge unread source content.")
@@ -1764,7 +1773,9 @@ def test_depth_tracker_calculations_bypass_rejected_with_real_checker(tmp_path: 
         sources={"memo.txt": memo, "context.json": ctx_path.read_bytes()},
         handoffs={},
     )
-    rt = _runtime(FakeNet(handler=answer), env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(
+        FakePostNet(handler=answer), env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY}
+    )
     adapter = CopilotFakeAdapter(
         _cturn(ToolCall("p1", "write_research_plan", _plan_payload(num_questions=4))),
         _cturn(
@@ -1882,8 +1893,8 @@ def _run_real_checker_bypass_probe(tmp_path: Path, extra_section: str, *, slug: 
     id_unread = f"web-{hashlib.sha256(body_unread).hexdigest()[:12]}"
 
     def answer(host: str, path: str) -> tuple[int, dict[str, str], bytes]:
-        if host == "api.search.brave.com":
-            return _brave_hits(("Read", url_read), ("Unread", url_unread))
+        if host == "api.tavily.com":
+            return _tavily_hits(("Read", url_read), ("Unread", url_unread))
         if path == "/read-page":
             return _article_html("Northbridge read source content.")
         return _article_html("Northbridge unread source content.")
@@ -1920,7 +1931,9 @@ def _run_real_checker_bypass_probe(tmp_path: Path, extra_section: str, *, slug: 
         sources={"memo.txt": memo, "context.json": ctx_path.read_bytes()},
         handoffs={},
     )
-    rt = _runtime(FakeNet(handler=answer), env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    rt = _runtime(
+        FakePostNet(handler=answer), env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: TAVILY_KEY}
+    )
     adapter = CopilotFakeAdapter(
         _cturn(ToolCall("p1", "write_research_plan", _plan_payload(num_questions=4))),
         _cturn(
