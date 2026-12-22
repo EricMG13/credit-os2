@@ -322,14 +322,22 @@ def test_a_copy_missing_at_resume_starts_empty(
     continue_service: Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     case, sid = _start_first(continue_service, _ok("Unused"))
+    with ChatStore(case.folder).read() as db:
+        sdk_id = chat.session(db, sid).sdk_session_id
+    assert sdk_id is not None
+    attempted: list[str] = []
 
-    async def missing(*_a: Any, **_k: Any) -> Any:
+    async def missing(_self: scripted.ScriptedClient, session_id: str, **_options: Any) -> Any:
+        attempted.append(session_id)
         raise iq_runtime.SessionNotFound("missing")
 
     monkeypatch.setattr(scripted.ScriptedClient, "resume_session", missing)
+    # Restart the server so the persisted SDK ID must be resumed from a cold runner.
+    case.serve(iq_client_factory=_make_factory())
     assert _cont(case, sid, 3)[0] == 202
     done = _wait_complete(case, sid)
     s_msg = done["messages"][-1]
+    assert attempted == [sdk_id]
     assert (s_msg["state"], s_msg["cause"]) == ("failed", "continue in a new chat")
     assert done["state"] == "archived" and _hold(case, s_msg["id"])["state"] == "released"
     _assert_empty(case, sid)
