@@ -6,10 +6,12 @@ import hashlib
 import json
 import shutil
 import threading
+from collections.abc import Iterator
 from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
+from web_serving import short_root
 
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -30,10 +32,15 @@ def engine_case(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture
-def actual_run(engine_case: Path, tmp_path: Path) -> tuple[Layout, runs.Record, Path]:
-    root = tmp_path / "case"
-    shutil.copytree(engine_case, root)
-    layout = Layout(root)
+def root() -> Iterator[Path]:
+    yield from short_root()
+
+
+@pytest.fixture
+def actual_run(engine_case: Path, root: Path) -> tuple[Layout, runs.Record, Path]:
+    case_root = root.resolve() / "case"
+    shutil.copytree(engine_case, case_root)
+    layout = Layout(case_root)
     [record] = runs.load_readable(layout)[0]
     return layout, record, layout.runs / record.id
 
