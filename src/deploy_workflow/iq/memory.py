@@ -334,11 +334,19 @@ def listing(db: sqlite3.Connection, owner_id: int) -> tuple[MemoryRow, ...]:
         return _active(db, owner_id, include_private=True)
 
 
-def _visible(db: sqlite3.Connection, owner_id: int, *, include_private: bool) -> Loaded:
+def _visible(
+    db: sqlite3.Connection,
+    owner_id: int,
+    *,
+    include_private: bool,
+    require_signal_table: bool = False,
+) -> Loaded:
     private_part = (
         not include_private and db.execute(_PRIVATE_PART, (owner_id,)).fetchone() is not None
     )
     if not workbench_schema.has_table(db, "signal_carry"):
+        if require_signal_table:
+            raise sqlite3.OperationalError("Signal provenance table is missing.")
         return Loaded((), private_part)
     rows = _active(db, owner_id, include_private=include_private)
     by_holder = {Holder("memory", row.id): row for row in rows}
@@ -375,6 +383,10 @@ def select_in_tx(
     db: sqlite3.Connection, owner_id: int, session_id: str, *, max_bytes: int = _MAX_LOAD_BYTES
 ) -> SelectedMemory:
     """Select label-eligible revisions in the caller's snapshot without copying provenance."""
+    if not _sqlite_int(owner_id) or not is_session_id(session_id):
+        return EMPTY_SELECTION
+    if type(max_bytes) is not int or max_bytes <= 0:
+        return EMPTY_SELECTION
     if not workbench_schema.has_table(db, "memory_revs"):
         return EMPTY_SELECTION
     session = db.execute(
@@ -393,6 +405,9 @@ def commit_provenance_in_tx(
     db: sqlite3.Connection, session_id: str, selected: SelectedMemory, *, now: datetime
 ) -> None:
     """Copy provenance for the revisions bound to an accepted turn."""
+    if not db.in_transaction:
+        raise sqlite3.ProgrammingError("Memory provenance writes require an active transaction.")
+    _timestamp(now)
     if not selected.rows or not workbench_schema.has_table(db, "signal_carry"):
         return
     session = Holder("session", session_id)
@@ -404,7 +419,7 @@ def notice_ro(db: sqlite3.Connection, owner_id: int, session_label: Label) -> di
     """Report visible active memory and whether a public chat excludes private memory."""
     visible = (
         _visible(db, owner_id, include_private=session_label == "private")
-        if workbench_schema.has_table(db, "memory_revs")
+        if _sqlite_int(owner_id) and workbench_schema.has_table(db, "memory_revs")
         else Loaded((), False)
     )
     return {"activeCount": len(visible.rows), "privatePartExists": visible.private_part_exists}
@@ -427,7 +442,12 @@ def load(db: sqlite3.Connection, owner_id: int, session: Holder, *, now: datetim
     _timestamp(now)
     with _store_operation(db, write=True):
         scope = _session_scope(db, owner_id, session.id)
-        visible = _visible(db, scope.owner_id, include_private=scope.session_label == "private")
+        visible = _visible(
+            db,
+            scope.owner_id,
+            include_private=scope.session_label == "private",
+            require_signal_table=True,
+        )
         for row in visible.rows:
             signal_carry.copy(db, Holder("memory", row.id), session, now=now)
         return visible

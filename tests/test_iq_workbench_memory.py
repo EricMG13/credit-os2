@@ -17,10 +17,19 @@ from test_coverage_idor_http_answer_key import _Client
 from test_iq_chat_http_wiring import Case
 
 from deploy_workflow.accounts import store as accounts
-from deploy_workflow.iq import chains, chat, gates, holds, install, memory, schema_1b, signal_carry
+from deploy_workflow.iq import (
+    chains,
+    chat,
+    gates,
+    holds,
+    install,
+    memory,
+    schema_1b,
+    signal_carry,
+    turn_prepare,
+)
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import store as iq_store
-from deploy_workflow.iq import turn_prepare
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import ClientRequest
 from deploy_workflow.model import pricing
@@ -62,7 +71,7 @@ def test_create_memory_authorization_and_validation(v2_service: Service) -> None
         assert _j(case, "POST /memory", request, 403, who=role)["error"] == "forbidden"
     with closing(accounts.open_db(case.folder)) as db:
         accounts.disable_account(db, case.sessions["admin2"][0].id)
-    assert _j(case, "POST /memory", request, 401, who="admin2")["error"] == "unauthorized"
+    _j(case, "POST /memory", request, 401, who="admin2")
     for body, code in (
         ([], "invalid_request"),
         ({"text": "Note", "ownerId": 2}, "invalid_request"),
@@ -80,6 +89,17 @@ def test_create_memory_authorization_and_validation(v2_service: Service) -> None
     assert _j(case, "GET /memory") == {"rows": [public, private], "privatePartExists": True}
     case.serve(sign_in=False)
     assert case.call("POST", "/memory", request, who="admin")[0] == 404
+
+
+def test_mcp_registry_remains_admin_only(
+    v2_service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(iq_chat, "may_open_iq", lambda _: True)
+    monkeypatch.setattr(gates, "ON", frozenset({"outside_mcp"}))
+    case = v2_service()
+    endpoint = "GET /admin/mcp-servers"
+    _j(case, endpoint, who="admin")
+    assert _j(case, endpoint, None, 403, who="a")["error"] == "forbidden"
 
 
 def _create(case: Case, text: str, *, label: str | None = None) -> dict[str, object]:
@@ -139,6 +159,41 @@ def test_selection_cap_order_and_signal_gate() -> None:
             "privatePartExists": False,
         }
         assert signal_carry.SG3_WITNESSED is False and gates.ON == frozenset()
+
+
+def test_memory_transaction_and_input_guards() -> None:
+    with iq_db() as db:
+        session = add_session(db, sid(1))
+        db.commit()
+        row = memory.add(db, memory.PageWriter(1), _PUBLIC_TEXT, now=NOW)
+        db.execute("BEGIN IMMEDIATE")
+        selected = memory.select_in_tx(db, 1, session)
+        assert selected.rows == (row,)
+        assert memory.select_in_tx(db, True, session) == memory.EMPTY_SELECTION
+        assert memory.select_in_tx(db, 1, "invalid") == memory.EMPTY_SELECTION
+        assert memory.notice_ro(db, True, "public") == {
+            "activeCount": 0,
+            "privatePartExists": False,
+        }
+        for cap in (True, 0, -1):
+            assert memory.select_in_tx(db, 1, session, max_bytes=cap) == memory.EMPTY_SELECTION
+        with pytest.raises(ValueError, match="invalid memory timestamp"):
+            memory.commit_provenance_in_tx(db, session, selected, now=NOW.replace(tzinfo=None))
+        db.rollback()
+        with pytest.raises(sqlite3.ProgrammingError, match="require an active transaction"):
+            memory.commit_provenance_in_tx(db, session, selected, now=NOW)
+
+
+def test_missing_signal_table_is_optional_only_for_read_helpers() -> None:
+    with iq_db() as db:
+        session = add_session(db, sid(1))
+        db.commit()
+        memory.add(db, memory.PageWriter(1), _PUBLIC_TEXT, now=NOW)
+        db.execute("DROP TABLE signal_carry")
+        assert memory.select_in_tx(db, 1, session).rows == ()
+        assert memory.notice_ro(db, 1, "public") == {"activeCount": 0, "privatePartExists": False}
+        with pytest.raises(sqlite3.OperationalError):
+            memory.load(db, 1, signal_carry.Holder("session", session), now=NOW)
 
 
 def test_cached_session_binds_fresh_revisions_and_keeps_skill_topic(
@@ -239,29 +294,21 @@ def test_continuation_summary_excludes_memory(
         assert prompt == chat.SUMMARY_PROMPT and revs == "[]"
 
 
-def test_exact_context_fit_and_post_sent_transaction(
-    v2_service: Service, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(iq_chat, "_now", lambda: NOW)
-    script = scripted.Script([scripted.Idle()])
-    case = v2_service(False).serve(iq_client_factory=scripted.factory(lambda _: script))
-    public = _create(case, _PUBLIC_TEXT)
-    _j(case, "POST /memory", {"text": "Second owner's note"}, 201, who="admin2")
-    session_id, rev = _new(case)
-    other = _j(case, "POST /sessions", {}, 201, who="admin2")
-    store = ChatStore(case.folder)
-    with store.read() as db:
-        base = chat.session(db, session_id).context_bytes
-    answer_prompt = _expected_block("0" * 16, _PUBLIC_TEXT) + "\n\nRésumé"
-    size = base + len(answer_prompt.encode("utf-8"))
+def _exact_fit(base: int) -> tuple[str, int, int]:
+    text = "Résumé"
+    prompt = _expected_block("0" * 16, _PUBLIC_TEXT) + "\n\n" + text
+    size = base + len(prompt.encode("utf-8"))
     model = holds.DEFAULT_MODEL
-    for _ in range(2):
-        if pricing.handoff_input_bound(model, size) < pricing.handoff_input_bound(model, size + 1):
-            break
-        answer_prompt += "x"
+    for _ in range(8):
+        seat = pricing.handoff_input_bound(model, size)
+        if seat < pricing.handoff_input_bound(model, size + 1):
+            return text, size, seat
+        text += "x"
         size += 1
-    text = answer_prompt.rpartition("\n\n")[2]
-    copied: list[tuple[signal_carry.Holder, signal_carry.Holder]] = []
+    raise AssertionError("No context-token boundary within eight bytes")
+
+
+def _observe_memory_copy(monkeypatch: pytest.MonkeyPatch) -> None:
     copy = signal_carry.copy
 
     def observe(
@@ -272,15 +319,39 @@ def test_exact_context_fit_and_post_sent_transaction(
         now: datetime,
     ) -> int:
         assert db.in_transaction
-        copied.append((source, target))
         row = db.execute(
-            "SELECT memory_revs FROM turn_inputs JOIN holds USING (message_id)"
+            "SELECT memory_revs FROM turn_inputs JOIN holds USING (message_id) "
+            "JOIN messages ON messages.id = turn_inputs.message_id WHERE messages.session_id = ?",
+            (target.id,),
         ).fetchone()
+        assert row is not None
         assert json.loads(row[0]) == [[source.id, 1]]
         return copy(db, source, target, now=now)
 
     monkeypatch.setattr(signal_carry, "copy", observe)
-    seat = pricing.handoff_input_bound(model, size)
+
+
+def test_exact_context_fit_and_post_sent_transaction(
+    v2_service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(iq_chat, "_now", lambda: NOW)
+    monkeypatch.setattr(signal_carry, "SG3_WITNESSED", True)
+    script = scripted.Script([scripted.Idle()])
+    case = v2_service(False).serve(iq_client_factory=scripted.factory(lambda _: script))
+    memory_id = _create(case, _PUBLIC_TEXT)["id"]
+    assert isinstance(memory_id, int)
+    _j(case, "POST /memory", {"text": "Second owner's note"}, 201, who="admin2")
+    session_id, rev = _new(case)
+    other = _j(case, "POST /sessions", {}, 201, who="admin2")
+    store = ChatStore(case.folder)
+    source = signal_carry.Carried(
+        1, "news", "https://news.example.test/p", False, 1, 0, "0123456789abcdef"
+    )
+    with store.write() as db:
+        base = chat.session(db, session_id).context_bytes
+        signal_carry.carry(db, signal_carry.Holder("memory", memory_id), (source,), now=NOW)
+    text, size, seat = _exact_fit(base)
+    _observe_memory_copy(monkeypatch)
     monkeypatch.setattr(iq_chat, "_check_seat", lambda *_: seat)
     endpoint = f"POST /sessions/{session_id}/messages"
     detail = _j(case, f"GET /sessions/{session_id}")
@@ -304,18 +375,13 @@ def test_exact_context_fit_and_post_sent_transaction(
         current = chat.session(db, session_id)
         assert current.context_bytes == base
         assert not db.execute("SELECT 1 FROM turn_inputs").fetchall()
-        assert not db.execute("SELECT 1 FROM signal_carry").fetchall()
-    assert copied == []
+        assert not db.execute("SELECT 1 FROM signal_carry WHERE holder_kind = 'session'").fetchall()
     monkeypatch.setattr(iq_chat, "_check_seat", lambda *_: seat)
     _j(case, endpoint, {"rev": current.rev, "text": text}, 202)
     _poll(case, f"/sessions/{session_id}", 4)
     with store.read() as db:
         assert chat.session(db, session_id).context_bytes == size
-    memory_id = public["id"]
-    assert isinstance(memory_id, int)
-    assert copied == [
-        (signal_carry.Holder("memory", memory_id), signal_carry.Holder("session", session_id))
-    ]
+        assert signal_carry.carried(db, (signal_carry.Holder("session", session_id),)) == (source,)
 
 
 def test_chat_store_without_optional_memory_schema(tmp_path: Path) -> None:

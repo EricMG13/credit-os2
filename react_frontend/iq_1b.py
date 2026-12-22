@@ -435,7 +435,8 @@ def reply(
         return None
     if account is None or account.disabled:
         raise _error("unauthorized")
-    if _is_mcp_path(url.path):
+    mcp_path = _is_mcp_path(url.path)
+    if mcp_path:
         try:
             gates.require("outside_mcp")
         except gates.Off:
@@ -445,6 +446,6 @@ def reply(
         if account.profile_type == "admin":
             body["reason"] = deps.reason
         return http_base.Reply(409, body)
-    if not iq_chat.may_open_iq(account):
+    if not iq_chat.may_open_iq(account) or (mcp_path and account.profile_type != "admin"):
         raise _error("forbidden")
     return _dispatch(handler, url, deps, account)
