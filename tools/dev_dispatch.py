@@ -444,7 +444,7 @@ class DispatchContext:
     tracked_docs: dict[str, str] = field(default_factory=dict)
     doc_identities: dict[Path, tuple[Path, int, int]] = field(default_factory=dict)
     codex_home: Path | None = None
-    gemini_documents: dict[str, tuple[Path, str]] = field(default_factory=dict)
+    gemini_documents: dict[str, tuple[Path | bytes, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -680,11 +680,17 @@ def _spawn_agy(argv: list[str], cwd: Path, stdout: Any, stderr: Any) -> subproce
 
 def _require_codex_auth(home: Path) -> None:
     try:
-        has_auth = (home / "auth.json").is_file()
+        fd = os.open(home / "auth.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            info = os.fstat(fd)
+        finally:
+            os.close(fd)
+    except FileNotFoundError as exc:
+        raise ValueError("--codex-home requires an auth.json file") from exc
     except OSError as exc:
         raise ValueError("--codex-home could not verify auth.json") from exc
-    if not has_auth:
-        raise ValueError("--codex-home requires an auth.json file")
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+        raise ValueError("--codex-home requires a nonempty regular auth.json file")
 
 
 def _open_app_server(
@@ -932,6 +938,10 @@ def _run_git(
 BASE_REFS = ("refs/remotes/origin/main", "refs/remotes/origin/iq/all")
 
 
+def _coordinator_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
 def _ref_sha(root: Path, ref: str) -> str | None:
     """Lower-case SHA a ref resolves to, or None when it does not resolve."""
     result = _run_git(root, "show-ref", "--verify", "--hash", ref, check=False)
@@ -958,7 +968,7 @@ def validate_worktree(cwd: Path, approved_base: str, *, coordinator_only: bool =
         "git@github.com:ericmg13/credit-os2",
     }:
         raise ValueError("worker worktree origin is not Credit OS2")
-    coordinator = Path(__file__).resolve().parents[1]
+    coordinator = _coordinator_root()
     common_dir = Path(
         subprocess.check_output(
             ["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -1043,32 +1053,28 @@ def _check_candidate(cwd: Path | None, role: str, candidate: str | None) -> None
 # On any other platform the bound is 0, so every Gemini prompt is refused.
 GEMINI_ARGV_BOUNDS = {"linux": 120_000, "darwin": 900_000}
 GEMINI_PROMPT_MAX_BYTES = GEMINI_ARGV_BOUNDS.get(sys.platform, 0)
-GEMINI_DIFF_EXCERPT_CHARS = 8_000
+_GEMINI_REFERENCE_FILES = {
+    "approved_spec": "approved_spec.md",
+    "approved_plan": "approved_plan.md",
+    "candidate_diff": "candidate.diff",
+}
+_CONTEXT_INSTRUCTION = "Use the approved spec and plan as binding task context."
 
 
-def _gemini_review_outcome(
-    args: argparse.Namespace, outcome: str, *, spec_ref: bool = False
-) -> str:
-    """The requested outcome plus the candidate, its base and their diff (D711)."""
-    if re.fullmatch(r"[0-9a-fA-F]{40,64}", args.base) is None:
+def _gemini_diff_args(base: str, candidate: str) -> tuple[str, ...]:
+    if re.fullmatch(r"[0-9a-fA-F]{40,64}", base) is None:
         raise ValueError("approved base must be a full Git object ID")
+    return "diff", "--no-ext-diff", "--no-textconv", "--no-color", f"{base}..{candidate}"
+
+
+def _gemini_review_outcome(args: argparse.Namespace, outcome: str) -> str:
+    """The requested outcome plus the candidate, its base and their diff (D711)."""
     candidate, base = args.candidate, args.base
-    diff = _run_git(
-        args.cwd,
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        f"{base}..{candidate}",
-        check=True,
-        timeout=30,
-    ).stdout
+    diff = _run_git(args.cwd, *_gemini_diff_args(base, candidate), check=True, timeout=30).stdout
     heading = (
         f"{outcome}\n\nCandidate under review (D711)\ncandidate_sha: {candidate}\n"
         f"base_sha: {base}\ngit diff {base}..{candidate}:\n"
     )
-    if spec_ref and len(diff) > GEMINI_DIFF_EXCERPT_CHARS:
-        diff = f"{diff[:GEMINI_DIFF_EXCERPT_CHARS]}\n[Diff truncated. Note the coverage limit.]"
     return heading + diff
 
 
@@ -1109,16 +1115,36 @@ def _read_doc_strict(path: Path) -> tuple[bytes, tuple[Path, int, int]]:
 
 
 def _load_docs(
-    spec: Path, plan: Path, remote: bool
+    spec: Path, plan: Path, strict: bool
 ) -> tuple[bytes, bytes, dict[Path, tuple[Path, int, int]]]:
-    if not remote:
+    if not strict:
         return spec.read_bytes(), plan.read_bytes(), {}
     documents = {path: _read_doc_strict(path) for path in dict.fromkeys((spec, plan))}
     identities = {path: identity for path, (_, identity) in documents.items()}
     return documents[spec][0], documents[plan][0], identities
 
 
-def _verify_remote_docs(context: DispatchContext) -> None:
+def _approved_doc_path(path: Path, *, remote: bool, spec_ref: bool) -> Path:
+    if remote:
+        return path.absolute()
+    if spec_ref:
+        return path.parent.resolve(strict=True) / path.name
+    return path.resolve(strict=True)
+
+
+def _load_approved_documents(
+    args: argparse.Namespace, *, remote: bool, spec_ref: bool
+) -> tuple[dict[str, tuple[Path, bytes, str]], dict[Path, tuple[Path, int, int]]]:
+    spec = _approved_doc_path(args.spec, remote=remote, spec_ref=spec_ref)
+    plan = _approved_doc_path(args.plan, remote=remote, spec_ref=spec_ref)
+    spec_bytes, plan_bytes, identities = _load_docs(spec, plan, remote or spec_ref)
+    return {
+        "approved_spec": (spec, spec_bytes, hashlib.sha256(spec_bytes).hexdigest()),
+        "approved_plan": (plan, plan_bytes, hashlib.sha256(plan_bytes).hexdigest()),
+    }, identities
+
+
+def _verify_strict_docs(context: DispatchContext) -> None:
     for path, identity in context.doc_identities.items():
         data, observed = _read_doc_strict(path)
         actual = hashlib.sha256(data).hexdigest()
@@ -1140,30 +1166,84 @@ def _codex_home(args: argparse.Namespace, *, remote: bool) -> Path | None:
             raise ValueError("--codex-home must be an existing directory")
     except (OSError, RuntimeError) as exc:
         raise ValueError("--codex-home must be an accessible, existing directory") from exc
-    _require_codex_auth(home)
     return home
 
 
-def _dispatch_prompt(
-    outcome: str, documents: dict[str, tuple[Path, bytes, str]], *, spec_ref: bool
-) -> str:
-    payload = {"instruction": "Use the approved spec and plan as binding task context."}
-    if spec_ref:
-        payload["instruction"] += (
-            " Use read_file on both *_read_file paths in your working directory before reviewing."
-            " They are verified copies of the canonical *_path documents."
-            " If a read is truncated, read the remaining ranges."
-            " Return BLOCKED if either copy cannot be read in full."
-        )
-    for name, (path, content, sha) in documents.items():
+def _check_codex_home_boundary(codex_home: Path | None, cwd: Path, coordinator: Path) -> None:
+    if codex_home is None:
+        return
+    if codex_home.is_relative_to(cwd) or codex_home.is_relative_to(coordinator):
+        raise ValueError("--codex-home must be outside the worker and coordinator directories")
+    _require_codex_auth(codex_home)
+
+
+def _codex_home_evidence(home: Path | None) -> dict[str, str]:
+    return {"codex_home_label": home.name} if home is not None else {}
+
+
+def _dispatch_prompt(outcome: str, documents: Mapping[str, tuple[Path, bytes, str]]) -> str:
+    payload = {"instruction": _CONTEXT_INSTRUCTION}
+    for name, (_, content, sha) in documents.items():
         payload[f"{name}_sha256"] = sha
-        if spec_ref:
-            payload[f"{name}_path"] = str(path)
-            payload[f"{name}_read_file"] = f"{name}.md"
-        else:
-            payload[name] = content.decode("utf-8")
+        payload[name] = content.decode("utf-8")
     payload["requested_outcome"] = outcome
     return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _gemini_reference_payload(
+    args: argparse.Namespace, outcome: str, documents: Mapping[str, tuple[Path, bytes, str]]
+) -> tuple[str, dict[str, tuple[Path | bytes, str]]]:
+    instruction = (
+        f"{_CONTEXT_INSTRUCTION} Before reviewing, use read_file on all three"
+        " *_read_file paths in full. If a read is truncated, read the remaining line ranges."
+        " Return BLOCKED if any file cannot be read in full."
+        " Never open paths outside your working directory."
+    )
+    payload: dict[str, str | int] = {
+        "instruction": instruction,
+        "requested_outcome": outcome,
+        "candidate_sha": args.candidate,
+        "base_sha": args.base,
+    }
+    staged: dict[str, tuple[Path | bytes, str]] = {}
+    for name, (path, content, sha) in documents.items():
+        content.decode("utf-8")
+        payload[f"{name}_sha256"] = sha
+        staged[_GEMINI_REFERENCE_FILES[name]] = path, sha
+    diff = subprocess.check_output(
+        ["git", "-C", str(args.cwd), *_gemini_diff_args(args.base, args.candidate)], timeout=30
+    )
+    diff.decode("utf-8")
+    sha = hashlib.sha256(diff).hexdigest()
+    payload["candidate_diff_sha256"] = sha
+    payload["candidate_diff_bytes"] = len(diff)
+    staged[_GEMINI_REFERENCE_FILES["candidate_diff"]] = diff, sha
+    return json.dumps(payload, ensure_ascii=False, indent=2), staged
+
+
+def _check_gemini_prompt_size(prompt: str, bound: int) -> None:
+    if len(prompt.encode("utf-8")) > bound:
+        raise ValueError(f"Gemini review prompt exceeds the {bound}-byte argv bound")
+
+
+def _prepare_prompt(
+    args: argparse.Namespace,
+    documents: Mapping[str, tuple[Path, bytes, str]],
+    *,
+    remote: bool,
+    spec_ref: bool,
+) -> tuple[str, dict[str, tuple[Path | bytes, str]]]:
+    outcome = args.prompt.read_text()
+    if args.client != "gemini":
+        return _dispatch_prompt(outcome, documents), {}
+    if spec_ref:
+        prompt, staged = _gemini_reference_payload(args, outcome, documents)
+    else:
+        prompt = _dispatch_prompt(_gemini_review_outcome(args, outcome), documents)
+        staged = {}
+    bound = GEMINI_ARGV_BOUNDS["linux"] if remote else GEMINI_PROMPT_MAX_BYTES
+    _check_gemini_prompt_size(prompt, bound)
+    return prompt, staged
 
 
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
@@ -1192,21 +1272,10 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         if resolved.get("canary_pending"):
             check_gemini_route(cast(dict[str, Any], resolved["canary_route"]))
 
-    prompt = args.prompt.read_text()
-    if args.client == "gemini":
-        prompt = _gemini_review_outcome(args, prompt, spec_ref=spec_ref)
-    spec_path = args.spec.absolute() if remote else args.spec.resolve(strict=True)
-    plan_path = args.plan.absolute() if remote else args.plan.resolve(strict=True)
-    spec_bytes, plan_bytes, identities = _load_docs(spec_path, plan_path, bool(remote))
-    documents = {
-        "approved_spec": (spec_path, spec_bytes, hashlib.sha256(spec_bytes).hexdigest()),
-        "approved_plan": (plan_path, plan_bytes, hashlib.sha256(plan_bytes).hexdigest()),
-    }
-    prompt = _dispatch_prompt(prompt, documents, spec_ref=spec_ref)
-    bound = GEMINI_ARGV_BOUNDS["linux"] if remote else GEMINI_PROMPT_MAX_BYTES
-    if args.client == "gemini" and len(prompt.encode("utf-8")) > bound:
-        raise ValueError(f"Gemini review prompt exceeds the {bound}-byte argv bound")
+    documents, identities = _load_approved_documents(args, remote=bool(remote), spec_ref=spec_ref)
+    prompt, staged = _prepare_prompt(args, documents, remote=bool(remote), spec_ref=spec_ref)
     cwd = args.cwd.resolve(strict=True)
+    _check_codex_home_boundary(codex_home, cwd, _coordinator_root())
     coordinator = validate_worktree(cwd, args.base, coordinator_only=bool(remote))
     approved_documents = {path: sha for path, _, sha in documents.values()}
     tracked: dict[str, str] = {}
@@ -1222,15 +1291,13 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         cwd,
         coordinator,
         approved_documents,
-        spec_path,
-        plan_path,
+        documents["approved_spec"][0],
+        documents["approved_plan"][0],
         remote=remote,
         tracked_docs=tracked,
         doc_identities=identities,
         codex_home=codex_home,
-        gemini_documents={f"{name}.md": (path, sha) for name, (path, _, sha) in documents.items()}
-        if spec_ref
-        else {},
+        gemini_documents=staged,
     )
 
 
@@ -1271,7 +1338,7 @@ def _dispatch_time(
     require_active: bool = False,
     attempt_deadline: float | None = None,
 ) -> int:
-    _verify_remote_docs(context)
+    _verify_strict_docs(context)
     args = context.args
     now = int(time.time())
     started = not db.in_transaction
@@ -1335,6 +1402,14 @@ def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> No
             raise ValueError(f"service tier {tier!r} is not in the catalogue for {model}")
 
 
+def _admission_doc_digests(context: DispatchContext) -> tuple[str, str]:
+    read_digest: Callable[[Path], str] = digest
+    if context.remote or context.doc_identities:
+        _verify_strict_docs(context)
+        read_digest = context.approved_documents.__getitem__
+    return read_digest(context.spec_path), read_digest(context.plan_path)
+
+
 def admit_dispatch(
     db: sqlite3.Connection,
     context: DispatchContext,
@@ -1343,9 +1418,7 @@ def admit_dispatch(
     remaining: int | None = None,
 ) -> dict[str, Any]:
     args, route_data, resolved = context.args, context.cohort, context.resolved
-    _verify_remote_docs(context)
-    read_digest = context.approved_documents.__getitem__ if context.remote else digest
-    spec, plan = read_digest(context.spec_path), read_digest(context.plan_path)
+    spec, plan = _admission_doc_digests(context)
     remote: dict[str, Any] = {}
     if context.remote:
         host, root, tree = context.remote
@@ -1368,7 +1441,7 @@ def admit_dispatch(
             )
         except (*_REMOTE_ERRORS, RuntimeError) as exc:
             raise ValueError(_sanitize_remote_error("pre-admission", exc)) from exc
-        _verify_remote_docs(context)
+        _verify_strict_docs(context)
         remote["remote_worktree"] = remote.pop("worktree")
         remote["publish_mode"] = args.publish_mode
     elif getattr(args, "service_tier", None) is not None or args.client == "gemini":
@@ -1391,7 +1464,7 @@ def admit_dispatch(
     )
 
     def admit(connection: sqlite3.Connection) -> None:
-        _verify_remote_docs(context)
+        _verify_strict_docs(context)
         if (
             remote
             and connection.execute(
@@ -1445,6 +1518,7 @@ def admit_dispatch(
                 **candidate,
                 **proof,
                 **remote,
+                **_codex_home_evidence(context.codex_home),
             },
         )
         if not remote:
@@ -1551,13 +1625,26 @@ def _gemini_judge(
     return result, 0
 
 
-def _stage_gemini_documents(cwd: Path, documents: Mapping[str, tuple[Path, str]]) -> None:
+def _stage_gemini_documents(cwd: Path, documents: Mapping[str, tuple[Path | bytes, str]]) -> None:
     """Expose only the verified reference files to read_file in agy's isolated workspace."""
-    for filename, (path, expected) in documents.items():
-        data, _ = _read_doc_strict(path)
+    for filename, (source, expected) in documents.items():
+        if filename in ("", ".", "..") or Path(filename).name != filename:
+            raise ValueError("invalid Gemini reference filename")
+        data = _read_doc_strict(source)[0] if isinstance(source, Path) else source
         if hashlib.sha256(data).hexdigest() != expected:
-            raise ValueError("approved spec or plan changed before Gemini launch")
-        (cwd / filename).write_bytes(data)
+            raise ValueError("Gemini reference digest mismatch before launch")
+        fd = os.open(cwd / filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+
+
+def _finalize_gemini_reference_prompt(prompt: str, empty: Path) -> str:
+    payload = json.loads(prompt)
+    for name, filename in _GEMINI_REFERENCE_FILES.items():
+        payload[f"{name}_read_file"] = str(empty / filename)
+    prompt = json.dumps(payload, ensure_ascii=False, indent=2)
+    _check_gemini_prompt_size(prompt, GEMINI_PROMPT_MAX_BYTES)
+    return prompt
 
 
 def run_gemini(
@@ -1566,12 +1653,13 @@ def run_gemini(
     model: str,
     timeout: int,
     *,
-    documents: Mapping[str, tuple[Path, str]] | None = None,
+    documents: Mapping[str, tuple[Path | bytes, str]] | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Run agy outside every checkout (D691), always reaping its group."""
     with _outside_dir(cwd) as scratch, _outside_dir(cwd) as empty:
         if documents:
             _stage_gemini_documents(empty, documents)
+            prompt = _finalize_gemini_reference_prompt(prompt, empty)
         schema = scratch / "schema.json"
         schema.write_text(json.dumps(GEMINI_REVIEW_SCHEMA))
         argv = gemini_command(prompt, schema, timeout, model)
@@ -1948,6 +2036,14 @@ def _execute_remote(
     return DispatchOutcome(result, code, round(time.time() - started, 3))
 
 
+def _verify_dispatched_documents(context: DispatchContext) -> None:
+    verify_worktree_documents(context.coordinator, context.cwd, context.approved_documents)
+    if context.doc_identities:
+        _verify_strict_docs(context)
+    elif any(digest(path) != expected for path, expected in context.approved_documents.items()):
+        raise ValueError("approved spec or plan changed during worker execution")
+
+
 def execute_dispatch(
     context: DispatchContext, selected: dict[str, Any], remaining_seconds: int
 ) -> DispatchOutcome:
@@ -1966,9 +2062,7 @@ def execute_dispatch(
     try:
         if context.args.client == "gemini":
             _check_candidate(context.cwd, context.cohort.role, context.args.candidate)
-        verify_worktree_documents(context.coordinator, context.cwd, context.approved_documents)
-        if any(digest(path) != expected for path, expected in context.approved_documents.items()):
-            raise ValueError("approved spec or plan changed during worker execution")
+        _verify_dispatched_documents(context)
     except (OSError, ValueError) as exc:
         result["error"] = str(exc)
         returncode = 125
@@ -2033,9 +2127,8 @@ def _record_dispatch(
     tier_evidence = {
         "requested_service_tier": result["requested_service_tier"],
         "observed_service_tier": result["observed_service_tier"],
+        **_codex_home_evidence(context.codex_home),
     }
-    if context.codex_home is not None:
-        tier_evidence["codex_home_label"] = context.codex_home.name
     for key in ("cleanup_error", "remote_terminated"):
         if key in result:
             tier_evidence[key] = result[key]
