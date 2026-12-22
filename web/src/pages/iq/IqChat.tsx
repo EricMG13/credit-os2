@@ -69,7 +69,6 @@ type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null };
 type BoundEv = { topicsKey: string; reply: V2.EvidenceReply };
 type PlanContext = { skillsKey: string; rerunPrompt?: string };
 type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply } & PlanContext;
-type WorkflowWarning = NonNullable<PendingPrivate["warn"]> & { chain: V2.ChainReply };
 const UNPRINTABLE_NON_NEWLINE = /(?!\n)[\p{Cc}\p{Cf}\p{Cs}]/u;
 const PURPOSE_BY_SKILL = new Map([
   ["earnings-refresh", "earnings_update"],
@@ -78,20 +77,14 @@ const PURPOSE_BY_SKILL = new Map([
   ["covenants", "covenant_refinancing"],
   ["relative-value", "relative_value"],
 ]);
-function isDirectSendEligible(skill: V2.SkillItem) {
-  return (
-    skill.available &&
-    (skill.mode === "read" || skill.mode === "plan") &&
-    !skill.requiresEvidenceCheck &&
-    skill.viewFirstPoints.length === 0
-  );
-}
+const isDirect = (s: V2.SkillItem) =>
+  s.available &&
+  (s.mode === "read" || s.mode === "plan") &&
+  !s.requiresEvidenceCheck &&
+  !s.viewFirstPoints.length;
 function sendPicks({ topicIds, skillIds, skillTopicId }: MessageRetryPayload) {
-  const topics = skillIds?.length && skillTopicId ? [skillTopicId] : topicIds;
-  return {
-    topicIds: topics?.length ? topics : undefined,
-    skillIds: skillIds?.length ? skillIds : undefined,
-  };
+  const t = skillIds?.length && skillTopicId ? [skillTopicId] : topicIds;
+  return { topicIds: t?.length ? t : undefined, skillIds: skillIds?.length ? skillIds : undefined };
 }
 function chainPrompt(cache: Map<string, string>, sid: string, cid: string, prompt?: string) {
   const key = `iq-step-prompt:${sid}:${cid}`;
@@ -115,7 +108,7 @@ const INIT_WF = {
   busy: false,
   err: null as string | null,
   priv: null as WorkflowAction | null,
-  warning: null as WorkflowWarning | null,
+  warning: null as (NonNullable<PendingPrivate["warn"]> & { chain: V2.ChainReply }) | null,
 };
 type WfState = typeof INIT_WF;
 const upsert = <T extends { id: string }>(
@@ -218,6 +211,7 @@ function RefusalBanner({ notice }: { notice: Notice }) {
 
 function SessionPoller(p: {
   session: SessionReply;
+  retryReload: boolean;
   onToolEvents: (events: readonly ToolEventReply[]) => void;
   onDelta: (seq: number, messageId: number, body: string) => void;
   onNotice: (body: string) => void;
@@ -232,7 +226,7 @@ function SessionPoller(p: {
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
-    onIdle: queued?.items.length || queued?.paused ? p.onReload : undefined,
+    onIdle: p.retryReload || queued?.items.length || queued?.paused ? p.onReload : undefined,
     onError: p.onError,
     onToolEvents: p.onToolEvents,
   };
@@ -352,8 +346,10 @@ export function IqChat({
     try {
       return { ok: true, id: reloadReq.id, session: await getSession(reloadReq.id) };
     } catch (error: unknown) {
+      if (isFailure(error)) return { ok: false, id: reloadReq.id, failure: error };
+      console.warn("IQ session reload failed", error);
       const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
-      return { ok: false, id: reloadReq.id, failure: isFailure(error) ? error : fallback };
+      return { ok: false, id: reloadReq.id, failure: fallback };
     }
   }, [reloadReq]);
   const resource = useResource(loadSession, { keepPreviousValue: true });
@@ -375,6 +371,8 @@ export function IqChat({
           setSummarisingState(false);
         }
       }
+      const err = syncedValue && !syncedValue.ok ? syncedValue.failure.message : null;
+      if (err !== null) setNotice((p) => (p?.kind === "message" && p.text === err ? null : p));
     } else if (loaded.failure.error === "iq_unavailable") {
       setIqOff({ reason: loaded.failure.reason });
     } else if (loaded.failure.status === 403 && loaded.failure.error === "read_not_logged") {
@@ -398,7 +396,6 @@ export function IqChat({
     return groups;
   }, [savedTools, liveTools]);
   const activeId = session?.id ?? sessionId;
-  const inlineCreated = sessionId !== undefined && sessionId === justCreatedId;
   const skillsKey = selectionKey(pickedSkills.map((s) => s.id));
   const activePlan =
     wf.plan && (wf.plan.topicsKey === null || wf.plan.skillsKey === skillsKey) ? wf.plan : null;
@@ -853,8 +850,7 @@ export function IqChat({
     };
     const vfCh = a.kind === "vf" ? chains.find((x) => x.id === a.chainId) : undefined;
     const t0 = selTopics[0];
-    const draftSkill = selSkills.some(({ id }) => id === "draft-run");
-    const dk = t0?.key ?? (draftSkill ? undefined : chains[0]?.steps[0]?.topicKey);
+    const dk = t0?.key;
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
     if (!sid0 && (sessionPending || a.kind === "vf")) return;
     if (a.kind === "check" && selTopics.length !== 1) {
@@ -862,8 +858,7 @@ export function IqChat({
       return;
     }
     if (a.kind === "draft" && (!dk || selTopics.length > 1)) {
-      const issuer = dk ? "a single issuer" : "an issuer";
-      put({ err: `Select ${issuer} to draft a run.` });
+      put({ err: `Select ${dk ? "a single issuer" : "an issuer"} to draft a run.` });
       return;
     }
     if (planning && (!selSkills.length || !selTopics.length)) {
@@ -941,12 +936,10 @@ export function IqChat({
         if (a.kind === "start") {
           const tv = a.plan.thesisVersionId ?? undefined;
           const ap = accept || undefined;
-          const chain = await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap });
+          const res = await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap });
+          if (res.status === 201) chainPrompt(cache, sid, res.body.id, stepPrompt ?? "");
           if (epochRef.current !== tok) return;
-          if (!chains.some(({ id }) => id === chain.id)) {
-            chainPrompt(cache, sid, chain.id, stepPrompt ?? "");
-          }
-          upCh(chain, true);
+          upCh(res.body, true);
         } else {
           const plan = await V2.planChain(sid, b);
           if (epochRef.current !== tok) return;
@@ -1164,10 +1157,10 @@ export function IqChat({
       return queue;
     });
   }
-  function cancelQueueItem(id: number) {
+  function onCancel(id: number) {
     void runQueue((sid) => cancelQueued(sid, id));
   }
-  function resumeQueued() {
+  function onResume() {
     void runQueue(async (sid) => (await resumeQueue(sid)).queue);
   }
   function forkFrom(request: ForkRequest) {
@@ -1232,7 +1225,7 @@ export function IqChat({
     const [skill] = pickedSkills;
     const single = pickedSkills.length === 1;
     const topicIds = pickedTopics.map(({ key }) => key);
-    if (!skill || (single && topicIds.length <= 1 && isDirectSendEligible(skill))) {
+    if (!skill || (single && topicIds.length <= 1 && isDirect(skill))) {
       void sendTurn(text, { topicIds, skillIds: skill ? [skill.id] : [] });
       return;
     }
@@ -1365,35 +1358,30 @@ export function IqChat({
       )}
     </div>
   );
-  function attachmentProps() {
-    return {
-      sessionId: session?.id,
-      rev: session?.rev,
-      droppedFile: attachment === true ? null : attachment,
-      onEnsureSession: ensureProvisionalSession,
-      onAttached: (id: string) => {
-        setReloadReq((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
-        if (id !== session?.id) {
-          setJustCreatedId(id);
-          navigate(`/iq/s/${encodeURIComponent(id)}`);
-        }
-        selectInspector("context");
-      },
-      onClose: () => {
-        ensured.current = null;
-        setAttachment(null);
-      },
-      onNavigate: startSeparateChat,
-      onSessionError: handleAttachError,
-    };
-  }
+  const attachProps = attachment && {
+    sessionId: session?.id,
+    rev: session?.rev,
+    droppedFile: attachment === true ? null : attachment,
+    onEnsureSession: ensureProvisionalSession,
+    onAttached: (id: string) => {
+      setReloadReq((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
+      if (id !== session?.id) {
+        setJustCreatedId(id);
+        navigate(`/iq/s/${encodeURIComponent(id)}`);
+      }
+      selectInspector("context");
+    },
+    onClose: () => {
+      ensured.current = null;
+      setAttachment(null);
+    },
+    onNavigate: startSeparateChat,
+    onSessionError: handleAttachError,
+  };
   const composerDisabled = locked || sending;
   const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
-  const queueTray =
-    queue && { queue, disabled: queueBusy, onCancel: cancelQueueItem, onResume: resumeQueued };
   const canQueue = session?.capabilities?.queue;
-  const menuDisabled = !!attachment || stopping || composerDisabled || (running && !canQueue);
   const dock = (
     <section
       aria-label="Composer"
@@ -1429,9 +1417,9 @@ export function IqChat({
           onDropFile={(file) => {
             if (!attachBlocked) setAttachment(file);
           }}
-          attachment={attachment ? attachmentProps() : undefined}
+          attachment={attachProps ?? undefined}
           onQueue={canQueue ? queueMessage : undefined}
-          queueTray={queueTray}
+          queueTray={queue && { queue, disabled: queueBusy, onCancel, onResume }}
         />
         <CommandMenus
           listId={menuListId}
@@ -1439,7 +1427,7 @@ export function IqChat({
           cursorPos={cursorPos}
           pickedTopics={pickedTopics}
           pickedSkills={pickedSkills}
-          disabled={menuDisabled}
+          disabled={!!attachment || stopping || composerDisabled || (running && !canQueue)}
           actionRef={menuActionRef}
           onMenuStateChange={setMenuState}
           onPick={handlePick}
@@ -1513,7 +1501,7 @@ export function IqChat({
           {privateActions}
           <div ref={scrollEndRef} />
         </div>
-        {(!sessionPending || inlineCreated) && dock}
+        {(!sessionPending || sessionId === justCreatedId) && dock}
       </div>
       <InspectorPane
         id={inspectorId}
@@ -1530,6 +1518,7 @@ export function IqChat({
       {session && (
         <SessionPoller
           session={session}
+          retryReload={syncedValue?.id === session.id && !syncedValue.ok}
           onToolEvents={(events) => {
             setLiveTools((previous) => [...previous, ...events]);
           }}

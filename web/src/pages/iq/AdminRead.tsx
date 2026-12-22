@@ -55,7 +55,7 @@ export function AdminRead(p: { sessionId: string; readOnly?: boolean }) {
   if (notFound) return <PageNotFound readOnly={readOnly} />;
   const iqOffDetail = iqOff ? iqOffReason(iqOff.reason) : null;
   return (
-    <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6">
+    <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6 p-6">
       <header className="cs-ops-header items-center">
         <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">IQ</h1>
         {loaded && (

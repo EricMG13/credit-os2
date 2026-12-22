@@ -1,4 +1,4 @@
-import { call } from "./api";
+import { call, callStatus } from "./api";
 
 export type SkillItem = {
   id: string;
@@ -115,7 +115,7 @@ export const recordViewFirst = (s: string, b: VfReq) =>
   post<{ id: number; point: ViewFirstPoint }>(u(s, "view-first"), b);
 export const planChain = (s: string, b: ChainReq) => post<ChainPlanReply>(u(s, "chains/plan"), b);
 export const startChain = (s: string, b: ChainReq & { acceptPrivate?: boolean }) =>
-  post<ChainReply>(u(s, "chains"), b);
+  callStatus<ChainReply>(u(s, "chains"), { method: "POST", headers: hdr, body: JSON.stringify(b) });
 export const listChains = (s: string, signal?: AbortSignal) =>
   call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
 type ContReq = {

@@ -11,10 +11,9 @@ const review = "earnings-refresh";
 const draft = "draft-run";
 const stepPrompt = "Review maturities";
 const editedPrompt = "Review next year's maturities";
-const question = { name: "Question" };
 const click = async (name: string | RegExp) =>
   fireEvent.click(await screen.findByRole("button", { name }));
-const box = () => screen.getByRole("textbox", question);
+const box = () => screen.getByRole("textbox", { name: "Question" });
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const posts = (path: string) =>
   vi
@@ -87,7 +86,7 @@ it.each(scenarios)("routes and preserves the correct prompt for %s", async (scen
   });
   const view = render(<IqChat sessionId={sid} />);
   if (scenario !== "retry") {
-    const editor = await screen.findByRole("textbox", question);
+    const editor = await screen.findByRole("textbox", { name: "Question" });
     for (const skillId of scenario === direct || scenario === draft ? [scenario] : skills) {
       await pick("/", skillId);
     }
@@ -138,8 +137,7 @@ it.each(["public", "private", "cancel"])("retains the pre-turn draft (%s)", asyn
     return H.jsonReply({ error: mode === "private" ? "label_would_rise" : "upload_failed" }, 409);
   });
   const navigate = vi.fn((path: string) => {
-    const sessionId = path === "/iq" ? undefined : sid;
-    view.rerender(<IqChat sessionId={sessionId} navigate={navigate} />);
+    view.rerender(<IqChat sessionId={path === "/iq" ? undefined : sid} navigate={navigate} />);
   });
   const view = render(<IqChat navigate={navigate} />);
   await pick("@Ex", "Example P");
