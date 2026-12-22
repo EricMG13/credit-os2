@@ -1858,6 +1858,16 @@ def call_codex(
     return answer
 
 
+def _warn_stderr(message: str) -> None:
+    """Write a shutdown warning without letting a broken stderr pipe abort child cleanup."""
+    try:
+        print(message, file=sys.stderr)
+    except OSError:
+        # Best-effort shutdown logging: a broken or closed stderr must never abort killing
+        # remaining children.
+        pass
+
+
 def _kill_group(child: subprocess.Popen[bytes]) -> None:
     """Kill Codex's descendants too: it leads its own session, so its group is its tree."""
     pid = getattr(child, "pid", None)
@@ -1868,7 +1878,7 @@ def _kill_group(child: subprocess.Popen[bytes]) -> None:
         except ProcessLookupError:
             pass  # the group is already gone: nothing left to kill
         except PermissionError as error:  # e.g. a zombie group: the caller still kills the child
-            print(f"host Codex driver: group kill refused: {error}", file=sys.stderr)
+            _warn_stderr(f"host Codex driver: group kill refused: {error}")
 
 
 @dataclass
@@ -2073,11 +2083,14 @@ class Driver:
         with self._lock:
             for child in self._children:
                 if child.returncode is None:
-                    _kill_group(child)  # its own session: reaches its tests and shells too
+                    try:
+                        _kill_group(child)  # its own session: reaches its tests and shells too
+                    except OSError as error:
+                        _warn_stderr(f"host Codex driver: group kill failed: {error}")
                     try:
                         child.kill()
                     except OSError as error:
-                        print(f"host Codex driver: child kill failed: {error}", file=sys.stderr)
+                        _warn_stderr(f"host Codex driver: child kill failed: {error}")
 
     def _stop_batch(self, futures: Sequence[Future[None]]) -> None:
         # Also close the gates when cleanup starts from a non-signal exception.

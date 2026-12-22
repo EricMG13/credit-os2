@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import signal
 from dataclasses import dataclass
@@ -63,9 +64,45 @@ def test_carry_rolls_back_a_file_whose_identity_read_fails(layout, tmp_path, mon
         return real(path)
 
     monkeypatch.setattr(submissions, "_identity", failing)
-    with pytest.raises((Refused, OSError)):
+    with pytest.raises(OSError, match="sealed"):
         submissions.carry(layout, sid, src)
     assert _held(layout, sid) == {}
+
+
+def test_carry_cleans_up_placed_file_and_empty_dir_when_identity_raises_keyboard_interrupt(
+    layout, tmp_path, monkeypatch
+):
+    src = _source(tmp_path, **{"a.txt": b"one", "newdir/b.txt": b"two"})
+    sid = new(layout)
+    real = submissions._identity
+
+    def interrupt_on_second(path):
+        if path.name == "b.txt":
+            raise KeyboardInterrupt("stop")
+        return real(path)
+
+    monkeypatch.setattr(submissions, "_identity", interrupt_on_second)
+    with pytest.raises(KeyboardInterrupt, match="stop"):
+        submissions.carry(layout, sid, src)
+    assert _held(layout, sid) == {}
+    assert not (submissions.files_folder(layout, sid) / "newdir").exists()
+
+
+def test_carry_rolls_back_legacy_folder_using_stored_name(layout, tmp_path, monkeypatch):
+    stem = "Annual Report and Consolidated Financial Statements for the year ended 31 December "
+    raw_folder = f"{stem}2023 - Final"
+    legacy = submissions.safe_name(raw_folder)
+    sid = new(layout)
+    submissions.add_file(layout, sid, f"{legacy}/existing.txt", io.BytesIO(b"keep"), 4)
+    src = _source(tmp_path, **{f"{raw_folder}/results.txt": b"NEW"})
+
+    def failing_touch(_folder):
+        raise OSError("disk read-only")
+
+    monkeypatch.setattr(submissions, "_touch", failing_touch)
+    with pytest.raises(OSError, match="disk read-only"):
+        submissions.carry(layout, sid, src)
+    assert _held(layout, sid) == {f"{legacy}/existing.txt": 4}
 
 
 @pytest.mark.parametrize("exc", [OSError("disk read-only"), KeyboardInterrupt("stop")])
@@ -104,15 +141,19 @@ class _FakeChild:
 
 
 def _interrupt_children(
-    monkeypatch, events: list[tuple[str, int, int]], *children: _FakeChild
+    monkeypatch,
+    events: list[tuple[str, int, int]],
+    *children: _FakeChild,
+    on_killpg=None,
 ) -> None:
     from tools import host_codex_driver as driver
 
-    monkeypatch.setattr(
-        driver.os,
-        "killpg",
-        lambda pgid, sig: events.append(("killpg", pgid, sig)),
-    )
+    def fake_killpg(pgid, sig):
+        events.append(("killpg", pgid, sig))
+        if on_killpg is not None:
+            on_killpg(pgid, sig)
+
+    monkeypatch.setattr(driver.os, "killpg", fake_killpg)
     state = driver.Driver.__new__(driver.Driver)
     state._lock, state._children = driver.Lock(), set(children)
     state._interrupt()
@@ -123,9 +164,10 @@ def test_interrupt_kills_the_codex_childs_own_group_never_the_drivers(monkeypatc
     events: list[tuple[str, int, int]] = []
     child = _FakeChild(pid=os.getpid() + 100000, events=events)
     shell = _FakeChild(pid=os.getpgrp(), events=events)
-    _interrupt_children(monkeypatch, events, child, shell)
+    reaped = _FakeChild(pid=os.getpid() + 100003, events=events, returncode=0)
+    _interrupt_children(monkeypatch, events, child, shell, reaped)
     assert [(p, s) for k, p, s in events if k == "killpg"] == [(child.pid, signal.SIGKILL)]
-    assert child.killed == 1 and shell.killed == 1
+    assert child.killed == 1 and shell.killed == 1 and reaped.killed == 0
     killpg_idx = events.index(("killpg", child.pid, signal.SIGKILL))
     assert killpg_idx < events.index(("kill", child.pid, 0))
 
@@ -141,3 +183,42 @@ def test_interrupt_continues_killing_remaining_children_on_oserror(monkeypatch, 
         ("killpg", survivor.pid, signal.SIGKILL),
     }
     assert "already exited" in capsys.readouterr().err
+
+
+def test_interrupt_continues_killing_remaining_children_when_killpg_raises_oserror(
+    monkeypatch, capsys
+):
+    failing = _FakeChild(pid=os.getpid() + 100001)
+    survivor = _FakeChild(pid=os.getpid() + 100002)
+    events: list[tuple[str, int, int]] = []
+
+    def fail_first_killpg(pgid, _sig):
+        if pgid == failing.pid:
+            raise OSError("unexpected group error")
+
+    _interrupt_children(monkeypatch, events, failing, survivor, on_killpg=fail_first_killpg)
+    assert failing.killed == 1 and survivor.killed == 1
+    assert ("killpg", survivor.pid, signal.SIGKILL) in events
+    assert "unexpected group error" in capsys.readouterr().err
+
+
+def test_interrupt_ignores_broken_stderr_pipe_during_shutdown_warnings(monkeypatch):
+    from tools import host_codex_driver as driver
+
+    class _BrokenStderr:
+        def write(self, _text: str) -> int:
+            raise BrokenPipeError("broken pipe")
+
+    refused = _FakeChild(pid=os.getpid() + 100001)
+    failing = _FakeChild(pid=os.getpid() + 100002, kill_error=OSError("already exited"))
+    survivor = _FakeChild(pid=os.getpid() + 100003)
+    events: list[tuple[str, int, int]] = []
+
+    def refuse_killpg(pgid, _sig):
+        if pgid == refused.pid:
+            raise PermissionError("zombie group")
+
+    monkeypatch.setattr(driver.sys, "stderr", _BrokenStderr())
+    _interrupt_children(monkeypatch, events, refused, failing, survivor, on_killpg=refuse_killpg)
+    assert refused.killed == 1 and failing.killed == 1 and survivor.killed == 1
+    assert ("killpg", survivor.pid, signal.SIGKILL) in events

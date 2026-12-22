@@ -334,7 +334,9 @@ def test_interrupt_stops_only_started_children_and_never_relaunches(
         try:
             real_killpg(pgid, sig)
         except (ProcessLookupError, PermissionError):
-            pass  # the group is already gone (the child was reaped): nothing to kill
+            # Runs on each killpg call: ProcessLookupError when the group is gone/reaped,
+            # or PermissionError on macOS when the leader is an unreaped zombie group.
+            pass
 
     def interrupt_batch_wait(*args, **kwargs):
         nonlocal interrupted
