@@ -279,6 +279,18 @@ export function SnapshotApp({
     [traceById, onTrace, effectiveMode],
   );
   const unsaved = useMemo(() => JSON.stringify(analyst) !== savedJson, [analyst, savedJson]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [unsaved]);
+
   const modelSuffix = edited > 0 ? ` · ${String(edited)} edited` : "";
   const counts: Record<SnapshotTabId, string> = {
     snapshot: String(payload.recommendations.portfolios.length),
