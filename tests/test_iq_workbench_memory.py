@@ -357,9 +357,8 @@ def test_exact_context_fit_and_post_sent_transaction(
     detail = _j(case, f"GET /sessions/{session_id}")
     assert detail["memoryNotice"] == {"activeCount": 1, "privatePartExists": False}
     stale = _j(case, endpoint, {"rev": rev + 1, "text": text}, 409)
-    assert stale["error"] == "revision_conflict" and stale["current"]["memoryNotice"] == (
-        detail["memoryNotice"]
-    )
+    assert stale["error"] == "revision_conflict"
+    assert stale["current"]["memoryNotice"] == detail["memoryNotice"]
     refused = _j(case, endpoint, {"rev": rev, "text": text + "x"}, 413)
     assert refused["error"] == "will_not_fit"
     monkeypatch.setattr(iq_chat, "_check_seat", lambda *_: None)
