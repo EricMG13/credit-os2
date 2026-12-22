@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from deploy_vii.registry import is_audit_id
 from deploy_workflow.credit_os_chips import module_names
+from deploy_workflow.owners import cp2g, cpos_forecast
 from proof import DUMMY_KEY
 from proof.admission import (
     AGREEMENT,
@@ -166,6 +167,44 @@ def _carry_basis(findings: str, context: dict[str, Any]) -> str:
     return findings[: found.start(1)] + joined + findings[found.end(1) :]
 
 
+def _layer1_declined_block() -> str:
+    reason = "Synthetic fixture declines layer-1 forecast."
+    driver = {
+        "values": [None, None, None],
+        "category": "Analyst Interpretation",
+        "rationale": "Declined in synthetic fixture.",
+        "limitation": None,
+    }
+    inputs = {
+        "schema_version": "cpos-forecast-inputs/1",
+        "base": {key: {"amount": None, "reason": reason} for key in cp2g.OPERAND_METRIC},
+        "base_drivers": {key: driver for key in cp2g.DRIVERS},
+        "downside_shock": None,
+        "years": [
+            {"year": year, "start": f"{year - 1}-10-01", "end": f"{year}-09-30"}
+            for year in range(2025, 2028)
+        ],
+        "scope_limits": [reason],
+    }
+    return f"{cpos_forecast.HEADING}\n\n```json\n{json.dumps(inputs)}\n```\n"
+
+
+def _maybe_layer1_decline(module: str, findings: str, context: dict[str, Any]) -> str:
+    run = context.get("run", {})
+    pathway = run.get("pathway")
+    requested = tuple(run.get("requested_modules", ()))
+    layer1_pathways = {None, "earnings_update", "relative_value", "portfolio_decision", "custom"}
+    if (
+        module == "CP-1"
+        and cpos_forecast.HEADING not in findings
+        and pathway in layer1_pathways
+        and "CP-2G" not in requested
+    ):
+        decline = _layer1_declined_block()
+        return findings.replace("\n## Calculations", f"\n{decline}\n## Calculations", 1)
+    return findings
+
+
 def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -> str:
     """The synthetic reply for one module: its canned handoff. In a run that declares no legal
     documents (``gated``), CP-4 gets the blocked handoff its source gate requires and CP-3, which
@@ -204,6 +243,7 @@ def canned_handoff(context: dict[str, Any], case: str, *, gated: bool = False) -
         findings = findings.replace(
             "\n## Calculations", f"\n{capital_structure()}\n## Calculations", 1
         )
+    findings = _maybe_layer1_decline(module, findings, context)
     front: tuple[str, ...] = BLOCKED_FRONT if blocked else ()
     if not blocked and findings.startswith("---\n"):
         # A proof variant's own front matter goes to the top of the handoff, above `# CP-n`.

@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, TypedDict, Unpack, cast
@@ -263,6 +264,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     FORECAST_BLOCK,
     H2_RULE,
     LAYER1_FORECAST_BLOCK,
+    LAYER1_FORECAST_CHECK_PIN,
     MAP_TEXT_RULE,
     PEER_PACK_BLOCK,
     PEER_READER_BLOCK,
@@ -2839,6 +2841,34 @@ def _marked_ocr(line: str) -> bool:
     return BASIS_OCR in (item.strip() for item in items)
 
 
+def _ocr_marks(segment: str) -> tuple[bool, list[tuple[int, int]]]:
+    """Return a whole-segment mark and the offsets of marked items inside parentheses."""
+    if "(" not in segment or segment.strip().startswith(BASIS_LINE):
+        return _marked_ocr(segment), []
+    groups: list[tuple[int, int]] = []
+    stack: list[tuple[int, list[tuple[int, int]]]] = []
+    item_start = 0
+    for token in re.finditer(r"[()]|; ", segment):
+        if token[0] == "(":
+            stack.append((token.end(), []))
+        elif token[0] == ")" and stack:
+            start, items = stack.pop()
+            items.append((start, token.start()))
+            for previous, (start, end) in pairwise(items):
+                if segment[start:end].strip() == BASIS_OCR:
+                    groups.append(previous)
+        elif token[0] == "; ":
+            if stack:
+                start, items = stack[-1]
+                items.append((start, token.start()))
+                stack[-1] = (token.end(), items)
+                continue
+            if segment[item_start : token.start()].removesuffix(".").strip() == BASIS_OCR:
+                return True, []
+            item_start = token.end()
+    return segment[item_start:].rstrip().removesuffix(".").strip() == BASIS_OCR, groups
+
+
 def _table_cells(line: str) -> list[str]:
     inner = line.strip()[1:]
     if inner.endswith("|") and not inner.endswith("\\|"):
@@ -2882,6 +2912,16 @@ def _ocr_segments(
             yield cell, row_src if col_index > 0 else None
 
 
+def _citation_ends(segment: str, index: KeyIndex) -> dict[int, int]:
+    """Map each `scan()` citation start offset in `segment` to its regex match end."""
+    ends: dict[int, int] = {}
+    for match in index.pattern.finditer(segment):
+        spelled = match.groupdict().get("key")
+        offset = len(spelled) - len(spelled.lstrip()) if isinstance(spelled, str) else 0
+        ends[match.start() + offset] = match.end()
+    return ends
+
+
 def _scan_ocr_segment(
     segment: str,
     index: KeyIndex,
@@ -2889,15 +2929,20 @@ def _scan_ocr_segment(
     row_src: str | None,
     flagged: dict[tuple[str, int], None],
 ) -> None:
-    if _marked_ocr(segment):
+    marked, groups = _ocr_marks(segment)
+    if marked:
         return
+    ends = _citation_ends(segment, index) if groups else {}
     row_key = Resolved(row_src, None, row_src) if row_src else None
-    for _, loc in scan(segment, index, row_key=row_key):
+    for pos, loc in scan(segment, index, row_key=row_key):
         if loc["kind"] != "issuer_page":
             continue
         target = loc["source"]
         first = loc["page"]
         if target is None or first is None or target not in ocr_pages:
+            continue
+        end_pos = ends.get(pos, pos + 1)
+        if any(start < end_pos <= end for start, end in groups):
             continue
         span = range(first, (loc["page_end"] or first) + 1)
         flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}
@@ -3159,6 +3204,27 @@ def _base_operand_issue(message: str, name: str) -> str:
     )
 
 
+def _layer1_forecast_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
+    pin = f"{LAYER1_FORECAST_CHECK_PIN}. ".encode()
+    if not (instructions.startswith(pin) or (b"\n\n" + pin) in instructions):
+        return ()
+    decline = (
+        "To decline, set all seven drivers' values to [null, null, null] and give a reason "
+        "in scope_limits."
+    )
+    try:
+        cpos_forecast.require_layer1_acceptance(text)
+    except cpos_forecast.BaseOperandError as error:
+        return tuple(
+            f"{_base_operand_issue(message, key)} {decline}" for key, message in error.problems
+        )
+    except ValueError as error:
+        message = str(error).removesuffix(".")
+        return (f"Forecast inputs: {message}. Correct the block. {decline}",)
+    return ()
+
+
 def _forecast_issues(
     task: HandoffTask,
     text: str,
@@ -3170,7 +3236,7 @@ def _forecast_issues(
     back for repair here, not dropped after payment. Declining (all null) stays the method's call
     and is accepted, so a model that cannot fix the block has a way to finish the run."""
     if task.module_id != "CP-2G" or "CP-1" not in task.handoffs:
-        return ()
+        return _layer1_forecast_issues(task, text) if task.module_id == "CP-1" else ()
     try:
         inputs = cpos_forecast.parse(
             text, task.handoffs["CP-1"].decode("utf-8"), require_lines=require_lines

@@ -125,8 +125,14 @@ def _thousands_cp1(context: dict, routes: list, unit: dict) -> str:
     return "\n".join(lines).replace("## Calculations", f"{block}\n## Calculations", 1)
 
 
-def _delivered(tmp_path: Path, unit: dict, run: Path | None = None) -> tuple[Path, dict]:
+def _delivered(
+    tmp_path: Path, unit: dict, monkeypatch: pytest.MonkeyPatch, run: Path | None = None
+) -> tuple[Path, dict]:
     """``run``: one folder both prepared and delivered into, as the service's runs are."""
+    if not unit:
+        pin = f"{cpos_launch.LAYER1_FORECAST_CHECK_PIN}. "
+        legacy_block = cpos_launch.LAYER1_FORECAST_BLOCK.removeprefix(pin)
+        monkeypatch.setattr(cpos_launch, "LAYER1_FORECAST_BLOCK", legacy_block)
     prepared = cpos_launch.prepare(
         context_file(tmp_path, "covenant_refinancing"),
         issuer_folder(tmp_path),
@@ -172,9 +178,9 @@ def _assert_published_in_millions(folder: Path) -> None:
 
 
 def test_defect_a_layer1_block_without_scale_over_thousands_is_not_published_unscaled(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder, completion = _delivered(tmp_path, {})
+    folder, completion = _delivered(tmp_path, {}, monkeypatch)
     if completion["cp_forecast_published"]:
         _assert_published_in_millions(folder)
         return
@@ -182,8 +188,10 @@ def test_defect_a_layer1_block_without_scale_over_thousands_is_not_published_uns
     assert not (folder / "forecast_exact.json").exists()
 
 
-def test_the_same_block_with_its_scale_is_published_in_millions(tmp_path: Path) -> None:
-    folder, completion = _delivered(tmp_path, {"scale": 1000, "currency": "USD"})
+def test_the_same_block_with_its_scale_is_published_in_millions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, completion = _delivered(tmp_path, {"scale": 1000, "currency": "USD"}, monkeypatch)
     assert completion["cp_forecast_published"] is True, completion["forecast_failure"]
     _assert_published_in_millions(folder)
 
@@ -197,7 +205,7 @@ def test_the_library_run_states_why_its_model_was_withheld(
     monkeypatch.setattr(library_index, "ANSWERED", library_index.ANSWERED | {"synthetic"})
     engine = tmp_path / "engine"
     (engine / "runs").mkdir(parents=True)
-    _, completion = _delivered(tmp_path, unit, engine / "runs" / "20250401-090000-01")
+    _, completion = _delivered(tmp_path, unit, monkeypatch, engine / "runs" / "20250401-090000-01")
     assert update_library.update_library(engine, write_legacy_data_js=True).excluded == []
     data = (engine / "library" / "data.js").read_text(encoding="utf-8")
     payload = data.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";")

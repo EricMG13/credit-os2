@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — PDF/CLI forecast, snapshot & OCR citations (#1234; base `4d3a2a9e1`, D-PDF-01, D-PDF-02, D-PDF-04)
+
+- **Scope:** `S3` `#1234` (`fix/forecast-snapshot-ocr-citations`, 798 lines prior): signed `tax_wc_pct_revenue` in `[-1, 1]` (`D-PDF-01`), paragraph-anchored `LAYER1_FORECAST_CHECK_PIN` (`D-PDF-02`, `docs/rulings/2026-12-21-layer1-forecast-acceptance.md`), PDF RV skip, paired register tags, and scoped OCR citations. Reconciled with `origin/main` `4d3a2a9e1` via merge commit (prior head `04c9fca11`).
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-c569d0e7-r2` (`D-PDF-04`, Gemini + Codex only); Combined Pass 1 (`s3-pr-rerev3-a1`, Astra high) & Pass 2 (`s3-pr-rerev3-b1-native`, Neon `mx-architect`) PASS (`0H/0M/0L`); `s4-air-canada-5pdf-retest-proof` passed. Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `04c9fca11`; reconciled merge head awaits `checks.yml` 14/14.
+- `task=pdf-s3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=6 gates-first-pass=n` (PR #1234; `s3-fix1..2` + `s3-prfix-a1..a4` builder attempts in `dev.sqlite`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
+
 ## 2026-12-22 — Tavily-only web search Wave 1 (#1227; base `643263670`, D-TLS-DIFF-WAIVER, D-TLS-FIX3-APPROVED)
 
 - **Scope:** `S1` `#1227` (`dev/tls-w1-s1`, sensitive + analyst-visible): Tavily-only host web search (`POST https://api.tavily.com/search`), complete Brave Search removal, `TAVILY_API_KEY`/`tvly-` redaction, `CREDIT_OS_TAVILY_SEARCH_DEPTH` default `"basic"`, `D-TLS-S1-NO-ECHO`, and updated Start Run / News UI disclosures (`docs/rulings/2026-12-21-tavily-only-web-search.md`). Reconciled with `origin/main` `643263670` via merge commit (prior head `238c626f8`).
