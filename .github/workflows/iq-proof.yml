@@ -26,6 +26,7 @@ on:
       - 'web/src/pages/connected/start/intake.ts'
       - 'web/src/pages/connected/report/overview/AnalystViewRow.tsx'
       - 'react_frontend/iq*.py'
+      - 'src/deploy_workflow/iq/**'
       - '.github/workflows/iq-proof.yml'
 
 concurrency:
@@ -173,6 +174,7 @@ jobs:
               web/src/pages/connected/{ConnectedApp.tsx,StartRun.tsx,start/intake.ts} \
               web/src/pages/connected/report/overview/AnalystViewRow.tsx \
               'react_frontend/iq*.py' \
+              src/deploy_workflow/iq \
               .github/workflows/iq-proof.yml > "$tmp_diff"
             while IFS= read -r -d '' rel; do
               [[ -n "$rel" ]] || continue
@@ -273,7 +275,7 @@ jobs:
             node "web/scripts/$SCRIPT"
           done
       - name: verify IQ workbench storage and recovery
-        if: contains(steps.select.outputs.scripts, 'iq-proof-workbench.mjs')
+        if: ${{ !cancelled() && steps.select.outputs.has_scripts == 'true' }}
         run: |
           timeout 300 uv run --locked pytest -q tests/test_iq_workbench_{skills,tools,memory,queue}.py
       - name: verify no symlinks in proof-artifacts

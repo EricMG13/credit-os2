@@ -35,7 +35,6 @@ function allowHttp(status, path) {
   return (url, text) => text.startsWith(prefix) && path.test(url);
 }
 let allowedConsole = () => false;
-
 async function withAllowedConsole(predicate, fn) {
   allowedConsole = predicate;
   try {
@@ -44,7 +43,6 @@ async function withAllowedConsole(predicate, fn) {
     allowedConsole = () => false;
   }
 }
-
 async function checkNoSpendDollars(page, allowFigures = []) {
   let text = await page.locator("body").innerText();
   for (const value of allowFigures) {
@@ -53,27 +51,22 @@ async function checkNoSpendDollars(page, allowFigures = []) {
   }
   assert.doesNotMatch(text, /[$£€]|\bUSD\b/iu);
 }
-
 async function shot(page, name, allowFigures = []) {
   if (new URL(page.url()).pathname.startsWith("/iq")) await checkNoSpendDollars(page, allowFigures);
   await park(page);
   await artifacts.capture(page, name);
 }
-
 async function openIq(page, url = new URL("/iq", server.endpoint).href) {
   await page.goto(url);
   await park(page);
   await heading(page).waitFor();
 }
-
 async function noOverflow(page) {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 }
-
 async function selectTab(page, name) {
   await inspector(page).getByRole("tab", { name, exact: true }).click();
 }
-
 async function checkInspectorTabs(page) {
   const toggle = btn(page, "Inspector");
   await toggle.press("Enter");
@@ -87,13 +80,20 @@ async function checkInspectorTabs(page) {
   await inspector(page).waitFor({ state: "hidden" });
   assert.equal(await toggle.evaluate((el) => el === document.activeElement), true);
 }
-
 async function checkComposerOutline(page) {
   await question(page).focus();
-  const width = await question(page).evaluate((el) => getComputedStyle(el.form).outlineWidth);
+  const [width, color, expected] = await question(page).evaluate(({ form }) => {
+    const { outlineWidth, outlineColor } = getComputedStyle(form);
+    const forced = matchMedia("(forced-colors: active)").matches;
+    form.style.outlineColor = forced ? "Highlight" : "var(--cs-accent)";
+    const resolved = getComputedStyle(form).outlineColor;
+    form.style.removeProperty("outline-color");
+    return [outlineWidth, outlineColor, resolved];
+  });
   assert.equal(width, "2px");
+  assert.notEqual(color, "rgba(0, 0, 0, 0)");
+  assert.equal(color, expected);
 }
-
 async function noRawWorkflowLabels(page) {
   const pane = inspector(page);
   const rawLabel = /\bid:|earnings_update/u;
@@ -112,10 +112,9 @@ async function fresh(page) {
   await side.getByRole("searchbox", { name: "Search chats" }).waitFor();
   const welcome = page.locator("section").filter({ hasText: "What are you researching?" });
   await btn(welcome, "Example P").waitFor();
-  assert.equal(await welcome.getByRole("button").first().innerText(), "Example P");
   const chips = welcome.getByRole("button");
-  const starterRows = await chips.evaluateAll((els) => els.map((el) => el.offsetTop));
-  assert.equal(new Set(starterRows).size, 1);
+  assert.equal(await chips.first().innerText(), "Example P");
+  assert.equal(await chips.evaluateAll((els) => new Set(els.map((el) => el.offsetTop)).size), 1);
   const composer = region(page, "Composer");
   for (const name of ["Skills", "Topics", "Attach file", "Send"]) {
     await btn(composer, name).waitFor();
@@ -152,43 +151,34 @@ async function fresh(page) {
   await page.setViewportSize(wide);
   await side.waitFor();
 }
-
 function menu(page, kind) {
   return page.getByRole("listbox", { name: kind === "@" ? "Matching topics" : "Stage skills" });
 }
-
 async function pick(page, token, name) {
   await question(page).fill(token);
   await menu(page, token[0]).getByRole("option", { name }).first().click();
 }
-
 async function send(page, text) {
   await question(page).fill(text);
   await btn(page, "Send").click();
 }
-
 async function done(page, text) {
   await has(page, text);
   await page.getByText(running, { exact: true }).waitFor({ state: "hidden" });
 }
-
 async function detail(page) {
   const res = await page.request.get(sessionApi(sessionId(page)));
   assert.equal(res.status(), 200);
   return res.json();
 }
-
 function accounting(db, id) {
-  const select =
-    "SELECT s.context_bytes AS total, c.recorded_base_bytes AS base, " +
-    "(SELECT count(*) FROM turn_inputs t JOIN messages m ON m.id = t.message_id " +
-    "WHERE m.session_id = s.id) AS turns, " +
-    "(SELECT count(*) FROM signal_carry " +
-    "WHERE holder_kind = 'session' AND holder_id = s.id) AS carried " +
-    "FROM sessions s JOIN session_context_state c ON c.session_id = s.id WHERE s.id = ?";
+  const select = `SELECT s.context_bytes AS total, c.recorded_base_bytes AS base,
+    (SELECT count(*) FROM turn_inputs t JOIN messages m ON m.id = t.message_id
+      WHERE m.session_id = s.id) AS turns,
+    (SELECT count(*) FROM signal_carry WHERE holder_kind = 'session' AND holder_id = s.id) carried
+    FROM sessions s JOIN session_context_state c ON c.session_id = s.id WHERE s.id = ?`;
   return db.prepare(select).get(id);
 }
-
 function prepared(db, messageId) {
   return db.prepare("SELECT * FROM turn_inputs WHERE message_id = ?").get(messageId);
 }
@@ -300,16 +290,19 @@ async function structured(page, db) {
   await shot(page, "wb-3-structured-tools", [figure]);
   return page.url();
 }
-
-async function attachment(page) {
-  await openIq(page);
+async function chooseAttachment(page, name) {
   await btn(region(page, "Composer"), "Attach file").click();
   const dialog = page.getByRole("dialog", { name: "Add a file" });
   await dialog.getByLabel("Attach file", { exact: true }).setInputFiles({
-    name: "workbench.txt",
+    name,
     mimeType: "text/plain",
-    buffer: Buffer.from("Public covenant notes.\n"),
+    buffer: Buffer.from("Covenant notes for " + name + "\n"),
   });
+  return dialog;
+}
+async function attachment(page) {
+  await openIq(page);
+  const dialog = await chooseAttachment(page, "workbench.txt");
   assert.equal(await btn(dialog, "Attach").isDisabled(), true);
   await dialog.getByRole("radio", { name: "Public file", exact: true }).check();
   const uploaded = page.waitForResponse(matchResponse("/files"));
@@ -330,6 +323,15 @@ async function attachment(page) {
   assert.equal((await unmarked.json()).error, "unmarked");
   await shot(page, "wb-4-attach-inspector");
 }
+async function privateAttachment(page) {
+  const dialog = await chooseAttachment(page, "private-notes.txt");
+  await dialog.getByRole("radio", { name: "Private file", exact: true }).check();
+  await btn(dialog, "Attach").click();
+  const elevation = page.getByRole("dialog", { name: "Make this chat private?" });
+  await btn(elevation, "Turn this chat private").click();
+  await has(page.locator("main header"), "Private");
+  await has(inspector(page), "private-notes.txt");
+}
 
 async function queue(page) {
   const tray = region(page, "Queued follow-ups");
@@ -337,29 +339,26 @@ async function queue(page) {
   await has(page, "Working on");
   const { id, rev } = await detail(page);
   assert.equal(await btn(page, "Send").isDisabled(), true);
-  const refused = await withAllowedConsole(allowHttp(409, /\/messages$/u), () =>
-    post(page, sessionApi(id, "/messages"), { rev, text: "Overlap" }),
-  );
+  const refused = await post(page, sessionApi(id, "/messages"), { rev, text: "Overlap" });
   assert.equal(refused.status(), 409);
   assert.equal((await refused.json()).error, "answer_running");
-  const skill = await withAllowedConsole(allowHttp(400, /\/queue$/u), () =>
-    post(page, sessionApi(id, "/queue"), { text: "Queue a skill", skillIds: ["frame-question"] }),
-  );
-  assert.equal(skill.status(), 400);
+  const skill = { text: "Queue a skill", skillIds: ["frame-question"] };
+  assert.equal((await post(page, sessionApi(id, "/queue"), skill)).status(), 400);
   await question(page).fill("Cancel this follow-up");
   await btn(page, "Queue").click();
   await has(tray, "Cancel this follow-up");
   await tray.getByRole("button", { name: /^Cancel follow-up/u }).click();
   await tray.waitFor({ state: "hidden" });
+  await pick(page, "@ExP", /Example P/u);
   await question(page).fill("Check maturities next");
   const queued = page.waitForResponse(matchResponse("/queue"));
   await btn(page, "Queue").click();
   assert.equal((await queued).status(), 201);
   await has(tray, "Check maturities next");
-  await tray.getByRole("button", { name: /^Cancel follow-up/u }).waitFor();
   await shot(page, "wb-5-queue-tray");
   server.release("wb-slow");
   await done(page, "Maturities wall peaks in 2029.");
+  assert.equal((await detail(page)).messages.at(-1).pins[0]?.key, "id:xp");
   await send(page, "Second slow turn");
   await has(page, "Partial");
   await question(page).fill("Resume after stop");
@@ -367,7 +366,6 @@ async function queue(page) {
   await has(tray, "Resume after stop");
   await btn(page, "Stop").click();
   await has(tray, "Queue paused");
-  await btn(tray, "Resume queue").waitFor();
   server.release("wb-stop");
   await btn(tray, "Resume queue").click();
   await done(page, "Queued follow-up resumed cleanly.");
@@ -418,9 +416,8 @@ async function memory(page, db) {
   // An unprepared prompt would fit the fixture's 8 KiB above its system and tool baseline.
   const charsThatFit = Math.floor((prior.base + 8192 - prior.total) / 2);
   assert.ok(charsThatFit > 0);
-  const refused = await withAllowedConsole(allowHttp(413, /\/messages$/u), () =>
-    post(page, sessionApi(id, "/messages"), { rev, text: "é".repeat(charsThatFit) }),
-  );
+  const text = "é".repeat(charsThatFit);
+  const refused = await post(page, sessionApi(id, "/messages"), { rev, text });
   assert.equal(refused.status(), 413);
   assert.equal((await refused.json()).error, "will_not_fit");
   assert.deepEqual(accounting(db, id), prior);
@@ -457,31 +454,40 @@ async function draftPrefill(page) {
   await has(draft, "Example Z");
   await has(draft, "Earnings update");
   await noRawWorkflowLabels(page);
-  const start = draft.getByRole("link", { name: "Open Start run", exact: true });
-  const url = new URL(await start.getAttribute("href"), server.endpoint);
+  const startLink = draft.getByRole("link", { name: "Open Start run", exact: true });
+  const url = new URL(await startLink.getAttribute("href"), server.endpoint);
   assert.equal(url.pathname, "/start");
   assert.equal(url.searchParams.get("issuer"), "name:Example Z");
   assert.equal(url.searchParams.get("purpose"), "earnings_update");
-  const lookupPath = "/run-drafts/" + url.searchParams.get("draft");
   const conflict = new URL(url);
   conflict.searchParams.set("issuer", "name:Wrong Issuer");
   conflict.searchParams.set("purpose", "lite_credit_assessment");
-  const issuer = page.getByLabel("Issuer name", { exact: true });
-  const date = page.getByLabel("As-of date", { exact: true });
-  const purpose = page.getByRole("radio", { name: "Earnings Update", exact: true });
-  for (const target of [url, conflict]) {
-    const lookup = page.waitForResponse(matchResponse(lookupPath, "GET"));
-    await page.goto(target.href);
-    assert.equal((await lookup).status(), 200);
-    assert.equal(await issuer.inputValue(), "Example Z");
-    assert.equal(await date.inputValue(), "");
-    assert.equal(await btn(page, "Submit run").count(), 0);
-    if (target === url) await shot(page, "wb-7-start-prefill");
-    await date.fill("2026-09-30");
-    await page.getByLabel("Documents", { exact: true }).setInputFiles(fileURLToPath(filing));
-    await btn(page, "Continue to purpose").click();
-    assert.equal(await purpose.isChecked(), true);
-    assert.equal(await btn(page, "Submit run").count(), 0);
+  const lookupDraft = matchResponse("/run-drafts/" + url.searchParams.get("draft"), "GET");
+  const [popup] = await Promise.all([page.context().waitForEvent("page"), startLink.click()]);
+  try {
+    await popup.waitForURL(url.href);
+    await popup.setViewportSize(wide);
+    const issuer = popup.getByLabel("Issuer name", { exact: true });
+    const date = popup.getByLabel("As-of date", { exact: true });
+    const purpose = popup.getByRole("radio", { name: "Earnings Update", exact: true });
+    for (const target of [url, conflict]) {
+      if (target === conflict) {
+        const lookup = popup.waitForResponse(lookupDraft);
+        await popup.goto(conflict.href);
+        assert.equal((await lookup).status(), 200);
+      }
+      assert.equal(await issuer.inputValue(), "Example Z");
+      assert.equal(await date.inputValue(), "");
+      assert.equal(await btn(popup, "Submit run").count(), 0);
+      if (target === url) await shot(popup, "wb-7-start-prefill");
+      await date.fill("2026-09-30");
+      await popup.getByLabel("Documents", { exact: true }).setInputFiles(fileURLToPath(filing));
+      await btn(popup, "Continue to purpose").click();
+      assert.equal(await purpose.isChecked(), true);
+      assert.equal(await btn(popup, "Submit run").count(), 0);
+    }
+  } finally {
+    await popup.close();
   }
 }
 
@@ -543,9 +549,8 @@ async function retry(page) {
   const payload = (await retried).request().postDataJSON();
   assert.equal(payload.text, "Frame the refinancing question");
   assert.deepEqual(payload.skillIds, first.skillIds);
-  const got = payload.topicIds;
   const expected = first.pins.map(({ key }) => key);
-  assert.deepEqual(got, expected);
+  assert.deepEqual(payload.topicIds, expected);
   assert.ok(payload.topicIds.length > 0);
   await done(page, "Ordinary retry kept the issuer and skill.");
 
@@ -598,19 +603,21 @@ async function audit(page, chatUrl) {
   assert.equal(await sources.getByRole("link").count(), 0);
   await shot(page, "wb-10-admin-audit", [figure]);
 }
-
-async function openPage(context, errors) {
+async function openPage(context) {
   const page = await context.newPage();
   await page.setViewportSize(wide);
-  page.on("pageerror", (error) => errors.push("pageerror: " + error.message));
-  page.on("console", (message) => {
+  return page;
+}
+function watchErrors(context, errors) {
+  context.on("weberror", (error) => errors.push("pageerror: " + error.error().message));
+  const fileElevation = allowHttp(409, /\/sessions\/[0-9a-f]{32}\/files$/u);
+  context.on("console", (message) => {
     if (message.type() !== "error") return;
     const url = message.location().url;
-    if (!allowedConsole(url, message.text())) {
+    if (!allowedConsole(url, message.text()) && !fileElevation(url, message.text())) {
       errors.push("console.error (" + url + "): " + message.text());
     }
   });
-  return page;
 }
 
 await using resources = new AsyncDisposableStack();
@@ -629,19 +636,20 @@ await owner.grantPermissions(["clipboard-read", "clipboard-write"]);
 const admin = await server.context(browser, "admin2");
 const guards = await Promise.all([installOfflineGuard(owner), installOfflineGuard(admin)]);
 const errors = [];
+for (const context of [owner, admin]) watchErrors(context, errors);
 await runGuarded(async () => {
-  const page = await openPage(owner, errors);
+  const page = await openPage(owner);
   await fresh(page);
   const structuredChat = await structured(page, db);
   await attachment(page);
   const attachedChat = page.url();
   await queue(page);
   await memory(page, db);
+  await privateAttachment(page);
   await draftPrefill(page);
   await failures(page, attachedChat);
   await retry(page);
-  await audit(await openPage(admin, errors), structuredChat);
+  await audit(await openPage(admin), structuredChat);
 }, guards);
-
 assert.deepEqual(errors, [], "Expected zero unexpected console or page errors");
 console.log("PASS iq-proof-workbench (" + artifacts.directory + ")");
