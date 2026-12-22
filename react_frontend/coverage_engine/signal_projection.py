@@ -11,7 +11,8 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from time import monotonic
+from random import SystemRandom
+from time import monotonic, sleep
 from typing import Any, Literal, NotRequired, TypedDict, Unpack
 
 from deploy_workflow.market_file import MarketIssuer
@@ -22,6 +23,7 @@ PROJECTION_RELATIVE_PATH = Path("_engine") / "coverage_signal_projection.json"
 CALLER_DEADLINE_SECONDS = 0.250
 INTERNAL_WAIT_CAP_SECONDS = 0.200
 SIGNAL_STATES = frozenset({"ok", "empty", "stale", "locked", "disconnected", "disabled"})
+WINDOWS_REPLACE_RETRY_MS = 1500
 type _State = Literal["ok", "empty", "stale", "locked", "disconnected", "disabled"]
 type _Payload = Mapping[str, Any]
 type _Load = Callable[[Path], SignalProjection | None] | None
@@ -31,6 +33,31 @@ _LOCKS_GUARD = threading.Lock()
 _PATH_LOCKS: dict[Path, threading.Lock] = {}
 _RESERVED: dict[Path, int] = {}
 _PUBLISHED: dict[Path, int] = {}
+_RETRY_JITTER = SystemRandom()
+
+
+def replace_atomic_windows_retry(
+    source: str | Path, target: Path, *, max_retry_ms: int = WINDOWS_REPLACE_RETRY_MS
+) -> None:
+    """Atomically replace a file with bounded retries on Windows access and sharing errors."""
+    deadline = monotonic() + max_retry_ms / 1000.0
+    backoff = 0.01
+    max_attempts = 100
+    for attempt in range(1, max_attempts + 1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError as exc:
+            # ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.
+            if getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            remaining = deadline - monotonic()
+            if attempt >= max_attempts or remaining <= 0:
+                raise
+            delay = min(_RETRY_JITTER.uniform(backoff / 2, backoff), remaining)
+            # Retry once after a sleep clipped to the remaining budget.
+            sleep(delay)
+            backoff = min(backoff * 2, 0.1)
 
 
 def _lock_for(path: Path) -> threading.Lock:
@@ -161,7 +188,7 @@ class SignalProjectionPublisher:
                     json.dump(data, handle)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(tmp, self._path)
+                replace_atomic_windows_retry(tmp, self._path)
             except BaseException:
                 Path(tmp).unlink(missing_ok=True)
                 raise

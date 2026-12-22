@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import queue
 import re
 import sqlite3
@@ -54,7 +53,6 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from random import SystemRandom
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, TypedDict, TypeVar, Unpack, cast
 from uuid import uuid4
@@ -73,7 +71,9 @@ from react_frontend.coverage_engine.authz import AuthzDenied, CoverageAuthorizer
 from react_frontend.coverage_engine.snapshot_store import SnapshotExpired
 
 from .coverage_engine.signal_projection import (
+    WINDOWS_REPLACE_RETRY_MS,
     SignalProjectionPublisher,
+    replace_atomic_windows_retry,
 )
 from .coverage_engine.signal_projection import (
     projection_path as legacy_projection_path,
@@ -296,29 +296,17 @@ def _existing_projection_current(
 
 
 def _write_projection_atomic(
-    projection_path: Path, candidate: Mapping[str, Any], *, max_retry_ms: int = 1500
+    projection_path: Path,
+    candidate: Mapping[str, Any],
+    *,
+    max_retry_ms: int = WINDOWS_REPLACE_RETRY_MS,
 ) -> None:
     """Publish one complete projection, retrying briefly on a sharing violation."""
     projection_path.parent.mkdir(parents=True, exist_ok=True)
     temp_path = projection_path.with_name(f".{projection_path.name}.{uuid4().hex}.tmp")
     try:
         temp_path.write_text(json.dumps(candidate, ensure_ascii=False), encoding="utf-8")
-        deadline = time.monotonic() + max_retry_ms / 1000.0
-        jitter = SystemRandom()
-        delay = 0.01
-        max_attempts = 100
-        for attempt in range(1, max_attempts + 1):
-            try:
-                os.replace(temp_path, projection_path)
-                return
-            except PermissionError:
-                remaining = deadline - time.monotonic()
-                if attempt == max_attempts or remaining <= 0:
-                    raise
-                time.sleep(min(jitter.uniform(delay / 2, delay), remaining))
-                if time.monotonic() >= deadline:
-                    raise
-                delay = min(delay * 2, 0.1)
+        replace_atomic_windows_retry(temp_path, projection_path, max_retry_ms=max_retry_ms)
     finally:
         temp_path.unlink(missing_ok=True)
 

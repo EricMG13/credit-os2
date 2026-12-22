@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import sqlite3
 import threading
@@ -10,7 +11,6 @@ from concurrent.futures import Future
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -19,6 +19,7 @@ import pytest
 from deploy_workflow.signal import store
 from deploy_workflow.signal.feeds import Entry
 from react_frontend import signal_host
+from react_frontend.coverage_engine import signal_projection
 from react_frontend.signal_host import SignalHost, reconcile_coverage_projection
 
 NOW = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
@@ -404,6 +405,12 @@ def test_host_close_cancels_queued_projection_work_without_waiting(tmp_path: Pat
     assert host._freshness_executor is None
 
 
+class _WindowsPermissionError(PermissionError):
+    def __init__(self, winerror: int) -> None:
+        super().__init__(errno.EACCES, "simulated Windows replacement denial")
+        self.winerror = winerror
+
+
 @pytest.fixture
 def projection_retry_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     elapsed = 0.0
@@ -414,22 +421,23 @@ def projection_retry_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
         sleeps.append(seconds)
         elapsed += seconds
 
-    clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep)
-    monkeypatch.setattr(signal_host, "time", clock)
+    monkeypatch.setattr(signal_projection, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(signal_projection, "sleep", sleep, raising=False)
     return sleeps
 
 
+@pytest.mark.parametrize("winerror", [5, 32, 33])
 def test_projection_atomic_write_retries_transient_lock(
-    tmp_path: Path, projection_retry_sleeps: list[float]
+    tmp_path: Path, projection_retry_sleeps: list[float], winerror: int
 ) -> None:
     path = tmp_path / "coverage.json"
     path.write_text('{"stories": []}', encoding="utf-8")
     candidate = {"stories": [{"title": "Café"}]}
-    lock = PermissionError(13, "simulated Windows sharing violation")
+    lock = _WindowsPermissionError(winerror)
     with mock.patch.object(
-        signal_host.os,
+        signal_projection.os,
         "replace",
-        wraps=signal_host.os.replace,
+        wraps=signal_projection.os.replace,
         side_effect=[lock, lock, lock, mock.DEFAULT],
     ) as replace:
         signal_host._write_projection_atomic(path, candidate)
@@ -442,6 +450,34 @@ def test_projection_atomic_write_retries_transient_lock(
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.parametrize(
+    "denial",
+    [
+        PermissionError(errno.EACCES, "simulated POSIX access denial"),
+        PermissionError(errno.EPERM, "simulated POSIX operation denial"),
+        _WindowsPermissionError(1314),
+    ],
+    ids=["posix-eacces", "posix-eperm", "other-winerror"],
+)
+def test_projection_atomic_write_does_not_retry_other_permission_errors(
+    tmp_path: Path, projection_retry_sleeps: list[float], denial: PermissionError
+) -> None:
+    path = tmp_path / "coverage.json"
+    path.write_text('{"stories": []}', encoding="utf-8")
+
+    with (
+        mock.patch.object(signal_projection.os, "replace", side_effect=[denial]) as replace,
+        pytest.raises(PermissionError) as error,
+    ):
+        signal_host._write_projection_atomic(path, {"stories": ["new"]})
+
+    assert error.value is denial
+    replace.assert_called_once()
+    assert projection_retry_sleeps == []
+    assert path.read_text(encoding="utf-8") == '{"stories": []}'
+    assert list(tmp_path.iterdir()) == [path]
+
+
 @pytest.mark.parametrize("max_retry_ms", [35, 1500])
 def test_projection_atomic_write_cleans_up_when_retry_budget_expires(
     tmp_path: Path, projection_retry_sleeps: list[float], max_retry_ms: int
@@ -449,27 +485,102 @@ def test_projection_atomic_write_cleans_up_when_retry_budget_expires(
     path = tmp_path / "coverage.json"
     previous = '{"stories": []}'
     path.write_text(previous, encoding="utf-8")
-    lock = PermissionError(13, "simulated Windows sharing violation")
+    lock = _WindowsPermissionError(32)
     attempt_times: list[float] = []
 
     def keep_locked(_source: Path, _target: Path) -> None:
-        attempt_times.append(signal_host.time.monotonic())
+        attempt_times.append(signal_projection.monotonic())
+        assert len(attempt_times) <= 100
         raise lock
 
     with (
-        mock.patch.object(signal_host.os, "replace", side_effect=keep_locked),
+        mock.patch.object(signal_projection.os, "replace", side_effect=keep_locked),
         pytest.raises(PermissionError) as error,
     ):
         signal_host._write_projection_atomic(path, {"stories": ["new"]}, max_retry_ms=max_retry_ms)
 
     deadline = max_retry_ms / 1000.0
     assert error.value is lock
-    assert 1 < len(attempt_times) < 1000
-    assert max(attempt_times) < deadline
+    assert 1 < len(attempt_times) <= 100
+    assert len(attempt_times) == len(projection_retry_sleeps) + 1
+    assert attempt_times[-1] == pytest.approx(deadline)
     assert all(0 < delay <= 0.1 for delay in projection_retry_sleeps)
     assert sum(projection_retry_sleeps) == pytest.approx(deadline)
     assert path.read_text(encoding="utf-8") == previous
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_coverage_signal_publisher_retries_windows_lock(
+    tmp_path: Path, projection_retry_sleeps: list[float]
+) -> None:
+    publisher = signal_projection.SignalProjectionPublisher(tmp_path)
+    path = signal_projection.projection_path(tmp_path)
+    news = {"issuer": {"count7d": 1}}
+
+    with mock.patch.object(
+        signal_projection.os,
+        "replace",
+        wraps=signal_projection.os.replace,
+        side_effect=[_WindowsPermissionError(32), mock.DEFAULT],
+    ) as replace:
+        assert publisher.publish_candidate(1, {"news": news})
+
+    assert replace.call_count == 2
+    assert len(projection_retry_sleeps) == 1
+    published = json.loads(path.read_text(encoding="utf-8"))
+    assert (published["generation"], published["news"]) == (1, news)
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_coverage_signal_publisher_fails_fast_on_posix_permission_error(
+    tmp_path: Path, projection_retry_sleeps: list[float]
+) -> None:
+    publisher = signal_projection.SignalProjectionPublisher(tmp_path)
+    path = signal_projection.projection_path(tmp_path)
+    denial = PermissionError(errno.EACCES, "simulated POSIX access denial")
+
+    with (
+        mock.patch.object(signal_projection.os, "replace", side_effect=[denial]) as replace,
+        pytest.raises(PermissionError) as error,
+    ):
+        publisher.publish_candidate(1, {})
+
+    assert error.value is denial
+    replace.assert_called_once()
+    assert projection_retry_sleeps == []
+    assert list(path.parent.iterdir()) == []
+
+
+@pytest.mark.parametrize("freeze_clock", [False, True], ids=["deadline", "attempt-limit"])
+def test_coverage_signal_publisher_cleans_up_on_retry_exhaustion(
+    tmp_path: Path,
+    projection_retry_sleeps: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+    freeze_clock: bool,
+) -> None:
+    if freeze_clock:
+        monkeypatch.setattr(signal_projection, "monotonic", lambda: 0.0)
+    publisher = signal_projection.SignalProjectionPublisher(tmp_path)
+    path = signal_projection.projection_path(tmp_path)
+    assert publisher.publish_candidate(1, {})
+    previous = path.read_bytes()
+    lock = _WindowsPermissionError(32)
+
+    with (
+        mock.patch.object(signal_projection.os, "replace", side_effect=[lock] * 100) as replace,
+        pytest.raises(PermissionError) as error,
+    ):
+        publisher.publish_candidate(2, {})
+
+    assert error.value is lock
+    assert replace.call_count == len(projection_retry_sleeps) + 1
+    if freeze_clock:
+        assert replace.call_count == 100
+    else:
+        assert sum(projection_retry_sleeps) == pytest.approx(1.5)
+    assert path.read_bytes() == previous
+    assert list(path.parent.iterdir()) == [path]
+    assert publisher.publish_candidate(2, {})
 
 
 def test_reconcile_withholds_vendor_rows_revoked_during_projection_retry(
@@ -478,7 +589,7 @@ def test_reconcile_withholds_vendor_rows_revoked_during_projection_retry(
     vendor_sid, _ = _seed_store(tmp_path)
     path = tmp_path / "coverage.json"
     host = SignalHost(tmp_path, environ={}, projection_path=path, publish_vendor_to_coverage=True)
-    replace_file = signal_host.os.replace
+    replace_file = signal_projection.os.replace
     locked = True
 
     def replace_after_revocation(source: Path, target: Path) -> None:
@@ -487,7 +598,7 @@ def test_reconcile_withholds_vendor_rows_revoked_during_projection_retry(
             locked = False
             with closing(store.open_db(tmp_path)) as db:
                 store.set_source_state(db, vendor_sid, "paused")
-            raise PermissionError(13, "simulated Windows sharing violation")
+            raise _WindowsPermissionError(32)
         replace_file(source, target)
 
     try:
@@ -498,7 +609,7 @@ def test_reconcile_withholds_vendor_rows_revoked_during_projection_retry(
             store.bump_signal_generation(db)
 
         with mock.patch.object(
-            signal_host.os, "replace", side_effect=replace_after_revocation
+            signal_projection.os, "replace", side_effect=replace_after_revocation
         ) as replace:
             result = reconcile_coverage_projection(host, before, timeout_ms=2000)
 
