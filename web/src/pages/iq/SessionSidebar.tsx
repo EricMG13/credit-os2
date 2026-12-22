@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type MouseEvent, type SyntheticEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 import { useResource } from "../connected/useResource";
 import { listSessions, renameSession, type SessionReply, type SessionSummary } from "./api";
 
@@ -6,37 +7,65 @@ const DAYS = ["Today", "Yesterday", "Previous 7 days", "Older"] as const;
 const OPEN = "flex w-[260px] shrink-0 flex-col gap-3 border-r border-border-subtle p-3";
 const ACTIVE_ROW = "aria-[current=page]:bg-[var(--cs-accent-soft)]";
 type Rename = (id: string, title: string) => void;
+type EditState = "idle" | "closed" | "edit" | "saving" | "failed" | "blank";
+type TitleProps = {
+  id: string;
+  title: string;
+  onRename: Rename;
+  inline?: true;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
+};
 
-export function SessionTitle(p: { id: string; title: string; onRename: Rename; inline?: true }) {
-  const [state, setState] = useState<"closed" | "editing" | "saving" | "failed">("closed");
+export function SessionTitle(p: TitleProps) {
+  return <TitleEditor key={p.id} {...p} />;
+}
+
+function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps) {
+  const [state, setState] = useState<EditState>("idle");
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const restore = useRef(false);
-  const editing = state !== "closed";
-  useEffect(() => {
-    if (editing) input.current?.focus();
-    else if (restore.current) {
-      restore.current = false;
-      trigger.current?.focus();
-    }
-  }, [editing]);
+  const mounted = useRef(false);
+  const restoreSearchFocus = useEffectEvent(() => {
+    const focus = document.activeElement;
+    const form = input.current?.form;
+    if (focus === trigger.current || form?.contains(focus) || (form && focus === document.body))
+      searchInputRef?.current?.focus();
+  });
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      restoreSearchFocus();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (state === "edit" || state === "failed") input.current?.focus();
+    if (state === "closed") trigger.current?.focus();
+  }, [state]);
 
   function save(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    const title = input.current?.value.trim();
-    if (state === "saving" || !title) return;
+    if (state === "saving") return;
+    const nextTitle = input.current?.value.trim();
+    if (!nextTitle) {
+      setState("blank");
+      input.current?.focus();
+      return;
+    }
     setState("saving");
-    void renameSession(p.id, title).then(
+    void renameSession(id, nextTitle).then(
       (result) => {
+        if (!mounted.current) return;
         setState("closed");
-        p.onRename(result.id, result.title);
+        onRename(result.id, result.title);
       },
-      () => {
-        setState("failed");
+      (error: unknown) => {
+        console.warn("Failed to rename IQ session", error);
+        if (mounted.current) setState("failed");
       },
     );
   }
-  return editing ? (
+  return state !== "idle" && state !== "closed" ? (
     <form
       onSubmit={save}
       className="flex min-w-0 flex-wrap items-center gap-1"
@@ -51,7 +80,7 @@ export function SessionTitle(p: { id: string; title: string; onRename: Rename; i
         ref={input}
         aria-label="Chat title"
         className="cs-util-btn min-w-0 flex-1"
-        defaultValue={p.title}
+        defaultValue={title}
         maxLength={120}
         required
         readOnly={state === "saving"}
@@ -63,27 +92,23 @@ export function SessionTitle(p: { id: string; title: string; onRename: Rename; i
         type="button"
         className="cs-util-btn"
         disabled={state === "saving"}
-        onClick={() => {
-          setState("closed");
-        }}
+        onClick={() => setState("closed")}
       >
         Cancel
       </button>
       {state === "failed" && <p role="alert">Could not rename this chat.</p>}
+      {state === "blank" && <p role="alert">Enter a chat title.</p>}
     </form>
   ) : (
     <button
       ref={trigger}
       type="button"
       className="cs-util-btn min-w-0"
-      aria-label={p.inline ? `Rename ${p.title}` : undefined}
+      aria-label={inline ? "Rename chat" : undefined}
       title="Rename chat"
-      onClick={() => {
-        restore.current = true;
-        setState("editing");
-      }}
+      onClick={() => setState("edit")}
     >
-      <span className="truncate">{p.inline ? "Rename" : p.title}</span>
+      <span className="truncate">{inline ? "Rename" : title}</span>
     </button>
   );
 }
@@ -100,6 +125,7 @@ export function SessionSidebar(p: {
 }) {
   const { activeId, refreshKey, session, onNavigate } = p;
   const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const { value, error, retry } = useResource(listSessions, { keepPreviousValue: true });
   const last = useRef({ activeId, refreshKey });
   useEffect(() => {
@@ -147,13 +173,12 @@ export function SessionSidebar(p: {
         </button>
       </div>
       <input
+        ref={searchInputRef}
         type="search"
         aria-label="Search chats"
         className="cs-util-btn"
         placeholder="Search chats"
-        onChange={(event) => {
-          setSearch(event.target.value);
-        }}
+        onChange={(event) => setSearch(event.target.value)}
       />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
         {error && <p role="alert">Could not load chats.</p>}
@@ -174,7 +199,7 @@ export function SessionSidebar(p: {
                   {title}
                 </a>
                 {label === "private" && <span className="text-caption">Private</span>}
-                <SessionTitle id={id} title={title} inline onRename={renamed} />
+                <SessionTitle {...{ id, title, searchInputRef }} inline onRename={renamed} />
               </div>
             ))}
           </section>

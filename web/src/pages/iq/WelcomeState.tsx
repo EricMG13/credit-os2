@@ -36,7 +36,7 @@ async function loadStarters(signal: AbortSignal) {
 export function WelcomeState({
   onSelectStarter,
 }: {
-  onSelectStarter: (prompt: string, topic?: Pick<PickedTopic, "key" | "name">) => void;
+  onSelectStarter: (prompt: string, topic?: PickedTopic) => void;
 }) {
   const { value: items } = useResource(loadStarters);
   return (
@@ -45,13 +45,13 @@ export function WelcomeState({
       {items && items.length < 3 && (
         <p>Ask a question below, or type / for skills and @ for topics.</p>
       )}
-      {items?.map(({ key, name }) => (
+      {items?.map(({ key, name, publicKey }) => (
         <button
           key={key}
           type="button"
           className="cs-util-btn max-w-full wrap-anywhere"
           onClick={() => {
-            onSelectStarter(`What stands out about ${name}?`, { key, name });
+            onSelectStarter(`What stands out about ${name}?`, { key, name, publicKey });
           }}
         >
           {name}

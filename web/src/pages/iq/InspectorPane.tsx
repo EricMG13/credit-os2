@@ -5,8 +5,6 @@ import { DraftsList } from "./DraftsList";
 import { QueryNotices } from "./QueryNotices";
 import type { InspectorTab } from "./workbenchTypes";
 
-export type { InspectorTab } from "./workbenchTypes";
-
 const PANE =
   "w-[min(340px,40%)] shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-card p-3";
 const TAB =
@@ -19,14 +17,18 @@ const TABS = [
 ] as const;
 
 function sourceGroups(messages: SessionReply["messages"]) {
-  const groups = new Map<string, Set<string>>();
+  const groups = new Map<string, { href: string; names: Set<string>; metadata: string[] }>();
   for (const message of messages) {
     if (message.role !== "assistant" || message.draft) continue;
-    for (const { run, source } of message.cites) {
-      const href = run ? `/report/${encodeURIComponent(run)}` : "";
-      const names = groups.get(href) ?? new Set<string>();
-      names.add(source);
-      groups.set(href, names);
+    for (const { run, source, asOf } of message.cites) {
+      const key = JSON.stringify([run, asOf]);
+      const group = groups.get(key) ?? {
+        href: run ? `/report/${encodeURIComponent(run)}` : "",
+        names: new Set<string>(),
+        metadata: [run ?? "", asOf ?? ""].filter(Boolean),
+      };
+      group.names.add(source);
+      groups.set(key, group);
     }
   }
   return [...groups];
@@ -56,9 +58,7 @@ export function InspectorPane(p: {
     const observer = new MutationObserver(check);
     observer.observe(node, { childList: true });
     check();
-    return () => {
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, [sid, onActivity]);
 
   function follow(event: MouseEvent<HTMLAnchorElement>) {
@@ -73,6 +73,7 @@ export function InspectorPane(p: {
   const sources = sourceGroups(session?.messages ?? []);
   const memory = session?.memoryNotice;
   const hasMemory = memory && (memory.activeCount > 0 || memory.privatePartExists);
+  const reads = session?.adminReads ?? [];
   const reloadKey = (session?.rev ?? 0) + (session?.lastSeq ?? 0);
   return (
     <aside id={p.id} aria-label="Chat inspector" hidden={tab === null} className={PANE}>
@@ -110,30 +111,38 @@ export function InspectorPane(p: {
               <a href="/iq/memory" className="cs-quiet-link" onClick={follow}>
                 Memory
               </a>{" "}
-              · {memory.activeCount} active entries
+              · {memory.activeCount} {memory.activeCount === 1 ? "active entry" : "active entries"}
             </p>
           )}
           {memory?.privatePartExists && session?.label === "public" && (
             <p>Private memory exists and is not loaded in a public chat.</p>
           )}
           {p.files}
-          {!hasMemory && !session?.files.length && !session?.adminReads.length && (
+          {reads.length > 0 && (
+            <ul aria-label="Admin reads">
+              {reads.map(({ name, at, reason }, index) => (
+                <li key={index}>
+                  {name} · <time dateTime={at}>{at}</time> · {reason}
+                </li>
+              ))}
+            </ul>
+          )}
+          {!p.files && !hasMemory && !session?.files.length && reads.length === 0 && (
             <p>No context or files yet.</p>
           )}
         </TabPanel>
         <TabPanel id="sources" className="grid gap-2 text-small wrap-anywhere">
           {sources.length === 0 && <p>No sources yet.</p>}
-          {sources.map(([href, names]) => (
-            <p key={href}>
-              {href ? (
-                <a href={href} className="cs-quiet-link" onClick={follow}>
-                  {[...names].join(" · ")}
-                </a>
-              ) : (
-                [...names].join(" · ")
-              )}
-            </p>
-          ))}
+          {sources.map(([key, { href, names, metadata }]) => {
+            const label = [...names, ...metadata].join(" · ");
+            return href ? (
+              <a key={key} href={href} className="cs-quiet-link" onClick={follow}>
+                {label}
+              </a>
+            ) : (
+              <p key={key}>{label}</p>
+            );
+          })}
         </TabPanel>
       </Tabs>
     </aside>

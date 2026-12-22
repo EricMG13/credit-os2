@@ -1,29 +1,15 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import * as api from "./api";
-import type { SessionReply, SessionSummary } from "./api";
-import { InspectorPane, type InspectorTab } from "./InspectorPane";
+import type { SessionSummary } from "./api";
+import { InspectorPane } from "./InspectorPane";
+import { installIqTestCleanup, jsonReply, makeMessage, makeSession } from "./iqTestHelpers";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
 import { WelcomeState } from "./WelcomeState";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
-
-const { getByRole, findByRole, getByText, findByText } = screen;
-const session: SessionReply = {
-  id: "a",
-  label: "public",
-  state: "open",
-  rev: 1,
-  lastSeq: 0,
-  title: "New title",
-  messages: [],
-  files: [],
-  adminReads: [],
-  budget: { percent: null, state: "OK", cause: null, since: null, remedy: null },
-};
+installIqTestCleanup();
+const session = makeSession({ id: "a", title: "New title" });
+const sidebarActions = () => ({ onClose: vi.fn(), onNavigate: vi.fn(), onRenamed: vi.fn() });
 
 it("groups chats and keeps search in sync with the active title", async () => {
   const rows = ["a", "b", "c", "d"].map((id, index): SessionSummary => {
@@ -32,27 +18,27 @@ it("groups chats and keeps search in sync with the active title", async () => {
     return { id, label: "private", state: "open", rev: 0, title: id, createdAt: day.toISOString() };
   });
   const load = vi.spyOn(api, "listSessions").mockResolvedValue({ sessions: rows });
-  const p = { open: true, onClose: vi.fn(), onNavigate: vi.fn(), onRenamed: vi.fn() };
+  const p = { open: true, ...sidebarActions() };
   const { rerender } = render(<SessionSidebar {...p} activeId="a" session={null} />);
-  expect(await findByRole("link", { name: "a" })).toHaveAttribute("aria-current", "page");
+  expect(await screen.findByRole("link", { name: "a" })).toHaveAttribute("aria-current", "page");
   for (const name of ["Today", "Yesterday", "Previous 7 days", "Older"]) {
-    expect(getByRole("heading", { name })).toBeVisible();
+    expect(screen.getByRole("heading", { name })).toBeVisible();
   }
-  const search = getByRole("searchbox");
+  const search = screen.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "new title" } });
-  expect(getByText("No matching chats.")).toBeVisible();
+  expect(screen.getByText("No matching chats.")).toBeVisible();
   rerender(<SessionSidebar {...p} activeId="a" session={session} />);
-  expect(getByRole("link", { name: "New title" })).toHaveAttribute("aria-current", "page");
-  fireEvent.click(getByRole("button", { name: "Rename New title" }));
-  expect(getByRole("textbox", { name: "Chat title" })).toHaveValue("New title");
-  fireEvent.click(getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("link", { name: "New title" })).toHaveAttribute("aria-current", "page");
+  fireEvent.click(screen.getByRole("button", { name: "Rename chat" }));
+  expect(screen.getByRole("textbox", { name: "Chat title" })).toHaveValue("New title");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   rerender(<SessionSidebar {...p} activeId="b" refreshKey={1} session={session} />);
   await waitFor(() => {
     expect(load).toHaveBeenCalledTimes(2);
   });
   expect(search).toHaveValue("new title");
   for (const name of ["+ New chat", "Memory", "IQ Admin"]) {
-    fireEvent.click(getByRole("link", { name }));
+    fireEvent.click(screen.getByRole("link", { name }));
   }
   expect(p.onNavigate.mock.calls).toEqual([["/iq"], ["/iq/memory"], ["/iq/admin"]]);
 });
@@ -60,9 +46,8 @@ it("groups chats and keeps search in sync with the active title", async () => {
 it("reports a failed chat list as an alert", async () => {
   vi.spyOn(api, "listSessions").mockRejectedValue(new Error("Offline"));
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const actions = { onClose: vi.fn(), onNavigate: vi.fn(), onRenamed: vi.fn() };
-  render(<SessionSidebar open session={null} {...actions} />);
-  expect(await findByRole("alert")).toHaveTextContent("Could not load chats.");
+  render(<SessionSidebar open session={null} {...sidebarActions()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load chats.");
   expect(warn).toHaveBeenCalledWith("Failed to load IQ sessions", "Offline");
 });
 
@@ -71,84 +56,135 @@ it("restores rename focus after Cancel, Escape from Save, and a successful save"
   const onRename = vi.fn();
   const { rerender } = render(<SessionTitle id="a" title="New title" onRename={onRename} />);
   for (const action of ["Cancel", "Escape", "Save"]) {
-    fireEvent.click(getByRole("button", { name: "New title" }));
-    const input = getByRole("textbox", { name: "Chat title" });
+    fireEvent.click(screen.getByRole("button", { name: "New title" }));
+    const input = screen.getByRole("textbox", { name: "Chat title" });
     expect(input).toHaveFocus();
-    const button = getByRole("button", { name: action === "Cancel" ? "Cancel" : "Save" });
+    const button = screen.getByRole("button", { name: action === "Cancel" ? "Cancel" : "Save" });
     fireEvent.change(input, { target: { value: " Edited " } });
     if (action === "Escape") fireEvent.keyDown(button, { key: "Escape" });
     else fireEvent.click(button);
-    expect(await findByRole("button", { name: "New title" })).toHaveFocus();
+    expect(await screen.findByRole("button", { name: "New title" })).toHaveFocus();
   }
-  expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Edited");
-  expect(onRename).toHaveBeenCalledExactlyOnceWith("a", "Edited");
+  for (const fn of [rename, onRename]) expect(fn).toHaveBeenCalledExactlyOnceWith("a", "Edited");
   rerender(<SessionTitle id="a" title="Edited" onRename={onRename} />);
-  expect(getByRole("button", { name: "Edited" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Edited" })).toBeVisible();
+});
+
+it("restores search focus when a saved title no longer matches", async () => {
+  const row = { ...session, title: "Old", createdAt: new Date().toISOString() };
+  vi.spyOn(api, "listSessions")
+    .mockResolvedValueOnce({ sessions: [row] })
+    .mockResolvedValue({ sessions: [{ ...row, title: "New" }] });
+  const error = new Error("Offline");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.spyOn(api, "renameSession")
+    .mockRejectedValueOnce(error)
+    .mockResolvedValue({ id: "a", title: "New" });
+  render(<SessionSidebar open session={null} {...sidebarActions()} />);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Old" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Rename chat" }));
+  const input = screen.getByRole("textbox");
+  const save = screen.getByRole("button", { name: "Save" });
+  fireEvent.change(input, { target: { value: "  " } });
+  fireEvent.click(save);
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter a chat title.");
+  fireEvent.change(input, { target: { value: "New" } });
+  save.focus();
+  fireEvent.click(save);
+  expect(await screen.findByText("Could not rename this chat.")).toBeVisible();
+  expect(input).toHaveFocus();
+  expect(warn).toHaveBeenCalledWith("Failed to rename IQ session", error);
+  fireEvent.click(save);
+  expect(await screen.findByText("No matching chats.")).toBeVisible();
+  expect(search).toHaveFocus();
+});
+
+it("discards a pending rename when switching chats mid-edit", async () => {
+  let settle!: (result: { id: string; title: string }) => void;
+  const pending = new Promise<{ id: string; title: string }>((resolve) => {
+    settle = resolve;
+  });
+  vi.spyOn(api, "renameSession").mockReturnValue(pending);
+  const onRename = vi.fn();
+  const { rerender } = render(<SessionTitle id="a" title="Chat A" onRename={onRename} />);
+  fireEvent.click(screen.getByRole("button", { name: "Chat A" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  rerender(<SessionTitle id="b" title="Chat B" onRename={onRename} />);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Chat B" }));
+  await act(async () => {
+    settle({ id: "a", title: "Old edit" });
+    await pending;
+  });
+  expect(onRename).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox")).toHaveValue("Chat B");
 });
 
 it("prioritizes watchlist names, then retained names, excluding restricted copy", async () => {
   const names = ["Alpha", "Stage Co", "Idea Co", "Issuer Co", "$ Co", "Beta", "Zeta", "Eta"];
-  const issuers = names.map((name) => ({ key: name, name, asOf: null, hasRun: name !== "Zeta" }));
-  const watchlists = [{ kind: "issuers", items: ["Zeta"] }];
+  const issuers = names.map((name) => ({
+    key: name,
+    name,
+    asOf: null,
+    hasRun: name !== "Zeta",
+    publicKey: name === "Zeta" ? "Public Zeta" : null,
+  }));
+  const watchlists = [{ kind: "issuers", items: ["Public Zeta"] }];
   vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
-    Promise.resolve(Response.json(url === "/connected/watchlists" ? { watchlists } : { issuers })),
+    jsonReply(url === "/connected/watchlists" ? { watchlists } : { issuers }),
   );
   const onSelectStarter = vi.fn();
   render(<WelcomeState onSelectStarter={onSelectStarter} />);
-  fireEvent.click(await findByRole("button", { name: "Zeta" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Zeta" }));
   const buttons = screen.getAllByRole("button").map((button) => button.textContent);
   expect(buttons).toEqual(["Zeta", "Alpha", "Beta"]);
   expect(onSelectStarter).toHaveBeenCalledWith("What stands out about Zeta?", {
     key: "Zeta",
     name: "Zeta",
+    publicKey: "Public Zeta",
   });
 });
 
 it.each([200, 500])("offers the starter hint with no eligible topics (%i)", async (status) => {
-  vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const payload = { issuers: [], watchlists: [] };
-  vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-    Promise.resolve(Response.json(payload, { status })),
-  );
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const empty = { issuers: [], watchlists: [] };
+  vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonReply(empty, status));
   render(<WelcomeState onSelectStarter={vi.fn()} />);
-  const hint = await findByText("Ask a question below, or type / for skills and @ for topics.");
-  expect(hint).toBeVisible();
+  const hint = "Ask a question below, or type / for skills and @ for topics.";
+  expect(await screen.findByText(hint)).toBeVisible();
   expect(screen.queryAllByRole("button")).toHaveLength(0);
+  expect(warn).toHaveBeenCalledTimes(status === 500 ? 2 : 0);
 });
 
 it("opens inspector tabs, detects existing activity, and groups report links", async () => {
-  vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-    Promise.resolve(Response.json({ queries: [], drafts: [] })),
-  );
+  vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonReply({ queries: [], drafts: [] }));
   const p = { setTab: vi.fn(), onActivity: vi.fn(), onClose: vi.fn(), onNavigate: vi.fn() };
-  const tab: InspectorTab = "activity";
-  const { rerender } = render(<InspectorPane {...p} tab={tab} session={null} />);
-  expect(getByText("No activity yet.")).toBeVisible();
-  fireEvent.click(getByRole("tab", { name: "Context & Files" }));
+  const { rerender } = render(<InspectorPane {...p} tab="activity" session={null} />);
+  expect(screen.getByText("No activity yet.")).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "Context & Files" }));
   expect(p.setTab).toHaveBeenCalledWith("context");
   rerender(<InspectorPane {...p} tab="context" session={null} />);
-  expect(getByText("No context or files yet.")).toBeVisible();
+  expect(screen.getByText("No context or files yet.")).toBeVisible();
   rerender(<InspectorPane {...p} tab="sources" session={null} />);
-  expect(getByText("No sources yet.")).toBeVisible();
-  rerender(<InspectorPane {...p} tab={tab} session={session} workflow={<p>Ready</p>} />);
+  expect(screen.getByText("No sources yet.")).toBeVisible();
+  rerender(<InspectorPane {...p} tab="activity" session={session} workflow={<p>Ready</p>} />);
   expect(p.onActivity).toHaveBeenCalledWith("a");
-  const cite = { run: "Run 1", source: "Filing", asOf: null, fileId: null };
-  const message = {
-    id: 1,
-    seq: 1,
-    role: "assistant",
-    kind: "answer",
-    body: "Answer",
-    state: "complete",
-    cause: null,
-    draft: false,
-    cites: [cite, { ...cite, source: "Call" }],
-    pins: [],
-    flags: [],
-  };
+  const cite = { run: "Run 1", source: "Filing", asOf: "2026-12-22", fileId: null };
+  const message = makeMessage({ cites: [cite, { ...cite, source: "Call" }] });
   rerender(<InspectorPane {...p} tab="sources" session={{ ...session, messages: [message] }} />);
-  const source = await findByRole("link", { name: "Filing · Call" });
+  const source = await screen.findByRole("link", { name: "Filing · Call · Run 1 · 2026-12-22" });
   expect(screen.getAllByRole("link")).toHaveLength(1);
   fireEvent.click(source);
   expect(p.onNavigate).toHaveBeenCalledWith("/report/Run%201");
+  const context = { ...session, memoryNotice: { activeCount: 1, privatePartExists: false } };
+  render(<button type="button">Open</button>);
+  const current = screen.getByRole("button", { name: "Open" });
+  rerender(<InspectorPane {...p} tab="context" session={context} returnFocusRef={{ current }} />);
+  fireEvent.click(screen.getByRole("link", { name: "Memory" }));
+  expect(p.onNavigate).toHaveBeenLastCalledWith("/iq/memory");
+  expect(screen.getByText(/1 active entry/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
+  expect(p.onClose).toHaveBeenCalledOnce();
+  expect(current).toHaveFocus();
 });
