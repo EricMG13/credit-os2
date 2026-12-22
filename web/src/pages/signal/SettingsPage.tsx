@@ -53,7 +53,7 @@ type SectionId =
 const SECTION_TAB = "min-h-8 rounded-ds-md! border px-2.5 py-1 text-small font-medium";
 
 const SECTIONS: { id: SectionId; name: string; reader: boolean }[] = [
-  { id: "groups", name: "Groups", reader: false },
+  { id: "groups", name: "Groups", reader: true },
   { id: "thread-rules", name: "Thread rules", reader: false },
   { id: "sources", name: "Sources", reader: false },
   { id: "topics", name: "Topics", reader: true },
@@ -165,10 +165,12 @@ function AccountSettings({ scene, section, writer, state }: SettingsProps) {
       case "groups":
         return (
           <GroupsSection
+            writer={writer}
             groups={settings.groups}
             topics={settings.topics}
             topicsHref={sceneHref(scene, "settings/topics")}
             visibility={(g) => visible.get(g.id) ?? g.visibility}
+            visibilityPending={(g) => visible.has(g.id)}
             onVisibility={(g, value) => {
               see(g.id, value);
             }}

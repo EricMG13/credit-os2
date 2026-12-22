@@ -984,6 +984,43 @@ function withRow(model: Model, section: string, label: string, id: string, value
 const TAXES = "Cash taxes and working capital, combined";
 const CAPEX = "Capex and intangibles";
 
+it("preserves a tax and working capital inflow and reduces it after a share increase", () => {
+  // Year 1 has revenue 1,100, EBITDA 220, interest 60, and capex 44.
+  const written = { tax_wc: "-20", cfo: "180", fcf: "136" };
+  let model = realShape(1);
+  model = withRow(model, CF, TAXES, "B1", written.tax_wc);
+  model = withRow(model, CF, "CFO", "B1", written.cfo);
+  model = withRow(model, CF, "FCF", "B1", written.fcf);
+  const spec = model.forecastEngine;
+  const base_years = spec.base_years.map((year) =>
+    year.period_id === "B1" ? { ...year, ...written } : year,
+  );
+  model = { ...model, forecastEngine: { ...spec, base_years } };
+  const cashFlows = (out: EvaluatedModel) =>
+    [TAXES, "CFO", "FCF"].map((label) => num(out, CF, label, "B1"));
+  expect(cashFlows(run(model, DEFAULT_MODEL_ASSUMPTIONS))).toEqual([-20, 180, 136]);
+  expect(cashFlows(run(model, assume("base", { taxWcPp: [1] })))).toEqual([-9, 169, 125]);
+});
+
+it("preserves the tax and working capital inflow when every forecast year is negative", () => {
+  const written = { tax_wc: "-20", cfo: "180", fcf: "136" };
+  const years = ["B1", "B2", "B3"];
+  let model = withBaseYears(realShape(1), written);
+  for (const id of years) {
+    model = withRow(model, CF, TAXES, id, written.tax_wc);
+    model = withRow(model, CF, "CFO", id, written.cfo);
+    model = withRow(model, CF, "FCF", id, written.fcf);
+  }
+  const baseline = run(model, DEFAULT_MODEL_ASSUMPTIONS);
+  const adjusted = run(model, assume("base", { taxWcPp: [1, 1, 1] }));
+  for (const id of years) {
+    const cashFlows = (out: EvaluatedModel) =>
+      [TAXES, "CFO", "FCF"].map((label) => num(out, CF, label, id));
+    expect(cashFlows(baseline)).toEqual([-20, 180, 136]);
+    expect(cashFlows(adjusted)).toEqual([-9, 169, 125]);
+  }
+});
+
 describe.each([1, -1] as const)("forecast outflow sign %i under mixed history", (sign) => {
   const shown = (out: EvaluatedModel, label: string, id = "B1") => num(out, CF, label, id);
 

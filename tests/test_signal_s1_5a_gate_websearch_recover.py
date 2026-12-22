@@ -11,14 +11,13 @@ from typing import Any
 
 import pytest
 from signal_ai_fakes import CONFIG, LUNA_HOLD, environ, setup
-from test_cpdr_websearch import BRAVE_KEY, TAVILY_KEY, FakePostNet
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
 from test_weblookup import CUTOFF, FakeNet, FakeTime, ok
 
-from deploy_workflow.research.weblookup import Refused, Runtime
+from deploy_workflow.research.weblookup import Refused, Runtime, load_denylist
 from deploy_workflow.research.websearch import (
-    BRAVE_HOST,
     SEARCH_API_KEY_ENV,
-    SEARCH_PROVIDER_ENV,
+    SEARCH_DEPTH_ENV,
     TAVILY_HOST,
     WebSearchClient,
 )
@@ -49,7 +48,6 @@ def _hit(title: str, slug: str, field: str | None = None, day: str | None = None
     row = {
         "title": title,
         "url": f"https://ir.northbridge.com/{slug}",
-        "description": "D.",
         "content": "D.",
     }
     if field and day:
@@ -57,69 +55,33 @@ def _hit(title: str, slug: str, field: str | None = None, day: str | None = None
     return row
 
 
-def test_websearch_omitting_dates_keeps_brave_url_and_tavily_payload_byte_identical() -> None:
-    brave_net = FakeNet(handler=lambda _h, _p: ok(b'{"web":{"results":[]}}', "application/json"))
-    brave = WebSearchClient(_search_runtime(brave_net, {SEARCH_API_KEY_ENV: BRAVE_KEY}), CUTOFF)
-    assert not isinstance(brave.search("Northbridge Holdings", count=4), Refused)
-    assert brave_net.requests[0][1] == "/res/v1/web/search?q=Northbridge+Holdings&count=4"
-
-    tavily_net = FakePostNet(
-        pages={(TAVILY_HOST, "/search"): ok(b'{"results":[]}', "application/json")}
-    )
-    tavily_env = {SEARCH_API_KEY_ENV: TAVILY_KEY, SEARCH_PROVIDER_ENV: "tavily"}
-    tavily = WebSearchClient(_search_runtime(tavily_net, tavily_env), CUTOFF)
-    assert not isinstance(tavily.search("Northbridge Holdings", count=4), Refused)
-    expected_body = json.dumps(
-        {
-            "query": "Northbridge Holdings",
-            "max_results": 4,
-            "search_depth": "basic",
-            "include_answer": False,
-            "include_raw_content": False,
-        },
-        ensure_ascii=False,
-    ).encode("utf-8")
-    assert tavily_net.post_requests[0][3] == expected_body
-
-
-def test_websearch_date_window_encodes_brave_freshness_and_tavily_dates_with_cutoff_clamp() -> None:
-    brave_body = {
-        "web": {
-            "results": [
-                _hit("In-window story", "in", "age", "2025-06-15"),
-                _hit("Pre-window story", "old", "age", "2025-05-01"),
-                _hit("Post-cutoff story", "late", "age", "2025-07-05"),
-                _hit("Undated story", "undated"),
-            ]
-        }
-    }
-    brave_net = FakeNet(
-        handler=lambda _h, _p: ok(json.dumps(brave_body).encode(), "application/json")
-    )
-    brave = WebSearchClient(_search_runtime(brave_net, {SEARCH_API_KEY_ENV: BRAVE_KEY}), CUTOFF)
-    out_brave = brave.search(
-        "Northbridge",
-        date_from=date(2025, 6, 1),
-        date_to=date(2025, 7, 15),  # > CUTOFF (2025-06-30), clamped to CUTOFF
-    )
-    assert not isinstance(out_brave, Refused)
-    assert brave_net.requests[0][0] == BRAVE_HOST
-    assert brave_net.requests[0][1].endswith("&freshness=2025-06-01to2025-06-30")
-    assert [(h.title, h.status) for h in out_brave.hits] == [
-        ("In-window story", "usable"),
-        ("Undated story", "undated"),
-    ]
-
+@pytest.mark.parametrize(
+    ("in_window", "pre_window", "post_cutoff"),
+    [
+        ("2025-06-20", "2025-05-01", "2025-07-02"),
+        (
+            "Fri, 20 Jun 2025 12:00:00 GMT",
+            "Thu, 01 May 2025 12:00:00 GMT",
+            "Tue, 01 Jul 2025 12:00:00 GMT",
+        ),
+        ("2025-06-20", "2025-05-01", "2025-06-30T23:30:00-05:00"),
+    ],
+)
+def test_websearch_date_window_encodes_tavily_dates_with_cutoff_clamp(
+    in_window: str, pre_window: str, post_cutoff: str
+) -> None:
     tavily_body = {
         "results": [
-            _hit("Tavily in window", "tavily", "published_date", "2025-06-20"),
-            _hit("Tavily post-cutoff", "tavily-late", "published_date", "2025-07-02"),
+            _hit("Tavily in window", "tavily", "published_date", in_window),
+            _hit("Pre-window", "early", "published_date", pre_window),
+            _hit("Post-cutoff", "late", "published_date", post_cutoff),
+            _hit("Undated", "undated"),
         ]
     }
     tavily_net = FakePostNet(
         pages={(TAVILY_HOST, "/search"): ok(json.dumps(tavily_body).encode(), "application/json")}
     )
-    tavily_env = {SEARCH_API_KEY_ENV: TAVILY_KEY, SEARCH_PROVIDER_ENV: "tavily"}
+    tavily_env = {SEARCH_API_KEY_ENV: TAVILY_KEY, SEARCH_DEPTH_ENV: " ADVANCED "}
     tavily = WebSearchClient(_search_runtime(tavily_net, tavily_env), CUTOFF)
     out_tavily = tavily.search(
         "Northbridge", count=3, date_from=date(2025, 6, 1), date_to=date(2025, 7, 10)
@@ -130,13 +92,18 @@ def test_websearch_date_window_encodes_brave_freshness_and_tavily_dates_with_cut
     assert json.loads(raw_post.decode("utf-8")) == {
         "query": "Northbridge",
         "max_results": 3,
-        "search_depth": "basic",
+        "search_depth": "advanced",
+        "topic": "general",
         "include_answer": False,
         "include_raw_content": False,
         "start_date": "2025-06-01",
         "end_date": "2025-06-30",
+        "exclude_domains": sorted(set(load_denylist())),
     }
-    assert [(h.title, h.status) for h in out_tavily.hits] == [("Tavily in window", "usable")]
+    assert [(h.title, h.status, h.published_date) for h in out_tavily.hits] == [
+        ("Tavily in window", "usable", "2025-06-20"),
+        ("Undated", "undated", None),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -153,12 +120,12 @@ def test_websearch_date_window_encodes_brave_freshness_and_tavily_dates_with_cut
 def test_websearch_invalid_date_bounds_refuse_with_zero_http_and_zero_budget(
     date_from: Any, date_to: Any
 ) -> None:
-    net = FakeNet(handler=lambda _h, _p: (_ for _ in ()).throw(AssertionError("no HTTP call")))
-    client = WebSearchClient(_search_runtime(net, {SEARCH_API_KEY_ENV: BRAVE_KEY}), CUTOFF)
+    net = FakePostNet()
+    client = WebSearchClient(_search_runtime(net, {SEARCH_API_KEY_ENV: TAVILY_KEY}), CUTOFF)
     res = client.search("Northbridge", date_from=date_from, date_to=date_to)
     assert isinstance(res, Refused)
     assert net.connections == []
-    assert net.requests == []
+    assert net.post_requests == []
     assert client.searches_used == 0
 
 

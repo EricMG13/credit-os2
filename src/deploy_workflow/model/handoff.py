@@ -3484,6 +3484,7 @@ class HandoffExecutor:
             lookup.runtime,
             self.lookup_cutoff or task.run.as_of,
             max_searches=max_searches,
+            topic="news" if task.module_id == "CP-NEWS" else "general",
         )
         client._count = counts[task.module_id]
         return client

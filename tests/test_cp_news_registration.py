@@ -12,10 +12,9 @@ from pathlib import Path
 from types import MappingProxyType
 
 from test_cpdr_two_pass import CopilotFakeAdapter
-from test_cpdr_websearch import BRAVE_KEY, _runtime
-from test_handoff_cpnews_web_budget import _brave_hits
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet, _runtime
+from test_handoff_cpnews_web_budget import _tavily_hits
 from test_handoff_loop import turn
-from test_weblookup import FakeNet
 
 from deploy_vii import registry
 from deploy_vii.contracts import (
@@ -288,7 +287,7 @@ def test_golden_cp_news_handoff_passes_all_real_checkers(tmp_path: Path) -> None
     budget.commit_retained(
         reservation, body_name=f"{WEB_PAGE_SHA256}.html", body=WEB_PAGE_BODY.encode(), item=retained
     )
-    network = FakeNet(handler=lambda _host, _: _brave_hits(("Clearance", WEB_PAGE_URL)))
+    network = FakePostNet(handler=lambda _host, _: _tavily_hits(("Clearance", WEB_PAGE_URL)))
     calls = (
         ToolCall("search", "web_search", {"query": "Northbridge"}),
         ToolCall("page", "read_pages", {"source_id": retained.source_id, "first": 1, "last": 1}),
@@ -301,11 +300,11 @@ def test_golden_cp_news_handoff_passes_all_real_checkers(tmp_path: Path) -> None
         check=checker(layout),
         web_lookup="on",
         host_web_search=True,
-        lookup_runtime=_runtime(network, env={"CREDIT_OS_SEARCH_API_KEY": BRAVE_KEY}),
+        lookup_runtime=_runtime(network, env={"CREDIT_OS_SEARCH_API_KEY": TAVILY_KEY}),
         planned_modules=("CP-NEWS",),
     )
     assert executor(task) == GOLDEN_CP_NEWS_HANDOFF.encode()
-    assert executor.budget.spent == 0 and len(network.requests) == 1
+    assert executor.budget.spent == 0 and len(network.post_requests) == 1 and not network.requests
     assert weblookup.read_search_counts(tmp_path / "web") == {"CP-NEWS": 1}
     [tool_log] = tmp_path.glob("modules/*/2.tools.json")
     assert json.loads(tool_log.read_bytes())[0]["text"] == "ACCEPTED"

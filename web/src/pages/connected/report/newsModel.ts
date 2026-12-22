@@ -106,8 +106,15 @@ const ISO_SPAN_RE = /\b(\d{4}-\d{2}-\d{2})\s*(?:(to|through)|([–—→-]))\s*(
 const ISO_DATE_RE = /\b(\d{4}-\d{2}-\d{2})\b/g;
 const POLICY_REFUSAL_RE =
   /\b(?:policy|compliance|withheld|restricted|prohibited|forbidden|allowlist|cutoff|licensing|blocked by)\b/i;
-const SEARCH_UNCONFIGURED_RE =
-  /(?:search_api_unconfigured|CREDIT_OS_SEARCH_API_KEY|(?:search|api)\s*key\s*(?:is\s*)?(?:not\s+(?:set|configured)|missing|absent)|not\s+configured\s+for\s+this\s+run)/i;
+const SEARCH_UNCONFIGURED_RE = new RegExp(
+  [
+    "search_api_unconfigured|TAVILY_API_KEY|CREDIT_OS_SEARCH_API_KEY",
+    "CREDIT_OS_SEARCH_PROVIDER|CREDIT_OS_TAVILY_SEARCH_DEPTH",
+    String.raw`(?:search|api)\s*key\s*(?:is\s*)?(?:not\s+(?:set|configured)|missing|absent)`,
+    String.raw`not\s+configured\s+for\s+this\s+run`,
+  ].join("|"),
+  "i",
+);
 const BARE_REFUSED_RE = /\bevery query was refused\b/i;
 const SEARCH_TOOL_FALLBACK_RE = /;\s*use\s+sec_[a-z0-9_,\sor]+/gi;
 

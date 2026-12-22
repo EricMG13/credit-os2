@@ -7,8 +7,9 @@ else is a reasoned gap. `test_cpos_launch.answer` itself stays as it was: its ol
 these contracts, and the pin tests rely on its reply being refused under the current ones."""
 
 import re
+import sys
 
-from test_cpos_launch import AS_OF, CP2_FACTORS, answer, covenant_answer
+from test_cpos_launch import AS_OF, CP2_FACTORS, ROOT, answer, covenant_answer
 
 GAP = "Not supplied: not stated in the synthetic canned reply"
 BASIS = "Synthetic canned reply"
@@ -207,9 +208,20 @@ def with_r07_tables(text: str, module: str) -> str:
     return text
 
 
+def _with_decline(context: dict, text: str) -> str:
+    if not context.get("run", {}).get("pathway"):
+        return text
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from proof.launcher import _maybe_layer1_decline
+
+    return _maybe_layer1_decline(context["module_id"], text, context)
+
+
 def current_answer(context: dict, routes: list) -> str:
-    return with_r07_tables(answer(context, routes), context["module_id"])
+    return _with_decline(context, with_r07_tables(answer(context, routes), context["module_id"]))
 
 
 def current_covenant_answer(context: dict, routes: list) -> str:
-    return with_r07_tables(covenant_answer(context, routes), context["module_id"])
+    text = with_r07_tables(covenant_answer(context, routes), context["module_id"])
+    return _with_decline(context, text)

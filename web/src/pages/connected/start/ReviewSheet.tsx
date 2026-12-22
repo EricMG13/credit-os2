@@ -481,7 +481,7 @@ function HostSearchBadge({ hostSearch }: { hostSearch: HostSearchSummary }) {
   }
   const label =
     hostSearch.provider_status === "unsupported"
-      ? "Host search provider unsupported"
+      ? "Host search settings unsupported"
       : "Host search API not configured";
   return <StatusBadge set="Status" state="Warning" label={label} />;
 }

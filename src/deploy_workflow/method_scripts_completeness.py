@@ -218,8 +218,8 @@ def _padded_gap_rows(lines: list[str], at: int) -> list[str]:
 
 def tables(text: str, ident: str) -> list[Table] | str:
     """Every table between the register's heading and the next heading of its level or above
-    (a register may be written as more than one table, under `####` sub-headings), or why none
-    is read (the first reason a table could not be)."""
+    or a foreign table-id tag. A register may contain multiple tables under `####` sub-headings.
+    If none can be read, return the first reason."""
     found, unread = _scan(text, ident)
     return found or (unread[0] if unread else f"{ident} has no table under its heading")
 
@@ -227,7 +227,8 @@ def tables(text: str, ident: str) -> list[Table] | str:
 def _scan(text: str, ident: str) -> tuple[list[Table], list[str]]:
     """The tables of the register read, and the reason each table that could not be read."""
     lines = core._unfenced(text)
-    starts = [i for i, line in enumerate(lines) if core._register_start(ident).match(line)]
+    pattern = core._register_start(ident)
+    starts = core._one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
     if len(starts) != 1:
         why = register_table(text, ident)
         return ([], [why]) if isinstance(why, str) else ([why], [])
@@ -238,6 +239,8 @@ def _scan(text: str, ident: str) -> tuple[list[Table], list[str]]:
     for i in range(start + 1, len(lines)):
         heading = core._HEADING.match(lines[i])
         if heading and len(lines[i]) - len(lines[i].lstrip("#")) <= level:
+            break
+        if core._TABLE_TAG.match(lines[i]) and pattern.match(lines[i]) is None:
             break
         if lines[i].lstrip().startswith("|") and not lines[i - 1].lstrip().startswith("|"):
             table = core._table_after(_padded_gap_rows(lines, i), i - 1, ident)
