@@ -32,6 +32,7 @@ from deploy_workflow.iq import (
     inputs,
     memory,
     private_warning,
+    queue,
     skill_prompts,
     skills_catalog,
     topic_keys,
@@ -348,6 +349,7 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
         payload["title"] = workbench_schema.get_title(db, s.id)
         payload["toolEvents"] = _session_tool_events(db, s.id)
         payload["memoryNotice"] = memory.notice_ro(db, s.owner_id, s.label)
+        payload["queued"] = queue.list_payload(db, s.id)
         payload["capabilities"] = {"fork": gates.enabled("fork"), "memory": True, "queue": True}
         reads = chat.admin_reads(db, s.id)
         names = _account_names_ro(accounts) if reads else {}
@@ -676,46 +678,65 @@ def _reserve_message(
     send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
     body: _MessageBody,
 ) -> tuple[Sent | Refused, int, int]:
-    text, pins, private_pick, seat_tokens, flags = send_args
-    now = deps.clock()
-    with deps.store.write() as db:
+    with deps.runner.locks.hold(session_id), deps.store.write() as db:
         found = _access(db, account, session_id, "write")
-        display, prompt = text, text
-        if body.skill_ids:
-            if not workbench_schema.has_workbench_tables(db):
-                raise _error("iq_unavailable")
-            display = body.text
-            topic = body.topic_ids[0] if body.topic_ids else None
-            prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
-        prepared = turn_prepare.prepare_turn(
-            db,
-            found,
-            turn_prepare.TurnPrompt(display, prompt, body.skill_ids),
-            current_system=deps.runner.system,
-            current_base_bytes=deps.runner.base_bytes,
-        )
         try:
-            result = deps.spend.send(
-                db,
-                found,
-                rev=body.rev,
-                text=prepared.prompt.display_text,
-                pins=pins,
-                private_pick=private_pick,
-                accept_private=body.accept_private,
-                seat_tokens=seat_tokens,
-                flags=flags,
-                now=now,
-                prepared_bytes=prepared.prepared_bytes,
-            )
+            _check_message(db, found, body.rev)
+            result = _send_in_tx(db, deps, found, send_args, body)
         except chat.RevConflict:
-            raise _conflict_reply(db, deps, account, found.id, now) from None
+            raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
-        if isinstance(result, Sent):
-            turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
-            _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+
+
+def _check_message(db: sqlite3.Connection, sess: Session, rev: int) -> None:
+    # A competing queue admission reports a running answer even with the old revision.
+    chat.check_turn(db, sess, rev=sess.rev)
+    if rev != sess.rev:
+        raise chat.RevConflict(sess.rev)
+
+
+def _send_in_tx(
+    db: sqlite3.Connection,
+    deps: Deps,
+    found: Session,
+    send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
+    body: _MessageBody,
+) -> Sent | Refused:
+    text, pins, private_pick, seat_tokens, flags = send_args
+    now = deps.clock()
+    display, prompt = text, text
+    if body.skill_ids:
+        if not workbench_schema.has_workbench_tables(db):
+            raise _error("iq_unavailable")
+        display = body.text
+        topic = body.topic_ids[0] if body.topic_ids else None
+        prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
+    prepared = turn_prepare.prepare_turn(
+        db,
+        found,
+        turn_prepare.TurnPrompt(display, prompt, body.skill_ids),
+        current_system=deps.runner.system,
+        current_base_bytes=deps.runner.base_bytes,
+    )
+    result = deps.spend.send(
+        db,
+        found,
+        rev=body.rev,
+        text=prepared.prompt.display_text,
+        pins=pins,
+        private_pick=private_pick,
+        accept_private=body.accept_private,
+        seat_tokens=seat_tokens,
+        flags=flags,
+        now=now,
+        prepared_bytes=prepared.prepared_bytes,
+    )
+    if isinstance(result, Sent):
+        turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
+        _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
+    return result
 
 
 def _maybe_auto_title(
@@ -755,7 +776,7 @@ def _preflight_message(
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
         try:
-            chat.check_turn(db, found, rev=rev)
+            _check_message(db, found, rev)
         except chat.RevConflict:
             raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
         except (chat.Closed, chat.Running) as error:

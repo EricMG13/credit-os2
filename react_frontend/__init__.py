@@ -14,6 +14,7 @@ import threading
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
@@ -44,7 +45,7 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.iq import chat as iq_chat_model
 from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
-from deploy_workflow.iq import install, schema_1b, session_locks, workbench_schema, workflows_schema
+from deploy_workflow.iq import install, schema_1b, workbench_schema, workflows_schema
 from deploy_workflow.iq import queue_schema as iq_queue_schema
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
@@ -70,6 +71,7 @@ from . import (
     coverage,
     deliverables,
     iq_1b,
+    iq_admission,
     iq_chat,
     iq_chat_v2,
     iq_tools,
@@ -1667,18 +1669,18 @@ def _open_iq(
 
 def _iq_1b_deps(
     iq_deps: iq_routes.Deps | iq_routes.Off | None,
-    chat_store: ChatStore | None,
-    locks: session_locks.SessionLocks,
+    chat_deps: iq_chat.Deps | iq_routes.Off | None,
 ) -> iq_1b.Deps | iq_routes.Off | None:
     if isinstance(iq_deps, iq_routes.Off):
         return iq_deps
-    if iq_deps is None or chat_store is None:
+    if iq_deps is None or not isinstance(chat_deps, iq_chat.Deps):
         return None
     return iq_1b.Deps(
         accounts=iq_deps.accounts,
-        chats=chat_store,
-        locks=locks,
+        chats=chat_deps.store,
+        locks=chat_deps.runner.locks,
         clock=iq_chat._now,
+        chat_deps=chat_deps,
     )
 
 
@@ -1720,7 +1722,7 @@ def _iq_chat_deps(
     )
     runner.recover()
     iq_forks.fail_pending(chat_store, now=iq_chat._now())
-    return iq_chat.Deps(
+    chat_deps = iq_chat.Deps(
         store=chat_store,
         spend=spend,
         runner=runner,
@@ -1732,6 +1734,9 @@ def _iq_chat_deps(
         desk=iq_deps.desk,
         signal_root=signal_root,
     )
+
+    runner.on_complete = partial(iq_admission.drain_next, chat_deps)
+    return chat_deps
 
 
 @contextmanager
@@ -1792,7 +1797,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         iq_deps, chat_store = _open_iq(accounts, scheduler.layout, market_desk)
         cfg = (iq_client_factory, environment, None if preview else scheduler.layout.root)
         iq_chat_deps = _iq_chat_deps(resources, iq_deps, chat_store, watchlist_store, cfg)
-        iq_1b_deps = _iq_1b_deps(iq_deps, chat_store, session_locks.SessionLocks())
+        iq_1b_deps = _iq_1b_deps(iq_deps, iq_chat_deps)
         # A proof run and the read-only preview open no feed store and run no background loop.
         hosted = (
             None

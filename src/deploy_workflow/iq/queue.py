@@ -1,0 +1,166 @@
+"""Owner follow-ups waiting for admission to an IQ session."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime
+from typing import NamedTuple
+
+from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq.workbench_schema import has_table
+
+MAX_QUEUED = 20
+
+
+class InvalidItem(ValueError):
+    """The submitted follow-up is invalid or exceeds the queue limit."""
+
+
+class NewItem(NamedTuple):
+    body: str
+    topic_ids: tuple[str, ...]
+    accept_private: bool
+
+
+class QueuedItem(NamedTuple):
+    id: int
+    position: int
+    body: str
+    topic_ids: tuple[str, ...]
+    accept_private: bool
+    created_at: str
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "position": self.position,
+            "body": self.body,
+            "topicIds": list(self.topic_ids),
+            "acceptPrivate": self.accept_private,
+            "createdAt": self.created_at,
+        }
+
+
+def available(db: sqlite3.Connection) -> bool:
+    return has_table(db, "queued_messages") and has_table(db, "queue_pause")
+
+
+def _item(row: sqlite3.Row) -> QueuedItem:
+    return QueuedItem(row[0], row[1], row[2], tuple(json.loads(row[3])), bool(row[4]), row[5])
+
+
+def enqueue(
+    db: sqlite3.Connection, sid: str, owner_id: int, item: NewItem, *, now: datetime
+) -> QueuedItem:
+    body, topics, accept = item
+    if not isinstance(body, str) or not isinstance(topics, tuple) or not isinstance(accept, bool):
+        raise InvalidItem("Invalid queued message.")
+    bad_topic = any(not isinstance(t, str) or not t.strip() or "\0" in t for t in topics)
+    if not 1 <= len(body) <= 32_000 or not body.strip() or "\0" in body or bad_topic:
+        raise InvalidItem("Invalid queued message.")
+    try:
+        for value in (body, *topics):
+            value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidItem("Invalid queued message.") from None
+    if len(_queued(db, sid)) >= MAX_QUEUED:
+        raise InvalidItem("Queue is full.")
+    at = utc_text(now)
+    row = db.execute(
+        """INSERT INTO queued_messages
+               (session_id, owner_id, position, body, topic_ids, accept_private, state,
+                created_at, updated_at)
+           SELECT ?, ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, 'queued', ?, ?
+           FROM queued_messages WHERE session_id = ?
+           RETURNING id, position, body, topic_ids, accept_private, created_at""",
+        (sid, owner_id, body, json.dumps(topics), int(accept), at, at, sid),
+    ).fetchone()
+    return _item(row)
+
+
+def _queued(db: sqlite3.Connection, sid: str, limit: int = -1) -> tuple[QueuedItem, ...]:
+    if not has_table(db, "queued_messages"):
+        return ()
+    rows = db.execute(
+        """SELECT id, position, body, topic_ids, accept_private, created_at FROM queued_messages
+           WHERE session_id = ? AND state = 'queued' ORDER BY position LIMIT ?""",
+        (sid, limit),
+    )
+    return tuple(map(_item, rows))
+
+
+def head(db: sqlite3.Connection, sid: str) -> QueuedItem | None:
+    return next(iter(_queued(db, sid, 1)), None)
+
+
+def paused(db: sqlite3.Connection, sid: str) -> sqlite3.Row | None:
+    if not has_table(db, "queue_pause"):
+        return None
+    q = "SELECT cause FROM queue_pause WHERE session_id = ? AND paused = 1"
+    row: sqlite3.Row | None = db.execute(q, (sid,)).fetchone()
+    return row
+
+
+def list_payload(db: sqlite3.Connection, sid: str) -> dict[str, object]:
+    pause = paused(db, sid)
+    items = [r.payload() for r in _queued(db, sid)]
+    return {"items": items, "paused": bool(pause), "pauseCause": pause[0] if pause else None}
+
+
+def set_paused(db: sqlite3.Connection, sid: str, cause: str | None, *, now: datetime) -> None:
+    if has_table(db, "queue_pause"):
+        db.execute(
+            """INSERT INTO queue_pause (session_id, paused, cause, updated_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(session_id) DO UPDATE SET paused = excluded.paused,
+               cause = excluded.cause, updated_at = excluded.updated_at""",
+            (sid, int(cause is not None), cause[:64] if cause is not None else None, utc_text(now)),
+        )
+
+
+def cancel(db: sqlite3.Connection, sid: str, owner_id: int, qid: int, *, now: datetime) -> bool:
+    cursor = db.execute(
+        """UPDATE queued_messages SET state = 'cancelled', updated_at = ?
+           WHERE id = ? AND session_id = ? AND owner_id = ? AND state = 'queued'""",
+        (utc_text(now), qid, sid, owner_id),
+    )
+    if cursor.rowcount == 1 and head(db, sid) is None:
+        set_paused(db, sid, None, now=now)
+    return cursor.rowcount == 1
+
+
+def mark_dispatched(db: sqlite3.Connection, qid: int, message_id: int, *, now: datetime) -> None:
+    db.execute(
+        """UPDATE queued_messages SET state = 'dispatched', message_id = ?, updated_at = ?
+           WHERE id = ? AND state = 'queued'""",
+        (message_id, utc_text(now), qid),
+    )
+
+
+def mark_refused(db: sqlite3.Connection, qid: int, code: str, *, now: datetime) -> bool:
+    cursor = db.execute(
+        """UPDATE queued_messages SET state = 'refused', error_code = ?, updated_at = ?
+           WHERE id = ? AND state = 'queued'""",
+        (code[:64], utc_text(now), qid),
+    )
+    return cursor.rowcount == 1
+
+
+def recover_all(db: sqlite3.Connection, *, now: datetime) -> set[str]:
+    touched: set[str] = set()
+    at = (utc_text(now),)
+    if has_table(db, "queued_messages"):
+        rows = db.execute(
+            """UPDATE queued_messages SET state = 'refused', error_code = 'start_up_interrupted',
+               updated_at = ? WHERE state = 'queued' RETURNING session_id""",
+            at,
+        )
+        touched.update(row[0] for row in rows)
+    if has_table(db, "queue_pause"):
+        rows = db.execute(
+            """UPDATE queue_pause SET paused = 0, cause = NULL, updated_at = ?
+               WHERE paused = 1 RETURNING session_id""",
+            at,
+        )
+        touched.update(row[0] for row in rows)
+    return touched
