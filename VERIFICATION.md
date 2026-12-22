@@ -6,9 +6,10 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 ## P0-1 — Main reconciliation into IQ
 
-- Merged main `e25b3dd64a4056ce3907ebef0718b6140508e9a7` (#1235, #1239, #1240, #1258, #1268) into IQ `7008e1752817839025912bbed0b9ff6d4d469ba1`, which retains Workbench W0 through W6 (#1242 through #1266).
-- The pinned IQ revision is the D-IQ-13 baseline. All 15 paths in `is_frozen_drift` in `.github/workflows/iq-tests.yml` match it byte for byte. The IQ workflows, Workbench proof files, and dispatch tools match that revision as well.
+- Merged `origin/main` `e25b3dd64a4056ce3907ebef0718b6140508e9a7` (#1235, #1239, #1240, #1258, #1268) into the `iq/all` W6 tip `7008e1752817839025912bbed0b9ff6d4d469ba1` (Workbench W0 through W6, #1242 through #1266, plus the `pypdf` 7.2.0 bump on `iq/all` in #1267).
+- All 15 D-IQ-13 deferred files listed in `is_frozen_drift` in `.github/workflows/iq-tests.yml` match `7008e1752`, `7fa0e10da`, and `486404dad` byte for byte. The IQ workflows, Workbench proof files, and dispatch tools also match the W6 tip.
 - Actions configuration groups `checks` by ref, `iq-tests` by PR, `iq-proof` by PR or SHA and script, and `fast-tests` by SHA. The merge diff matches neither IQ workflow's PR path filters. `iq-proof` and `fast-tests` support manual dispatch.
+- `task=p0-1-sync-main agent=codex route=gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=y`
 - **Not verified:** GitHub Actions checks, live runner capacity, and rendered browser fidelity on this merge.
 
 ## 2026-12-22 — Bump `pypdf` `6.21.4` -> `7.2.0` for CVE-2026-150312 (PR pending; base `1d98cb0d0`)
