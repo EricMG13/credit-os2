@@ -424,7 +424,7 @@ def test_continue_journey_seeds_state(tmp_path: Path) -> None:
             assert chat.session(db, sid).sdk_session_id
         st_p, sess_body, raw_p = _request(port, "GET", f"{IQ}/sessions/{sid}", tok)
         assert st_p == 200, raw_p
-        big_req = {"rev": sess_body["rev"], "text": "x" * 250}
+        big_req = {"rev": sess_body["rev"], "text": "x" * 600}
         st_big, big_body, big_raw = _request(port, "POST", msg_ep, tok, big_req)
         assert st_big == 413 and big_body["error"] == "will_not_fit", big_raw
 

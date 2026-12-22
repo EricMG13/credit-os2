@@ -72,6 +72,15 @@ def get_skill(skill_id: str) -> Skill:
     return found
 
 
+def is_direct_send_eligible(skill: Skill) -> bool:
+    return (
+        skill.available
+        and skill.mode in ("read", "plan")
+        and not skill.requires_evidence_check
+        and len(skill.view_first_points) == 0
+    )
+
+
 def filter_skills(stage: int | None = None, query: str = "") -> tuple[Skill, ...]:
     if stage is not None and not isinstance(stage, int):
         raise TypeError("Stage must be an integer.")

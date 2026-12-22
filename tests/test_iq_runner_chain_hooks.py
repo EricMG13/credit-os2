@@ -10,16 +10,25 @@ from typing import Any, Self
 import pytest
 
 import proof.iq_scripted_runtime as sr
-from deploy_workflow.iq import chains, chat, install, runner, runtime, thesis, workflows_schema
+from deploy_workflow.iq import chains, chat, install, runner, runtime, skill_prompts, thesis
+from deploy_workflow.iq import turn_prepare as prepare
 from deploy_workflow.iq import view_first as vf
+from deploy_workflow.iq import workbench_schema as workbench
+from deploy_workflow.iq import workflows_schema as workflows
 from tests import test_iq_runner as tr
+
+
+class _SkillScripts(dict[str, Any]):
+    def get(self, key: str, default: Any = None) -> Any:
+        return super().get(skill_prompts.header_key(key) or key, default)
 
 
 class _Rig(tr.Rig):
     def __init__(self, root: Path, scripts: dict[str, Any], s2: bool = True) -> None:
         root.mkdir(mode=0o700, exist_ok=True)
-        super().__init__(root, scripts)
-        for fam in (thesis.FAMILY, workflows_schema.FAMILY) if s2 else ():
+        super().__init__(root, _SkillScripts(scripts))
+        families = (thesis.FAMILY, workflows.FAMILY, workbench.FAMILY)
+        for fam in families if s2 else ():
             install.ensure(root, fam)
         with self.store.write() as db:
             self.session = chat.new_session(db, 1, tr.MODEL, context_bytes=0, now=tr.NOW)
@@ -86,6 +95,9 @@ def test_runner_recovery_row_7_2d(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         rec = r2.ch(ch.id)
         assert (rec.state, rec.steps[0].state, rec.steps[2].state) == ("stopped", "ready", "queued")
         assert (rec.steps[1].state, rec.steps[1].cause) == ("stopped", "interrupted")
+        with monkeypatch.context() as patch, r2.store.read() as db:
+            patch.setattr(workbench, "has_workbench_tables", lambda _: False)
+            assert prepare.owner_metadata(db, rec.session_id)[m1] == (["covenants"], True, None)
         ret = r2.adv(ch.id, rec.rev)
         mid2 = ret.message_id or 0
         assert ret.status == "running" and mid2 != m1
@@ -125,3 +137,10 @@ def test_runner_failure_row_7_2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     with _Rig(tmp_path / "bare", {"Plain hi": _ok("t0")}, s2=False) as bare:
         bare.runner.recover()
         assert bare.wait(bare.go("Plain hi")).state == "complete"
+        with bare.store.read() as db:
+            prompt = prepare.TurnPrompt("Hi", "Hi")
+            system, base = bare.runner.system, bare.runner.base_bytes
+            turn = prepare.prepare_turn(
+                db, bare.session, prompt, current_system=system, current_base_bytes=base
+            )
+            assert turn.system_delta_bytes == 0

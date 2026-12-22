@@ -18,6 +18,7 @@ from test_iq_chat_http_wiring import Case
 from deploy_workflow.accounts import store as acct_store
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.iq import chat_store, files, holds, private_warning, spend, topic_keys
+from deploy_workflow.iq import skill_prompts as prompts
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.signal import issuers as sig_iss
 from deploy_workflow.signal import store as sig_store
@@ -184,7 +185,11 @@ def test_chains_warning_and_stop(v2_service: Any, monkeypatch: Any) -> None:
     wl_q = WatchlistStore(c.folder).create(c.sessions["admin"][0], q_item, now=NOW)["id"]
     sc_s = [scripted.Delta("P"), scripted.Charge("r1", 10**11), scripted.Idle()]
     ks = ("/earnings-refresh id:xp", "$1,250m term loan and USD 420m EBITDA", "Check 42.75")
-    c.serve(scripts={k: scripted.Script(sc_s) for k in ks})
+
+    def select(text: str) -> scripted.Script:
+        return scripted.Script(sc_s if (prompts.header_key(text) or text) in ks else [])
+
+    c.serve(iq_client_factory=scripted.factory(select))
     sa, (spub, rpub) = _new(c)[0], _new(c)
     s, req = f"/sessions/{sa}", {"skills": ["earnings-refresh"], "topics": [P, "id:xn"]}
     pb = _no_usd(_j(c, f"POST {s}/chains/plan", req | {"mode": "grill"}))

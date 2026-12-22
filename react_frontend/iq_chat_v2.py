@@ -7,7 +7,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -273,6 +273,20 @@ def _runnable_step(ch: cp.Chain) -> cp.ChainStep | None:
     return chains._next_runnable(ch.steps)
 
 
+def _topic_label(d: Deps, account: Account, chain: cp.Chain) -> str | None:
+    step = _runnable_step(chain)
+    if step is None or not (key := step.topic_key):
+        return None
+    kind, _, name = key.partition(":")
+    if kind in ("name", "industry", "sector"):
+        return name
+    if kind == "watchlist":
+        lists = iq_tools._active_watchlists(d.tools, account.id) or ()
+        return next((str(w["name"]) for w in lists if w["id"] == name), "Selected watchlist")
+    group = inputs.issuers(iq._library(d.tools.layout).runs).get(key)
+    return group.name if group else "Selected issuer"
+
+
 def _vfm_keys(vfm: Mapping[str, Any] | None) -> set[str]:
     if not vfm:
         return set()
@@ -349,6 +363,7 @@ def _post_continue(
         a = iq_chat._live_account(h, d, a)
         if not iq_chat.may_open_iq(a):
             raise _e("forbidden")
+        label = _topic_label(d, a, ch)
         with d.store.write() as db, _iq_errors():
             if ((cur := chains._load_chain(db, cid)).owner_id, cur.session_id) != (a.id, sid):
                 raise LookupError("Not found.")
@@ -365,6 +380,9 @@ def _post_continue(
                 tv_id = cur.thesis_version_id
                 _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=tv_id)
             req = cp.AdvanceRequest(cid, a.id, rev, pins, priv_pick, ap, seat, ci, sp, flags)
+            req = replace(
+                req, system=d.runner.system, base_bytes=d.runner.base_bytes, topic_label=label
+            )
             res = chains.advance_next_step(db, d.spend, req, now=now)
             drift = chains.thesis_status(db, res.chain)
     except cp.ChainRevisionConflict:
