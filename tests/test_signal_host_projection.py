@@ -10,6 +10,7 @@ from concurrent.futures import Future
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -401,3 +402,114 @@ def test_host_close_cancels_queued_projection_work_without_waiting(tmp_path: Pat
     assert host._freshness_executor is None
     assert host.verify_projection_freshness("unused-store", 1).fresh is False
     assert host._freshness_executor is None
+
+
+@pytest.fixture
+def projection_retry_sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    elapsed = 0.0
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal elapsed
+        sleeps.append(seconds)
+        elapsed += seconds
+
+    clock = SimpleNamespace(monotonic=lambda: elapsed, sleep=sleep)
+    monkeypatch.setattr(signal_host, "time", clock)
+    return sleeps
+
+
+def test_projection_atomic_write_retries_transient_lock(
+    tmp_path: Path, projection_retry_sleeps: list[float]
+) -> None:
+    path = tmp_path / "coverage.json"
+    path.write_text('{"stories": []}', encoding="utf-8")
+    candidate = {"stories": [{"title": "Café"}]}
+    lock = PermissionError(13, "simulated Windows sharing violation")
+    with mock.patch.object(
+        signal_host.os,
+        "replace",
+        wraps=signal_host.os.replace,
+        side_effect=[lock, lock, lock, mock.DEFAULT],
+    ) as replace:
+        signal_host._write_projection_atomic(path, candidate)
+
+    assert replace.call_count == 4
+    assert len(projection_retry_sleeps) == 3
+    for delay, limit in zip(projection_retry_sleeps, (0.01, 0.02, 0.04), strict=True):
+        assert 0 < delay <= limit
+    assert path.read_text(encoding="utf-8") == '{"stories": [{"title": "Café"}]}'
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("max_retry_ms", [35, 1500])
+def test_projection_atomic_write_cleans_up_when_retry_budget_expires(
+    tmp_path: Path, projection_retry_sleeps: list[float], max_retry_ms: int
+) -> None:
+    path = tmp_path / "coverage.json"
+    previous = '{"stories": []}'
+    path.write_text(previous, encoding="utf-8")
+    lock = PermissionError(13, "simulated Windows sharing violation")
+    attempt_times: list[float] = []
+
+    def keep_locked(_source: Path, _target: Path) -> None:
+        attempt_times.append(signal_host.time.monotonic())
+        raise lock
+
+    with (
+        mock.patch.object(signal_host.os, "replace", side_effect=keep_locked),
+        pytest.raises(PermissionError) as error,
+    ):
+        signal_host._write_projection_atomic(path, {"stories": ["new"]}, max_retry_ms=max_retry_ms)
+
+    deadline = max_retry_ms / 1000.0
+    assert error.value is lock
+    assert 1 < len(attempt_times) < 1000
+    assert max(attempt_times) < deadline
+    assert all(0 < delay <= 0.1 for delay in projection_retry_sleeps)
+    assert sum(projection_retry_sleeps) == pytest.approx(deadline)
+    assert path.read_text(encoding="utf-8") == previous
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_reconcile_withholds_vendor_rows_revoked_during_projection_retry(
+    tmp_path: Path, projection_retry_sleeps: list[float]
+) -> None:
+    vendor_sid, _ = _seed_store(tmp_path)
+    path = tmp_path / "coverage.json"
+    host = SignalHost(tmp_path, environ={}, projection_path=path, publish_vendor_to_coverage=True)
+    replace_file = signal_host.os.replace
+    locked = True
+
+    def replace_after_revocation(source: Path, target: Path) -> None:
+        nonlocal locked
+        if locked:
+            locked = False
+            with closing(store.open_db(tmp_path)) as db:
+                store.set_source_state(db, vendor_sid, "paused")
+            raise PermissionError(13, "simulated Windows sharing violation")
+        replace_file(source, target)
+
+    try:
+        before = host.publish_coverage_projection()
+        assert before is not None and before["hasVendorEmail"] is True
+        # Force a republish that reads the vendor row before the source is paused.
+        with closing(store.open_db(tmp_path)) as db, store._write_transaction(db):
+            store.bump_signal_generation(db)
+
+        with mock.patch.object(
+            signal_host.os, "replace", side_effect=replace_after_revocation
+        ) as replace:
+            result = reconcile_coverage_projection(host, before, timeout_ms=2000)
+
+        assert replace.call_count == 2
+        assert len(projection_retry_sleeps) == 1
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        assert cached["signalGeneration"] > before["signalGeneration"]
+        assert cached["policyEpoch"] == before["policyEpoch"]
+        assert cached["hasVendorEmail"] is True
+        assert result.signal_state == "stale"
+        assert result.projection["hasVendorEmail"] is False
+        assert _kinds(result.projection) == ["news"]
+    finally:
+        host.close()
