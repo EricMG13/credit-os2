@@ -130,7 +130,7 @@ export function parseStructuredText(value: string): Block[] {
   const lines = value.split(LINE_BREAK);
   const blocks: Block[] = [];
   let paragraph: string[] = [];
-  for (let index = 0; index < lines.length; ) {
+  for (let index = 0; index < lines.length;) {
     const line = lines[index] ?? "";
     const nonblank = Boolean(line.trim());
     const block = nonblank ? readBlock(lines, index, line) : undefined;
