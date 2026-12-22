@@ -1,0 +1,239 @@
+"""Additive IQ workbench schema and session titles."""
+
+from __future__ import annotations
+
+import sqlite3
+import unicodedata
+from datetime import datetime
+from typing import Final, Literal
+
+from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq import install
+
+LEGACY_SYSTEM_BYTES: Final = 148
+MAX_TITLE_LEN: Final = 120
+_AUTO_TITLE_LEN: Final = 80
+_DISALLOWED = frozenset({"Cc", "Cf", "Cs"})
+
+DDL: tuple[str, ...] = (
+    """CREATE TABLE session_titles (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
+    title TEXT NOT NULL CHECK (
+        typeof(title) = 'text' AND length(trim(title)) BETWEEN 1 AND 120
+        AND instr(title, char(0)) = 0
+    ),
+    source TEXT NOT NULL CHECK (source IN ('auto', 'user')),
+    updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text' AND length(updated_at) > 0)
+);""",
+    """CREATE TRIGGER session_titles_no_delete BEFORE DELETE ON session_titles
+BEGIN
+    SELECT RAISE(ABORT, 'delete refused');
+END;""",
+    """CREATE TABLE session_context_state (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
+    system_sha256 TEXT NOT NULL CHECK (
+        typeof(system_sha256) = 'text' AND length(system_sha256) = 64
+        AND system_sha256 NOT GLOB '*[^0-9a-f]*' AND instr(system_sha256, char(0)) = 0
+    ),
+    recorded_base_bytes INTEGER NOT NULL CHECK (
+        typeof(recorded_base_bytes) = 'integer' AND recorded_base_bytes >= 0
+    ),
+    continuation_framing_bytes INTEGER NOT NULL CHECK (
+        typeof(continuation_framing_bytes) = 'integer' AND continuation_framing_bytes >= 0
+    ),
+    updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text' AND length(updated_at) > 0)
+);""",
+    """CREATE TRIGGER session_context_state_no_delete BEFORE DELETE ON session_context_state
+BEGIN
+    SELECT RAISE(ABORT, 'delete refused');
+END;""",
+    """CREATE TABLE turn_inputs (
+    message_id INTEGER PRIMARY KEY NOT NULL REFERENCES messages(id) CHECK (
+        typeof(message_id) = 'integer' AND message_id > 0
+    ),
+    skill_ids TEXT NOT NULL CHECK (
+        typeof(skill_ids) = 'text' AND instr(skill_ids, char(0)) = 0
+        AND json_valid(skill_ids) AND json_type(skill_ids) = 'array'
+    ),
+    chain_step_ref TEXT CHECK (
+        chain_step_ref IS NULL OR (
+            typeof(chain_step_ref) = 'text' AND length(chain_step_ref) BETWEEN 1 AND 120
+            AND instr(chain_step_ref, char(0)) = 0
+        )
+    ),
+    memory_revs TEXT NOT NULL CHECK (
+        typeof(memory_revs) = 'text' AND instr(memory_revs, char(0)) = 0
+        AND json_valid(memory_revs) AND json_type(memory_revs) = 'array'
+    ),
+    model_prompt TEXT NOT NULL CHECK (
+        typeof(model_prompt) = 'text' AND length(model_prompt) >= 1
+        AND instr(model_prompt, char(0)) = 0
+    ),
+    input_bytes INTEGER NOT NULL CHECK (typeof(input_bytes) = 'integer' AND input_bytes >= 0),
+    system_delta_bytes INTEGER NOT NULL CHECK (
+        typeof(system_delta_bytes) = 'integer' AND system_delta_bytes >= 0
+    ),
+    created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text' AND length(created_at) > 0)
+);""",
+    """CREATE TRIGGER turn_inputs_no_replacement BEFORE INSERT ON turn_inputs
+WHEN EXISTS (SELECT 1 FROM turn_inputs WHERE message_id = NEW.message_id)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;""",
+    """CREATE TRIGGER turn_inputs_no_update BEFORE UPDATE ON turn_inputs
+BEGIN
+    SELECT RAISE(ABORT, 'update refused');
+END;""",
+    """CREATE TRIGGER turn_inputs_no_delete BEFORE DELETE ON turn_inputs
+BEGIN
+    SELECT RAISE(ABORT, 'delete refused');
+END;""",
+    """CREATE TABLE tool_events (
+    id INTEGER PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
+    message_id INTEGER NOT NULL REFERENCES messages(id) CHECK (
+        typeof(message_id) = 'integer' AND message_id > 0
+    ),
+    seq_key TEXT NOT NULL CHECK (
+        typeof(seq_key) = 'text' AND length(seq_key) BETWEEN 1 AND 64
+        AND instr(seq_key, char(0)) = 0
+    ),
+    tool_name TEXT NOT NULL CHECK (
+        typeof(tool_name) = 'text' AND length(tool_name) BETWEEN 1 AND 64
+        AND instr(tool_name, char(0)) = 0
+    ),
+    phase TEXT NOT NULL CHECK (phase IN ('start', 'end')),
+    outcome TEXT CHECK (
+        (phase = 'start' AND outcome IS NULL)
+        OR (
+            phase = 'end' AND outcome IS NOT NULL
+            AND outcome IN ('ok', 'failed', 'refused', 'capped', 'interrupted')
+        )
+    ),
+    at TEXT NOT NULL CHECK (typeof(at) = 'text' AND length(at) > 0),
+    UNIQUE (session_id, seq_key, phase)
+);""",
+    "CREATE INDEX tool_events_by_session ON tool_events(session_id, id);",
+    "CREATE INDEX tool_events_by_message ON tool_events(message_id, id);",
+    """CREATE TRIGGER tool_events_no_replacement BEFORE INSERT ON tool_events
+WHEN EXISTS (
+    SELECT 1 FROM tool_events WHERE id = NEW.id
+        OR (session_id = NEW.session_id AND seq_key = NEW.seq_key AND phase = NEW.phase)
+)
+BEGIN
+    SELECT RAISE(ABORT, 'row already exists');
+END;""",
+    """CREATE TRIGGER tool_events_pair_end BEFORE INSERT ON tool_events WHEN NEW.phase = 'end'
+BEGIN
+    SELECT RAISE(ABORT, 'missing matching start') WHERE NOT EXISTS (
+        SELECT 1 FROM tool_events WHERE session_id = NEW.session_id AND seq_key = NEW.seq_key
+            AND phase = 'start' AND message_id = NEW.message_id AND tool_name = NEW.tool_name
+    );
+END;""",
+    """CREATE TRIGGER tool_events_no_update BEFORE UPDATE ON tool_events
+BEGIN
+    SELECT RAISE(ABORT, 'update refused');
+END;""",
+    """CREATE TRIGGER tool_events_no_delete BEFORE DELETE ON tool_events
+BEGIN
+    SELECT RAISE(ABORT, 'delete refused');
+END;""",
+    """CREATE TABLE queue_pause (
+    session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) CHECK (
+        typeof(session_id) = 'text' AND length(session_id) = 32
+        AND session_id NOT GLOB '*[^0-9a-f]*' AND instr(session_id, char(0)) = 0
+    ),
+    paused INTEGER NOT NULL CHECK (typeof(paused) = 'integer' AND paused IN (0, 1)),
+    cause TEXT CHECK (
+        cause IS NULL OR (
+            typeof(cause) = 'text' AND length(cause) BETWEEN 1 AND 64
+            AND instr(cause, char(0)) = 0
+        )
+    ),
+    updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text' AND length(updated_at) > 0)
+);""",
+    """CREATE TRIGGER queue_pause_no_delete BEFORE DELETE ON queue_pause
+BEGIN
+    SELECT RAISE(ABORT, 'delete refused');
+END;""",
+)
+FAMILY: Final[install.Family] = install.Family(name="iq2workbench", version=1, ddl=DDL)
+
+
+def has_table(db: sqlite3.Connection, name: str) -> bool:
+    """Check the live schema without requiring families beyond ChatStore."""
+    row = db.execute(
+        "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def has_workbench_tables(db: sqlite3.Connection) -> bool:
+    """The installer commits all five tables together."""
+    return has_table(db, "session_titles")
+
+
+def validate_title(value: object) -> str | None:
+    """Accept trimmed, single-line title text without hidden Unicode controls."""
+    if not isinstance(value, str) or any(unicodedata.category(ch) in _DISALLOWED for ch in value):
+        return None
+    title = value.strip()
+    return title if 1 <= len(title) <= MAX_TITLE_LEN else None
+
+
+def derive_auto_title(text: str) -> str | None:
+    """Use a short, single-line excerpt of the analyst's first question."""
+    clean = "".join(
+        " " if ch.isspace() else ch
+        for ch in text
+        if ch.isspace() or unicodedata.category(ch) not in _DISALLOWED
+    )
+    return " ".join(clean.split())[:_AUTO_TITLE_LEN].rstrip() or None
+
+
+def get_title(db: sqlite3.Connection, session_id: str) -> str | None:
+    """Look up the title, including for callers with only the chat schema."""
+    if not has_workbench_tables(db):
+        return None
+    row = db.execute(
+        "SELECT title FROM session_titles WHERE session_id = ?", (session_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    title: str = row[0]
+    return title
+
+
+def set_title(
+    db: sqlite3.Connection,
+    session_id: str,
+    title: str,
+    *,
+    source: Literal["auto", "user"],
+    now: datetime,
+) -> str:
+    """Save a valid title, preserving any existing title during auto-generation."""
+    clean = validate_title(title)
+    if clean is None:
+        raise ValueError("Invalid session title.")
+    values = (session_id, clean, source, utc_text(now))
+    if source == "auto":
+        db.execute("INSERT OR IGNORE INTO session_titles VALUES (?, ?, ?, ?)", values)
+    else:
+        db.execute(
+            "INSERT INTO session_titles (session_id, title, source, updated_at) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(session_id) DO UPDATE SET title = excluded.title, source = 'user', "
+            "updated_at = excluded.updated_at",
+            values,
+        )
+    return clean

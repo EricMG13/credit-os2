@@ -215,7 +215,17 @@ def test_post_sessions_is_admin_only(session_service: Callable[..., Case]) -> No
     assert [(r["id"], r["owner_id"]) for r in rows] == [(created["id"], admin_id)]
     z_st, z_list, _ = case.call("GET", "/sessions", who="admin")
     assert z_st == 200 and [item["id"] for item in z_list["sessions"]] == [created["id"]]
-    assert set(z_list["sessions"][0]) == {"id", "label", "state", "rev", "createdAt"}
+    assert set(z_list["sessions"][0]) == {
+        "id",
+        "label",
+        "state",
+        "rev",
+        "createdAt",
+        "updatedAt",
+        "title",
+        "preview",
+        "messageCount",
+    }
     assert case.call("GET", "/sessions", who="admin2")[:2] == (200, {"sessions": []})
 
 
@@ -279,7 +289,11 @@ def test_1a_9_who_may_read_a_session(session_service: Callable[..., Case]) -> No
     admin2 = case.sessions["admin2"][0]
     expected_name = accounts.effective_analyst_name(admin2) or admin2.display_name
     owner_st, owner_payload, _ = case.call("GET", f"/sessions/{sid}", who="admin")
-    assert owner_st == 200 and set(owner_payload) == expected_keys | {"adminReads"}
+    assert owner_st == 200 and set(owner_payload) == expected_keys | {
+        "adminReads",
+        "title",
+        "capabilities",
+    }
     assert [m["draft"] for m in owner_payload["messages"]] == [False, True]
     cites_exp = [{"source": "P2", "run": "P2", "asOf": "2026-12-01", "fileId": None}]
     assert owner_payload["messages"][1]["cites"] == cites_exp
