@@ -865,7 +865,8 @@ export function IqChat({
       put({ err: "Select at least one skill and topic first." });
       return;
     }
-    if (stepPrompt && ([...stepPrompt].length > 2000 || UNPRINTABLE_NON_NEWLINE.test(stepPrompt))) {
+    const chars = stepPrompt ? Array.from(stepPrompt).length : 0;
+    if (chars > 2000 || (stepPrompt && UNPRINTABLE_NON_NEWLINE.test(stepPrompt))) {
       put({ err: "Use up to 2,000 printable characters for workflow instructions, without tabs." });
       return;
     }
