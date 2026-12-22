@@ -13,13 +13,37 @@ def _spans(rows: list[str]) -> dict[int, Span]:
     return {i + 1: Span(locator=f"line:{i + 1}", text=t) for i, t in enumerate(rows)}
 
 
-@pytest.mark.parametrize("host", ["bit.ly/3abc", "t.me/x", "example.us/x", "example.finance/x"])
-def test_short_and_country_hosts_are_still_dropped(host: str) -> None:
+# Country-code (2-letter lowercase), URL-shortener, listed gTLD, and special-use hosts are dropped.
+@pytest.mark.parametrize(
+    "host",
+    [
+        "bit.ly/3abc",
+        "t.me/x",
+        "example.us/x",
+        "example.finance/x",
+        "example.bank/x",
+        "example.bank:8080",
+        "example.mil:443/a",
+        "example.capital/x",
+        "example.local/x",
+        "example.internal/x",
+        "example.onion/x",
+    ],
+)
+def test_country_and_listed_tld_hosts_are_dropped(host: str) -> None:
     assert _scrub_urls(f"x {host} y") == "x y"
 
 
-def test_dotted_prose_with_slash_is_not_a_host() -> None:
-    text = "Leverage fell: net.debt/EBITDA 4.1x"
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Leverage fell: net.debt/EBITDA 4.1x",
+        "SAP.DE/ADS.DE rallied",
+        "Terms e.g./foo apply",
+        "U.S./UK trade talks",
+    ],
+)
+def test_dotted_prose_with_slash_is_not_a_host(text: str) -> None:
     assert _scrub_urls(text) == text
 
 
@@ -31,7 +55,9 @@ def test_lowercase_portal_style_host_is_still_dropped() -> None:
     ("subject", "issuer"),
     [
         ("Fitch Upgrades Acme's Senior Secured Notes to 'BB'", "Acme"),
+        ("Fitch Upgrades Acme\u2019s Senior Secured Notes to 'BB'", "Acme"),
         ("Fitch Affirms Foo's Long-Term IDR at 'B'", "Foo"),
+        ("Fitch Affirms McDonald's Corp. at 'BBB'", "McDonald's Corp."),
     ],
 )
 def test_fitch_issuer_ends_at_possessive_before_debt_term(subject: str, issuer: str) -> None:
@@ -78,7 +104,10 @@ def test_range_starting_with_a_data_row_sets_no_columns() -> None:
     "header", ["Year ended 31 December Notes 2023 2022", "Note Year ended December 31, 2025 2024"]
 )
 def test_period_label_header_sets_two_columns_so_note_ref_is_exempt(header: str) -> None:
-    line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
+    table = line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
+    assert table.omitted == ()
+    assert len(table.lines) == 1
+    assert table.lines[0].raw_values == ("1,234", "1,100")
 
 
 @pytest.mark.parametrize(

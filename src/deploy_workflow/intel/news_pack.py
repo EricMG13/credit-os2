@@ -55,8 +55,12 @@ _SOURCE_SQL = (
 _STORY_SQL = "SELECT id, source_id, title, summary FROM stories WHERE id = ?"
 _URL_TAIL = r"[^\s<>\"')\]]+"
 _COMMON_TLDS = (
-    "com|net|org|edu|gov|int|info|biz|app|dev|news|xyz|online|site|tech|"
-    "finance|markets|financial|media|press|blog|cloud|link"
+    "advisors|agency|app|asset|bank|biz|blog|bond|capital|cloud|club|com|company|consulting|corp|"
+    "credit|data|dev|digital|docs|edu|email|equity|exchange|finance|financial|fund|funds|global|"
+    "gov|group|holdings|inc|info|insure|int|internal|investments|law|legal|link|live|llc|loan|"
+    "loans|local|london|ltd|markets|media|mil|money|net|network|news|nyc|onion|online|org|page|"
+    "partners|press|pro|pub|report|securities|services|shop|site|solutions|store|systems|tax|tech|"
+    "ventures|wealth|wiki|xyz"
 )
 # A scheme-less host ends in any lowercase two-letter label (every ccTLD; uppercase two-letter
 # suffixes like SAP.DE/ADS.DE are exchange/entity prose) or a listed 3+ letter gTLD (matched

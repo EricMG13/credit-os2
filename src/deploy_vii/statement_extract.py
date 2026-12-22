@@ -310,7 +310,7 @@ def _cells(line: str) -> _Cells | None:
     label = line[:start].strip()
     if len(found) < 2 or not _WORD.search(label):
         return None
-    if is_period_label(label) and all(
+    if _is_period_label(label) and all(
         _BARE_YEAR.fullmatch(raw) and not dollar for raw, dollar in found
     ):
         return None
@@ -330,7 +330,7 @@ def _cells(line: str) -> _Cells | None:
     )
 
 
-def is_period_label(label: str) -> bool:
+def _is_period_label(label: str) -> bool:
     """A label that makes a line of only bare years a header line (module docstring)."""
     return (
         not label
@@ -339,7 +339,7 @@ def is_period_label(label: str) -> bool:
     )
 
 
-_is_period_label = is_period_label
+is_period_label = _is_period_label
 
 
 def _is_header(line: str) -> bool:
