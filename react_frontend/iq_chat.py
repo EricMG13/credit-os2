@@ -82,6 +82,7 @@ _PREVIEW_WHITESPACE = (
     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 )
 _EVENTS_LIMIT = 500
+_TOOL_EVENTS_LIMIT = 200
 _MAX_EVENT_WAIT_S = 25
 _MAX_EVENT_AFTER = (1 << 63) - 1
 _MAX_ENCODED_NAME = 4096
@@ -96,6 +97,7 @@ _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
 _SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
 _SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
 _SESSION_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/events")
+_SESSION_TOOL_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/tool-events")
 _SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
 _SESSION_FILES_ROUTE = re.compile(r"/sessions/([^/]+)/files")
 _SESSION_CONTINUE_ROUTE = re.compile(r"/sessions/([^/]+)/continue")
@@ -286,6 +288,34 @@ def _budget_payload(budget: BudgetState) -> dict[str, object]:
     }
 
 
+def _tool_event_items(rows: Sequence[sqlite3.Row]) -> list[dict[str, object]]:
+    return [
+        {
+            "id": int(row["id"]),
+            "messageId": int(row["message_id"]),
+            "seqKey": str(row["seq_key"]),
+            "toolName": str(row["tool_name"]),
+            "phase": str(row["phase"]),
+            "outcome": row["outcome"],
+            "at": str(row["at"]),
+        }
+        for row in rows
+    ]
+
+
+def _session_tool_events(db: sqlite3.Connection, sid: str) -> list[dict[str, object]]:
+    if not workbench_schema.has_workbench_tables(db):
+        return []
+    rows = db.execute(
+        """SELECT id, message_id, seq_key, tool_name, phase, outcome, at FROM (
+               SELECT id, message_id, seq_key, tool_name, phase, outcome, at FROM tool_events
+               WHERE session_id = ? ORDER BY id DESC LIMIT ?
+           ) ORDER BY id ASC""",
+        (sid, _TOOL_EVENTS_LIMIT),
+    ).fetchall()
+    return _tool_event_items(rows)
+
+
 def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
     db: sqlite3.Connection,
     s: Session,
@@ -315,6 +345,7 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
     }
     if owner:
         payload["title"] = workbench_schema.get_title(db, s.id)
+        payload["toolEvents"] = _session_tool_events(db, s.id)
         payload["capabilities"] = {"fork": gates.enabled("fork"), "memory": True, "queue": True}
         reads = chat.admin_reads(db, s.id)
         names = _account_names_ro(accounts) if reads else {}
@@ -861,6 +892,40 @@ def _get_session_events(
     return _events_reply(batch)
 
 
+def _get_tool_events(
+    deps: Deps, account: Account, session_id: str, url: SplitResult
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+        params = _parse_query(url.query)
+        if set(params) - {"after", "limit"}:
+            raise _error("invalid_request")
+        after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
+        limit = (
+            _parse_query_int(params, "limit", _TOOL_EVENTS_LIMIT)
+            if "limit" in params
+            else _TOOL_EVENTS_LIMIT
+        )
+        if limit < 1:
+            raise _error("invalid_request")
+        rows: list[sqlite3.Row] = []
+        if workbench_schema.has_workbench_tables(db):
+            rows = db.execute(
+                """SELECT id, message_id, seq_key, tool_name, phase, outcome, at FROM tool_events
+                   WHERE session_id = ? AND id > ? ORDER BY id ASC LIMIT ?""",
+                (session_id, after, limit + 1),
+            ).fetchall()
+    page = rows[:limit]
+    return http_base.Reply(
+        200,
+        {
+            "toolEvents": _tool_event_items(page),
+            "lastId": int(page[-1]["id"]) if page else after,
+            "more": len(rows) > limit,
+        },
+    )
+
+
 @dataclass(frozen=True)
 class _FileMeta:
     name: str
@@ -1076,6 +1141,8 @@ def _dispatch_session_get(
         return _get_session(deps, account, match[1])
     if match := _SESSION_EVENTS_ROUTE.fullmatch(path):
         return _get_session_events(handler, deps, account, match[1], url)
+    if match := _SESSION_TOOL_EVENTS_ROUTE.fullmatch(path):
+        return _get_tool_events(deps, account, match[1], url)
     return None
 
 
