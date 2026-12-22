@@ -146,7 +146,7 @@ export function CommandMenus(p: CommandMenusProps) {
     if (!reqKey || !kind) return;
     const ctrl = new AbortController();
     const sig = ctrl.signal;
-    async function load() {
+    const load = async () => {
       try {
         const next: Lookup =
           kind === "skill"
@@ -162,7 +162,7 @@ export function CommandMenus(p: CommandMenusProps) {
         if (!isFailure(err)) console.warn("IQ command menu lookup failed", err);
         setLookup({ key: reqKey, err: isFailure(err) ? err.message : "Could not load options." });
       }
-    }
+    };
     const timer = setTimeout(() => void load(), debounceMs);
     return () => {
       clearTimeout(timer);

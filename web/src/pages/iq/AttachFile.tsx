@@ -228,6 +228,7 @@ export function AttachFile(p: AttachFileProps | PopoverUpload) {
       ref={sectionRef}
       aria-labelledby={`${baseId}-h`}
       {...(popover && { role: "dialog", onKeyDown })}
+      data-busy={popover && (uploading || pending !== null) ? true : undefined}
       className={
         popover
           ? "absolute inset-x-0 bottom-full z-20 mb-2 grid gap-3 rounded-xl " +

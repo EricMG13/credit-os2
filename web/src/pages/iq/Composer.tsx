@@ -44,6 +44,7 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const attachTriggerRef = useRef<HTMLButtonElement>(null);
   const selectionRef = useRef<number | null>(null);
+  const attachRef = useRef<HTMLDivElement>(null);
   const queueHintId = useId();
   const noticeId = useId();
   const text = value ?? draft;
@@ -56,11 +57,12 @@ export function Composer({
   }, [text]);
 
   function reportCursor(e: SyntheticEvent<HTMLTextAreaElement>) {
-    syncCursor(e.currentTarget.value, e.currentTarget.selectionStart);
+    onCursorChange?.(e.currentTarget.selectionStart);
   }
 
   function syncCursor(next: string, caret: number) {
-    if (attachment && !composingRef.current && activeTrigger(next, caret)) attachment.onClose();
+    const locked = composingRef.current || attachRef.current?.querySelector("[data-busy]");
+    if (attachment && !locked && activeTrigger(next, caret)) attachment.onClose();
     onCursorChange?.(caret);
   }
 
@@ -173,7 +175,7 @@ export function Composer({
           }}
           onCompositionEnd={(e) => {
             composingRef.current = false;
-            reportCursor(e);
+            syncCursor(e.currentTarget.value, e.currentTarget.selectionStart);
           }}
           onBlur={() => {
             composingRef.current = false;
@@ -273,7 +275,9 @@ export function Composer({
   return (
     <div className="sticky bottom-0 z-10 min-w-0 [anchor-name:--iq-composer]">
       {queueTray && <QueueTray {...queueTray} />}
-      {attachment && <AttachPopover {...attachment} onClose={closeAttachment} />}
+      <div ref={attachRef} className="contents">
+        {attachment && <AttachPopover {...attachment} onClose={closeAttachment} />}
+      </div>
       {form}
     </div>
   );
