@@ -30,6 +30,7 @@ from deploy_workflow.iq import (
     gates,
     holds,
     inputs,
+    memory,
     private_warning,
     skill_prompts,
     skills_catalog,
@@ -346,6 +347,7 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
     if owner:
         payload["title"] = workbench_schema.get_title(db, s.id)
         payload["toolEvents"] = _session_tool_events(db, s.id)
+        payload["memoryNotice"] = memory.notice_ro(db, s.owner_id, s.label)
         payload["capabilities"] = {"fork": gates.enabled("fork"), "memory": True, "queue": True}
         reads = chat.admin_reads(db, s.id)
         names = _account_names_ro(accounts) if reads else {}
@@ -1175,6 +1177,7 @@ def _reserve_continue(
             turn_prepare.TurnPrompt(chat.SUMMARY_PROMPT, chat.SUMMARY_PROMPT),
             current_system=deps.runner.system,
             current_base_bytes=base,
+            include_memory=False,
         )
         try:
             result = deps.spend.reserve_summary(

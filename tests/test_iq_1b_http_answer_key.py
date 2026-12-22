@@ -331,7 +331,16 @@ def test_memory_edit_label_rules_over_http(
         assert rc_st == 409 and rc_body["error"] == "revision_conflict"
         assert rc_body["current"] == {"id": pub.id, "rev": 5, "state": "removed"}
 
-    assert case.call("POST", "/memory", {})[0] == 405
+    status, created, _ = case.call("POST", "/memory", {"text": "New desk note"})
+    assert status == 201
+    assert (created["text"], created["label"], created["rev"]) == ("New desk note", "public", 1)
+    assert case.call("POST", "/memory", {})[:2] == (
+        400,
+        {"error": "invalid_text", "message": iq_1b.CODES["invalid_text"][1]},
+    )
+    invalid = case.call("POST", "/memory", {"text": "Note", "label": "unknown"}, who="admin")
+    assert invalid[0] == 400 and invalid[1]["error"] == "invalid_request"
+    assert case.call("POST", "/memory", {"text": "Note"}, who="a")[0] == 403
     assert case.call("GET", f"/memory/{pub.id}")[0] == 405
 
 
@@ -350,6 +359,8 @@ def test_no_dollar_figure_in_any_1b_reply(iq_service: Callable[..., Case]) -> No
     oversized = b"x" * (iq_1b.MAX_BODY + 1)
     replies = [
         case.call("GET", "/memory", who="admin"),
+        case.call("POST", "/memory", {"text": "Fresh public context"}),
+        case.call("POST", "/memory", {"text": "Invalid label", "label": False}),
         case.call("PATCH", f"/memory/{row.id}", {"rev": 1, "text": "Updated view"}),
         case.call(
             "PUT", f"/memory/{row.id}", {"rev": 2, "text": "Raised view", "label": "private"}
@@ -396,6 +407,9 @@ def _assert_partial_1b_starts_off(
     partial.serve()
     assert recover_calls == 0 and partial.iq_path.read_bytes() == original_bytes
     _assert_iq_unavailable(partial.call("GET", "/memory", who="admin"), reason="not_this_build")
+    _assert_iq_unavailable(
+        partial.call("POST", "/memory", {"text": "Note"}), reason="not_this_build"
+    )
     _assert_iq_unavailable(partial.call("GET", "/memory", who="a"), reason=None)
     _assert_iq_unavailable(partial.call("GET", "/sessions", who="admin"), reason="not_this_build")
 

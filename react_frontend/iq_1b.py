@@ -20,7 +20,7 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.outbound import Label
 
-from . import iq
+from . import iq, iq_chat
 
 MAX_BODY = 64 * 1024
 _MAX_SQLITE_INT = 2**63 - 1
@@ -197,6 +197,25 @@ def _list_memory(deps: Deps, account: Account) -> http_base.Reply:
     )
 
 
+def _create_memory(handler: http_base.Handler, deps: Deps, account: Account) -> http_base.Reply:
+    body = _read_json(handler)
+    if body.keys() - {"text", "label"}:
+        raise _error("invalid_request")
+    raw_text = body.get("text")
+    if not isinstance(raw_text, str):
+        raise _error("invalid_text")
+    label = _parse_label(body)
+    if label is None and "label" in body:
+        raise _error("invalid_request")
+    writer = memory.PageWriter(account.id)
+    try:
+        with install.connect(deps.accounts / iq_store.FILE) as db:
+            created = memory.add(db, writer, raw_text, label=label or "public", now=deps.clock())
+    except memory.InvalidText:
+        raise _error("invalid_text") from None
+    return http_base.Reply(201, _memory_row(created))
+
+
 def _edit_memory(
     handler: http_base.Handler, deps: Deps, account: Account, raw_id: str
 ) -> http_base.Reply:
@@ -352,9 +371,11 @@ def _dispatch_memory(
     handler: http_base.Handler, path: str, deps: Deps, account: Account
 ) -> http_base.Reply:
     if path == "/memory":
-        if handler.command != "GET":
-            raise _method_not_allowed("GET")
-        return _list_memory(deps, account)
+        if handler.command == "GET":
+            return _list_memory(deps, account)
+        if handler.command == "POST":
+            return _create_memory(handler, deps, account)
+        raise _method_not_allowed("GET, POST")
     if match := _MEMORY_REMOVE.fullmatch(path):
         if handler.command not in ("POST", "DELETE"):
             raise _method_not_allowed("POST, DELETE")
@@ -424,6 +445,6 @@ def reply(
         if account.profile_type == "admin":
             body["reason"] = deps.reason
         return http_base.Reply(409, body)
-    if account.profile_type != "admin":
+    if not iq_chat.may_open_iq(account):
         raise _error("forbidden")
     return _dispatch(handler, url, deps, account)
