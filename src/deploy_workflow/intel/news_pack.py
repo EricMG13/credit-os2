@@ -55,10 +55,14 @@ _SOURCE_SQL = (
 _STORY_SQL = "SELECT id, source_id, title, summary FROM stories WHERE id = ?"
 _URL_TAIL = r"[^\s<>\"')\]]+"
 _COMMON_TLDS = (
-    "com|net|org|edu|gov|int|io|co|ly|uk|de|fr|eu|ca|au|jp|cn|ch|nl|ie|be|es|se|dk|fi|ru|br|"
-    "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
+    "com|net|org|edu|gov|int|info|biz|app|dev|news|xyz|online|site|tech|"
+    "finance|markets|financial|media|press|blog|cloud|link"
 )
-_LONG_TLDS = "|".join(t for t in _COMMON_TLDS.split("|") if len(t) > 2)
+# A scheme-less host ends in any lowercase two-letter label (every ccTLD; uppercase two-letter
+# suffixes like SAP.DE/ADS.DE are exchange/entity prose) or a listed 3+ letter gTLD (matched
+# case-insensitively via _LONG_TLDS; unlisted labels like "net.debt/EBITDA" stay prose).
+_LOWER_TLDS = r"[a-z]{2}"
+_LONG_TLDS = _COMMON_TLDS
 _A_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOST_END = r"\.?(?=/[^\s/]|[?#][^\s]|:\d{1,5}(?!\d))"
 _BARE_TAIL = r"[A-Za-z0-9\-._~:/?#\[\]@!$&*+,;=%]*"
@@ -71,8 +75,8 @@ _BARE_HOST_RE = re.compile(
     rf"(?<![A-Za-z0-9@.:/\\_-])(?:"
     # IPv4 host followed by a port or a path
     rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?=:\d{{1,5}}(?!\d)|/[A-Za-z_~%])"
-    # any lowercase TLD, punycode, 3+ letter TLD in any case, CO.UK style
-    rf"|(?:{_A_LABEL}\.)+(?:[a-z]{{2,63}}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
+    # lowercase 2-letter TLD, punycode, listed 3+ letter TLD in any case, CO.UK style
+    rf"|(?:{_A_LABEL}\.)+(?:{_LOWER_TLDS}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
     rf"|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})){_HOST_END}"
     # any-case 2-letter TLD only with a port (RIC suffixes are upper-case)
     rf"|(?:{_A_LABEL}\.)+(?i:[a-z]{{2}})\.?(?=:\d{{2,5}}(?!\d))"
@@ -232,7 +236,8 @@ def _store_id(conn: sqlite3.Connection) -> str | None:
 
 
 def _drop_bare_hosts(text: str) -> str:
-    """Remove scheme-less hosts (any TLD in lowercase, any-case .COM, host:port, IPv4, punycode).
+    """Remove scheme-less hosts (lowercase 2-letter or any-case listed/CO.UK TLD, host:port,
+    IPv4, punycode).
 
     Fullwidth and ideographic dots are read as ASCII through leak_guard's normaliser, one
     character at a time so spans stay aligned with the original text. Labels and tails are
