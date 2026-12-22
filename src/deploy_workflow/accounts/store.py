@@ -323,8 +323,10 @@ def _dump(db: sqlite3.Connection) -> str:
 def _posix_open_flags() -> int:
     if _IS_WINDOWS:
         return 0
-    return int(getattr(os, "O_NOFOLLOW", 0)) | int(getattr(os, "O_NONBLOCK", 0)) | int(
-        getattr(os, "O_CLOEXEC", 0)
+    return (
+        int(getattr(os, "O_NOFOLLOW", 0))
+        | int(getattr(os, "O_NONBLOCK", 0))
+        | int(getattr(os, "O_CLOEXEC", 0))
     )
 
 
@@ -370,7 +372,7 @@ def _check_existing_backup_file(live: Path, backup: Path) -> tuple[int, int]:
     live_dev_ino = (live_info.st_dev, live_info.st_ino)
     _check_backup_stat(info, live_dev_ino)
     if not _IS_WINDOWS and sys.platform.startswith("linux"):
-        _check_no_acl(backup, "the earlier copy of the account store")
+        _check_no_acl(backup, "the earlier copy of the account store", follow_symlinks=False)
     return live_dev_ino
 
 
@@ -629,12 +631,12 @@ def _create_folder(folder: Path) -> None:
         folder.chmod(0o700)  # the umask may have cleared bits from the mkdir mode, never added
 
 
-def _has_acl(target: Path) -> bool:
+def _has_acl(target: Path, *, follow_symlinks: bool = True) -> bool:
     """On Linux, whether `target` carries a POSIX ACL (an extended attribute)."""
     if not sys.platform.startswith("linux"):  # also lets mypy see listxattr, a Linux-only call
         return False
     try:
-        names = os.listxattr(target, follow_symlinks=False)
+        names = os.listxattr(target, follow_symlinks=follow_symlinks)
     except OSError as exc:
         if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
             # The filesystem has no extended attributes, so it cannot carry a POSIX ACL: this is
@@ -670,8 +672,8 @@ def _check_windows_folder(folder: Path) -> None:
         )
 
 
-def _check_no_acl(target: Path, label: str) -> None:
-    if _has_acl(target):
+def _check_no_acl(target: Path, label: str, *, follow_symlinks: bool = True) -> None:
+    if _has_acl(target, follow_symlinks=follow_symlinks):
         raise StoreError(f"{label} {target} carries an access-control list; {_REMEDY}")
 
 
@@ -696,12 +698,12 @@ def open_db(folder: Path, *, create: bool = True) -> sqlite3.Connection:
     if not _IS_WINDOWS:
         _check_private(folder, "the account store's folder")
         if sys.platform.startswith("linux"):
-            _check_no_acl(folder, "the account store's folder")
+            _check_no_acl(folder, "the account store's folder", follow_symlinks=True)
         if create:
             _create_file(path)
         _check_private(path, "the account store")
         if sys.platform.startswith("linux"):
-            _check_no_acl(path, "the account store")
+            _check_no_acl(path, "the account store", follow_symlinks=True)
     if create:
         db = sqlite3.connect(path, timeout=_BUSY_SECONDS)
     else:

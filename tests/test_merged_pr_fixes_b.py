@@ -251,15 +251,28 @@ def test_linux_acl_on_an_existing_backup_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder, path, backup = _v3_with_backup(tmp_path)
+    calls: list[tuple[str, bool]] = []
+    flagged = backup
 
-    def fake_listxattr(target: object = None, *, follow_symlinks: bool = True) -> list[str]:
-        return ["system.posix_acl_access"] if str(target) == str(backup) else []
+    def fake_listxattr(target: Path, *, follow_symlinks: bool = True) -> list[str]:
+        calls.append((target.name, follow_symlinks))
+        hit = target == flagged or (flagged == backup and target.name == backup.name)
+        return ["system.posix_acl_access"] if hit and follow_symlinks == (flagged != backup) else []
 
     monkeypatch.setattr(store.sys, "platform", "linux")
     monkeypatch.setattr(store.os, "listxattr", fake_listxattr, raising=False)
     with pytest.raises(store.StoreError, match="access-control list"):
         store.open_db(folder)
-    assert _version(path) == "3"
+    assert calls == [(folder.name, True), ("accounts.db", True), ("accounts.db.before-v4", False)]
+    sym_folder, real_db = tmp_path / "sym-accounts", tmp_path / "real.db"
+    sym_folder.symlink_to(folder)
+    path.rename(real_db)
+    path.symlink_to(real_db)
+    for flagged in (sym_folder, path):
+        with pytest.raises(store.StoreError, match="access-control list"):
+            store.open_db(sym_folder if flagged == sym_folder else folder)
+    assert calls[-3:] == [(sym_folder.name, True), (folder.name, True), ("accounts.db", True)]
+    assert all(type(flag) is bool for _, flag in calls) and _version(real_db) == "3"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
