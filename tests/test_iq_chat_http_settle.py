@@ -41,9 +41,11 @@ AMOUNT_RE = re.compile(
 _SESSION_LIST_KEYS = frozenset(
     {"id", "label", "state", "rev", "createdAt", "updatedAt", "title", "preview", "messageCount"}
 )
-_OWNER_DETAIL_KEYS = frozenset(
-    "id label state rev lastSeq messages files budget adminReads title capabilities".split()
+_OWNER_DETAIL_BASE = frozenset(
+    {"id", "label", "state", "rev", "lastSeq", "messages", "files", "budget", "adminReads"}
 )
+_OWNER_DETAIL_KEYS = _OWNER_DETAIL_BASE | {"title", "capabilities"}
+_OWNER_DETAIL_ALLOWED = _OWNER_DETAIL_KEYS | {"toolEvents", "memoryNotice", "queued"}
 
 
 def _make_factory(
@@ -201,8 +203,8 @@ def _exempt_currency(node: Mapping[str, Any], key: str, value: object) -> bool:
         return True
     if not isinstance(value, str):
         return False
-    return (key in ("title", "preview") and _SESSION_LIST_KEYS <= node.keys()) or (
-        key == "title" and _OWNER_DETAIL_KEYS <= node.keys()
+    return (key in ("title", "preview") and node.keys() == _SESSION_LIST_KEYS) or (
+        key == "title" and _OWNER_DETAIL_KEYS <= node.keys() <= _OWNER_DETAIL_ALLOWED
     )
 
 

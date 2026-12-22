@@ -378,6 +378,8 @@ def test_first_sent_question_titles(session_service: Callable[..., Case], mode: 
     lookalike = {"id": 1, "label": "public", "state": "active", "rev": 1}
     for node in (
         detail | {"preview": "$5.00"},
+        detail | {"extra": 1, "title": "$5.00"},
+        item | {"extra": 1, "title": "$5.00"},
         lookalike | {"text": "x", "title": "$5.00"},
         lookalike | {"state": "off", "url": "u", "preview": "USD 5"},
         item | {"title": ["$5.00"]},
