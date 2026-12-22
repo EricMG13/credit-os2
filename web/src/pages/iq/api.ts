@@ -14,7 +14,41 @@ export type Failure = {
 };
 
 type Label = "public" | "private";
-type SessionSummary = { id: string; label: Label; state: string; rev: number; createdAt: string };
+export type SessionSummary = {
+  id: string;
+  label: Label;
+  state: string;
+  rev: number;
+  createdAt: string;
+  title?: string | null;
+  preview?: string | null;
+  updatedAt?: string;
+  messageCount?: number;
+};
+export type ToolEventReply = {
+  id: number;
+  messageId: number;
+  seqKey: string;
+  toolName: string;
+  phase: "start" | "end";
+  outcome: "ok" | "failed" | "refused" | "capped" | "interrupted" | null;
+  at: string;
+};
+export type QueuedItemReply = {
+  id: number;
+  position: number;
+  body: string;
+  topicIds: string[];
+  acceptPrivate: boolean;
+  createdAt: string;
+};
+export type QueueStateReply = {
+  items: QueuedItemReply[];
+  paused: boolean;
+  pauseCause: string | null;
+};
+export type MemoryNoticeReply = { activeCount: number; privatePartExists: boolean };
+export type SessionCapabilitiesReply = { fork: boolean; memory: boolean; queue: boolean };
 export type SessionReply = {
   id: string;
   label: Label;
@@ -25,8 +59,13 @@ export type SessionReply = {
   files: { id: number; name: string; mark: string; state: string }[];
   budget: BudgetReply;
   adminReads: { name: string; at: string; reason: string }[];
+  title?: string | null;
+  toolEvents?: ToolEventReply[];
+  queued?: QueueStateReply;
+  capabilities?: SessionCapabilitiesReply;
+  memoryNotice?: MemoryNoticeReply;
 };
-type MessageReply = {
+export type MessageReply = {
   id: number;
   seq: number;
   role: string;
@@ -38,6 +77,9 @@ type MessageReply = {
   cites: { source: string; run: string | null; asOf: string | null; fileId: number | null }[];
   pins: { key: string; run: string; digest: string; label: Label }[];
   flags: string[];
+  skillIds?: string[];
+  isChainStep?: boolean;
+  skillTopicId?: string | null;
 };
 export type BudgetReply = {
   percent: number | null;
@@ -46,8 +88,12 @@ export type BudgetReply = {
   since: string | null;
   remedy: "clear" | "raise" | null;
 };
-type EventReply = { seq: number; messageId: number | null; kind: string; body: string };
-type EventBatch = { events: EventReply[]; lastSeq: number; more: boolean };
+export type EventReply = { seq: number; messageId: number | null; kind: string; body: string };
+export type EventBatch = { events: EventReply[]; lastSeq: number; more: boolean };
+type AuditReply = Pick<
+  SessionReply,
+  "id" | "label" | "state" | "rev" | "lastSeq" | "messages" | "files" | "budget"
+>;
 type ContinueReply =
   { messageId: number; rev: number; lastSeq: number } | { id: string; label: Label; rev: number };
 
@@ -135,8 +181,11 @@ export function listSessions(): Promise<{ sessions: SessionSummary[] }> {
 export function getSession(id: string): Promise<SessionReply> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}`);
 }
-export function readSession(id: string, reason: string): Promise<Omit<SessionReply, "adminReads">> {
+export function readSession(id: string, reason: string): Promise<AuditReply> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}/read`, json("POST", { reason }));
+}
+export function renameSession(id: string, title: string): Promise<{ id: string; title: string }> {
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}`, json("PATCH", { title }));
 }
 export function sendMessage(
   id: string,
@@ -144,6 +193,7 @@ export function sendMessage(
     rev: number;
     text: string;
     topicIds?: string[];
+    skillIds?: string[];
     acceptPrivate?: boolean;
     acknowledgePrivateWarning?: boolean;
   },
@@ -185,6 +235,8 @@ export async function attachFile(
 }
 const POLL_WAIT_S = 25;
 const POLL_WAIT_SLACK_MS = POLL_WAIT_S * 1000 - 2000;
+const MAX_TOOL_PAGES = 5;
+const TOOL_PAGE_LIMIT = 200;
 
 function monotonicNow(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
@@ -200,6 +252,15 @@ export function getEvents(
 ): Promise<EventBatch> {
   const query = new URLSearchParams({ after: String(after), wait: String(wait) }).toString();
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}/events?${query}`, { signal });
+}
+export function listToolEvents(
+  id: string,
+  after = 0,
+  limit = TOOL_PAGE_LIMIT,
+  signal?: AbortSignal,
+): Promise<{ toolEvents: ToolEventReply[]; lastId: number; more: boolean }> {
+  const query = new URLSearchParams({ after: String(after), limit: String(limit) }).toString();
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/tool-events?${query}`, { signal });
 }
 export function searchIssuers(
   query: string,
@@ -263,10 +324,12 @@ export function continueChat(id: string, rev: number): Promise<ContinueReply> {
 
 type EventCallbacks = {
   onEvent?: (event: EventReply) => void;
+  onToolEvents?: (events: readonly ToolEventReply[]) => void;
   onReload?: () => void;
   onError?: (failure: Failure) => void;
 };
 type EventPoller = { stop: () => void };
+type ToolCursor = { sessionId: string; lastId: number; seen: Set<number> };
 
 const TERMINAL_STATES = new Set([
   "complete",
@@ -295,9 +358,11 @@ export function useEvents(
   sessionId: string,
   lastSeq: number,
   callbacks: EventCallbacks = {},
+  initialToolLastId = 0,
 ): EventPoller {
   const callbacksRef = useRef(callbacks);
   const cursorRef = useRef({ sessionId, highest: lastSeq });
+  const toolCursorRef = useRef<ToolCursor | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     callbacksRef.current = callbacks;
@@ -309,25 +374,89 @@ export function useEvents(
     } else {
       cursorRef.current = { sessionId, highest: lastSeq };
     }
-  }, [sessionId, lastSeq]);
+    const tools = toolCursorRef.current;
+    if (tools?.sessionId === sessionId) {
+      tools.lastId = Math.max(tools.lastId, initialToolLastId);
+    } else {
+      toolCursorRef.current = { sessionId, lastId: initialToolLastId, seen: new Set<number>() };
+    }
+  }, [sessionId, lastSeq, initialToolLastId]);
   useEffect(() => {
     const cursor = cursorRef.current;
     const controller = new AbortController();
-    const active = () => !controller.signal.aborted;
+    const { signal } = controller;
+    const active = () => !signal.aborted;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retryMs = 500;
     // An empty batch that returns before the server's wait is a rejected long-poll: back off.
     let idleMs = 0;
     let startedAt = 0;
+    let toolInFlight = false;
+    let toolPending = false;
 
     function stop() {
       controller.abort();
       clearTimeout(timer);
     }
 
+    async function scheduleToolFetch() {
+      const tools = toolCursorRef.current;
+      if (!active() || tools?.sessionId !== sessionId) return;
+      if (toolInFlight) {
+        toolPending = true;
+        return;
+      }
+      toolInFlight = true;
+      try {
+        for (let page = 0; page < MAX_TOOL_PAGES && active(); page += 1) {
+          const requestedAfter = tools.lastId;
+          let reply: Awaited<ReturnType<typeof listToolEvents>>;
+          try {
+            reply = await listToolEvents(sessionId, requestedAfter, TOOL_PAGE_LIMIT, signal);
+          } catch (error) {
+            if (!active()) return;
+            const status = error instanceof IqApiError ? error.status : 0;
+            console.warn("Could not load IQ tool activity", status);
+            return;
+          }
+          const onToolEvents = callbacksRef.current.onToolEvents;
+          if (!active() || !onToolEvents) return;
+          const freshIds = new Set<number>();
+          const fresh = reply.toolEvents.filter(({ id }) => {
+            if (id <= tools.lastId || tools.seen.has(id) || freshIds.has(id)) return false;
+            freshIds.add(id);
+            return true;
+          });
+          try {
+            if (fresh.length > 0) onToolEvents(fresh);
+          } catch {
+            if (!active()) return;
+            stop();
+            callbacksRef.current.onError?.({
+              status: 0,
+              error: "event_failed",
+              message: "Could not process IQ events.",
+            });
+            return;
+          }
+          if (!active()) return;
+          for (const id of freshIds) tools.seen.add(id);
+          tools.lastId = Math.max(tools.lastId, reply.lastId);
+          for (const id of tools.seen) if (id <= tools.lastId) tools.seen.delete(id);
+          if (!reply.more || tools.lastId <= requestedAfter) return;
+        }
+      } finally {
+        toolInFlight = false;
+        const hadPending = toolPending;
+        toolPending = false;
+        if (hadPending && active() && callbacksRef.current.onToolEvents) void scheduleToolFetch();
+      }
+    }
+
     function deliver(batch: EventBatch) {
       retryMs = 500;
       let reload = false;
+      let toolActivity = false;
       const beforeHighest = cursor.highest;
       for (const event of batch.events) {
         if (!active()) return;
@@ -337,9 +466,11 @@ export function useEvents(
         callbacksRef.current.onEvent?.(event);
         cursor.highest = Math.max(cursor.highest, event.seq);
         reload ||= gap || terminal;
+        toolActivity ||= event.kind === "notice" && event.body === "tool_activity";
       }
       const progressed = cursor.highest > beforeHighest;
       if (active() && reload) callbacksRef.current.onReload?.();
+      if (active() && toolActivity && callbacksRef.current.onToolEvents) void scheduleToolFetch();
       if (!active()) return;
       if (batch.more) {
         if (progressed) {
@@ -377,7 +508,7 @@ export function useEvents(
       if (!active()) return;
       // Request failures feed the retry path; a callback exception stops polling, reported once.
       startedAt = monotonicNow();
-      void getEvents(sessionId, cursor.highest, POLL_WAIT_S, controller.signal)
+      void getEvents(sessionId, cursor.highest, POLL_WAIT_S, signal)
         .then(deliver, failed)
         .catch((error: unknown) => {
           if (!active()) throw error;
@@ -394,5 +525,9 @@ export function useEvents(
     poll();
     return stop;
   }, [sessionId]);
-  return { stop: () => stopRef.current?.() };
+  return {
+    stop: () => {
+      stopRef.current?.();
+    },
+  };
 }

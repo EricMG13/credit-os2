@@ -1,3 +1,4 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, expectTypeOf, it, vi } from "vitest";
 import {
   attachFile,
@@ -9,18 +10,63 @@ import {
   getSession,
   getStops,
   listSessions,
+  listToolEvents,
   putBudget,
   putSettings,
   readSession,
+  renameSession,
   searchIssuers,
   sendMessage,
   settleHold,
   stopAnswer,
 } from "./api";
-import type { Failure, SessionReply } from "./api";
+import type {
+  Failure,
+  MemoryNoticeReply,
+  MessageReply,
+  QueuedItemReply,
+  QueueStateReply,
+  SessionCapabilitiesReply,
+  SessionReply,
+  SessionSummary,
+} from "./api";
 import source from "./api.ts?raw";
+import {
+  cancelQueued,
+  createMemory,
+  enqueueMessage,
+  forkSession,
+  Iq1bError,
+  listQueue,
+  resumeQueue,
+  useSessionItemsState,
+} from "./iq1bApi";
+import type { ForkRequest, SessionItemsState } from "./iq1bApi";
+import type {
+  AttachPopoverProps,
+  CommandMenusProps,
+  ComposerProps,
+  ComposerSubmitIntent,
+  InspectorTab,
+  MenuAction,
+  MessageListProps,
+  MessageRetryPayload,
+  PickedTopic,
+  QueuedItem,
+  QueueState,
+  QueueTrayProps,
+  StructuredBodyProps,
+  ToolEventGroup,
+  ToolTimelineProps,
+  ViewMode,
+  WorkbenchCapabilities,
+} from "./workbenchTypes";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("maps every IQ operation to its specified route and method", async () => {
   const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ ok: true })));
@@ -59,6 +105,192 @@ it("maps every IQ operation to its specified route and method", async () => {
     ["/connected/iq/admin/holds/4/settle", "POST"],
     ["/connected/iq/sessions/s1/continue", "POST"],
   ]);
+});
+
+it("renames a session, pages tool activity, and sends the selected skill", async () => {
+  const renamed = { id: "s/1", title: "Maturity review" };
+  const page = { toolEvents: [], lastId: 7, more: false };
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(renamed))
+    .mockResolvedValueOnce(Response.json(page))
+    .mockResolvedValueOnce(Response.json({ rev: 2, messageId: 4, lastSeq: 6 }, { status: 202 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { signal } = new AbortController();
+
+  await expect(renameSession("s/1", renamed.title)).resolves.toEqual(renamed);
+  await expect(listToolEvents("s/1", 7, undefined, signal)).resolves.toEqual(page);
+  await sendMessage("s/1", { rev: 1, text: "Frame the question", skillIds: ["frame-question"] });
+
+  const calls = fetchMock.mock.calls.map(([url, init]) => [url, init?.method ?? "GET", init?.body]);
+  expect(calls).toEqual([
+    ["/connected/iq/sessions/s%2F1", "PATCH", '{"title":"Maturity review"}'],
+    ["/connected/iq/sessions/s%2F1/tool-events?after=7&limit=200", "GET", undefined],
+    [
+      "/connected/iq/sessions/s%2F1/messages",
+      "POST",
+      '{"rev":1,"text":"Frame the question","skillIds":["frame-question"]}',
+    ],
+  ]);
+  expect(fetchMock.mock.calls[1]?.[1]?.signal).toBe(signal);
+});
+
+it("maps memory, queue and fork requests to their wire contracts", async () => {
+  const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({})));
+  vi.stubGlobal("fetch", fetchMock);
+  const { signal } = new AbortController();
+  await createMemory({ text: "Prefer net leverage", label: "public" });
+  await listQueue("s/1", signal);
+  await enqueueMessage("s/1", {
+    text: "Check maturities",
+    topicIds: ["issuer"],
+    acceptPrivate: true,
+  });
+  await cancelQueued("s/1", 12);
+  await resumeQueue("s/1");
+  await forkSession("s/1", { kind: "branch", afterEventId: "last" });
+
+  const calls = fetchMock.mock.calls.map(([url, init]) => [url, init?.method ?? "GET", init?.body]);
+  expect(calls).toEqual([
+    ["/connected/iq/memory", "POST", '{"text":"Prefer net leverage","label":"public"}'],
+    ["/connected/iq/sessions/s%2F1/queue", "GET", undefined],
+    [
+      "/connected/iq/sessions/s%2F1/queue",
+      "POST",
+      '{"text":"Check maturities","topicIds":["issuer"],"acceptPrivate":true}',
+    ],
+    ["/connected/iq/sessions/s%2F1/queue/12", "DELETE", undefined],
+    ["/connected/iq/sessions/s%2F1/queue/resume", "POST", undefined],
+    ["/connected/iq/sessions/s%2F1/fork", "POST", '{"kind":"branch","afterEventId":"last"}'],
+  ]);
+  expect(fetchMock.mock.calls[1]?.[1]?.signal).toBe(signal);
+});
+
+it.each([
+  [404, "not_found", "hidden"],
+  [409, "feature_off", "hidden"],
+  [403, "forbidden", "error"],
+  [409, "iq_unavailable", "error"],
+  [500, "server_error", "error"],
+  [0, "network", "error"],
+] as const)("exposes %i %s as %s in session items", async (status, code, expected) => {
+  const fetchMock = vi.fn<typeof fetch>();
+  if (status === 0) fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+  else fetchMock.mockResolvedValueOnce(Response.json({ error: code }, { status }));
+  vi.stubGlobal("fetch", fetchMock);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const load = (sid: string, signal: AbortSignal) => listQueue(sid, signal).then((q) => q.items);
+  const { result } = renderHook(() => useSessionItemsState("s1", 0, load));
+  expect(result.current.status).toBe("loading");
+  await waitFor(() => {
+    expect(result.current.status).toBe(expected);
+  });
+  expect(result.current.items).toEqual([]);
+  if (expected === "hidden") {
+    expect(result.current.error).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  } else {
+    expect(result.current.error).toBeInstanceOf(Iq1bError);
+    expect(result.current.error).toMatchObject({ status, error: code });
+    expect(warn).toHaveBeenCalledTimes(1);
+  }
+});
+
+it("retains items during reload and resets items and errors when the session changes", async () => {
+  const error = new Error("Unexpected loader failure");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting = new Promise<readonly string[]>(() => {});
+  const load = vi
+    .fn<() => Promise<readonly string[]>>()
+    .mockResolvedValueOnce(["prior"])
+    .mockReturnValueOnce(waiting)
+    .mockRejectedValueOnce(error)
+    .mockReturnValue(waiting);
+  const { result, rerender } = renderHook(({ id, key }) => useSessionItemsState(id, key, load), {
+    initialProps: { id: "s1", key: 0 },
+  });
+  await waitFor(() => {
+    expect(result.current.status).toBe("ready");
+  });
+  rerender({ id: "s1", key: 1 });
+  expect(result.current).toEqual({ items: ["prior"], status: "loading", error: null });
+  rerender({ id: "s2", key: 1 });
+  expect(result.current).toEqual({ items: [], status: "loading", error: null });
+  await waitFor(() => {
+    expect(result.current.error).toBeInstanceOf(Iq1bError);
+  });
+  expect(warn).toHaveBeenCalledExactlyOnceWith("Could not load IQ session items", error);
+  rerender({ id: "s3", key: 1 });
+  expect(result.current).toEqual({ items: [], status: "loading", error: null });
+});
+
+it("starts a fresh load on a return visit and ignores the abandoned request", async () => {
+  let settleSecond!: (items: readonly string[]) => void;
+  const second = new Promise<readonly string[]>((resolve) => {
+    settleSecond = resolve;
+  });
+  const load = vi
+    .fn<(id: string, signal: AbortSignal) => Promise<readonly string[]>>()
+    .mockResolvedValueOnce(["first visit"])
+    .mockReturnValueOnce(second)
+    .mockResolvedValueOnce(["return visit"]);
+  const { result, rerender } = renderHook(({ id }) => useSessionItemsState(id, 0, load), {
+    initialProps: { id: "s1" },
+  });
+  await waitFor(() => {
+    expect(result.current.items).toEqual(["first visit"]);
+  });
+  rerender({ id: "s2" });
+  rerender({ id: "s1" });
+  expect(load.mock.calls[1]?.[1].aborted).toBe(true);
+  expect(result.current).toEqual({ items: [], status: "loading", error: null });
+  await waitFor(() => {
+    expect(result.current.items).toEqual(["return visit"]);
+  });
+  await act(async () => {
+    settleSecond(["abandoned"]);
+    await second;
+  });
+  expect(result.current).toEqual({ items: ["return visit"], status: "ready", error: null });
+});
+
+it("keeps owner metadata out of the audit type and shares workbench prop types", () => {
+  expectTypeOf<keyof Awaited<ReturnType<typeof readSession>>>().toEqualTypeOf<
+    "id" | "label" | "state" | "rev" | "lastSeq" | "messages" | "files" | "budget"
+  >();
+  expectTypeOf<SessionSummary["title"]>().toEqualTypeOf<string | null | undefined>();
+  type List = MessageListProps;
+  expectTypeOf<List["viewMode"]>().toEqualTypeOf<ViewMode | undefined>();
+  expectTypeOf<StructuredBodyProps["viewMode"]>().toEqualTypeOf<ViewMode | undefined>();
+  expectTypeOf<List["messages"][number]>().toEqualTypeOf<MessageReply>();
+  expectTypeOf<NonNullable<List["capabilities"]>>().toEqualTypeOf<WorkbenchCapabilities>();
+  expectTypeOf<WorkbenchCapabilities>().toEqualTypeOf<SessionCapabilitiesReply>();
+  expectTypeOf<NonNullable<SessionReply["memoryNotice"]>>().toEqualTypeOf<MemoryNoticeReply>();
+  expectTypeOf<ToolTimelineProps["events"][number]["seqKey"]>().toEqualTypeOf<
+    ToolEventGroup["seqKey"]
+  >();
+  expectTypeOf<Parameters<ComposerProps["onSend"]>[0]>().toEqualTypeOf<
+    ComposerSubmitIntent["text"]
+  >();
+  expectTypeOf<CommandMenusProps["cursorPos"]>().toEqualTypeOf<number | undefined>();
+  expectTypeOf<CommandMenusProps["pickedTopics"][number]>().toEqualTypeOf<PickedTopic>();
+  type OnMenuAction = NonNullable<ComposerProps["onMenuAction"]>;
+  expectTypeOf<Parameters<OnMenuAction>[0]>().toEqualTypeOf<MenuAction>();
+  expectTypeOf<AttachPopoverProps["label"]>().toEqualTypeOf<SessionReply["label"] | undefined>();
+  expectTypeOf<QueueTrayProps["queue"]>().toEqualTypeOf<QueueState>();
+  expectTypeOf<QueueState>().toEqualTypeOf<QueueStateReply>();
+  expectTypeOf<QueuedItem>().toEqualTypeOf<QueuedItemReply>();
+  expectTypeOf<ReturnType<typeof useSessionItemsState<string>>>().toEqualTypeOf<
+    SessionItemsState<string>
+  >();
+  type Retry = NonNullable<List["onRetry"]>;
+  expectTypeOf<Parameters<Retry>[1]>().toEqualTypeOf<MessageRetryPayload | undefined>();
+  expectTypeOf<NonNullable<List["onFork"]>>().toEqualTypeOf<(req: ForkRequest) => void>();
+  expectTypeOf<Parameters<typeof forkSession>[1]>().toEqualTypeOf<
+    | { kind: "edit" | "regenerate"; sourceMessageId: number; afterEventId?: never }
+    | { kind: "branch"; afterEventId: string; sourceMessageId?: never }
+  >();
+  expectTypeOf<InspectorTab>().toEqualTypeOf<"activity" | "context" | "sources">();
 });
 
 function replyFailure(status: number, body: Record<string, unknown>) {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { QueuedItemReply, QueueStateReply } from "./api";
 
 export type IqLabel = "public" | "private";
 export type MemoryRow = {
@@ -87,6 +88,8 @@ const sess = (sid: string, s: string) => `/connected/iq/sessions/${encodeURIComp
 
 export const listMemory = (signal?: AbortSignal) =>
   get1b<{ rows: MemoryRow[]; privatePartExists: boolean }>("/connected/iq/memory", signal);
+export const createMemory = (body: { text: string; label: IqLabel }) =>
+  send1b<MemoryRow>("/connected/iq/memory", body);
 export const editMemory = (id: number, edit: { rev: number; text: string; label?: IqLabel }) =>
   send1b<MemoryRow>(mem(id), edit, "PATCH");
 export const removeMemory = (id: number, rev: number) =>
@@ -105,31 +108,99 @@ export const removeMcpServer = (id: number, body: { rev: number; reason: string 
     body,
   );
 
-export function useSessionItems<T>(
+export const listQueue = (sid: string, signal?: AbortSignal) =>
+  get1b<QueueStateReply>(sess(sid, "queue"), signal);
+export const enqueueMessage = (
+  sid: string,
+  body: { text: string; topicIds?: string[]; acceptPrivate?: boolean },
+) => send1b<{ item: QueuedItemReply; queue: QueueStateReply }>(sess(sid, "queue"), body);
+export const cancelQueued = (sid: string, qid: number) =>
+  call1b<QueueStateReply>(sess(sid, `queue/${encodeURIComponent(String(qid))}`), {
+    method: "DELETE",
+  });
+export const resumeQueue = (sid: string) =>
+  call1b<{ queue: QueueStateReply; dispatchedMessageId: number | null }>(
+    sess(sid, "queue/resume"),
+    { method: "POST" },
+  );
+export type ForkRequest =
+  | { kind: "edit" | "regenerate"; sourceMessageId: number; afterEventId?: never }
+  | { kind: "branch"; afterEventId: string; sourceMessageId?: never };
+
+export const forkSession = (sid: string, body: ForkRequest) =>
+  send1b<{
+    id: number;
+    sourceSessionId: string;
+    targetSessionId: string;
+    kind: string;
+    state: string;
+    label: IqLabel;
+  }>(sess(sid, "fork"), body);
+
+export type SessionItemsState<T> = {
+  items: readonly T[];
+  status: "loading" | "ready" | "hidden" | "error";
+  error: Iq1bError | null;
+};
+const ITEMS_LOADING: SessionItemsState<never> = { items: [], status: "loading", error: null };
+const ITEMS_HIDDEN: SessionItemsState<never> = { items: [], status: "hidden", error: null };
+
+export function useSessionItemsState<T>(
   sessionId: string,
   reloadKey: number,
   load: (sid: string, signal: AbortSignal) => Promise<readonly T[]>,
-  label: string,
-): readonly T[] {
-  const [loaded, setLoaded] = useState<{ sessionId: string; items: readonly T[] } | null>(null);
+  label = "session items",
+): SessionItemsState<T> {
+  const [loaded, setLoaded] = useState<{
+    sessionId: string;
+    reloadKey: number;
+    state: SessionItemsState<T>;
+  } | null>(null);
+  useEffect(() => {
+    return () => {
+      setLoaded(null);
+    };
+  }, [sessionId]);
   useEffect(() => {
     const controller = new AbortController();
+    function finish(state: SessionItemsState<T>) {
+      if (!controller.signal.aborted) setLoaded({ sessionId, reloadKey, state });
+    }
     void load(sessionId, controller.signal).then(
       (items) => {
-        if (!controller.signal.aborted) setLoaded({ sessionId, items });
+        finish({ items, status: "ready", error: null });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        const expected =
-          error instanceof Iq1bError && (error.status === 404 || error.error === "iq_unavailable");
-        // Fail open when 1b session slices are absent or off so chat remains usable.
-        if (!expected) console.warn(`Could not load IQ ${label}`, error);
-        setLoaded({ sessionId, items: [] });
+        const failure =
+          error instanceof Iq1bError
+            ? error
+            : new Iq1bError(0, "request_failed", "The service could not complete this request.");
+        if (failure.status === 404 || (failure.status === 409 && failure.error === "feature_off")) {
+          finish(ITEMS_HIDDEN);
+          return;
+        }
+        const message = `Could not load IQ ${label}`;
+        if (error instanceof Iq1bError) console.warn(message);
+        else console.warn(message, error);
+        finish({ items: [], status: "error", error: failure });
       },
     );
     return () => {
       controller.abort();
     };
   }, [sessionId, reloadKey, load, label]);
-  return loaded?.sessionId === sessionId ? loaded.items : [];
+  if (loaded?.sessionId !== sessionId) return ITEMS_LOADING;
+  return loaded.reloadKey === reloadKey
+    ? loaded.state
+    : { ...ITEMS_LOADING, items: loaded.state.items };
+}
+
+export function useSessionItems<T>(
+  sessionId: string,
+  reloadKey: number,
+  load: (sid: string, signal: AbortSignal) => Promise<readonly T[]>,
+  label: string,
+): readonly T[] {
+  return useSessionItemsState(sessionId, reloadKey, load, label).items;
 }
