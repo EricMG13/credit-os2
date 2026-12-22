@@ -689,10 +689,14 @@ export function draftIssuerIdNotice(draft: AuthorizedRunDraft): string | undefin
   return undefined;
 }
 
+function isRunType(value: unknown): value is "primary" | "secondary" | "research" {
+  return value === "primary" || value === "secondary" || value === "research";
+}
+
 export function startingDraftContext(
   template: Context,
   profiles: Readonly<Record<string, PathwayProfile>>,
-  draft: AuthorizedRunDraft,
+  draft: AuthorizedRunDraft & { runType?: string; run_type?: string },
 ): Context | undefined {
   if (
     typeof draft.purpose !== "string" ||
@@ -706,15 +710,25 @@ export function startingDraftContext(
   }
   // A retained issuer may have a collision-resolved ID distinct from the slug of its name.
   const [, issuerId = ""] = DRAFT_ISSUER_ID.exec(draft.issuerKey) ?? [];
+  const run = { ...template.run, pathway: draft.purpose };
+  if (run.pathway === "relative_value") {
+    // IQ drafts will send camelCase runType in P3-08/P4-03, with run_type as the legacy fallback.
+    const { runType, run_type: legacyRunType } = draft;
+    if (isRunType(runType)) {
+      run.run_type = runType;
+    } else if (isRunType(legacyRunType)) {
+      run.run_type = legacyRunType;
+    } else if (run.run_type !== "primary") {
+      run.run_type = "secondary";
+    }
+  }
   return startingContext({
     ...template,
     run: {
-      ...template.run,
-      pathway: draft.purpose,
+      ...run,
       ...(draft.label === "private" && template.run.case_kind !== "synthetic"
         ? { case_kind: "private" }
         : {}),
-      ...(draft.purpose === "relative_value" ? { run_type: "secondary" } : {}),
     },
     identity: { ...template.identity, issuer_name: draft.issuerName.trim(), issuer_id: issuerId },
   });
