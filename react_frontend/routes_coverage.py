@@ -133,6 +133,10 @@ def _library_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
 
 
 def _library_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    _library_get_request(handler, url, routes)
+
+
+def _library_get_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     if url.path not in {"/connected/library", "/connected/library/evidence"}:
         return
     if handler.command != "GET":

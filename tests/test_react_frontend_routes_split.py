@@ -1,9 +1,11 @@
 """Check the route split's import, signature and compatibility contracts."""
 
 from importlib import import_module
-from inspect import Parameter, signature
+from inspect import Parameter, getmembers, isfunction, signature
+from typing import get_type_hints
 
 import pytest
+from test_quality_loop_tools import REPO, ql
 
 from deploy_workflow.run_start import service
 
@@ -26,6 +28,7 @@ from deploy_workflow.run_start import service
             (
                 "_deliverable_reply",
                 "_connected_report_reply",
+                "_report_request",
                 "_reports_reply",
                 "_scope_query",
                 "_strip_snapshot_costs",
@@ -69,6 +72,30 @@ def test_domain_dispatch_imports_and_reexports(domain: str, entry_points: tuple[
         for parameter in contract.parameters.values():
             assert parameter.annotation is not Parameter.empty
 
+    # These two names are imported only for type checking to avoid circular imports.
+    localns = {"_AppRoutes": package._AppRoutes, "_SignalReplies": package._SignalReplies}
+    for _, function in getmembers(module, isfunction):
+        if function.__module__ == module.__name__:
+            get_type_hints(function, localns=localns)
+
+
+def test_moved_http_routes_keep_get_anchors() -> None:
+    rows, problems = ql.anchors(ql.Repo(REPO))
+    assert problems == []
+    for domain, paths in {
+        "admin": ("/auth/me",),
+        "coverage": ("/connected/library", "/connected/library/evidence"),
+        "deliverables": (
+            "/connected/coverage",
+            "/connected/reports",
+            "/connected/report/",
+            "/connected/report/{var}",
+        ),
+    }.items():
+        source = f"http react_frontend/routes_{domain}.py"
+        found = {row["anchor"] for row in rows if source in row["sources"]}
+        assert found == {f"http:GET {path}" for path in paths}
+
 
 def test_server_composition_exports() -> None:
     package = import_module("react_frontend")
@@ -79,3 +106,4 @@ def test_server_composition_exports() -> None:
     assert callable(package._connected_reply)
     assert {"context", "iq_chat", "coverage_v2"} <= set(package._AppRoutes._fields)
     assert package.REPORT_FOLDER is reports.REPORT_FOLDER
+    assert package.REPORT_PREFIX is reports.REPORT_PREFIX

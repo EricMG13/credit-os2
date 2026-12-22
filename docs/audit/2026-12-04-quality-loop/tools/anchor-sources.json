@@ -1,5 +1,8 @@
 [
  {"kind": "http", "file": "react_frontend/__init__.py"},
+ {"kind": "http", "file": "react_frontend/routes_admin.py"},
+ {"kind": "http", "file": "react_frontend/routes_coverage.py"},
+ {"kind": "http", "file": "react_frontend/routes_deliverables.py"},
  {"kind": "http", "file": "react_frontend/auth_routes.py"},
  {"kind": "http", "file": "react_frontend/auth_gate.py"},
  {"kind": "http", "file": "react_frontend/passcode_routes.py"},

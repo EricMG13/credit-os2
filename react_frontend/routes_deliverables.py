@@ -225,6 +225,10 @@ def _report_entries(snapshot: dict[str, Any] | None) -> dict[str, dict[str, Any]
 
 
 def _report_request(path: str) -> tuple[bool, str]:
+    return _report_get_request(path)
+
+
+def _report_get_request(path: str) -> tuple[bool, str]:
     listing = path == "/connected/reports"
     run_id = unquote(path.removeprefix(REPORT_PREFIX))
     if not listing and not _valid_report_folder(run_id):
@@ -314,6 +318,23 @@ def _connected_report_reply(
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
     snapshot_assets_dir: Path | None = None,
+) -> http_base.Reply | None:
+    return _connected_report_get(
+        layout,
+        url,
+        market_desk=market_desk,
+        signal_root=signal_root,
+        snapshot_assets_dir=snapshot_assets_dir,
+    )
+
+
+def _connected_report_get(
+    layout: Layout,
+    url: SplitResult,
+    *,
+    market_desk: market.Desk | None,
+    signal_root: Path | None,
+    snapshot_assets_dir: Path | None,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/coverage":  # Preview has no desk: the reply's market is null.

@@ -489,6 +489,28 @@ class Module:
                 return target.id if isinstance(target, ast.Name) else None
         return None
 
+    def has_path_tail(self, node: ast.expr) -> bool:
+        """Whether dispatch matches this prefix and then strips it to read the path tail."""
+        if (name := self.constant(node)) is None:
+            return False
+        operations = set()
+        for use in self.uses(name):
+            call = self.parents[use]
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.args == [use]
+                and _is_request_path(call.func.value)
+            ):
+                operations.add(call.func.attr)
+        return {"startswith", "removeprefix"} <= operations
+
+
+def _is_request_path(node: ast.expr) -> bool:
+    return (isinstance(node, ast.Name) and node.id == "path") or (
+        isinstance(node, ast.Attribute) and node.attr == "path"
+    )
+
 
 def _is_separator(parent: ast.AST | None) -> bool:
     cut = ("strip", "lstrip", "rstrip", "split", "rsplit", "partition", "rpartition", "join")
@@ -601,7 +623,10 @@ def _http(repo: Repo, sources: list[Row]) -> list[Found]:
     for source, module in zip(sources, modules):
         found: Found = []
         for node, text in module.paths():
-            for form, values in _forms(text):
+            forms = _forms(text)
+            if text.endswith("/") and module.has_path_tail(node):
+                forms.append((f"{text}{{var}}", {}))
+            for form, values in forms:
                 methods = _served(modules, module, node, values) or {"ANY"}
                 path = source.get("prefix", "") + form
                 found += [(f"http:{m} {path}", module.name, node.lineno) for m in methods]

@@ -12,11 +12,13 @@ on:
   pull_request:
     paths:
       - 'src/deploy_workflow/iq/**'
+      - 'src/deploy_workflow/storage_core/**'
       - 'react_frontend/iq*.py'
       - 'react_frontend/iq_evidence_tools/**'
       - 'react_frontend/routes_notes.py'
       - 'proof/iq_*.py'
       - 'tests/test_iq_*.py'
+      - 'tests/test_storage_core.py'
       - '.github/workflows/iq-tests.yml'
 
 concurrency:
@@ -105,7 +107,7 @@ jobs:
           selected=()
           add_test() {
             local p="$1" x
-            [[ "$p" =~ ^tests/test_iq_[a-z0-9_]+\.py$ ]] || return 0
+            [[ "$p" == tests/test_storage_core.py || "$p" =~ ^tests/test_iq_[a-z0-9_]+\.py$ ]] || return 0
             [[ ! -L "$p" && -f "$p" ]] || { echo "missing or symlinked IQ test file: $p" >&2; exit 1; }
             [[ "$(realpath -e -- "$p")" == "$WORKSPACE_REAL/$p" ]] || { echo "IQ test file escapes workspace: $p" >&2; exit 1; }
             for x in ${selected[@]+"${selected[@]}"}; do [[ "$x" == "$p" ]] && return 0; done
@@ -131,6 +133,9 @@ jobs:
             for path in tests/test_iq_*.py; do
               add_source_test "$path"
             done
+            if [[ -e tests/test_storage_core.py ]]; then
+              add_source_test "tests/test_storage_core.py"
+            fi
           else
             [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "base sha must be 40 lowercase hex characters" >&2; exit 1; }
             git merge-base "$BASE" "$HEAD" >/dev/null
@@ -146,7 +151,8 @@ jobs:
               (( ${#selected[@]} > before )) && changed_tests=true
             done < "$tmp_diff"
             git diff --name-only --no-renames --diff-filter=ACMRTD -z "$BASE...$HEAD" -- \
-              src/deploy_workflow/iq 'react_frontend/iq*.py' react_frontend/iq_evidence_tools \
+              src/deploy_workflow/iq src/deploy_workflow/storage_core \
+              'react_frontend/iq*.py' react_frontend/iq_evidence_tools \
               react_frontend/routes_notes.py proof > "$tmp_src"
             while IFS= read -r -d '' rel; do
               [[ -n "$rel" ]] || continue
@@ -158,6 +164,14 @@ jobs:
                 done
               fi
               case "$rel" in
+                src/deploy_workflow/storage_core/*)
+                  if [[ -e tests/test_storage_core.py ]]; then
+                    add_source_test "tests/test_storage_core.py"
+                  fi ;;
+                src/deploy_workflow/iq/step_holds_schema.py|src/deploy_workflow/iq/notes_schema.py)
+                  if [[ -e tests/test_iq_v2_schemas.py ]]; then
+                    add_source_test "tests/test_iq_v2_schemas.py"
+                  fi ;;
                 src/deploy_workflow/iq/runner.py)
                   for t in test_iq_runner.py test_iq_runner_end.py test_iq_runner_hardening.py test_iq_runner_held.py test_iq_runner_chain_hooks.py test_iq_cr1_http_hardening.py; do
                     add_source_test "tests/$t"
@@ -288,7 +302,7 @@ jobs:
           (( ${#file_list[@]} > 0 )) || { echo "no test files passed to runner" >&2; exit 1; }
           validated=()
           for f in "${file_list[@]}"; do
-            [[ "$f" =~ ^tests/test_iq_[a-z0-9_]+\.py$ ]] || { echo "invalid test path: $f" >&2; exit 1; }
+            [[ "$f" == tests/test_storage_core.py || "$f" =~ ^tests/test_iq_[a-z0-9_]+\.py$ ]] || { echo "invalid test path: $f" >&2; exit 1; }
             [[ ! -L "$f" && -f "$f" ]] || { echo "missing or symlinked test file: $f" >&2; exit 1; }
             [[ "$(realpath -e -- "$f")" == "$WORKSPACE_REAL/$f" ]] || { echo "test file escapes workspace: $f" >&2; exit 1; }
             validated+=("$f")
