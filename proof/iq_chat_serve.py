@@ -32,6 +32,7 @@ from deploy_workflow.iq import (
     files,
     holds,
     install,
+    memory,
     skill_prompts,
     thesis,
     turn_prepare,
@@ -69,6 +70,7 @@ _JOURNEYS = (
     "continue-empty",
     "attach",
     "2-7",
+    "workbench",
 )
 _ACCOUNTS = (
     ("admin", "Example", "Admin", "admin"),
@@ -365,15 +367,18 @@ def _seed_spending(
                 now=now,
             )
             _seed_turn(db, spend, sess, turn)
-    if journey == "2-7":
+    if journey in ("2-7", "workbench"):
         _seed_2_7(root, accounts_dir, admin_id, base_bytes, now)
 
 
 def _catalogue_for(journey: str, base_bytes: int) -> list[dict[str, Any]]:
     catalogue = copy.deepcopy(scripted.DEFAULT_CATALOGUE)
-    if journey not in ("continue", "continue-empty"):
+    if journey == "workbench":
+        limit_bytes = base_bytes + 8192
+    elif journey in ("continue", "continue-empty"):
+        limit_bytes = base_bytes + len(chat.SUMMARY_PROMPT.encode("utf-8")) + _CONTINUE_SLACK_BYTES
+    else:
         return catalogue
-    limit_bytes = base_bytes + len(chat.SUMMARY_PROMPT.encode("utf-8")) + _CONTINUE_SLACK_BYTES
     luna = next(row for row in catalogue if row["id"] == "gpt-6-luna")
     luna["capabilities"]["limits"]["max_prompt_tokens"] = pricing.handoff_input_bound(
         holds.DEFAULT_MODEL, limit_bytes
@@ -381,7 +386,51 @@ def _catalogue_for(journey: str, base_bytes: int) -> list[dict[str, Any]]:
     return catalogue
 
 
-def _script_selector() -> Callable[[str], scripted.Script]:
+def _workbench_presets() -> dict[str, list[scripted.Step]]:
+    return {
+        "/set-up-issuer id:xp": [
+            scripted.TurnStart("t1"),
+            scripted.Call("c1", "run_findings", {"folder": "P2"}),
+            scripted.Barrier("wb-between-tools"),
+            scripted.Call("c2", "run_figures", {"folder": "P2"}),
+            scripted.Delta(
+                "## Bottom line\n\n"
+                "- Net leverage stands at 4.2x\n- Liquidity covers 2027 maturities\n\n"
+                "| Metric | FY2024 | FY2025 | LTM Q3 | Delta |\n"
+                "| --- | ---: | ---: | ---: | ---: |\n"
+                "| Senior secured term loan principal outstanding, excluding delayed draw "
+                "commitments and unfunded amounts | $1,250m | 1,250 | 1,250 | 0 |\n"
+                "| Net leverage excluding operating leases | 4.6x | 4.4x | 4.2x | -0.4x |\n\n"
+                "```text\nnet_leverage = 4.2x\n```\n\n<b>x</b>"
+            ),
+        ],
+        "Slow workbench turn": [
+            scripted.Delta("Working on "),
+            scripted.Barrier("wb-slow"),
+            scripted.Delta("workbench analysis."),
+        ],
+        "Check maturities next": [scripted.Delta("Maturities wall peaks in 2029.")],
+        "Second slow turn": [
+            scripted.Delta("Partial "),
+            scripted.Barrier("wb-stop"),
+            scripted.Delta("never finished."),
+        ],
+        "Resume after stop": [scripted.Delta("Queued follow-up resumed cleanly.")],
+        "/frame-question id:xp": [scripted.Delta("Ordinary retry kept the issuer and skill.")],
+    }
+
+
+def _workbench_memory_answer(text: str) -> str:
+    if "Internal desk note" in text:
+        return "PRIVATE_MEMORY_LEAKED"
+    if "Prefer net leverage ex-leases" not in text:
+        return "MEMORY_MISSING"
+    if "Include cash interest coverage" in text:
+        return "Updated memory active."
+    return "Public memory active."
+
+
+def _script_selector(journey: str = "") -> Callable[[str], scripted.Script]:
     request_ids = count(1)
     lock = threading.Lock()
     presets: dict[str, tuple[list[scripted.Step], int]] = {
@@ -452,12 +501,21 @@ def _script_selector() -> Callable[[str], scripted.Script]:
             _NANO_PER_USD,
         ),
     }
+    interrupt_once: set[str] = set()
+    if journey == "workbench":
+        presets.update({key: (steps, _NANO_PER_USD) for key, steps in _workbench_presets().items()})
+        interrupt_once.update(("/frame-question id:xp", "/whats-changed id:xp"))
 
     def select(text: str) -> scripted.Script:
         if text == "":
             return scripted.Script([])
+        plain = memory.without_block(text)
+        key = skill_prompts.header_key(plain) or plain
         with lock:
             req_id = f"r-{next(request_ids)}"
+            if key in interrupt_once:
+                interrupt_once.remove(key)
+                return scripted.Script([scripted.Dies()])
         if text == chat.SUMMARY_PROMPT:
             return scripted.Script(
                 [
@@ -467,8 +525,9 @@ def _script_selector() -> Callable[[str], scripted.Script]:
                     scripted.Idle(),
                 ]
             )
-        key = skill_prompts.header_key(text) or text
         steps, nano = presets.get(key, ([scripted.Delta("Scripted answer.")], _NANO_PER_USD))
+        if journey == "workbench" and key == "Verify loaded memory":
+            steps = [scripted.Delta(_workbench_memory_answer(text))]
         return scripted.Script([*steps, scripted.Charge(req_id, nano), scripted.Idle()])
 
     return select
@@ -519,7 +578,7 @@ def _prepare(root: Path, accounts: Path, journey: str) -> tuple[dict[str, str], 
     tokens, admin_id = _mint_accounts(accounts)
     base_bytes = (
         _base_bytes(root, accounts)
-        if journey in ("continue", "continue-empty", "attach", "2-7")
+        if journey in ("continue", "continue-empty", "attach", "2-7", "workbench")
         else 0
     )
     _seed_spending(root, accounts, admin_id, journey, base_bytes)
@@ -530,13 +589,13 @@ def _serve(config: _ServeConfig, stdin: TextIO) -> None:
     for key in _CLEAR_ENV_KEYS:
         os.environ.pop(key, None)
     catalogue = _catalogue_for(config.journey, config.base_bytes)
-    factory, release = _tracked_factory(_script_selector(), catalogue)
+    factory, release = _tracked_factory(_script_selector(config.journey), catalogue)
     previous_call = holds.worst_case_call
     original_check_live = iq_runtime.check_live
     original_errors = iq_runtime.REPORTED_ERRORS
     holds.worst_case_call = _test_price
     iq_runtime.check_live = _scripted_check_live
-    if config.journey == "2-7":
+    if config.journey in ("2-7", "workbench"):
         vars(iq_runtime)["REPORTED_ERRORS"] = frozenset({"scripted_error"})
     try:
         with make_server(

@@ -134,7 +134,9 @@ export function Composer({
   const form = (
     <form
       className="flex flex-col gap-2 rounded-2xl border border-border-control
-        bg-surface-raised p-3 focus-within:border-action"
+        bg-surface-raised p-3 focus-within:border-[var(--cs-accent)]
+        focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--cs-accent)]
+        forced-colors:focus-within:outline-[Highlight]"
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -163,6 +165,7 @@ export function Composer({
           rows={2}
           placeholder="Ask a question…"
           className={BOX_CLS}
+          data-focus-target-quiet=""
           aria-autocomplete={menuListId ? "list" : undefined}
           aria-expanded={menuListId ? menuOpen : undefined}
           aria-controls={menuOpen ? menuListId : undefined}

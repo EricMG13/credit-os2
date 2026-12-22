@@ -60,7 +60,9 @@ export function ToolTimeline({ events }: ToolTimelineProps) {
           />
         )}
         <span aria-live="polite">{running ? "Tools running" : summary}</span>
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+        <span aria-hidden="true" className="ml-1">
+          {open ? "▾" : "▸"}
+        </span>
       </Button>
       <ol id={id} hidden={!open} className={LIST}>
         {tools.map(({ seqKey, toolName, status }) => (
