@@ -1,6 +1,6 @@
 ---
 name: mx-autonomous
-description: Opus 5.5 @ high. Long-horizon investigation - cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code.
+description: Opus 5.6 @ high. Long-horizon investigation - cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code.
 model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash, mcp__decision-maker__LogDecision

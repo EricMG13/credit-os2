@@ -1,6 +1,6 @@
 ---
 name: mx-invariants
-description: Opus 5.5 @ high. Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code.
+description: Opus 5.6 @ high. Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code.
 model: claude-opus-5-6
 effort: high
 tools: Read, Grep, Glob, Bash, mcp__decision-maker__LogDecision
