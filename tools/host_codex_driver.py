@@ -1861,7 +1861,8 @@ def call_codex(
 def _kill_group(child: subprocess.Popen[bytes]) -> None:
     """Kill Codex's descendants too: it leads its own session, so its group is its tree."""
     pid = getattr(child, "pid", None)
-    if isinstance(pid, int) and pid > 1:
+    # Never signal the driver's own process group.
+    if isinstance(pid, int) and pid > 1 and pid != os.getpgrp():
         try:
             os.killpg(pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -2037,10 +2038,9 @@ class Driver:
                 finally:
                     with self._lock:
                         if child.returncode is None:
-                            # A timeout or failure kills the whole tree. An interrupt (signal
-                            # handler) keeps to the child itself, as its tests pin.
-                            if not self._interrupted:
-                                _kill_group(child)
+                            # A timeout, failure or interrupt kills the whole tree (the interrupt
+                            # handler also kills each child's own group, never the driver's).
+                            _kill_group(child)
                             child.kill()
                         # The context's final wait may now reap without a competing kill.
                         self._children.remove(child)
@@ -2072,7 +2072,12 @@ class Driver:
     def _interrupt(self) -> None:
         with self._lock:
             for child in self._children:
-                child.kill()
+                if child.returncode is None:
+                    _kill_group(child)  # its own session: reaches its tests and shells too
+                    try:
+                        child.kill()
+                    except OSError as error:
+                        print(f"host Codex driver: child kill failed: {error}", file=sys.stderr)
 
     def _stop_batch(self, futures: Sequence[Future[None]]) -> None:
         # Also close the gates when cleanup starts from a non-signal exception.
