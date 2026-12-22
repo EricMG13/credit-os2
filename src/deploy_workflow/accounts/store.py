@@ -320,14 +320,34 @@ def _dump(db: sqlite3.Connection) -> str:
     return "\n".join(db.iterdump())
 
 
-def _fsync_path(path: Path) -> None:
+def _posix_open_flags() -> int:
+    if _IS_WINDOWS:
+        return 0
+    return int(getattr(os, "O_NOFOLLOW", 0)) | int(getattr(os, "O_NONBLOCK", 0)) | int(
+        getattr(os, "O_CLOEXEC", 0)
+    )
+
+
+def _fsync_path(
+    path: Path,
+    *,
+    expected_id: tuple[int, int] | None = None,
+    mode: int | None = None,
+    mismatch: str = _BACKUP_MISMATCH,
+) -> None:
     """Flush `path`'s data to disk without following symlinks on POSIX."""
     # Windows needs write access to flush a file; elsewhere read-only is enough.
-    flags = (os.O_RDWR if _IS_WINDOWS else os.O_RDONLY) | int(getattr(os, "O_BINARY", 0))
-    if not _IS_WINDOWS:
-        flags |= int(getattr(os, "O_NOFOLLOW", 0))
+    flags = os.O_RDWR if _IS_WINDOWS else os.O_RDONLY
+    flags |= int(getattr(os, "O_BINARY", 0)) | _posix_open_flags()
     descriptor = os.open(path, flags)
     try:
+        info = os.fstat(descriptor)
+        wrong_id = expected_id is not None and (info.st_dev, info.st_ino) != expected_id
+        wrong_owner = not _IS_WINDOWS and info.st_uid != os.geteuid()
+        if not stat.S_ISREG(info.st_mode) or wrong_id or wrong_owner:
+            raise StoreError(mismatch)
+        if mode is not None and not _IS_WINDOWS and hasattr(os, "fchmod"):
+            os.fchmod(descriptor, mode)
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
@@ -354,14 +374,16 @@ def _check_existing_backup_file(live: Path, backup: Path) -> tuple[int, int]:
     return live_dev_ino
 
 
-def _copy_backup_to_temp(backup: Path, live_dev_ino: tuple[int, int], destination: Path) -> None:
-    """Copy `backup` to `destination` without following symlinks, checking a DELETE-mode header."""
-    flags = os.O_RDONLY | int(getattr(os, "O_BINARY", 0))
-    if not _IS_WINDOWS:
-        flags |= int(getattr(os, "O_NOFOLLOW", 0))
+def _copy_backup_to_temp(
+    backup: Path, live_dev_ino: tuple[int, int], destination: Path
+) -> tuple[int, int]:
+    """Copy `backup` to `destination` without following symlinks, returning `(st_dev, st_ino)`."""
+    flags = os.O_RDONLY | int(getattr(os, "O_BINARY", 0)) | _posix_open_flags()
     descriptor = os.open(backup, flags)
     try:
-        _check_backup_stat(os.fstat(descriptor), live_dev_ino)
+        info = os.fstat(descriptor)
+        _check_backup_stat(info, live_dev_ino)
+        backup_id = (info.st_dev, info.st_ino)
         with os.fdopen(descriptor, "rb") as source:
             descriptor = -1
             header = source.read(100)
@@ -371,15 +393,23 @@ def _copy_backup_to_temp(backup: Path, live_dev_ino: tuple[int, int], destinatio
                 raise StoreError(_BACKUP_NOT_STANDALONE)
             if header[18:20] != b"\x01\x01":
                 raise StoreError(_BACKUP_MISMATCH)
-            with destination.open("wb") as sink:
-                sink.write(header)
-                shutil.copyfileobj(source, sink)
+            dst_flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | int(getattr(os, "O_BINARY", 0))
+            dst_fd = os.open(destination, dst_flags | _posix_open_flags(), 0o600)
+            try:
+                with os.fdopen(dst_fd, "wb") as sink:
+                    dst_fd = -1
+                    sink.write(header)
+                    shutil.copyfileobj(source, sink)
+            finally:
+                if dst_fd >= 0:
+                    os.close(dst_fd)
+        return backup_id
     finally:
         if descriptor >= 0:
             os.close(descriptor)
 
 
-def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) -> None:
+def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) -> tuple[int, int]:
     """Accept `backup` only when it is a standalone, private regular file matching `db`."""
     try:
         live_dev_ino = _check_existing_backup_file(live, backup)
@@ -387,9 +417,9 @@ def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) ->
             sidecar = backup.with_name(backup.name + suffix)
             if sidecar.exists(follow_symlinks=False) or sidecar.is_symlink():
                 raise StoreError(_BACKUP_NOT_STANDALONE)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(dir=backup.parent) as tmpdir:
             snapshot = Path(tmpdir) / "backup.db"
-            _copy_backup_to_temp(backup, live_dev_ino, snapshot)
+            backup_id = _copy_backup_to_temp(backup, live_dev_ino, snapshot)
             with closing(
                 sqlite3.connect(f"{snapshot.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
             ) as copy:
@@ -397,10 +427,11 @@ def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) ->
                 if mode is None or str(mode[0]).lower() != "delete":
                     raise StoreError(_BACKUP_NOT_STANDALONE)
                 same = _dump(copy) == _dump(db)
-    except (OSError, sqlite3.Error) as exc:
-        raise StoreError(_BACKUP_MISMATCH) from exc
+    except (OSError, sqlite3.Error):
+        raise StoreError(_BACKUP_MISMATCH) from None
     if not same:
         raise StoreError(_BACKUP_MISMATCH)
+    return backup_id
 
 
 _COPY_FAILED = "the account store could not be copied before its upgrade, so it was not upgraded"
@@ -430,24 +461,46 @@ def _copy_live_store(live: Path, destination: sqlite3.Connection) -> None:
         )
 
 
-def _create_staged_backup(staged: Path) -> None:
-    """Create an exclusive staging file (mode 0o600 on POSIX) at `staged`."""
+def _unlink_quiet(target: Path) -> None:
     try:
-        descriptor = os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        target.unlink(missing_ok=True)
     except OSError as exc:
-        raise _copy_error(exc) from exc
+        _LOG.warning("could not remove staged backup %s (%s)", target.name, exc.__class__.__name__)
+
+
+def _create_staged_backup(staged: Path) -> tuple[int, int]:
+    """Create an exclusive staging file (mode 0o600 on POSIX) and return its `(st_dev, st_ino)`."""
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | _posix_open_flags()
     try:
-        os.close(descriptor)
+        descriptor = os.open(staged, flags, 0o600)
     except OSError as exc:
+        raise _copy_error(exc) from None
+    try:
         try:
-            staged.unlink(missing_ok=True)
-        except OSError as unlink_exc:
-            _LOG.warning(
-                "could not remove staged backup %s (%s)",
-                staged.name,
-                unlink_exc.__class__.__name__,
-            )
-        raise _copy_error(exc) from exc
+            info = os.fstat(descriptor)
+        finally:
+            os.close(descriptor)
+        return (info.st_dev, info.st_ino)
+    except OSError as exc:
+        _unlink_quiet(staged)
+        raise _copy_error(exc) from None
+
+
+def _checked_live_mode(live: Path) -> int | None:
+    """Return `live`'s private mode masked to `0o600` on POSIX, or `None` on Windows."""
+    live_info = live.lstat()
+    if not stat.S_ISREG(live_info.st_mode):
+        raise _copy_error(StoreError("live store is not a regular file"))
+    if _IS_WINDOWS:
+        return None
+    if live_info.st_uid != os.geteuid() or live_info.st_mode & _OTHERS_ANY:
+        raise _copy_error(StoreError("live store is not private"))
+    return live_info.st_mode & 0o600
+
+
+def _cleanup_staged(staged: Path) -> None:
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        _unlink_quiet(staged.with_name(staged.name + suffix))
 
 
 def _main_db_file(db: sqlite3.Connection) -> Path | None:
@@ -477,33 +530,31 @@ def _backup_before_destructive(db: sqlite3.Connection) -> None:
     if not any(counts):
         return  # a store with no accounts or passcodes (a fresh install) has nothing to lose
     backup = live.with_name(f"{live.name}.before-v{_BACKUP_BEFORE_VERSION}")
-    if backup.exists(follow_symlinks=False) or backup.is_symlink():
-        _accept_existing_backup(live, backup, db)
-        try:
-            _fsync_path(backup)
+    try:
+        if backup.exists(follow_symlinks=False) or backup.is_symlink():
+            backup_id = _accept_existing_backup(live, backup, db)
+            _fsync_path(backup, expected_id=backup_id)
             platform_io.fsync_directory(backup.parent)
-        except OSError as exc:
-            raise _copy_error(exc) from exc
-        return
+            return
+    except OSError as exc:
+        raise _copy_error(exc) from None
     staged = backup.with_name(f".{backup.name}-{os.getpid()}-{time.monotonic_ns()}.tmp")
-    _create_staged_backup(staged)
+    staged_id = _create_staged_backup(staged)
     try:
         with closing(sqlite3.connect(staged, timeout=_BUSY_SECONDS)) as destination:
             _copy_live_store(live, destination)
-        if not _IS_WINDOWS:
-            staged.chmod(live.stat().st_mode & 0o777)
-        _fsync_path(staged)
+        mode = _checked_live_mode(live)
+        _fsync_path(staged, expected_id=staged_id, mode=mode, mismatch=_COPY_FAILED)
         try:
             os.link(staged, backup)
         except FileExistsError:
-            _accept_existing_backup(live, backup, db)
-            _fsync_path(backup)
+            backup_id = _accept_existing_backup(live, backup, db)
+            _fsync_path(backup, expected_id=backup_id)
         platform_io.fsync_directory(backup.parent)
     except (OSError, sqlite3.Error) as exc:
-        raise _copy_error(exc) from exc
+        raise _copy_error(exc) from None
     finally:
-        for suffix in ("", "-journal", "-wal", "-shm"):
-            staged.with_name(staged.name + suffix).unlink(missing_ok=True)
+        _cleanup_staged(staged)
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -583,7 +634,7 @@ def _has_acl(target: Path) -> bool:
     if not sys.platform.startswith("linux"):  # also lets mypy see listxattr, a Linux-only call
         return False
     try:
-        names = os.listxattr(target)
+        names = os.listxattr(target, follow_symlinks=False)
     except OSError as exc:
         if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
             # The filesystem has no extended attributes, so it cannot carry a POSIX ACL: this is

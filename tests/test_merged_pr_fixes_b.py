@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -66,27 +67,26 @@ def _add_passcode(path: Path, profile: str = "admin") -> None:
     db.close()
 
 
+def _v3_with_passcode(tmp_path: Path, profile: str = "admin") -> tuple[Path, Path]:
+    folder = tmp_path / "accounts"
+    path = _make_v3_store(folder)
+    _add_passcode(path, profile)
+    return folder, path
+
+
 def _passcode_rows(path: Path) -> list[tuple[str]]:
-    db = sqlite3.connect(path)
-    try:
+    with closing(sqlite3.connect(path)) as db:
         return db.execute("SELECT profile_type FROM passcodes").fetchall()
-    finally:
-        db.close()
 
 
 def _version(path: Path) -> str:
-    db = sqlite3.connect(path)
-    try:
+    with closing(sqlite3.connect(path)) as db:
         return str(db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0])
-    finally:
-        db.close()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 def test_migration_4_keeps_a_private_copy_of_the_v3_store(tmp_path: Path) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
+    folder, _path = _v3_with_passcode(tmp_path)
     # A subprocess with a timeout: a copy taken from the migrating connection never finishes.
     done = subprocess.run(
         [
@@ -112,9 +112,7 @@ def test_migration_4_keeps_a_private_copy_of_the_v3_store(tmp_path: Path) -> Non
 def test_migration_4_is_refused_when_the_copy_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
+    folder, path = _v3_with_passcode(tmp_path)
 
     def fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("disk full")
@@ -130,29 +128,31 @@ def test_migration_4_is_refused_when_the_copy_fails(
 def test_the_copy_includes_passcodes_still_in_the_wal(tmp_path: Path) -> None:
     folder = tmp_path / "accounts"
     path = _make_v3_store(folder)
-    writer = sqlite3.connect(path)
-    writer.execute("PRAGMA journal_mode=WAL")
-    writer.execute("PRAGMA wal_autocheckpoint=0")
-    writer.execute("INSERT INTO passcodes VALUES ('admin', x'01', x'02', '2026-12-18T00:00:00Z')")
-    writer.commit()  # the row lives in the -wal file; this connection stays open
-    try:
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("PRAGMA wal_autocheckpoint=0")
+        writer.execute(
+            "INSERT INTO passcodes VALUES ('admin', x'01', x'02', '2026-12-18T00:00:00Z')"
+        )
+        writer.commit()  # the row lives in the -wal file; this connection stays open
         store.open_db(folder).close()
-    finally:
-        writer.close()
     assert _passcode_rows(folder / "accounts.db.before-v4") == [("admin",)]
 
 
 def test_the_windows_flush_opens_the_copy_for_writing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
+    folder, path = _v3_with_passcode(tmp_path)
     flags_by_fd: dict[int, int] = {}
     real_open, real_fsync = os.open, os.fsync
 
-    def recording_open(target: str | os.PathLike[str], flags: int, mode: int = 0o777) -> int:
-        fd = real_open(target, flags, mode)
+    def recording_open(
+        target: str | os.PathLike[str], flags: int, mode: int = 0o777, dir_fd: int | None = None
+    ) -> int:
+        if dir_fd is None:
+            fd = real_open(target, flags, mode)
+        else:
+            fd = real_open(target, flags, mode, dir_fd=dir_fd)
         flags_by_fd[fd] = flags
         return fd
 
@@ -174,15 +174,7 @@ def test_the_windows_flush_opens_the_copy_for_writing(
 def test_a_flush_error_on_a_leftover_copy_is_a_store_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
-    live = sqlite3.connect(path)
-    with sqlite3.connect(folder / "accounts.db.before-v4") as dest:
-        live.backup(dest)
-    dest.close()
-    live.close()
-    (folder / "accounts.db.before-v4").chmod(0o600)
+    folder, path, _backup = _v3_with_backup(tmp_path)
 
     def fail(_fd: int) -> None:
         raise OSError(errno.EIO, "I/O error")
@@ -195,9 +187,7 @@ def test_a_flush_error_on_a_leftover_copy_is_a_store_error(
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 def test_a_stale_copy_is_refused_not_kept(tmp_path: Path) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path, "admin")
+    folder, path = _v3_with_passcode(tmp_path, "admin")
     store.open_db(folder).close()
     backup = folder / "accounts.db.before-v4"
     for suffix in ("-wal", "-shm"):
@@ -212,9 +202,7 @@ def test_a_stale_copy_is_refused_not_kept(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("kind", ["directory", "empty"])
 def test_a_directory_or_empty_file_at_the_copy_path_is_refused(tmp_path: Path, kind: str) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
+    folder, path = _v3_with_passcode(tmp_path)
     target = folder / "accounts.db.before-v4"
     if kind == "directory":
         target.mkdir()
@@ -227,9 +215,7 @@ def test_a_directory_or_empty_file_at_the_copy_path_is_refused(tmp_path: Path, k
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 def test_a_later_opener_never_overwrites_the_v3_copy(tmp_path: Path) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
+    folder, _path = _v3_with_passcode(tmp_path)
     store.open_db(folder).close()
     store.open_db(folder).close()  # a second opener sees version 4: no new copy is taken
     assert _version(folder / "accounts.db.before-v4") == "3"
@@ -237,38 +223,23 @@ def test_a_later_opener_never_overwrites_the_v3_copy(tmp_path: Path) -> None:
 
 def test_a_matching_leftover_copy_is_accepted(tmp_path: Path) -> None:
     """A crash after the copy but before the commit leaves a copy equal to the store."""
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
-    live = sqlite3.connect(path)
-    with sqlite3.connect(folder / "accounts.db.before-v4") as dest:
-        live.backup(dest)
-    dest.close()
-    live.close()
-    (folder / "accounts.db.before-v4").chmod(0o600)
+    folder, path, _backup = _v3_with_backup(tmp_path)
     store.open_db(folder).close()
     assert _version(path) == "4"
 
 
 def _v3_with_backup(tmp_path: Path) -> tuple[Path, Path, Path]:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
+    folder, path = _v3_with_passcode(tmp_path)
     backup = folder / "accounts.db.before-v4"
-    live = sqlite3.connect(path)
-    with sqlite3.connect(backup) as dest:
+    with closing(sqlite3.connect(path)) as live, closing(sqlite3.connect(backup)) as dest:
         live.backup(dest)
-    dest.close()
-    live.close()
     backup.chmod(0o600)
     return folder, path, backup
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX links and modes")
 def test_a_hard_link_to_the_live_store_at_the_backup_path_is_refused(tmp_path: Path) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
+    folder, path = _v3_with_passcode(tmp_path)
     os.link(path, folder / "accounts.db.before-v4")
     with pytest.raises(store.StoreError, match="move that old copy aside"):
         store.open_db(folder)
@@ -329,10 +300,14 @@ def test_fsync_and_backup_copy_use_o_nofollow_and_private_snapshot(
     seen_uris: list[object] = []
     real_open, real_connect = os.open, sqlite3.connect
 
-    def recording_open(file: str | os.PathLike[str], flags: int, mode: int = 0o777) -> int:
-        if file == backup:
+    def recording_open(
+        file: str | os.PathLike[str], flags: int, mode: int = 0o777, dir_fd: int | None = None
+    ) -> int:
+        if file == backup and dir_fd is None:
             opened.append(flags)
-        return real_open(file, flags, mode)
+        if dir_fd is None:
+            return real_open(file, flags, mode)
+        return real_open(file, flags, mode, dir_fd=dir_fd)
 
     def recording_connect(
         dst: str | os.PathLike[str], *args: Any, **kwargs: Any
@@ -346,81 +321,93 @@ def test_fsync_and_backup_copy_use_o_nofollow_and_private_snapshot(
     store._fsync_path(backup)
     store.open_db(folder).close()
     assert _version(path) == "4"
-    assert len(opened) == 3 and all(flags & os.O_NOFOLLOW == os.O_NOFOLLOW for flags in opened)
-    assert any(isinstance(u, str) and u.endswith("backup.db?mode=ro") for u in seen_uris)
+    req = os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    assert len(opened) == 3 and all(flags & req == req for flags in opened)
+    prefix = backup.parent.as_uri()
+    assert any(
+        isinstance(u, str) and u.startswith(prefix) and u.endswith("/backup.db?mode=ro")
+        for u in seen_uris
+    )
     assert not any(backup.as_uri() in str(u) for u in seen_uris)
+
+
+def _record_fsync(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    flushed: list[Path] = []
+    real_fsync_path = store._fsync_path
+
+    def recording_fsync_path(target: Path, **kwargs: Any) -> None:
+        flushed.append(target)
+        real_fsync_path(target, **kwargs)
+
+    monkeypatch.setattr(store, "_fsync_path", recording_fsync_path)
+    return flushed
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 def test_race_on_link_accepts_matching_backup_and_fsyncs_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
-    backup = folder / "accounts.db.before-v4"
-    flushed: list[Path] = []
-    real_fsync_path = store._fsync_path
-
-    def recording_fsync_path(target: Path) -> None:
-        flushed.append(target)
-        real_fsync_path(target)
+    folder, path = _v3_with_passcode(tmp_path)
+    flushed = _record_fsync(monkeypatch)
 
     def racing_link(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
         shutil.copyfile(src, dst)
         Path(dst).chmod(0o600)
         raise FileExistsError(errno.EEXIST, "File exists", str(dst))
 
-    monkeypatch.setattr(store, "_fsync_path", recording_fsync_path)
     monkeypatch.setattr(store.os, "link", racing_link)
     store.open_db(folder).close()
     assert _version(path) == "4"
-    assert backup in flushed
+    assert folder / "accounts.db.before-v4" in flushed
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
 def test_race_on_link_refuses_mismatched_backup_without_fsyncing_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder = tmp_path / "accounts"
-    path = _make_v3_store(folder)
-    _add_passcode(path)
-    backup = folder / "accounts.db.before-v4"
-    flushed: list[Path] = []
-    real_fsync_path = store._fsync_path
-
-    def recording_fsync_path(target: Path) -> None:
-        flushed.append(target)
-        real_fsync_path(target)
+    folder, path = _v3_with_passcode(tmp_path)
+    flushed = _record_fsync(monkeypatch)
 
     def racing_link(_src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
         Path(dst).write_bytes(b"stale")
         Path(dst).chmod(0o600)
         raise FileExistsError(errno.EEXIST, "File exists", str(dst))
 
-    monkeypatch.setattr(store, "_fsync_path", recording_fsync_path)
     monkeypatch.setattr(store.os, "link", racing_link)
     with pytest.raises(store.StoreError, match="move that old copy aside"):
         store.open_db(folder)
     assert _version(path) == "3"
-    assert backup not in flushed
+    assert folder / "accounts.db.before-v4" not in flushed
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX FIFO and modes")
+def test_fsync_and_live_mode_reject_fifo_swapped_id_and_widen(tmp_path: Path) -> None:
+    fifo = tmp_path / "pipe"
+    os.mkfifo(fifo, 0o600)
+    with pytest.raises(store.StoreError):
+        store._fsync_path(fifo)
+    folder, path = _v3_with_passcode(tmp_path)
+    path.chmod(0o700)
+    store.open_db(folder).close()
+    backup = folder / "accounts.db.before-v4"
+    assert (backup.stat().st_mode & 0o777) == 0o600
+    with pytest.raises(store.StoreError):
+        store._fsync_path(backup, expected_id=(-1, -1))
+    wide = tmp_path / "wide.db"
+    wide.write_bytes(b"x")
+    wide.chmod(0o644)
+    with pytest.raises(store.StoreError, match="could not be copied"):
+        store._checked_live_mode(wide)
 
 
 def test_main_db_file_selects_main_entry_and_skips_in_memory(tmp_path: Path) -> None:
-    mem = sqlite3.connect(":memory:")
-    try:
+    with closing(sqlite3.connect(":memory:")) as mem:
         assert store._main_db_file(mem) is None
-    finally:
-        mem.close()
-
     main_path = tmp_path / "main.db"
     other_path = tmp_path / "other.db"
-    conn = sqlite3.connect(main_path)
-    try:
+    with closing(sqlite3.connect(main_path)) as conn:
         conn.execute("ATTACH DATABASE ? AS other", (str(other_path),))
         assert store._main_db_file(conn) == main_path
-    finally:
-        conn.close()
 
 
 def test_unbuilt_front_page_error_names_the_env_var(tmp_path: Path) -> None:
@@ -447,32 +434,49 @@ def _row(db: sqlite3.Connection, account_id: int) -> tuple[str, int]:
     return (row["profile_type"], row["disabled"])
 
 
+def _add_passcode_admin(db: sqlite3.Connection) -> int:
+    with store.write_transaction(db):
+        cur = db.execute(
+            "INSERT INTO accounts(identity_key, display_name, email, email_key, profile_type,"
+            " created_at, passcode_hash, passcode_salt, passcode_set_at)"
+            " VALUES ('test:second', 'Second Admin', 'second@example.org',"
+            " 'second@example.org', 'admin', '2026-12-18T00:00:00Z', x'01', x'02',"
+            " '2026-12-18T00:00:00Z')"
+        )
+        assert cur.lastrowid is not None
+        return int(cur.lastrowid)
+
+
 def test_the_local_admin_cannot_disable_or_demote_itself_as_the_last_admin(
     tmp_path: Path,
 ) -> None:
     db, local = _local_admin_store(tmp_path)
-    try:
+    with closing(db):
         with pytest.raises(store.LastAdmin):
             store.disable_account_as_admin(db, local.id, local.id, states_at=_ZONE_NOW)
         with pytest.raises(store.LastAdmin):
             store.set_profile_type_as_admin(db, local.id, local.id, "reader", states_at=_ZONE_NOW)
         assert _row(db, local.id) == ("admin", 0)
-    finally:
-        db.close()
 
 
 def test_the_local_admin_may_be_disabled_when_a_passcode_admin_remains(tmp_path: Path) -> None:
     db, local = _local_admin_store(tmp_path)
-    try:
-        with store.write_transaction(db):
-            db.execute(
-                "INSERT INTO accounts(identity_key, display_name, email, email_key, profile_type,"
-                " created_at, passcode_hash, passcode_salt, passcode_set_at)"
-                " VALUES ('test:second', 'Second Admin', 'second@example.org',"
-                " 'second@example.org', 'admin', '2026-12-18T00:00:00Z', x'01', x'02',"
-                " '2026-12-18T00:00:00Z')"
-            )
+    with closing(db):
+        _add_passcode_admin(db)
         store.disable_account_as_admin(db, local.id, local.id, states_at=_ZONE_NOW)
         assert _row(db, local.id) == ("admin", 1)
-    finally:
-        db.close()
+
+
+def test_last_passcode_admin_may_be_disabled_or_demoted_when_local_admin_remains(
+    tmp_path: Path,
+) -> None:
+    db, local = _local_admin_store(tmp_path)
+    with closing(db):
+        second_id = _add_passcode_admin(db)
+        store.disable_account_as_admin(db, local.id, second_id, states_at=_ZONE_NOW)
+        assert _row(db, second_id) == ("admin", 1)
+        store.enable_account_as_admin(db, local.id, second_id, states_at=_ZONE_NOW)
+        store.set_profile_type_as_admin(db, local.id, second_id, "reader", states_at=_ZONE_NOW)
+        assert _row(db, second_id) == ("reader", 0)
+        with pytest.raises(store.LastAdmin):
+            store.disable_account_as_admin(db, local.id, local.id, states_at=_ZONE_NOW)
