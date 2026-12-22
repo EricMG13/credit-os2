@@ -283,7 +283,6 @@ export function SnapshotApp({
     if (!unsaved) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
-      event.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => {

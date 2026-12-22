@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SnapshotApp } from "./SnapshotApp";
 import { makePayload } from "./components/payload.fixture";
@@ -16,6 +16,7 @@ function dispatchBeforeUnload() {
 }
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -66,4 +67,18 @@ it("guards unload only while the Snapshot has unsaved changes", () => {
   unmount();
   expect(dispatchBeforeUnload()).toEqual({ prevented: false, calls: 0 });
   expect(removed()).toEqual(added());
+});
+
+it("keeps the unload guard active when Save HTML fails", () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  render(<SnapshotApp payload={makePayload()} initialAnalyst={null} pristineDocHtml="" />);
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Investment thesis" }), {
+    target: { value: "Review the maturity schedule." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Save HTML/u }));
+
+  expect(screen.getByRole("alert")).toHaveTextContent("The report was not saved");
+  expect(screen.getByRole("button", { name: /^Save HTML/u })).toHaveTextContent("Unsaved");
+  expect(dispatchBeforeUnload()).toEqual({ prevented: true, calls: 1 });
 });
