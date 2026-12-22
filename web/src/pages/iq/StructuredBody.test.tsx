@@ -13,6 +13,7 @@ const body = [
   `## Bottom line\r\n<b>x</b>\r\n\r\n${formulas}`,
   "- **Leverage** rose\r\n  - *Liquidity* fell\r\n3. Read `footnote`\r\n  1. Child\r\n4. Next",
   "\r\n| Metric | Q3 |\r\n|:--|--:|\r\nNet \\| leverage | 4.2x\r\nCash |\r\n- Debt | 8",
+  "\r\nFY 2025 **2x leverage**\r\n**FY2024** 4.2x\r\nQ4 *2x leverage*\r\n*FY2024* 4.2x",
   "> Figures as reported\r\n---\r\n```text\r\ncash = 42\r\n```",
 ].join("\r\n");
 
@@ -21,9 +22,9 @@ it("renders structured answers and displays literal HTML as exact text", () => {
   expect(screen.getByRole("heading", { level: 2, name: "Bottom line" })).toBeVisible();
   expect(screen.getByText("<b>x</b>").textContent).toBe("<b>x</b>");
   expect(screen.getByText(formulas, { normalizer: (text) => text }).textContent).toBe(formulas);
-  expect(container.querySelector("b")).toBeNull();
-  expect(screen.getByText("Leverage", { selector: "ul strong" })).toBeVisible();
-  expect(screen.getByText("Liquidity", { selector: "ul em" })).toBeVisible();
+  const tags = (q: string) => [...container.querySelectorAll(q)].map((el) => el.textContent);
+  expect(tags("ul strong, p strong")).toEqual(["Leverage", "2x leverage", "FY2024"]);
+  expect(tags("b, ul em, p em")).toEqual(["Liquidity", "2x leverage", "FY2024"]);
   expect(screen.getByText("fell")).toHaveStyle({ marginInlineStart: "1rem" });
   expect(container.querySelector("ol")).toHaveAttribute("start", "3");
   const numbers = Array.from(container.querySelectorAll("ol li"), (li) => li.getAttribute("value"));

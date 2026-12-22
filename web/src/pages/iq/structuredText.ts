@@ -9,8 +9,9 @@ export type Block =
   | { kind: "rule" };
 
 const LITERAL = /`([^`\n]+)`|<\/?[A-Za-z][^<>\n]*>/;
-const OPEN = /(?<![\p{L}\p{N}_*)\]}%])(\*\*?)(?![\s*]|(?<=\p{N}[^\S\r\n]+\*{1,2})\p{N})/u;
-const CLOSE = /(?![\p{L}\p{N}_*([{%]|(?<=\p{N}\*{1,2})[^\S\r\n]+\p{N})/u;
+const PRODUCT = /(?<=\p{N}[^\S\r\n]+\*)\p{N}(?:[^*\n]*\p{N})?\*[^\S\r\n]+\p{N}/u;
+const OPEN = RegExp(`(?<![\\p{L}\\p{N}_*)\\]}%])(\\*\\*?)(?![\\s*]|${PRODUCT.source})`, "u");
+const CLOSE = /(?![\p{L}\p{N}_*([{%])/u;
 const INLINE = RegExp(`${LITERAL.source}|${OPEN.source}([^*\\n]+)(?<!\\s)\\2${CLOSE.source}`, "gu");
 const LINE_BREAK = /\r\n?|\n/;
 const HEADING = /^\s*(#{1,6})\s+(\S.*)$/;
