@@ -51,6 +51,8 @@ def _plain_descendants(root: Path, target: Path) -> bool:
 
 def _is_root_attempt(source: str, module: str) -> bool:
     """A run-root name `store.output_label` numbers: module, one separator, label, attempt."""
+    if "\x00" in source:
+        return False
     if not (source.startswith(module) and source.endswith(".md")):
         return False
     # A label is one file name, never a path or a parent step.
@@ -59,7 +61,8 @@ def _is_root_attempt(source: str, module: str) -> bool:
     rest = source.removeprefix(module).removesuffix(".md")
     if rest[:1] not in OUTPUT_SEPARATORS:
         return False
-    return ATTEMPT_STEM.fullmatch(rest[1:]) is not None
+    match = ATTEMPT_STEM.fullmatch(rest[1:])
+    return match is not None and match.group(1) not in (".", "..")
 
 
 def _safe_source(source: Any, module: str) -> str:

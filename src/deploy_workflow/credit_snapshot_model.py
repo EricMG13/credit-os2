@@ -237,9 +237,10 @@ def _unit_key(unit: str) -> str:
 
 def _unit_text(cell: snap.SnapshotCell | None) -> str:
     """A Unit cell's stated unit; a gap cell or a bare dash states none."""
-    if cell is None or cell.kind == snap.GAP or cell.text.strip() in ("-", "\u2013", "\u2014"):
+    if cell is None or cell.kind == snap.GAP:
         return ""
-    return cell.text
+    text = cell.text.strip()
+    return "" if text in ("", "-", "\u2013", "\u2014") else text
 
 
 def _unit_differs(first: str, second: str) -> bool:
@@ -385,7 +386,7 @@ class _Source:
             if self.axis.label(cell.column) == _PF_COLUMN:
                 self.pro_forma[cell.row] = cell
             elif cell.column == "Reporting unit":
-                self.pro_forma_units[cell.row] = cell.text
+                self.pro_forma_units[cell.row] = _unit_text(cell)
 
     def _read_ends(self) -> None:
         """The period end dates the handoff's Period table prints, by period label."""
