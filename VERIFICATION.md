@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — Bump `pypdf` `6.21.4` -> `7.2.0` for CVE-2026-150312 (PR pending; base `1d98cb0d0`)
+
+- **Scope:** Standalone security PR (`fix/bump-pypdf-7-2-0`): bumps `pypdf` `6.21.4` -> `7.2.0` in `pyproject.toml`, `uv.lock` (only `pypdf` changed; 0 new transitive packages; wheel `upload-time` `2026-11-26T15:38:52.262Z`, 26 days old < 30 days), `apps/issuer-library/packaging/runtime.py`, and `tests/test_final_audit_tools.py`, plus `docs/rulings/2026-12-22-pypdf-7-2-0.md`. Verified all `pypdf` symbol usages across `src/`, `react_frontend/`, `tools/`, and `tests/` for 7.x compatibility.
+- **Reviews & Named Gaps:** Local `pytest`/`ruff`/`mypy`/`quality_gate.py` skipped per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`; `checks.yml` (including `security` / `pip-audit`) pending PR open.
+- **Fidelity:** `uv lock --upgrade-package pypdf`, `git diff --check`, and `ast.parse` on changed Python files exited 0; live CI checks pending PR open.
+- `task=bump-pypdf-720 agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=0 gates-first-pass=n/a` (PR pending)
+
 ## 2026-12-22 — Unreadable invite expiry, locked invite dialog, optional copilot_models (#1258; base `a4013a2f1`)
 
 - **Scope:** Split PR-H `#1258` from draft `#1093` (`fix/1093h-ui-invite-admin`, items `#31`, `#32`, plus unlisted `AdminConsole.tsx` `copilot_models: undefined` fix; 4 files, `+203/-20` prior to Prettier ternary fix `e7f578211`): preserves `dc2f2c089`'s `export function readDirectory`, renders unreadable invite expiry raw (or `"Invited · Invite expiry unavailable"` as a single string inside `<Badge>`), sets `isDismissable={false}` and `isKeyboardDismissDisabled` on `InviteCode` `ModalOverlay`, and accepts omitted `copilot_models` as `{}` while still rejecting `null`.
