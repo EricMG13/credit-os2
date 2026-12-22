@@ -764,8 +764,8 @@ def test_a_pending_fork_is_failed_at_start_up(
         _assert_partial_fork_starts_off(tmp_path / "refused", monkeypatch, factory)
         err = iq_store.StoreError("bad")
         monkeypatch.setattr(react_frontend, "_open_iq", lambda *_a: _raise(err))
-        with pytest.raises(iq_store.StoreError):
-            react_frontend.make_server(root, **srv_kw)
+        with pytest.raises(iq_store.StoreError), react_frontend.make_server(root, **srv_kw):
+            pass
 
 
 def test_the_label_and_drafts_are_copied(rig: _Rig) -> None:

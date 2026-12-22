@@ -87,9 +87,15 @@ class _WireServer:
             ver = get_sdk_protocol_version()
             return {"ok": True, "protocolVersion": ver, "version": "1.0.28"}
         if method == "ping":
-            return {"protocolVersion": get_sdk_protocol_version()}
+            return {
+                "message": f"pong: {params.get('message') or ''}",
+                "timestamp": NOW.isoformat(),
+                "protocolVersion": get_sdk_protocol_version(),
+            }
         if method in ("session.create", "session.resume"):
             return {"sessionId": params.get("sessionId", "s1")}
+        if method == "session.options.update":
+            return {"success": True}
         if method == "session.getMetadata":
             meta = {
                 "sessionId": params["sessionId"],
