@@ -4,6 +4,27 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — Compaction-only timeout settles unknown and holds budget (#1254; base `e25b3dd64`, D1562)
+
+- **Scope:** Split PR-D `#1254` from draft `#1093` (`fix/1093d-compaction-timeout-hold`, sensitive, item `#8`; 2 files, `+27/-2`): `copilot_adapter.py:1625-1626` returns `None` when `not by_index` so a timed-out call reporting only compaction usage settles as unknown and keeps its budget hold; adds causal test in `tests/model/test_copilot_adapter.py`. Reconciled onto `origin/main` `1d98cb0d0` via merge commit (prior head `b12174d0d`).
+- **Reviews & Named Gaps:** `mx-precise` (`0H/0M/0L/3I`) & `mx-adversary` (`0H/0M` in-diff; pre-existing out-of-diff Medium at `copilot_adapter.py:1564-1571` noted) **PASS** on `b12174d0d`. Named gaps (owner-approved): D539 Claude pre-merge seat, `pr_combined_check.py` waived (HTTP 402), `fast-tests.yml` waived (`51123386734` cancelled at 30m runner timeout; per `docs/rulings/2026-12-15-no-fast-test-gate.md`), `D1562` confirmed by owner (no standalone ruling file).
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `b12174d0d` (`51107858263`); reconciled merge head awaits `checks.yml` 14/14.
+- `task=split-1093d agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=0 gates-first-pass=y` (PR #1254)
+
+## 2026-12-22 — Bump `pypdf` `6.21.4` -> `7.2.0` for CVE-2026-150312 (PR pending; base `1d98cb0d0`)
+
+- **Scope:** Standalone security PR (`fix/bump-pypdf-7-2-0`): bumps `pypdf` `6.21.4` -> `7.2.0` in `pyproject.toml`, `uv.lock` (only `pypdf` changed; 0 new transitive packages; wheel `upload-time` `2026-11-26T15:38:52.262Z`, 26 days old < 30 days), `apps/issuer-library/packaging/runtime.py`, and `tests/test_final_audit_tools.py`, plus `docs/rulings/2026-12-22-pypdf-7-2-0.md`. Verified all `pypdf` symbol usages across `src/`, `react_frontend/`, `tools/`, and `tests/` for 7.x compatibility.
+- **Reviews & Named Gaps:** Local `pytest`/`ruff`/`mypy`/`quality_gate.py` skipped per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`; `checks.yml` (including `security` / `pip-audit`) pending PR open.
+- **Fidelity:** `uv lock --upgrade-package pypdf`, `git diff --check`, and `ast.parse` on changed Python files exited 0; live CI checks pending PR open.
+- `task=bump-pypdf-720 agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=0 gates-first-pass=n/a` (PR pending)
+
+## 2026-12-22 — Unreadable invite expiry, locked invite dialog, optional copilot_models (#1258; base `a4013a2f1`)
+
+- **Scope:** Split PR-H `#1258` from draft `#1093` (`fix/1093h-ui-invite-admin`, items `#31`, `#32`, plus unlisted `AdminConsole.tsx` `copilot_models: undefined` fix; 4 files, `+203/-20` prior to Prettier ternary fix `e7f578211`): preserves `dc2f2c089`'s `export function readDirectory`, renders unreadable invite expiry raw (or `"Invited · Invite expiry unavailable"` as a single string inside `<Badge>`), sets `isDismissable={false}` and `isKeyboardDismissDisabled` on `InviteCode` `ModalOverlay`, and accepts omitted `copilot_models` as `{}` while still rejecting `null`.
+- **Reviews & Named Gaps:** `mx-precise` on `0f418ca49` REOPEN (`1M` flex-item `Badge` split dropping space after `·`, `1L` tick-0 `waitFor`); Fix Round 1 `84600b374` `mx-precise` scoped re-review **PASS** (`0H/0M`); Prettier format fix `e7f578211` (`eslint` passed, unwrapped non-JSX ternary). Named gaps (owner-approved): D539 Claude pre-merge seat, `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), local Chrome/Impeccable waived in favor of CI web tests + 4 Chrome proof shards per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`.
+- **Fidelity:** `checks.yml` 14/14 PASS on `e7f578211` (`51115540468`); updated head with `VERIFICATION.md` awaits `checks.yml` 14/14.
+- `task=split-1093h agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=1 gates-first-pass=n` (PR #1258; `mx-feature` R1 fixed Badge flex split; Prettier fix `e7f578211` by `mx-scaffold`; UI-only, no `fast-tests.yml` needed)
+
 ## 2026-12-22 — PDF chip verification & hashed source registers (#1240; base `70e558d5c`, D-PDF-04, D-PDF-S1-POST-R2)
 
 - **Scope:** `S1b` `#1240` (`fix/pdf-chips-source-register`, sensitive, 799 lines prior vs `#1239`): verifies pinned PDF `source-text/` extracts against `workflow.json` (`source_text_pins` + raw PDF SHA-256) and completion seals in `credit_os_chips.py`, parses multi-column/2-column hashed Source registers and `## Sources` fallback with conflict/shadowing gap detection, adds frozen answer key `tests/test_pdf_source_text_and_driver.py` (blob `e6997edaf`) and `tests/test_pdf_chips_hardening.py`. Retargeted to `main` after `#1239` merged and reconciled with `origin/main` `70e558d5c` via merge commit (prior head `b8c5af8f5`).
@@ -973,18 +994,3 @@ Not verified:
 - K3.4 in CI if objects are missing there (it skips by ruling);
 - `post_merge` in a shallow clone;
 - the Lows parked under D595.
-## 2026-12-12 — Work-PC pack publisher (#616): packs published on `work-pc-packs` from a recorded tip
-
-Branch `claude/pack-publisher-f03eab`, code tested at `c8e7e88bf`, base `876f6f195` (last bot pack on main: pack 241, `head` 983645be9). Plan: pack-publisher plan rev 4 (16-state table S1–S16, V1–V6, I1–I4). The workflow no longer commits to `main`. `tools/work_pc_publish.py` (`prepare`/`push`) takes the newest eligible `work-pc-pack-tip` record, validates it, archive-checks the candidate and pushes once, unforced. The owner-only `start: from-main` recovers.
-- Gates on `c8e7e88bf`: `quality_gate.py --base origin/main` 0 findings, `--checks security` 0 findings. `tests/test_work_pc_publish.py tests/test_work_pc_delta.py tests/test_repo_rules.py` 99 passed. Frozen answer keys: T1 25 passed, T2 88 passed, K3 `k3_checks.py` exit 0, ADV-2..5 exit 0. Nine pre-merge probes exit 0.
-- Live (scope: scratch branches, deleted after): `GITHUB_TOKEN` push of a new branch, and a fast-forward merge commit that changed a workflow file, both accepted (run 48978730543, D582).
-- Reviews:
-  - Task reviews: Sol xhigh and `mx-precise` per task, plus `mx-adversary` on T2. All closed.
-  - Pre-merge (D539), three reviewers: `mx-architect` Fable high (adversarial-reviewer), Codex gpt-6.3-astra high, Gemini gemini-4-neon-xhigh (second attempt read a written diff; agy headless refuses shell tools). All returned REVISE: ARCH-1, ASTRA-1 and GN-1..3 Medium; ARCH-2, ASTRA-2 and GN-4 Low. All were fixed in `c8e7e88bf` and the scoped `mx-precise` re-review passed.
-  - `/code-review` high: 2 nits, parked. `/security-review`: no finding.
-- Ruling correction: PP-05's recovery trigger ("the newest pack's base") was wrong because packs chain. It now reads the lowest-numbered pack above the adapted `last_pack` (ARCH-1), and the K3.8 key was amended independently.
-- T1 delta tool (`generate --number`, CRLF-aware `check`/`plan`): agent=gpt-6.2-sol(high) fix-rounds=2 gates-first-pass=y
-- T2 publisher and workflow: agent=gpt-6.2-sol(high) fix-rounds=2 gates-first-pass=n (security gate: bandit baseline entry, D576)
-- T3 docs (download route, recovery, O4): agent=gpt-6-luna(medium) fix-rounds=2 gates-first-pass=y
-- Parked Low/Info (end batch): CI tests missing three mutants (>9-digit floor guard, duplicate exact ref, FilterError mapping); sweep notes S1–S3; two optional tournament rewrites; `/code-review` nits (traceback on a malformed artifact listing, V4 drops git stderr); macro on an accepted CRLF literal refused.
-- Not verified: the live workflow and owner steps O0–O4 (first parse of the workflow is the merge's own run); GitHub's ZIP against local `git archive`; the runner's git version; Windows; `working-tree-encoding`/`filter` attributes and attributes outside the tree.

@@ -3043,7 +3043,7 @@ def _timeout_script(scenario: str) -> list[Step]:
     ("scenario", "expected"),
     [
         ("resumed", ("0.0002", "0.00025", (7, 2))),
-        ("compaction_only", ("0", "0.00005", (None, None))),
+        ("compaction_only", (None, None, (None, None))),
         ("booked", ("0.0002", "0.00028", (7, 2))),
         ("booked_replay", (None, None, (None, None))),
         ("repeated_start", (None, None, (None, None))),
@@ -3170,3 +3170,28 @@ def test_compaction_charge_of_an_open_span_is_booked_once_across_calls(rig: Rig)
         return out
 
     assert booked(first) + booked(second) == Decimal("0.00000007")
+
+
+def test_compaction_only_timeout_is_not_booked_as_a_known_zero_charge() -> None:
+    """#8 (D1562): a timeout whose only usage is a compaction charge is unknown, not $0."""
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    nano = {"totalNanoAiu": 5_000_000}
+    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": nano}
+    summary: dict[str, Any] = {
+        "model": "gpt-6.1-sol",
+        "inputTokens": 100,
+        "outputTokens": 10,
+        "finishReason": "stop",
+        "apiCallId": "summary",
+        "copilotUsage": nano,
+    }
+    records: list[dict[str, Any]] = [
+        {"type": "session.compaction_start", "data": START_CP8},
+        {"type": "assistant.usage", "data": summary},
+        {
+            "type": "session.compaction_complete",
+            "data": {**COMPLETE_CP8, "compactionTokensUsed": used},
+        },
+    ]
+    assert copilot_adapter._timeout_usages(records, "gpt-6.1-sol", []) is None
