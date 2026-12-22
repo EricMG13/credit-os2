@@ -17,9 +17,14 @@ const FIELD =
   "bg-[var(--cs-surface)] px-3 py-1.5 text-small text-[var(--cs-ink)] " +
   "placeholder:text-[var(--cs-ink-muted)] focus:border-[var(--cs-accent)] focus:outline-none";
 
+function featureOff(error: unknown): boolean {
+  return error instanceof Iq1bError && error.status === 409 && error.error === "feature_off";
+}
+
 export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
   const [nonce, setNonce] = useState(0);
   const [servers, setServers] = useState<McpServer[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [label, setLabel] = useState<IqLabel>("public");
@@ -33,13 +38,14 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
     const controller = new AbortController();
     void listMcpServers(controller.signal).then(
       (r) => {
-        if (!controller.signal.aborted) setServers(Array.isArray(r.servers) ? r.servers : null);
+        if (controller.signal.aborted) return;
+        const valid = Array.isArray(r.servers);
+        setServers(valid ? r.servers : null);
+        setLoadError(!valid);
       },
       (err: unknown) => {
         if (controller.signal.aborted) return;
-        if (!(err instanceof Iq1bError && [403, 404, 409].includes(err.status))) {
-          console.warn("Could not load IQ MCP servers", err);
-        }
+        setLoadError(!featureOff(err) && !(err instanceof Iq1bError && err.status === 404));
         setServers(null);
       },
     );
@@ -58,8 +64,9 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
         setActionError(fallback);
         return;
       }
-      if (["feature_off", "iq_unavailable"].includes(error.error) || error.status === 403) {
+      if (featureOff(error) || error.error === "iq_unavailable" || error.status === 403) {
         setServers(null);
+        setLoadError(!featureOff(error));
         return;
       }
       setActionError(error.message);
@@ -93,6 +100,12 @@ export function McpServers({ readOnly = false }: { readOnly?: boolean }) {
     setSubmittingIds((prev) => new Set([...prev].filter((item) => item !== row.id)));
   }
 
+  if (!readOnly && loadError)
+    return (
+      <p role="alert" className="text-small text-[var(--color-error-text)]">
+        Could not load MCP servers.
+      </p>
+    );
   if (readOnly || servers === null) return null;
 
   const textInputs = [

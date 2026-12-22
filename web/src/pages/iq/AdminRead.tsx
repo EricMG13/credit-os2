@@ -78,7 +78,7 @@ export function AdminRead(p: { sessionId: string; readOnly?: boolean }) {
       {iqOff === null && loaded !== null && (
         <>
           {loaded.messages.length > 0 ? (
-            <MessageList messages={loaded.messages} />
+            <MessageList messages={loaded.messages} viewMode="admin-audit" />
           ) : (
             <p className="text-small text-text-small-strong">No messages in this chat.</p>
           )}

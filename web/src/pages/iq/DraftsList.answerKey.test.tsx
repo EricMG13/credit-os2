@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftsList, SANDBOX_NOT_CHECKED } from "./DraftsList";
 import type { DraftItem, IqLabel } from "./iq1bApi";
@@ -54,12 +54,12 @@ describe("DraftsList (1b-8b-1, PD-12, D1218, D1474)", () => {
     expect(document.body.textContent).not.toMatch(/\$|\bUSD\b/);
   });
 
-  it("omits NOT_CHECKED for model-only drafts and renders nothing when empty or 404", async () => {
+  it.each([404, 409])("omits empty or hidden drafts (%i)", async (status) => {
     stubFetch((i) => {
       const url = urlOf(i);
       if (url.includes(SID)) return json({ drafts: [draft(3, "memo.md")] });
       if (url.includes(SID_EMPTY)) return json({ drafts: [] });
-      return json({ error: "not_found", message: "Not found." }, 404);
+      return json({ error: status === 404 ? "not_found" : "feature_off" }, status);
     });
     const { container, rerender } = render(<DraftsList sessionId={SID} />);
     expect(await screen.findByText("memo.md")).toBeVisible();
@@ -71,8 +71,11 @@ describe("DraftsList (1b-8b-1, PD-12, D1218, D1474)", () => {
     rerender(<DraftsList sessionId={SID} />);
     expect(await screen.findByText("memo.md")).toBeVisible();
     rerender(<DraftsList sessionId={SID_404} />);
-    await waitFor(() => {
-      expect(container.firstChild).toBeNull();
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
     });
+    expect(container.firstChild).toBeNull();
   });
 });

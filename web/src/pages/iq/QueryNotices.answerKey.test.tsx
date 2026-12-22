@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueryNotice } from "./iq1bApi";
 import { QueryNotices } from "./QueryNotices";
@@ -46,12 +46,12 @@ describe("QueryNotices (1b-8b-1, 1B-3, D1218, D1474)", () => {
     expect(document.body.textContent).not.toMatch(/\$|\bUSD\b/);
   });
 
-  it("omits itself when queries are empty or the endpoint returns 404", async () => {
+  it.each([404, 409])("omits empty or hidden queries (%i)", async (status) => {
     stubFetch((i) => {
       const url = urlOf(i);
       if (url.includes(SID)) return json({ queries: [notice(1, "Web search: leverage")] });
       if (url.includes(SID_EMPTY)) return json({ queries: [] });
-      return json({ error: "not_found", message: "Not found." }, 404);
+      return json({ error: status === 404 ? "not_found" : "feature_off" }, status);
     });
     const { container, rerender } = render(<QueryNotices sessionId={SID} />);
     expect(await screen.findByText("Web search: leverage")).toBeVisible();
@@ -62,8 +62,11 @@ describe("QueryNotices (1b-8b-1, 1B-3, D1218, D1474)", () => {
     rerender(<QueryNotices sessionId={SID} />);
     expect(await screen.findByText("Web search: leverage")).toBeVisible();
     rerender(<QueryNotices sessionId={SID_404} />);
-    await waitFor(() => {
-      expect(container.firstChild).toBeNull();
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
     });
+    expect(container.firstChild).toBeNull();
   });
 });
