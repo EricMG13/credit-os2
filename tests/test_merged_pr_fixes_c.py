@@ -376,13 +376,51 @@ def test_shared_retained_sha_kept_while_held_and_purged_after_drain(tmp_path: Pa
     assert modules.unpurged_modules == set()
 
 
+def test_failed_first_purge_records_unpurged_held_for_late_retry(tmp_path: Path) -> None:
+    """F1-R1: a failed Purge 1 still records unpurged_held so late drain triggers Purge 2."""
+    idle = tmp_path / "requests" / "CP-1" / "fp" / "1.request.json"
+    held = tmp_path / "requests" / "CP-1A" / "fp" / "1.request.json"
+    for path in (idle, held):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"{}")
+    loop = _loop_stub(tmp_path)
+    loop.ordered = ("CP-1", "CP-1A")
+    loop.producers = {"CP-1": set(), "CP-1A": {"CP-1"}}
+    loop.failures = {"CP-1": cpos.SignalAuthorityRevoked("revoked")}
+    board = cpos._Board(loop.ordered, {})
+    known, interrupt = loop.reported_revocations(), KeyboardInterrupt("stop")
+
+    def purge(mod: cpos._ModuleLoop) -> None:
+        cpos._purge_unpublished_on_revocation(mod, {}, {}, ())
+
+    original_wait_for = loop._persistence_changed.wait_for
+
+    def _short_wait(pred: Callable[[], Any], _timeout: float | None = None) -> Any:
+        return original_wait_for(pred, 0.01)
+
+    with loop._persist("CP-1A"):
+        loop._persistence_changed.wait_for = _short_wait  # type: ignore[method-assign]
+        with patch.object(cpos, "_purge_requests_modules", side_effect=OSError("disk busy")):
+            cpos._purge_after_stop(interrupt, lambda: purge(loop))
+        loop.foreground_purge_done.set()
+        assert loop.unpurged_modules == {"CP-1A"}
+        assert "CP-1" not in loop.purged_modules
+        assert "CP-1A" not in loop.purged_modules
+        assert interrupt.__notes__ == ["revocation purge failed: OSError"]
+    loop._persistence_changed.wait_for = original_wait_for  # type: ignore[method-assign]
+    assert loop.reported_revocations() - known == set()
+    loop._purge_late_revocation(board, interrupt, purge, known)
+    assert not idle.exists() and not held.exists()
+    assert loop.purged_modules == {"CP-1", "CP-1A"}
+    assert loop.unpurged_modules == set()
+
+
 def test_persist_cleans_writer_tracking_when_body_raises() -> None:
     """_persist must clear _writers_by_module and _active_writers if the body raises."""
     loop = _loop_stub()
-    with pytest.raises(RuntimeError, match="boom"):
-        with loop._persist("CP-1A"):
-            assert loop._active_writers == 1
-            assert loop._writers_by_module == {"CP-1A": 1}
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"), loop._persist("CP-1A"):
+        assert loop._active_writers == 1
+        assert loop._writers_by_module == {"CP-1A": 1}
+        raise RuntimeError("boom")
     assert loop._writers_by_module == {}
     assert loop._active_writers == 0

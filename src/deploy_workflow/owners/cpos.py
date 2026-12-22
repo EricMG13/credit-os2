@@ -2296,6 +2296,12 @@ def _purge_staging(staging: Path | None, delivery_manifest: Path | None = None) 
         delivery_manifest.unlink(missing_ok=True)
 
 
+def _record_unpurged_held(modules: _ModuleLoop, unpurged_held: AbstractSet[str]) -> None:
+    if unpurged_held:
+        with modules._persistence_changed:
+            modules.unpurged_modules.update(unpurged_held)
+
+
 def _purge_unpublished_on_revocation(
     modules: _ModuleLoop,
     retained: Mapping[str, bytes],
@@ -2314,6 +2320,8 @@ def _purge_unpublished_on_revocation(
     all_affected = modules.affected_modules_on_revocation() | purged_snapshot | prior_unpurged
     unpurged_held = held & (all_affected - purged_snapshot)
     affected = all_affected - purged_snapshot - held
+    # Record held modules before deletion so a failing Purge 1 still triggers Purge 2 on drain.
+    _record_unpurged_held(modules, unpurged_held)
     if affected or not purged_snapshot:
         staging, delivery_manifest = pending
         _purge_live_tree(directory, affected)
