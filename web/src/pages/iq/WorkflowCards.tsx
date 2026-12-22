@@ -236,7 +236,11 @@ export function WorkflowCards(p: Props) {
               ))}
             </ul>
           ) : (
-            <p className={SUB}>{ev.runFolder === null ? NO_RUN : "Retained run covers this."}</p>
+            <p className={SUB}>
+              {ev.runFolder === null
+                ? NO_RUN
+                : "Retained run available. No gaps reported for checked fields."}
+            </p>
           )}
           {evAct && (
             <div className={ROW}>
