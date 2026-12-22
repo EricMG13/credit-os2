@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — PDF source-text staging & host driver (#1239; base `ea422bda4`, D-PDF-04, D-PDF-S1-POST-R2)
+
+- **Scope:** `S1a` `#1239` (`fix/pdf-source-text-staging-driver`, 798 lines prior, base of S1 split): stages PDF `source-text/` extracts, pins OCR digests in `workflow.json`, bundles UTF-8 JSONL chunks for `tools/host_codex_driver.py`, and hardens Resume/driver handling (`tests/test_pdf_staging_and_driver_hardening.py`). Reconciled with `origin/main` `ea422bda4` via merge commit (prior head `6c8c3dd12`; 1-line import conflict in `cpos.py` resolved keeping `WorkflowError, _put, _put_inside`).
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-c569d0e7-r2` (`D-PDF-04`, Gemini + Codex only); split reviews `s1-split-rev-a1` (Astra high) & `s1-split-rev-b1-native` (Neon `mx-architect`) passed S1a `0fc24c5cd` (`0H/0M`; 1 test-only Medium was on S1b `#1240`); `s4-air-canada-5pdf-retest-proof` passed. Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `6c8c3dd12` (`50838538552`); reconciled merge head awaits `checks.yml` 14/14.
+- `task=pdf-s1a agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=8 gates-first-pass=n` (PR #1239; shared S1 history `s1-fix1..4` + `s1-prfix-a1..a4` across prior runs plus `s1a-tests-a1`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
+
 ## 2026-12-22 — Host-session signal authority sealing (#1235; base `307f3327b`, D-PDF-04)
 
 - **Scope:** `S2` `#1235` (`fix/host-cp8-signal-authority`, sensitive, 796 lines prior): seals `<attempt>.signal_authority.json` before `<attempt>.request.json` across all host-session modules, adds confined atomic `_put_inside` in `workflow.py`, and verifies delivery seals twice inside the `SignalAuthorityRevoked` 6-tree cleanup boundary (`tests/test_host_cp8_signal_authority*.py`). Reconciled with `origin/main` `307f3327b` via merge commit (prior head `d8468f30b`).
@@ -974,19 +981,3 @@ Branch `claude/pack-publisher-f03eab`, code tested at `c8e7e88bf`, base `876f6f1
 - T3 docs (download route, recovery, O4): agent=gpt-6-luna(medium) fix-rounds=2 gates-first-pass=y
 - Parked Low/Info (end batch): CI tests missing three mutants (>9-digit floor guard, duplicate exact ref, FilterError mapping); sweep notes S1–S3; two optional tournament rewrites; `/code-review` nits (traceback on a malformed artifact listing, V4 drops git stderr); macro on an accepted CRLF literal refused.
 - Not verified: the live workflow and owner steps O0–O4 (first parse of the workflow is the merge's own run); GitHub's ZIP against local `git archive`; the runner's git version; Windows; `working-tree-encoding`/`filter` attributes and attributes outside the tree.
-
-## 2026-12-12 — Merged #614 follow-up: six /code-review fixes in `tools/dev_route.py` and `tools/dev_observe.py` (owner instruction)
-
-Branch `claude/fg3-614-review-fixes`. The six fixes are in `cf0e5a19a` and fix round 1 is in `637f44706`; main `112e0e4cb` is merged in.
-- An incomplete manifest binding is refused with a hint to re-export it.
-- Restore exports report `restore_applicable` and warn when the fallback digest cannot authorise a restore.
-- Registry lookups are read-only. Only restore exports open the registry, and absent claim or route tables read as unbound.
-- A missing start digest becomes the hold notice `hold-missing-start-digest`.
-- New tests cover an applied row that names another decision, a lone decision id, and the post-authorize manifest.
-
-Reviews:
-- Sol xhigh: FAIL, 614CR-01 and 614CR-02 (Medium), 614CR-03 (Low).
-- `mx-precise` (Opus, high): PASS, one Low that matches 614CR-02.
-- Fix round 1 closed all three, and the scoped Opus re-review found them CLOSED.
-
-Ledger: `task=614-review-fixes agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y`

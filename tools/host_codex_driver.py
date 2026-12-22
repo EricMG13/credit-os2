@@ -32,6 +32,15 @@ from types import FrameType
 from typing import Any, BinaryIO, overload
 
 from deploy_vii import registry
+from deploy_workflow.credit_os_chips import _pdf_text_pin, _source_path_parts
+from deploy_workflow.handoff_contract import request_fingerprint
+from deploy_workflow.library_index import (
+    _COMPLETED,
+    json_object,
+    read_inside,
+    read_pinned,
+    report_completion,
+)
 
 PAGE_BYTES = 8192
 OUTPUT_BYTES = 9728
@@ -389,7 +398,7 @@ def _read_regular(path: Path, label: str, *, single_link: bool = False) -> bytes
             raise ValueError(f"{label} path must be resolved and cannot use symlinks: {path}")
         if not stat.S_ISREG(mode):
             raise ValueError(f"{label} is not a regular file: {path}")
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError as error:
         raise FileNotFoundError(f"{label} is missing: {path}") from error
     with os.fdopen(fd, "rb") as stream:
@@ -508,6 +517,52 @@ def _pages(data: bytes, _path: Path) -> Iterator[bytes]:
         yield bytes(page)
 
 
+def _request_pin_agrees(item: BundleInput, request: Request, text_sha: str) -> bool:
+    record = request.record
+    if "module_id" not in record and "source_text_pins" not in record:
+        return True  # A minimal bundle request has no fingerprinted inputs.
+    if "module_id" in record:
+        inputs = {k: v for k, v in record.items() if k not in {"attempt", "feedback"}}
+        digest = request_fingerprint(inputs)
+        if digest != request.answer.parent.name or not _listed_input(request, "sources", item):
+            return False
+    pins = record.get("source_text_pins")
+    return isinstance(pins, dict) and pins.get(item.name) == text_sha
+
+
+def _identity_pin_agrees(run: Path, name: str, relative: str, text_sha: str) -> bool:
+    identity = "identity.json"
+    if not os.path.lexists(run / identity):
+        return True
+    pins = json_object(read_inside(run, identity), identity).get("source_text_pins")
+    return isinstance(pins, dict) and pins.get(name) == {"path": relative, "sha256": text_sha}
+
+
+def _verified_pdf_extract(item: BundleInput, run: Path, request: Request) -> bytes | None:
+    relative = f"source-text/{item.name}"
+    if not _source_path_parts(item.name):
+        return None
+    try:
+        workflow = read_inside(run, "workflow.json")
+        if any(_COMPLETED.match(entry) for entry in os.listdir(run)):
+            digest = hashlib.sha256(workflow).hexdigest()
+            if report_completion(run).get("workflow_sha256") != digest:
+                return None
+        pin = _pdf_text_pin(json.loads(workflow), item.name)
+        if (
+            pin is None
+            or pin[0] != item.digest
+            or not _request_pin_agrees(item, request, pin[1])
+            or not _identity_pin_agrees(run, item.name, relative, pin[1])
+        ):
+            return None
+        extract = read_pinned(run, relative, pin[1])
+        extract.decode("utf-8")
+        return extract
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None  # Optional derived text is unusable; bundle the admitted PDF itself.
+
+
 def _bundle_file(
     item: BundleInput,
     pinned: set[Path],
@@ -524,6 +579,13 @@ def _bundle_file(
         raise ValueError(f"{item.label} digest changed: {item.path}")
     folder.mkdir()
     local = folder / item.path.name
+    if item.label == "Source" and data.startswith(b"%PDF"):
+        extract = _verified_pdf_extract(item, run, request)
+        if extract is None:
+            local.write_bytes(data)
+            return [(local, False)]
+        data = extract
+        local = folder / f"{local.name}.jsonl"
     if item.label not in {"Source", "Previous answer"} or len(data) <= PAGE_BYTES:
         local.write_bytes(data)
         return [(local, False)]
