@@ -1,16 +1,26 @@
 """Host-only settings, delivery revisions, and private search projections."""
 
+import errno
+import ntpath
 import os
 import sqlite3
 import stat
-from pathlib import Path
+import sys
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
-from deploy_workflow.storage_core import _open_sqlite, _reject_link
+from deploy_workflow.storage_core import _check_database_paths, _checked_local_folder, _open_sqlite
 from deploy_workflow.storage_core.protocols import TrustZoneViolation
 
 HOST_PRIVATE_FILE: Final = "host_private.db"
 HOST_PRIVATE_SCHEMA_VERSION: Final = 1
+
+_TABLES = frozenset(
+    "adm_settings adm_audit_log user_feature_grants coverage_owners deal_entitlements "
+    "deliv_revisions note_links note_publications stale_note_events private_lib_facts "
+    "fts_notes fts_private_passages adm_metrics_proj".split()
+)
+_ACL_ATTRIBUTES = {"system.posix_acl_access", "system.posix_acl_default"}
 
 _DDL = (
     """CREATE TABLE IF NOT EXISTS adm_settings (
@@ -20,7 +30,7 @@ _DDL = (
         updated_at TEXT NOT NULL
     ) WITHOUT ROWID""",
     """CREATE TABLE IF NOT EXISTS adm_audit_log (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id >= 1),
         actor_id INTEGER,
         action TEXT NOT NULL,
         target TEXT NOT NULL,
@@ -87,6 +97,18 @@ _DDL = (
         created_at TEXT NOT NULL,
         PRIMARY KEY (note_id, snapshot_revision_id)
     ) WITHOUT ROWID""",
+    # A publication receipt records an event. The live note lifecycle remains in iq2notes.
+    """CREATE TABLE IF NOT EXISTS note_publications (
+        note_id INTEGER PRIMARY KEY NOT NULL,
+        published_at TEXT NOT NULL
+    ) WITHOUT ROWID""",
+    """CREATE TRIGGER IF NOT EXISTS note_publications_no_update BEFORE UPDATE ON note_publications
+    BEGIN SELECT RAISE(ABORT, 'note publication is immutable'); END""",
+    """CREATE TRIGGER IF NOT EXISTS note_publications_no_delete BEFORE DELETE ON note_publications
+    BEGIN SELECT RAISE(ABORT, 'note publication is immutable'); END""",
+    """CREATE TRIGGER IF NOT EXISTS note_publications_no_replace BEFORE INSERT ON note_publications
+    WHEN EXISTS (SELECT 1 FROM note_publications WHERE note_id = NEW.note_id)
+    BEGIN SELECT RAISE(ABORT, 'note publication is immutable'); END""",
     """CREATE TABLE IF NOT EXISTS stale_note_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         note_id TEXT NOT NULL,
@@ -138,25 +160,79 @@ _DDL = (
 )
 
 
+def _same_file(path: Path, root: Path) -> bool:
+    try:
+        return os.path.samefile(path, root)
+    except FileNotFoundError:
+        return False
+
+
+def _is_inside(folder: Path, root: Path) -> bool:
+    return folder.is_relative_to(root) or any(
+        _same_file(path, root) for path in (folder, *folder.parents)
+    )
+
+
+def _is_absolute_local_windows(path: PureWindowsPath) -> bool:
+    return path.is_absolute() and not path.drive.startswith("\\\\")
+
+
+def _inside_local_appdata(folder: PurePath, local_appdata: str | None) -> bool:
+    if not local_appdata:
+        return False
+    paths = (PureWindowsPath(local_appdata), PureWindowsPath(str(folder)))
+    if not all(_is_absolute_local_windows(path) for path in paths):
+        return False
+    base, target = (
+        [part.casefold() for part in PureWindowsPath(ntpath.normpath(str(path))).parts]
+        for path in paths
+    )
+    return target[: len(base)] == base
+
+
+def _check_windows_folder(folder: Path) -> None:
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not _is_absolute_local_windows(PureWindowsPath(local)) or not _inside_local_appdata(
+        folder, os.path.realpath(local)
+    ):
+        raise TrustZoneViolation("The host storage folder must be inside your own %LOCALAPPDATA%.")
+
+
+def _check_no_acl(target: Path) -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        attributes = os.listxattr(target)
+    except OSError as error:
+        if error.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            return  # An unsupported filesystem cannot carry a POSIX ACL.
+        raise
+    if _ACL_ATTRIBUTES.intersection(attributes):
+        raise TrustZoneViolation(f"The host storage path has a POSIX access-control list: {target}")
+
+
+def _check_owner_only(info: os.stat_result, message: str) -> None:
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise TrustZoneViolation(message)
+
+
 def _prepare_private_file(folder: Path, path: Path) -> None:
-    info = folder.stat()
-    if info.st_uid != os.geteuid() or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-        raise TrustZoneViolation("The host storage folder must be private.")
+    _check_owner_only(folder.lstat(), "The host storage folder must be private.")
+    _check_no_acl(folder)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        info = path.lstat()
-        if (
-            info.st_uid != os.geteuid()
-            or not stat.S_ISREG(info.st_mode)
-            or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
-        ):
-            raise TrustZoneViolation("The host database must be a private regular file.") from None
+        pass  # The file is checked after creation, including when another opener made it.
     else:
         try:
             os.fchmod(fd, 0o600)
         finally:
             os.close(fd)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise TrustZoneViolation("The host database must be a private regular file with one link.")
+    _check_owner_only(info, "The host database must be a private regular file.")
+    _check_no_acl(path)
 
 
 def _make_private_folder(folder: Path) -> None:
@@ -173,13 +249,18 @@ def _make_private_folder(folder: Path) -> None:
 
 def open_host_private(folder: Path, *, shared_root: Path | None = None) -> sqlite3.Connection:
     """Open or create the host database in a private folder."""
-    _reject_link(folder)
-    folder = folder.resolve()
-    if shared_root is not None and folder.is_relative_to(shared_root.resolve()):
-        raise TrustZoneViolation("The host storage folder must be outside the shared root.")
+    if os.name == "nt" and not folder.is_absolute():
+        raise TrustZoneViolation("The host storage folder must be an absolute Windows path.")
+    folder = _checked_local_folder(folder)
+    if os.name == "nt":
+        _check_windows_folder(folder)
+    if shared_root is not None:
+        shared = shared_root.resolve()
+        if _is_inside(folder, shared) or _is_inside(shared, folder):
+            raise TrustZoneViolation("The host storage folder must be outside the shared root.")
     _make_private_folder(folder)
     path = folder / HOST_PRIVATE_FILE
-    _reject_link(path)
+    _check_database_paths(path)
     if os.name == "posix":
         _prepare_private_file(folder, path)
-    return _open_sqlite(path, _DDL, HOST_PRIVATE_SCHEMA_VERSION)
+    return _open_sqlite(path, _DDL, HOST_PRIVATE_SCHEMA_VERSION, _TABLES)

@@ -4,13 +4,20 @@ from typing import Final
 
 from deploy_workflow.iq import install
 
+# GLOB can stop at a NUL in text, so check for it separately.
+_MONEY_TEXT = """typeof({column}) = 'text' AND instr({column}, char(0)) = 0
+               AND {column} GLOB '[0-9]*' AND {column} NOT GLOB '*[^0-9.]*'
+               AND {column} NOT GLOB '*.*.*' AND {column} NOT GLOB '*.'"""
+
 DDL: tuple[str, ...] = (
-    """CREATE TABLE step_holds (
+    f"""CREATE TABLE step_holds (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         message_id INTEGER NOT NULL REFERENCES holds(message_id),
         step_index INTEGER NOT NULL CHECK (typeof(step_index) = 'integer' AND step_index >= 0),
-        reserved_usd TEXT NOT NULL,
-        observed_usd TEXT,
+        reserved_usd TEXT NOT NULL CHECK ({_MONEY_TEXT.format(column="reserved_usd")}),
+        observed_usd TEXT CHECK (
+            observed_usd IS NULL OR ({_MONEY_TEXT.format(column="observed_usd")})
+        ),
         state TEXT NOT NULL CHECK (
             state IN ('reserved', 'dispatched', 'settled', 'released', 'unknown')
         ),
@@ -18,10 +25,12 @@ DDL: tuple[str, ...] = (
         updated_at TEXT NOT NULL,
         UNIQUE (message_id, step_index)
     )""",
-    """CREATE TABLE step_admin_settlements (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+    f"""CREATE TABLE step_admin_settlements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id >= 1),
         step_hold_id INTEGER NOT NULL REFERENCES step_holds(id),
-        settlement_usd_exact TEXT NOT NULL,
+        settlement_usd_exact TEXT NOT NULL CHECK (
+            {_MONEY_TEXT.format(column="settlement_usd_exact")}
+        ),
         actor_id INTEGER NOT NULL,
         reason TEXT NOT NULL CHECK (length(trim(reason)) BETWEEN 1 AND 500),
         settled_at TEXT NOT NULL

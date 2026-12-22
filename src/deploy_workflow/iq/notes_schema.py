@@ -24,15 +24,21 @@ DDL: tuple[str, ...] = (
         updated_at TEXT NOT NULL
     ) WITHOUT ROWID""",
     """CREATE TABLE note_file_scans (
-        file_id TEXT PRIMARY KEY NOT NULL,
+        file_id INTEGER PRIMARY KEY NOT NULL REFERENCES files(id),
         idea_id INTEGER NOT NULL REFERENCES research_notes(idea_id),
         scan_status TEXT NOT NULL CHECK (
             scan_status IN ('clean', 'partial_ocr', 'unreadable', 'marker_hit')
         ),
-        matched_markers_json TEXT NOT NULL CHECK (json_valid(matched_markers_json)),
+        matched_markers_json TEXT NOT NULL CHECK (
+            CASE WHEN json_valid(matched_markers_json)
+                 THEN json_type(matched_markers_json) = 'array'
+                 ELSE 0 END
+        ),
         cleared_by INTEGER,
         cleared_reason TEXT,
-        scanned_at TEXT NOT NULL
+        scanned_at TEXT NOT NULL,
+        CHECK ((cleared_by IS NULL) = (cleared_reason IS NULL)),
+        CHECK (scan_status <> 'marker_hit' OR cleared_by IS NULL)
     ) WITHOUT ROWID""",
 )
 FAMILY: Final[install.Family] = install.Family(name="iq2notes", version=1, ddl=DDL)

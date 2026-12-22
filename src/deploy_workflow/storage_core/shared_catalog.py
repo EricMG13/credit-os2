@@ -4,10 +4,15 @@ import sqlite3
 from pathlib import Path
 from typing import Final
 
-from deploy_workflow.storage_core import _open_sqlite, _reject_link
+from deploy_workflow.storage_core import _check_database_paths, _checked_local_folder, _open_sqlite
 
 SHARED_CATALOG_FILE: Final = "shared_catalog.db"
 SHARED_CATALOG_SCHEMA_VERSION: Final = 1
+
+_TABLES = frozenset(
+    "issuers issuer_aliases issuer_identity_candidates instrument_figi_map "
+    "public_lib_facts fts_public_passages fts_signal".split()
+)
 
 _DDL = (
     """CREATE TABLE IF NOT EXISTS issuers (
@@ -76,10 +81,9 @@ _DDL = (
 
 def open_shared_catalog(folder: Path, *, read_only: bool = False) -> sqlite3.Connection:
     """Open the shared catalog, creating it only for a trusted host writer."""
-    _reject_link(folder)
-    folder = folder.resolve()
+    folder = _checked_local_folder(folder)
     if not read_only:
         folder.mkdir(parents=True, exist_ok=True)
-    return _open_sqlite(
-        folder / SHARED_CATALOG_FILE, _DDL, SHARED_CATALOG_SCHEMA_VERSION, read_only=read_only
-    )
+    path = folder / SHARED_CATALOG_FILE
+    _check_database_paths(path)
+    return _open_sqlite(path, _DDL, SHARED_CATALOG_SCHEMA_VERSION, _TABLES, read_only=read_only)
