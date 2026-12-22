@@ -231,6 +231,30 @@ const tool = (id: number): ToolEventReply => ({
 const toolPage = (ids: number[], lastId: number, more = false) =>
   Response.json({ toolEvents: ids.map(tool), lastId, more });
 
+it("stops answer polling and tool paging if a tool events callback throws", async () => {
+  vi.useFakeTimers();
+  const fetchMock = fetcher()
+    .mockResolvedValueOnce(batch([activity(2)], 2, true))
+    .mockResolvedValueOnce(toolPage([1], 1, true));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const onError = vi.fn<(failure: Failure) => void>();
+  const onToolEvents = vi.fn(() => {
+    throw new Error("draw failed");
+  });
+  renderHook(() => useEvents("s1", 1, { onError, onToolEvents }));
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(1)]);
+  expect(onError).toHaveBeenCalledExactlyOnceWith({
+    status: 0,
+    error: "event_failed",
+    message: "Could not process IQ events.",
+  });
+  expect(warn).not.toHaveBeenCalledWith("Could not load IQ tool activity", 0);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls[2]?.[0]).toContain("/events?after=2&wait=25");
+  expect(fetchMock.mock.calls[2]?.[1]?.signal?.aborted).toBe(true);
+});
+
 it("keeps answer polling live and coalesces tool notices while paging from the seed", async () => {
   const first = deferredResponse();
   const fetchMock = fetcher()
@@ -244,12 +268,16 @@ it("keeps answer polling live and coalesces tool notices while paging from the s
   const onEvent = vi.fn();
   const onToolEvents = vi.fn();
   renderHook(() => useEvents("s1", 1, { onEvent, onToolEvents }, 40));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
   expect(onEvent).toHaveBeenNthCalledWith(3, delta(4));
   expect(onEvent).toHaveBeenNthCalledWith(5, delta(6));
   expect(onToolEvents).not.toHaveBeenCalled();
   first.release(toolPage([40, 41, 41], 41, true));
-  await waitFor(() => expect(onToolEvents).toHaveBeenCalledTimes(3));
+  await waitFor(() => {
+    expect(onToolEvents).toHaveBeenCalledTimes(3);
+  });
   expect(onToolEvents.mock.calls).toEqual([[[tool(41)]], [[tool(42)]], [[tool(43)]]]);
   expect(fetchMock.mock.calls[1]?.[0]).toContain("/s1/tool-events?after=40&limit=200");
   expect(fetchMock.mock.calls[5]?.[0]).toContain("/s1/tool-events?after=41&limit=200");
@@ -269,11 +297,15 @@ it("aborts an old tool request and starts a new session at its own seed", async 
   const { rerender } = renderHook(({ id, seed }) => useEvents(id, 1, { onToolEvents }, seed), {
     initialProps: { id: "s1", seed: 100 },
   });
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
   rerender({ id: "s2", seed: 7 });
   expect(fetchMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
   old.release(toolPage([101], 101));
-  await waitFor(() => expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(8)]));
+  await waitFor(() => {
+    expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(8)]);
+  });
   expect(fetchMock.mock.calls[4]?.[0]).toContain("/s2/tool-events?after=7&limit=200");
 });
 
@@ -291,10 +323,14 @@ it("uses the newer snapshot seed after a failed tool request and keeps polling",
     ({ seed }) => useEvents("s1", 1, { onError, onToolEvents }, seed),
     { initialProps: { seed: 5 } },
   );
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
   rerender({ seed: 10 });
   next.release(batch([activity(3)], 3));
-  await waitFor(() => expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(11)]));
+  await waitFor(() => {
+    expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(11)]);
+  });
   expect(fetchMock.mock.calls[3]?.[0]).toContain("after=10&limit=200");
   expect(warn).toHaveBeenCalledExactlyOnceWith("Could not load IQ tool activity", 0);
   expect(onError).not.toHaveBeenCalled();
@@ -308,7 +344,9 @@ it("limits one notice batch to five tool pages even if more remain", async () =>
   for (let id = 2; id <= 5; id += 1) fetchMock.mockResolvedValueOnce(toolPage([id], id, true));
   const onToolEvents = vi.fn();
   renderHook(() => useEvents("s1", 1, { onToolEvents }));
-  await waitFor(() => expect(onToolEvents).toHaveBeenCalledTimes(5));
+  await waitFor(() => {
+    expect(onToolEvents).toHaveBeenCalledTimes(5);
+  });
   expect(fetchMock).toHaveBeenCalledTimes(7);
   expect(fetchMock.mock.calls[2]?.[0]).toContain("/events?after=2&wait=25");
 });
@@ -324,9 +362,13 @@ it("continues past a page overtaken by a newer transcript snapshot", async () =>
   const { rerender } = renderHook(({ seed }) => useEvents("s1", 1, { onToolEvents }, seed), {
     initialProps: { seed: 5 },
   });
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
   rerender({ seed: 10 });
   first.release(toolPage([6], 6, true));
-  await waitFor(() => expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(11)]));
+  await waitFor(() => {
+    expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(11)]);
+  });
   expect(fetchMock.mock.calls[3]?.[0]).toContain("after=10&limit=200");
 });

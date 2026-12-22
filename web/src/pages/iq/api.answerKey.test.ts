@@ -1,4 +1,4 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, expectTypeOf, it, vi } from "vitest";
 import {
   attachFile,
@@ -39,7 +39,6 @@ import {
   Iq1bError,
   listQueue,
   resumeQueue,
-  useSessionItems,
   useSessionItemsState,
 } from "./iq1bApi";
 import type { ForkRequest, SessionItemsState } from "./iq1bApi";
@@ -183,7 +182,9 @@ it.each([
   const load = (sid: string, signal: AbortSignal) => listQueue(sid, signal).then((q) => q.items);
   const { result } = renderHook(() => useSessionItemsState("s1", 0, load));
   expect(result.current.status).toBe("loading");
-  await waitFor(() => expect(result.current.status).toBe(expected));
+  await waitFor(() => {
+    expect(result.current.status).toBe(expected);
+  });
   expect(result.current.items).toEqual([]);
   if (expected === "hidden") {
     expect(result.current.error).toBeNull();
@@ -208,15 +209,49 @@ it("retains items during reload and resets items and errors when the session cha
   const { result, rerender } = renderHook(({ id, key }) => useSessionItemsState(id, key, load), {
     initialProps: { id: "s1", key: 0 },
   });
-  await waitFor(() => expect(result.current.status).toBe("ready"));
+  await waitFor(() => {
+    expect(result.current.status).toBe("ready");
+  });
   rerender({ id: "s1", key: 1 });
   expect(result.current).toEqual({ items: ["prior"], status: "loading", error: null });
   rerender({ id: "s2", key: 1 });
   expect(result.current).toEqual({ items: [], status: "loading", error: null });
-  await waitFor(() => expect(result.current.error).toBeInstanceOf(Iq1bError));
+  await waitFor(() => {
+    expect(result.current.error).toBeInstanceOf(Iq1bError);
+  });
   expect(warn).toHaveBeenCalledExactlyOnceWith("Could not load IQ session items", error);
   rerender({ id: "s3", key: 1 });
   expect(result.current).toEqual({ items: [], status: "loading", error: null });
+});
+
+it("starts a fresh load on a return visit and ignores the abandoned request", async () => {
+  let settleSecond!: (items: readonly string[]) => void;
+  const second = new Promise<readonly string[]>((resolve) => {
+    settleSecond = resolve;
+  });
+  const load = vi
+    .fn<(id: string, signal: AbortSignal) => Promise<readonly string[]>>()
+    .mockResolvedValueOnce(["first visit"])
+    .mockReturnValueOnce(second)
+    .mockResolvedValueOnce(["return visit"]);
+  const { result, rerender } = renderHook(({ id }) => useSessionItemsState(id, 0, load), {
+    initialProps: { id: "s1" },
+  });
+  await waitFor(() => {
+    expect(result.current.items).toEqual(["first visit"]);
+  });
+  rerender({ id: "s2" });
+  rerender({ id: "s1" });
+  expect(load.mock.calls[1]?.[1].aborted).toBe(true);
+  expect(result.current).toEqual({ items: [], status: "loading", error: null });
+  await waitFor(() => {
+    expect(result.current.items).toEqual(["return visit"]);
+  });
+  await act(async () => {
+    settleSecond(["abandoned"]);
+    await second;
+  });
+  expect(result.current).toEqual({ items: ["return visit"], status: "ready", error: null });
 });
 
 it("keeps owner metadata out of the audit type and shares workbench prop types", () => {
@@ -248,13 +283,12 @@ it("keeps owner metadata out of the audit type and shares workbench prop types",
   expectTypeOf<ReturnType<typeof useSessionItemsState<string>>>().toEqualTypeOf<
     SessionItemsState<string>
   >();
-  expectTypeOf<ReturnType<typeof useSessionItems<string>>>().toEqualTypeOf<readonly string[]>();
   type Retry = NonNullable<List["onRetry"]>;
   expectTypeOf<Parameters<Retry>[1]>().toEqualTypeOf<MessageRetryPayload | undefined>();
   expectTypeOf<NonNullable<List["onFork"]>>().toEqualTypeOf<(req: ForkRequest) => void>();
   expectTypeOf<Parameters<typeof forkSession>[1]>().toEqualTypeOf<
-    | { kind: "edit" | "regenerate"; sourceMessageId: number }
-    | { kind: "branch"; afterEventId: string }
+    | { kind: "edit" | "regenerate"; sourceMessageId: number; afterEventId?: never }
+    | { kind: "branch"; afterEventId: string; sourceMessageId?: never }
   >();
   expectTypeOf<InspectorTab>().toEqualTypeOf<"activity" | "context" | "sources">();
 });

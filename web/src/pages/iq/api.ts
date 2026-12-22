@@ -410,28 +410,46 @@ export function useEvents(
       try {
         for (let page = 0; page < MAX_TOOL_PAGES && active(); page += 1) {
           const requestedAfter = tools.lastId;
-          const reply = await listToolEvents(sessionId, requestedAfter, TOOL_PAGE_LIMIT, signal);
+          let reply: Awaited<ReturnType<typeof listToolEvents>>;
+          try {
+            reply = await listToolEvents(sessionId, requestedAfter, TOOL_PAGE_LIMIT, signal);
+          } catch (error) {
+            if (!active()) return;
+            const status = error instanceof IqApiError ? error.status : 0;
+            console.warn("Could not load IQ tool activity", status);
+            return;
+          }
           const onToolEvents = callbacksRef.current.onToolEvents;
           if (!active() || !onToolEvents) return;
-          const fresh = reply.toolEvents.filter((event) => {
-            if (event.id <= tools.lastId || tools.seen.has(event.id)) return false;
-            tools.seen.add(event.id);
+          const freshIds = new Set<number>();
+          const fresh = reply.toolEvents.filter(({ id }) => {
+            if (id <= tools.lastId || tools.seen.has(id) || freshIds.has(id)) return false;
+            freshIds.add(id);
             return true;
           });
+          try {
+            if (fresh.length > 0) onToolEvents(fresh);
+          } catch {
+            if (!active()) return;
+            stop();
+            callbacksRef.current.onError?.({
+              status: 0,
+              error: "event_failed",
+              message: "Could not process IQ events.",
+            });
+            return;
+          }
+          if (!active()) return;
+          for (const id of freshIds) tools.seen.add(id);
           tools.lastId = Math.max(tools.lastId, reply.lastId);
           for (const id of tools.seen) if (id <= tools.lastId) tools.seen.delete(id);
-          if (fresh.length > 0) onToolEvents(fresh);
           if (!reply.more || tools.lastId <= requestedAfter) return;
         }
-      } catch (error) {
-        const status = error instanceof IqApiError ? error.status : 0;
-        if (active()) console.warn("Could not load IQ tool activity", status);
       } finally {
         toolInFlight = false;
-        if (toolPending && active()) {
-          toolPending = false;
-          void scheduleToolFetch();
-        }
+        const hadPending = toolPending;
+        toolPending = false;
+        if (hadPending && active() && callbacksRef.current.onToolEvents) void scheduleToolFetch();
       }
     }
 
@@ -507,5 +525,9 @@ export function useEvents(
     poll();
     return stop;
   }, [sessionId]);
-  return { stop: () => stopRef.current?.() };
+  return {
+    stop: () => {
+      stopRef.current?.();
+    },
+  };
 }

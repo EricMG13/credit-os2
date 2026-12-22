@@ -124,8 +124,8 @@ export const resumeQueue = (sid: string) =>
     { method: "POST" },
   );
 export type ForkRequest =
-  | { kind: "edit" | "regenerate"; sourceMessageId: number }
-  | { kind: "branch"; afterEventId: string };
+  | { kind: "edit" | "regenerate"; sourceMessageId: number; afterEventId?: never }
+  | { kind: "branch"; afterEventId: string; sourceMessageId?: never };
 
 export const forkSession = (sid: string, body: ForkRequest) =>
   send1b<{
@@ -157,12 +157,19 @@ export function useSessionItemsState<T>(
     state: SessionItemsState<T>;
   } | null>(null);
   useEffect(() => {
+    return () => {
+      setLoaded(null);
+    };
+  }, [sessionId]);
+  useEffect(() => {
     const controller = new AbortController();
     function finish(state: SessionItemsState<T>) {
       if (!controller.signal.aborted) setLoaded({ sessionId, reloadKey, state });
     }
     void load(sessionId, controller.signal).then(
-      (items) => finish({ items, status: "ready", error: null }),
+      (items) => {
+        finish({ items, status: "ready", error: null });
+      },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         const failure =
