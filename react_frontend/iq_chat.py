@@ -23,7 +23,17 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chat, files, holds, inputs, private_warning, topic_keys
+from deploy_workflow.iq import (
+    chat,
+    files,
+    forks,
+    gates,
+    holds,
+    inputs,
+    private_warning,
+    topic_keys,
+    workbench_schema,
+)
 from deploy_workflow.iq.chat import Session, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runner import Runner
@@ -58,6 +68,13 @@ SYSTEM: Final[str] = (
 _LOG = logging.getLogger(__name__)
 _SEAT_CHECK_S = 10.0
 _PICKER_LIMIT = 20
+_SESSION_PREVIEW_LEN = 120
+_UNLINKED_ISSUER_MARKER = "\n\nSelected issuer (no retained run): "
+# SQLite's default trim only removes spaces. Match Python's preview splitting.
+_PREVIEW_WHITESPACE = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
 _EVENTS_LIMIT = 500
 _MAX_EVENT_WAIT_S = 25
 _MAX_EVENT_AFTER = (1 << 63) - 1
@@ -282,6 +299,8 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
         "budget": _budget_payload(budget),
     }
     if owner:
+        payload["title"] = workbench_schema.get_title(db, s.id)
+        payload["capabilities"] = {"fork": gates.enabled("fork"), "memory": True, "queue": True}
         reads = chat.admin_reads(db, s.id)
         names = _account_names_ro(accounts) if reads else {}
         payload["adminReads"] = [
@@ -337,26 +356,52 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
     if not may_open_iq(account):
         raise _error("forbidden")
     with deps.store.read() as db:
+        has_forks = workbench_schema.has_table(db, "forks")
+        has_titles = workbench_schema.has_workbench_tables(db)
+        titles: dict[str, str] = {}
+        if has_titles:
+            titles = dict(
+                db.execute(
+                    "SELECT t.session_id, t.title FROM session_titles AS t "
+                    "JOIN sessions AS s ON s.id = t.session_id WHERE s.owner_id = ?",
+                    (account.id,),
+                )
+            )
         rows = db.execute(
-            "SELECT id, label, state, rev, created_at FROM sessions "
-            "WHERE owner_id = ? ORDER BY created_at DESC, id",
-            (account.id,),
-        ).fetchall()
-    return http_base.Reply(
-        200,
-        {
-            "sessions": [
-                {
-                    "id": r["id"],
-                    "label": r["label"],
-                    "state": r["state"],
-                    "rev": r["rev"],
-                    "createdAt": r["created_at"],
-                }
-                for r in rows
-            ]
-        },
-    )
+            """SELECT s.id, s.label, s.state, s.rev, s.created_at,
+                      COALESCE((SELECT MAX(created_at) FROM messages WHERE session_id = s.id),
+                               s.created_at) AS updated_at,
+                      (SELECT body FROM messages WHERE session_id = s.id AND kind = 'turn'
+                       AND role IN ('analyst', 'assistant') AND state <> 'refused'
+                       AND length(trim(body, ?)) > 0 ORDER BY seq DESC LIMIT 1) AS preview,
+                      (SELECT COUNT(*) FROM messages WHERE session_id = s.id AND kind = 'turn')
+                          AS message_count
+               FROM sessions AS s WHERE s.owner_id = ?
+               ORDER BY updated_at DESC, s.created_at DESC, s.id""",
+            (_PREVIEW_WHITESPACE, account.id),
+        )
+        items = [
+            _session_list_item(row, titles.get(row["id"]))
+            for row in rows
+            if not has_forks or forks.is_offered(db, row["id"])
+        ]
+    return http_base.Reply(200, {"sessions": items})
+
+
+def _session_list_item(row: sqlite3.Row, title: str | None) -> dict[str, object]:
+    body: str | None = row["preview"]
+    preview = " ".join((body or "").split())[:_SESSION_PREVIEW_LEN].rstrip() or None
+    return {
+        "id": row["id"],
+        "label": row["label"],
+        "state": row["state"],
+        "rev": row["rev"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "title": title,
+        "preview": preview,
+        "messageCount": row["message_count"],
+    }
 
 
 def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Reply:
@@ -365,6 +410,23 @@ def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Rep
         found = _access(db, account, session_id, "read")
         payload = _session_reply(db, found, deps.spend, deps.tools.accounts, now, owner=True)
     return http_base.Reply(200, payload)
+
+
+def _patch_session(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        if not workbench_schema.has_workbench_tables(db):
+            raise _error("iq_unavailable")
+        body = _parse_strict_json(raw, frozenset({"title"}))
+        title = workbench_schema.validate_title(body.get("title"))
+        if title is None:
+            raise _error("invalid_request")
+        if found.state != "open":
+            raise _error("session_closed")
+        workbench_schema.set_title(db, found.id, title, source="user", now=deps.clock())
+    return http_base.Reply(200, {"id": found.id, "title": title})
 
 
 def _post_session_read(
@@ -536,6 +598,7 @@ def _reserve_message(
     account: Account,
     session_id: str,
     send_args: tuple[int, str, tuple[chat.Pin, ...], bool, bool, int | None, tuple[str, ...]],
+    title_text: str,
 ) -> tuple[Sent | Refused, int, int]:
     rev, text, pins, private_pick, accept_private, seat_tokens, flags = send_args
     now = deps.clock()
@@ -558,7 +621,28 @@ def _reserve_message(
             raise _conflict_reply(db, deps, account, found.id, now) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
+        if isinstance(result, Sent):
+            _maybe_auto_title(db, found.id, result.analyst.id, title_text, now)
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+
+
+def _maybe_auto_title(
+    db: sqlite3.Connection, session_id: str, current_analyst_id: int, typed: str, now: datetime
+) -> None:
+    if not workbench_schema.has_workbench_tables(db):
+        return
+    row = db.execute(
+        "SELECT id, body FROM messages WHERE session_id = ? AND kind = 'turn' AND role = 'analyst' "
+        "AND state <> 'refused' ORDER BY seq LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    title = None
+    if row is not None and int(row["id"]) != current_analyst_id:
+        first = str(row["body"]).partition(_UNLINKED_ISSUER_MARKER)[0]
+        if not first.startswith("/"):
+            title = workbench_schema.derive_auto_title(first)
+    if title := title or workbench_schema.derive_auto_title(typed):
+        workbench_schema.set_title(db, session_id, title, source="auto", now=now)
 
 
 def _scan_private_warning(
@@ -597,7 +681,7 @@ def _with_unlinked_issuers(text: str, issuers: Sequence[str], pins: Sequence[cha
     missing = [n for n in names if not re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text)]
     if not missing:
         return text
-    return f"{text}\n\nSelected issuer (no retained run): {', '.join(missing)}"
+    return f"{text}{_UNLINKED_ISSUER_MARKER}{', '.join(missing)}"
 
 
 def _post_session_messages(
@@ -615,7 +699,7 @@ def _post_session_messages(
     account = _live_account(handler, deps, account)
     prompt_text = _with_unlinked_issuers(text, issuers, ps)
     args = (rev, prompt_text, ps, pp, accept_private, seat_tokens, flags)
-    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args)
+    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args, text)
     deps.waiters.bump(session_id)
     if isinstance(result, Refused):
         if result.status == 413:
@@ -1296,6 +1380,8 @@ def _dispatch(
         out = _dispatch_session_get(handler, path, url, deps, account)
     elif method == "POST":
         out = _dispatch_session_post(handler, path, deps, account, raw)
+    elif method == "PATCH" and (match := _SESSION_ROUTE.fullmatch(path)):
+        out = _patch_session(deps, account, match[1], raw)
     if out is None:
         out = _dispatch_admin(path, method, deps, account, raw)
     if out is not None:
