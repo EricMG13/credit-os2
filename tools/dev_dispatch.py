@@ -407,6 +407,7 @@ class CodexRequest:
     service_tier: str | None = None
     launcher_cwd: Path | None = None
     require_service_tier: bool = False
+    codex_home: Path | None = None
 
 
 class TierMismatch(RuntimeError):
@@ -442,6 +443,8 @@ class DispatchContext:
     remote: tuple[str, PurePosixPath, PurePosixPath] | None = None
     tracked_docs: dict[str, str] = field(default_factory=dict)
     doc_identities: dict[Path, tuple[Path, int, int]] = field(default_factory=dict)
+    codex_home: Path | None = None
+    gemini_documents: dict[str, tuple[Path, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -675,9 +678,29 @@ def _spawn_agy(argv: list[str], cwd: Path, stdout: Any, stderr: Any) -> subproce
     return _spawn(argv, cwd, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, env=env)
 
 
-def _open_app_server(command: list[str], cwd: Path) -> subprocess.Popen[bytes]:
+def _require_codex_auth(home: Path) -> None:
+    try:
+        has_auth = (home / "auth.json").is_file()
+    except OSError as exc:
+        raise ValueError("--codex-home could not verify auth.json") from exc
+    if not has_auth:
+        raise ValueError("--codex-home requires an auth.json file")
+
+
+def _open_app_server(
+    command: list[str], cwd: Path, codex_home: Path | None = None
+) -> subprocess.Popen[bytes]:
+    env = None
+    if codex_home is not None:
+        _require_codex_auth(codex_home)
+        env = {**os.environ, "CODEX_HOME": str(codex_home)}
     return _spawn(
-        command, cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        command,
+        cwd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=env,
     )
 
 
@@ -749,7 +772,11 @@ def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
 
 
 def read_service_tiers(
-    cwd: Path, timeout: int, *, command: list[str] | None = None
+    cwd: Path,
+    timeout: int,
+    *,
+    command: list[str] | None = None,
+    codex_home: Path | None = None,
 ) -> dict[str, set[str]]:
     process: subprocess.Popen[bytes] | None = None
     buffer = bytearray()
@@ -758,7 +785,7 @@ def read_service_tiers(
     cursor = None
     catalogue_ready = False
     try:
-        process = _open_app_server(command or list(CODEX_APP_SERVER), cwd)
+        process = _open_app_server(command or list(CODEX_APP_SERVER), cwd, codex_home)
         deadline = time.monotonic() + timeout
         _initialize(process, deadline, buffer)
         while True:
@@ -792,7 +819,9 @@ def run_codex(
     before_turn: Callable[[], int] | None = None,
 ) -> dict[str, Any]:
     try:
-        process = _open_app_server(request.command, request.launcher_cwd or Path(request.cwd))
+        process = _open_app_server(
+            request.command, request.launcher_cwd or Path(request.cwd), request.codex_home
+        )
     except OSError:
         if tier_evidence is not None and request.launcher_cwd is not None:
             tier_evidence["spawn_failed"] = True
@@ -1014,9 +1043,12 @@ def _check_candidate(cwd: Path | None, role: str, candidate: str | None) -> None
 # On any other platform the bound is 0, so every Gemini prompt is refused.
 GEMINI_ARGV_BOUNDS = {"linux": 120_000, "darwin": 900_000}
 GEMINI_PROMPT_MAX_BYTES = GEMINI_ARGV_BOUNDS.get(sys.platform, 0)
+GEMINI_DIFF_EXCERPT_CHARS = 8_000
 
 
-def _gemini_review_outcome(args: argparse.Namespace, outcome: str) -> str:
+def _gemini_review_outcome(
+    args: argparse.Namespace, outcome: str, *, spec_ref: bool = False
+) -> str:
     """The requested outcome plus the candidate, its base and their diff (D711)."""
     if re.fullmatch(r"[0-9a-fA-F]{40,64}", args.base) is None:
         raise ValueError("approved base must be a full Git object ID")
@@ -1031,10 +1063,13 @@ def _gemini_review_outcome(args: argparse.Namespace, outcome: str) -> str:
         check=True,
         timeout=30,
     ).stdout
-    return (
+    heading = (
         f"{outcome}\n\nCandidate under review (D711)\ncandidate_sha: {candidate}\n"
-        f"base_sha: {base}\ngit diff {base}..{candidate}:\n{diff}"
+        f"base_sha: {base}\ngit diff {base}..{candidate}:\n"
     )
+    if spec_ref and len(diff) > GEMINI_DIFF_EXCERPT_CHARS:
+        diff = f"{diff[:GEMINI_DIFF_EXCERPT_CHARS]}\n[Diff truncated. Note the coverage limit.]"
+    return heading + diff
 
 
 def _remote_target(
@@ -1091,6 +1126,46 @@ def _verify_remote_docs(context: DispatchContext) -> None:
             raise ValueError("approved document changed during dispatch")
 
 
+def _codex_home(args: argparse.Namespace, *, remote: bool) -> Path | None:
+    value = getattr(args, "codex_home", None)
+    if value is None:
+        return None
+    if args.client != "codex":
+        raise ValueError("--codex-home requires --client codex")
+    if remote:
+        raise ValueError("--codex-home is only available for local Codex dispatch")
+    try:
+        home = Path(value).expanduser().resolve(strict=True)
+        if not home.is_dir():
+            raise ValueError("--codex-home must be an existing directory")
+    except (OSError, RuntimeError) as exc:
+        raise ValueError("--codex-home must be an accessible, existing directory") from exc
+    _require_codex_auth(home)
+    return home
+
+
+def _dispatch_prompt(
+    outcome: str, documents: dict[str, tuple[Path, bytes, str]], *, spec_ref: bool
+) -> str:
+    payload = {"instruction": "Use the approved spec and plan as binding task context."}
+    if spec_ref:
+        payload["instruction"] += (
+            " Use read_file on both *_read_file paths in your working directory before reviewing."
+            " They are verified copies of the canonical *_path documents."
+            " If a read is truncated, read the remaining ranges."
+            " Return BLOCKED if either copy cannot be read in full."
+        )
+    for name, (path, content, sha) in documents.items():
+        payload[f"{name}_sha256"] = sha
+        if spec_ref:
+            payload[f"{name}_path"] = str(path)
+            payload[f"{name}_read_file"] = f"{name}.md"
+        else:
+            payload[name] = content.decode("utf-8")
+    payload["requested_outcome"] = outcome
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
 def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     if args.service_tier is not None and args.client != "codex":
         raise ValueError("--service-tier requires --client codex")
@@ -1101,6 +1176,10 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     if route_data.client != args.client or environment not in cloud.SUPPORTED_ENVIRONMENTS:
         raise ValueError("dispatch client or environment differs from the supported cohort")
     remote = _remote_target(args, environment)
+    codex_home = _codex_home(args, remote=remote is not None)
+    spec_ref = getattr(args, "spec_ref", False)
+    if spec_ref and (args.client != "gemini" or remote is not None):
+        raise ValueError("--spec-ref requires a local --client gemini review")
     _check_candidate(None if remote else args.cwd, route_data.role, args.candidate)
     if args.registry.resolve() != args.db.resolve():
         raise ValueError("route registry and coordinator ledger must share one database")
@@ -1115,32 +1194,21 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
 
     prompt = args.prompt.read_text()
     if args.client == "gemini":
-        prompt = _gemini_review_outcome(args, prompt)
+        prompt = _gemini_review_outcome(args, prompt, spec_ref=spec_ref)
     spec_path = args.spec.absolute() if remote else args.spec.resolve(strict=True)
     plan_path = args.plan.absolute() if remote else args.plan.resolve(strict=True)
     spec_bytes, plan_bytes, identities = _load_docs(spec_path, plan_path, bool(remote))
-    approved_spec = hashlib.sha256(spec_bytes).hexdigest()
-    approved_plan = hashlib.sha256(plan_bytes).hexdigest()
-    spec_text = spec_bytes.decode("utf-8")
-    plan_text = plan_bytes.decode("utf-8")
-    prompt = json.dumps(
-        {
-            "instruction": "Use the approved spec and plan as binding task context.",
-            "approved_spec_sha256": approved_spec,
-            "approved_spec": spec_text,
-            "approved_plan_sha256": approved_plan,
-            "approved_plan": plan_text,
-            "requested_outcome": prompt,
-        },
-        ensure_ascii=False,
-        indent=2,
-    )
+    documents = {
+        "approved_spec": (spec_path, spec_bytes, hashlib.sha256(spec_bytes).hexdigest()),
+        "approved_plan": (plan_path, plan_bytes, hashlib.sha256(plan_bytes).hexdigest()),
+    }
+    prompt = _dispatch_prompt(prompt, documents, spec_ref=spec_ref)
     bound = GEMINI_ARGV_BOUNDS["linux"] if remote else GEMINI_PROMPT_MAX_BYTES
     if args.client == "gemini" and len(prompt.encode("utf-8")) > bound:
         raise ValueError(f"Gemini review prompt exceeds the {bound}-byte argv bound")
     cwd = args.cwd.resolve(strict=True)
     coordinator = validate_worktree(cwd, args.base, coordinator_only=bool(remote))
-    approved_documents = {spec_path: approved_spec, plan_path: approved_plan}
+    approved_documents = {path: sha for path, _, sha in documents.values()}
     tracked: dict[str, str] = {}
     if remote:
         tracked, _ = cloud.classify_approved_documents(cwd, args.base, approved_documents)
@@ -1159,6 +1227,10 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         remote=remote,
         tracked_docs=tracked,
         doc_identities=identities,
+        codex_home=codex_home,
+        gemini_documents={f"{name}.md": (path, sha) for name, (path, _, sha) in documents.items()}
+        if spec_ref
+        else {},
     )
 
 
@@ -1479,9 +1551,27 @@ def _gemini_judge(
     return result, 0
 
 
-def run_gemini(cwd: Path, prompt: str, model: str, timeout: int) -> tuple[dict[str, Any], int]:
-    """Run agy in an empty directory outside every checkout (D691), always reaping its group."""
+def _stage_gemini_documents(cwd: Path, documents: Mapping[str, tuple[Path, str]]) -> None:
+    """Expose only the verified reference files to read_file in agy's isolated workspace."""
+    for filename, (path, expected) in documents.items():
+        data, _ = _read_doc_strict(path)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError("approved spec or plan changed before Gemini launch")
+        (cwd / filename).write_bytes(data)
+
+
+def run_gemini(
+    cwd: Path,
+    prompt: str,
+    model: str,
+    timeout: int,
+    *,
+    documents: Mapping[str, tuple[Path, str]] | None = None,
+) -> tuple[dict[str, Any], int]:
+    """Run agy outside every checkout (D691), always reaping its group."""
     with _outside_dir(cwd) as scratch, _outside_dir(cwd) as empty:
+        if documents:
+            _stage_gemini_documents(empty, documents)
         schema = scratch / "schema.json"
         schema.write_text(json.dumps(GEMINI_REVIEW_SCHEMA))
         argv = gemini_command(prompt, schema, timeout, model)
@@ -1530,6 +1620,7 @@ def _run_codex_guarded(
                 service_tier=context.args.service_tier,
                 launcher_cwd=context.cwd if remote else None,
                 require_service_tier=bool(remote),
+                codex_home=context.codex_home,
                 sandbox_mode="read-only"
                 if remote and context.cohort.role == "reviewer"
                 else "workspace-write",
@@ -1866,8 +1957,9 @@ def execute_dispatch(
         "observed_service_tier": None,
     }
     if context.args.client == "gemini":
+        options = {"documents": context.gemini_documents} if context.gemini_documents else {}
         result, returncode = run_gemini(
-            context.cwd, context.prompt, selected["route"]["model"], remaining_seconds
+            context.cwd, context.prompt, selected["route"]["model"], remaining_seconds, **options
         )
     else:
         result, returncode = _run_codex_guarded(context, selected, remaining_seconds, tier_evidence)
@@ -1942,6 +2034,8 @@ def _record_dispatch(
         "requested_service_tier": result["requested_service_tier"],
         "observed_service_tier": result["observed_service_tier"],
     }
+    if context.codex_home is not None:
+        tier_evidence["codex_home_label"] = context.codex_home.name
     for key in ("cleanup_error", "remote_terminated"):
         if key in result:
             tier_evidence[key] = result[key]
@@ -2093,7 +2187,12 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
         policy, remaining_seconds = authorize_dispatch(db, context)
         if args.service_tier is not None:
             command = cloud.build_ssh_codex_argv(context.remote[0]) if context.remote else None
-            catalogue = read_service_tiers(context.cwd, min(remaining_seconds, 30), command=command)
+            catalogue = read_service_tiers(
+                context.cwd,
+                min(remaining_seconds, 30),
+                command=command,
+                codex_home=context.codex_home,
+            )
             context = replace(context, service_tiers=catalogue)
             policy, remaining_seconds = authorize_dispatch(db, context)
         subscription = None
@@ -2139,6 +2238,10 @@ def main() -> int:
     parser.add_argument("--prompt", type=Path, required=True)
     parser.add_argument("--cwd", type=Path, required=True)
     parser.add_argument("--client", choices=("codex", "claude", "gemini"), required=True)
+    parser.add_argument("--codex-home", type=Path, help="Use an authenticated local Codex home")
+    parser.add_argument(
+        "--spec-ref", action="store_true", help="Pass approved files by reference to local Gemini"
+    )
     parser.add_argument("--service-tier", choices=("priority", "ultrafast"))
     parser.add_argument("--candidate")
     parser.add_argument("--codespace")
