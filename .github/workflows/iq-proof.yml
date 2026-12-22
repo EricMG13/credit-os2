@@ -240,6 +240,7 @@ jobs:
           version: "0.12.5"
           enable-cache: false
       - name: prepare locked Python and browser dependencies
+        id: prepare
         if: steps.select.outputs.has_scripts == 'true'
         run: |
           uv sync --frozen --group dev
@@ -275,7 +276,7 @@ jobs:
             node "web/scripts/$SCRIPT"
           done
       - name: verify IQ workbench storage and recovery
-        if: ${{ !cancelled() && steps.select.outputs.has_scripts == 'true' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && contains(steps.select.outputs.scripts, 'iq-proof-workbench.mjs') }}
         run: |
           timeout 300 uv run --locked pytest -q tests/test_iq_workbench_{skills,tools,memory,queue}.py
       - name: verify no symlinks in proof-artifacts

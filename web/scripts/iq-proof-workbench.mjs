@@ -101,7 +101,6 @@ async function noRawWorkflowLabels(page) {
   const accessible = (await pane.ariaSnapshot()).replaceAll(/^\s*-?\s*\/url:.*$/gmu, "");
   assert.doesNotMatch(accessible, rawLabel);
 }
-
 async function fresh(page) {
   await openIq(page);
   const chats = btn(page, "Chats");
@@ -182,7 +181,6 @@ function accounting(db, id) {
 function prepared(db, messageId) {
   return db.prepare("SELECT * FROM turn_inputs WHERE message_id = ?").get(messageId);
 }
-
 async function beginStructured(page) {
   const box = question(page);
   const topic = menu(page, "@");
@@ -223,7 +221,6 @@ async function beginStructured(page) {
   await done(page, "<b>x</b>");
   return text;
 }
-
 async function structured(page, db) {
   const text = await beginStructured(page);
   const snap = await detail(page);
@@ -326,13 +323,21 @@ async function attachment(page) {
 async function privateAttachment(page) {
   const dialog = await chooseAttachment(page, "private-notes.txt");
   await dialog.getByRole("radio", { name: "Private file", exact: true }).check();
-  await btn(dialog, "Attach").click();
   const elevation = page.getByRole("dialog", { name: "Make this chat private?" });
+  const allow = allowHttp(409, /\/sessions\/[0-9a-f]{32}\/files$/u);
+  await withAllowedConsole(allow, async () => {
+    const [reply] = await Promise.all([
+      page.waitForResponse(matchResponse("/files")),
+      page.waitForEvent("console", (m) => allow(m.location().url, m.text())),
+      btn(dialog, "Attach").click(),
+    ]);
+    assert.equal(reply.status(), 409);
+    await elevation.waitFor();
+  });
   await btn(elevation, "Turn this chat private").click();
   await has(page.locator("main header"), "Private");
   await has(inspector(page), "private-notes.txt");
 }
-
 async function queue(page) {
   const tray = region(page, "Queued follow-ups");
   await send(page, "Slow workbench turn");
@@ -370,7 +375,6 @@ async function queue(page) {
   await btn(tray, "Resume queue").click();
   await done(page, "Queued follow-up resumed cleanly.");
 }
-
 async function memory(page, db) {
   const chat = page.url();
   await sidebar(page).getByRole("link", { name: "Memory", exact: true }).click();
@@ -434,7 +438,6 @@ async function memory(page, db) {
     prior.total + second.input_bytes + Buffer.byteLength(answer.body),
   );
 }
-
 async function draftPrefill(page) {
   await openIq(page);
   await pick(page, "/3 earn", /Earnings Refresh/u);
@@ -490,7 +493,6 @@ async function draftPrefill(page) {
     await popup.close();
   }
 }
-
 async function failures(page, chatUrl) {
   const paths = [
     ["**/connected/iq/sessions/*/queries", 500, "Could not load outbound queries."],
@@ -532,7 +534,6 @@ async function failures(page, chatUrl) {
   });
   assert.doesNotMatch(await page.locator("main").innerText(), /\bmcp\b/iu);
 }
-
 async function retry(page) {
   await openIq(page);
   await pick(page, "/2 frame", /Frame Question/u);
@@ -576,7 +577,6 @@ async function retry(page) {
   await btn(chain, "Continue").click();
   await done(page, "Example P prior-period changes reviewed.");
 }
-
 async function audit(page, chatUrl) {
   await withAllowedConsole(allowHttp(403, /\/sessions\/[0-9a-f]{32}$/u), async () => {
     await openIq(page, chatUrl);
@@ -610,11 +610,10 @@ async function openPage(context) {
 }
 function watchErrors(context, errors) {
   context.on("weberror", (error) => errors.push("pageerror: " + error.error().message));
-  const fileElevation = allowHttp(409, /\/sessions\/[0-9a-f]{32}\/files$/u);
   context.on("console", (message) => {
     if (message.type() !== "error") return;
     const url = message.location().url;
-    if (!allowedConsole(url, message.text()) && !fileElevation(url, message.text())) {
+    if (!allowedConsole(url, message.text())) {
       errors.push("console.error (" + url + "): " + message.text());
     }
   });
