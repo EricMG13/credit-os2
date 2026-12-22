@@ -11,6 +11,8 @@ afterEach(() => {
 
 const ID = "a".repeat(32);
 const LOOKUP = `/connected/iq/run-drafts/${ID}`;
+const ISSUER_ID_NOTICE =
+  "Start Run can’t use the drafted issuer ID as-is. Review the Issuer ID below first.";
 const TEMPLATE = {
   run: {
     as_of: "2025-12-31",
@@ -143,10 +145,20 @@ it("keeps synthetic case kind and resolves a private draft's name collision", as
   });
 });
 
-it("prefills a retained issuer ID that differs from the usual slug", async () => {
+it("uses the issuer slug and shows a notice when the drafted ID is unsupported", async () => {
   service(() => Response.json({ ...AUTHORIZED, issuerKey: "id:desk_123" }));
   render(<StartRun mode="live" navigate={vi.fn()} draftId={ID} />);
-  expect(await screen.findByLabelText("Issuer ID")).toHaveValue("desk_123");
+  expect(await screen.findByLabelText("Issuer ID")).toHaveValue("example-p");
+  expect(screen.getByText(ISSUER_ID_NOTICE)).toBeVisible();
+  await documentsToPurpose();
+  expect(screen.getByRole("radio", { name: "Earnings Update" })).toBeChecked();
+});
+
+it("preserves a supported collision ID without showing a notice", async () => {
+  service(() => Response.json({ ...AUTHORIZED, issuerKey: "id:example-p-2" }));
+  render(<StartRun mode="live" navigate={vi.fn()} draftId={ID} />);
+  expect(await screen.findByLabelText("Issuer ID")).toHaveValue("example-p-2");
+  expect(screen.queryByText(ISSUER_ID_NOTICE)).toBeNull();
 });
 
 it("loads the earlier run first and skips draft lookup when from is present", async () => {

@@ -97,6 +97,7 @@ import {
   refusedUnread,
   startingContext,
   startingDraftContext,
+  draftIssuerIdNotice,
   carriedLegal,
   carriedModules,
   noteIndex,
@@ -321,13 +322,18 @@ export function StartRun({
           if (!isFailure(error) || error.status !== 404)
             console.warn("Failed to load IQ run draft", error);
         }
-        const draftContext =
-          draft && draft.id === requestedDraft
-            ? startingDraftContext(runOptions.template, runOptions.profiles, draft)
-            : undefined;
-        return draftContext
-          ? { ...runOptions, draftContext }
-          : { ...runOptions, warning: DRAFT_REFUSAL };
+        if (draft && draft.id === requestedDraft) {
+          const draftContext = startingDraftContext(
+            runOptions.template,
+            runOptions.profiles,
+            draft,
+          );
+          if (draftContext) {
+            const warning = draftIssuerIdNotice(draft);
+            return { ...runOptions, draftContext, ...(warning ? { warning } : {}) };
+          }
+        }
+        return { ...runOptions, warning: DRAFT_REFUSAL };
       }
       try {
         const prior = await getPriorInputs(priorRun);

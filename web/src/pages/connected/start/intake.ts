@@ -680,6 +680,15 @@ export function startingContext(
   };
 }
 
+const DRAFT_ISSUER_ID = /^id:([a-z0-9][a-z0-9-]{0,39})$/u;
+
+export function draftIssuerIdNotice(draft: AuthorizedRunDraft): string | undefined {
+  if (draft.issuerKey.startsWith("id:") && !DRAFT_ISSUER_ID.test(draft.issuerKey)) {
+    return "Start Run can’t use the drafted issuer ID as-is. Review the Issuer ID below first.";
+  }
+  return undefined;
+}
+
 export function startingDraftContext(
   template: Context,
   profiles: Readonly<Record<string, PathwayProfile>>,
@@ -696,7 +705,7 @@ export function startingDraftContext(
     return undefined;
   }
   // A retained issuer may have a collision-resolved ID distinct from the slug of its name.
-  const [, issuerId = ""] = /^id:([A-Za-z0-9][A-Za-z0-9_.:-]{0,159})$/u.exec(draft.issuerKey) ?? [];
+  const [, issuerId = ""] = DRAFT_ISSUER_ID.exec(draft.issuerKey) ?? [];
   return startingContext({
     ...template,
     run: {
