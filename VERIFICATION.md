@@ -4,12 +4,19 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-## 2026-12-22 — Compaction-only timeout settles unknown and holds budget (#1254; base `1d98cb0d0`, D1562)
+## 2026-12-22 — Compaction-only timeout settles unknown and holds budget (#1254; base `e25b3dd64`, D1562)
 
 - **Scope:** Split PR-D `#1254` from draft `#1093` (`fix/1093d-compaction-timeout-hold`, sensitive, item `#8`; 2 files, `+27/-2`): `copilot_adapter.py:1625-1626` returns `None` when `not by_index` so a timed-out call reporting only compaction usage settles as unknown and keeps its budget hold; adds causal test in `tests/model/test_copilot_adapter.py`. Reconciled onto `origin/main` `1d98cb0d0` via merge commit (prior head `b12174d0d`).
 - **Reviews & Named Gaps:** `mx-precise` (`0H/0M/0L/3I`) & `mx-adversary` (`0H/0M` in-diff; pre-existing out-of-diff Medium at `copilot_adapter.py:1564-1571` noted) **PASS** on `b12174d0d`. Named gaps (owner-approved): D539 Claude pre-merge seat, `pr_combined_check.py` waived (HTTP 402), `fast-tests.yml` waived (`51123386734` cancelled at 30m runner timeout; per `docs/rulings/2026-12-15-no-fast-test-gate.md`), `D1562` confirmed by owner (no standalone ruling file).
 - **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `b12174d0d` (`51107858263`); reconciled merge head awaits `checks.yml` 14/14.
 - `task=split-1093d agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=0 gates-first-pass=y` (PR #1254)
+
+## 2026-12-22 — Bump `pypdf` `6.21.4` -> `7.2.0` for CVE-2026-150312 (PR pending; base `1d98cb0d0`)
+
+- **Scope:** Standalone security PR (`fix/bump-pypdf-7-2-0`): bumps `pypdf` `6.21.4` -> `7.2.0` in `pyproject.toml`, `uv.lock` (only `pypdf` changed; 0 new transitive packages; wheel `upload-time` `2026-11-26T15:38:52.262Z`, 26 days old < 30 days), `apps/issuer-library/packaging/runtime.py`, and `tests/test_final_audit_tools.py`, plus `docs/rulings/2026-12-22-pypdf-7-2-0.md`. Verified all `pypdf` symbol usages across `src/`, `react_frontend/`, `tools/`, and `tests/` for 7.x compatibility.
+- **Reviews & Named Gaps:** Local `pytest`/`ruff`/`mypy`/`quality_gate.py` skipped per `docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`; `checks.yml` (including `security` / `pip-audit`) pending PR open.
+- **Fidelity:** `uv lock --upgrade-package pypdf`, `git diff --check`, and `ast.parse` on changed Python files exited 0; live CI checks pending PR open.
+- `task=bump-pypdf-720 agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=0 gates-first-pass=n/a` (PR pending)
 
 ## 2026-12-22 — Unreadable invite expiry, locked invite dialog, optional copilot_models (#1258; base `a4013a2f1`)
 
