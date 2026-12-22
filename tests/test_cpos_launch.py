@@ -1031,6 +1031,9 @@ def use_legacy_handoff_contracts(monkeypatch):
         "FORECAST_BLOCK",
         cpos_launch.FORECAST_BLOCK.replace(FORECAST_LINES_RULE, "\n\n"),
     )
+    layer1_pin = f"{cpos_launch.LAYER1_FORECAST_CHECK_PIN}. "
+    legacy_layer1 = cpos_launch.LAYER1_FORECAST_BLOCK.removeprefix(layer1_pin)
+    monkeypatch.setattr(cpos_launch, "LAYER1_FORECAST_BLOCK", legacy_layer1)
 
 
 def _provider(monkeypatch, calls):
@@ -6030,7 +6033,7 @@ def test_cp2gs_block_wins_when_both_modules_state_one(tmp_path, provider, capsys
 
 
 @pytest.mark.parametrize(
-    ("cp1_block", "reason"),
+    "case",
     [
         (layer1_block(years=[]), "CP-1: forecast inputs: years"),
         (None, "CP-1: needs exactly one `### Forecast inputs (machine-readable)` heading"),
@@ -6046,8 +6049,12 @@ def test_cp2gs_block_wins_when_both_modules_state_one(tmp_path, provider, capsys
     ],
 )
 def test_a_bad_layer1_block_withholds_the_model_and_never_rejects_cp1(
-    tmp_path, provider, capsys, cp1_block, reason
-):
+    tmp_path: Path,
+    provider: typing.Any,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[str | None, str],
+) -> None:
+    cp1_block, reason = case
     code, out, seen = forecast_run(
         tmp_path,
         provider,
@@ -6064,6 +6071,63 @@ def test_a_bad_layer1_block_withholds_the_model_and_never_rejects_cp1(
     assert completed["cp_forecast_published"] is False
     assert reason in completed["forecast_failure"]
     assert f"Model not published: {completed['forecast_failure']}" in seen.err
+
+
+def test_fresh_layer1_forecast_is_repaired_on_attempt_two_and_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.owners import cpos_launch_prompts
+
+    use_legacy_handoff_contracts(monkeypatch)
+    monkeypatch.setattr(
+        cpos_launch, "LAYER1_FORECAST_BLOCK", cpos_launch_prompts.LAYER1_FORECAST_BLOCK
+    )
+    prepared = prepare(
+        context_file(tmp_path, "covenant_refinancing"),
+        issuer_folder(tmp_path),
+        tmp_path / "prepared",
+        config="sol-medium",
+        cap="15",
+        modules=("CP-1", "CP-MODEL"),
+        prior="none",
+    )
+    plan = json.loads(prepared.manifest.read_text())
+    plan.update(execution="synthetic", provider_cap_usd="0", max_attempts=2)
+    manifest = prepared.directory / "synthetic.json"
+    manifest.write_text(json.dumps(plan))
+    routes = list(prepared.layout.routes)
+    attempts: list[HandoffTask] = []
+
+    def execute(task: HandoffTask) -> bytes:
+        context = {
+            "module_id": task.module_id,
+            "run": task.run.model_dump(mode="json"),
+            "sources": {
+                name: hashlib.sha256(raw).hexdigest() for name, raw in task.sources.items()
+            },
+            "handoffs": {
+                name: {"sha256": hashlib.sha256(raw).hexdigest()}
+                for name, raw in task.handoffs.items()
+            },
+        }
+        block = None
+        if task.module_id == "CP-1":
+            attempts.append(task)
+            unit = {"scale": 1, "currency": "USD"}
+            block = layer1_block(years=[], **unit) if task.attempt == 1 else layer1_block(**unit)
+        return forecast_answer(context, routes, cp1_block=block).encode()
+
+    out = tmp_path / "out"
+    delivery = cpos.run_handoffs(manifest, out, execute=execute, check=checker(prepared.layout))
+    assert [task.attempt for task in attempts] == [1, 2]
+    pin = cpos_launch_prompts.LAYER1_FORECAST_CHECK_PIN
+    assert isinstance(pin, str) and pin.strip() and pin in cpos_launch_prompts.LAYER1_FORECAST_BLOCK
+    assert all(pin.encode() in task.instructions for task in attempts)
+    feedback = [issue for issue in attempts[1].feedback if issue.startswith("Forecast inputs:")]
+    assert len(feedback) == 1 and "years" in feedback[0], attempts[1].feedback
+    (completed,) = out.glob("completed-*.json")
+    assert json.loads(completed.read_text())["cp_forecast_published"] is True
+    assert (delivery.parent / "forecast_exact.json").is_file()
 
 
 def test_cp1_gets_the_layer_1_block_only_when_the_forecast_lacks_cp2g(tmp_path):

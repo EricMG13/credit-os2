@@ -496,7 +496,7 @@ describe("Settings, Issuers, on the service", () => {
         content()
           .getAllByRole("tab")
           .map((tab) => tab.textContent),
-      ).toEqual(["Topics", "Digests", "Notifications"]);
+      ).toEqual(["Groups", "Topics", "Digests", "Notifications"]);
     });
     expect(content().getByText("This section is for writers")).toBeInTheDocument();
     expect(content().queryByRole("button", { name: "New issuer" })).toBeNull();

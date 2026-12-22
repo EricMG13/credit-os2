@@ -2182,6 +2182,8 @@ def _set_search_env(
     provider: str | None = None,
     api_key: str | None = None,
 ) -> None:
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("CREDIT_OS_TAVILY_SEARCH_DEPTH", raising=False)
     if provider is None:
         monkeypatch.delenv("CREDIT_OS_SEARCH_PROVIDER", raising=False)
     else:
@@ -2208,27 +2210,27 @@ def _host_search_summary(
     return result
 
 
-def test_host_search_disclosure_for_configured_brave_public_case(
+def test_host_search_disclosure_for_configured_tavily_public_case(
     layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    secret = "synthetic-brave-val"
+    secret = "synthetic-tavily-val"
     _set_search_env(monkeypatch, api_key=secret)
     result = _host_search_summary(layout, tmp_path, case_kind="public")
     serialized = json.dumps(result)
     assert secret not in serialized
     text = result["copilot_search"]
     assert isinstance(text, str)
-    assert "Brave Search" in text
+    assert "Tavily Search" in text
     assert "SEC EDGAR" in text
     assert "public HTTPS pages" in text
     assert "no uploaded document is sent" in text
     assert "CP-DR" not in text
     assert result["host_search"] == {
-        "provider": "brave",
-        "provider_label": "Brave Search",
+        "provider": "tavily",
+        "provider_label": "Tavily Search",
         "provider_status": "configured",
         "case_kind": "public",
-        "destinations": ["Brave Search", "SEC EDGAR", "Public HTTPS pages"],
+        "destinations": ["Tavily Search", "SEC EDGAR", "Public HTTPS pages"],
         "signal_archive": False,
     }
 
@@ -2265,7 +2267,7 @@ def test_host_search_disclosure_for_configured_tavily_private_case_with_signal(
 def test_host_search_disclosure_when_api_key_is_unconfigured(
     layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case_kind: str
 ) -> None:
-    _set_search_env(monkeypatch, provider="brave", api_key=None)
+    _set_search_env(monkeypatch, provider="tavily", api_key=None)
     result = _host_search_summary(layout, tmp_path, case_kind=case_kind)
     text = result["copilot_search"]
     assert isinstance(text, str)
@@ -2287,19 +2289,28 @@ def test_host_search_disclosure_when_api_key_is_unconfigured(
     }
 
 
-def test_host_search_disclosure_for_unsupported_provider_never_echoes_raw_value(
-    layout: Layout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("api_key", [None, "synthetic-unsupported-val"])
+@pytest.mark.parametrize("setting", ["provider", "depth"])
+def test_host_search_disclosure_for_unsupported_setting_never_echoes_raw_value(
+    layout: Layout,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    api_key: str | None,
 ) -> None:
-    raw_provider = "evil-raw-provider-xyz"
-    secret = "synthetic-unsupported-val"
-    _set_search_env(monkeypatch, provider=raw_provider, api_key=secret)
+    raw_value = "unsupported-raw-value-xyz"
+    _set_search_env(
+        monkeypatch, provider=raw_value if setting == "provider" else None, api_key=api_key
+    )
+    if setting == "depth":
+        monkeypatch.setenv("CREDIT_OS_TAVILY_SEARCH_DEPTH", raw_value)
     result = _host_search_summary(layout, tmp_path, case_kind="private")
     serialized = json.dumps(result)
-    assert raw_provider not in serialized
-    assert secret not in serialized
+    assert raw_value not in serialized
+    assert api_key is None or api_key not in serialized
     text = result["copilot_search"]
     assert isinstance(text, str)
-    assert text.startswith("Host web search API provider is unsupported.")
+    assert text.startswith(f"Host web search API {setting} is unsupported.")
     assert "CP-DR" not in text
     assert result["host_search"] == {
         "provider": None,
@@ -2316,7 +2327,7 @@ def test_host_search_disclosure_omitted_for_synthetic_and_without_cpdr(
 ) -> None:
     (tmp_path / "syn").mkdir()
     (tmp_path / "nodr").mkdir()
-    _set_search_env(monkeypatch, api_key="synthetic-brave-val")
+    _set_search_env(monkeypatch, api_key="synthetic-tavily-val")
     syn = _host_search_summary(layout, tmp_path / "syn", case_kind="synthetic")
     assert "copilot_search" not in syn
     assert "host_search" not in syn

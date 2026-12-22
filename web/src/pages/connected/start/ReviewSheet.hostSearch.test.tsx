@@ -58,39 +58,39 @@ describe("ReviewSheet host external-search disclosure", () => {
       modules: ["CP-0", "CP-1", "CP-NEWS"],
       web_lookup: true,
       host_search: {
-        provider: "brave",
-        provider_label: "Brave Search",
+        provider: "tavily",
+        provider_label: "Tavily Search",
         provider_status: "configured",
         case_kind: "public",
-        destinations: ["Brave Search", "SEC EDGAR", "Public HTTPS pages"],
+        destinations: ["Tavily Search", "SEC EDGAR", "Public HTTPS pages"],
         signal_archive: false,
       },
     });
-    expect(within(leaves).getByText("Brave Search + SEC EDGAR")).toBeVisible();
-    expect(leaves).toHaveTextContent("Brave Search, SEC EDGAR, Public HTTPS pages");
+    expect(within(leaves).getByText("Tavily Search + SEC EDGAR")).toBeVisible();
+    expect(leaves).toHaveTextContent("Tavily Search, SEC EDGAR, Public HTTPS pages");
     expect(leaves).not.toHaveTextContent("local Signal archive");
   });
 
-  it("shows configured Brave Search badge, destinations, and local boundary without stale Yahoo or module codes", () => {
+  it("shows configured Tavily Search badge, destinations, and local boundary without stale Yahoo or module codes", () => {
     const leaves = renderLeaves({
       web_lookup: true,
       copilot_search:
-        "The research module searches via host Search API (Brave Search), SEC EDGAR, and public HTTPS pages. Only the issuer name and public research queries leave; no uploaded document is sent.",
+        "The research module searches via host Search API (Tavily Search), SEC EDGAR, and public HTTPS pages. Only the issuer name and public research queries leave; no uploaded document is sent.",
       host_search: {
-        provider: "brave",
-        provider_label: "Brave Search",
+        provider: "tavily",
+        provider_label: "Tavily Search",
         provider_status: "configured",
         case_kind: "public",
-        destinations: ["Brave Search", "SEC EDGAR", "Public HTTPS pages"],
+        destinations: ["Tavily Search", "SEC EDGAR", "Public HTTPS pages"],
         signal_archive: false,
       },
     });
-    expect(within(leaves).getByText("Brave Search + SEC EDGAR")).toBeVisible();
+    expect(within(leaves).getByText("Tavily Search + SEC EDGAR")).toBeVisible();
     expect(leaves).toHaveTextContent(
       "selected text from your uploaded documents can reach the analysis model through GitHub Copilot",
     );
     expect(leaves).toHaveTextContent(
-      "Research destinations: Brave Search, SEC EDGAR, Public HTTPS pages",
+      "Research destinations: Tavily Search, SEC EDGAR, Public HTTPS pages",
     );
     expect(leaves).toHaveTextContent("Uploaded documents are excluded from research requests");
     expect(leaves).not.toHaveTextContent(/Yahoo Finance|OpenAI|CP-DR|CP-/);
@@ -152,7 +152,7 @@ describe("ReviewSheet host external-search disclosure", () => {
         signal_archive: false,
       },
     });
-    expect(screen.getByText("Host search provider unsupported")).toBeVisible();
+    expect(screen.getByText("Host search settings unsupported")).toBeVisible();
   });
 
   it("preserves legacy copilot_search, web_search, web_lookup, and empty gap note", () => {

@@ -12,14 +12,13 @@ from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_plus
 
 import pytest
 import signal_ai_fakes as fakes
 from account_fixtures import account as value_account
 from signal_briefing_api import _api
-from test_cpdr_websearch import BRAVE_KEY
-from test_weblookup import Answer, FakeNet, FakeTime
+from test_cpdr_websearch import TAVILY_KEY, FakePostNet
+from test_weblookup import Answer, FakeTime
 from test_weblookup import ok as net_ok
 
 from deploy_workflow import reference_portfolios as rp
@@ -30,7 +29,12 @@ from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.turn import TurnRequest
 from deploy_workflow.owners import cpos
 from deploy_workflow.research.weblookup import STATUS_LATER, STATUS_USABLE, Refused, Runtime
-from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, SearchHit, WebSearchClient
+from deploy_workflow.research.websearch import (
+    SEARCH_API_KEY_ENV,
+    TAVILY_API_KEY_ENV,
+    SearchHit,
+    WebSearchClient,
+)
 from deploy_workflow.signal import (
     ai_briefing,
     ai_call,
@@ -201,17 +205,19 @@ def test_web_search_budget_survives_quota_deferral(tmp_path: Path, quota_race: b
         rid = int(briefings.queue_run(db, principal, bid, NOW, host.scope_provider)["id"])
 
         def respond(_host: str, _path: str) -> Answer:
-            if len(net.requests) == 1 and quota_race:
+            if len(net.post_requests) == 1 and quota_race:
                 ai_ledger.set_briefings_per_name(db, 1, NOW)
             return net_ok(
-                b'{"web":{"results":[{"url":"https://public.example/news",'
-                b'"title":"Public credit update","description":"A public report."}]}}',
+                b'{"results":[{"url":"https://public.example/news",'
+                b'"title":"Public credit update","content":"A public report."}]}',
                 "application/json",
             )
 
-        net = FakeNet(handler=respond)
+        net = FakePostNet(handler=respond)
         runtime = Runtime(
-            env={SEARCH_API_KEY_ENV: BRAVE_KEY}, resolver=net.resolver, connect=net.connect
+            env={SEARCH_API_KEY_ENV: TAVILY_KEY},
+            resolver=net.resolver,
+            post_connect=net.post_connect,
         )
         model = fakes.FakeModel([fakes.ok(_b_json("Public update", "Public report.", ["web:1"]))])
         guard = _guard(tmp_path)
@@ -224,7 +230,7 @@ def test_web_search_budget_survives_quota_deferral(tmp_path: Path, quota_race: b
             ai_ledger.set_briefings_per_name(db, 2, NOW)
         (second,) = _run_q(db, model, guard, host, alice, web_search_factory=factory)
         assert second.run_id == rid
-        assert len(net.requests) == expected
+        assert len(net.post_requests) == expected
         assert second.status == ("completed" if quota_race else "deferred")
 
 
@@ -331,25 +337,31 @@ def test_queue_limit_is_per_account_and_releases_a_claimed_slot(tmp_path: Path) 
         assert _api(host, alice, "POST", f"/api/briefings/{bid}/run").status == 200
 
 
-def test_brave_redirect_cannot_spend_a_second_briefing_search(
+def test_tavily_redirect_cannot_spend_a_second_briefing_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = "/redirected-search"
-    json_body = b'{"web":{"results":[]}}'
+    json_body = b'{"results":[]}'
 
     def respond(_host: str, target: str) -> Answer:
         if target == path:
             return net_ok(json_body, "application/json")
         return 302, {"Location": path}, b""
 
-    net = FakeNet(handler=respond)
-    env = {SEARCH_API_KEY_ENV: BRAVE_KEY}
-    runtime = Runtime(env=env, resolver=net.resolver, connect=net.connect)
-    monkeypatch.setattr(signal_host.weblookup, "Runtime", lambda *, env: runtime)
+    net = FakePostNet(handler=respond)
+    monkeypatch.setattr(
+        signal_host.weblookup,
+        "Runtime",
+        partial(Runtime, resolver=net.resolver, post_connect=net.post_connect),
+    )
+    env = signal_host.ai_environ({"CREDIT_OS_SIGNAL_AI": "1", TAVILY_API_KEY_ENV: TAVILY_KEY})
     client = signal_host._default_web_search_factory(env)(NOW.date())
     result = client.search("Public credit update")
-    assert len(net.requests) == 1
+    ((host, method, target, _body, headers),) = net.post_requests
+    assert (host, method, target) == ("api.tavily.com", "POST", "/search")
+    assert headers["Authorization"] == f"Bearer {TAVILY_KEY}"
     assert isinstance(result, Refused)
+    assert "redirects are refused on POST" in result.reason
 
 
 @pytest.mark.parametrize(
@@ -378,19 +390,21 @@ def test_search_discards_vendor_urls_and_snippets_before_synthesis(
             {
                 "url": "https://public.example/mirror",
                 "title": "Snippet with approved host",
-                "description": f"See {portal_host} for the reference.",
+                "content": f"See {portal_host} for the reference.",
             },
             {
                 "url": "https://public.example/retained",
                 "title": "Snippet with historical URL",
-                "description": f"See {historical} for the reference.",
+                "content": f"See {historical} for the reference.",
             },
-            {"url": public, "title": "Public update", "description": "Public report"},
+            {"url": public, "title": "Public update", "content": "Public report"},
         ]
-        body = json.dumps({"web": {"results": hits}}).encode()
-        net = FakeNet(handler=lambda _host, _path: net_ok(body, "application/json"))
+        body = json.dumps({"results": hits}).encode()
+        net = FakePostNet(handler=lambda _host, _path: net_ok(body, "application/json"))
         runtime = Runtime(
-            env={SEARCH_API_KEY_ENV: BRAVE_KEY}, resolver=net.resolver, connect=net.connect
+            env={SEARCH_API_KEY_ENV: TAVILY_KEY},
+            resolver=net.resolver,
+            post_connect=net.post_connect,
         )
         bid, rid = _queue(
             host,
@@ -924,7 +938,7 @@ def test_ex3_prompt_injection_and_leak_guarded_web_search(tmp_path: Path) -> Non
         },
         now=NOW,
     )
-    net = FakeNet(handler=lambda _h, _p: net_ok(b'{"web":{"results":[]}}', "application/json"))
+    net = FakePostNet(handler=lambda _h, _p: net_ok(b'{"results":[]}', "application/json"))
     clk = FakeTime()
     ws_client = WebSearchClient(
         Runtime(
@@ -933,7 +947,8 @@ def test_ex3_prompt_injection_and_leak_guarded_web_search(tmp_path: Path) -> Non
             clk.clock,
             clk.sleep,
             lambda: NOW,
-            {SEARCH_API_KEY_ENV: BRAVE_KEY},
+            {SEARCH_API_KEY_ENV: TAVILY_KEY},
+            post_connect=net.post_connect,
         ),
         NOW.date(),
     )
@@ -989,7 +1004,7 @@ def test_ex3_prompt_injection_and_leak_guarded_web_search(tmp_path: Path) -> Non
                 ]["web_search"]
                 == "blocked_leak_guard"
             )
-            assert net.requests == []
+            assert net.post_requests == []
 
         _queue(
             h,
@@ -998,11 +1013,12 @@ def test_ex3_prompt_injection_and_leak_guarded_web_search(tmp_path: Path) -> Non
         )
         mdl.replies.append(fakes.ok(_b_json("Pulse", "Market ok.", [f"story:{st_v}"])))
         _run_q(db, mdl, guard, h, alice, web_search=ws_client)
-        assert 1 <= len(net.requests) <= 8 and all("freshness=" in r[1] for r in net.requests)
-        assert all(
-            any(quote_plus(lbl) in r[1] for lbl in leak_guard.PULSE_ALLOWED_LABELS)
-            for r in net.requests
-        )
+        assert 1 <= len(net.post_requests) <= 8
+        for _, _, _, body, _ in net.post_requests:
+            assert body is not None
+            request = json.loads(body)
+            assert request["start_date"] < request["end_date"] == NOW.date().isoformat()
+            assert any(label in request["query"] for label in leak_guard.PULSE_ALLOWED_LABELS)
 
 
 def test_ex3_worked_rrf_oracle_and_syndicated_nothing_solid(tmp_path: Path) -> None:

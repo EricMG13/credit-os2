@@ -306,5 +306,7 @@ def review_run(run_folder: Path) -> Review:
                 raise li.Refused(f"the delivery does not pin {module}'s handoff")
             handoffs[module] = li.read_pinned(run_folder, pin["path"], pin.get("sha256"))
     except (ValueError, OSError) as error:
-        return _result((), FACTORS, f"the run's handoffs or as-of date cannot be read ({error})")
+        # Refusal text is run-relative; an OSError holds absolute paths, so keep only its kind.
+        why = type(error).__name__ if isinstance(error, OSError) else error
+        return _result((), FACTORS, f"the run's handoffs or as-of date cannot be read ({why})")
     return review_handoffs(handoffs, as_of)
