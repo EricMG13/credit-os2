@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import type * as IqApi from "../connected/iq/api";
 import { AnalystViewRow } from "../connected/report/overview/AnalystViewRow";
+import { DraftsList } from "./DraftsList";
 import { AnalystsSection } from "./IqAdminPanels";
 import type { MemoryRow } from "./iq1bApi";
 import {
@@ -17,6 +18,8 @@ import {
   urlOf,
 } from "./iqTestHelpers";
 import { Memory } from "./Memory";
+import { McpServers } from "./McpServers";
+import { QueryNotices } from "./QueryNotices";
 
 vi.mock("../connected/iq/api", async (original) => ({
   ...(await original<typeof IqApi>()),
@@ -75,6 +78,32 @@ function AnalystsHarness({
 }
 
 describe("CR-6 IQ views hardening", () => {
+  it.each([
+    [403, "forbidden"],
+    [409, "iq_unavailable"],
+    [500, "request_failed"],
+    [0, "network"],
+  ])("shows optional card load errors for %i %s", async (status, error) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockFetch(() =>
+      status ? jsonReply({ error }, status) : Promise.reject(new TypeError("offline")),
+    );
+    render(
+      <>
+        <QueryNotices sessionId={TEST_SID} />
+        <DraftsList sessionId={TEST_SID} />
+        <McpServers />
+      </>,
+    );
+    await waitFor(() => {
+      expect(screen.getAllByRole("alert").map((element) => element.textContent)).toEqual([
+        "Could not load outbound queries.",
+        "Could not load drafts.",
+        "Could not load MCP servers.",
+      ]);
+    });
+  });
+
   it("CR6-01: uses draft.rev, disables edit inputs, and locks while reloading", async () => {
     let gets = 0;
     const patchDeferred = makeDeferred();

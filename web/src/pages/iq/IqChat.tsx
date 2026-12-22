@@ -1032,6 +1032,7 @@ export function IqChat({
       )}
       {session && renderedMessages.length > 0 && (
         <MessageList
+          viewMode="owner"
           messages={renderedMessages}
           busy={running || stopping || continuing || summarising || wf.busy}
           onRetry={(prompt) => {

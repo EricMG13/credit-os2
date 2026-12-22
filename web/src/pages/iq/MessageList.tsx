@@ -1,46 +1,110 @@
-import { Fragment } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import type { SessionReply } from "./api";
-
-type ChatMessage = SessionReply["messages"][number];
+import type { MessageReply } from "./api";
+import type { ForkRequest } from "./iq1bApi";
+import { CopyTextButton, StructuredBody } from "./StructuredBody";
+import { ToolTimeline } from "./ToolTimeline";
+import type { MessageListProps, MessageRetryPayload } from "./workbenchTypes";
 
 const REPLACED_FLAG = "file replaced";
+const TURN = "flex min-w-0 flex-col gap-2 text-[var(--cs-ink)]";
+const USER_TURN = "max-w-[85%] self-end rounded-2xl bg-[var(--cs-accent-soft)] px-4 py-3";
 
-function roleLabel(message: ChatMessage) {
+function forkActions(sourceMessageId: number, afterEventId?: string) {
+  const actions: [string, ForkRequest][] = [
+    ["Edit", { kind: "edit", sourceMessageId }],
+    ["Regenerate", { kind: "regenerate", sourceMessageId }],
+  ];
+  if (afterEventId) actions.push(["Branch", { kind: "branch", afterEventId }]);
+  return actions;
+}
+
+function roleLabel(message: MessageReply) {
   if (message.role === "analyst") return "You";
   if (message.role === "assistant") return "IQ";
   if (message.kind === "opening") return "Summary";
   return "Note";
 }
 
-function precedingPrompt(messages: readonly ChatMessage[], index: number): string | null {
-  for (let pos = index - 1; pos >= 0; pos -= 1) {
-    const prior = messages[pos];
-    if (prior?.role === "analyst") return prior.body.trim() || null;
-  }
-  return null;
+function retryMetadata(message: MessageReply): MessageRetryPayload {
+  return {
+    topicIds: message.pins.map(({ key }) => key),
+    skillIds: message.skillIds,
+    skillTopicId: message.skillTopicId,
+  };
+}
+
+function Sources({
+  cites,
+  owner,
+  onNavigate,
+}: {
+  cites: MessageReply["cites"];
+  owner: boolean;
+  onNavigate: MessageListProps["onNavigate"];
+}) {
+  if (!cites.length) return null;
+  return (
+    <ul aria-label="Sources cited" className="space-y-1 border-t border-border-subtle pt-2">
+      {cites.map(({ source, run, asOf }, index) => {
+        const href = owner && run ? `/r/${encodeURIComponent(run)}` : null;
+        return (
+          <li key={index} className="flex flex-wrap gap-2 wrap-anywhere text-caption text-tertiary">
+            {href ? (
+              <a
+                href={href}
+                className="font-medium text-[var(--cs-accent)] underline underline-offset-2"
+                onClick={(event) => {
+                  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                  if (!onNavigate) return;
+                  event.preventDefault();
+                  onNavigate(href);
+                }}
+              >
+                {source}
+              </a>
+            ) : (
+              <span className="font-medium">{source}</span>
+            )}
+            {run && <span>{run}</span>}
+            {asOf && <span>{asOf}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export function MessageList({
   messages,
   busy = false,
+  viewMode = "admin-audit",
+  toolEventsByMessageId,
+  capabilities,
   onRetry,
-}: {
-  messages: readonly ChatMessage[];
-  busy?: boolean;
-  onRetry?: (prompt: string) => void;
-}) {
+  onFork,
+  onNavigate,
+  branchEventIdsByMessageId,
+}: MessageListProps & { branchEventIdsByMessageId?: ReadonlyMap<number, string> }) {
   const visible = messages.filter((message) => message.kind !== "summary");
   if (visible.length === 0) return null;
+  const owner = viewMode === "owner";
+  const fork = owner && capabilities?.fork ? onFork : undefined;
+  let analyst: MessageReply | undefined;
   return (
-    <ol aria-label="Messages" className="flex flex-col gap-4">
-      {visible.map((message, messageIndex) => {
-        const cites = !message.draft && message.cites.length > 0 ? message.cites : [];
+    <ol aria-label="Messages" className="flex min-w-0 flex-col gap-6">
+      {visible.map((message) => {
+        const isAnalyst = message.role === "analyst";
+        const isAssistant = message.role === "assistant";
+        if (isAnalyst) analyst = message;
+        const prior = analyst;
         const interrupted = message.state === "interrupted";
-        const retryPrompt = interrupted && onRetry ? precedingPrompt(visible, messageIndex) : null;
+        const retry = owner && isAssistant && interrupted && !message.isChainStep && onRetry;
+        const prompt = retry ? prior?.body.trim() : undefined;
+        const tools = owner && isAssistant ? toolEventsByMessageId?.get(message.id) : undefined;
+        const branchEventId = fork ? branchEventIdsByMessageId?.get(message.id) : undefined;
         return (
-          <li key={message.id} className="cs-ops-card flex flex-col gap-2 shadow-none">
+          <li key={message.id} className={`${TURN} ${isAnalyst ? USER_TURN : "w-full py-2"}`}>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-caption font-medium text-text-small-strong">
                 {roleLabel(message)}
@@ -56,52 +120,51 @@ export function MessageList({
                 </Badge>
               )}
             </div>
-            <p className="whitespace-pre-wrap wrap-anywhere text-body text-[var(--cs-ink)]">
-              {message.body}
-            </p>
-            {retryPrompt !== null && onRetry && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  color="secondary"
-                  isDisabled={busy}
-                  onPress={() => {
-                    onRetry(retryPrompt);
-                  }}
-                >
-                  Retry
-                </Button>
-              </div>
+            {tools && <ToolTimeline events={tools} />}
+            {isAssistant ? (
+              <StructuredBody body={message.body} viewMode={viewMode} />
+            ) : (
+              <p className="whitespace-pre-wrap wrap-anywhere text-body">{message.body}</p>
             )}
             {message.flags.includes(REPLACED_FLAG) && (
               <p role="note" className="text-small font-medium text-[var(--color-warning-text)]">
                 A file this answer used was replaced
               </p>
             )}
-            {cites.length > 0 && (
-              <ul
-                aria-label="Sources cited"
-                className="mt-1 flex flex-col gap-1 border-t border-[var(--cs-border)] pt-2"
-              >
-                {cites.map((cite, index) => (
-                  <li
-                    key={`${cite.source}-${cite.run ?? ""}-${cite.asOf ?? ""}-${String(index)}`}
-                    className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-text-small-strong"
+            {!message.draft && (
+              <Sources cites={message.cites} owner={owner} onNavigate={onNavigate} />
+            )}
+            {owner && isAssistant && !message.draft && (
+              <div className="flex flex-wrap items-center gap-2">
+                {message.body && <CopyTextButton text={message.body} />}
+                {retry && prompt && (
+                  <Button
+                    size="sm"
+                    color="secondary"
+                    isDisabled={busy}
+                    onPress={() => {
+                      retry(prompt, retryMetadata(message));
+                    }}
                   >
-                    <span className="min-w-0 wrap-anywhere font-medium text-[var(--cs-ink)]">
-                      {cite.source}
-                    </span>
-                    {[cite.run, cite.asOf].map((part, index) =>
-                      part ? (
-                        <Fragment key={`${String(index)}-${part}`}>
-                          <span aria-hidden="true">·</span>
-                          <span>{part}</span>
-                        </Fragment>
-                      ) : null,
-                    )}
-                  </li>
-                ))}
-              </ul>
+                    Retry
+                  </Button>
+                )}
+                {fork &&
+                  prior &&
+                  forkActions(prior.id, branchEventId).map(([label, req]) => (
+                    <Button
+                      key={label}
+                      size="sm"
+                      color="tertiary"
+                      isDisabled={busy}
+                      onPress={() => {
+                        fork(req);
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+              </div>
             )}
           </li>
         );

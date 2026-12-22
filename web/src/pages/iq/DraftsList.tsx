@@ -1,5 +1,5 @@
 import { Badge } from "@/components/base/badges/badges";
-import { listDrafts, useSessionItems } from "./iq1bApi";
+import { listDrafts, useSessionItemsState } from "./iq1bApi";
 
 export const SANDBOX_NOT_CHECKED =
   "Figures below were computed by code in this chat and are not checked.";
@@ -14,14 +14,15 @@ export function DraftsList({
   sessionId: string;
   reloadKey?: number;
 }) {
-  const drafts = useSessionItems(sessionId, reloadKey, fetchDrafts, "drafts");
-  if (drafts.length === 0) return null;
+  const { items, status } = useSessionItemsState(sessionId, reloadKey, fetchDrafts, "drafts");
+  if (status === "error") return <p role="alert">Could not load drafts.</p>;
+  if (items.length === 0) return null;
 
   return (
     <section aria-label="Drafts" className="cs-ops-card flex flex-col gap-3 shadow-none">
       <h2 className="text-small font-semibold text-[var(--cs-ink)]">Drafts</h2>
       <ul className="flex flex-col gap-0">
-        {drafts.map((draft) => (
+        {items.map((draft) => (
           <li key={draft.id} className="cs-ops-row flex-col items-stretch gap-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 wrap-anywhere text-small font-medium text-[var(--cs-ink)]">

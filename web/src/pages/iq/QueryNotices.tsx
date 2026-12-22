@@ -1,5 +1,5 @@
 import { Badge } from "@/components/base/badges/badges";
-import { listQueries, useSessionItems } from "./iq1bApi";
+import { listQueries, useSessionItemsState } from "./iq1bApi";
 
 const fetchQueries = (sid: string, signal: AbortSignal) =>
   listQueries(sid, signal).then((reply) => reply.queries);
@@ -11,14 +11,15 @@ export function QueryNotices({
   sessionId: string;
   reloadKey?: number;
 }) {
-  const queries = useSessionItems(sessionId, reloadKey, fetchQueries, "query notices");
-  if (queries.length === 0) return null;
+  const { items, status } = useSessionItemsState(sessionId, reloadKey, fetchQueries, "queries");
+  if (status === "error") return <p role="alert">Could not load outbound queries.</p>;
+  if (items.length === 0) return null;
 
   return (
     <section aria-label="Outbound queries" className="cs-ops-card flex flex-col gap-3 shadow-none">
       <h2 className="text-small font-semibold text-[var(--cs-ink)]">Outbound queries</h2>
       <ul className="flex flex-col gap-0">
-        {queries.map((q) => (
+        {items.map((q) => (
           <li key={q.id} className="cs-ops-row items-center gap-3 text-small text-[var(--cs-ink)]">
             <span className="min-w-0 flex-1 wrap-anywhere">{q.shown}</span>
             {q.outcome !== "allowed" && (

@@ -46,12 +46,12 @@ describe("QueryNotices (1b-8b-1, 1B-3, D1218, D1474)", () => {
     expect(document.body.textContent).not.toMatch(/\$|\bUSD\b/);
   });
 
-  it("omits itself when queries are empty or the endpoint returns 404", async () => {
+  it.each([404, 409])("omits empty or hidden queries (%i)", async (status) => {
     stubFetch((i) => {
       const url = urlOf(i);
       if (url.includes(SID)) return json({ queries: [notice(1, "Web search: leverage")] });
       if (url.includes(SID_EMPTY)) return json({ queries: [] });
-      return json({ error: "not_found", message: "Not found." }, 404);
+      return json({ error: status === 404 ? "not_found" : "feature_off" }, status);
     });
     const { container, rerender } = render(<QueryNotices sessionId={SID} />);
     expect(await screen.findByText("Web search: leverage")).toBeVisible();

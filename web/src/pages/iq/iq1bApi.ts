@@ -195,12 +195,3 @@ export function useSessionItemsState<T>(
     ? loaded.state
     : { ...ITEMS_LOADING, items: loaded.state.items };
 }
-
-export function useSessionItems<T>(
-  sessionId: string,
-  reloadKey: number,
-  load: (sid: string, signal: AbortSignal) => Promise<readonly T[]>,
-  label: string,
-): readonly T[] {
-  return useSessionItemsState(sessionId, reloadKey, load, label).items;
-}

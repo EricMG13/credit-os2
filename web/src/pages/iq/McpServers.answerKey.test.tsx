@@ -37,8 +37,6 @@ afterEach(() => {
 describe("McpServers (1b-8b-2, S1BR-8, D1268)", () => {
   it.each([
     [409, { error: "feature_off", message: "Outside MCP is switched off." }],
-    [409, { error: "iq_unavailable", message: "IQ is switched off.", reason: "not_this_build" }],
-    [403, { error: "forbidden", message: "Admin access required." }],
     [404, { error: "not_found", message: "Not found." }],
   ])("renders nothing on status %i", async (status, payload) => {
     let calls = 0;
