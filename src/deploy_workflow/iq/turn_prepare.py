@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
+from typing import TypedDict, Unpack
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import chat, skill_prompts, workbench_schema
+from deploy_workflow.iq import chat, memory, skill_prompts, workbench_schema
 
 _UPSERT_STATE = """INSERT INTO session_context_state
     (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes, updated_at)
@@ -39,7 +40,6 @@ class TurnPrompt:
     model_prompt: str
     skill_ids: tuple[str, ...] = ()
     chain_step_ref: str | None = None
-    memory_revs: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -48,10 +48,21 @@ class PreparedTurn:
     input_bytes: int
     system_delta_bytes: int = 0
     baseline: tuple[str, int, int] | None = None
+    selected_memory: memory.SelectedMemory = memory.EMPTY_SELECTION
 
     @property
     def prepared_bytes(self) -> int:
         return self.input_bytes + self.system_delta_bytes
+
+    @property
+    def memory_revs(self) -> tuple[tuple[int, int], ...]:
+        return self.selected_memory.revs
+
+
+class _PrepareOptions(TypedDict, total=False):
+    current_system: str | None
+    current_base_bytes: int | None
+    include_memory: bool
 
 
 def _prior_context(
@@ -78,20 +89,27 @@ def prepare_turn(
     db: sqlite3.Connection,
     sess: chat.Session,
     prompt: TurnPrompt,
-    *,
-    current_system: str | None = None,
-    current_base_bytes: int | None = None,
+    **options: Unpack[_PrepareOptions],
 ) -> PreparedTurn:
     """Compute context growth without writing anything before admission succeeds."""
+    current_system = options.pop("current_system", None)
+    current_base_bytes = options.pop("current_base_bytes", None)
+    include_memory = options.pop("include_memory", True)
+    if options:
+        raise TypeError("Unexpected turn preparation option.")
     if (current_system is None) != (current_base_bytes is None):
         raise ValueError("Supply both the current system and its base byte count.")
+    has_workbench = workbench_schema.has_workbench_tables(db)
+    selected = (
+        memory.select_in_tx(db, sess.owner_id, sess.id)
+        if has_workbench and include_memory
+        else memory.EMPTY_SELECTION
+    )
+    if selected.block:
+        prompt = replace(prompt, model_prompt=f"{selected.block}\n\n{prompt.model_prompt}")
     input_bytes = len(prompt.model_prompt.encode("utf-8"))
-    if (
-        current_system is None
-        or current_base_bytes is None
-        or not workbench_schema.has_workbench_tables(db)
-    ):
-        return PreparedTurn(prompt, input_bytes)
+    if not has_workbench or current_system is None or current_base_bytes is None:
+        return PreparedTurn(prompt, input_bytes, selected_memory=selected)
     encoded = current_system.encode("utf-8")
     prior_base, prior_framing = _prior_context(db, sess, current_base_bytes, len(encoded))
     opening = db.execute(
@@ -103,7 +121,7 @@ def prepare_turn(
     target_base, target_framing = max(prior_base, current_base_bytes), max(prior_framing, framing)
     delta = (target_base - prior_base) + (target_framing - prior_framing)
     baseline = (sha256(encoded).hexdigest(), target_base, target_framing)
-    return PreparedTurn(prompt, input_bytes, delta, baseline)
+    return PreparedTurn(prompt, input_bytes, delta, baseline, selected)
 
 
 def commit_prepared_in_tx(
@@ -126,7 +144,7 @@ def commit_prepared_in_tx(
             answer_message_id,
             json.dumps(prompt.skill_ids),
             prompt.chain_step_ref,
-            json.dumps(prompt.memory_revs),
+            json.dumps(prepared.memory_revs),
             prompt.model_prompt,
             prepared.input_bytes,
             prepared.system_delta_bytes,
@@ -135,6 +153,8 @@ def commit_prepared_in_tx(
     )
     if prepared.baseline is not None:
         db.execute(_UPSERT_STATE, (session_id, *prepared.baseline, at))
+    if prepared.selected_memory.rows:
+        memory.commit_provenance_in_tx(db, session_id, prepared.selected_memory, now=now)
 
 
 def preserve_chain_step(
@@ -161,14 +181,17 @@ def owner_metadata(
     metadata: dict[int, tuple[list[str], bool, str | None]] = {}
     if workbench_schema.has_workbench_tables(db):
         rows = db.execute(
-            "SELECT t.message_id, t.skill_ids, t.chain_step_ref, t.model_prompt "
+            "SELECT t.message_id, t.skill_ids, t.chain_step_ref, t.model_prompt, t.memory_revs "
             "FROM turn_inputs AS t JOIN messages AS m ON m.id = t.message_id "
             "WHERE m.session_id = ?",
             (session_id,),
         )
-        for mid, encoded_skills, step, prompt in rows:
+        for mid, encoded_skills, step, prompt, memory_revs in rows:
             skills: list[str] = json.loads(encoded_skills)
-            topic = skill_prompts.header_topic(prompt) if skills and step is None else None
+            topic = None
+            if skills and step is None:
+                original = memory.without_block(prompt) if memory_revs != "[]" else prompt
+                topic = skill_prompts.header_topic(original)
             metadata[mid] = (skills, step is not None, topic)
     if workbench_schema.has_table(db, "iq_chain_steps"):
         for mid, skill in db.execute(
