@@ -34,6 +34,7 @@ from deploy_workflow.iq import (
     install,
     skill_prompts,
     thesis,
+    turn_prepare,
     workflows_schema,
 )
 from deploy_workflow.iq import chains_plan as cp
@@ -56,7 +57,7 @@ _ACCOUNTS_MARKER = ".iq-proof-accounts"
 _TEST_PRICE = Decimal("1.00")
 _NANO_PER_USD = 100_000_000_000
 _MAX_HOLD_SEED = Decimal("16.00")
-_CONTINUE_SLACK_BYTES = 120
+_CONTINUE_SLACK_BYTES = 120 + turn_prepare.continuation_framing_bytes()
 _JOURNEYS = (
     "1a-1",
     "1a-2",

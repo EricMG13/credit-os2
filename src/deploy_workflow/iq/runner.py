@@ -43,7 +43,6 @@ from deploy_workflow.iq.runtime import (
 )
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import Hold, Spend, _hold, month_of, usage_of_event
-from deploy_workflow.iq.turn_prepare import continuation_framing_bytes as continuation_framing_bytes
 from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S, ToolDef
 
 UNPROVEN = "a tool call from an earlier answer"
@@ -57,17 +56,6 @@ _RESUME_S = 30.0
 _MAX_IDENTITIES = 1024
 _CAUSE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 _LOG = logging.getLogger(__name__)
-_DISPLAY_PROMPT = (
-    "(SELECT p.body FROM messages AS p WHERE p.session_id = m.session_id AND p.seq = m.seq - 1)"
-)
-_PREPARED_PROMPT = (
-    "COALESCE((SELECT t.model_prompt FROM turn_inputs AS t WHERE t.message_id = m.id), "
-    f"{_DISPLAY_PROMPT})"
-)
-
-
-def _prompt_column(db: sqlite3.Connection) -> str:
-    return _PREPARED_PROMPT if workbench_schema.has_workbench_tables(db) else _DISPLAY_PROMPT
 
 
 class SdkFailure(Exception):
@@ -452,9 +440,10 @@ class Runner:
             generation = chat.acquire_generation(db, message_id)
             if generation is not None:
                 row = db.execute(
-                    f"""SELECT h.*, m.session_id AS session_id, s.owner_id AS owner_id,
+                    """SELECT h.*, m.session_id AS session_id, s.owner_id AS owner_id,
                               s.model AS session_model, s.sdk_session_id AS sdk_session_id,
-                              {_prompt_column(db)} AS prompt,
+                              (SELECT p.body FROM messages AS p WHERE p.session_id = m.session_id
+                               AND p.seq = m.seq - 1) AS prompt,
                               (SELECT o.body FROM messages AS o WHERE o.session_id = m.session_id
                                AND o.role = 'host' AND o.kind = 'opening' ORDER BY o.seq LIMIT 1)
                               AS opening,
@@ -465,6 +454,13 @@ class Runner:
                 ).fetchone()
                 if row is None:
                     raise chat.Missing("The message has no hold.")
+                prompt = str(row["prompt"])
+                if workbench_schema.has_workbench_tables(db):
+                    ti = db.execute(
+                        "SELECT model_prompt FROM turn_inputs WHERE message_id = ?", (message_id,)
+                    ).fetchone()
+                    if ti is not None:
+                        prompt = str(ti[0])
                 sid = row["sdk_session_id"]
                 opening = row["opening"]
                 live = _Live(
@@ -474,7 +470,7 @@ class Runner:
                     account_id=int(row["owner_id"]),
                     model=str(row["session_model"]),
                     cap=int(row["cap"]),
-                    prompt=str(row["prompt"]),
+                    prompt=prompt,
                     limit=int(row["usage_limit"]),
                     hold=_hold(row),
                     sdk_session_id=str(sid) if sid is not None else None,

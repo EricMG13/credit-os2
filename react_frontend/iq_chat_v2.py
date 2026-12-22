@@ -7,7 +7,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -379,20 +379,9 @@ def _post_continue(
             if vfm:
                 tv_id = cur.thesis_version_id
                 _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=tv_id)
-            req = cp.AdvanceRequest(
-                cid,
-                a.id,
-                rev,
-                pins,
-                priv_pick,
-                ap,
-                seat,
-                ci,
-                sp,
-                flags,
-                system=d.runner.system,
-                base_bytes=d.runner.base_bytes,
-                topic_label=label,
+            req = cp.AdvanceRequest(cid, a.id, rev, pins, priv_pick, ap, seat, ci, sp, flags)
+            req = replace(
+                req, system=d.runner.system, base_bytes=d.runner.base_bytes, topic_label=label
             )
             res = chains.advance_next_step(db, d.spend, req, now=now)
             drift = chains.thesis_status(db, res.chain)

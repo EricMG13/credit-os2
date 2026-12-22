@@ -267,7 +267,7 @@ async function verifyContinue(browser, outDir, errors) {
     const sourceUrl = page.url();
     await waitTurnDone(page, "First answer.");
 
-    await send(page, "x".repeat(250));
+    await send(page, "x".repeat(600));
     await has(page, "This chat is too long for its model.");
     await btn(page, "Continue in a new chat").waitFor();
     await btn(page, "Continue in a new chat").click();

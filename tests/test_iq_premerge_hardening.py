@@ -54,6 +54,7 @@ def v2_case(iq_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch) ->
         sp, aid = spend.Spend(call=lambda _m: Decimal("1.00")), c.sessions["admin"][0].id
         with chat_store.ChatStore(c.folder).write() as db:
             sp.set_budget(db, aid, Decimal(limit), "copilot-luna-xhigh", actor_id=aid, now=NOW)
+
         def select(text: str) -> scripted.Script:
             return (scripts or {}).get(skill_prompts.header_key(text) or text, scripted.Script([]))
 

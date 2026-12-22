@@ -252,7 +252,7 @@ def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
 
 
 def _message_reply(
-    message: chat.Message, metadata: tuple[list[str], bool] | None = None
+    message: chat.Message, metadata: tuple[list[str], bool, str | None] | None = None
 ) -> dict[str, object]:
     reply: dict[str, object] = {
         "id": message.id,
@@ -273,7 +273,7 @@ def _message_reply(
         "flags": list(message.flags),
     }
     if metadata is not None and message.role == "assistant":
-        reply["skillIds"], reply["isChainStep"] = metadata
+        reply["skillIds"], reply["isChainStep"], reply["skillTopicId"] = metadata
     return reply
 
 
@@ -297,7 +297,8 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
     owner: bool,
 ) -> dict[str, object]:
     budget = spend.state(db, s.owner_id, now=now)
-    metadata = turn_prepare.owner_metadata(db, s.id) if owner else None
+    metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
+    empty: tuple[list[str], bool, str | None] | None = ([], False, None) if owner else None
     payload: dict[str, object] = {
         "id": s.id,
         "label": s.label,
@@ -305,8 +306,7 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
         "rev": s.rev,
         "lastSeq": chat.last_seq(db, s.id),
         "messages": [
-            _message_reply(m, metadata.get(m.id, ([], False)) if metadata is not None else None)
-            for m in chat.transcript(db, s.id)
+            _message_reply(m, metadata.get(m.id, empty)) for m in chat.transcript(db, s.id)
         ],
         "files": [
             {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
@@ -653,24 +653,24 @@ def _reserve_message(
         found = _access(db, account, session_id, "write")
         display, prompt = text, text
         if body.skill_ids:
+            if not workbench_schema.has_workbench_tables(db):
+                raise _error("iq_unavailable")
             display = body.text
             topic = body.topic_ids[0] if body.topic_ids else None
             prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
         prepared = turn_prepare.prepare_turn(
             db,
             found,
-            display_text=display,
-            model_prompt=prompt,
+            turn_prepare.TurnPrompt(display, prompt, body.skill_ids),
             current_system=deps.runner.system,
             current_base_bytes=deps.runner.base_bytes,
-            skill_ids=body.skill_ids,
         )
         try:
             result = deps.spend.send(
                 db,
                 found,
                 rev=body.rev,
-                text=prepared.display_text,
+                text=prepared.prompt.display_text,
                 pins=pins,
                 private_pick=private_pick,
                 accept_private=body.accept_private,
@@ -1098,17 +1098,29 @@ def _reserve_continue(
     now = deps.clock()
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
-        current = chat.session(db, found.id)
-        if not seat_checked and current.sdk_session_id and current.rev == rev:
+        if not seat_checked and found.sdk_session_id and found.rev == rev:
             running = db.execute(
                 "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
                 (found.id, *chat.RUNNING),
             ).fetchone()
             if running is None:
-                return None, None, "", current.model
+                return None, None, "", found.model
+        base = deps.runner.base_bytes
+        prepared = turn_prepare.prepare_turn(
+            db,
+            found,
+            turn_prepare.TurnPrompt(chat.SUMMARY_PROMPT, chat.SUMMARY_PROMPT),
+            current_system=deps.runner.system,
+            current_base_bytes=base,
+        )
         try:
             result = deps.spend.reserve_summary(
-                db, found, rev=rev, seat_tokens=seat_tokens, now=now
+                db,
+                found,
+                rev=rev,
+                seat_tokens=seat_tokens,
+                now=now,
+                prepared_bytes=prepared.prepared_bytes,
             )
         except chat.RevConflict:
             raise _conflict_reply(db, deps, account, found.id, now) from None
@@ -1122,7 +1134,6 @@ def _reserve_continue(
         if isinstance(result, NoSummary):
             budget = deps.spend.budget(db, found.owner_id, month_of(now))
             model = budget[1] if budget is not None else found.model
-            base = deps.runner.base_bytes
             dest = chat.continue_into(
                 db,
                 found.id,
@@ -1136,6 +1147,7 @@ def _reserve_continue(
             )
             dest_body = {"id": dest.id, "label": dest.label, "rev": dest.rev}
             return http_base.Reply(201, dest_body), None, dest.id, ""
+        turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
         new_rev = chat.session(db, found.id).rev
         last_seq = chat.last_seq(db, found.id)
         reply = http_base.Reply(

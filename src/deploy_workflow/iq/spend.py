@@ -15,7 +15,7 @@ from decimal import Decimal
 from fractions import Fraction
 from functools import reduce
 from itertools import chain, groupby
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, TypedDict, Unpack
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
@@ -613,6 +613,20 @@ def _checked_flags(flags: Sequence[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(checked))
 
 
+def _turn_bytes(text: str, prepared_bytes: int | None) -> int:
+    if prepared_bytes is None:
+        return len(text.encode("utf-8"))
+    if isinstance(prepared_bytes, bool) or not isinstance(prepared_bytes, int):
+        raise TypeError("The prepared byte count must be an integer.")
+    if prepared_bytes < 0:
+        raise ValueError("The prepared byte count must be non-negative.")
+    return prepared_bytes
+
+
+class _SummaryInput(TypedDict, total=False):
+    prepared_bytes: int | None
+
+
 class Spend:
     """Read and write spend records within the caller's chat-store transaction."""
 
@@ -1001,12 +1015,7 @@ class Spend:
         chat.check_turn(db, s, rev=rev)
         if not isinstance(private_pick, bool) or not isinstance(accept_private, bool):
             raise TypeError("The private pick and acceptance flags must be booleans.")
-        if prepared_bytes is not None:
-            if isinstance(prepared_bytes, bool) or not isinstance(prepared_bytes, int):
-                raise TypeError("The prepared byte count must be an integer.")
-            if prepared_bytes < 0:
-                raise ValueError("The prepared byte count must be non-negative.")
-        turn_bytes = len(text.encode("utf-8")) if prepared_bytes is None else prepared_bytes
+        turn_bytes = _turn_bytes(text, prepared_bytes)
         checked_pins = chat._checked_pins(pins)
         checked_flags = _checked_flags(flags)
         # The label and context can change without a revision change.
@@ -1058,8 +1067,12 @@ class Spend:
         rev: int,
         seat_tokens: int | None,
         now: datetime,
+        **summary_input: Unpack[_SummaryInput],
     ) -> Summary | NoSummary | SummaryRefused:
         """Reserve a continuation summary inside the caller's BEGIN IMMEDIATE transaction."""
+        turn_bytes = _turn_bytes(chat.SUMMARY_PROMPT, summary_input.pop("prepared_bytes", None))
+        if summary_input:
+            raise TypeError("Unexpected summary input.")
         current = chat.session(db, s.id)
         if rev != current.rev:
             raise chat.RevConflict(current.rev)
@@ -1073,7 +1086,7 @@ class Spend:
             return NoSummary("no_copy")
 
         context_tokens = holds.ceiling(seat_tokens)
-        context_bytes = current.context_bytes + len(chat.SUMMARY_PROMPT.encode("utf-8"))
+        context_bytes = current.context_bytes + turn_bytes
         if not holds.fits(current.model, context_bytes, context_tokens):
             return NoSummary("too_long")
 
@@ -1093,6 +1106,7 @@ class Spend:
                 raise_private=False,
                 kind="summary",
                 now=now,
+                context_bytes_delta=turn_bytes,
             )
             hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
             return Summary(prompt, replace(answer, hold_id=hold.id), hold)
