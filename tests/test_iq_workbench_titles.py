@@ -181,6 +181,7 @@ def test_owner_title_and_capabilities_stay_out_of_admin_audit(
         "capabilities",
         "toolEvents",
         "memoryNotice",
+        "queued",
     }
     assert detail["toolEvents"] == []
     assert detail["capabilities"] == {"fork": False, "memory": True, "queue": True}

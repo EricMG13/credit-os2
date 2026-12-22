@@ -1,4 +1,4 @@
-"""HTTP routes for IQ slice 1b memory, session logs, drafts, and MCP admin registry."""
+"""HTTP routes for IQ memory, session queues, logs, drafts, and the MCP registry."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import chat, gates, install, mcp_servers, memory, session_locks
+from deploy_workflow.iq import chat, gates, install, mcp_servers, memory, queue, session_locks
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.outbound import Label
 
-from . import iq, iq_chat
+from . import iq, iq_admission, iq_chat
 
 MAX_BODY = 64 * 1024
 _MAX_SQLITE_INT = 2**63 - 1
@@ -29,6 +29,7 @@ _MCP_PREFIX = f"{iq.PREFIX}/admin/mcp-servers"
 _MEMORY_ID = re.compile(r"/memory/([^/]+)")
 _MEMORY_REMOVE = re.compile(r"/memory/([^/]+)/remove")
 _SESSION_ROUTE = re.compile(r"/sessions/([^/]+)/(queries|drafts)")
+_QUEUE_ROUTE = re.compile(r"/sessions/([^/]+)/queue(?:/([^/]+))?")
 _MCP_REMOVE = re.compile(r"/admin/mcp-servers/([^/]+)/remove")
 
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
@@ -62,6 +63,7 @@ class Deps:
     chats: ChatStore
     locks: session_locks.SessionLocks
     clock: Callable[[], datetime]
+    chat_deps: iq_chat.Deps
 
 
 def _is_mcp_path(path: str) -> bool:
@@ -73,7 +75,8 @@ def is_1b_path(path: str) -> bool:
     if path == _MEMORY_PREFIX or path.startswith(f"{_MEMORY_PREFIX}/") or _is_mcp_path(path):
         return True
     if path.startswith(f"{iq.PREFIX}/"):
-        return _SESSION_ROUTE.fullmatch(path.removeprefix(iq.PREFIX)) is not None
+        leaf = path.removeprefix(iq.PREFIX)
+        return bool(_SESSION_ROUTE.fullmatch(leaf) or _QUEUE_ROUTE.fullmatch(leaf))
     return False
 
 
@@ -151,13 +154,77 @@ def _readonly_db(deps: Deps) -> Iterator[sqlite3.Connection]:
                 db.execute("ROLLBACK")
 
 
-def _owned_session(db: sqlite3.Connection, account: Account, sid: str) -> None:
+def _owned_session(db: sqlite3.Connection, account: Account, sid: str) -> chat.Session:
     try:
         session = chat.session(db, sid)
     except chat.Missing:
         raise _error("not_found") from None
     if session.owner_id != account.id:
         raise _error("not_found")
+    return session
+
+
+def _queue_session(db: sqlite3.Connection, account: Account, sid: str) -> chat.Session:
+    found = _owned_session(db, account, sid)
+    if not iq_admission.offered(db, sid):
+        raise _error("not_found")
+    if not queue.available(db):
+        raise _error("iq_unavailable")
+    return found
+
+
+def _queue_item(handler: http_base.Handler) -> queue.NewItem:
+    body = _read_json(handler)
+    raw = body.get("text")
+    text = iq._text(raw, iq_chat.MAX_TEXT)
+    topics, accept = body.get("topicIds", []), body.get("acceptPrivate", False)
+    if (
+        set(body) - {"text", "topicIds", "acceptPrivate", "skillIds"}
+        or body.get("skillIds", []) != []
+        or text is None
+        or (isinstance(raw, str) and len(raw) > iq_chat.MAX_TEXT)
+        or not isinstance(topics, list)
+        or not all(map(queue.valid_topic, topics))
+        or not isinstance(accept, bool)
+    ):
+        raise _error("invalid_request")
+    return queue.NewItem(text, tuple(topics), accept)
+
+
+def _mutate_queue(
+    handler: http_base.Handler, deps: Deps, account: Account, sid: str, leaf: str | None
+) -> http_base.Reply:
+    method = "POST" if leaf == "resume" else "DELETE" if leaf else "GET, POST"
+    if handler.command not in method.split(", "):
+        raise _method_not_allowed(method)
+    item = _queue_item(handler) if leaf is None else None
+    created: queue.QueuedItem | None = None
+    now = deps.clock()
+    with deps.locks.hold(sid), deps.chats.write() as db:
+        found = _queue_session(db, account, sid)
+        if item is not None:
+            if found.state != "open":
+                raise iq_chat._error("session_closed")
+            try:
+                created = queue.enqueue(db, sid, account.id, item, now=now)
+            except queue.InvalidItem:
+                raise _error("invalid_request") from None
+        elif leaf == "resume":
+            queue.clear_paused(db, sid, now=now)
+        elif leaf is not None:
+            if queue.cancel(db, sid, account.id, _positive_id(leaf), now=now) is None:
+                raise _error("not_found")
+    deps.chat_deps.waiters.bump(sid)
+    dispatched = (
+        iq_admission.drain_from_request(deps.chat_deps, sid) if handler.command == "POST" else None
+    )
+    with deps.chats.read() as db:
+        payload = queue.list_payload(db, sid)
+    if handler.command == "DELETE":
+        return http_base.Reply(200, payload)
+    if created is not None:
+        return http_base.Reply(201, {"item": created.payload(), "queue": payload})
+    return http_base.Reply(200, {"queue": payload, "dispatchedMessageId": dispatched})
 
 
 def _memory_row(row: memory.MemoryRow) -> dict[str, object]:
@@ -409,6 +476,13 @@ def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
     path = url.path.removeprefix(iq.PREFIX)
+    if match := _QUEUE_ROUTE.fullmatch(path):
+        sid = match[1]
+        with deps.chats.read() as db:
+            _queue_session(db, account, sid)
+            if handler.command == "GET" and match[2] is None:
+                return http_base.Reply(200, queue.list_payload(db, sid))
+        return _mutate_queue(handler, deps, account, sid, match[2])
     if url.path == _MEMORY_PREFIX or url.path.startswith(f"{_MEMORY_PREFIX}/"):
         return _dispatch_memory(handler, path, deps, account)
     if match := _SESSION_ROUTE.fullmatch(path):

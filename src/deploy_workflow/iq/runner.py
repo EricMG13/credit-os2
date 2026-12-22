@@ -11,7 +11,7 @@ import secrets
 import sqlite3
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -28,8 +28,10 @@ from deploy_workflow.iq import (
     forks,
     labels,
     outbound,
+    queue,
     runtime,
     sdk_config,
+    session_locks,
     workbench_schema,
 )
 from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
@@ -395,6 +397,10 @@ class Runner:
     clock: Callable[[], datetime] = field(kw_only=True)
     tools: Sequence[Tool] = field(kw_only=True, default=())
     files: Path | None = field(kw_only=True, default=None)
+    locks: session_locks.SessionLocks = field(
+        kw_only=True, default_factory=session_locks.SessionLocks
+    )
+    on_complete: Callable[[str, str], Awaitable[None]] | None = field(kw_only=True, default=None)
     hook_policy_for: Callable[[sqlite3.Connection, str], outbound.Policy] | None = field(
         kw_only=True, default=None
     )
@@ -443,6 +449,7 @@ class Runner:
                 mids = (*(m.id for m in recovered.not_sent), *(m.id for m in recovered.interrupted))
                 chains.recover_interrupted(db, mids, now=now)
             touched = _recover_tool_activity(db, now)
+            touched.update(queue.recover_all(db, now=now))
         recovered_ids = (msg.session_id for msg in (*recovered.not_sent, *recovered.interrupted))
         for session_id in dict.fromkeys((*recovered_ids, *sorted(touched))):
             self.waiters.bump(session_id)
@@ -581,7 +588,7 @@ class Runner:
                     try:
                         self._record_identity(live)
                     finally:
-                        self._last_act(
+                        committed = self._last_act(
                             live.message_id, live.session_id, live.outcome(), live.send_id
                         )
                 finally:
@@ -590,6 +597,7 @@ class Runner:
                     with self._lock:
                         if self._latest.get(live.session_id) is live:
                             del self._latest[live.session_id]
+                        self._running.discard(live.message_id)
                     live.prompt = ""
                     # Retired clients and completed tasks are collectable.
                     live.waits.clear()
@@ -597,6 +605,8 @@ class Runner:
                     live.resume_slot = None
                     live.abort_task = live.termination = live.enforce_task = None
                     live.finished.set()
+                if committed == "complete" and self.on_complete is not None:
+                    await self.on_complete(live.session_id, committed)
 
     @staticmethod
     async def _enforced(live: _Live) -> None:
@@ -1480,7 +1490,7 @@ class Runner:
 
     def _last_act(
         self, message_id: int, session_id: str, end: _End, send_id: str | None = None
-    ) -> None:
+    ) -> str | None:
         """The only writer of a terminal state: one `Spend.finish`, after the SDK calls returned."""
         dest_id: str | None = None
         try:
@@ -1499,6 +1509,11 @@ class Runner:
                     forced_unknown=end.forced_unknown,
                     now=now,
                 )
+                q = "SELECT 1 FROM messages WHERE id = ? AND state = ?"
+                finished = db.execute(q, (message_id, end.state)).fetchone()
+                committed = was_running is not None and finished is not None
+                if committed and end.state != "complete" and queue.head(db, session_id):
+                    queue.set_paused(db, session_id, end.state, now=now)
                 if end.state == "failed" and end.cause == CONTINUE:
                     chat.archive(db, session_id)
                 if was_running is not None:
@@ -1509,11 +1524,12 @@ class Runner:
         except (sqlite3.Error, ValueError, TypeError, LookupError) as error:
             # The transaction rolled back; start-up recovery ends the message.
             error_frames(_LOG, "IQ last act failed", error)
-            return
+            return None
         for touched_id in dict.fromkeys((session_id, *sorted(touched))):
             self.waiters.bump(touched_id)
         if dest_id is not None:
             self.waiters.bump(dest_id)
+        return end.state if committed else None
 
     def stop(self, session_id: str) -> bool:
         """The analyst's Stop, from a request thread: write the request, then wake the runner.

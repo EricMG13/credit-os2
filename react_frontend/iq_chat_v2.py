@@ -364,7 +364,7 @@ def _post_continue(
         if not iq_chat.may_open_iq(a):
             raise _e("forbidden")
         label = _topic_label(d, a, ch)
-        with d.store.write() as db, _iq_errors():
+        with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
             if ((cur := chains._load_chain(db, cid)).owner_id, cur.session_id) != (a.id, sid):
                 raise LookupError("Not found.")
             if cur.rev != rev:
