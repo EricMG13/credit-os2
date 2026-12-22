@@ -816,7 +816,7 @@ def _reviewed_attempt_authority(
 
 
 def _existing_attempt_authority(
-    authority_path: Path, review_path: Path, ctx: _AttemptCtx
+    authority_path: Path, review_path: Path, ctx: _AttemptCtx, current: HandoffTask
 ) -> tuple[AdmittedSignalSet, bytes | None, Mapping[str, Any] | None]:
     run_dir = authority_path.parents[3]
     review_raw = _read_attempt_file(run_dir, review_path)
@@ -827,7 +827,7 @@ def _existing_attempt_authority(
     if review_raw is None and auth_bytes is None:
         if ctx.retained is not None:
             _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
-            _put_attempt_authority(run_dir, authority_path, auth_bytes)
+            current.retain(_put_attempt_authority, run_dir, authority_path, auth_bytes)
         elif requires_authority:
             raise SignalAuthorityRevoked("signal_authority_missing")
     previous = None if review_raw is None else _parse_attempt_review(review_raw, review_path.name)
@@ -909,7 +909,7 @@ def _prepare_attempt_response(
         )
     if response_path.exists():
         admitted, existing_auth, prev_review = _existing_attempt_authority(
-            authority_path, review_path, ctx
+            authority_path, review_path, ctx, current
         )
         if response is not None and existing_auth is not None and existing_auth != auth_bytes:
             raise SignalAuthorityRevoked("signal_authority_tampered")
@@ -1257,6 +1257,13 @@ class _Board:
 class _PersistenceDrainTimeout(TimeoutError):
     """An admitted artifact write did not finish within the shutdown bound."""
 
+    def __init__(self, modules: Collection[str] = ()) -> None:
+        self.modules = frozenset(modules)
+        names = ", ".join(sorted(self.modules))
+        super().__init__(
+            f"unpurged affected modules: {names}" if names else "artifact writes did not drain"
+        )
+
 
 class _Threads:
     """One daemon worker per module. The scheduler bounds unfinished module exchanges and
@@ -1426,6 +1433,7 @@ class _ModuleLoop:
     _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _persistence_changed: threading.Condition = field(default_factory=threading.Condition)
     _active_writers: int = 0
+    _writers_by_module: dict[str, int] = field(default_factory=dict)
     _purging: bool = False
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
@@ -1436,26 +1444,35 @@ class _ModuleLoop:
     shutdown_purge: tuple["_RunWriter", Callable[["_ModuleLoop"], None]] | None = None
     foreground_purge_done: threading.Event = field(default_factory=threading.Event)
     purged_modules: set[str] = field(default_factory=set)
+    unpurged_modules: set[str] = field(default_factory=set)
 
     @contextlib.contextmanager
-    def _persist(self) -> Iterator[None]:
+    def _persist(self, module_id: str) -> Iterator[None]:
         with self._persistence_changed:
             if self._purging:
                 raise ModuleHalted("cpos_halted: revocation purge started")
             self._active_writers += 1
+            self._writers_by_module[module_id] = self._writers_by_module.get(module_id, 0) + 1
         try:
             yield
         finally:
             with self._persistence_changed:
                 self._active_writers -= 1
+                if not (left := self._writers_by_module[module_id] - 1):
+                    del self._writers_by_module[module_id]
+                else:
+                    self._writers_by_module[module_id] = left
                 if not self._active_writers:
-                    self._persistence_changed.notify()
+                    self._persistence_changed.notify_all()
 
-    def stop_persistence(self) -> None:
+    def stop_persistence(self) -> frozenset[str]:
+        """Refuse new writes and wait for the open ones; return the modules still writing."""
         with self._persistence_changed:
             self._purging = True
-            if not self._persistence_changed.wait_for(lambda: self._active_writers == 0, 1.0):
-                raise _PersistenceDrainTimeout
+            if self._persistence_changed.wait_for(lambda: self._active_writers == 0, 1.0):
+                return frozenset()
+            # _purging is set, so no module can join this set from here on
+            return frozenset(self._writers_by_module)
 
     def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
         with self._admitted_lock:
@@ -1687,7 +1704,7 @@ class _ModuleLoop:
             (),
             accepted=accepted,
             proceed=_checked_proceed,
-            persistence=self._persist,
+            persistence=partial(self._persist, module_id),
             on_admitted_signal=partial(self._record_in_flight, module_id),
             admitted_signal=admitted,
             signal_authority_verifier=self.signal_authority_verifier,
@@ -1838,7 +1855,9 @@ class _ModuleLoop:
     ) -> None:
         self.foreground_purge_done.wait()
         self._record_revocations(board)
-        if self.reported_revocations() - known:
+        with self._persistence_changed:
+            unpurged = bool(self.unpurged_modules)
+        if (self.reported_revocations() - known) or unpurged:
             _purge_after_stop(interrupt, partial(purge, self), deferred=True)
 
     def _record_revocations(self, board: _Board) -> None:
@@ -2277,6 +2296,12 @@ def _purge_staging(staging: Path | None, delivery_manifest: Path | None = None) 
         delivery_manifest.unlink(missing_ok=True)
 
 
+def _record_unpurged_held(modules: _ModuleLoop, unpurged_held: AbstractSet[str]) -> None:
+    if unpurged_held:
+        with modules._persistence_changed:
+            modules.unpurged_modules.update(unpurged_held)
+
+
 def _purge_unpublished_on_revocation(
     modules: _ModuleLoop,
     retained: Mapping[str, bytes],
@@ -2285,30 +2310,42 @@ def _purge_unpublished_on_revocation(
     pending: tuple[Path | None, Path | None] = (None, None),
 ) -> None:
     """Purge all unpublished revoked-module content across the 6 output trees."""
-    modules.stop_persistence()
+    # A module whose writer is still stalled keeps its files (the writer holds them): the rest
+    # is purged, and the timeout is raised at the end so the incomplete note is recorded.
+    held = modules.stop_persistence()
     directory = modules.directory
-    all_affected = modules.affected_modules_on_revocation() | modules.purged_modules
-    affected = all_affected - modules.purged_modules
-    if not affected and modules.purged_modules:
-        return
-    staging, delivery_manifest = pending
-    _purge_live_tree(directory, affected)
-    _purge_requests_modules(directory, affected)
-    extra = (
-        ({_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)})
-        | ({modules.changes.sha256} if modules.changes is not None else set())
-        if "CP-8" in affected
-        else set()
-    )
-    remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
-    keep_shas = set(preserved_shas) | {
-        _sha(raw) for mod, raw in retained.items() if mod not in all_affected
-    }
-    _purge_inputs(directory, remove_shas, keep_shas)
-    if _is_plain_dir(inputs := directory / "inputs"):
-        (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
-    _purge_staging(staging, delivery_manifest)
-    modules.purged_modules.update(affected)
+    with modules._persistence_changed:
+        prior_unpurged = set(modules.unpurged_modules)
+        purged_snapshot = set(modules.purged_modules)
+    all_affected = modules.affected_modules_on_revocation() | purged_snapshot | prior_unpurged
+    unpurged_held = held & (all_affected - purged_snapshot)
+    affected = all_affected - purged_snapshot - held
+    # Record held modules before deletion so a failing Purge 1 still triggers Purge 2 on drain.
+    _record_unpurged_held(modules, unpurged_held)
+    if affected or not purged_snapshot:
+        staging, delivery_manifest = pending
+        _purge_live_tree(directory, affected)
+        _purge_requests_modules(directory, affected)
+        extra = (
+            ({_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)})
+            | ({modules.changes.sha256} if modules.changes is not None else set())
+            if "CP-8" in affected
+            else set()
+        )
+        remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
+        keep_shas = set(preserved_shas) | {
+            _sha(raw) for mod, raw in retained.items() if mod not in all_affected or mod in held
+        }
+        _purge_inputs(directory, remove_shas, keep_shas)
+        if _is_plain_dir(inputs := directory / "inputs"):
+            (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
+        _purge_staging(staging, delivery_manifest)
+    with modules._persistence_changed:
+        modules.purged_modules.update(affected)
+        modules.unpurged_modules.difference_update(affected)
+        modules.unpurged_modules.update(unpurged_held)
+    if unpurged_held:
+        raise _PersistenceDrainTimeout(unpurged_held)
 
 
 def _purge_after_stop(
@@ -2317,8 +2354,13 @@ def _purge_after_stop(
     """Preserve the launch's stop if cleanup fails. A deferred failure is also logged."""
     try:
         purge()
-    except _PersistenceDrainTimeout:
+    except _PersistenceDrainTimeout as incomplete:
         note = "revocation purge incomplete: artifact writes did not drain"
+        if incomplete.modules:
+            log.warning(
+                "revocation purge incomplete; unpurged affected modules: %s",
+                ", ".join(sorted(incomplete.modules)),
+            )
     except (Exception, KeyboardInterrupt) as failed:  # noqa: BLE001 -- preserve the stop
         note = f"revocation purge failed: {type(failed).__name__}"
     else:
