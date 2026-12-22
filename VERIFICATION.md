@@ -4,10 +4,17 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — Host-session signal authority sealing (#1235; base `307f3327b`, D-PDF-04)
+
+- **Scope:** `S2` `#1235` (`fix/host-cp8-signal-authority`, sensitive, 796 lines prior): seals `<attempt>.signal_authority.json` before `<attempt>.request.json` across all host-session modules, adds confined atomic `_put_inside` in `workflow.py`, and verifies delivery seals twice inside the `SignalAuthorityRevoked` 6-tree cleanup boundary (`tests/test_host_cp8_signal_authority*.py`). Reconciled with `origin/main` `307f3327b` via merge commit (prior head `d8468f30b`).
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-b928f6aa` (`D-PDF-04`, Gemini + Codex only); task reviews (`s2-rerev3-a1`, `s2-rerev3-b1-native`), `confidence-review` & `rewrite-tournament` (incumbent holds), Combined Pass 1 (`s2-pr-rerev3-a1`, Astra high, `0H/0M/0L`) & Pass 2 (`s2-pr-rerev3-b1-native`, Neon `mx-architect`, `0H/0M/1L`) PASS; `s4-air-canada-5pdf-retest-proof` passed (run `c569d0e7-r2`). Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `d8468f30b`; reconciled merge head awaits `checks.yml` 14/14.
+- `task=pdf-s2 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=5 gates-first-pass=n` (PR #1235; `s2-fix1..3` + `s2-prfix-a1..a2` builder attempts in `dev.sqlite`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
+
 ## 2026-12-22 — PDF/CLI forecast, snapshot & OCR citations (#1234; base `4d3a2a9e1`, D-PDF-01, D-PDF-02, D-PDF-04)
 
 - **Scope:** `S3` `#1234` (`fix/forecast-snapshot-ocr-citations`, 798 lines prior): signed `tax_wc_pct_revenue` in `[-1, 1]` (`D-PDF-01`), paragraph-anchored `LAYER1_FORECAST_CHECK_PIN` (`D-PDF-02`, `docs/rulings/2026-12-21-layer1-forecast-acceptance.md`), PDF RV skip, paired register tags, and scoped OCR citations. Reconciled with `origin/main` `4d3a2a9e1` via merge commit (prior head `04c9fca11`).
-- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-c569d0e7-r2` (`D-PDF-04`, Gemini + Codex only); Combined Pass 1 (`s3-pr-rerev3-a1`, Astra high) & Pass 2 (`s3-pr-rerev3-b1-native`, Neon `mx-architect`) PASS (`0H/0M/0L`); `s4-air-canada-5pdf-retest-proof` passed. Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-b928f6aa` (`D-PDF-04`, Gemini + Codex only); Combined Pass 1 (`s3-pr-rerev3-a1`, Astra high, `0H/0M/2L`) & Pass 2 (`s3-pr-rerev3-b1-native`, Neon `mx-architect`, `0H/0M/0L`) PASS; `s4-air-canada-5pdf-retest-proof` passed (run `c569d0e7-r2`). Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
 - **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `04c9fca11`; reconciled merge head awaits `checks.yml` 14/14.
 - `task=pdf-s3 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=6 gates-first-pass=n` (PR #1234; `s3-fix1..2` + `s3-prfix-a1..a4` builder attempts in `dev.sqlite`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
 
