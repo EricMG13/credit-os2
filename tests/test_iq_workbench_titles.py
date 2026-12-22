@@ -175,7 +175,8 @@ def test_owner_title_and_capabilities_stay_out_of_admin_audit(
     assert (status, payload) == (200, {"id": sid, "title": title})
     status, detail, owner = case.call("GET", path, who="admin")
     assert status == 200 and detail["title"] == title
-    assert set(detail) == AUDIT_KEYS | {"adminReads", "title", "capabilities"}
+    assert set(detail) == AUDIT_KEYS | {"adminReads", "title", "capabilities", "toolEvents"}
+    assert detail["toolEvents"] == []
     assert detail["capabilities"] == {"fork": False, "memory": True, "queue": True}
     stale, conflict, _ = case.call(
         "POST", f"{path}/messages", {"rev": 0, "text": "Question"}, who="admin"

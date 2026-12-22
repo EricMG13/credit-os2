@@ -12,11 +12,11 @@ from threading import Event
 from typing import Any
 
 import pytest
+import test_iq_chat_http_events as events_http
 import test_iq_runner as base
 import test_iq_runner_handler as tool_rig
 from test_coverage_idor_http_answer_key import _Client
 from test_iq_chat_http_events import _boot, _make_factory, _send, _wait_complete
-from test_iq_chat_http_events import events_service as events_service
 from test_iq_chat_http_wiring import IQ, Case
 
 from deploy_workflow.accounts import store as accounts
@@ -28,6 +28,7 @@ from react_frontend import iq_tools
 from tests import test_iq_chat_http_sessions as sessions_http
 
 make_rig = tool_rig.make_rig
+events_service = events_http.events_service
 session_service = sessions_http.session_service
 MakeRig = Callable[..., base.Rig]
 AT = "2026-12-17T10:00:00Z"
@@ -83,7 +84,7 @@ def _assert_pairs(store: ChatStore, answer: chat.Message, outcomes: list[str]) -
 
 @pytest.mark.parametrize("mode", ["refused", "capped", "legacy"])
 def test_tool_end_states(make_rig: MakeRig, tmp_path: Path, mode: str) -> None:
-    n_calls = 7 if mode == "capped" else 1
+    n_calls = 8 if mode == "capped" else 1
     args_seen: list[int] = []
 
     def run(args: Mapping[str, Any], _ctx: runner.ToolContext) -> Labelled:
@@ -105,6 +106,7 @@ def test_tool_end_states(make_rig: MakeRig, tmp_path: Path, mode: str) -> None:
     elif mode == "capped":
         assert args_seen == list(range(6))
         assert sdk_session.answered[f"{CALL_ID}-6"] == "last step: answer now"
+        assert f"{CALL_ID}-7" not in sdk_session.answered
         _assert_pairs(rig.store, answer, ["ok"] * 6 + ["capped"])
     else:
         with rig.store.read() as db:
@@ -143,6 +145,62 @@ def test_inflight_tool_is_paired_on_interruption(
         release.set()
 
 
+@pytest.mark.parametrize(
+    ("state", "stop", "offset"),
+    [("sending", 1, 0), ("interrupted", 0, 0), ("complete", 0, 0), ("sending", 0, 1)],
+)
+def test_tool_start_rechecks_message_in_write_transaction(
+    make_rig: MakeRig, tmp_path: Path, state: str, stop: int, offset: int
+) -> None:
+    rig = make_rig({})
+    install.ensure(tmp_path, workbench_schema.FAMILY)
+    answer = rig.ask()
+    sid = answer.session_id
+    live = rig.on_loop(lambda: rig.runner._acquire(answer.id))
+    assert isinstance(live, runner._Live)
+    with rig.store.write() as db:
+        db.execute(
+            "UPDATE messages SET state = ?, stop_requested = ?, generation = ? WHERE id = ?",
+            (state, stop, live.generation + offset, answer.id),
+        )
+    seen = rig.waiters.generation(sid)
+    assert rig.runner._start_tool_activity(live, "find_issuer") is False
+    assert _rows(rig.store, sid) == []
+    assert all(event.kind != "notice" for event in rig.events(answer))
+    assert rig.waiters.generation(sid) == seen
+
+
+@pytest.mark.parametrize(
+    ("state_and_stop", "released", "outcome"),
+    [
+        (("sending", 1), True, "ok"),
+        (("sending", 1), False, "interrupted"),
+        (("complete", 0), False, "interrupted"),
+    ],
+)
+def test_tool_finish_preserves_released_outcome(
+    make_rig: MakeRig,
+    tmp_path: Path,
+    state_and_stop: tuple[str, int],
+    released: bool,
+    outcome: str,
+) -> None:
+    rig = make_rig({})
+    install.ensure(tmp_path, workbench_schema.FAMILY)
+    answer = rig.ask()
+    live = rig.on_loop(lambda: rig.runner._acquire(answer.id))
+    assert isinstance(live, runner._Live)
+    activity = rig.runner._start_tool_activity(live, "find_issuer")
+    assert isinstance(activity, tuple)
+    with rig.store.write() as db:
+        db.execute(
+            "UPDATE messages SET state = ?, stop_requested = ? WHERE id = ?",
+            (*state_and_stop, answer.id),
+        )
+    rig.runner._finish_tool_activity(activity, "ok", released=released)
+    _assert_pairs(rig.store, answer, [outcome])
+
+
 def test_terminal_and_startup_reconcile_orphaned_starts(make_rig: MakeRig, tmp_path: Path) -> None:
     rig = make_rig({})
     install.ensure(tmp_path, workbench_schema.FAMILY)
@@ -176,7 +234,8 @@ def test_terminal_and_startup_reconcile_orphaned_starts(make_rig: MakeRig, tmp_p
         notices = [e.body for e in rig.events(answer) if e.kind == "notice"]
         assert notices == ["tool_activity"] * pairs
         assert rig.waiters.generation(answer.session_id) == seen + 1
-    rig.runner._finish_tool_activity((sid, terminal.id, "late-orphan", "run_figures"), "ok")
+    activity = (sid, terminal.id, "late-orphan", "run_figures")
+    rig.runner._finish_tool_activity(activity, "ok", released=True)
     assert rig.waiters.generation(sid) == generations[0] + 1
     rig.runner.recover()
     assert [len(_rows(rig.store, m.session_id)) for m in (terminal, saved, sending)] == [4, 2, 2]

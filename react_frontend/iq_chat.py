@@ -896,13 +896,7 @@ def _get_tool_events(
     deps: Deps, account: Account, session_id: str, url: SplitResult
 ) -> http_base.Reply:
     with deps.store.read() as db:
-        try:
-            _access(db, account, session_id, "read")
-        except http_base.Reply as error:
-            if error.status == 403:
-                # An audited transcript read cannot grant access to the tool timeline.
-                raise _error("forbidden") from None
-            raise
+        _access(db, account, session_id, "write")
         params = _parse_query(url.query)
         if set(params) - {"after", "limit"}:
             raise _error("invalid_request")
