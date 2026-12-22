@@ -14,6 +14,7 @@ The native report-navigation API that followed here (`navigation`, `verify_navig
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import json
 import logging
@@ -130,7 +131,7 @@ from deploy_workflow.owners.cpos_writers import module_writers
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
-from deploy_workflow.workflow import WorkflowError, _put
+from deploy_workflow.workflow import WorkflowError, _put, _put_inside
 
 if TYPE_CHECKING:
     from _thread import _ThreadHandle
@@ -452,13 +453,20 @@ def _retain_request(path: Path, raw: bytes, module_id: str) -> bool:
     return started
 
 
-def _retain_review(path: Path, raw: bytes) -> None:
+def _retain_review(path: Path, raw: bytes, run_dir: Path | None = None) -> None:
     """Retain a verdict. A recheck that differs from the retained one (a fixed or tightened
     checker) is kept beside it under its own hash and is the one acted on; earlier verdicts stay as
     evidence (S01-C05)."""
-    if path.exists() and path.read_bytes() != raw:
+    if run_dir is not None:
+        previous = _read_attempt_file(run_dir, path)
+    else:
+        previous = path.read_bytes() if path.exists() else None
+    if previous is not None and previous != raw:
         path = path.with_name(f"{path.name.removesuffix('.json')}-{_sha(raw)}.json")
-    _put(path, raw)
+    if run_dir is None:
+        _put(path, raw)
+    else:
+        _put_attempt_authority(run_dir, path, raw)
 
 
 def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> None:
@@ -495,14 +503,16 @@ def _judge(
     task: HandoffTask,
     response: bytes,
     check: Callable[[HandoffTask, bytes], tuple[str, ...]],
-    review_path: Path,
+    review: Path | Mapping[str, Any] | None,
 ) -> tuple[str, ...]:
     """The issues of `response`, rechecked as it was first judged where that review is retained.
     One sent back then and clean on that recheck would be newly accepted, so it is checked as
     never judged."""
-    if not review_path.exists():
+    if review is None or (isinstance(review, Path) and not review.exists()):
         return _checked_task(task, response, check)
-    previous = json.loads(review_path.read_bytes())
+    previous: Mapping[str, Any] = (
+        json.loads(review.read_bytes()) if isinstance(review, Path) else review
+    )
     if previous["response_sha256"] != _sha(response):
         raise ValueError(f"cpos_response_changed: {task.module_id}")
     prior = tuple(previous["issues"])
@@ -724,45 +734,112 @@ def _resolve_retained_authority(
     return empty, empty.to_bytes()
 
 
+def _read_attempt_file(run_dir: Path, path: Path) -> bytes | None:
+    """Return None only for an absent artifact after checking the run-relative path."""
+    try:
+        return read_inside(run_dir, _check_attempt_ancestors(run_dir, path))
+    except (Refused, OSError, ValueError) as exc:
+        if str(exc).endswith(" is a link"):
+            raise SignalAuthorityRevoked("signal_authority_symlink") from exc
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return None
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+
+
+def _check_attempt_ancestors(run_dir: Path, path: Path) -> str:
+    if run_dir.is_symlink() or run_dir.is_junction():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    try:
+        relative = path.relative_to(run_dir).as_posix()
+    except ValueError as exc:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+    parent = run_dir
+    for part in relative.split("/"):
+        parent /= part
+        if parent.is_symlink() or parent.is_junction():
+            raise SignalAuthorityRevoked("signal_authority_symlink")
+    return relative
+
+
+def _put_attempt_authority(run_dir: Path, authority_path: Path, raw: bytes) -> None:
+    try:
+        relative = _check_attempt_ancestors(run_dir, authority_path)
+        _put_inside(run_dir, relative, raw)
+    except WorkflowError as exc:
+        raise SignalAuthorityRevoked("signal_authority_tampered") from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise SignalAuthorityRevoked("signal_authority_symlink") from exc
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+
+
+def _attempt_module_authority(auth_bytes: bytes | None, ctx: _AttemptCtx) -> AdmittedSignalSet:
+    if auth_bytes is None:
+        return AdmittedSignalSet()
+    if ctx.retained is not None:
+        return AdmittedSignalSet.from_bytes(auth_bytes)
+    seeded = ctx.seeded_admitted
+    if ctx.execution == "host-session" and auth_bytes != seeded.to_bytes():
+        raise SignalAuthorityRevoked("signal_authority_tampered")
+    module_admitted = AdmittedSignalSet.from_bytes(auth_bytes)
+    if seeded.items and (
+        module_admitted.signal_store_id != seeded.signal_store_id
+        or not set(seeded.items).issubset(module_admitted.items)
+    ):
+        raise SignalAuthorityRevoked("signal_authority_tampered")
+    return module_admitted
+
+
+def _parse_attempt_review(raw: bytes, name: str) -> Mapping[str, Any]:
+    try:
+        return json_object(raw, name)
+    except (ValueError, RecursionError) as exc:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+
+
+def _reviewed_attempt_authority(
+    review: Mapping[str, Any], auth_bytes: bytes | None, ctx: _AttemptCtx, requires_authority: bool
+) -> AdmittedSignalSet:
+    if "signal_authority_sha256" in review:
+        if auth_bytes is None:
+            raise SignalAuthorityRevoked("signal_authority_missing")
+        if _sha(auth_bytes) != review["signal_authority_sha256"]:
+            raise SignalAuthorityRevoked("signal_authority_tampered")
+    elif auth_bytes is not None:
+        raise SignalAuthorityRevoked("signal_authority_spurious")
+    elif ctx.retained is not None:
+        module_admitted, _ = _resolve_retained_authority(ctx, _sha(ctx.retained))
+        return module_admitted
+    elif ctx.legacy_signal_origin is None and requires_authority:
+        raise SignalAuthorityRevoked("signal_authority_missing")
+    return _attempt_module_authority(auth_bytes, ctx)
+
+
 def _existing_attempt_authority(
     authority_path: Path, review_path: Path, ctx: _AttemptCtx
-) -> tuple[AdmittedSignalSet, bytes | None]:
-    if authority_path.is_symlink() or review_path.is_symlink():
-        raise SignalAuthorityRevoked("signal_authority_symlink")
-    auth_bytes: bytes | None = None
-    if review_path.exists():
-        prev_review = json.loads(review_path.read_bytes())
-        if "signal_authority_sha256" in prev_review:
-            if not authority_path.is_file():
-                raise SignalAuthorityRevoked("signal_authority_missing")
-            auth_bytes = authority_path.read_bytes()
-            if _sha(auth_bytes) != prev_review["signal_authority_sha256"]:
-                raise SignalAuthorityRevoked("signal_authority_tampered")
-        elif authority_path.exists():
-            raise SignalAuthorityRevoked("signal_authority_spurious")
-        elif ctx.retained is not None:
-            module_admitted, _ = _resolve_retained_authority(ctx, _sha(ctx.retained))
-            return module_admitted, None
-        elif ctx.legacy_signal_origin is None and (
-            ctx.execution == "live-provider"
-            or ctx.verifier is not None
-            or ctx.module_id == "CP-NEWS"
-        ):
+) -> tuple[AdmittedSignalSet, bytes | None, Mapping[str, Any] | None]:
+    run_dir = authority_path.parents[3]
+    review_raw = _read_attempt_file(run_dir, review_path)
+    auth_bytes = _read_attempt_file(run_dir, authority_path)
+    requires_authority = (
+        ctx.execution == "live-provider" or ctx.verifier is not None or ctx.module_id == "CP-NEWS"
+    )
+    if review_raw is None and auth_bytes is None:
+        if ctx.retained is not None:
+            _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
+            _put_attempt_authority(run_dir, authority_path, auth_bytes)
+        elif requires_authority:
             raise SignalAuthorityRevoked("signal_authority_missing")
-    elif authority_path.is_file():
-        auth_bytes = authority_path.read_bytes()
-    elif ctx.retained is not None:
-        _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
-        _put(authority_path, auth_bytes)
-    elif ctx.execution == "live-provider" or ctx.verifier is not None or ctx.module_id == "CP-NEWS":
-        raise SignalAuthorityRevoked("signal_authority_missing")
+    previous = None if review_raw is None else _parse_attempt_review(review_raw, review_path.name)
     module_admitted = (
-        AdmittedSignalSet.from_bytes(auth_bytes) if auth_bytes is not None else AdmittedSignalSet()
+        _attempt_module_authority(auth_bytes, ctx)
+        if previous is None
+        else _reviewed_attempt_authority(previous, auth_bytes, ctx, requires_authority)
     )
     verify_admitted_signal(
         ctx.upstream_admitted.union(module_admitted).union(ctx.seeded_admitted), ctx.verifier
     )
-    return module_admitted, auth_bytes
+    return module_admitted, auth_bytes, previous
 
 
 def _executor_admitted_signal(execute: Callable[[HandoffTask], bytes]) -> AdmittedSignalSet:
@@ -773,13 +850,31 @@ def _executor_admitted_signal(execute: Callable[[HandoffTask], bytes]) -> Admitt
     )
 
 
+def _seal_host_attempt_authority(
+    current: HandoffTask,
+    request_path: Path,
+    response_path: Path,
+    authority_path: Path,
+    ctx: _AttemptCtx,
+) -> None:
+    """Seal a fresh host attempt before its request can be handed to the host."""
+    if ctx.execution != "host-session" or ctx.retained is not None:
+        return
+    run_dir = authority_path.parents[3]
+    _check_attempt_ancestors(run_dir, authority_path)
+    if os.path.lexists(request_path) or os.path.lexists(response_path):
+        return
+    verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
+    current.retain(_put_attempt_authority, run_dir, authority_path, ctx.seeded_admitted.to_bytes())
+
+
 def _prepare_attempt_response(
     current: HandoffTask,
     folder: Path,
     execute: Callable[[HandoffTask], bytes],
     ctx: _AttemptCtx,
     raw_request: bytes,
-) -> tuple[bytes, AdmittedSignalSet, bytes | None]:
+) -> tuple[bytes, AdmittedSignalSet, bytes | None, Mapping[str, Any] | None]:
     attempt = current.attempt
     request_path = folder / f"{attempt}.request.json"
     response_path = folder / f"{attempt}.response.md"
@@ -803,6 +898,7 @@ def _prepare_attempt_response(
             )
     if response is not None and response_path.exists():
         _verify_replayed_compaction(compaction_path, replayed, current.module_id)
+    _seal_host_attempt_authority(current, request_path, response_path, authority_path, ctx)
     already_started = current.retain(_retain_request, request_path, raw_request, ctx.module_id)
     if already_started and not response_path.exists():
         raise ValueError(f"cpos_interrupted: response not retained for {ctx.module_id}")
@@ -812,14 +908,14 @@ def _prepare_attempt_response(
             directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
         )
     if response_path.exists():
-        admitted, existing_auth = _existing_attempt_authority(authority_path, review_path, ctx)
-        return response_path.read_bytes(), admitted, existing_auth
+        admitted, existing_auth, prev_review = _existing_attempt_authority(
+            authority_path, review_path, ctx
+        )
+        if response is not None and existing_auth is not None and existing_auth != auth_bytes:
+            raise SignalAuthorityRevoked("signal_authority_tampered")
+        return response_path.read_bytes(), admitted, existing_auth, prev_review
     if response is None:
         verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
-        if ctx.execution == "host-session" and ctx.module_id == "CP-NEWS":
-            # The host supplies the response after this process exits. Seal the authority now
-            # so the retained answer goes through the same provenance check on the next launch.
-            current.retain(_put, authority_path, ctx.seeded_admitted.to_bytes())
         response = execute(current)
         if not isinstance(response, bytes):
             raise ValueError("cpos_response: executor must return bytes")
@@ -832,7 +928,7 @@ def _prepare_attempt_response(
         _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
     current.retain(_put, authority_path, auth_bytes)
     current.retain(_put, response_path, response)
-    return response, module_admitted, auth_bytes
+    return response, module_admitted, auth_bytes, None
 
 
 def _handoff(  # noqa: PLR0913 - existing signature
@@ -881,7 +977,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
         review_path = folder / f"{attempt}.review.json"
         request = {**inputs, "attempt": attempt, "feedback": current.feedback}
         raw_request = json.dumps(request, sort_keys=True, indent=2).encode()
-        response, module_admitted, auth_bytes = _prepare_attempt_response(
+        response, module_admitted, auth_bytes, prev_review = _prepare_attempt_response(
             current,
             folder,
             execute,
@@ -904,12 +1000,12 @@ def _handoff(  # noqa: PLR0913 - existing signature
             task.on_admitted_signal(module_admitted)
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
-        feedback = _judge(current, response, check, review_path)
+        feedback = _judge(current, response, check, prev_review)
         review: dict[str, Any] = {"response_sha256": _sha(response), "issues": feedback}
         if auth_bytes is not None:
             review["signal_authority_sha256"] = _sha(auth_bytes)
         review_bytes = json.dumps(review, sort_keys=True, indent=2).encode()
-        current.retain(_retain_review, review_path, review_bytes)
+        current.retain(_retain_review, review_path, review_bytes, directory)
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
         if not feedback:
             verify_admitted_signal(upstream.union(module_admitted), signal_authority_verifier)
@@ -2245,6 +2341,56 @@ def _purge_comparison_on_revocation(
     _purge_staging(staging, None)
 
 
+def _verify_delivered_attempt_seal(
+    directory: Path, entry: HandoffInput, aggregate_admitted: AdmittedSignalSet
+) -> None:
+    response = directory / entry.path
+    attempt = response.name.removesuffix(".response.md")
+    review_path = response.with_name(f"{attempt}.review.json")
+    review_raw = _read_attempt_file(directory, review_path)
+    auth_path = response.with_name(f"{attempt}{SIGNAL_AUTHORITY_NOTE}")
+    auth_raw = _read_attempt_file(directory, auth_path)
+    if review_raw is None:
+        raise SignalAuthorityRevoked("signal_authority_missing")
+    review = _parse_attempt_review(review_raw, review_path.name)
+    if "signal_authority_sha256" not in review and auth_raw is not None:
+        raise SignalAuthorityRevoked("signal_authority_spurious")
+    if auth_raw is None:
+        raise SignalAuthorityRevoked("signal_authority_missing")
+    if _sha(auth_raw) != review["signal_authority_sha256"]:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+    if review.get("response_sha256") != entry.sha256:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+    module_admitted = AdmittedSignalSet.from_bytes(auth_raw)
+    bad_store = module_admitted.signal_store_id not in (None, aggregate_admitted.signal_store_id)
+    if bad_store or not set(module_admitted.items).issubset(aggregate_admitted.items):
+        raise SignalAuthorityRevoked("signal_authority_tampered")
+
+
+def _verify_delivery_signal_seals(
+    directory: Path,
+    request: DeliveryRequest,
+    aggregate_admitted: AdmittedSignalSet,
+    execution: str = "host-session",
+) -> None:
+    if directory.is_symlink() or directory.is_junction():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    for module, entry in request.handoffs.items():
+        if origin := request.legacy_signal_origins.get(module):
+            if entry.sha256 != origin.response_sha256:
+                raise SignalAuthorityRevoked("signal_authority_tampered")
+            cpos_history.verify_legacy_attempt(
+                directory, module, Path(entry.path).as_posix(), origin
+            )
+        else:
+            _verify_delivered_attempt_seal(directory, entry, aggregate_admitted)
+    if execution == "host-session":
+        try:
+            cpos_history.requests_signal_authority(directory)
+        except (Refused, OSError, ValueError) as exc:
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+
+
 def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrator; events is one more observer
     manifest: Path,
     directory: Path,
@@ -2568,27 +2714,33 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         delivery_raw = delivery_request.model_dump_json(indent=2).encode()
         manifest_id = _sha(delivery_raw)
         delivery_manifest = directory / f"delivery-{manifest_id}.json"
-        _put(delivery_manifest, delivery_raw)
-        publication = delivery_files(delivery_manifest)
-        delivery_id = _sha(
-            json.dumps(
-                {name: _sha(raw) for name, raw in publication.items()}, sort_keys=True
-            ).encode()
-        )
-        destination = directory / "deliveries" / delivery_id
         staging: Path | None = None
+        written_manifest: Path | None = None
         try:
+            _verify_delivery_signal_seals(
+                directory, delivery_request, aggregate_admitted, request.execution
+            )
+            _put(delivery_manifest, delivery_raw)
+            written_manifest = delivery_manifest
+            publication = delivery_files(delivery_manifest)
+            hashes = {name: _sha(raw) for name, raw in publication.items()}
+            delivery_id = _sha(json.dumps(hashes, sort_keys=True).encode())
+            destination = directory / "deliveries" / delivery_id
             verify_admitted_signal(aggregate_admitted, verifier)
             if not destination.exists():
                 staging = directory / "pending-deliveries" / uuid4().hex
                 deliver(delivery_manifest, staging)
                 verify_delivery(delivery_manifest, staging)
                 verify_admitted_signal(aggregate_admitted, verifier)
+            _verify_delivery_signal_seals(
+                directory, delivery_request, aggregate_admitted, request.execution
+            )
+            if staging is not None:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 platform_io.replace(staging, destination)
         except SignalAuthorityRevoked:
             _purge_unpublished_on_revocation(
-                modules, retained, sources, preserved_shas, (staging, delivery_manifest)
+                modules, retained, sources, preserved_shas, (staging, written_manifest)
             )
             raise
         receipt = verify_delivery(delivery_manifest, destination)

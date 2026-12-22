@@ -175,6 +175,10 @@ def test_the_writer_sees_the_groups_visible_to_her_with_their_threads(grouped, r
     assert ship == {
         "id": "2",
         "name": "Shipping desk",
+        "description": "",
+        "onboardingMode": "none",
+        "isMember": True,
+        "canJoin": False,
         "visibility": "Invited only",
         "memberSummary": "3 members",
         "members": SHIP_MEMBERS,
@@ -307,6 +311,10 @@ def test_nothing_of_a_group_she_cannot_see_reaches_her(grouped, read_by_react):
     assert snap["settings"]["groups"][0] == {
         "id": "3",
         "name": "Committee prep",
+        "description": "",
+        "onboardingMode": "none",
+        "isMember": False,
+        "canJoin": False,
         "members": [{"initials": "IK", "name": "Ines K"}],
         "moreMembers": None,
         "memberSummary": "1 member",

@@ -208,35 +208,42 @@ describe("News PR 3 fixes (P0, W-02, N-02, D-03)", () => {
     expect(container.textContent).not.toMatch(/\b\d{4}-\d{2}-\d{2}\b/);
   });
 
-  it("N-02: distinguishes unconfigured search API key runs from active policy refusals without leaking backend names", () => {
-    const { run, view } = buildNewsFixture({
-      coverageRows: [
-        [
-          "Public web news",
-          "Refused",
-          "0",
-          "search_api_unconfigured: CREDIT_OS_SEARCH_API_KEY is not set; every query was refused",
+  it.each([
+    "TAVILY_API_KEY is not set",
+    "search_api_unconfigured: search disabled",
+    "unsupported CREDIT_OS_SEARCH_PROVIDER; supported providers: tavily",
+    "unsupported CREDIT_OS_TAVILY_SEARCH_DEPTH; supported depths: advanced, basic",
+  ])(
+    "N-02: distinguishes unconfigured search (%s) from active policy refusals without leaking backend names",
+    (unconfiguredNote) => {
+      const { run, view } = buildNewsFixture({
+        coverageRows: [
+          ["Public web news", "Refused", "0", unconfiguredNote],
+          ["Vendor wire", "Refused", "0", "Blocked by run compliance policy: domain restricted"],
         ],
-        ["Vendor wire", "Refused", "0", "Blocked by run compliance policy: domain restricted"],
-      ],
-      limitations: [
-        "Filing scope covers SEC filings through 2026-09-30. Public web search unavailable: every query was refused (CREDIT_OS_SEARCH_API_KEY is not set).",
-        "Vendor wire access refused under licensing policy.",
-      ],
-    });
+        limitations: [
+          "Filing scope covers SEC filings through 2026-09-30. Public web search unavailable: every query was refused (CREDIT_OS_SEARCH_API_KEY is not set).",
+          "Vendor wire access refused under licensing policy.",
+        ],
+      });
 
-    const { container } = render(<ReportNews run={run} view={view} />);
-    expect(container.textContent).toContain("Not configured");
-    expect(container.textContent).toContain("Live news search was not configured for this run");
-    expect(container.textContent).toContain("Filing scope covers SEC filings through 30 Sep 2026.");
-    expect(container.textContent).not.toContain("CREDIT_OS_SEARCH_API_KEY");
-    expect(container.textContent).not.toContain("search_api_unconfigured");
-    expect(container.textContent).not.toContain("every query was refused");
+      const { container } = render(<ReportNews run={run} view={view} />);
+      const text = container.textContent;
+      expect(text).toContain("Not configured");
+      expect(text).toContain("Live news search was not configured for this run");
+      expect(text).toContain("Filing scope covers SEC filings through 30 Sep 2026.");
+      expect(text).not.toContain("CREDIT_OS_SEARCH_API_KEY");
+      expect(text).not.toContain("CREDIT_OS_SEARCH_PROVIDER");
+      expect(text).not.toContain("CREDIT_OS_TAVILY_SEARCH_DEPTH");
+      expect(text).not.toContain("TAVILY_API_KEY");
+      expect(text).not.toContain("search_api_unconfigured");
+      expect(text).not.toContain("every query was refused");
 
-    expect(container.textContent).toContain("Policy refusal");
-    expect(container.textContent).toContain("Blocked by run compliance policy: domain restricted");
-    expect(container.textContent).toContain("Vendor wire access refused under licensing policy.");
-  });
+      expect(text).toContain("Policy refusal");
+      expect(text).toContain("Blocked by run compliance policy: domain restricted");
+      expect(text).toContain("Vendor wire access refused under licensing policy.");
+    },
+  );
 
   it("D-03: shows a quiet canonical cross-link to #modules/issuer-news without literal CP-NEWS in text or HTML", () => {
     const { snapshot, run, view } = buildNewsFixture();

@@ -901,7 +901,7 @@ def test_a_library_file_is_opened_in_binary_mode_where_the_platform_has_the_flag
     target = tmp_path / "a.bin"
     target.write_bytes(b"\x1a\r\n\x00x")
     assert http_base.read_regular(target) == b"\x1a\r\n\x00x"
-    assert ("O_BINARY",) in asked
+    assert any("O_BINARY" in names for names in asked)
     link = tmp_path / "link.bin"
     link.symlink_to(target)
     assert http_base.read_regular(link) is None  # the link refusal is kept

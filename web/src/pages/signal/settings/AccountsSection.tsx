@@ -294,7 +294,7 @@ function readAccount(value: unknown): Account {
   };
 }
 
-function readDirectory(value: unknown): Directory {
+export function readDirectory(value: unknown): Directory {
   if (!isRecord(value) || !Array.isArray(value.accounts)) throw new UnreadableAccounts();
   const accounts = value.accounts.map(readAccount);
   if (new Set(accounts.map((account) => account.id)).size !== accounts.length) {
