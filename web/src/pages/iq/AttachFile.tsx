@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -11,7 +12,11 @@ type AttachedFile = SessionReply["files"][number];
 type FileMark = "public" | "private";
 type Target = { id: string; rev: number };
 type Pending = { file: File; mark: FileMark; target: Target; replaces?: number };
-type PopoverUpload = AttachPopoverProps & { popover: true; onNavigate?: (path: string) => void };
+type PopoverUpload = AttachPopoverProps & {
+  popover: true;
+  onClose: (restoreFocus?: boolean) => void;
+  onNavigate?: (path: string) => void;
+};
 const MARKS = ["public", "private"] as const;
 
 function UploadForm(p: {
@@ -119,78 +124,69 @@ type AttachFileProps = {
 
 export function AttachFile(p: AttachFileProps | PopoverUpload) {
   const popover = "popover" in p ? p : null;
-  const close = popover?.onClose;
   const files = "files" in p ? p.files : [];
-  const [drop, setDrop] = useState(popover?.droppedFile);
+  const droppedFile = popover?.droppedFile;
+  const [drop, setDrop] = useState({ seen: droppedFile, file: droppedFile });
   const [resetCount, setResetCount] = useState(0);
   const [replacingId, setReplacingId] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const created = useRef<Target | null>(null);
+  const revOverride = useRef<(Target & { base?: number }) | null>(null);
   const epochRef = useRef(0);
+  const sectionRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const isPopover = popover !== null;
+  const { sessionId, rev: baseRev } = p;
   useEffect(() => {
     if (isPopover) headingRef.current?.focus();
-  }, [isPopover]);
-  useEffect(() => {
-    const panel = headingRef.current?.parentElement;
-    if (!close || !panel || uploading || pending) return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.stopPropagation();
-      close();
-    };
-    panel.addEventListener("keydown", escape);
-    return () => {
-      panel.removeEventListener("keydown", escape);
-    };
-  }, [close, pending, uploading]);
-  useEffect(() => {
     return () => {
       epochRef.current += 1;
     };
-  }, [p.sessionId]);
-  if (!uploading && drop !== popover?.droppedFile) {
-    setDrop(popover?.droppedFile);
-    setResetCount((n) => n + 1);
-    setPending(null);
-    setErrorMessage(null);
+  }, [isPopover, sessionId]);
+  if (drop.seen !== droppedFile) {
+    const acceptDrop = !uploading && !pending;
+    setDrop({ seen: droppedFile, file: acceptDrop ? droppedFile : drop.file });
+    if (acceptDrop) {
+      setResetCount((n) => n + 1);
+      setErrorMessage(null);
+    }
   }
   const baseId = useId();
-  const hasTarget = p.sessionId ? p.rev !== undefined : Boolean(popover?.onEnsureSession);
-  const busy = Boolean(p.disabled) || uploading || !hasTarget;
+  const unavailable = sessionId ? baseRev === undefined : !popover?.onEnsureSession;
+  const busy = Boolean(p.disabled) || uploading || unavailable;
+  function close() {
+    const active = document.activeElement;
+    popover?.onClose(active === document.body || sectionRef.current?.contains(active));
+  }
 
-  async function runUpload(
-    file: File,
-    mark: FileMark,
-    replaces?: number,
-    accept = false,
-    target?: Target,
-  ) {
+  async function runUpload(file: File, mark: FileMark, replaces?: number, target?: Target) {
     const token = epochRef.current;
     let current = target;
     setUploading(true);
     setErrorMessage(null);
     try {
+      const saved = revOverride.current;
+      if (saved && (!sessionId || (saved.id === sessionId && saved.base === baseRev)))
+        current ??= saved;
       current ??=
-        (p.sessionId && p.rev !== undefined ? { id: p.sessionId, rev: p.rev } : created.current) ??
-        (await popover?.onEnsureSession?.());
+        sessionId && baseRev !== undefined
+          ? { id: sessionId, rev: baseRev }
+          : await popover?.onEnsureSession?.();
       if (!current || epochRef.current !== token) return;
-      if (!p.sessionId) created.current = current;
+      if (!sessionId) revOverride.current = current;
       const { id, rev } = current;
-      const reply = await attachFile(id, file, file.name, mark, rev, replaces, accept);
+      const reply = await attachFile(id, file, file.name, mark, rev, replaces, Boolean(target));
       if (epochRef.current !== token) return;
       setPending(null);
-      if ("onUploaded" in p) {
-        if (replaces === undefined) setResetCount((n) => n + 1);
-        else setReplacingId(null);
-        p.onUploaded({ ...reply, replaces });
-      } else {
+      if ("onAttached" in p) {
         p.onAttached(id);
-        p.onClose();
+        close();
+        return;
       }
+      if (replaces === undefined) setResetCount((n) => n + 1);
+      else setReplacingId(null);
+      p.onUploaded({ ...reply, replaces });
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       const failure = isFailure(error) ? error : null;
@@ -198,9 +194,10 @@ export function AttachFile(p: AttachFileProps | PopoverUpload) {
         setPending({ file, mark, target: current, replaces });
         return;
       }
-      const rev = failure?.current?.rev;
-      if (failure?.error === "revision_conflict" && created.current && rev !== undefined) {
-        created.current = { ...created.current, rev };
+      const conflict = failure?.status === 409 && failure.error === "revision_conflict";
+      const latest = conflict ? failure.current : undefined;
+      if (latest?.rev !== undefined && current?.id === latest.id) {
+        revOverride.current = { id: latest.id, rev: latest.rev, base: baseRev };
       }
       setPending(null);
       if (failure && "onSessionError" in p && p.onSessionError?.(failure)) return;
@@ -215,15 +212,22 @@ export function AttachFile(p: AttachFileProps | PopoverUpload) {
     setPending(null);
     if (p.onNavigate) p.onNavigate("/iq");
     else window.history.pushState(null, "", "/iq");
-    popover?.onClose();
+    popover?.onClose(false);
   };
   const confirm = () => {
     if (!pending || busy) return;
-    void runUpload(pending.file, pending.mark, pending.replaces, true, pending.target);
+    void runUpload(pending.file, pending.mark, pending.replaces, pending.target);
   };
+  function onKeyDown(e: KeyboardEvent<HTMLElement>) {
+    if (uploading || pending || e.key !== "Escape" || e.nativeEvent.isComposing) return;
+    e.stopPropagation();
+    close();
+  }
   return (
     <section
+      ref={sectionRef}
       aria-labelledby={`${baseId}-h`}
+      {...(popover && { role: "dialog", onKeyDown })}
       className={
         popover
           ? "absolute inset-x-0 bottom-full z-20 mb-2 grid gap-3 rounded-xl " +
@@ -242,9 +246,9 @@ export function AttachFile(p: AttachFileProps | PopoverUpload) {
       <UploadForm
         key={resetCount}
         busy={busy}
-        droppedFile={drop}
+        droppedFile={drop.file}
         uploading={uploading}
-        onCancel={popover?.onClose}
+        onCancel={popover ? close : undefined}
         onSubmit={(f, m) => {
           void runUpload(f, m);
         }}

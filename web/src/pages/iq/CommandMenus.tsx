@@ -8,8 +8,7 @@ import type { CommandMenusProps, PickedTopic } from "./workbenchTypes";
 export type { PickedTopic } from "./workbenchTypes";
 export type PickedSkill = SkillItem;
 type Trigger = { kind: "skill" | "topic"; stage?: number; q: string; start: number; end: number };
-type Request = { key: string | null; delay: number };
-type Lookup = { req: Request; skills?: readonly SkillItem[]; topics?: TopicsReply; err?: string };
+type Lookup = { key: string; skills?: readonly SkillItem[]; topics?: TopicsReply; err?: string };
 type Entry = {
   id: string;
   tv?: string;
@@ -22,8 +21,9 @@ type Entry = {
 };
 type Sec = { heading: string; items: readonly Entry[] };
 
-const TOPIC_RE = /(?:^|\s)(@(\S*))$/;
+const TOPIC_RE = /(?:^|\s)(@([^\s]*))$/;
 const SKILL_RE = /(?:^|\s)(\/(?:([0-6])[ \t]*)?(\S*))$/;
+const TOKEN_TAIL = /^\S*/;
 const STAGES = ["Setup", "Triage", "Frame", "Analysis", "Challenge", "Output", "Monitor"];
 const OFF_MKT = "Market topics are switched off.";
 const PILL =
@@ -38,14 +38,14 @@ const POPOVER =
   "bg-surface-raised shadow-lg [position-anchor:--iq-composer] [bottom:anchor(top,100%)] " +
   "[left:anchor(left,0px)] [width:anchor-size(width,100%)] [position-try-fallbacks:flip-block]";
 
-function activeTrigger(value: string, cursorPos?: number): Trigger | null {
+export function activeTrigger(value: string, cursorPos?: number): Trigger | null {
   const text = value.slice(0, cursorPos ?? value.length);
   const tm = TOPIC_RE.exec(text);
   const sm = SKILL_RE.exec(text);
   const ts = tm?.[1] && tm[2] !== undefined ? text.length - tm[1].length : -1;
   const ss = sm?.[1] ? text.length - sm[1].length : -1;
   if (ts < 0 && ss < 0) return null;
-  const end = text.length + (value.slice(text.length).match(/^\S*/)?.[0].length ?? 0);
+  const end = text.length + (value.slice(text.length).match(TOKEN_TAIL)?.[0].length ?? 0);
   if (ts > ss) return { kind: "topic", q: tm?.[2] ?? "", start: ts, end };
   const q = sm?.[3] ?? "";
   const stage = sm?.[2] ? Number(sm[2]) : undefined;
@@ -133,9 +133,7 @@ export function CommandMenus(p: CommandMenusProps) {
   const triggerKey = tr ? `${String(p.cursorPos ?? p.text.length)}:${p.text}` : null;
   const debounceMs = p.debounceMs ?? 150;
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const hide = dismissed !== null && dismissed === triggerKey;
-  const reqKey = tr && !hide ? `${tr.kind}:${String(stage ?? "")}:${q}` : null;
-  const [request, setRequest] = useState<Request>({ key: reqKey, delay: debounceMs });
+  const reqKey = tr && dismissed !== triggerKey ? `${tr.kind}:${String(stage ?? "")}:${q}` : null;
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const errRef = useRef(p.onSessionError);
@@ -143,18 +141,17 @@ export function CommandMenus(p: CommandMenusProps) {
   const lastRep = useRef("false:");
 
   if (dismissed !== null && dismissed !== triggerKey) setDismissed(null);
-  if (request.key !== reqKey || request.delay !== debounceMs)
-    setRequest({ key: reqKey, delay: debounceMs });
+  if (lookup !== null && lookup.key !== reqKey) setLookup(null);
   useEffect(() => {
-    if (!request.key || !kind) return;
+    if (!reqKey || !kind) return;
     const ctrl = new AbortController();
     const sig = ctrl.signal;
     async function load() {
       try {
         const next: Lookup =
           kind === "skill"
-            ? { req: request, skills: (await listSkills({ stage, query: q, signal: sig })).skills }
-            : { req: request, topics: await listTopics(q, sig) };
+            ? { key: reqKey, skills: (await listSkills({ stage, query: q, signal: sig })).skills }
+            : { key: reqKey, topics: await listTopics(q, sig) };
         if (!sig.aborted) setLookup(next);
       } catch (err: unknown) {
         if (sig.aborted) return;
@@ -163,20 +160,20 @@ export function CommandMenus(p: CommandMenusProps) {
           return;
         }
         if (!isFailure(err)) console.warn("IQ command menu lookup failed", err);
-        setLookup({ req: request, err: isFailure(err) ? err.message : "Could not load options." });
+        setLookup({ key: reqKey, err: isFailure(err) ? err.message : "Could not load options." });
       }
     }
-    const timer = setTimeout(() => {
-      void load();
-    }, request.delay);
+    const timer = setTimeout(() => void load(), debounceMs);
     return () => {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [request, kind, stage, q]);
+  }, [reqKey, debounceMs, kind, stage, q]);
 
-  const cur = lookup?.req === request ? lookup : null;
+  const cur = lookup?.key === reqKey ? lookup : null;
   const { secs, empty } = buildSecs(tr, cur);
+  const feedback = cur?.err ?? (empty ? "No matching options" : null);
+  const tone = cur?.err ? "text-[var(--color-error-text)]" : "text-text-small-strong";
   const enabled = secs.flatMap((s) => s.items).filter((i) => !i.dis);
   const open = secs.length > 0;
   const activeId = enabled.some((i) => i.id === activeKey) ? activeKey : (enabled[0]?.id ?? null);
@@ -188,12 +185,13 @@ export function CommandMenus(p: CommandMenusProps) {
     const ref = p.actionRef;
     if (ref) {
       ref.current = (a) => {
-        if (a === "close" && triggerKey !== null && !hide) {
+        if (a === "close" && reqKey !== null) {
           setDismissed(triggerKey);
+          setLookup(null);
           return true;
         }
-        if (a === "pick" && triggerKey !== null && !hide && cur === null) return true;
-        if (!open || !enabled.length || a === "close") return false;
+        if (a === "pick" && reqKey !== null && cur === null) return true;
+        if (!enabled.length) return false;
         const idx = enabled.findIndex((x) => x.id === activeId);
         const i = idx < 0 ? 0 : idx;
         if (a === "pick") pickEntry(enabled[i]);
@@ -219,10 +217,10 @@ export function CommandMenus(p: CommandMenusProps) {
     ...p.pickedSkills.map((s) => ({ id: `s:${s.id}`, key: s.id, name: s.name, skill: true })),
     ...p.pickedTopics.map((x) => ({ id: `t:${x.key}`, key: x.key, name: x.name, skill: false })),
   ];
-  if (!chips.length && (hide || cur === null)) return null;
+  if (!chips.length && cur === null) return null;
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className={chips.length ? "flex flex-col gap-2" : "contents"}>
       {chips.length > 0 && (
         <ul aria-label="Selected topics" className="flex flex-wrap items-center gap-2">
           {chips.map((c) => (
@@ -250,14 +248,9 @@ export function CommandMenus(p: CommandMenusProps) {
           ))}
         </ul>
       )}
-      {!hide && cur?.err && (
-        <p role="alert" className={`${POPOVER} p-3 text-small text-[var(--color-error-text)]`}>
-          {cur.err}
-        </p>
-      )}
-      {!hide && empty && (
-        <p role="status" className={`${POPOVER} p-3 text-small text-text-small-strong`}>
-          No matching options
+      {feedback && (
+        <p role={cur?.err ? "alert" : "status"} className={`${POPOVER} p-3 text-small ${tone}`}>
+          {feedback}
         </p>
       )}
       {open && (

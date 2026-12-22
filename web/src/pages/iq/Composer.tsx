@@ -4,6 +4,7 @@ import type { KeyboardEvent, SyntheticEvent } from "react";
 import { Label, TextArea, TextField } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
 import { AttachPopover } from "./AttachPopover";
+import { activeTrigger } from "./CommandMenus";
 import { QueueTray } from "./QueueTray";
 import type { ComposerProps, QueueTrayProps } from "./workbenchTypes";
 
@@ -38,14 +39,14 @@ export function Composer({
   attachment,
   queueTray,
 }: ComposerProps & DockProps) {
-  const [input, setInput] = useState("");
+  const [draft, setDraft] = useState("");
   const composingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const attachTriggerRef = useRef<HTMLButtonElement>(null);
   const selectionRef = useRef<number | null>(null);
   const queueHintId = useId();
   const noticeId = useId();
-  const text = value ?? input;
+  const text = value ?? draft;
   const busy = running || stopping;
 
   useLayoutEffect(() => {
@@ -55,7 +56,12 @@ export function Composer({
   }, [text]);
 
   function reportCursor(e: SyntheticEvent<HTMLTextAreaElement>) {
-    onCursorChange?.(e.currentTarget.selectionStart);
+    syncCursor(e.currentTarget.value, e.currentTarget.selectionStart);
+  }
+
+  function syncCursor(next: string, caret: number) {
+    if (attachment && !composingRef.current && activeTrigger(next, caret)) attachment.onClose();
+    onCursorChange?.(caret);
   }
 
   function insertTrigger(trigger: "/" | "@") {
@@ -74,22 +80,24 @@ export function Composer({
 
   function update(next: string, caret = textareaRef.current?.selectionStart) {
     if (disabled) return;
-    if (value === undefined) setInput(next);
+    if (value === undefined) setDraft(next);
     onChange?.(next);
-    if (caret !== undefined) onCursorChange?.(caret);
+    if (caret !== undefined) syncCursor(next, caret);
   }
 
   function submit() {
     if (busy || disabled || sendDisabled) return;
     const trimmed = text.trim();
     if (!trimmed) return;
-    if (value === undefined) setInput("");
+    if (value === undefined) setDraft("");
     onSend(trimmed);
   }
 
-  function closeAttachment() {
+  function closeAttachment(restoreFocus?: boolean) {
     attachment?.onClose();
-    attachTriggerRef.current?.focus();
+    if (!restoreFocus) return;
+    const trigger = attachTriggerRef.current;
+    (trigger?.disabled === false ? trigger : textareaRef.current)?.focus();
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -136,10 +144,17 @@ export function Composer({
         if (!onDropFile || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         const file = e.dataTransfer.files[0];
-        if (!disabled && file) onDropFile(file);
+        if (disabled || !file) return;
+        onMenuAction?.("close");
+        onDropFile(file);
       }}
     >
-      <TextField value={text} onChange={update} isDisabled={disabled} className="flex flex-col">
+      <TextField
+        value={text}
+        onChange={update}
+        isDisabled={disabled}
+        className="flex flex-col gap-2"
+      >
         <Label className="sr-only">Question</Label>
         <TextArea
           ref={textareaRef}
@@ -156,8 +171,9 @@ export function Composer({
           onCompositionStart={() => {
             composingRef.current = true;
           }}
-          onCompositionEnd={() => {
+          onCompositionEnd={(e) => {
             composingRef.current = false;
+            reportCursor(e);
           }}
           onBlur={() => {
             composingRef.current = false;
@@ -192,7 +208,10 @@ export function Composer({
             isDisabled={disabled}
             ref={attachTriggerRef}
             aria-expanded={Boolean(attachment)}
-            onPress={onOpenAttach}
+            onPress={() => {
+              onMenuAction?.("close");
+              onOpenAttach();
+            }}
           >
             Attach file
           </Button>
@@ -220,26 +239,24 @@ export function Composer({
               Stop
             </Button>
           )}
+          {busy && onQueue && pickedSkillCount > 0 && (
+            <span id={queueHintId} className="text-small text-text-small-strong">
+              Remove skills to queue a follow-up
+            </span>
+          )}
           {busy && onQueue && (
-            <>
-              {pickedSkillCount > 0 && (
-                <span id={queueHintId} className="text-small text-text-small-strong">
-                  Remove skills to queue a follow-up
-                </span>
-              )}
-              <Button
-                size="sm"
-                color="secondary"
-                isDisabled={disabled || pickedSkillCount > 0 || !text.trim()}
-                aria-describedby={pickedSkillCount > 0 ? queueHintId : undefined}
-                onPress={() => {
-                  if (value === undefined) setInput("");
-                  onQueue(text.trim());
-                }}
-              >
-                Queue
-              </Button>
-            </>
+            <Button
+              size="sm"
+              color="secondary"
+              isDisabled={disabled || pickedSkillCount > 0 || !text.trim()}
+              aria-describedby={pickedSkillCount > 0 ? queueHintId : undefined}
+              onPress={() => {
+                if (value === undefined) setDraft("");
+                onQueue(text.trim());
+              }}
+            >
+              Queue
+            </Button>
           )}
           <Button
             type="submit"
