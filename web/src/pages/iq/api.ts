@@ -235,6 +235,8 @@ export async function attachFile(
 }
 const POLL_WAIT_S = 25;
 const POLL_WAIT_SLACK_MS = POLL_WAIT_S * 1000 - 2000;
+const MAX_TOOL_PAGES = 5;
+const TOOL_PAGE_LIMIT = 200;
 
 function monotonicNow(): number {
   return typeof performance !== "undefined" && typeof performance.now === "function"
@@ -254,7 +256,7 @@ export function getEvents(
 export function listToolEvents(
   id: string,
   after = 0,
-  limit = 200,
+  limit = TOOL_PAGE_LIMIT,
   signal?: AbortSignal,
 ): Promise<{ toolEvents: ToolEventReply[]; lastId: number; more: boolean }> {
   const query = new URLSearchParams({ after: String(after), limit: String(limit) }).toString();
@@ -382,43 +384,58 @@ export function useEvents(
   useEffect(() => {
     const cursor = cursorRef.current;
     const controller = new AbortController();
-    const active = () => !controller.signal.aborted;
+    const { signal } = controller;
+    const active = () => !signal.aborted;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retryMs = 500;
     // An empty batch that returns before the server's wait is a rejected long-poll: back off.
     let idleMs = 0;
     let startedAt = 0;
+    let toolInFlight = false;
+    let toolPending = false;
 
     function stop() {
       controller.abort();
       clearTimeout(timer);
     }
 
-    async function deliverToolEvents() {
+    async function scheduleToolFetch() {
       const tools = toolCursorRef.current;
-      if (tools?.sessionId !== sessionId) return;
-      const { signal } = controller;
-      for (let page = 0; page < 5 && active(); page += 1) {
-        const requestedAfter = tools.lastId;
-        const reply = await listToolEvents(sessionId, requestedAfter, 200, signal).catch(() => {
-          if (active()) console.warn("Could not load IQ tool activity");
-          return null;
-        });
-        const onToolEvents = callbacksRef.current.onToolEvents;
-        if (!active() || reply === null || !onToolEvents) return;
-        const after = tools.lastId;
-        const fresh = reply.toolEvents.filter((event) => {
-          if (event.id <= after || tools.seen.has(event.id)) return false;
-          tools.seen.add(event.id);
-          return true;
-        });
-        if (fresh.length > 0) onToolEvents(fresh);
-        tools.lastId = Math.max(tools.lastId, reply.lastId);
-        if (!reply.more || tools.lastId <= requestedAfter) return;
+      if (!active() || tools?.sessionId !== sessionId) return;
+      if (toolInFlight) {
+        toolPending = true;
+        return;
+      }
+      toolInFlight = true;
+      try {
+        for (let page = 0; page < MAX_TOOL_PAGES && active(); page += 1) {
+          const requestedAfter = tools.lastId;
+          const reply = await listToolEvents(sessionId, requestedAfter, TOOL_PAGE_LIMIT, signal);
+          const onToolEvents = callbacksRef.current.onToolEvents;
+          if (!active() || !onToolEvents) return;
+          const fresh = reply.toolEvents.filter((event) => {
+            if (event.id <= tools.lastId || tools.seen.has(event.id)) return false;
+            tools.seen.add(event.id);
+            return true;
+          });
+          tools.lastId = Math.max(tools.lastId, reply.lastId);
+          for (const id of tools.seen) if (id <= tools.lastId) tools.seen.delete(id);
+          if (fresh.length > 0) onToolEvents(fresh);
+          if (!reply.more || tools.lastId <= requestedAfter) return;
+        }
+      } catch (error) {
+        const status = error instanceof IqApiError ? error.status : 0;
+        if (active()) console.warn("Could not load IQ tool activity", status);
+      } finally {
+        toolInFlight = false;
+        if (toolPending && active()) {
+          toolPending = false;
+          void scheduleToolFetch();
+        }
       }
     }
 
-    async function deliver(batch: EventBatch) {
+    function deliver(batch: EventBatch) {
       retryMs = 500;
       let reload = false;
       let toolActivity = false;
@@ -435,7 +452,7 @@ export function useEvents(
       }
       const progressed = cursor.highest > beforeHighest;
       if (active() && reload) callbacksRef.current.onReload?.();
-      if (active() && toolActivity && callbacksRef.current.onToolEvents) await deliverToolEvents();
+      if (active() && toolActivity && callbacksRef.current.onToolEvents) void scheduleToolFetch();
       if (!active()) return;
       if (batch.more) {
         if (progressed) {
@@ -473,7 +490,7 @@ export function useEvents(
       if (!active()) return;
       // Request failures feed the retry path; a callback exception stops polling, reported once.
       startedAt = monotonicNow();
-      void getEvents(sessionId, cursor.highest, POLL_WAIT_S, controller.signal)
+      void getEvents(sessionId, cursor.highest, POLL_WAIT_S, signal)
         .then(deliver, failed)
         .catch((error: unknown) => {
           if (!active()) throw error;

@@ -123,10 +123,11 @@ export const resumeQueue = (sid: string) =>
     sess(sid, "queue/resume"),
     { method: "POST" },
   );
-export const forkSession = (
-  sid: string,
-  body: { kind: "edit" | "regenerate" | "branch"; sourceMessageId?: number; afterEventId?: string },
-) =>
+export type ForkRequest =
+  | { kind: "edit" | "regenerate"; sourceMessageId: number }
+  | { kind: "branch"; afterEventId: string };
+
+export const forkSession = (sid: string, body: ForkRequest) =>
   send1b<{
     id: number;
     sourceSessionId: string;
@@ -172,7 +173,9 @@ export function useSessionItemsState<T>(
           finish(ITEMS_HIDDEN);
           return;
         }
-        console.warn(`Could not load IQ ${label}`);
+        const message = `Could not load IQ ${label}`;
+        if (error instanceof Iq1bError) console.warn(message);
+        else console.warn(message, error);
         finish({ items: [], status: "error", error: failure });
       },
     );

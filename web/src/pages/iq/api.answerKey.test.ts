@@ -20,7 +20,16 @@ import {
   settleHold,
   stopAnswer,
 } from "./api";
-import type { Failure, SessionReply, SessionSummary } from "./api";
+import type {
+  Failure,
+  MemoryNoticeReply,
+  MessageReply,
+  QueuedItemReply,
+  QueueStateReply,
+  SessionCapabilitiesReply,
+  SessionReply,
+  SessionSummary,
+} from "./api";
 import source from "./api.ts?raw";
 import {
   cancelQueued,
@@ -30,19 +39,28 @@ import {
   Iq1bError,
   listQueue,
   resumeQueue,
+  useSessionItems,
   useSessionItemsState,
 } from "./iq1bApi";
+import type { ForkRequest, SessionItemsState } from "./iq1bApi";
 import type {
   AttachPopoverProps,
   CommandMenusProps,
   ComposerProps,
   ComposerSubmitIntent,
   InspectorTab,
+  MenuAction,
   MessageListProps,
+  MessageRetryPayload,
+  PickedTopic,
+  QueuedItem,
+  QueueState,
   QueueTrayProps,
   StructuredBodyProps,
   ToolEventGroup,
   ToolTimelineProps,
+  ViewMode,
+  WorkbenchCapabilities,
 } from "./workbenchTypes";
 
 afterEach(() => {
@@ -177,12 +195,42 @@ it.each([
   }
 });
 
+it("retains items during reload and resets items and errors when the session changes", async () => {
+  const error = new Error("Unexpected loader failure");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const waiting = new Promise<readonly string[]>(() => {});
+  const load = vi
+    .fn<() => Promise<readonly string[]>>()
+    .mockResolvedValueOnce(["prior"])
+    .mockReturnValueOnce(waiting)
+    .mockRejectedValueOnce(error)
+    .mockReturnValue(waiting);
+  const { result, rerender } = renderHook(({ id, key }) => useSessionItemsState(id, key, load), {
+    initialProps: { id: "s1", key: 0 },
+  });
+  await waitFor(() => expect(result.current.status).toBe("ready"));
+  rerender({ id: "s1", key: 1 });
+  expect(result.current).toEqual({ items: ["prior"], status: "loading", error: null });
+  rerender({ id: "s2", key: 1 });
+  expect(result.current).toEqual({ items: [], status: "loading", error: null });
+  await waitFor(() => expect(result.current.error).toBeInstanceOf(Iq1bError));
+  expect(warn).toHaveBeenCalledExactlyOnceWith("Could not load IQ session items", error);
+  rerender({ id: "s3", key: 1 });
+  expect(result.current).toEqual({ items: [], status: "loading", error: null });
+});
+
 it("keeps owner metadata out of the audit type and shares workbench prop types", () => {
   expectTypeOf<keyof Awaited<ReturnType<typeof readSession>>>().toEqualTypeOf<
     "id" | "label" | "state" | "rev" | "lastSeq" | "messages" | "files" | "budget"
   >();
   expectTypeOf<SessionSummary["title"]>().toEqualTypeOf<string | null | undefined>();
-  expectTypeOf<MessageListProps["viewMode"]>().toEqualTypeOf<StructuredBodyProps["viewMode"]>();
+  type List = MessageListProps;
+  expectTypeOf<List["viewMode"]>().toEqualTypeOf<ViewMode | undefined>();
+  expectTypeOf<StructuredBodyProps["viewMode"]>().toEqualTypeOf<ViewMode | undefined>();
+  expectTypeOf<List["messages"][number]>().toEqualTypeOf<MessageReply>();
+  expectTypeOf<NonNullable<List["capabilities"]>>().toEqualTypeOf<WorkbenchCapabilities>();
+  expectTypeOf<WorkbenchCapabilities>().toEqualTypeOf<SessionCapabilitiesReply>();
+  expectTypeOf<NonNullable<SessionReply["memoryNotice"]>>().toEqualTypeOf<MemoryNoticeReply>();
   expectTypeOf<ToolTimelineProps["events"][number]["seqKey"]>().toEqualTypeOf<
     ToolEventGroup["seqKey"]
   >();
@@ -190,8 +238,24 @@ it("keeps owner metadata out of the audit type and shares workbench prop types",
     ComposerSubmitIntent["text"]
   >();
   expectTypeOf<CommandMenusProps["cursorPos"]>().toEqualTypeOf<number | undefined>();
+  expectTypeOf<CommandMenusProps["pickedTopics"][number]>().toEqualTypeOf<PickedTopic>();
+  type OnMenuAction = NonNullable<ComposerProps["onMenuAction"]>;
+  expectTypeOf<Parameters<OnMenuAction>[0]>().toEqualTypeOf<MenuAction>();
   expectTypeOf<AttachPopoverProps["label"]>().toEqualTypeOf<SessionReply["label"] | undefined>();
-  expectTypeOf<QueueTrayProps["queue"]>().toEqualTypeOf<Awaited<ReturnType<typeof listQueue>>>();
+  expectTypeOf<QueueTrayProps["queue"]>().toEqualTypeOf<QueueState>();
+  expectTypeOf<QueueState>().toEqualTypeOf<QueueStateReply>();
+  expectTypeOf<QueuedItem>().toEqualTypeOf<QueuedItemReply>();
+  expectTypeOf<ReturnType<typeof useSessionItemsState<string>>>().toEqualTypeOf<
+    SessionItemsState<string>
+  >();
+  expectTypeOf<ReturnType<typeof useSessionItems<string>>>().toEqualTypeOf<readonly string[]>();
+  type Retry = NonNullable<List["onRetry"]>;
+  expectTypeOf<Parameters<Retry>[1]>().toEqualTypeOf<MessageRetryPayload | undefined>();
+  expectTypeOf<NonNullable<List["onFork"]>>().toEqualTypeOf<(req: ForkRequest) => void>();
+  expectTypeOf<Parameters<typeof forkSession>[1]>().toEqualTypeOf<
+    | { kind: "edit" | "regenerate"; sourceMessageId: number }
+    | { kind: "branch"; afterEventId: string }
+  >();
   expectTypeOf<InspectorTab>().toEqualTypeOf<"activity" | "context" | "sources">();
 });
 

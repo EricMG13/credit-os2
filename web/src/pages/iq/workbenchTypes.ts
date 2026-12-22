@@ -8,7 +8,7 @@ import type {
   ToolEventReply,
 } from "./api";
 import type { ChainMode, SkillItem } from "./apiV2";
-import type { forkSession, IqLabel } from "./iq1bApi";
+import type { ForkRequest, IqLabel } from "./iq1bApi";
 
 export type ViewMode = "owner" | "admin-audit";
 export type InspectorTab = "activity" | "context" | "sources";
@@ -41,7 +41,7 @@ export interface MessageListProps {
   toolEventsByMessageId?: ReadonlyMap<number, readonly ToolEventReply[]>;
   capabilities?: WorkbenchCapabilities;
   onRetry?: (prompt: string, meta?: MessageRetryPayload) => void;
-  onFork?: (kind: Parameters<typeof forkSession>[1]["kind"], sourceMessageId: number) => void;
+  onFork?: (req: ForkRequest) => void;
   onNavigate?: (path: string) => void;
 }
 
