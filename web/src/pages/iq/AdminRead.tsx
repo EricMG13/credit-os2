@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { InlineLimitation } from "../../clean-sheet/Limitations";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
-import { readSession, type SessionReply } from "./api";
+import { readSession } from "./api";
 import { FileBadges } from "./AttachFile";
 import { MessageList } from "./MessageList";
 import { IQ_OFF_TITLE, iqOffReason, isFailure, isPageMissingFailure } from "./refusals";
 
-type ReadReply = Omit<SessionReply, "adminReads">;
+type ReadReply = Awaited<ReturnType<typeof readSession>>;
 const INPUT_CLS =
   "w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] " +
   "bg-[var(--cs-surface)] px-3 py-2 text-body text-[var(--cs-ink)]";
@@ -77,6 +78,10 @@ export function AdminRead(p: { sessionId: string; readOnly?: boolean }) {
       )}
       {iqOff === null && loaded !== null && (
         <>
+          <InlineLimitation role="status" ariaLabel="Audit read notice">
+            This read has been logged for the chat owner. The application disables copy, export,
+            retry, and other chat actions in this audit view.
+          </InlineLimitation>
           {loaded.messages.length > 0 ? (
             <MessageList messages={loaded.messages} viewMode="admin-audit" />
           ) : (
@@ -106,11 +111,16 @@ export function AdminRead(p: { sessionId: string; readOnly?: boolean }) {
             void submitRead();
           }}
         >
+          <p id={`${baseId}-audit`} className="text-small text-text-small-strong">
+            Your name, the time of this read, and the reason you enter will be logged for the chat
+            owner. The transcript opens in read-only audit mode.
+          </p>
           <label htmlFor={`${baseId}-r`} className="text-sm font-medium text-[var(--cs-ink)]">
             Reason to read this chat
           </label>
           <input
             id={`${baseId}-r`}
+            aria-describedby={`${baseId}-audit`}
             type="text"
             value={reason}
             disabled={submitting}

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import type { SessionReply } from "./api";
+import { describe, expect, it, vi } from "vitest";
+import type { readSession } from "./api";
 import { IqChat } from "./IqChat";
 import {
   installIqTestCleanup,
@@ -15,9 +15,10 @@ import {
   urlOf,
 } from "./iqTestHelpers";
 
-const FORBIDDEN = /^(Send|Attach|Stop|Continue|Copy|Use)$/i;
+const FORBIDDEN = /^(Send|Attach|Stop|Continue|Copy|Use|Retry|Edit|Regenerate|Branch)$/i;
+type AuditReply = Awaited<ReturnType<typeof readSession>>;
 
-function readPayload(over: Partial<SessionReply> = {}): Omit<SessionReply, "adminReads"> {
+function readPayload(over: Partial<AuditReply> = {}): AuditReply {
   const full = makeSession({
     label: "private",
     rev: 2,
@@ -57,13 +58,19 @@ installIqTestCleanup();
 
 describe("AdminRead and owner Admin reads log (1a-9, R-12)", () => {
   it("1a-9 draws reason box on 403 read_not_logged and renders read-only transcript", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText }, userAgent: navigator.userAgent });
     let postedBody: { reason: string } | undefined;
     const transcript = readPayload({
       messages: [
         makeMessage({ id: 1, seq: 1, role: "analyst", body: "What is net leverage?" }),
         makeMessage({
           seq: 2,
-          body: "Net leverage is 3.8x.",
+          body: [
+            "## Bottom line\n\nNet leverage is 3.8x.",
+            "<b>x</b>",
+            "```text\nnetDebt / EBITDA\n```",
+          ].join("\n\n"),
           state: "interrupted",
           cites: [{ source: "Credit Memo", run: "run-1", asOf: "2026-11-01", fileId: 5 }],
         }),
@@ -76,6 +83,10 @@ describe("AdminRead and owner Admin reads log (1a-9, R-12)", () => {
     });
     const { container } = render(<IqChat sessionId={TEST_SID} />);
     const reasonBox = await screen.findByRole("textbox", { name: "Reason to read this chat" });
+    expect(reasonBox).toHaveAccessibleDescription(
+      "Your name, the time of this read, and the reason you enter will be logged for the chat " +
+        "owner. The transcript opens in read-only audit mode.",
+    );
     const readButton = screen.getByRole("button", { name: "Read" });
     expect(readButton).toBeDisabled();
     fireEvent.change(reasonBox, { target: { value: "   " } });
@@ -87,9 +98,20 @@ describe("AdminRead and owner Admin reads log (1a-9, R-12)", () => {
       expect(postedBody).toEqual({ reason: "Compliance review" });
     });
     expect(await screen.findByText("What is net leverage?")).toBeVisible();
+    const auditNotice = screen.getByRole("status", { name: "Audit read notice" });
+    expect(auditNotice).toHaveTextContent("This read has been logged for the chat owner.");
+    expect(auditNotice).toHaveTextContent(
+      "The application disables copy, export, retry, and other chat actions in this audit view.",
+    );
+    expect(screen.getByRole("heading", { name: "Bottom line", level: 2 })).toBeVisible();
     expect(screen.getByText("Net leverage is 3.8x.")).toBeVisible();
+    expect(screen.getByText("netDebt / EBITDA", { selector: "pre code" })).toBeVisible();
+    expect(screen.getByText("<b>x</b>").textContent).toBe("<b>x</b>");
+    expect(container.querySelector("b")).toBeNull();
     expect(screen.getByText("covenants.pdf")).toBeVisible();
     expect(screen.getByText("Credit Memo")).toBeVisible();
+    expect(container.querySelector("a[href]")).toBeNull();
+    expect(writeText).not.toHaveBeenCalled();
     for (const role of ["button", "link", "textbox", "checkbox", "radio", "combobox"] as const) {
       for (const el of screen.queryAllByRole(role)) expect(el).not.toHaveAccessibleName(FORBIDDEN);
     }

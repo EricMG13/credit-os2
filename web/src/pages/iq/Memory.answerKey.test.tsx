@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "./iq1bApi";
+import { makeDeferred, parseRequestBody } from "./iqTestHelpers";
 import { Memory } from "./Memory";
 
 const SID = "0123456789abcdef0123456789abcdef";
@@ -59,8 +60,9 @@ describe("Memory (1b-8b-1, PD-12, D1218, D1474)", () => {
     const { container } = render(<Memory />);
     expect(await screen.findByText("<b>x</b>")).toBeVisible();
     expect(container.querySelector("b")).toBeNull();
-    expect(screen.getByText("Public")).toBeVisible();
-    expect(screen.getByText("Private")).toBeVisible();
+    const saved = within(screen.getByRole("list", { name: "Saved memories" }));
+    expect(saved.getByText("Public")).toBeVisible();
+    expect(saved.getByText("Private")).toBeVisible();
     expect(screen.getByText(PRIVATE_BANNER)).toBeVisible();
     expect(document.body.textContent).not.toMatch(/\$|\bUSD\b/);
 
@@ -69,6 +71,83 @@ describe("Memory (1b-8b-1, PD-12, D1218, D1474)", () => {
     render(<Memory />);
     expect(await screen.findByText("Only public")).toBeVisible();
     expect(screen.queryByText(PRIVATE_BANNER)).toBeNull();
+  });
+
+  it.each(["public", "private"] as const)("creates and lists a %s memory", async (label) => {
+    const text = "Prefer net leverage ex-leases";
+    const existing = row(10, "Compare debt maturities by year");
+    const pending = makeDeferred();
+    const fetchMock = vi.fn<typeof fetch>((_, init) =>
+      init?.method === "POST"
+        ? pending.promise
+        : json({ rows: [existing], privatePartExists: false }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Memory />);
+
+    const draft = await screen.findByRole("textbox", { name: "New memory" });
+    const publicChoice = screen.getByRole("radio", { name: "Public" });
+    const privateChoice = screen.getByRole("radio", { name: "Private" });
+    const add = screen.getByRole("button", { name: "Add memory" });
+    expect(publicChoice).toBeChecked();
+    expect(add).toBeDisabled();
+    fireEvent.change(draft, { target: { value: "   " } });
+    expect(add).toBeDisabled();
+    if (label === "private") fireEvent.click(privateChoice);
+    fireEvent.change(draft, { target: { value: text } });
+    fireEvent.click(add);
+    expect(draft).toBeDisabled();
+    expect(privateChoice).toBeDisabled();
+    expect(add).toBeDisabled();
+    expect(fetchMock.mock.calls).toHaveLength(2);
+    const [path, init] = fetchMock.mock.calls[1] ?? [];
+    expect(path).toBe("/connected/iq/memory");
+    expect(init?.method).toBe("POST");
+    expect(parseRequestBody(init)).toEqual({ text, label });
+
+    pending.resolve(Response.json(row(1, text, label), { status: 201 }));
+    const saved = within(screen.getByRole("list", { name: "Saved memories" }));
+    expect(await saved.findByText(text, { selector: "p" })).toBeVisible();
+    expect(saved.getByText(existing.text)).toBeVisible();
+    expect(draft).toHaveValue("");
+    expect(publicChoice).toBeChecked();
+    expect(screen.getByText("Memory added.")).toHaveAttribute("role", "status");
+    if (label === "private") expect(screen.getByText(PRIVATE_BANNER)).toBeVisible();
+    else expect(screen.queryByText(PRIVATE_BANNER)).toBeNull();
+  });
+
+  it.each([
+    ["server", "Enter valid memory text."],
+    ["network", "The connection to the server failed."],
+  ])("keeps the draft and label after a %s error", async (kind, message) => {
+    stubFetch((_, init) => {
+      if (init?.method !== "POST") return json({ rows: [], privatePartExists: false });
+      if (kind === "network") return Promise.reject(new TypeError("Fetch failed"));
+      return json({ error: "invalid_text", message }, 400);
+    });
+    render(<Memory />);
+
+    const draft = await screen.findByRole("textbox", { name: "New memory" });
+    const privateChoice = screen.getByRole("radio", { name: "Private" });
+    const add = screen.getByRole("button", { name: "Add memory" });
+    fireEvent.change(draft, { target: { value: "Internal desk note" } });
+    fireEvent.click(privateChoice);
+    fireEvent.click(add);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(draft).toHaveValue("Internal desk note");
+    expect(privateChoice).toBeChecked();
+    expect(add).toBeEnabled();
+    expect(screen.queryByText(PRIVATE_BANNER)).toBeNull();
+  });
+
+  it("omits memory creation in read-only mode", () => {
+    const fetchMock = vi.fn<typeof fetch>(() => json({ rows: [], privatePartExists: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Memory readOnly />);
+    expect(screen.queryByRole("textbox", { name: "New memory" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add memory" })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("edits a row, raises public to private, removes, and reloads on 409 conflict", async () => {
@@ -116,7 +195,8 @@ describe("Memory (1b-8b-1, PD-12, D1218, D1474)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Mark as private" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Updated private fact", { selector: "p" })).toBeVisible();
-    expect(screen.getByText("Private")).toBeVisible();
+    const saved = within(screen.getByRole("list", { name: "Saved memories" }));
+    expect(saved.getByText("Private")).toBeVisible();
     expect(screen.getByText(PRIVATE_BANNER)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(await screen.findByText("No saved memory")).toBeVisible();

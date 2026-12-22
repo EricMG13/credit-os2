@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Label, TextArea, TextField } from "react-aria-components";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { CleanEmptyState, CleanErrorState, InlineLimitation } from "../../clean-sheet/Limitations";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
-import { editMemory, Iq1bError, listMemory, removeMemory, type MemoryRow } from "./iq1bApi";
+import { createMemory, editMemory, Iq1bError, listMemory, removeMemory } from "./iq1bApi";
+import type { IqLabel, MemoryRow } from "./iq1bApi";
 
 const PRIVATE_BANNER = "Private memory exists and is not loaded in a public chat";
 const CONFLICT_NOTICE = "This memory changed elsewhere and has been reloaded.";
@@ -19,7 +20,12 @@ type LoadState =
   | { status: "error"; message: string; retryable: boolean }
   | { status: "ready"; rows: MemoryRow[]; privatePartExists: boolean };
 type EditDraft = { id: number; rev: number; text: string; isPrivate: boolean };
-type Notice = { role: "status" | "alert"; text: string } | null;
+type Notice = { kind: "conflict" | "added" | "error"; text: string } | null;
+
+const MEMORY_LABELS = [
+  ["public", "Public"],
+  ["private", "Private"],
+] as const;
 
 const readyState = (rows: MemoryRow[]): LoadState => ({
   status: "ready",
@@ -113,9 +119,14 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
   const [nonce, setNonce] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [editing, setEditing] = useState<EditDraft | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [newText, setNewText] = useState("");
+  const [newLabel, setNewLabel] = useState<IqLabel>("public");
+  const [busy, setBusy] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  const privacyHintId = useId();
+  const mutationDisabled = busy || reloading;
+  const canAdd = !mutationDisabled && newText.trim() !== "";
 
   useEffect(() => {
     if (readOnly) return;
@@ -147,33 +158,51 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
     setLoadState((prev) => (prev.status === "ready" ? readyState(fn(prev.rows)) : prev));
   };
 
-  async function runMutation(id: number, fallback: string, task: () => Promise<void>) {
-    if (busyId !== null || reloading) return;
-    setBusyId(id);
+  async function addMemory() {
+    if (!canAdd) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const created = await createMemory({ text: newText, label: newLabel });
+      patchRows((rows) => [created, ...rows.filter(({ id }) => id !== created.id)]);
+      setNewText("");
+      setNewLabel("public");
+      setNotice({ kind: "added", text: "Memory added." });
+    } catch (error: unknown) {
+      const detail = error instanceof Iq1bError ? error.message : "Please try again.";
+      setNotice({ kind: "error", text: `Could not add memory. ${detail}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runMutation(fallback: string, task: () => Promise<void>) {
+    if (mutationDisabled) return;
+    setBusy(true);
     setNotice(null);
     try {
       await task();
     } catch (error: unknown) {
       if (!(error instanceof Iq1bError)) {
-        setNotice({ role: "alert", text: error instanceof Error ? error.message : fallback });
+        setNotice({ kind: "error", text: error instanceof Error ? error.message : fallback });
       } else if (error.error === "revision_conflict" || error.status === 404) {
         const conflict = error.error === "revision_conflict";
         const text = conflict ? CONFLICT_NOTICE : error.message;
-        setNotice({ role: conflict ? "status" : "alert", text });
+        setNotice({ kind: conflict ? "conflict" : "error", text });
         setEditing(null);
         reload();
       } else {
-        setNotice({ role: "alert", text: error.message });
+        setNotice({ kind: "error", text: error.message });
       }
     } finally {
-      setBusyId(null);
+      setBusy(false);
     }
   }
 
   function saveEdit(row: MemoryRow, draft: EditDraft) {
     const label = row.label === "public" && draft.isPrivate ? ("private" as const) : undefined;
     const body = { rev: draft.rev, text: draft.text, ...(label ? { label } : {}) };
-    void runMutation(row.id, "Could not save memory.", async () => {
+    void runMutation("Could not save memory.", async () => {
       const updated = await editMemory(row.id, body);
       patchRows((rows) => rows.map((item) => (item.id === updated.id ? updated : item)));
       setEditing(null);
@@ -181,7 +210,7 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
   }
 
   function removeRow(row: MemoryRow) {
-    void runMutation(row.id, "Could not remove memory.", async () => {
+    void runMutation("Could not remove memory.", async () => {
       await removeMemory(row.id, row.rev);
       patchRows((rows) => rows.filter((item) => item.id !== row.id));
       if (editing?.id === row.id) setEditing(null);
@@ -207,6 +236,7 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
     );
   }
 
+  const hasActiveEdit = editing !== null && loadState.rows.some((row) => row.id === editing.id);
   const header = (
     <header className="cs-ops-header items-center">
       <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">Memory</h1>
@@ -223,21 +253,75 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
           {PRIVATE_BANNER}
         </InlineLimitation>
       )}
-      {notice?.role === "status" && (
+      {notice?.kind === "conflict" && (
         <InlineLimitation tone="warning" role="status" ariaLabel="Revision conflict notice">
           {notice.text}
         </InlineLimitation>
       )}
-      {notice?.role === "alert" && (
+      {notice?.kind === "error" && (
         <p role="alert" className="text-small font-medium text-[var(--color-error-text)]">
           {notice.text}
         </p>
       )}
+      {notice?.kind === "added" && (
+        <p role="status" className="text-small text-text-small-strong">
+          {notice.text}
+        </p>
+      )}
+      {!hasActiveEdit && (
+        <form
+          aria-label="Add memory"
+          className="cs-ops-card flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addMemory();
+          }}
+        >
+          <TextField
+            value={newText}
+            isDisabled={mutationDisabled}
+            onChange={setNewText}
+            className="flex flex-col gap-1.5"
+          >
+            <Label className="text-sm font-medium text-text-small-strong">New memory</Label>
+            <TextArea
+              rows={3}
+              placeholder="Enter a preference for IQ, such as how to report net leverage."
+              className={BOX_CLS}
+            />
+          </TextField>
+          <fieldset disabled={mutationDisabled} aria-describedby={privacyHintId}>
+            <legend className="text-sm font-medium text-text-small-strong">Memory label</legend>
+            <div className="flex flex-wrap gap-x-4">
+              {MEMORY_LABELS.map(([value, label]) => (
+                <label key={value} className="inline-flex min-h-8 items-center gap-2 text-small">
+                  <input
+                    type="radio"
+                    name="new-memory-label"
+                    value={value}
+                    checked={newLabel === value}
+                    className="accent-[var(--cs-accent)]"
+                    onChange={() => {
+                      setNewLabel(value);
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <p id={privacyHintId} className="text-small text-text-small-strong">
+              Private memories load only in private chats.
+            </p>
+          </fieldset>
+          <div className="flex justify-end">
+            <Button type="submit" isDisabled={!canAdd}>
+              Add memory
+            </Button>
+          </div>
+        </form>
+      )}
       {loadState.rows.length === 0 ? (
-        <CleanEmptyState
-          title="No saved memory"
-          description="Memory saved from IQ chats will appear here."
-        />
+        <CleanEmptyState title="No saved memory" description="Saved preferences appear here." />
       ) : (
         <ul aria-label="Saved memories" className="flex flex-col gap-3">
           {loadState.rows.map((row) => (
@@ -245,9 +329,9 @@ export function Memory({ readOnly = false }: { readOnly?: boolean }) {
               key={row.id}
               row={row}
               draft={editing?.id === row.id ? editing : null}
-              disabled={busyId !== null || reloading}
+              disabled={mutationDisabled}
               onDraft={(next) => {
-                if (next !== null && (busyId !== null || reloading)) return;
+                if (next !== null && mutationDisabled) return;
                 setEditing(next);
                 if (next === null || editing?.id !== row.id) setNotice(null);
               }}
