@@ -42,11 +42,19 @@ const EARLIER = {
   max_turns: 32,
 };
 
-function service(draft = () => Response.json(AUTHORIZED)) {
+function service(
+  draft = () => Response.json(AUTHORIZED),
+  template = TEMPLATE,
+  collision?: { id: string; issuerName: string },
+) {
   const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>((path) => {
     if (path === LOOKUP) return Promise.resolve(draft());
-    if (path === "/connected/context") return Promise.resolve(Response.json(TEMPLATE));
+    if (path === "/connected/context") return Promise.resolve(Response.json(template));
     if (path === "/api/runs/earlier/inputs") return Promise.resolve(Response.json(EARLIER));
+    if (collision && path === `/api/issuers/${collision.id}`)
+      return Promise.resolve(
+        Response.json({ latest_run: "other-run", issuer_name: collision.issuerName }),
+      );
     if (path.startsWith("/api/issuers/")) return Promise.resolve(Response.json({ latest_run: "" }));
     if (path === "/api/submissions") return Promise.resolve(Response.json({ id: "sub-1" }));
     if (path.startsWith("/api/submissions/sub-1/files?"))
@@ -61,8 +69,23 @@ function service(draft = () => Response.json(AUTHORIZED)) {
   return fetchMock;
 }
 
+async function documentsToPurpose() {
+  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
+  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-09-30" } });
+  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [FILING] } });
+  await toPurpose();
+}
+
+async function reviewEarnings() {
+  await toContext();
+  fireEvent.change(screen.getByLabelText(/^Current period/), { target: { value: "Q3-2025" } });
+  fireEvent.change(screen.getByLabelText(/^Prior period/), { target: { value: "Q2-2025" } });
+  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+  expect(await screen.findByRole("button", { name: "Submit run" })).toBeDisabled();
+}
+
 it("prefills the authorized draft and leaves the analyst to enter dates and submit", async () => {
-  const fetchMock = service();
+  const fetchMock = service(() => Response.json({ ...AUTHORIZED, label: "private" }));
   const navigate = vi.fn();
   window.history.replaceState(
     null,
@@ -75,21 +98,15 @@ it("prefills the authorized draft and leaves the analyst to enter dates and subm
   expect(screen.getByLabelText("As-of date")).toHaveValue("");
   expect(screen.queryByRole("button", { name: "Submit run" })).toBeNull();
 
-  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
-  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-09-30" } });
-  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [FILING] } });
-  await toPurpose();
+  await documentsToPurpose();
   expect(screen.getByRole("radio", { name: "Earnings Update" })).toBeChecked();
-  await toContext();
-  fireEvent.change(screen.getByLabelText(/^Current period/), { target: { value: "Q3-2025" } });
-  fireEvent.change(screen.getByLabelText(/^Prior period/), { target: { value: "Q2-2025" } });
-  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-  expect(await screen.findByRole("button", { name: "Submit run" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Private", pressed: true })).toBeVisible();
+  await reviewEarnings();
   const summary = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"))?.[1]?.body;
   const answers: unknown = JSON.parse(typeof summary === "string" ? summary : "{}");
   expect(answers).toMatchObject({
     context: {
-      run: { pathway: "earnings_update", run_type: "earnings" },
+      run: { pathway: "earnings_update", run_type: "earnings", case_kind: "private" },
       identity: { issuer_id: "xp-2", issuer_name: "Example P" },
     },
   });
@@ -98,11 +115,62 @@ it("prefills the authorized draft and leaves the analyst to enter dates and subm
   expect(navigate).not.toHaveBeenCalled();
 });
 
+it("keeps synthetic case kind and resolves a private draft's name collision", async () => {
+  const fetchMock = service(
+    () =>
+      Response.json({
+        ...AUTHORIZED,
+        issuerKey: "name:Example Z",
+        issuerName: "Example Z",
+        label: "private",
+      }),
+    { ...TEMPLATE, run: { ...TEMPLATE.run, case_kind: "synthetic" } },
+    { id: "example-z", issuerName: "A different issuer" },
+  );
+  render(<StartRun mode="synthetic" navigate={vi.fn()} draftId={ID} />);
+  expect(await screen.findByLabelText("Issuer name")).toHaveValue("Example Z");
+  expect(screen.getByLabelText("Issuer ID")).toHaveValue("example-z");
+  await documentsToPurpose();
+  expect(screen.getByRole("button", { name: "Synthetic test case", pressed: true })).toBeVisible();
+  await reviewEarnings();
+  const summary = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"))?.[1]?.body;
+  const answers: unknown = JSON.parse(typeof summary === "string" ? summary : "{}");
+  expect(answers).toMatchObject({
+    context: {
+      run: { case_kind: "synthetic" },
+      identity: { issuer_id: "example-z-2958f2c1", issuer_name: "Example Z" },
+    },
+  });
+});
+
+it("prefills a retained issuer ID that differs from the usual slug", async () => {
+  service(() => Response.json({ ...AUTHORIZED, issuerKey: "id:desk_123" }));
+  render(<StartRun mode="live" navigate={vi.fn()} draftId={ID} />);
+  expect(await screen.findByLabelText("Issuer ID")).toHaveValue("desk_123");
+});
+
 it("loads the earlier run first and skips draft lookup when from is present", async () => {
   const fetchMock = service();
+  window.history.replaceState(null, "", "/start?from=wrong");
   render(<StartRun mode="live" navigate={vi.fn()} from="earlier" draftId={ID} />);
   expect(await screen.findByLabelText("Issuer name")).toHaveValue("Earlier issuer");
   expect(fetchMock.mock.calls.map(([path]) => path)).not.toContain(LOOKUP);
+});
+
+it("reads a trimmed prior run from the URL before looking up the draft", async () => {
+  const fetchMock = service();
+  window.history.replaceState(null, "", `/start?from=%20earlier%20&from=other&draft=${ID}`);
+  render(<StartRun mode="live" navigate={vi.fn()} />);
+  expect(await screen.findByLabelText("Issuer name")).toHaveValue("Earlier issuer");
+  expect(fetchMock.mock.calls.map(([path]) => path)).not.toContain(LOOKUP);
+});
+
+it.each([undefined, ""] as const)("ignores an empty prior run from %s", async (from) => {
+  window.history.replaceState(null, "", `/start?from=&draft=${ID}`);
+  service();
+  render(<StartRun mode="live" navigate={vi.fn()} from={from} />);
+  expect(await screen.findByLabelText("Issuer name")).toHaveValue("Example P");
+  expect(screen.queryByText(/No earlier run was found/)).toBeNull();
 });
 
 it("returns to a name-based issuer ID when the analyst changes the drafted issuer", async () => {

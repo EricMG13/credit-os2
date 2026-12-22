@@ -47,9 +47,20 @@ def _new_session(case: Case) -> str:
     return str(body["id"])
 
 
+def _pending_fork(case: Case, parent: str, created_at: str) -> None:
+    source = _new_session(case)
+    with ChatStore(case.folder).write() as db:
+        db.execute(
+            "INSERT INTO forks (source_session_id, target_session_id, owner_id, kind, "
+            "source_label, state, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'branch', 'public', 'pending', ?, ?)",
+            (source, parent, case.sessions["admin"][0].id, created_at, created_at),
+        )
+
+
 def test_draft_lookup_checks_owner_fork_and_state(iq_service: Callable[..., Case]) -> None:
     case = iq_service()
-    source, parent = _new_session(case), _new_session(case)
+    parent = _new_session(case)
     request = {"issuerKey": "id:xp", "purpose": "earnings_update"}
     status, draft, _ = case.call("POST", f"/sessions/{parent}/run-drafts", request, who="admin")
     assert status == 201
@@ -63,23 +74,29 @@ def test_draft_lookup_checks_owner_fork_and_state(iq_service: Callable[..., Case
         "state": "draft",
     }
     assert case.call("GET", path, who="admin")[:2] == (200, expected)
-    for denied in (_MISSING, "/run-drafts/bad", "/run-drafts/%2F"):
+    for denied in (
+        _MISSING,
+        "/run-drafts",
+        "/run-drafts/",
+        "/run-drafts/a/b",
+        "/run-drafts/bad",
+        "/run-drafts/%2F",
+        "/run-drafts/" + "A" * 32,
+        path + "/",
+    ):
         assert case.raw("GET", denied, who="admin")[:2] == _NOT_FOUND
     assert case.raw("GET", path, who="admin2")[:2] == _NOT_FOUND
 
     store = ChatStore(case.folder)
-    with store.write() as db:
-        db.execute(
-            "INSERT INTO forks (source_session_id, target_session_id, owner_id, kind, "
-            "source_label, state, created_at, updated_at) "
-            "VALUES (?, ?, ?, 'branch', 'public', 'pending', ?, ?)",
-            (source, parent, case.sessions["admin"][0].id, draft["createdAt"], draft["createdAt"]),
-        )
+    _pending_fork(case, parent, draft["createdAt"])
     assert case.raw("GET", path, who="admin")[:2] == _NOT_FOUND
     with store.write() as db:
         db.execute("UPDATE forks SET state='ready' WHERE target_session_id=?", (parent,))
         db.execute("UPDATE iq_run_drafts SET state='queued', rev=rev+1 WHERE id=?", (did,))
     assert case.call("GET", path, who="admin")[:2] == (200, expected | {"state": "queued"})
+    with store.write() as db:
+        db.execute("UPDATE iq_run_drafts SET state='running', rev=rev+1 WHERE id=?", (did,))
+    assert case.raw("GET", path, who="admin")[:2] == _NOT_FOUND
     with store.write() as db:
         db.execute("UPDATE iq_run_drafts SET state='stopped', rev=rev+1 WHERE id=?", (did,))
     assert case.raw("GET", path, who="admin")[:2] == _NOT_FOUND
@@ -87,3 +104,18 @@ def test_draft_lookup_checks_owner_fork_and_state(iq_service: Callable[..., Case
         db.execute("UPDATE iq_run_drafts SET state='queued', rev=rev+1 WHERE id=?", (did,))
         chat.archive(db, parent)
     assert case.raw("GET", path, who="admin")[:2] == _NOT_FOUND
+
+
+def test_draft_lookup_refuses_failed_fork(iq_service: Callable[..., Case]) -> None:
+    case = iq_service()
+    parent = _new_session(case)
+    request = {"issuerKey": "id:xp", "purpose": "earnings_update"}
+    status, draft, _ = case.call("POST", f"/sessions/{parent}/run-drafts", request, who="admin")
+    assert status == 201
+    _pending_fork(case, parent, draft["createdAt"])
+    with ChatStore(case.folder).write() as db:
+        db.execute(
+            "UPDATE forks SET state='failed', error_code='fork_failed' WHERE target_session_id=?",
+            (parent,),
+        )
+    assert case.raw("GET", f"/run-drafts/{draft['id']}", who="admin")[:2] == _NOT_FOUND

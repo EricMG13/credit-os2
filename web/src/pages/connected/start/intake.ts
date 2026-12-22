@@ -696,12 +696,15 @@ export function startingDraftContext(
     return undefined;
   }
   // A retained issuer may have a collision-resolved ID distinct from the slug of its name.
-  const [, issuerId = ""] = /^id:([a-z0-9][a-z0-9-]{0,39})$/u.exec(draft.issuerKey) ?? [];
+  const [, issuerId = ""] = /^id:([A-Za-z0-9][A-Za-z0-9_.:-]{0,159})$/u.exec(draft.issuerKey) ?? [];
   return startingContext({
     ...template,
     run: {
       ...template.run,
       pathway: draft.purpose,
+      ...(draft.label === "private" && template.run.case_kind !== "synthetic"
+        ? { case_kind: "private" }
+        : {}),
       ...(draft.purpose === "relative_value" ? { run_type: "secondary" } : {}),
     },
     identity: { ...template.identity, issuer_name: draft.issuerName.trim(), issuer_id: issuerId },

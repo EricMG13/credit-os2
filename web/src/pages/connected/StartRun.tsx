@@ -44,7 +44,8 @@ import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
 import { TextLink } from "../run/TextLink";
-import { getRunDraft } from "../iq/apiV2";
+import { getRunDraft, type AuthorizedRunDraft } from "../iq/apiV2";
+import { isFailure } from "../iq/refusals";
 import { carryAccepted } from "./start/limits";
 import { CUSTOM, CUSTOM_EFFORTS, OFFERED } from "./start/customSelection";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
@@ -140,8 +141,8 @@ function useIntakeIdentityState(
   const [step, setStep] = useState<FormStep>("documents");
   const [purposeChosen, setPurposeChosen] = useState(false);
   const [priorNote, setPriorNote] = useState(initial?.prior.error || warning || "");
-  const [context, setContext] = useState<Context>(() =>
-    draftContext ?? startingContext(template, initial?.prior, initialIssuer),
+  const [context, setContext] = useState<Context>(
+    () => draftContext ?? startingContext(template, initial?.prior, initialIssuer),
   );
   const [purposeTouched, setPurposeTouched] = useState(Boolean(initial?.prior.context));
   const [customSlug, setCustomSlug] = useState(
@@ -301,6 +302,7 @@ export function StartRun({
     document.title = "Start a run — Credit OS";
   }, []);
   const query = new URLSearchParams(window.location.search);
+  const priorRun = from === undefined ? query.get("from")?.trim() || undefined : from || undefined;
   const requestedDraft = draftId ?? query.get("draft");
   // The URL's purpose distinguishes navigations. Only the authorized response seeds the form.
   const requestedPurpose = draftPurpose ?? query.get("purpose");
@@ -309,11 +311,16 @@ export function StartRun({
       const runOptions = await getContext(signal, signIn);
       if (signal.aborted || (signIn && runOptions.runAccess?.can_prepare === false))
         return runOptions;
-      if (from === undefined) {
+      if (priorRun === undefined) {
         if (requestedDraft === null) return runOptions;
-        const draft = requestedDraft
-          ? await getRunDraft(requestedDraft, signal).catch(() => undefined)
-          : undefined;
+        let draft: AuthorizedRunDraft | undefined;
+        try {
+          if (requestedDraft) draft = await getRunDraft(requestedDraft, signal);
+        } catch (error) {
+          if (signal.aborted) return runOptions;
+          if (!isFailure(error) || error.status !== 404)
+            console.warn("Failed to load IQ run draft", error);
+        }
         const draftContext =
           draft && draft.id === requestedDraft
             ? startingDraftContext(runOptions.template, runOptions.profiles, draft)
@@ -322,10 +329,9 @@ export function StartRun({
           ? { ...runOptions, draftContext }
           : { ...runOptions, warning: DRAFT_REFUSAL };
       }
-      if (!from) return { ...runOptions, warning: FROM_REFUSAL };
       try {
-        const prior = await getPriorInputs(from);
-        return { ...runOptions, initial: { run: from, prior } };
+        const prior = await getPriorInputs(priorRun);
+        return { ...runOptions, initial: { run: priorRun, prior } };
       } catch (failure) {
         // The service refuses an ID it holds no run for with 404; the page says what that means here.
         const unknown = failure instanceof RequestError && failure.status === 404;
@@ -335,7 +341,7 @@ export function StartRun({
         };
       }
     },
-    [from, requestedDraft, signIn],
+    [priorRun, requestedDraft, signIn],
   );
   const { value, error, unreachable, retry } = useResource(load);
   const runAccess = value?.runAccess;
@@ -352,7 +358,7 @@ export function StartRun({
       </div>
       {value && (!signIn || runAccess?.can_prepare === true) ? (
         <IntakeForm
-          key={JSON.stringify([from, initialIssuer, requestedDraft, requestedPurpose])}
+          key={JSON.stringify([priorRun, initialIssuer, requestedDraft, requestedPurpose])}
           mode={mode}
           navigate={navigate}
           initialIssuer={requestedDraft === null ? initialIssuer : undefined}
@@ -743,7 +749,9 @@ function IntakeForm({
     const issuerChanged = key === "issuer_name" && typed.trim() !== identity.issuer_name.trim();
     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
     if (issuerChanged) {
-      if (customSlug === draftContext?.identity.issuer_id) setCustomSlug(undefined);
+      if (draftContext?.identity.issuer_id && customSlug === draftContext.identity.issuer_id) {
+        setCustomSlug(undefined);
+      }
       if (!identity.sector?.trim()) manualSectorRef.current = false;
       clearRvMatch();
     }

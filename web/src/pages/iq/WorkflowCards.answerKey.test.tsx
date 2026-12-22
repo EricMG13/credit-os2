@@ -64,6 +64,32 @@ const RDS = ds.map((state, i) => ({
 H.installIqTestCleanup();
 
 describe("WorkflowCards (2-7e)", () => {
+  it("uses picked topic names in a plan with no run drafts", () => {
+    const plan = { ...PLAN, steps: [{ ...PS, skillId: "earnings-refresh" }] };
+    const topicNames = new Map([["id:xp", "Example P"]]);
+    render(<WorkflowCards plan={plan} topicNames={topicNames} onAction={vi.fn()} />);
+    const steps = screen.getByRole("list", { name: "Planned chain" });
+    expect(within(steps).getByText("Earnings Refresh · Example P")).toBeVisible();
+    expect(steps).not.toHaveTextContent("id:xp");
+  });
+
+  it.each([
+    ["watchlist:" + "a".repeat(32), "Selected watchlist"],
+    ["id:xp", "Selected issuer"],
+    ["run:opaque", "Selected run"],
+    ["file:123", "Selected file"],
+    ["name:Example Z", "Example Z"],
+  ])("uses a readable fallback for the plan topic %s", (topicKey, label) => {
+    const plan = { ...PLAN, steps: [{ ...PS, topicKey }] };
+    const { container } = render(<WorkflowCards plan={plan} onAction={vi.fn()} />);
+    const steps = screen.getByRole("list", { name: "Planned chain" });
+    expect(within(steps).getByText(`Earnings Quality · ${label}`)).toBeVisible();
+    expect(container).not.toHaveTextContent(topicKey);
+    for (const element of container.querySelectorAll("[aria-label]")) {
+      expect(element).not.toHaveAccessibleName(topicKey);
+    }
+  });
+
   it("7-1a..7-4d, M-2: P5, P2 A-3, D1021 view-first, A5 safe/unsafe deepLink", () => {
     const onAction = vi.fn();
     const { container, rerender } = render(

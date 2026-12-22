@@ -21,6 +21,7 @@ type Props = {
   plan?: V2.ChainPlanReply | null;
   chains?: readonly V2.ChainReply[];
   runDrafts?: readonly V2.RunDraftReply[];
+  topicNames?: ReadonlyMap<string, string>;
   viewFirstTarget?: { chainId: string; missingPoints: readonly V2.ViewFirstPoint[] } | null;
   privateWarning?: { matchedCount: number; scanIncomplete: boolean } | null;
   workflowError?: string | null;
@@ -67,9 +68,9 @@ const PURPOSE_LABELS: Readonly<Record<string, string>> = {
   distressed_restructuring: "Distressed & restructuring",
 };
 
-function purposeLabel(purpose: string) {
-  if (Object.hasOwn(PURPOSE_LABELS, purpose)) return PURPOSE_LABELS[purpose];
-  return cap(purpose.replaceAll("_", " "));
+function purposeLabel(purpose: string): string {
+  const label = Object.hasOwn(PURPOSE_LABELS, purpose) ? PURPOSE_LABELS[purpose] : undefined;
+  return label ?? cap(purpose.replaceAll("_", " "));
 }
 
 function skillLabel(id: string) {
@@ -106,15 +107,22 @@ const Card = ({ t, r, children }: { t: string; r?: ReactNode; children: ReactNod
   </section>
 );
 type Steps = readonly (V2.ChainPlanReply["steps"][number] | V2.ChainReply["steps"][number])[];
+
+function topicFallback(key: string): string {
+  if (!key) return "";
+  if (key.startsWith("watchlist:")) return "Selected watchlist";
+  if (key.startsWith("run:")) return "Selected run";
+  if (key.startsWith("file:")) return "Selected file";
+  if (key.startsWith("id:")) return "Selected issuer";
+  return /^(?:name|industry|sector):(.+)$/u.exec(key)?.[1] ?? "Selected topic";
+}
+
 const toNode = (s: Steps[number], topicNames: ReadonlyMap<string, string>) => {
   const st: V2.ChainStepState = "state" in s ? s.state : "queued";
   const hp = "stepHoldPercent" in s ? s.stepHoldPercent : null;
   const skill = skillLabel(s.skillId);
   const topicKey = s.topicKey ?? "";
-  const topic =
-    s.topicLabel ||
-    topicNames.get(topicKey) ||
-    topicKey.replace(/^(?:id|run|file|name|watchlist|sector|industry):/u, "");
+  const topic = s.topicLabel || topicNames.get(topicKey) || topicFallback(topicKey);
   return {
     id: String(s.idx),
     name: topic ? `${skill} · ${topic}` : skill,
@@ -131,8 +139,11 @@ export function WorkflowCards(p: Props) {
   const { workflowError: err = null } = p;
   const r = p.ready ?? null;
   if (!ev && !plan && !chains.length && !rds.length && !vf && !warn && !err && !r) return null;
-  const topicNames = new Map<string, string>();
-  for (const draft of rds) if (draft.issuerKey) topicNames.set(draft.issuerKey, draft.issuerName);
+  const topicNames = new Map(p.topicNames);
+  for (const draft of rds) {
+    if (draft.issuerKey && !topicNames.has(draft.issuerKey))
+      topicNames.set(draft.issuerKey, draft.issuerName);
+  }
   const wfDis = busy || locked;
   const evC: BadgeColors =
     ev?.outcome === "use_run" ? "success" : ev?.outcome === "use_run_with_gap" ? "warning" : "gray";
