@@ -1675,12 +1675,21 @@ def _iq_1b_deps(
         return iq_deps
     if iq_deps is None or not isinstance(chat_deps, iq_chat.Deps):
         return None
+    fork_deps = iq_forks.ForkDeps(
+        store=chat_deps.store,
+        runtime=chat_deps.runtime,
+        locks=chat_deps.runner.locks,
+        system=iq_chat.SYSTEM,
+        files_root=iq_deps.accounts,
+        base_bytes=chat_deps.runner.base_bytes,
+    )
     return iq_1b.Deps(
         accounts=iq_deps.accounts,
         chats=chat_deps.store,
         locks=chat_deps.runner.locks,
         clock=iq_chat._now,
         chat_deps=chat_deps,
+        forks=fork_deps,
     )
 
 

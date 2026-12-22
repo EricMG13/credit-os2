@@ -24,6 +24,8 @@ from deploy_workflow.iq import (
     safelog,
     session_locks,
     signal_carry,
+    turn_prepare,
+    workbench_schema,
 )
 from deploy_workflow.iq.chat_store import ChatStore
 
@@ -170,6 +172,7 @@ class ForkDeps:
     locks: session_locks.SessionLocks
     system: str
     files_root: Path
+    base_bytes: int | None = None
 
 
 def record_message_event(db: sqlite3.Connection, message_id: int, sdk_event_id: str) -> None:
@@ -182,7 +185,8 @@ def record_message_event(db: sqlite3.Connection, message_id: int, sdk_event_id: 
     )
 
 
-def _validate_request(req: ForkRequest) -> None:
+def validate_request(req: ForkRequest) -> None:
+    """Check the mutually exclusive boundary fields before using a fork request."""
     if not isinstance(req, ForkRequest):
         raise ForkError("bad_ask")
     if req.kind in ("edit", "regenerate"):
@@ -209,7 +213,7 @@ def _query_one(db: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> Any
 
 def boundary_of(db: sqlite3.Connection, req: ForkRequest) -> str:
     """Resolve the exclusive SDK event boundary for a fork request."""
-    _validate_request(req)
+    validate_request(req)
     if req.kind in ("edit", "regenerate"):
         sql = (
             "SELECT fme.sdk_event_id FROM fork_message_events AS fme JOIN messages AS m "
@@ -240,6 +244,32 @@ def _check_actor_owns(deps: ForkDeps, actor: Account, session_id: str) -> None:
             raise chat.Missing("The chat does not exist.")
 
 
+def _copy_context_state(
+    db: sqlite3.Connection, deps: ForkDeps, source: chat.Session, target_id: str, at: str
+) -> None:
+    copied = db.execute(
+        """INSERT INTO session_context_state
+           (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+            updated_at)
+           SELECT ?, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+                  updated_at FROM session_context_state WHERE session_id = ?""",
+        (target_id, source.id),
+    )
+    if copied.rowcount == 0:
+        system_bytes = len(deps.system.encode("utf-8"))
+        current_base = system_bytes if deps.base_bytes is None else deps.base_bytes
+        prior_base, prior_framing = turn_prepare.prior_context(
+            db, source, current_base, system_bytes
+        )
+        # Legacy sessions have no recorded system hash.
+        db.execute(
+            """INSERT INTO session_context_state
+               (session_id, system_sha256, recorded_base_bytes, continuation_framing_bytes,
+                updated_at) VALUES (?, ?, ?, ?, ?)""",
+            (target_id, "0" * 64, prior_base, prior_framing, at),
+        )
+
+
 def _create_pending(
     deps: ForkDeps, actor: Account, req: ForkRequest, now: datetime
 ) -> tuple[int, chat.Session, str, str]:
@@ -263,6 +293,15 @@ def _create_pending(
             now=now,
         )
         at = utc_text(now)
+        if workbench_schema.has_workbench_tables(db):
+            _copy_context_state(db, deps, source, target.id, at)
+        db.execute(
+            """INSERT INTO messages (session_id, seq, role, kind, body, state, created_at)
+               SELECT ?, 1, 'host', 'opening', body, 'complete', created_at FROM messages
+               WHERE session_id = ? AND role = 'host' AND kind = 'opening'
+               ORDER BY seq LIMIT 1""",
+            (target.id, source.id),
+        )
         base = (source.id, target.id, actor.id, req.kind)
         vals = (*base, req.source_message_id, to_event_id, source.label, at, at)
         row: sqlite3.Row | None = db.execute(
@@ -387,7 +426,7 @@ def fork(
 ) -> ForkRecord:
     """Fork an open owned session at an exclusive SDK event boundary."""
     gates.require("fork")
-    _validate_request(req)
+    validate_request(req)
     timeout_s = _timeout_seconds(timeout)
     _check_actor_owns(deps, actor, req.source_session_id)
     pending = _create_pending(deps, actor, req, now)
@@ -415,6 +454,8 @@ def fork(
 
 def is_offered(db: sqlite3.Connection, session_id: str) -> bool:
     """Return True unless the session is a fork whose state is not ready."""
+    if not workbench_schema.has_table(db, "forks"):
+        return True
     q = "SELECT 1 FROM forks WHERE target_session_id = ? AND state <> 'ready'"
     return db.execute(q, (session_id,)).fetchone() is None
 
