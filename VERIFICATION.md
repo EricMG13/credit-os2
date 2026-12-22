@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — Compaction-only timeout settles unknown and holds budget (#1254; base `1d98cb0d0`, D1562)
+
+- **Scope:** Split PR-D `#1254` from draft `#1093` (`fix/1093d-compaction-timeout-hold`, sensitive, item `#8`; 2 files, `+27/-2`): `copilot_adapter.py:1625-1626` returns `None` when `not by_index` so a timed-out call reporting only compaction usage settles as unknown and keeps its budget hold; adds causal test in `tests/model/test_copilot_adapter.py`. Reconciled onto `origin/main` `1d98cb0d0` via merge commit (prior head `b12174d0d`).
+- **Reviews & Named Gaps:** `mx-precise` (`0H/0M/0L/3I`) & `mx-adversary` (`0H/0M` in-diff; pre-existing out-of-diff Medium at `copilot_adapter.py:1564-1571` noted) **PASS** on `b12174d0d`. Named gaps (owner-approved): D539 Claude pre-merge seat, `pr_combined_check.py` waived (HTTP 402), `fast-tests.yml` waived (`51123386734` cancelled at 30m runner timeout; per `docs/rulings/2026-12-15-no-fast-test-gate.md`), `D1562` confirmed by owner (no standalone ruling file).
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `b12174d0d` (`51107858263`); reconciled merge head awaits `checks.yml` 14/14.
+- `task=split-1093d agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=0 gates-first-pass=y` (PR #1254)
+
 ## 2026-12-22 — Unreadable invite expiry, locked invite dialog, optional copilot_models (#1258; base `a4013a2f1`)
 
 - **Scope:** Split PR-H `#1258` from draft `#1093` (`fix/1093h-ui-invite-admin`, items `#31`, `#32`, plus unlisted `AdminConsole.tsx` `copilot_models: undefined` fix; 4 files, `+203/-20` prior to Prettier ternary fix `e7f578211`): preserves `dc2f2c089`'s `export function readDirectory`, renders unreadable invite expiry raw (or `"Invited · Invite expiry unavailable"` as a single string inside `<Badge>`), sets `isDismissable={false}` and `isKeyboardDismissDisabled` on `InviteCode` `ModalOverlay`, and accepts omitted `copilot_models` as `{}` while still rejecting `null`.
