@@ -20,7 +20,18 @@ from types import MappingProxyType
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from deploy_workflow.iq import chains, chat, files, forks, labels, outbound, runtime, sdk_config
+from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq import (
+    chains,
+    chat,
+    files,
+    forks,
+    labels,
+    outbound,
+    runtime,
+    sdk_config,
+    workbench_schema,
+)
 from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import (
@@ -196,6 +207,14 @@ class _End:
     dead: bool = False
 
 
+def _tool_outcome(last_step: bool, text: str, reply: str | None, early: _End | None) -> str:
+    if last_step or (reply is None and early is not None and early.state == "capped"):
+        return "capped"
+    if reply is None:
+        return "refused"
+    return "failed" if text == TOOL_FAILED else "ok"
+
+
 @dataclass(eq=False)
 class _Live:
     """One running message: what its subscription's events fill in."""
@@ -304,6 +323,63 @@ def _has_iq_chains(db: sqlite3.Connection) -> bool:
     return db.execute(q).fetchone() is not None
 
 
+def _append_tool_activity(
+    db: sqlite3.Connection,
+    tool: tuple[str, int, str, str],
+    outcome: str | None,
+    at: str,
+) -> None:
+    phase = "start" if outcome is None else "end"
+    db.execute(
+        """INSERT INTO tool_events (session_id, message_id, seq_key, tool_name, phase, outcome, at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (*tool, phase, outcome, at),
+    )
+    chat._append_event(db, tool[0], (tool[1], "notice", "tool_activity"), at)
+
+
+def _reconcile_open_tool_events(
+    db: sqlite3.Connection, message_ids: Sequence[int], now: datetime
+) -> set[str]:
+    if not message_ids or not workbench_schema.has_workbench_tables(db):
+        return set()
+    touched: set[str] = set()
+    at = utc_text(now)
+    for message_id in message_ids:
+        rows = db.execute(
+            """SELECT s.session_id, s.message_id, s.seq_key, s.tool_name
+               FROM tool_events AS s
+               WHERE s.message_id = ? AND s.phase = 'start' AND NOT EXISTS (
+                   SELECT 1 FROM tool_events AS e
+                   WHERE e.session_id = s.session_id AND e.seq_key = s.seq_key AND e.phase = 'end'
+               )
+               ORDER BY s.id""",
+            (message_id,),
+        ).fetchall()
+        for sid, mid, key, name in rows:
+            _append_tool_activity(db, (sid, mid, key, name), "interrupted", at)
+            touched.add(sid)
+    return touched
+
+
+def _recover_tool_activity(db: sqlite3.Connection, now: datetime) -> set[str]:
+    if not workbench_schema.has_workbench_tables(db):
+        return set()
+    # chat.recover has already made the previously running messages terminal.
+    rows = db.execute(
+        """SELECT DISTINCT s.message_id FROM tool_events AS s
+           JOIN messages AS m ON m.id = s.message_id
+           WHERE s.phase = 'start'
+             AND m.state IN ('complete', 'stopped', 'capped', 'failed', 'interrupted', 'refused')
+             AND NOT EXISTS (
+                 SELECT 1 FROM tool_events AS e
+                 WHERE e.session_id = s.session_id AND e.seq_key = s.seq_key AND e.phase = 'end'
+             )
+           ORDER BY s.message_id"""
+    )
+    return _reconcile_open_tool_events(db, [int(row[0]) for row in rows], now)
+
+
 @dataclass(eq=False)
 class Runner:
     store: ChatStore
@@ -361,9 +437,9 @@ class Runner:
             if _has_iq_chains(db):
                 mids = (*(m.id for m in recovered.not_sent), *(m.id for m in recovered.interrupted))
                 chains.recover_interrupted(db, mids, now=now)
-        for session_id in dict.fromkeys(
-            msg.session_id for msg in (*recovered.not_sent, *recovered.interrupted)
-        ):
+            touched = _recover_tool_activity(db, now)
+        touched.update(msg.session_id for msg in (*recovered.not_sent, *recovered.interrupted))
+        for session_id in touched:
             self.waiters.bump(session_id)
         files_folder = self.files if self.files is not None else self.store._path.parent
         files.sweep_unreferenced(self.store, files_folder)
@@ -927,14 +1003,55 @@ class Runner:
             host_requests, call_id, early = self._tool_gate(live, tool, invocation)
             if early is not None:
                 return None, early
+            if tool.name not in {registered.name for registered in self.tools}:
+                return None, _End("stopped", UNPROVEN)
             live.used_calls.add(call_id)
-            if host_requests == live.cap - 1:
-                labelled = Labelled(LAST_STEP, "public")
-            else:
-                labelled = await self._invoke_tool(live, tool, invocation)
-            if live.closed or live.early is not None:
-                return None, live.early
-            return self._release_tool(live, labelled)
+            activity = self._start_tool_activity(live, tool.name)
+            outcome = "interrupted"
+            try:
+                last_step = host_requests == live.cap - 1
+                labelled = (
+                    Labelled(LAST_STEP, "public")
+                    if last_step
+                    else await self._invoke_tool(live, tool, invocation)
+                )
+                if live.closed or live.early is not None:
+                    return None, live.early
+                reply, early = self._release_tool(live, labelled)
+                outcome = _tool_outcome(last_step, labelled.text, reply, early)
+                return reply, early
+            finally:
+                if activity is not None:
+                    self._finish_tool_activity(activity, outcome)
+
+    def _start_tool_activity(self, live: _Live, name: str) -> tuple[str, int, str, str] | None:
+        with self.store.write() as db:
+            if not workbench_schema.has_workbench_tables(db):
+                return None
+            activity = (live.session_id, live.message_id, secrets.token_hex(12), name)
+            _append_tool_activity(db, activity, None, utc_text(self.clock()))
+        self.waiters.bump(live.session_id)
+        return activity
+
+    def _finish_tool_activity(self, activity: tuple[str, int, str, str], outcome: str) -> None:
+        sid, mid, key, _ = activity
+        with self.store.write() as db:
+            if not workbench_schema.has_workbench_tables(db):
+                return
+            # The terminal transaction may have paired this start while the tool was awaiting.
+            row = db.execute(
+                """SELECT stop_requested FROM messages WHERE id = ? AND NOT EXISTS (
+                       SELECT 1 FROM tool_events
+                       WHERE session_id = ? AND seq_key = ? AND phase = 'end'
+                   )""",
+                (mid, sid, key),
+            ).fetchone()
+            if row is None:
+                return
+            # An HTTP Stop can commit before its callback reaches the runner's event loop.
+            terminal = "interrupted" if row["stop_requested"] else outcome
+            _append_tool_activity(db, activity, terminal, utc_text(self.clock()))
+        self.waiters.bump(sid)
 
     async def _invoke_tool(self, live: _Live, tool: Tool, invocation: Any) -> Labelled:
         with self.store.read() as db:
@@ -1349,6 +1466,7 @@ class Runner:
                     (message_id, *chat.RUNNING),
                 ).fetchone()
                 now = self.clock()
+                touched = _reconcile_open_tool_events(db, (message_id,), now)
                 self.spend.finish(
                     db,
                     message_id,
@@ -1368,7 +1486,8 @@ class Runner:
             # The transaction rolled back; start-up recovery ends the message.
             error_frames(_LOG, "IQ last act failed", error)
             return
-        self.waiters.bump(session_id)
+        for touched_id in touched | {session_id}:
+            self.waiters.bump(touched_id)
         if dest_id is not None:
             self.waiters.bump(dest_id)
 
