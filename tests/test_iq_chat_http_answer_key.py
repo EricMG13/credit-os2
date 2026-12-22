@@ -8,7 +8,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -27,7 +27,6 @@ from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.spend import Sent, Spend, Usage, month_of
-from deploy_workflow.model import adapter
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
 from react_frontend import iq_chat
@@ -206,19 +205,18 @@ def _turn_holds(case: Case, msg_ids: tuple[int, int]) -> int:
 
 
 def _patch_ruling(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
-    original = adapter.check_ruling
-    monkeypatch.setattr(adapter, "LIVE_RULINGS_ROOT", path.parent)
+    original = iq_runtime.check_live
 
-    def check(config: str, ruling_path: Path, **kwargs: Any) -> Any:
-        target = path if ruling_path == iq_runtime.IQ_RULING else ruling_path
-        return original(config, target, **kwargs)
+    def check(config: str, environ: Mapping[str, str], home: Path) -> iq_runtime.ClientOptions:
+        return original(config, environ, home, ruling=path, rulings_root=path.parent)
 
-    monkeypatch.setattr(adapter, "check_ruling", check)
+    monkeypatch.setattr(iq_runtime, "check_live", check)
 
 
 def _write_ruling(path: Path, *configs: str) -> None:
     path.write_text(
-        f"lifts: live-provider-pause\nby: user\ndate: 2026-12-18\nconfigs: {', '.join(configs)}\n",
+        "lifts: live-provider-pause\nby: user\ndate: 2026-12-18\nscope: iq\n"
+        f"configs: {', '.join(configs)}\n",
         encoding="utf-8",
     )
 
@@ -525,11 +523,11 @@ def test_the_real_runtime_is_refused_without_a_ruling(
 
 
 def test_a_wrapped_real_factory_is_refused_too(
-    answer_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch
+    answer_service: Callable[..., Case], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorder = Mock(side_effect=AssertionError("CopilotClient was constructed"))
     monkeypatch.setattr(copilot, "CopilotClient", recorder)
-    _patch_ruling(monkeypatch, Path(__file__))
+    _patch_ruling(monkeypatch, tmp_path / "absent-ruling.md")
     case, sid = _boot(answer_service, factory=lambda req: iq_runtime.real_client(req))
 
     status, payload, raw = _send(case, sid, 1, "What is a covenant?")
