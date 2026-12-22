@@ -209,8 +209,31 @@ it("discards a pending rename when switching chats mid-edit", async () => {
   expect(screen.getByRole("textbox")).toHaveValue("Chat B");
 });
 
-it("prioritizes watchlist names, then retained names, excluding restricted copy", async () => {
-  const names = ["Alpha", "Stage Co", "Idea Co", "Issuer Co", "$ Co", "Beta", "Zeta", "Eta"];
+it.each([
+  "Stagecoach Group",
+  "Stage Stores",
+  "Planet Fitness",
+  "Plan Group",
+  "Ideal Standard",
+  "Idea Cellular",
+  "Supply Chain Holdings",
+  "Draft House Holding",
+  "DraftKings",
+  "Issuer Direct",
+  "USD Partners",
+])("offers %s after watchlist names and skips placeholder labels", async (retainedName) => {
+  const names = [
+    " Stage Co ",
+    "IDEA CO",
+    "Issuer Co",
+    "$ Co",
+    "€ Test",
+    "£ Test",
+    retainedName,
+    "Beta",
+    "Zeta",
+    "Eta",
+  ];
   const issuers = names.map((name) => ({
     key: name,
     name,
@@ -226,7 +249,7 @@ it("prioritizes watchlist names, then retained names, excluding restricted copy"
   render(<WelcomeState onSelectStarter={onSelectStarter} />);
   fireEvent.click(await screen.findByRole("button", { name: "Zeta" }));
   const buttons = screen.getAllByRole("button").map((button) => button.textContent);
-  expect(buttons).toEqual(["Zeta", "Alpha", "Beta"]);
+  expect(buttons).toEqual(["Zeta", retainedName, "Beta"]);
   expect(onSelectStarter).toHaveBeenCalledWith("What stands out about Zeta?", {
     key: "Zeta",
     name: "Zeta",
