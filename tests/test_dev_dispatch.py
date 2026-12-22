@@ -1347,6 +1347,22 @@ def test_codex_home_rejects_invalid_location_or_auth(
         case.compare_refusal(db)
 
 
+@pytest.mark.parametrize("nested", ["worker", "coordinator"])
+def test_codex_home_rejects_an_ancestor_of_either_checkout(tmp_path, nested):
+    from tools import dev_dispatch
+
+    home = tmp_path / ".codex-b"
+    home.mkdir()
+    (home / "auth.json").write_text("{}")
+    worker = (home if nested == "worker" else tmp_path) / "worker"
+    coordinator = (home if nested == "coordinator" else tmp_path) / "coordinator"
+    worker.mkdir()
+    coordinator.mkdir()
+
+    with pytest.raises(ValueError, match="--codex-home must be outside"):
+        dev_dispatch._check_codex_home_boundary(home, worker, coordinator)
+
+
 @pytest.mark.parametrize(
     "scenario",
     [
@@ -2598,9 +2614,10 @@ def test_gemini_success_without_model_key_is_not_route_verified(
     assert argv[argv.index("-p") + 1].startswith("<prompt sha256:")
     with closing_db(case.db) as db:
         raw = json.dumps(db.execute("SELECT result FROM events").fetchall())
-        route = db.execute("SELECT result FROM events WHERE kind='route-resolved'").fetchone()
+        route = DispatchCase.event(db, "route:a1", "route-resolved")
     assert "approved fixture" not in raw
-    assert json.loads(route[0])["subscription_check"] == {
+    assert "spec_ref" not in route and "candidate_diff_sha256" not in route
+    assert route["subscription_check"] == {
         "passed": True,
         "bucket_ids": ["gemini-4-neon"],
     }
@@ -3113,7 +3130,7 @@ def test_gemini_prompt_carries_candidate_base_and_diff(gemini_case, monkeypatch,
 
     case = gemini_case()
     base = case.argv[case.argv.index("--base") + 1]
-    candidate = commit_candidate(tmp_path, "candidate change line\n")
+    candidate = commit_candidate(tmp_path, "candidate change line\r\n")
     precheck, seen = dev_dispatch._gemini_precheck, []
 
     def capture(db, context, policy):
@@ -3125,6 +3142,7 @@ def test_gemini_prompt_carries_candidate_base_and_diff(gemini_case, monkeypatch,
     prompt = seen[0]
     outcome = prompt["requested_outcome"]
     assert candidate in outcome and base in outcome and "+candidate change line" in outcome
+    assert "\r" not in outcome
     expected = {
         "instruction": "Use the approved spec and plan as binding task context.",
         "approved_spec_sha256": hashlib.sha256(b"approved fixture").hexdigest(),
@@ -3198,6 +3216,10 @@ def test_gemini_spec_ref_uses_verified_files_and_small_argv(
     case.argv.append("--spec-ref")
     rc, err = agy_run(case, monkeypatch, capsys, flags={"candidate": candidate})
     assert rc == 0, err or case.stdout
+    with closing_db(case.db) as db:
+        route = DispatchCase.event(db, "route:a1", "route-resolved")
+    assert route["spec_ref"] is True
+    assert route["candidate_diff_sha256"] == hashlib.sha256(diff).hexdigest()
     assert len(staged_dirs) == 1 and not staged_dirs[0].exists()
     review_argv = json.loads(case.log.read_text().splitlines()[-1])
     assert sum(len(arg.encode("utf-8")) + 1 for arg in review_argv) < 20_000

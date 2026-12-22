@@ -927,11 +927,24 @@ def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
     return row["cap"], expires
 
 
+def _run_git_bytes(
+    cwd: Path, *args: str, check: bool, timeout: int | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args], check=check, capture_output=True, timeout=timeout
+    )
+
+
 def _run_git(
     cwd: Path, *args: str, check: bool, timeout: int | None = None
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True, timeout=timeout
+    result = _run_git_bytes(cwd, *args, check=check, timeout=timeout)
+    # Preserve the universal newline handling of subprocess text mode.
+    return subprocess.CompletedProcess(
+        result.args,
+        result.returncode,
+        result.stdout.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"),
+        result.stderr.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"),
     )
 
 
@@ -1172,13 +1185,25 @@ def _codex_home(args: argparse.Namespace, *, remote: bool) -> Path | None:
 def _check_codex_home_boundary(codex_home: Path | None, cwd: Path, coordinator: Path) -> None:
     if codex_home is None:
         return
-    if codex_home.is_relative_to(cwd) or codex_home.is_relative_to(coordinator):
+    if (
+        codex_home.is_relative_to(cwd)
+        or codex_home.is_relative_to(coordinator)
+        or cwd.is_relative_to(codex_home)
+        or coordinator.is_relative_to(codex_home)
+    ):
         raise ValueError("--codex-home must be outside the worker and coordinator directories")
     _require_codex_auth(codex_home)
 
 
 def _codex_home_evidence(home: Path | None) -> dict[str, str]:
     return {"codex_home_label": home.name} if home is not None else {}
+
+
+def _spec_ref_evidence(context: DispatchContext) -> dict[str, str | bool]:
+    if not context.gemini_documents:
+        return {}
+    _, diff_sha = context.gemini_documents[_GEMINI_REFERENCE_FILES["candidate_diff"]]
+    return {"spec_ref": True, "candidate_diff_sha256": diff_sha}
 
 
 def _dispatch_prompt(outcome: str, documents: Mapping[str, tuple[Path, bytes, str]]) -> str:
@@ -1210,9 +1235,9 @@ def _gemini_reference_payload(
         content.decode("utf-8")
         payload[f"{name}_sha256"] = sha
         staged[_GEMINI_REFERENCE_FILES[name]] = path, sha
-    diff = subprocess.check_output(
-        ["git", "-C", str(args.cwd), *_gemini_diff_args(args.base, args.candidate)], timeout=30
-    )
+    diff = _run_git_bytes(
+        args.cwd, *_gemini_diff_args(args.base, args.candidate), check=True, timeout=30
+    ).stdout
     diff.decode("utf-8")
     sha = hashlib.sha256(diff).hexdigest()
     payload["candidate_diff_sha256"] = sha
@@ -1519,6 +1544,7 @@ def admit_dispatch(
                 **proof,
                 **remote,
                 **_codex_home_evidence(context.codex_home),
+                **_spec_ref_evidence(context),
             },
         )
         if not remote:
