@@ -1,16 +1,11 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Header, ListBox, ListBoxItem, ListBoxSection } from "react-aria-components";
-import type { Failure } from "./api";
-import { listSkills, listTopics, type SkillItem, type TopicsReply } from "./apiV2";
-import type { MenuAction } from "./Composer";
-import { isFailure, isPageMissingFailure } from "./refusals";
+import { listSkills, listTopics } from "./apiV2";
+import type { SkillItem, TopicsReply } from "./apiV2";
+import { isFailure } from "./refusals";
+import type { CommandMenusProps, PickedTopic } from "./workbenchTypes";
 
-export type PickedTopic = {
-  key: string;
-  name: string;
-  asOf?: string | null;
-  publicKey?: string | null;
-};
+export type { PickedTopic } from "./workbenchTypes";
 export type PickedSkill = SkillItem;
 type Trigger = { kind: "skill" | "topic"; stage?: number; q: string; start: number; end: number };
 type Lookup = { key: string; skills?: readonly SkillItem[]; topics?: TopicsReply; err?: string };
@@ -27,7 +22,8 @@ type Entry = {
 type Sec = { heading: string; items: readonly Entry[] };
 
 const TOPIC_RE = /(?:^|\s)(@([^\s]*))$/;
-const SKILL_RE = /(?:^|\s)(\/(?:([0-6])(?:\s+([^\s]*)|([^\s]*))?|([^\s]*)))$/;
+const SKILL_RE = /(?:^|\s)(\/(?:([0-6])[ \t]*)?(\S*))$/;
+const TOKEN_TAIL = /^\S*/;
 const STAGES = ["Setup", "Triage", "Frame", "Analysis", "Challenge", "Output", "Monitor"];
 const OFF_MKT = "Market topics are switched off.";
 const PILL =
@@ -37,18 +33,23 @@ const OPT = "cs-palette-option cursor-pointer";
 const ACTIVE = `${OPT} is-active bg-surface-selected ring-1 ring-inset ring-success-edge`;
 const DISABLED = "cs-palette-option cursor-not-allowed text-text-disabled! **:text-inherit!";
 const META = "flex shrink-0 items-center gap-2 text-caption text-text-small-strong";
-const ERR = "cs-ops-card text-small text-[var(--color-error-text)] shadow-none";
+const POPOVER =
+  "absolute z-20 mb-2 rounded-xl border border-border-control " +
+  "bg-surface-raised shadow-lg [position-anchor:--iq-composer] [bottom:anchor(top,100%)] " +
+  "[left:anchor(left,0px)] [width:anchor-size(width,100%)] [position-try-fallbacks:flip-block]";
 
-function activeTrigger(text: string): Trigger | null {
+export function activeTrigger(value: string, cursorPos?: number): Trigger | null {
+  const text = value.slice(0, cursorPos ?? value.length);
   const tm = TOPIC_RE.exec(text);
   const sm = SKILL_RE.exec(text);
   const ts = tm?.[1] && tm[2] !== undefined ? text.length - tm[1].length : -1;
   const ss = sm?.[1] ? text.length - sm[1].length : -1;
   if (ts < 0 && ss < 0) return null;
-  if (ts > ss) return { kind: "topic", q: tm?.[2] ?? "", start: ts, end: text.length };
-  const q = sm?.[3] ?? sm?.[4] ?? sm?.[5] ?? "";
+  const end = text.length + (value.slice(text.length).match(TOKEN_TAIL)?.[0].length ?? 0);
+  if (ts > ss) return { kind: "topic", q: tm?.[2] ?? "", start: ts, end };
+  const q = sm?.[3] ?? "";
   const stage = sm?.[2] ? Number(sm[2]) : undefined;
-  return { kind: "skill", stage, q, start: ss, end: text.length };
+  return { kind: "skill", stage, q, start: ss, end };
 }
 
 const sec = (heading: string, items: Entry[]): Sec[] => (items.length ? [{ heading, items }] : []);
@@ -126,62 +127,53 @@ function buildSecs(tr: Trigger | null, cur: Lookup | null): { secs: Sec[]; empty
   return { secs, empty: false };
 }
 
-export function CommandMenus(p: {
-  listId: string;
-  text: string;
-  pickedTopics: readonly PickedTopic[];
-  pickedSkills: readonly PickedSkill[];
-  disabled?: boolean;
-  actionRef?: RefObject<((a: MenuAction) => boolean) | null>;
-  onMenuStateChange?: (s: { open: boolean; activeOptionId?: string }) => void;
-  onPick: (item: PickedTopic | PickedSkill, a: number, b: number) => void;
-  onRemove: (kind: "topic" | "skill", key: string) => void;
-  onSessionError?: (f: Failure) => void;
-}) {
-  const tr = p.disabled ? null : activeTrigger(p.text);
-  const reqKey = tr ? `${tr.kind}:${String(tr.stage ?? "")}:${tr.q}` : null;
+export function CommandMenus(p: CommandMenusProps) {
+  const tr = p.disabled ? null : activeTrigger(p.text, p.cursorPos);
   const [kind, stage, q] = [tr?.kind ?? null, tr?.stage, tr?.q ?? ""];
+  const triggerKey = tr ? `${String(p.cursorPos ?? p.text.length)}:${p.text}` : null;
+  const debounceMs = p.debounceMs ?? 150;
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const reqKey = tr && dismissed !== triggerKey ? `${tr.kind}:${String(stage ?? "")}:${q}` : null;
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const errRef = useRef(p.onSessionError);
-  const nonceRef = useRef(0);
   const optRefs = useRef(new Map<string, HTMLElement>());
   const lastRep = useRef("false:");
 
-  if (dismissed !== null && dismissed !== p.text) setDismissed(null);
+  if (dismissed !== null && dismissed !== triggerKey) setDismissed(null);
+  if (lookup !== null && lookup.key !== reqKey) setLookup(null);
   useEffect(() => {
     if (!reqKey || !kind) return;
     const ctrl = new AbortController();
     const sig = ctrl.signal;
-    const nonce = (nonceRef.current += 1);
-    void (async () => {
+    const load = async () => {
       try {
         const next: Lookup =
           kind === "skill"
             ? { key: reqKey, skills: (await listSkills({ stage, query: q, signal: sig })).skills }
             : { key: reqKey, topics: await listTopics(q, sig) };
-        if (!sig.aborted && nonce === nonceRef.current) setLookup(next);
+        if (!sig.aborted) setLookup(next);
       } catch (err: unknown) {
-        if (sig.aborted || nonce !== nonceRef.current) return;
-        if (isFailure(err) && (err.error === "iq_unavailable" || isPageMissingFailure(err))) {
-          if (errRef.current) {
-            errRef.current(err);
-            return;
-          }
+        if (sig.aborted) return;
+        if (isFailure(err) && err.error === "iq_unavailable" && errRef.current) {
+          errRef.current(err);
+          return;
         }
         if (!isFailure(err)) console.warn("IQ command menu lookup failed", err);
         setLookup({ key: reqKey, err: isFailure(err) ? err.message : "Could not load options." });
       }
-    })();
+    };
+    const timer = setTimeout(() => void load(), debounceMs);
     return () => {
+      clearTimeout(timer);
       ctrl.abort();
     };
-  }, [reqKey, kind, stage, q]);
+  }, [reqKey, debounceMs, kind, stage, q]);
 
   const cur = lookup?.key === reqKey ? lookup : null;
-  const hide = dismissed === p.text;
-  const { secs, empty } = buildSecs(tr, hide ? null : cur);
+  const { secs, empty } = buildSecs(tr, cur);
+  const feedback = cur?.err ?? (empty ? "No matching options" : null);
+  const tone = cur?.err ? "text-[var(--color-error-text)]" : "text-text-small-strong";
   const enabled = secs.flatMap((s) => s.items).filter((i) => !i.dis);
   const open = secs.length > 0;
   const activeId = enabled.some((i) => i.id === activeKey) ? activeKey : (enabled[0]?.id ?? null);
@@ -193,11 +185,16 @@ export function CommandMenus(p: {
     const ref = p.actionRef;
     if (ref) {
       ref.current = (a) => {
-        if (!open || (!enabled.length && a !== "close")) return false;
+        if (a === "close" && reqKey !== null) {
+          setDismissed(triggerKey);
+          setLookup(null);
+          return true;
+        }
+        if (a === "pick" && reqKey !== null && cur === null) return true;
+        if (!enabled.length) return false;
         const idx = enabled.findIndex((x) => x.id === activeId);
         const i = idx < 0 ? 0 : idx;
-        if (a === "close") setDismissed(p.text);
-        else if (a === "pick") pickEntry(enabled[i]);
+        if (a === "pick") pickEntry(enabled[i]);
         else {
           const d = a === "next" ? 1 : enabled.length - 1;
           setActiveKey(enabled[(i + d) % enabled.length]?.id ?? null);
@@ -223,20 +220,24 @@ export function CommandMenus(p: {
   if (!chips.length && cur === null) return null;
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className={chips.length ? "flex flex-col gap-2" : "contents"}>
       {chips.length > 0 && (
         <ul aria-label="Selected topics" className="flex flex-wrap items-center gap-2">
           {chips.map((c) => (
             <li
               key={c.id}
-              className="inline-flex min-w-0 items-center gap-1 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface)] pl-3 pr-1 text-small text-[var(--cs-ink)]"
+              className="inline-flex min-w-0 items-center gap-1 rounded-[var(--cs-radius-control)]
+                border border-[var(--cs-border)] bg-[var(--cs-surface)] pl-3 pr-1
+                text-small text-[var(--cs-ink)]"
             >
               <span className="font-medium">{c.name}</span>
               <button
                 type="button"
                 disabled={p.disabled}
                 aria-label={`Remove ${c.name}`}
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-[var(--cs-radius-chip)] text-small text-text-small-strong hover:bg-[var(--cs-surface-muted)] disabled:text-text-disabled"
+                className="inline-flex size-8 shrink-0 items-center justify-center
+                  rounded-[var(--cs-radius-chip)] text-small text-text-small-strong
+                  hover:bg-[var(--cs-surface-muted)] disabled:text-text-disabled"
                 onClick={() => {
                   p.onRemove(c.skill ? "skill" : "topic", c.key);
                 }}
@@ -247,14 +248,9 @@ export function CommandMenus(p: {
           ))}
         </ul>
       )}
-      {!hide && cur?.err && (
-        <p role="alert" className={ERR}>
-          {cur.err}
-        </p>
-      )}
-      {!hide && empty && (
-        <p role="status" className="text-small text-text-small-strong">
-          No matching options
+      {feedback && (
+        <p role={cur?.err ? "alert" : "status"} className={`${POPOVER} p-3 text-small ${tone}`}>
+          {feedback}
         </p>
       )}
       {open && (
@@ -265,7 +261,7 @@ export function CommandMenus(p: {
           onAction={(key) => {
             pickEntry(enabled.find((e) => e.id === String(key)));
           }}
-          className="cs-palette-list cs-ops-card max-h-72 gap-1 p-2 shadow-none"
+          className={`cs-palette-list ${POPOVER} mb-2! max-h-72 gap-1 p-2`}
         >
           {secs.map((secItem) => (
             <ListBoxSection key={secItem.heading} aria-label={secItem.heading}>

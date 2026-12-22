@@ -103,7 +103,7 @@ async function verifyPlainAndMenus(page, endpoint, outDir, getCreates) {
   await box.fill("What is a covenant?");
   await assertNoForbiddenControls(page, FORBIDDEN_PLAIN);
   await finishRoute(page, "/iq#2-7-plain", outDir, "2-7-plain-chat.png");
-  await box.fill("/");
+  await btn(page, "Skills").click();
   const sList = page.getByRole("listbox", { name: "Stage skills", exact: true });
   await has(sList, "/0 Setup", "/1 Triage", "/2 Frame", "/3 Analysis", "/4 Challenge");
   await has(sList, "/5 Output", "/6 Monitor", "Sub-agent skills arrive in Slice 3.");

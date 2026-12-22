@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillItem, TopicsReply } from "./apiV2";
+import { CommandMenus } from "./CommandMenus";
 import { IqChat } from "./IqChat";
 import * as H from "./iqTestHelpers";
 
@@ -54,6 +55,41 @@ async function openChat(onMenu: MenuFn, sent: H.IqMsgBody[], s = H.makeSession()
 H.installIqTestCleanup();
 
 describe("CommandMenus (2-7d)", () => {
+  it("debounces a mid-sentence lookup and passes only the trigger range to onPick", async () => {
+    const request = vi.fn((input: RequestInfo | URL) => {
+      expect(H.urlOf(input)).toBe("/connected/iq/topics?q=ExP");
+      return H.jsonReply(tp({ issuers: [XQ] }));
+    });
+    H.mockFetch(request);
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    vi.useFakeTimers();
+    try {
+      const onPick = vi.fn();
+      const props = { listId: "matches", pickedTopics: [], pickedSkills: [], onPick };
+      const text = "Compare @ExPample on leverage";
+      const onRemove = vi.fn();
+      const menu = (cursorPos: number) => (
+        <CommandMenus {...props} text={text} cursorPos={cursorPos} onRemove={onRemove} />
+      );
+      const { rerender } = render(menu(10));
+      await advance(149);
+      expect(request).not.toHaveBeenCalled();
+      rerender(menu(12));
+      await advance(149);
+      expect(request).not.toHaveBeenCalled();
+      await advance(1);
+      expect(request).toHaveBeenCalledOnce();
+      fireEvent.click(screen.getByRole("option", { name: /Example Q/ }));
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(
+        { key: XQ.key, name: XQ.name, asOf: XQ.asOf },
+        8,
+        17,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("1a-1, 7-4a, 7-4b, 7-4e: menus, skills, topics, keyboard, IME & send", async () => {
     const sent: H.IqMsgBody[] = [];
     const skills = [
@@ -136,19 +172,28 @@ describe("CommandMenus (2-7d)", () => {
       ],
     });
     const err = (e: string, m: string) => H.jsonReply({ error: e, message: m }, 409);
-    const onMenu2: MenuFn = (u) => {
+    const onMenu2 = vi.fn<MenuFn>((u) => {
       const k = u.split("=")[1];
       if (k === "E" || k === "Ex") return (k === "E" ? first : second).promise;
       if (k === "Lib") return err("library_unavailable", "Lib off");
       return H.jsonReply(tp(k === "a" ? {} : { issuers: [XQ] }));
-    };
+    });
     const box = await openChat(onMenu2, sent, sess);
-    for (const v of ["@E", "@Ex"]) ch(box, v);
+    ch(box, "@E");
+    await waitFor(() => {
+      expect(onMenu2).toHaveBeenCalledWith("/connected/iq/topics?q=E");
+    });
+    ch(box, "@Ex");
     second.resolve(Response.json(tp({ issuers: [XQ] })));
     expect(await screen.findByRole("option", { name: /Example Q/ })).toBeVisible();
     first.resolve(Response.json(tp({ issuers: [{ ...XQ, key: "old", name: "Stale" }] })));
     await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(screen.queryByText("Stale")).toBeNull();
+    onMenu2.mockImplementationOnce(() => H.jsonReply({ message: "Access changed." }, 403));
+    ch(box, "Draft");
+    ch(box, "@Ex");
+    expect(screen.queryByRole("option", { name: /Example Q/ })).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Access changed.");
     fireEvent.click(opt(/Example Q/, await openMenu(box, "Draft @Ready")));
     ch(box, "Draft @Lib");
     expect(within(await screen.findByRole("alert")).getByText("Lib off")).toBeVisible();

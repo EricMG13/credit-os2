@@ -46,6 +46,24 @@ async function pickCmd(trigger: string, label: RegExp) {
 H.installIqTestCleanup();
 
 describe("CR6 IQ chat hardening", () => {
+  it.each([403, 404])("keeps chat open when topic lookup returns %i", async (status) => {
+    H.mockFetch((input) => {
+      const url = H.urlOf(input);
+      if (url.startsWith("/connected/iq/topics")) {
+        return H.jsonReply({ error: "not_found", message: "Topics are unavailable." }, status);
+      }
+      return baseRoutes(url) ?? H.pendingResponse();
+    });
+    render(<IqChat sessionId={H.TEST_SID} />);
+    const box = await screen.findByRole("textbox", { name: "Question" });
+    fireEvent.change(box, { target: { value: "Compare @ExP" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Topics are unavailable.");
+    expect(box).toBeVisible();
+    expect(box).toHaveValue("Compare @ExP");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("CR6-02: clears evidence on topic change and drops late checks", async () => {
     const planBodies: unknown[] = [];
     const evGate = H.makeDeferred();
@@ -81,7 +99,9 @@ describe("CR6 IQ chat hardening", () => {
     click("Remove Issuer Alpha");
     await pickCmd("@", /Issuer Beta/);
     evGate.resolve(Response.json(NO_RUN));
-    await waitFor(() => expect(btn("Check evidence")).toBeEnabled());
+    await waitFor(() => {
+      expect(btn("Check evidence")).toBeEnabled();
+    });
     expect(evRegion()).toBeNull();
 
     holdEv = false;
@@ -161,7 +181,9 @@ describe("CR6 IQ chat hardening", () => {
       text: "Secret 42.5",
       acknowledgePrivateWarning: true,
     });
-    await waitFor(() => expect(box).toBeEnabled());
+    await waitFor(() => {
+      expect(box).toBeEnabled();
+    });
     expect(btn("Send")).toBeDisabled();
   });
 
@@ -218,7 +240,9 @@ describe("CR6 IQ chat hardening", () => {
     });
     expect(createCalls).toBe(2);
     expect(nav).toHaveBeenLastCalledWith(`/iq/s/${SID2}`);
-    await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("textbox")).toBeEnabled();
+    });
   });
 
   it("CR6-05: ignores duplicate turn insertion when reload beats send reply", async () => {
@@ -261,7 +285,9 @@ describe("CR6 IQ chat hardening", () => {
     );
     expect(await screen.findByText("Final answer.")).toBeVisible();
     sendGate.resolve(Response.json({ rev: 2, messageId: 10, lastSeq: 2 }, { status: 202 }));
-    await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByRole("textbox")).toBeEnabled();
+    });
     expect(screen.getAllByText("Check ratio")).toHaveLength(1);
     expect(screen.queryByText("Draft")).toBeNull();
     H.sendChatPrompt("Follow-up");

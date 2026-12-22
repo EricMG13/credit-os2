@@ -2,10 +2,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import type { SessionReply } from "./api";
 import { AttachFile } from "./AttachFile";
+import { AttachPopover } from "./AttachPopover";
 import { IqChat } from "./IqChat";
 import {
   installIqTestCleanup,
   jsonReply,
+  makeDeferred,
   makeSession,
   mockFetch,
   NO_SPEND_MONEY,
@@ -182,5 +184,70 @@ describe("AttachFile (1a-8, R-17)", () => {
     });
     expect(await screen.findByText("new.txt")).toBeVisible();
     expect(screen.getByText("Replaced")).toBeVisible();
+  });
+});
+
+describe("AttachPopover", () => {
+  it.each(["public", "private"] as const)("handles a %s drop in a lazy chat", async (mark) => {
+    const onEnsureSession = vi.fn().mockResolvedValue({ id: TEST_SID, rev: 7 });
+    const props = { onEnsureSession, onAttached: vi.fn(), onClose: vi.fn() };
+    const first = makeDeferred();
+    const upload = vi.fn((_: HeadersSeen, n: number) =>
+      mark === "private" && n === 1 ? first.promise : jsonReply({ id: 1, rev: 8 }, 201),
+    );
+    serveChat([], upload);
+    const droppedFile = new File(["notes"], "notes.txt");
+    const { rerender } = render(<AttachPopover {...props} droppedFile={droppedFile} />);
+    const attach = screen.getByRole("button", { name: "Attach" });
+    expect(screen.getByText("notes.txt")).toBeVisible();
+    expect(attach).toBeDisabled();
+    fireEvent.submit(attach.closest("form") ?? attach);
+    expect(onEnsureSession).not.toHaveBeenCalled();
+    const label = mark === "public" ? "Public file" : "Private file";
+    fireEvent.click(screen.getByRole("radio", { name: label }));
+    fireEvent.click(attach);
+    await waitFor(() => {
+      expect(upload).toHaveBeenCalledOnce();
+    });
+    const sent = { name: "notes.txt", mark, rev: "7", replaces: null, acceptPrivate: null };
+    expect(upload).toHaveBeenNthCalledWith(1, sent, 1);
+    if (mark === "private") {
+      rerender(<AttachPopover {...props} droppedFile={new File(["second"], "second.txt")} />);
+      first.resolve(Response.json({ error: "label_would_rise" }, { status: 409 }));
+      await screen.findByRole("dialog", { name: "Make this chat private?" });
+      expect(props.onAttached).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Turn this chat private" }));
+      expect(upload).toHaveBeenNthCalledWith(2, { ...sent, acceptPrivate: "true" }, 2);
+    }
+    await waitFor(() => {
+      expect(props.onAttached).toHaveBeenCalledExactlyOnceWith(TEST_SID);
+    });
+    expect(onEnsureSession).toHaveBeenCalledOnce();
+    expect(props.onClose).toHaveBeenCalledOnce();
+  });
+
+  it("requires a new mark after a drop and retries using the current revision", async () => {
+    const seen: [string | null, string | null][] = [];
+    const conflict = { error: "revision_conflict", current: makeSession({ rev: 7 }) };
+    serveChat([], (h, n) => {
+      seen.push([h.name, h.rev]);
+      return n === 1 ? jsonReply(conflict, 409) : jsonReply({ id: 2, rev: 8 }, 201);
+    });
+    const props = { sessionId: TEST_SID, rev: 4, onAttached: up, onClose: up };
+    const { rerender } = render(<AttachPopover {...props} droppedFile={new File([], "old.txt")} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Public file" }));
+    expect(screen.getByRole("button", { name: "Attach" })).toBeEnabled();
+    rerender(<AttachPopover {...props} droppedFile={new File([], "new.txt")} />);
+    expect(screen.getByText("new.txt")).toBeVisible();
+    const attach = screen.getByRole("button", { name: "Attach" });
+    expect(attach).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Public file" }));
+    fireEvent.click(attach);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    fireEvent.click(attach);
+    expect(seen).toEqual([
+      ["new.txt", "4"],
+      ["new.txt", "7"],
+    ]);
   });
 });
