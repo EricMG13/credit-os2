@@ -8,7 +8,8 @@ import type { InspectorTab } from "./workbenchTypes";
 const PANE =
   "w-[min(340px,40%)] shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-card p-3";
 const TAB =
-  "cursor-pointer rounded-md px-2 py-1.5 text-xs whitespace-nowrap outline-focus focus-visible:outline-2 " +
+  "cursor-pointer rounded-md px-2 py-1.5 text-xs whitespace-nowrap " +
+  "outline-focus focus-visible:outline-2 " +
   "selected:bg-[var(--cs-accent-soft)] selected:text-[var(--cs-accent)]";
 const TABS = [
   ["activity", "Activity & Workflow"],
@@ -88,7 +89,7 @@ export function InspectorPane(p: {
           if (key === "activity" || key === "context" || key === "sources") p.setTab(key);
         }}
       >
-        <TabList aria-label="Inspector views" className="mb-3 flex gap-1">
+        <TabList aria-label="Inspector views" className="mb-3 flex gap-1 overflow-x-auto p-1">
           {TABS.map(([key, label]) => (
             <Tab key={key} id={key} className={TAB}>
               {label}

@@ -134,8 +134,8 @@ export function Composer({
   const form = (
     <form
       className="flex flex-col gap-2 rounded-2xl border border-border-control
-        bg-surface-raised p-3 focus-within:border-action
-        forced-colors:focus-within:outline-2 forced-colors:focus-within:outline-offset-2
+        bg-surface-raised p-3 focus-within:border-[var(--cs-accent)]
+        focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--cs-accent)]
         forced-colors:focus-within:outline-[Highlight]"
       onSubmit={(e) => {
         e.preventDefault();

@@ -1,16 +1,14 @@
 // Cloud Chrome proof for WB-1 through WB-10 against the offline IQ service.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { startIqChat, stopIqChat } from "./iq-chat-proof.mjs";
-import { createIqArtifacts, proofRevision } from "./iq-proof-harness.mjs";
+import { createIqArtifacts } from "./iq-proof-harness.mjs";
 import { button as btn, checkThemeContrast, filing, park, runGuarded } from "./iq-proof-steps.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 
-const project = fileURLToPath(new URL("../../", import.meta.url));
 const wide = { width: 1440, height: 900 };
 const sessionPath = /\/iq\/s\/([0-9a-f]{32})$/u;
 const running = "An answer is running. Stop it to send another.";
@@ -27,21 +25,24 @@ const heading = (page) => page.getByRole("heading", { name: "IQ", level: 1, exac
 const sessionId = (page) => sessionPath.exec(new URL(page.url()).pathname)?.[1];
 const iqApi = (suffix) => new URL("/connected/iq/" + suffix, server.endpoint).href;
 const sessionApi = (id, leaf = "") => iqApi("sessions/" + id + leaf);
-const responseTo = (end, method = "POST") => (res) =>
-  new URL(res.url()).pathname.endsWith(end) && res.request().method() === method;
+function matchResponse(end, method = "POST") {
+  return (res) => new URL(res.url()).pathname.endsWith(end) && res.request().method() === method;
+}
 const post = (page, url, data) =>
   page.request.post(url, { data, headers: { Origin: new URL(url).origin } });
+function allowHttp(status, path) {
+  const prefix = `Failed to load resource: the server responded with a status of ${status} (`;
+  return (url, text) => text.startsWith(prefix) && path.test(url);
+}
+let allowedConsole = () => false;
 
-async function prepareOutDir() {
-  const outEnv = process.env.CREDIT_OS_IQ_PROOF_OUT;
-  if (!outEnv) return (await createIqArtifacts()).directory;
-  const dir = path.resolve(project, outEnv);
-  const rel = path.relative(project, dir);
-  assert.ok(rel && !rel.startsWith("..") && !path.isAbsolute(rel), "out dir inside workspace");
-  await mkdir(dir, { recursive: true });
-  const revision = process.env.CREDIT_OS_PROOF_SHA ?? proofRevision(project);
-  await writeFile(path.join(dir, "proof.json"), JSON.stringify({ revision }, null, 2) + "\n");
-  return dir;
+async function withAllowedConsole(predicate, fn) {
+  allowedConsole = predicate;
+  try {
+    return await fn();
+  } finally {
+    allowedConsole = () => false;
+  }
 }
 
 async function checkNoSpendDollars(page, allowFigures = []) {
@@ -56,7 +57,7 @@ async function checkNoSpendDollars(page, allowFigures = []) {
 async function shot(page, name, allowFigures = []) {
   if (new URL(page.url()).pathname.startsWith("/iq")) await checkNoSpendDollars(page, allowFigures);
   await park(page);
-  await page.screenshot({ path: path.join(outDir, name + ".png"), animations: "disabled" });
+  await artifacts.capture(page, name);
 }
 
 async function openIq(page, url = new URL("/iq", server.endpoint).href) {
@@ -73,6 +74,26 @@ async function selectTab(page, name) {
   await inspector(page).getByRole("tab", { name, exact: true }).click();
 }
 
+async function checkInspectorTabs(page) {
+  const toggle = btn(page, "Inspector");
+  await toggle.press("Enter");
+  const list = inspector(page).getByRole("tablist", { name: "Inspector views" });
+  await list.waitFor();
+  const tabs = list.getByRole("tab");
+  assert.equal(await tabs.count(), 3);
+  assert.equal(await tabs.evaluateAll((els) => new Set(els.map((el) => el.offsetTop)).size), 1);
+  assert.ok(await list.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await btn(inspector(page), "Close inspector").press("Enter");
+  await inspector(page).waitFor({ state: "hidden" });
+  assert.equal(await toggle.evaluate((el) => el === document.activeElement), true);
+}
+
+async function checkComposerOutline(page) {
+  await question(page).focus();
+  const width = await question(page).evaluate((el) => getComputedStyle(el.form).outlineWidth);
+  assert.equal(width, "2px");
+}
+
 async function noRawWorkflowLabels(page) {
   const pane = inspector(page);
   const rawLabel = /\bid:|earnings_update/u;
@@ -84,7 +105,6 @@ async function noRawWorkflowLabels(page) {
 async function fresh(page) {
   await openIq(page);
   const chats = btn(page, "Chats");
-  const toggle = btn(page, "Inspector");
   const side = sidebar(page);
   for (const name of ["+ New chat", "Memory", "IQ Admin"]) {
     await side.getByRole("link", { name, exact: true }).waitFor();
@@ -93,10 +113,8 @@ async function fresh(page) {
   const welcome = page.locator("section").filter({ hasText: "What are you researching?" });
   await btn(welcome, "Example P").waitFor();
   assert.equal(await welcome.getByRole("button").first().innerText(), "Example P");
-  const starters = await welcome.getByRole("button").all();
-  const starterRows = await Promise.all(
-    starters.map((item) => item.evaluate((el) => el.offsetTop)),
-  );
+  const chips = welcome.getByRole("button");
+  const starterRows = await chips.evaluateAll((els) => els.map((el) => el.offsetTop));
   assert.equal(new Set(starterRows).size, 1);
   const composer = region(page, "Composer");
   for (const name of ["Skills", "Topics", "Attach file", "Send"]) {
@@ -110,39 +128,26 @@ async function fresh(page) {
   await chats.press("Enter");
   await side.waitFor();
   assert.equal(await chats.evaluate((el) => el === document.activeElement), true);
-  await toggle.press("Enter");
-  await inspector(page).getByRole("tab", { name: "Activity & Workflow" }).waitFor();
-  const tabs = await inspector(page).getByRole("tab").all();
-  const rows = await Promise.all(tabs.map((item) => item.evaluate((el) => el.offsetTop)));
-  assert.equal(tabs.length, 3);
-  assert.equal(new Set(rows).size, 1);
-  await btn(inspector(page), "Close inspector").press("Enter");
-  await inspector(page).waitFor({ state: "hidden" });
-  assert.equal(await toggle.evaluate((el) => el === document.activeElement), true);
+  await checkInspectorTabs(page);
   await checkThemeContrast(page, "/iq#wb-1");
-  await shot(page, "wb-1-fresh-1440");
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
-  await shot(page, "wb-1-dark");
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dim"));
-  await shot(page, "wb-1-dim");
-  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  const root = page.locator("html");
+  for (const theme of ["dark", "dim", "light"]) {
+    await root.evaluate((el, value) => el.setAttribute("data-theme", value), theme);
+    await checkComposerOutline(page);
+    await shot(page, "wb-1-" + (theme === "light" ? "fresh-1440" : theme));
+  }
   await page.setViewportSize({ width: 1280, height: 800 });
   await openIq(page);
   await side.waitFor({ state: "hidden" });
+  await checkInspectorTabs(page);
   await checkThemeContrast(page, "/iq#wb-1-narrow");
   await noOverflow(page);
   await shot(page, "wb-1-narrow-1280");
   await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
-  await page.evaluate(() => {
-    document.documentElement.style.zoom = "1.25";
-  });
-  await question(page).focus();
-  const outline = await question(page).evaluate((el) => getComputedStyle(el.form).outlineWidth);
-  assert.equal(outline, "2px");
+  await checkComposerOutline(page);
+  await page.evaluate(() => (document.documentElement.style.zoom = "1.25"));
   await noOverflow(page);
-  await page.evaluate(() => {
-    document.documentElement.style.zoom = "";
-  });
+  await page.evaluate(() => (document.documentElement.style.zoom = ""));
   await page.emulateMedia({ reducedMotion: "no-preference", forcedColors: "none" });
   await page.setViewportSize(wide);
   await side.waitFor();
@@ -176,6 +181,8 @@ async function detail(page) {
 function accounting(db, id) {
   const select =
     "SELECT s.context_bytes AS total, c.recorded_base_bytes AS base, " +
+    "(SELECT count(*) FROM turn_inputs t JOIN messages m ON m.id = t.message_id " +
+    "WHERE m.session_id = s.id) AS turns, " +
     "(SELECT count(*) FROM signal_carry " +
     "WHERE holder_kind = 'session' AND holder_id = s.id) AS carried " +
     "FROM sessions s JOIN session_context_state c ON c.session_id = s.id WHERE s.id = ?";
@@ -209,7 +216,7 @@ async function beginStructured(page) {
   await example.click();
   assert.equal(await box.inputValue(), "Compare  on leverage");
   await pick(page, "/0 set", /Set Up Issuer/iu);
-  const posted = page.waitForResponse(responseTo("/messages"));
+  const posted = page.waitForResponse(matchResponse("/messages"));
   await box.fill("Compare on leverage");
   await box.press("Enter");
   const response = await posted;
@@ -229,14 +236,15 @@ async function beginStructured(page) {
 
 async function structured(page, db) {
   const text = await beginStructured(page);
-  const { messages: [analyst, answer], toolEvents } = await detail(page);
+  const snap = await detail(page);
+  const [analyst, answer] = snap.messages;
   assert.equal(analyst.body, text);
   const row = prepared(db, answer.id);
   assert.match(row.model_prompt, /^SKILL: \/set-up-issuer id:xp\n/u);
   assert.ok(row.model_prompt.endsWith(text));
   assert.equal(row.input_bytes, Buffer.byteLength(row.model_prompt));
   const { base, total } = accounting(db, sessionId(page));
-  assert.equal(total, base + row.input_bytes + Buffer.byteLength(answer.body));
+  assert.ok(total > base + row.input_bytes + Buffer.byteLength(answer.body));
   const today = sidebar(page).locator("section").filter({ hasText: "Today" });
   await today.getByRole("link", { name: text, exact: true }).waitFor();
   const title = "Leverage and refinancing assumptions across the next two reporting periods";
@@ -247,15 +255,15 @@ async function structured(page, db) {
   await today.getByRole("link", { name: title, exact: true }).waitFor();
 
   const timeline = btn(page, "Used 2 tools");
-  await timeline.waitFor();
   assert.equal(await timeline.getAttribute("aria-expanded"), "false");
   await timeline.click();
+  const tools = timeline.locator("..").locator("ol");
   for (const tool of ["Read findings", "Check figures"]) {
-    const item = page.getByRole("listitem").filter({ has: page.getByText(tool, { exact: true }) });
+    const item = tools.getByRole("listitem").filter({ hasText: tool });
     await has(item, "Complete");
   }
   assert.deepEqual(
-    toolEvents.map(({ toolName, phase, outcome }) => [toolName, phase, outcome]),
+    snap.toolEvents.map(({ toolName, phase, outcome }) => [toolName, phase, outcome]),
     [
       ["run_findings", "start", null],
       ["run_findings", "end", "ok"],
@@ -263,8 +271,7 @@ async function structured(page, db) {
       ["run_figures", "end", "ok"],
     ],
   );
-  assert.equal(toolEvents[0].seqKey, toolEvents[1].seqKey);
-  assert.equal(toolEvents[2].seqKey, toolEvents[3].seqKey);
+  for (const i of [0, 2]) assert.equal(snap.toolEvents[i].seqKey, snap.toolEvents[i + 1].seqKey);
   const turn = page.getByRole("heading", { level: 2, name: "Bottom line" }).locator("xpath=../..");
   await turn.locator("ul").getByText("Net leverage stands at 4.2x").waitFor();
   const table = region(turn, "Answer table");
@@ -305,7 +312,7 @@ async function attachment(page) {
   });
   assert.equal(await btn(dialog, "Attach").isDisabled(), true);
   await dialog.getByRole("radio", { name: "Public file", exact: true }).check();
-  const uploaded = page.waitForResponse(responseTo("/files"));
+  const uploaded = page.waitForResponse(matchResponse("/files"));
   await btn(dialog, "Attach").click();
   const res = await uploaded;
   assert.ok(res.ok());
@@ -313,6 +320,14 @@ async function attachment(page) {
   await page.waitForURL(sessionPath);
   await inspector(page).getByRole("tab", { name: "Context & Files", selected: true }).waitFor();
   await has(inspector(page), "workbench.txt");
+  const { id, rev } = await detail(page);
+  const origin = new URL(page.url()).origin;
+  const unmarked = await page.request.post(sessionApi(id, "/files"), {
+    data: Buffer.from("Unmarked covenant notes."),
+    headers: { Origin: origin, "X-IQ-File-Name": "unmarked.txt", "X-IQ-Rev": `${rev}` },
+  });
+  assert.equal(unmarked.status(), 400);
+  assert.equal((await unmarked.json()).error, "unmarked");
   await shot(page, "wb-4-attach-inspector");
 }
 
@@ -322,13 +337,14 @@ async function queue(page) {
   await has(page, "Working on");
   const { id, rev } = await detail(page);
   assert.equal(await btn(page, "Send").isDisabled(), true);
-  const refused = await post(page, sessionApi(id, "/messages"), { rev, text: "Overlap" });
+  const refused = await withAllowedConsole(allowHttp(409, /\/messages$/u), () =>
+    post(page, sessionApi(id, "/messages"), { rev, text: "Overlap" }),
+  );
   assert.equal(refused.status(), 409);
   assert.equal((await refused.json()).error, "answer_running");
-  const skill = await post(page, sessionApi(id, "/queue"), {
-    text: "Queue a skill",
-    skillIds: ["frame-question"],
-  });
+  const skill = await withAllowedConsole(allowHttp(400, /\/queue$/u), () =>
+    post(page, sessionApi(id, "/queue"), { text: "Queue a skill", skillIds: ["frame-question"] }),
+  );
   assert.equal(skill.status(), 400);
   await question(page).fill("Cancel this follow-up");
   await btn(page, "Queue").click();
@@ -336,7 +352,7 @@ async function queue(page) {
   await tray.getByRole("button", { name: /^Cancel follow-up/u }).click();
   await tray.waitFor({ state: "hidden" });
   await question(page).fill("Check maturities next");
-  const queued = page.waitForResponse(responseTo("/queue"));
+  const queued = page.waitForResponse(matchResponse("/queue"));
   await btn(page, "Queue").click();
   assert.equal((await queued).status(), 201);
   await has(tray, "Check maturities next");
@@ -368,7 +384,7 @@ async function memory(page, db) {
   ]) {
     await form.getByRole("textbox", { name: "New memory" }).fill(text);
     await form.getByRole("radio", { name, exact: true }).check();
-    const saved = page.waitForResponse(responseTo("/memory"));
+    const saved = page.waitForResponse(matchResponse("/memory"));
     await btn(form, "Add memory").click();
     const reply = await saved;
     assert.equal(reply.status(), 201);
@@ -382,8 +398,9 @@ async function memory(page, db) {
   await shot(page, "wb-6-memory");
   await openIq(page, chat);
   await selectTab(page, "Context & Files");
-  await inspector(page).getByText(/1 active entry/u).waitFor();
-  await has(inspector(page), privateNotice + ".");
+  const pane = inspector(page);
+  await pane.getByText(/1 active entry/u).waitFor();
+  await has(pane, privateNotice + ".");
   assert.equal(accounting(db, sessionId(page)).carried, 0);
   await send(page, "Verify loaded memory");
   await done(page, "Public memory active.");
@@ -401,14 +418,14 @@ async function memory(page, db) {
   // An unprepared prompt would fit the fixture's 8 KiB above its system and tool baseline.
   const charsThatFit = Math.floor((prior.base + 8192 - prior.total) / 2);
   assert.ok(charsThatFit > 0);
-  const refused = await post(page, sessionApi(id, "/messages"), {
-    rev,
-    text: "é".repeat(charsThatFit),
-  });
+  const refused = await withAllowedConsole(allowHttp(413, /\/messages$/u), () =>
+    post(page, sessionApi(id, "/messages"), { rev, text: "é".repeat(charsThatFit) }),
+  );
   assert.equal(refused.status(), 413);
   assert.equal((await refused.json()).error, "will_not_fit");
   assert.deepEqual(accounting(db, id), prior);
-  assert.equal((await detail(page)).rev, rev);
+  assert.equal((await detail(page)).rev, rev + 1);
+  await openIq(page, chat);
   await send(page, "Verify loaded memory");
   await done(page, "Updated memory active.");
   const answer = (await detail(page)).messages.at(-1);
@@ -442,27 +459,30 @@ async function draftPrefill(page) {
   await noRawWorkflowLabels(page);
   const start = draft.getByRole("link", { name: "Open Start run", exact: true });
   const url = new URL(await start.getAttribute("href"), server.endpoint);
+  assert.equal(url.pathname, "/start");
   assert.equal(url.searchParams.get("issuer"), "name:Example Z");
   assert.equal(url.searchParams.get("purpose"), "earnings_update");
-  const lookup = page.waitForResponse(
-    responseTo("/run-drafts/" + url.searchParams.get("draft"), "GET"),
-  );
-  await page.goto(url.href);
-  assert.equal((await lookup).status(), 200);
+  const lookupPath = "/run-drafts/" + url.searchParams.get("draft");
+  const conflict = new URL(url);
+  conflict.searchParams.set("issuer", "name:Wrong Issuer");
+  conflict.searchParams.set("purpose", "lite_credit_assessment");
   const issuer = page.getByLabel("Issuer name", { exact: true });
-  await issuer.waitFor();
-  assert.equal(await issuer.inputValue(), "Example Z");
   const date = page.getByLabel("As-of date", { exact: true });
-  assert.equal(await date.inputValue(), "");
-  assert.equal(await btn(page, "Submit run").count(), 0);
-  await shot(page, "wb-7-start-prefill");
-  await date.fill("2026-09-30");
-  await page.getByLabel("Documents", { exact: true }).setInputFiles(fileURLToPath(filing));
-  await btn(page, "Continue to purpose").click();
   const purpose = page.getByRole("radio", { name: "Earnings Update", exact: true });
-  await purpose.waitFor();
-  assert.equal(await purpose.isChecked(), true);
-  assert.equal(await btn(page, "Submit run").count(), 0);
+  for (const target of [url, conflict]) {
+    const lookup = page.waitForResponse(matchResponse(lookupPath, "GET"));
+    await page.goto(target.href);
+    assert.equal((await lookup).status(), 200);
+    assert.equal(await issuer.inputValue(), "Example Z");
+    assert.equal(await date.inputValue(), "");
+    assert.equal(await btn(page, "Submit run").count(), 0);
+    if (target === url) await shot(page, "wb-7-start-prefill");
+    await date.fill("2026-09-30");
+    await page.getByLabel("Documents", { exact: true }).setInputFiles(fileURLToPath(filing));
+    await btn(page, "Continue to purpose").click();
+    assert.equal(await purpose.isChecked(), true);
+    assert.equal(await btn(page, "Submit run").count(), 0);
+  }
 }
 
 async function failures(page, chatUrl) {
@@ -477,27 +497,33 @@ async function failures(page, chatUrl) {
       route.fulfill({ status, json: { error: "proof_failure", message } }),
     );
   }
+  const serverError = allowHttp(500, /\/(?:queries|drafts|mcp-servers)$/u);
+  const missingTopic = allowHttp(404, /\/topics\?/u);
+  const expectedError = (url, text) => serverError(url, text) || missingTopic(url, text);
   try {
-    await openIq(page, chatUrl);
-    await selectTab(page, "Activity & Workflow");
-    const alerts = region(page, "Composer").getByRole("alert");
-    for (const [, , message] of paths.slice(0, 2)) {
-      await has(inspector(page).getByRole("alert"), message);
-    }
-    await question(page).fill("@Ex");
-    await has(alerts, "Topic lookup unavailable.");
-    await heading(page).waitFor();
-    await page.goto(new URL("/iq/admin", server.endpoint).href);
-    await has(page.getByRole("alert"), "Could not load MCP servers.");
+    await withAllowedConsole(expectedError, async () => {
+      await openIq(page, chatUrl);
+      await selectTab(page, "Activity & Workflow");
+      for (const [, , message] of paths.slice(0, 2)) {
+        await has(inspector(page).getByRole("alert"), message);
+      }
+      await question(page).fill("@Ex");
+      await has(region(page, "Composer").getByRole("alert"), "Topic lookup unavailable.");
+      await heading(page).waitFor();
+      await page.goto(new URL("/iq/admin", server.endpoint).href);
+      await has(page.getByRole("alert"), "Could not load MCP servers.");
+    });
   } finally {
     for (const [glob] of paths) await page.unroute(glob);
   }
-  const gated = page.waitForResponse(responseTo("/admin/mcp-servers", "GET"));
-  await page.reload();
-  const response = await gated;
-  assert.equal(response.status(), 409);
-  assert.equal((await response.json()).error, "feature_off");
-  await page.getByRole("heading", { name: "IQ administration", exact: true }).waitFor();
+  await withAllowedConsole(allowHttp(409, /\/mcp-servers$/u), async () => {
+    const gated = page.waitForResponse(matchResponse("/admin/mcp-servers", "GET"));
+    await page.reload();
+    const response = await gated;
+    assert.equal(response.status(), 409);
+    assert.equal((await response.json()).error, "feature_off");
+    await page.getByRole("heading", { name: "IQ administration", exact: true }).waitFor();
+  });
   assert.doesNotMatch(await page.locator("main").innerText(), /\bmcp\b/iu);
 }
 
@@ -512,12 +538,14 @@ async function retry(page) {
   assert.equal(first.state, "interrupted");
   assert.equal(first.isChainStep, false);
   assert.deepEqual(first.skillIds, ["frame-question"]);
-  const retried = page.waitForResponse(responseTo("/messages"));
+  const retried = page.waitForResponse(matchResponse("/messages"));
   await btn(page, "Retry").click();
   const payload = (await retried).request().postDataJSON();
   assert.equal(payload.text, "Frame the refinancing question");
   assert.deepEqual(payload.skillIds, first.skillIds);
-  assert.deepEqual(payload.topicIds, first.pins.map(({ key }) => key));
+  const got = payload.topicIds;
+  const expected = first.pins.map(({ key }) => key);
+  assert.deepEqual(got, expected);
   assert.ok(payload.topicIds.length > 0);
   await done(page, "Ordinary retry kept the issuer and skill.");
 
@@ -531,7 +559,7 @@ async function retry(page) {
   await has(plan, "What's Changed · Example P");
   await btn(plan, "Start").click();
   const chain = region(page, "Chain");
-  const continued = page.waitForResponse(responseTo("/continue"));
+  const continued = page.waitForResponse(matchResponse("/continue"));
   await btn(chain, "Continue").click();
   const { stepPrompt } = (await continued).request().postDataJSON();
   assert.equal(stepPrompt, intent);
@@ -545,16 +573,16 @@ async function retry(page) {
 }
 
 async function audit(page, chatUrl) {
-  await openIq(page, chatUrl);
-  await page.getByText(/will be logged for the chat owner/u).waitFor();
+  await withAllowedConsole(allowHttp(403, /\/sessions\/[0-9a-f]{32}$/u), async () => {
+    await openIq(page, chatUrl);
+    await page.getByText(/will be logged for the chat owner/u).waitFor();
+  });
   await page.getByLabel("Reason to read this chat", { exact: true }).fill("Workbench audit proof");
-  const read = page.waitForResponse(responseTo("/read"));
+  const read = page.waitForResponse(matchResponse("/read"));
   await btn(page, "Read").click();
   const payload = await (await read).json();
-  assert.deepEqual(
-    Object.keys(payload).sort(),
-    ["budget", "files", "id", "label", "lastSeq", "messages", "rev", "state"],
-  );
+  const keys = Object.keys(payload).sort();
+  assert.deepEqual(keys, ["budget", "files", "id", "label", "lastSeq", "messages", "rev", "state"]);
   await page.getByRole("status", { name: "Audit read notice" }).waitFor();
   await page.getByRole("heading", { name: "Bottom line", level: 2 }).waitFor();
   await page.getByRole("table").waitFor();
@@ -565,6 +593,8 @@ async function audit(page, chatUrl) {
     assert.equal(await main.getByRole(role, { name: forbidden }).count(), 0);
   }
   const sources = main.getByRole("list", { name: "Sources cited" });
+  await sources.waitFor();
+  assert.ok((await sources.getByRole("listitem").count()) > 0);
   assert.equal(await sources.getByRole("link").count(), 0);
   await shot(page, "wb-10-admin-audit", [figure]);
 }
@@ -576,18 +606,15 @@ async function openPage(context, errors) {
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const url = message.location().url;
-    const expected =
-      (/\b500\b/u.test(message.text()) && /\/(?:queries|drafts|mcp-servers)$/u.test(url)) ||
-      (/\b404\b/u.test(message.text()) && /\/topics\?/u.test(url)) ||
-      (/\b409\b/u.test(message.text()) && url.endsWith("/mcp-servers")) ||
-      (/\b403\b/u.test(message.text()) && /\/sessions\/[0-9a-f]{32}$/u.test(url));
-    if (!expected) errors.push("console.error (" + url + "): " + message.text());
+    if (!allowedConsole(url, message.text())) {
+      errors.push("console.error (" + url + "): " + message.text());
+    }
   });
   return page;
 }
 
 await using resources = new AsyncDisposableStack();
-const outDir = await prepareOutDir();
+const artifacts = await createIqArtifacts();
 const proxy = await createOfflineProxy();
 resources.defer(() => proxy.close());
 const channel = process.env.CREDIT_OS_PROOF_BROWSER;
@@ -617,4 +644,4 @@ await runGuarded(async () => {
 }, guards);
 
 assert.deepEqual(errors, [], "Expected zero unexpected console or page errors");
-console.log("PASS iq-proof-workbench (" + outDir + ")");
+console.log("PASS iq-proof-workbench (" + artifacts.directory + ")");

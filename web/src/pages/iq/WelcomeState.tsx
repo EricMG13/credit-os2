@@ -45,22 +45,24 @@ export function WelcomeState({
       {items && items.length < 3 && (
         <p>Ask a question below, or type / for skills and @ for topics.</p>
       )}
-      <div className="flex flex-wrap justify-center gap-2">
-        {items?.map(({ key, name, publicKey }) => (
-          <button
-            key={key}
-            type="button"
-            className="max-w-full cursor-pointer rounded-lg border border-border-control
+      {Boolean(items?.length) && (
+        <div className="flex flex-wrap justify-center gap-2">
+          {items?.map(({ key, name, publicKey }) => (
+            <button
+              key={key}
+              type="button"
+              className="max-w-full cursor-pointer rounded-lg border border-border-control
             bg-bg-primary px-3 py-1.5 text-left text-sm text-text-primary
             wrap-anywhere whitespace-normal hover:bg-bg-primary_hover"
-            onClick={() => {
-              onSelectStarter(`What stands out about ${name}?`, { key, name, publicKey });
-            }}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
+              onClick={() => {
+                onSelectStarter(`What stands out about ${name}?`, { key, name, publicKey });
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

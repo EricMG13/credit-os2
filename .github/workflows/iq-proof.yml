@@ -21,6 +21,9 @@ on:
       - 'proof/iq_*.py'
       - 'web/src/pages/iq/**'
       - 'web/src/pages/connected/iq/**'
+      - 'web/src/pages/connected/ConnectedApp.tsx'
+      - 'web/src/pages/connected/StartRun.tsx'
+      - 'web/src/pages/connected/start/intake.ts'
       - 'web/src/pages/connected/report/overview/AnalystViewRow.tsx'
       - 'react_frontend/iq*.py'
       - '.github/workflows/iq-proof.yml'
@@ -167,6 +170,7 @@ jobs:
               'proof/iq_*.py' \
               web/src/pages/iq \
               web/src/pages/connected/iq \
+              web/src/pages/connected/{ConnectedApp.tsx,StartRun.tsx,start/intake.ts} \
               web/src/pages/connected/report/overview/AnalystViewRow.tsx \
               'react_frontend/iq*.py' \
               .github/workflows/iq-proof.yml > "$tmp_diff"
@@ -188,6 +192,11 @@ jobs:
                 add_script "iq-proof-overview.mjs" || { echo "invalid target proof script: iq-proof-overview.mjs" >&2; exit 1; }
                 continue
               fi
+              case "$rel" in
+                web/src/pages/connected/ConnectedApp.tsx|web/src/pages/connected/StartRun.tsx|web/src/pages/connected/start/intake.ts)
+                  add_script "iq-proof-workbench.mjs" || { echo "invalid target proof script: iq-proof-workbench.mjs" >&2; exit 1; }
+                  continue ;;
+              esac
               if [[ "$rel" == web/scripts/* && "$rel" != web/scripts/*/* ]] && is_valid_script "${rel#web/scripts/}"; then
                 add_script "${rel#web/scripts/}"
                 continue
@@ -236,10 +245,6 @@ jobs:
             (cd web && node_modules/.bin/playwright install --with-deps chrome)
           fi
           (cd web && node_modules/.bin/playwright install --with-deps chromium)
-      - name: verify IQ workbench storage and recovery
-        if: contains(steps.select.outputs.scripts, 'iq-proof-workbench.mjs')
-        run: |
-          timeout 300 uv run --locked pytest -q tests/test_iq_workbench_{skills,tools,memory,queue}.py
       - name: run selected IQ browser proofs
         if: steps.select.outputs.has_scripts == 'true'
         env:
@@ -267,6 +272,10 @@ jobs:
             echo "=== Running web/scripts/$SCRIPT ==="
             node "web/scripts/$SCRIPT"
           done
+      - name: verify IQ workbench storage and recovery
+        if: contains(steps.select.outputs.scripts, 'iq-proof-workbench.mjs')
+        run: |
+          timeout 300 uv run --locked pytest -q tests/test_iq_workbench_{skills,tools,memory,queue}.py
       - name: verify no symlinks in proof-artifacts
         if: always() && steps.select.outputs.has_scripts == 'true'
         id: check_artifacts

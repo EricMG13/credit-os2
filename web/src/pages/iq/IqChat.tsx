@@ -286,15 +286,14 @@ export function IqChat({
   const [composerText, setComposerText] = useState("");
   const composerTextRef = useRef(composerText);
   const [pickedTopics, setPickedTopics] = useState<readonly PickedTopic[]>([]);
-  const topicNames = useMemo(
-    () =>
-      new Map(
-        pickedTopics.flatMap<[string, string]>(({ key, name, publicKey }) =>
-          publicKey ? [[key, name], [publicKey, name]] : [[key, name]],
-        ),
-      ),
-    [pickedTopics],
-  );
+  const topicNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const { key, name, publicKey } of pickedTopics) {
+      names.set(key, name);
+      if (publicKey) names.set(publicKey, name);
+    }
+    return names;
+  }, [pickedTopics]);
   const pickedTopicsRef = useRef<readonly PickedTopic[]>([]);
   const [pickedSkills, setPickedSkills] = useState<readonly PickedSkill[]>([]);
   useLayoutEffect(() => {
