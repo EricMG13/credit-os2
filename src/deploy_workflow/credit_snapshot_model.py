@@ -235,6 +235,14 @@ def _unit_key(unit: str) -> str:
     return f"{parts[0]} {parts[1]}" if parts is not None else _fold(unit)
 
 
+def _unit_text(cell: snap.SnapshotCell | None) -> str:
+    """A Unit cell's stated unit; a gap cell or a bare dash states none."""
+    if cell is None or cell.kind == snap.GAP:
+        return ""
+    text = cell.text.strip()
+    return "" if text in ("", "-", "\u2013", "\u2014") else text
+
+
 def _unit_differs(first: str, second: str) -> bool:
     """Two stated units that differ; a blank unit, or `not in handoff`, is unknown, not a clash."""
     unknown = ("", tr.NOT_IN_HANDOFF)
@@ -345,7 +353,7 @@ class _Source:
 
     def add(self, group: _Group, cell: snap.SnapshotCell) -> None:
         if cell.column == "Unit":
-            group.unit = group.unit or cell.text
+            group.unit = group.unit or _unit_text(cell)
         elif (period := self.period(cell)) is not None:
             group.cells.setdefault(period, []).append(cell)
 
@@ -378,7 +386,7 @@ class _Source:
             if self.axis.label(cell.column) == _PF_COLUMN:
                 self.pro_forma[cell.row] = cell
             elif cell.column == "Reporting unit":
-                self.pro_forma_units[cell.row] = cell.text
+                self.pro_forma_units[cell.row] = _unit_text(cell)
 
     def _read_ends(self) -> None:
         """The period end dates the handoff's Period table prints, by period label."""
@@ -426,7 +434,7 @@ class _Source:
             if cell.column.endswith(suffix):
                 row.status[self.axis.label(cell.column.removesuffix(suffix))] = cell.text
             elif cell.column == "Unit":
-                row.unit = cell.text
+                row.unit = _unit_text(cell)
             elif (period := self.period(cell)) is not None:
                 row.amounts[period] = cell
         return list(rows.values())
@@ -459,11 +467,11 @@ class _Source:
                 continue
             amount, unit = cells.get("Bridge"), cells.get("Unit")
             key = _addback_key(status)
-            addbacks.append(_AddBack(key, label, amount, status.text, unit.text if unit else ""))
+            addbacks.append(_AddBack(key, label, amount, status.text, _unit_text(unit)))
         total = rows.get("Adj. EBITDA", {}).get("Bridge")
         reason = total.text if total is not None and total.kind == snap.GAP else None
         opening = _decimal(first.text) if first is not None and first.kind != snap.GAP else None
-        opening_unit = first_unit.text if (first_unit := rows[labels[0]].get("Unit")) else ""
+        opening_unit = _unit_text(rows[labels[0]].get("Unit"))
         return _Bridge(opening, tuple(addbacks), reason, opening_unit)
 
 

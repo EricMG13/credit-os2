@@ -1671,6 +1671,21 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 yield server
 
 
+def _env_sign_in_only(
+    accounts_dir: Path | None,
+    sign_in: bool,
+    local_user: str | None,
+    environment: Mapping[str, str],
+) -> bool:
+    """Whether sign-in came solely from ``CREDIT_OS_ACCOUNTS_DIR`` in ``environment``."""
+    return (
+        accounts_dir is None
+        and not sign_in
+        and local_user is None
+        and bool(environment.get(ACCOUNTS_DIR_ENV))
+    )
+
+
 def serve(  # noqa: PLR0913 - match the server options
     root: Path,
     *,
@@ -1696,7 +1711,12 @@ def serve(  # noqa: PLR0913 - match the server options
         dist = (web or PROJECT / "web" / "dist").resolve()
         front_page, assets = read_front_page(dist), front_assets(dist)
         if front_page is None or not assets:
-            raise ValueError("the front page is not built: run npm --prefix web run build")
+            reason = (
+                f" (sign-in is on because {ACCOUNTS_DIR_ENV} is set)"
+                if _env_sign_in_only(accounts_dir, sign_in, local_user, environment)
+                else ""
+            )
+            raise ValueError(f"the front page is not built{reason}: run npm --prefix web run build")
         front_build = (front_page, assets)
     with (
         make_server(
@@ -1716,6 +1736,14 @@ def serve(  # noqa: PLR0913 - match the server options
     ):
         if not synthetic and server.accounts is None:
             print("sign-in is off", file=sys.stderr, flush=True)
+        elif server.accounts is not None and _env_sign_in_only(
+            accounts_dir, sign_in, local_user, environment
+        ):
+            print(
+                f"sign-in is on because {ACCOUNTS_DIR_ENV} is set",
+                file=sys.stderr,
+                flush=True,
+            )
         if server.unnamed_local_user is not None:
             print(
                 f"Local user {server.unnamed_local_user} has no analyst name: runs cannot "

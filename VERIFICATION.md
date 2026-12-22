@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — Remaining #1093 split PRs integrated: PR-B (#1261), PR-G (#1260), PR-F (#1259), PR-C (#1257), PR-E (#1256)
+
+- **Scope:** Single integration PR combining five disjoint reviewed `#1093` split PRs via merge commits (no rebase) onto `#1255` (`adb37740d`), closing originals linked after merge per `docs/rulings/2026-12-02-pr-manager.md`:
+  - **PR-E (`#1256`, `5878a2f68`, items `#17, #18`):** carry identity under `_LOCK`, guarded `BaseException` cleanup & single-`_touch` rollback in `submissions.py`, `_kill_group` / `_warn_stderr` in `host_codex_driver.py` (`+385/-53` prior to 1-line format commit). Reviews: `mx-precise` + `mx-invariants` **PASS** (R1 `4a39c4570`); `ruff format` fix `5878a2f68`.
+  - **PR-C (`#1257`, `799f71335`, items `#6, #7`):** barrier-guarded authority replay (`current.retain(...)`), `_writers_by_module`, partial purge keeping held/shared SHAs, additive `_record_unpurged_held`, sticky `prior_unpurged` in `cpos.py` (`+528/-45`). Reviews: `mx-precise` + `mx-adversary` (`c55d74d80`) + R2 `mx-invariants` & `mx-precise` (`799f71335`) **PASS**.
+  - **PR-F (`#1259`, `919a032ef`, items `#19, #20, #22, #23`):** 34+44 disjoint bare-host TLD partition in `news_pack.py`, Fitch possessive in `email_parsers.py`, `is_period_label` alias in `statement_extract.py`, sticky header/column state in `statement_lines.py` (`+334/-17`). Reviews: R2 `mx-precise` **PASS** (`0H/0M/1L/1I`).
+  - **PR-G (`#1260`, `86929c654`, items `#24–#27`, `D1559`):** `store.output_label` root attempts (rejects `\x00` and bare `.`/`..`), `_unit_text` across all 4 `_Source` readers, whole `$5.2 billion` prose clip, `regular_open` / `README.md` `O_NOFOLLOW` docs (`+387/-16`). Reviews: R2 `mx-precise` **PASS** (`0H/0M/0L/0I`).
+  - **PR-B (`#1261`, `d0053052b`, items `#3, #4, #5`, `D1560`, `D1561`):** `CREDIT_OS_ACCOUNTS_DIR` notice, `LOCAL_IDENTITY_KEY` counted in `_require_admin_remains`, hardened v4 `accounts.db.before-v4` backup (`O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, `fstat` `(st_dev, st_ino)`, `fchmod` capped `0o600`, `TemporaryDirectory(dir=backup.parent)`, `from None`, parameterized `_has_acl(..., follow_symlinks=...)`) (`+807/-16`, 823 lines waived by owner). Reviews: `mx-invariants` (`a59057eaf`) + R2 `mx-adversary` & `mx-precise` (`d0053052b`) **PASS**.
+- **Named Gaps (owner-approved):** D539 Claude seat, `pr_combined_check.py` waived (HTTP 402), `fast-tests.yml` waived (`#1257` `51123397904` hit the same 3 unrelated pre-existing failures + 6 cancellations; per `docs/rulings/2026-12-15-no-fast-test-gate.md`), `D1559`–`D1561` confirmed (no standalone ruling files), PR-B 823-line soft cap waived, live Linux POSIX ACLs & Windows runtime paths not executed on macOS.
+- **Fidelity:** Each constituent PR passed `checks.yml` 14/14 individually on its exact merged SHA above; integrated head awaits `checks.yml` 14/14.
+- `task=split-1093e agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=1 gates-first-pass=n` (PR #1256)
+- `task=split-1093c agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=2 gates-first-pass=n` (PR #1257)
+- `task=split-1093f agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=2 gates-first-pass=n` (PR #1259)
+- `task=split-1093g agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=2 gates-first-pass=n` (PR #1260)
+- `task=split-1093b agent=mx-feature route=gemini/flash/default/unmetered fix-rounds=2 gates-first-pass=n` (PR #1261)
+
 ## 2026-12-22 — Restrict CI_RUNNER to same-repo PRs/dispatch (#1255; base `23f589500`)
 
 - **Scope:** Split PR-A `#1255` from draft `#1093` (`fix/1093a-ci-runner-guard`, sensitive, items `#1`, `#30`; 2 files, `+107/-14`): replaces raw `vars.CI_RUNNER` fallback across all 8 jobs in `.github/workflows/checks.yml` with a non-fork `pull_request`/`workflow_dispatch` allowlist; hardens `tests/test_ci_scope.py` with full-document YAML parse, trigger allowlist, strict `runs-on` exact match, and recursive case-insensitive `ci_runner` sweep. Reconciled onto `origin/main` `23f589500` via merge commit (prior head `e411424ee`).

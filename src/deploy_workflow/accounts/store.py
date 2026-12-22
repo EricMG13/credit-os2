@@ -1,7 +1,7 @@
 """The account store: `<folder>/accounts.db`, its migrations and the account functions.
 
-Standard library only; it imports no other deploy_workflow module. Times are injected and UTC.
-No passcode, hash, salt or token is ever put in a message here.
+Standard library plus deploy_workflow.platform_io and accounts.analyst_names. Times are
+injected and UTC. No passcode, hash, salt or token is ever put in a message here.
 """
 
 from __future__ import annotations
@@ -9,18 +9,23 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import logging
 import ntpath
 import os
+import shutil
 import sqlite3
+import stat
 import sys
+import tempfile
 import time
 import unicodedata
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
 
+from deploy_workflow import platform_io
 from deploy_workflow.accounts import analyst_names
 
 PROFILE_TYPES = ("reader", "analyst", "admin")
@@ -40,6 +45,7 @@ RESERVED_DISPLAY_NAMES = frozenset({"before accounts"})
 
 RELATIVE_FOLDER = "the account store's folder must be an absolute path"
 _JOINERS = "\u200c\u200d"  # needed to spell Persian and other scripts; kept in names
+_LOG = logging.getLogger(__name__)
 
 
 class StoreError(ValueError):
@@ -255,6 +261,8 @@ def _apply_migration(db: sqlite3.Connection, version: int) -> None:
         if _schema_version(db) >= version:
             return
         db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        if version == _BACKUP_BEFORE_VERSION:
+            _backup_before_destructive(db)
         db.executescript(MIGRATIONS[version - 1])
         db.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
@@ -293,6 +301,262 @@ def _check_made_here(db: sqlite3.Connection, path: Path) -> None:
             f"the account store {path} at schema version {version} was made by another build"
             " whose migrations differ from this one's: open it with the build that made it"
         )
+
+
+_BACKUP_BEFORE_VERSION = 4
+_BACKUP_MISMATCH = (
+    "the account store has an earlier copy named accounts.db.before-v4 that is not a private"
+    " regular file matching it: move that old copy aside and start again"
+)
+_BACKUP_NOT_STANDALONE = (
+    "the account store has an earlier copy named accounts.db.before-v4 that uses WAL or a"
+    " journal sidecar instead of a standalone SQLite file: move that old copy aside and"
+    " start again"
+)
+
+
+def _dump(db: sqlite3.Connection) -> str:
+    """Return SQLite's canonical SQL text dump of `db` for exact content comparison."""
+    return "\n".join(db.iterdump())
+
+
+def _posix_open_flags() -> int:
+    if _IS_WINDOWS:
+        return 0
+    return (
+        int(getattr(os, "O_NOFOLLOW", 0))
+        | int(getattr(os, "O_NONBLOCK", 0))
+        | int(getattr(os, "O_CLOEXEC", 0))
+    )
+
+
+def _fsync_path(
+    path: Path,
+    *,
+    expected_id: tuple[int, int] | None = None,
+    mode: int | None = None,
+    mismatch: str = _BACKUP_MISMATCH,
+) -> None:
+    """Flush `path`'s data to disk without following symlinks on POSIX."""
+    # Windows needs write access to flush a file; elsewhere read-only is enough.
+    flags = os.O_RDWR if _IS_WINDOWS else os.O_RDONLY
+    flags |= int(getattr(os, "O_BINARY", 0)) | _posix_open_flags()
+    descriptor = os.open(path, flags)
+    try:
+        info = os.fstat(descriptor)
+        wrong_id = expected_id is not None and (info.st_dev, info.st_ino) != expected_id
+        wrong_owner = not _IS_WINDOWS and info.st_uid != os.geteuid()
+        if not stat.S_ISREG(info.st_mode) or wrong_id or wrong_owner:
+            raise StoreError(mismatch)
+        if mode is not None and not _IS_WINDOWS and hasattr(os, "fchmod"):
+            os.fchmod(descriptor, mode)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _check_backup_stat(info: os.stat_result, live_dev_ino: tuple[int, int]) -> None:
+    """Verify `info` describes a regular file distinct from `live` (and private on POSIX)."""
+    if not stat.S_ISREG(info.st_mode) or (info.st_dev, info.st_ino) == live_dev_ino:
+        raise StoreError(_BACKUP_MISMATCH)
+    if not _IS_WINDOWS and (info.st_mode & _OTHERS_ANY or info.st_uid != os.geteuid()):
+        raise StoreError(_BACKUP_MISMATCH)
+
+
+def _check_existing_backup_file(live: Path, backup: Path) -> tuple[int, int]:
+    """Validate `backup` via `lstat` (and Linux ACLs) and return `live`'s `(st_dev, st_ino)`."""
+    info = backup.lstat()
+    live_info = live.stat()
+    if not stat.S_ISREG(live_info.st_mode):
+        raise StoreError(_BACKUP_MISMATCH)
+    live_dev_ino = (live_info.st_dev, live_info.st_ino)
+    _check_backup_stat(info, live_dev_ino)
+    if not _IS_WINDOWS and sys.platform.startswith("linux"):
+        _check_no_acl(backup, "the earlier copy of the account store", follow_symlinks=False)
+    return live_dev_ino
+
+
+def _copy_backup_to_temp(
+    backup: Path, live_dev_ino: tuple[int, int], destination: Path
+) -> tuple[int, int]:
+    """Copy `backup` to `destination` without following symlinks, returning `(st_dev, st_ino)`."""
+    flags = os.O_RDONLY | int(getattr(os, "O_BINARY", 0)) | _posix_open_flags()
+    descriptor = os.open(backup, flags)
+    try:
+        info = os.fstat(descriptor)
+        _check_backup_stat(info, live_dev_ino)
+        backup_id = (info.st_dev, info.st_ino)
+        with os.fdopen(descriptor, "rb") as source:
+            descriptor = -1
+            header = source.read(100)
+            if len(header) < 100 or header[:16] != b"SQLite format 3\x00":
+                raise StoreError(_BACKUP_MISMATCH)
+            if 2 in header[18:20]:
+                raise StoreError(_BACKUP_NOT_STANDALONE)
+            if header[18:20] != b"\x01\x01":
+                raise StoreError(_BACKUP_MISMATCH)
+            dst_flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | int(getattr(os, "O_BINARY", 0))
+            dst_fd = os.open(destination, dst_flags | _posix_open_flags(), 0o600)
+            try:
+                with os.fdopen(dst_fd, "wb") as sink:
+                    dst_fd = -1
+                    sink.write(header)
+                    shutil.copyfileobj(source, sink)
+            finally:
+                if dst_fd >= 0:
+                    os.close(dst_fd)
+        return backup_id
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def _accept_existing_backup(live: Path, backup: Path, db: sqlite3.Connection) -> tuple[int, int]:
+    """Accept `backup` only when it is a standalone, private regular file matching `db`."""
+    try:
+        live_dev_ino = _check_existing_backup_file(live, backup)
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = backup.with_name(backup.name + suffix)
+            if sidecar.exists(follow_symlinks=False) or sidecar.is_symlink():
+                raise StoreError(_BACKUP_NOT_STANDALONE)
+        with tempfile.TemporaryDirectory(dir=backup.parent) as tmpdir:
+            snapshot = Path(tmpdir) / "backup.db"
+            backup_id = _copy_backup_to_temp(backup, live_dev_ino, snapshot)
+            with closing(
+                sqlite3.connect(f"{snapshot.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
+            ) as copy:
+                mode = copy.execute("PRAGMA journal_mode").fetchone()
+                if mode is None or str(mode[0]).lower() != "delete":
+                    raise StoreError(_BACKUP_NOT_STANDALONE)
+                same = _dump(copy) == _dump(db)
+    except (OSError, sqlite3.Error):
+        raise StoreError(_BACKUP_MISMATCH) from None
+    if not same:
+        raise StoreError(_BACKUP_MISMATCH)
+    return backup_id
+
+
+_COPY_FAILED = "the account store could not be copied before its upgrade, so it was not upgraded"
+
+
+def _copy_error(exc: Exception) -> StoreError:
+    """Wrap a copy failure without exposing file paths or OS error details."""
+    return StoreError(f"{_COPY_FAILED}: {exc.__class__.__name__}")
+
+
+def _copy_live_store(live: Path, destination: sqlite3.Connection) -> None:
+    """Copy the committed pre-v4 store via a second read-only connection into `destination`
+    in DELETE journal mode, verifying the store is still at the expected pre-v4 schema."""
+    with closing(
+        sqlite3.connect(f"{live.as_uri()}?mode=ro", uri=True, timeout=_BUSY_SECONDS)
+    ) as source:
+        source.row_factory = sqlite3.Row
+        before = _BACKUP_BEFORE_VERSION - 1
+        if _made_by(source) != (before, scripts_hash(before)):
+            raise StoreError("the account store changed during its upgrade: open it again")
+        source.backup(destination)
+    mode = destination.execute("PRAGMA journal_mode=DELETE").fetchone()
+    if mode is None or str(mode[0]).lower() != "delete":
+        found = repr(mode[0]) if mode is not None else "unknown"
+        raise StoreError(
+            f"{_COPY_FAILED}: expected DELETE journal mode for a standalone copy, got {found}"
+        )
+
+
+def _unlink_quiet(target: Path) -> None:
+    try:
+        target.unlink(missing_ok=True)
+    except OSError as exc:
+        _LOG.warning("could not remove staged backup %s (%s)", target.name, exc.__class__.__name__)
+
+
+def _create_staged_backup(staged: Path) -> tuple[int, int]:
+    """Create an exclusive staging file (mode 0o600 on POSIX) and return its `(st_dev, st_ino)`."""
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | _posix_open_flags()
+    try:
+        descriptor = os.open(staged, flags, 0o600)
+    except OSError as exc:
+        raise _copy_error(exc) from None
+    try:
+        try:
+            info = os.fstat(descriptor)
+        finally:
+            os.close(descriptor)
+        return (info.st_dev, info.st_ino)
+    except OSError as exc:
+        _unlink_quiet(staged)
+        raise _copy_error(exc) from None
+
+
+def _checked_live_mode(live: Path) -> int | None:
+    """Return `live`'s private mode masked to `0o600` on POSIX, or `None` on Windows."""
+    live_info = live.lstat()
+    if not stat.S_ISREG(live_info.st_mode):
+        raise _copy_error(StoreError("live store is not a regular file"))
+    if _IS_WINDOWS:
+        return None
+    if live_info.st_uid != os.geteuid() or live_info.st_mode & _OTHERS_ANY:
+        raise _copy_error(StoreError("live store is not private"))
+    return live_info.st_mode & 0o600
+
+
+def _cleanup_staged(staged: Path) -> None:
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        _unlink_quiet(staged.with_name(staged.name + suffix))
+
+
+def _main_db_file(db: sqlite3.Connection) -> Path | None:
+    """Return the path of `db`'s `main` database file, or `None` if in-memory."""
+    for row in db.execute("PRAGMA database_list"):
+        if row[1] == "main":
+            filename = str(row[2] or "")
+            return None if not filename or filename == ":memory:" else Path(filename)
+    return None
+
+
+def _backup_before_destructive(db: sqlite3.Connection) -> None:
+    """Under the write lock, ensure a durable standalone `accounts.db.before-v4` copy exists
+    before migration 4 drops passcodes; skip in-memory or empty stores.
+
+    An existing copy is accepted and flushed only if it is private, standalone, and matches
+    `db`. Otherwise the store is copied to a staging file with `live`'s mode and hard-linked
+    into place so an existing copy is never overwritten. Raises StoreError on mismatch or
+    copy failure so migration 4 does not run."""
+    live = _main_db_file(db)
+    if live is None:
+        return  # in-memory store: no file to lose
+    counts = (
+        db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0],
+        db.execute("SELECT COUNT(*) FROM passcodes").fetchone()[0],
+    )
+    if not any(counts):
+        return  # a store with no accounts or passcodes (a fresh install) has nothing to lose
+    backup = live.with_name(f"{live.name}.before-v{_BACKUP_BEFORE_VERSION}")
+    try:
+        if backup.exists(follow_symlinks=False) or backup.is_symlink():
+            backup_id = _accept_existing_backup(live, backup, db)
+            _fsync_path(backup, expected_id=backup_id)
+            platform_io.fsync_directory(backup.parent)
+            return
+    except OSError as exc:
+        raise _copy_error(exc) from None
+    staged = backup.with_name(f".{backup.name}-{os.getpid()}-{time.monotonic_ns()}.tmp")
+    staged_id = _create_staged_backup(staged)
+    try:
+        with closing(sqlite3.connect(staged, timeout=_BUSY_SECONDS)) as destination:
+            _copy_live_store(live, destination)
+        mode = _checked_live_mode(live)
+        _fsync_path(staged, expected_id=staged_id, mode=mode, mismatch=_COPY_FAILED)
+        try:
+            os.link(staged, backup)
+        except FileExistsError:
+            backup_id = _accept_existing_backup(live, backup, db)
+            _fsync_path(backup, expected_id=backup_id)
+        platform_io.fsync_directory(backup.parent)
+    except (OSError, sqlite3.Error) as exc:
+        raise _copy_error(exc) from None
+    finally:
+        _cleanup_staged(staged)
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -367,12 +631,12 @@ def _create_folder(folder: Path) -> None:
         folder.chmod(0o700)  # the umask may have cleared bits from the mkdir mode, never added
 
 
-def _has_acl(target: Path) -> bool:
+def _has_acl(target: Path, *, follow_symlinks: bool = True) -> bool:
     """On Linux, whether `target` carries a POSIX ACL (an extended attribute)."""
     if not sys.platform.startswith("linux"):  # also lets mypy see listxattr, a Linux-only call
         return False
     try:
-        names = os.listxattr(target)
+        names = os.listxattr(target, follow_symlinks=follow_symlinks)
     except OSError as exc:
         if exc.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
             # The filesystem has no extended attributes, so it cannot carry a POSIX ACL: this is
@@ -408,8 +672,8 @@ def _check_windows_folder(folder: Path) -> None:
         )
 
 
-def _check_no_acl(target: Path, label: str) -> None:
-    if _has_acl(target):
+def _check_no_acl(target: Path, label: str, *, follow_symlinks: bool = True) -> None:
+    if _has_acl(target, follow_symlinks=follow_symlinks):
         raise StoreError(f"{label} {target} carries an access-control list; {_REMEDY}")
 
 
@@ -434,12 +698,12 @@ def open_db(folder: Path, *, create: bool = True) -> sqlite3.Connection:
     if not _IS_WINDOWS:
         _check_private(folder, "the account store's folder")
         if sys.platform.startswith("linux"):
-            _check_no_acl(folder, "the account store's folder")
+            _check_no_acl(folder, "the account store's folder", follow_symlinks=True)
         if create:
             _create_file(path)
         _check_private(path, "the account store")
         if sys.platform.startswith("linux"):
-            _check_no_acl(path, "the account store")
+            _check_no_acl(path, "the account store", follow_symlinks=True)
     if create:
         db = sqlite3.connect(path, timeout=_BUSY_SECONDS)
     else:
@@ -680,7 +944,8 @@ def _require_enabled_admin(db: sqlite3.Connection, actor_id: int) -> None:
 
 def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_admin: bool) -> None:
     target = db.execute(
-        "SELECT profile_type, disabled, passcode_set_at FROM accounts WHERE id=?", (account_id,)
+        "SELECT profile_type, disabled, identity_key, passcode_set_at FROM accounts WHERE id=?",
+        (account_id,),
     ).fetchone()
     if target is None:
         raise Missing(f"no account {account_id}")
@@ -688,13 +953,15 @@ def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_a
         removes_admin
         and target["profile_type"] == "admin"
         and not bool(target["disabled"])
-        and target["passcode_set_at"] is not None
+        and (target["passcode_set_at"] is not None or target["identity_key"] == LOCAL_IDENTITY_KEY)
     )
     if not loses_sign_in_admin:
         return
     enabled_admins = db.execute(
         "SELECT COUNT(*) FROM accounts"
-        " WHERE profile_type='admin' AND disabled=0 AND passcode_set_at IS NOT NULL"
+        " WHERE profile_type='admin' AND disabled=0"
+        " AND (passcode_set_at IS NOT NULL OR identity_key=?)",
+        (LOCAL_IDENTITY_KEY,),
     ).fetchone()[0]
     if enabled_admins == 1:
         raise LastAdmin("keep at least one enabled Admin")

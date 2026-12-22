@@ -395,17 +395,18 @@ def test_interrupt_purges_revocation_reported_during_join(
     try:
         with pytest.raises(KeyboardInterrupt) as raised:
             _run_revocation_case(tmp_path, out, executor)
+        if shutdown == "stalled_write":
+            assert purge_calls == [out]
+            _assert_incomplete_purge(out, raised.value)
     finally:
         resume.set()
         for peer in peers:
             peer.join(5)
             assert not peer.is_alive()
     assert raised.value is expected
-    assert purge_calls == [out]
-    if shutdown == "stalled_write":
-        _assert_incomplete_purge(out, raised.value)
-        return
+    assert purge_calls == ([out, out] if shutdown == "stalled_write" else [out])
     assert not list(out.glob("requests/CP-1/*/1.request.json"))
+    assert not list(out.glob("requests/CP-1A/*/1.request.json"))
     assert not list(out.glob("requests/CP-1A/*/1.response.md"))
     assert not list(out.glob("live/raw/*.json"))
     assert len(list(out.glob("live/modules/*/0.response.json"))) == 2  # CP-0 and revoked stub
@@ -421,11 +422,9 @@ def _assert_incomplete_purge(out: Path, interrupt: KeyboardInterrupt) -> None:
         "module join incomplete: interrupted during shutdown",
         "revocation purge incomplete: artifact writes did not drain",
     ]
-    (raw,) = out.glob("live/raw/*-0.json")
-    assert json.loads(raw.read_text()) == {}
-    peer = out / "live" / "modules" / raw.stem.removesuffix("-0")
-    assert (peer / "invocation.json").exists() and not (peer / "0.response.json").exists()
-    assert not list(out.glob("requests/CP-1A/*/1.response.md"))
+    assert not list(out.glob("requests/CP-1/*/1.request.json"))
+    assert list(out.glob("requests/CP-1A/*/1.request.json"))
+    assert len(list(out.glob("live/modules/*/invocation.json"))) == 2
 
 
 def test_revocation_detected_after_second_interrupt_purges_unpublished_request(
