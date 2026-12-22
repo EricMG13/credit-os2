@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
+from datetime import UTC, datetime
 
 from test_coverage_idor_http_answer_key import _Client
 from test_iq_chat_http_wiring import IQ, Case
@@ -104,6 +105,20 @@ def test_draft_lookup_checks_owner_fork_and_state(iq_service: Callable[..., Case
         db.execute("UPDATE iq_run_drafts SET state='queued', rev=rev+1 WHERE id=?", (did,))
         chat.archive(db, parent)
     assert case.raw("GET", path, who="admin")[:2] == _NOT_FOUND
+
+
+def test_draft_lookup_inherits_raised_session_label(iq_service: Callable[..., Case]) -> None:
+    case = iq_service()
+    parent = _new_session(case)
+    request = {"issuerKey": "id:xp", "purpose": "earnings_update"}
+    status, draft, _ = case.call("POST", f"/sessions/{parent}/run-drafts", request, who="admin")
+    assert (status, draft["label"]) == (201, "public")
+
+    with ChatStore(case.folder).write() as db:
+        assert chat.raise_label(db, parent, now=datetime.now(UTC))
+
+    status, body, _ = case.call("GET", f"/run-drafts/{draft['id']}", who="admin")
+    assert (status, body["label"]) == (200, "private")
 
 
 def test_draft_lookup_refuses_failed_fork(iq_service: Callable[..., Case]) -> None:

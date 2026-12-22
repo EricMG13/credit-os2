@@ -541,7 +541,8 @@ def _get_draft(deps: Deps, acct: Account, sub: str, method: str) -> http_base.Re
     if draft is None or not _SID_RX.fullmatch(draft[1]):
         raise _e("not_found")
     query = (
-        "SELECT d.id, d.session_id, d.issuer_key, d.issuer_name, d.purpose, d.label, d.state "
+        "SELECT d.id, d.session_id, d.issuer_key, d.issuer_name, d.purpose, d.label, d.state, "
+        "s.label AS session_label "
         "FROM iq_run_drafts d JOIN sessions s ON s.id = d.session_id "
         "WHERE d.id = ? AND d.owner_id = ? AND s.owner_id = ? AND s.state = 'open' "
         "AND d.state IN ('draft', 'queued')"
@@ -557,7 +558,11 @@ def _get_draft(deps: Deps, acct: Account, sub: str, method: str) -> http_base.Re
                 "issuerKey": row["issuer_key"],
                 "issuerName": row["issuer_name"],
                 "purpose": row["purpose"],
-                "label": row["label"],
+                "label": (
+                    "private"
+                    if row["session_label"] != "public" or row["label"] != "public"
+                    else "public"
+                ),
                 "state": row["state"],
             },
         )
