@@ -235,10 +235,29 @@ def test_windows_legacy_path(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("relative", ["requests", "requests/CP-0"])
-def test_seal_refuses_linked_ancestor(tmp_path: Path, capsys: Capture, relative: str) -> None:
+def test_launch_refuses_linked_request_dir(tmp_path: Path, capsys: Capture, relative: str) -> None:
     argv = host.host_argv(tmp_path, "--modules", "CP-1", "--no-library")
     (outside := tmp_path / "outside").mkdir()
     (link := tmp_path / "out" / relative).parent.mkdir(parents=True)
     link.symlink_to(outside, target_is_directory=True)
-    _assert_stopped(host.launch(argv, capsys), "signal_authority_symlink")
+    step = host.launch(argv, capsys)
+    assert step.code == 2, step.err
+    assert f"{link.name} is a linked request folder" in step.err
+    assert not list(outside.iterdir())
+
+
+def test_seal_writer_refuses_linked_attempt_dir(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    run = tmp_path / "run"
+    attempt = run / "requests" / "CP-0" / "fingerprint"
+    attempt.parent.mkdir(parents=True)
+    (outside := tmp_path / "outside").mkdir()
+    attempt.symlink_to(outside, target_is_directory=True)
+    put_inside = Mock(wraps=cpos._put_inside)
+    monkeypatch.setattr(cpos, "_put_inside", put_inside)
+
+    with pytest.raises(hc.SignalAuthorityRevoked, match="^signal_authority_symlink$"):
+        cpos._put_attempt_authority(
+            run, attempt / "1.signal_authority.json", key.EMPTY_AUTHORITY_BYTES
+        )
+    put_inside.assert_not_called()
     assert not list(outside.iterdir())
