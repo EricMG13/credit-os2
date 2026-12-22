@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 from test_credit_snapshot_model_review import Built, computed
 from test_sweep_backend_addback_units import _bridge_in
@@ -24,10 +26,8 @@ _UNKNOWN_UNIT_INPUTS = [
 ]
 
 
-def _cell(block, row, column, kind, text, *, section=None, row_key=None):
-    return snap.SnapshotCell(
-        "Model", block, row, column, kind, text, section=section, row_key=row_key
-    )
+def _cell(block, row, column, kind, text):
+    return snap.SnapshotCell("Model", block, row, column, kind, text)
 
 
 def _cell_map(blocks):
@@ -100,18 +100,24 @@ def test_source_add_clears_dash_blank_and_gap_units(unit_spec):
             "Model",
             "Financials",
             (
-                _cell("Financials", "Revenue", "FY2025", snap.COPIED, "1000.0", section=t44),
-                _cell("Financials", "Revenue", "Unit", *unit_spec, section=t44),
-                _cell(
-                    "Financials", "EBITDA (Reported)", "FY2025", snap.COPIED, "308.0", section=t44
+                dataclasses.replace(
+                    _cell("Financials", "Revenue", "FY2025", snap.COPIED, "1000.0"),
+                    section=t44,
                 ),
-                _cell("Financials", "EBITDA (Reported)", "Unit", *unit_spec, section=t44),
-                _cell(
-                    "Financials",
-                    "EBITDA (Reported)",
-                    "Unit",
-                    snap.COPIED,
-                    "GBP millions",
+                dataclasses.replace(
+                    _cell("Financials", "Revenue", "Unit", *unit_spec),
+                    section=t44,
+                ),
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "FY2025", snap.COPIED, "308.0"),
+                    section=t44,
+                ),
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "Unit", *unit_spec),
+                    section=t44,
+                ),
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "Unit", snap.COPIED, "GBP millions"),
                     section=t44,
                 ),
             ),
@@ -131,23 +137,30 @@ def test_source_read_pro_forma_clears_dash_unit_and_avoids_cover_clash(unit_spec
     axis = model_blocks._ModelAxis(("PF LTM",), {})
     t44 = "T4.4 Income Statement"
     pf = "Pro forma interest and cover"
-    pf_cells = [_cell(pf, "Pro forma interest", "PF LTM", snap.COPIED, "50.0", section=pf)]
+    pf_cells = [
+        dataclasses.replace(
+            _cell(pf, "Pro forma interest", "PF LTM", snap.COPIED, "50.0"),
+            section=pf,
+        ),
+    ]
     if unit_spec is not None:
-        pf_cells.append(_cell(pf, "Pro forma interest", "Reporting unit", *unit_spec, section=pf))
+        pf_cells.append(
+            dataclasses.replace(
+                _cell(pf, "Pro forma interest", "Reporting unit", *unit_spec),
+                section=pf,
+            )
+        )
     found = {
         ("Model", "Financials"): snap.Block(
             "Model",
             "Financials",
             (
-                _cell(
-                    "Financials", "EBITDA (Reported)", "PF LTM", snap.COPIED, "200.0", section=t44
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "PF LTM", snap.COPIED, "200.0"),
+                    section=t44,
                 ),
-                _cell(
-                    "Financials",
-                    "EBITDA (Reported)",
-                    "Unit",
-                    snap.COPIED,
-                    "GBP millions",
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "Unit", snap.COPIED, "GBP millions"),
                     section=t44,
                 ),
             ),
@@ -179,52 +192,47 @@ def test_source_register_rows_clears_dash_blank_and_gap_units(unit_spec):
     t44 = "T4.4 Income Statement"
     row_key = ("AB-1", "", 1)
     reg_cells = [
-        _cell(
-            "EBITDA adjustments",
-            "Restructuring costs",
-            "FY2025",
-            snap.COPIED,
-            "20.0",
+        dataclasses.replace(
+            _cell("EBITDA adjustments", "Restructuring costs", "FY2025", snap.COPIED, "20.0"),
             row_key=row_key,
         ),
-        _cell(
-            "EBITDA adjustments",
-            "Restructuring costs",
-            "FY2025 linked realization",
-            snap.COPIED,
-            "realised",
+        dataclasses.replace(
+            _cell(
+                "EBITDA adjustments",
+                "Restructuring costs",
+                "FY2025 linked realization",
+                snap.COPIED,
+                "realised",
+            ),
             row_key=row_key,
         ),
     ]
     if unit_spec is not None:
         reg_cells.append(
-            _cell("EBITDA adjustments", "Restructuring costs", "Unit", *unit_spec, row_key=row_key)
+            dataclasses.replace(
+                _cell("EBITDA adjustments", "Restructuring costs", "Unit", *unit_spec),
+                row_key=row_key,
+            )
         )
     found = {
         ("Model", "Financials"): snap.Block(
             "Model",
             "Financials",
             (
-                _cell(
-                    "Financials", "EBITDA (Reported)", "FY2025", snap.COPIED, "308.0", section=t44
-                ),
-                _cell(
-                    "Financials",
-                    "EBITDA (Reported)",
-                    "Unit",
-                    snap.COPIED,
-                    "GBP millions",
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "FY2025", snap.COPIED, "308.0"),
                     section=t44,
                 ),
-                _cell(
-                    "Financials", "EBITDA (Adjusted)", "FY2025", snap.COPIED, "328.0", section=t44
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "Unit", snap.COPIED, "GBP millions"),
+                    section=t44,
                 ),
-                _cell(
-                    "Financials",
-                    "EBITDA (Adjusted)",
-                    "Unit",
-                    snap.COPIED,
-                    "GBP millions",
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Adjusted)", "FY2025", snap.COPIED, "328.0"),
+                    section=t44,
+                ),
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Adjusted)", "Unit", snap.COPIED, "GBP millions"),
                     section=t44,
                 ),
             ),
@@ -245,20 +253,20 @@ def test_source_register_rows_clears_dash_blank_and_gap_units(unit_spec):
             "EBITDA adjustments",
             tuple(reg_cells[:2])
             + (
-                _cell(
-                    "EBITDA adjustments",
-                    "Restructuring costs",
-                    "Unit",
-                    snap.COPIED,
-                    "GBP millions",
+                dataclasses.replace(
+                    _cell(
+                        "EBITDA adjustments",
+                        "Restructuring costs",
+                        "Unit",
+                        snap.COPIED,
+                        "GBP millions",
+                    ),
                     row_key=row_key,
                 ),
             ),
         )
     }
-    assert [row.unit for row in model._Source(with_unit, axis)._register_rows()] == [
-        "GBP millions"
-    ]
+    assert [row.unit for row in model._Source(with_unit, axis)._register_rows()] == ["GBP millions"]
 
 
 @pytest.mark.parametrize("unit_spec", _UNKNOWN_UNIT_INPUTS)
@@ -269,12 +277,14 @@ def test_source_bridge_clears_dash_blank_and_gap_units(unit_spec):
     bridge_cells = [
         _cell("EBITDA bridge", "Reported EBITDA", "Bridge", snap.COPIED, "308.0"),
         _cell("EBITDA bridge", "Restructuring costs", "Bridge", snap.COPIED, "20.0"),
-        _cell(
-            "EBITDA bridge",
-            "Restructuring costs",
-            "Add-back status",
-            snap.COPIED,
-            "realised",
+        dataclasses.replace(
+            _cell(
+                "EBITDA bridge",
+                "Restructuring costs",
+                "Add-back status",
+                snap.COPIED,
+                "realised",
+            ),
             row_key=row_key,
         ),
         _cell("EBITDA bridge", "Structuring EBITDA", "Bridge", snap.COMPUTED, "328.0"),
@@ -291,26 +301,20 @@ def test_source_bridge_clears_dash_blank_and_gap_units(unit_spec):
             "Model",
             "Financials",
             (
-                _cell(
-                    "Financials", "EBITDA (Reported)", "FY2025", snap.COPIED, "308.0", section=t44
-                ),
-                _cell(
-                    "Financials",
-                    "EBITDA (Reported)",
-                    "Unit",
-                    snap.COPIED,
-                    "GBP millions",
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "FY2025", snap.COPIED, "308.0"),
                     section=t44,
                 ),
-                _cell(
-                    "Financials", "EBITDA (Adjusted)", "FY2025", snap.COPIED, "328.0", section=t44
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Reported)", "Unit", snap.COPIED, "GBP millions"),
+                    section=t44,
                 ),
-                _cell(
-                    "Financials",
-                    "EBITDA (Adjusted)",
-                    "Unit",
-                    snap.COPIED,
-                    "GBP millions",
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Adjusted)", "FY2025", snap.COPIED, "328.0"),
+                    section=t44,
+                ),
+                dataclasses.replace(
+                    _cell("Financials", "EBITDA (Adjusted)", "Unit", snap.COPIED, "GBP millions"),
                     section=t44,
                 ),
             ),
