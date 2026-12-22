@@ -28,8 +28,13 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
   const restoreSearchFocus = useEffectEvent(() => {
     const focus = document.activeElement;
     const form = input.current?.form;
-    if (focus === trigger.current || form?.contains(focus) || (form && focus === document.body))
+    if (
+      focus === trigger.current ||
+      form?.contains(focus) ||
+      (form && state === "saving" && focus === document.body)
+    ) {
       searchInputRef?.current?.focus();
+    }
   });
   useLayoutEffect(() => {
     mounted.current = true;
@@ -68,6 +73,7 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
   return state !== "idle" && state !== "closed" ? (
     <form
       onSubmit={save}
+      noValidate
       className="flex min-w-0 flex-wrap items-center gap-1"
       onKeyDownCapture={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing || state === "saving") return;
@@ -92,7 +98,9 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
         type="button"
         className="cs-util-btn"
         disabled={state === "saving"}
-        onClick={() => setState("closed")}
+        onClick={() => {
+          setState("closed");
+        }}
       >
         Cancel
       </button>
@@ -106,7 +114,9 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
       className="cs-util-btn min-w-0"
       aria-label={inline ? "Rename chat" : undefined}
       title="Rename chat"
-      onClick={() => setState("edit")}
+      onClick={() => {
+        setState("edit");
+      }}
     >
       <span className="truncate">{inline ? "Rename" : title}</span>
     </button>
@@ -178,7 +188,9 @@ export function SessionSidebar(p: {
         aria-label="Search chats"
         className="cs-util-btn"
         placeholder="Search chats"
-        onChange={(event) => setSearch(event.target.value)}
+        onChange={(event) => {
+          setSearch(event.target.value);
+        }}
       />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
         {error && <p role="alert">Could not load chats.</p>}

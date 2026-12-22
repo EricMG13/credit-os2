@@ -86,9 +86,11 @@ it("restores search focus when a saved title no longer matches", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Rename chat" }));
   const input = screen.getByRole("textbox");
   const save = screen.getByRole("button", { name: "Save" });
-  fireEvent.change(input, { target: { value: "  " } });
-  fireEvent.click(save);
-  expect(screen.getByRole("alert")).toHaveTextContent("Enter a chat title.");
+  for (const value of ["", "  "]) {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.click(save);
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a chat title.");
+  }
   fireEvent.change(input, { target: { value: "New" } });
   save.focus();
   fireEvent.click(save);
@@ -98,6 +100,24 @@ it("restores search focus when a saved title no longer matches", async () => {
   fireEvent.click(save);
   expect(await screen.findByText("No matching chats.")).toBeVisible();
   expect(search).toHaveFocus();
+});
+
+it("leaves focus alone when a reload removes a blurred rename form", async () => {
+  const row = { ...session, title: "Old", createdAt: new Date().toISOString() };
+  vi.spyOn(api, "listSessions")
+    .mockResolvedValueOnce({ sessions: [row] })
+    .mockResolvedValue({ sessions: [] });
+  const p = { open: true, session: null, ...sidebarActions() };
+  const { rerender } = render(<SessionSidebar {...p} />);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Old" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Rename chat" }));
+  const input = screen.getByRole("textbox");
+  expect(input).toHaveFocus();
+  input.blur();
+  expect(document.body).toHaveFocus();
+  rerender(<SessionSidebar {...p} refreshKey={1} />);
+  expect(await screen.findByText("No matching chats.")).toBeVisible();
+  expect(document.body).toHaveFocus();
 });
 
 it("discards a pending rename when switching chats mid-edit", async () => {
@@ -177,13 +197,19 @@ it("opens inspector tabs, detects existing activity, and groups report links", a
   expect(screen.getAllByRole("link")).toHaveLength(1);
   fireEvent.click(source);
   expect(p.onNavigate).toHaveBeenCalledWith("/report/Run%201");
-  const context = { ...session, memoryNotice: { activeCount: 1, privatePartExists: false } };
+  const context = {
+    ...session,
+    memoryNotice: { activeCount: 1, privatePartExists: false },
+    adminReads: [{ name: "Alex", at: "2026-12-22T09:00:00Z", reason: "Access review" }],
+  };
   render(<button type="button">Open</button>);
   const current = screen.getByRole("button", { name: "Open" });
   rerender(<InspectorPane {...p} tab="context" session={context} returnFocusRef={{ current }} />);
   fireEvent.click(screen.getByRole("link", { name: "Memory" }));
   expect(p.onNavigate).toHaveBeenLastCalledWith("/iq/memory");
   expect(screen.getByText(/1 active entry/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Admin reads", level: 3 })).toBeVisible();
+  expect(screen.getByRole("list", { name: "Admin reads" })).toHaveTextContent("Access review");
   fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
   expect(p.onClose).toHaveBeenCalledOnce();
   expect(current).toHaveFocus();
