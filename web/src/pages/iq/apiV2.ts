@@ -68,7 +68,7 @@ type ChainHead = {
   thesisVersionId: number | null;
   evidenceOutcome: EvidenceOutcome;
 };
-type StepBase = { idx: number; skillId: string; dependsOn: readonly number[] };
+type StepBase = { idx: number; skillId: string; dependsOn: readonly number[]; topicLabel?: string };
 export type ChainPlanReply = ChainHead & {
   holdPercent: string | null;
   fitsBudget: boolean;
@@ -85,11 +85,17 @@ export type ChainReply = ChainHead & {
 export type RunDraftReply = {
   id: string;
   sessionId: string;
+  issuerKey?: string;
   issuerName: string;
   purpose: string;
   label: "public" | "private" | null;
   state: "draft" | "queued" | "running" | "stopped" | "ready";
   deepLink: string;
+};
+export type AuthorizedRunDraft = Pick<RunDraftReply, "id" | "issuerName" | "purpose"> & {
+  issuerKey: string;
+  label: "public" | "private";
+  state: "draft" | "queued";
 };
 type ChainReq = {
   skills: readonly string[];
@@ -120,3 +126,11 @@ export const createRunDraft = (s: string, b: { issuerKey: string; purpose: strin
   post<RunDraftReply>(u(s, "run-drafts"), b);
 export const listRunDrafts = (s: string, signal?: AbortSignal) =>
   call<{ drafts: RunDraftReply[] }>(u(s, "run-drafts"), { signal });
+export async function getRunDraft(
+  draftId: string,
+  signal?: AbortSignal,
+): Promise<AuthorizedRunDraft> {
+  return call<AuthorizedRunDraft>(`/connected/iq/run-drafts/${encodeURIComponent(draftId)}`, {
+    signal,
+  });
+}

@@ -44,6 +44,7 @@ import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
 import { TextLink } from "../run/TextLink";
+import { getRunDraft } from "../iq/apiV2";
 import { carryAccepted } from "./start/limits";
 import { CUSTOM, CUSTOM_EFFORTS, OFFERED } from "./start/customSelection";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
@@ -94,10 +95,12 @@ import {
   FILINGS_LEFT,
   refusedUnread,
   startingContext,
+  startingDraftContext,
   carriedLegal,
   carriedModules,
   noteIndex,
   FROM_REFUSAL,
+  DRAFT_REFUSAL,
 } from "./start/intake";
 import {
   type FieldKey,
@@ -131,16 +134,19 @@ function useIntakeIdentityState(
   initial?: { run: string; prior: PriorInputs },
   warning?: string,
   initialIssuer?: string,
+  draftContext?: Context,
 ) {
   const [copy, setCopy] = useState(initial);
   const [step, setStep] = useState<FormStep>("documents");
   const [purposeChosen, setPurposeChosen] = useState(false);
   const [priorNote, setPriorNote] = useState(initial?.prior.error || warning || "");
   const [context, setContext] = useState<Context>(() =>
-    startingContext(template, initial?.prior, initialIssuer),
+    draftContext ?? startingContext(template, initial?.prior, initialIssuer),
   );
   const [purposeTouched, setPurposeTouched] = useState(Boolean(initial?.prior.context));
-  const [customSlug, setCustomSlug] = useState(initial?.prior.issuer_id);
+  const [customSlug, setCustomSlug] = useState(
+    initial?.prior.issuer_id ?? (draftContext?.identity.issuer_id || undefined),
+  );
   // The ID the review settled for a typed name whose usual ID another issuer already holds.
   const [settledSlug, setSettledSlug] = useState<SettledSlug>();
   const [newestOverride, setNewestOverride] = useState<string>();
@@ -279,22 +285,44 @@ export function StartRun({
   navigate,
   from,
   initialIssuer,
+  draftId,
+  draftPurpose,
   signIn = false,
 }: {
   mode: Mode;
   navigate: (path: string) => void;
   from?: string;
   initialIssuer?: string;
+  draftId?: string;
+  draftPurpose?: string;
   signIn?: boolean;
 }) {
   useEffect(() => {
     document.title = "Start a run — Credit OS";
   }, []);
+  const query = new URLSearchParams(window.location.search);
+  const requestedDraft = draftId ?? query.get("draft");
+  // The URL's purpose distinguishes navigations. Only the authorized response seeds the form.
+  const requestedPurpose = draftPurpose ?? query.get("purpose");
   const load = useCallback(
     async (signal: AbortSignal) => {
       const runOptions = await getContext(signal, signIn);
-      if (signal.aborted || !from || (signIn && runOptions.runAccess?.can_prepare === false))
+      if (signal.aborted || (signIn && runOptions.runAccess?.can_prepare === false))
         return runOptions;
+      if (from === undefined) {
+        if (requestedDraft === null) return runOptions;
+        const draft = requestedDraft
+          ? await getRunDraft(requestedDraft, signal).catch(() => undefined)
+          : undefined;
+        const draftContext =
+          draft && draft.id === requestedDraft
+            ? startingDraftContext(runOptions.template, runOptions.profiles, draft)
+            : undefined;
+        return draftContext
+          ? { ...runOptions, draftContext }
+          : { ...runOptions, warning: DRAFT_REFUSAL };
+      }
+      if (!from) return { ...runOptions, warning: FROM_REFUSAL };
       try {
         const prior = await getPriorInputs(from);
         return { ...runOptions, initial: { run: from, prior } };
@@ -307,7 +335,7 @@ export function StartRun({
         };
       }
     },
-    [from, signIn],
+    [from, requestedDraft, signIn],
   );
   const { value, error, unreachable, retry } = useResource(load);
   const runAccess = value?.runAccess;
@@ -324,9 +352,10 @@ export function StartRun({
       </div>
       {value && (!signIn || runAccess?.can_prepare === true) ? (
         <IntakeForm
+          key={JSON.stringify([from, initialIssuer, requestedDraft, requestedPurpose])}
           mode={mode}
           navigate={navigate}
-          initialIssuer={initialIssuer}
+          initialIssuer={requestedDraft === null ? initialIssuer : undefined}
           signIn={signIn}
           {...value}
         />
@@ -460,6 +489,7 @@ function IntakeForm({
   bics = NO_BICS,
   initial,
   warning,
+  draftContext,
   navigate,
   mode,
   initialIssuer,
@@ -472,13 +502,20 @@ function IntakeForm({
   profiles?: Record<string, PathwayProfile>;
   initial?: { run: string; prior: PriorInputs };
   warning?: string;
+  draftContext?: Context;
   navigate: (path: string) => void;
   mode: Mode;
   initialIssuer?: string;
   signIn: boolean;
   runAccess?: RunAccess;
 }) {
-  const identityState = useIntakeIdentityState(template, initial, warning, initialIssuer);
+  const identityState = useIntakeIdentityState(
+    template,
+    initial,
+    warning,
+    initialIssuer,
+    draftContext,
+  );
   const documentState = useIntakeDocumentsState(initial);
   const runOptions = useIntakeRunOptions(initial);
   const reviewState = useIntakeReviewState();
@@ -706,6 +743,7 @@ function IntakeForm({
     const issuerChanged = key === "issuer_name" && typed.trim() !== identity.issuer_name.trim();
     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
     if (issuerChanged) {
+      if (customSlug === draftContext?.identity.issuer_id) setCustomSlug(undefined);
       if (!identity.sector?.trim()) manualSectorRef.current = false;
       clearRvMatch();
     }

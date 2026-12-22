@@ -36,7 +36,12 @@ const M = { available: false, reason: null, items: [] };
 const ISS = [{ key: "id:xp", name: "Example P", asOf: null, hasRun: false }];
 const TP: V2.TopicsReply = { issuers: ISS, watchlists: [], sectors: R, industries: R, markets: M };
 const D0 = { sessionId: H.TEST_SID, issuerName: "Example P" };
-const D1 = { ...D0, purpose: "lite_credit_assessment", label: "public" as const };
+const D1 = {
+  ...D0,
+  issuerKey: "id:xp",
+  purpose: "lite_credit_assessment",
+  label: "public" as const,
+};
 const dl = (i: number) => (i === 1 ? "//evil.example/start" : i === 2 ? "javascript:alert(1)" : DL);
 const rid = (i: number) => `${String(i)}${"b".repeat(31)}`;
 const VF0 = { direction: "Constructive", call: "Hold 1L", order_of_names: "Example P over Q" };
@@ -47,7 +52,14 @@ const VF_REQ = { chainId: CID, thesisVersionId: 1, point: "direction", text: "Po
 const drift = { pinnedN: 1, latestN: 2, stale: true, label: "written against version 1" };
 const ds = ["draft", "queued", "running", "stopped", "ready"] as const;
 const ST = ["queued", "running", "needs_you", "blocked", "stopped", "failed", "ready"] as const;
-const RDS = ds.map((state, i) => ({ ...D1, id: rid(i), state, deepLink: dl(i) }));
+const RDS = ds.map((state, i) => ({
+  ...D1,
+  id: rid(i),
+  state,
+  ...(state === "ready"
+    ? { purpose: "earnings_update", deepLink: DL.replace(D1.purpose, "earnings_update") }
+    : { deepLink: dl(i) }),
+}));
 
 H.installIqTestCleanup();
 
@@ -65,6 +77,12 @@ describe("WorkflowCards (2-7e)", () => {
       />,
     );
     expect(container.textContent).not.toMatch(H.NO_SPEND_MONEY);
+    expect(screen.getAllByText("Lite credit assessment")).toHaveLength(RDS.length - 1);
+    expect(screen.getByText("Earnings update")).toBeVisible();
+    expect(screen.getByText("Earnings Quality · Example P")).toBeVisible();
+    const planCard = screen.getByRole("region", { name: "Workflow plan" });
+    expect(within(planCard).getByText("Earnings Quality: 16.0%")).toBeVisible();
+    expect(container.textContent).not.toMatch(/id:xp|lite_credit_assessment|earnings_update/u);
     const t1 = [/48\.0%/, /16\.0%/, "written against version 1"];
     for (const x of [...t1, "Draft", "Queued", "Running", "Stopped", "Ready"])
       expect(screen.getAllByText(x)[0]).toBeVisible();

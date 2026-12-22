@@ -50,6 +50,34 @@ const CTL =
 const INP = `w-full ${CTL} px-3 py-1.5 text-small text-[var(--cs-ink)]`;
 const NO_RUN = "No retained run. Work from files or draft a run.";
 const cap = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
+const PURPOSE_LABELS: Readonly<Record<string, string>> = {
+  earnings_update: "Earnings update",
+  new_issue: "New issue",
+  event_review: "Event review",
+  liquidity_check: "Liquidity check",
+  covenant_review: "Covenant review",
+  full: "Full assessment",
+  lite: "Lite assessment",
+  deep: "Deep assessment",
+  credit_screening: "Credit screening",
+  credit_snapshot: "Full credit assessment",
+  lite_credit_assessment: "Lite credit assessment",
+  deep_credit_assessment: "Deep credit assessment",
+  covenant_refinancing: "Covenant & refinancing",
+  distressed_restructuring: "Distressed & restructuring",
+};
+
+function purposeLabel(purpose: string) {
+  if (Object.hasOwn(PURPOSE_LABELS, purpose)) return PURPOSE_LABELS[purpose];
+  return cap(purpose.replaceAll("_", " "));
+}
+
+function skillLabel(id: string) {
+  if (id === "set-up-issuer") return "Set up issuer";
+  if (id === "whats-changed") return "What's Changed";
+  return id.split("-").map(cap).join(" ");
+}
+
 const TONE: Record<string, BadgeColors> = { ready: "success", running: "brand", failed: "error" };
 const tone = (s: string): BadgeColors =>
   s === "queued" || s === "draft" ? "gray" : (TONE[s] ?? "warning");
@@ -78,12 +106,18 @@ const Card = ({ t, r, children }: { t: string; r?: ReactNode; children: ReactNod
   </section>
 );
 type Steps = readonly (V2.ChainPlanReply["steps"][number] | V2.ChainReply["steps"][number])[];
-const toNode = (s: Steps[number]) => {
+const toNode = (s: Steps[number], topicNames: ReadonlyMap<string, string>) => {
   const st: V2.ChainStepState = "state" in s ? s.state : "queued";
   const hp = "stepHoldPercent" in s ? s.stepHoldPercent : null;
+  const skill = skillLabel(s.skillId);
+  const topicKey = s.topicKey ?? "";
+  const topic =
+    s.topicLabel ||
+    topicNames.get(topicKey) ||
+    topicKey.replace(/^(?:id|run|file|name|watchlist|sector|industry):/u, "");
   return {
     id: String(s.idx),
-    name: s.topicKey ? `${s.skillId} · ${s.topicKey}` : s.skillId,
+    name: topic ? `${skill} · ${topic}` : skill,
     state: PIPE[st][0],
     word: PIPE[st][1],
     ...(st === "stopped" || st === "failed" ? { stopped: true } : {}),
@@ -97,6 +131,8 @@ export function WorkflowCards(p: Props) {
   const { workflowError: err = null } = p;
   const r = p.ready ?? null;
   if (!ev && !plan && !chains.length && !rds.length && !vf && !warn && !err && !r) return null;
+  const topicNames = new Map<string, string>();
+  for (const draft of rds) if (draft.issuerKey) topicNames.set(draft.issuerKey, draft.issuerName);
   const wfDis = busy || locked;
   const evC: BadgeColors =
     ev?.outcome === "use_run" ? "success" : ev?.outcome === "use_run_with_gap" ? "warning" : "gray";
@@ -120,7 +156,7 @@ export function WorkflowCards(p: Props) {
       label={label}
       flow={st === "running" ? "running" : st === "ready" ? "delivered" : "none"}
       legend={label === "Chain progress"}
-      stages={[{ name: label, nodes: steps.map(toNode) }]}
+      stages={[{ name: label, nodes: steps.map((step) => toNode(step, topicNames)) }]}
     />
   );
   const draftBtn = btn("Draft a new run", { kind: "draft" }, true);
@@ -216,7 +252,7 @@ export function WorkflowCards(p: Props) {
           {holds.length > 0 && (
             <ul className={`flex flex-wrap gap-3 ${SUB}`}>
               {holds.map((s) => (
-                <li key={s.idx}>{`${s.skillId}: ${s.stepHoldPercent ?? ""}`}</li>
+                <li key={s.idx}>{`${skillLabel(s.skillId)}: ${s.stepHoldPercent ?? ""}`}</li>
               ))}
             </ul>
           )}
@@ -288,7 +324,7 @@ export function WorkflowCards(p: Props) {
               <li key={d.id} className={`cs-ops-row ${ROW} justify-between`}>
                 <div className={ROW}>
                   <span className="text-xs font-medium text-[var(--cs-ink)]">{d.issuerName}</span>
-                  <span className={SUB}>{d.purpose}</span>
+                  <span className={SUB}>{purposeLabel(d.purpose)}</span>
                   {d.label && tag(d.label === "private" ? "warning" : "gray", cap(d.label))}
                   {tag(tone(d.state), cap(d.state))}
                 </div>

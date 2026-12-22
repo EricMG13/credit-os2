@@ -178,7 +178,7 @@ async function verifyEvidenceAndDraft(page, endpoint, outDir) {
   await btn(evCard, "Work from files (no run)").waitFor();
   await btn(evCard, "Draft a new run").click();
   const rdCard = page.getByRole("region", { name: "Run drafts", exact: true });
-  await has(rdCard, "Example Z", "earnings_update", "Draft");
+  await has(rdCard, "Example Z", "Earnings update", "Draft");
   const startLink = rdCard.getByRole("link", { name: "Open Start run", exact: true });
   const href = await startLink.getAttribute("href");
   assert.match(href ?? "", /^\/start\?issuer=name%3AExample%20Z&draft=/u);
