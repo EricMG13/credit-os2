@@ -710,7 +710,8 @@ def _method_digest(method: tuple[library_index.MethodText, library_index.MethodH
             if path.is_file()
         )
     files = [
-        (key, hashlib.sha256(paths[key].read_bytes()).hexdigest()) for key in sorted(paths, key=Path)
+        (key, hashlib.sha256(paths[key].read_bytes()).hexdigest())
+        for key in sorted(paths, key=Path)
     ]
     effective = [(name, text(name), headings(name)) for name in sorted(method_specs.METHODS)]
     return _digest([files, effective])

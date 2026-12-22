@@ -8,11 +8,21 @@ from pathlib import Path
 
 import pytest
 
-from deploy_workflow import credit_snapshot_html, method_scripts, method_specs, update_library
+import react_frontend
+from deploy_workflow import (
+    cp2_scorecard,
+    credit_snapshot_html,
+    method_scripts,
+    method_specs,
+    update_library,
+)
+from deploy_workflow.credit_os import store
 from deploy_workflow.credit_snapshot import SnapshotRun
 from deploy_workflow.inbox import startup
+from deploy_workflow.iq import method_skills
 from deploy_workflow.model import adapter
 from deploy_workflow.platform_io import (
+    RUNTIME_ASSET_DIR,
     RUNTIME_ASSET_MANIFEST,
     iter_runtime_files,
     logical_asset_key,
@@ -26,7 +36,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = "docs/reuse/selected-methods"
 MANIFEST = f"{ARCHIVE}/manifest.json"
 METHOD_DIRS = (ARCHIVE, "src/deploy_vii/methods", "prompts")
+METHOD = "cp-2d-liquidity-cash-flow-bridge"
 RULING = "docs/rulings/2026-11-11-run-start-submit.md"
+CATALOGUE = "docs/visualisations/catalogue.csv"
+FORM_TEMPLATE = "cases/context/research-minimal.json"
 
 
 def test_bundle_precedence_and_checkout_fallback(tmp_path: Path) -> None:
@@ -61,6 +74,19 @@ def test_directory_lookup_falls_back_when_bundled_path_is_a_file(tmp_path: Path)
 
     assert runtime_asset_dir("web/public", root=root) == checkout
     assert runtime_asset_path("web/public", root=root) == bundled
+
+
+def test_runtime_manifest_excludes_generated_files(tmp_path: Path) -> None:
+    for rel in (MANIFEST, f"{ARCHIVE}/.DS_Store", f"{ARCHIVE}/__pycache__/nested/file.pyc"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    assert list(iter_runtime_files(root=tmp_path)) == [(MANIFEST, tmp_path.resolve() / MANIFEST)]
+
+
+def test_checkout_has_no_runtime_asset_override() -> None:
+    assert not (ROOT / RUNTIME_ASSET_DIR).exists(follow_symlinks=False)
 
 
 @pytest.mark.parametrize(
@@ -102,9 +128,10 @@ def bundled_root(tmp_path: Path) -> Path:
     assets = root / "_runtime_assets"
     for rel in (*METHOD_DIRS, "web/public"):
         shutil.copytree(ROOT / rel, assets / rel, ignore=shutil.ignore_patterns("__pycache__"))
-    ruling = assets / RULING
-    ruling.parent.mkdir(parents=True)
-    shutil.copyfile(ROOT / RULING, ruling)
+    for rel in (RULING, CATALOGUE, cp2_scorecard.LEVEL_TEXT_SOURCE[0], FORM_TEMPLATE):
+        path = assets / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, path)
     snapshot = assets / "web/dist/snapshot-assets"
     snapshot.mkdir(parents=True)
     (snapshot / "snapshot.js").write_text('document.title = "Bundled snapshot";', encoding="utf-8")
@@ -135,6 +162,80 @@ def test_registered_calculator_loads_from_bundle(
     assert loaded.script.__file__ == str(bundled / name)
     assert loaded.tables.__file__ == str(bundled / f"{ARCHIVE}/scripts/cp_tables.py")
     assert loaded.sha256 == hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+
+
+def test_iq_method_digest_matches_checkout_from_bundle_only(bundled_root: Path) -> None:
+    expected = method_skills.method_digest(METHOD, root=ROOT)
+    assert method_skills.method_digest(METHOD, root=bundled_root) == expected
+
+
+def test_iq_method_digest_refuses_missing_manifest(tmp_path: Path) -> None:
+    with pytest.raises(method_skills.MethodRefused) as refused:
+        method_skills.method_digest(METHOD, root=tmp_path)
+    assert refused.value.path == MANIFEST
+    assert refused.value.reason == "missing"
+
+
+@pytest.mark.parametrize("relative", [MANIFEST, method_scripts.LIQUIDITY_BRIDGE])
+def test_iq_method_digest_refuses_bundle_symlinks(bundled_root: Path, relative: str) -> None:
+    path = bundled_root / RUNTIME_ASSET_DIR / relative
+    original = path.rename(path.with_suffix(".original"))
+    try:
+        path.symlink_to(original)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
+        pytest.skip("creating symlinks requires Windows developer mode or privilege")
+
+    with pytest.raises(method_skills.MethodRefused, match="symlink"):
+        method_skills.method_digest(METHOD, root=bundled_root)
+
+
+def test_iq_method_digest_does_not_mix_bundle_and_checkout(bundled_root: Path) -> None:
+    shutil.copytree(ROOT / ARCHIVE, bundled_root / ARCHIVE)
+    name = method_scripts.LIQUIDITY_BRIDGE
+    (bundled_root / RUNTIME_ASSET_DIR / name).unlink()
+
+    with pytest.raises(method_skills.MethodRefused) as refused:
+        method_skills.method_digest(METHOD, root=bundled_root)
+    assert refused.value.path == name
+    assert refused.value.reason == "missing"
+
+
+def test_visual_catalogue_reads_from_bundle(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(store, "REPO", bundled_root)
+
+    assert store.visual_catalogue()[0]["id"] == "CP-0-V01"
+
+
+def test_scorecard_rubric_reads_from_bundle(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rel = cp2_scorecard.LEVEL_TEXT_SOURCE[0]
+    expected = cp2_scorecard.rubric_table((ROOT / rel).read_text(encoding="utf-8"))
+    monkeypatch.setattr(cp2_scorecard, "ROOT", bundled_root)
+    cp2_scorecard.level_text.cache_clear()
+    try:
+        assert cp2_scorecard.level_text() == expected
+    finally:
+        cp2_scorecard.level_text.cache_clear()
+
+
+@pytest.mark.parametrize("synthetic", [False, True])
+def test_start_form_template_reads_from_bundle(
+    bundled_root: Path, monkeypatch: pytest.MonkeyPatch, synthetic: bool
+) -> None:
+    monkeypatch.setattr(react_frontend, "PROJECT", bundled_root)
+
+    template = react_frontend._form_template(synthetic=synthetic)
+
+    assert template["identity"]["issuer_name"] == template["identity"]["issuer_id"] == ""
+    assert "reporting_currency" not in template["run"]
+    assert template["run"]["pathway"] == "credit_snapshot"
+    assert template["run"]["case_kind"] == ("synthetic" if synthetic else "public")
+    assert template["run"]["as_of"] == ("2025-04-30" if synthetic else "2026-10-31")
 
 
 def test_publisher_digest_matches_the_checkout_encoding(

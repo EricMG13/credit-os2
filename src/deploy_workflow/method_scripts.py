@@ -112,6 +112,11 @@ def _sha(raw: bytes) -> str:
 def registered(root: Path | None = None) -> dict[str, str]:
     """The sha256 `manifest.json` registers for each archive path."""
     manifest = runtime_asset_path(MANIFEST, root=ROOT if root is None else root)
+    return read_manifest(manifest)
+
+
+def read_manifest(manifest: Path) -> dict[str, str]:
+    """Read the path-to-digest mapping from a selected method manifest."""
     data = json.loads(manifest.read_text(encoding="utf-8"))
     return {entry["archive_path"]: entry["sha256"] for entry in data["files"]}
 

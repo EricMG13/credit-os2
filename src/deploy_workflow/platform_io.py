@@ -1,8 +1,8 @@
 """Runtime asset paths and the legacy alias of ``deploy_vii.platform_io``.
 
-The engine layer, ``deploy_vii``, must not import this package (``.importlinter``). This name is
-the same module object, so imports, monkeypatches and references through
-``deploy_workflow.platform_io`` keep working.
+Both import paths share one module object for attribute lookups. A direct import keeps its
+original binding when a module attribute is patched. The runtime asset helpers live in
+this layer so the engine has no dependency on ``deploy_workflow``.
 """
 
 import sys
@@ -105,6 +105,8 @@ def iter_runtime_files(*, root: Path | None = None) -> Iterator[tuple[str, Path]
             yield entry, path
         elif path.is_dir():
             for child in sorted(path.rglob("*"), key=Path.as_posix):
+                if child.name == ".DS_Store" or "__pycache__" in child.relative_to(path).parts:
+                    continue
                 if child.is_file():
                     yield logical_asset_key(child, root=base), child
 

@@ -53,6 +53,7 @@ from deploy_workflow.iq import spend as iq_spend
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq import thesis as iq_thesis
 from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.platform_io import runtime_asset_path
 from deploy_workflow.run_start import (
     public_sources,
     reference_portfolio,
@@ -705,9 +706,8 @@ def _form_template(*, synthetic: bool) -> dict[str, Any]:
 
     The issuer is the analyst's to name, so its name and ID reach the form empty and the form
     shows an example only as a placeholder (audit J2-002)."""
-    template: dict[str, Any] = json.loads(
-        (PROJECT / "cases/context/research-minimal.json").read_bytes()
-    )
+    source = runtime_asset_path("cases/context/research-minimal.json", root=PROJECT)
+    template: dict[str, Any] = json.loads(source.read_bytes())
     template["identity"].update(issuer_name="", issuer_id="")
     # Neither asked nor defaulted: docs/rulings/2026-11-16-reporting-currency-from-sources.md
     template["run"].pop("reporting_currency", None)

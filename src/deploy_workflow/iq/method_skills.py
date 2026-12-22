@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from deploy_workflow import method_scripts
+from deploy_workflow.platform_io import RUNTIME_ASSET_DIR
 
 Status = Literal["verified", "not_verified", "changed_since_verified", "method_changed"]
 EvidenceCode = Literal[
@@ -185,25 +186,37 @@ def _verify_method_file(root: Path, name: str, sha: str) -> None:
         raise MethodRefused(name, "bytes")
 
 
+def _checked_manifest(root: Path) -> tuple[Path, Path]:
+    """Select the active asset root and validate its manifest before following any link."""
+    parts = method_scripts.MANIFEST.split("/")
+    try:
+        manifest = _checked_path(root, [RUNTIME_ASSET_DIR, *parts], stat.S_IFREG, MethodRefused)
+    except FileNotFoundError:
+        return root, _checked_path(root, parts, stat.S_IFREG, MethodRefused)
+    return root / RUNTIME_ASSET_DIR, manifest
+
+
 def method_digest(method: str, *, root: Path = method_scripts.ROOT) -> str:
     """Hash the checked manifest entries for one own method without loading its text."""
     if _METHOD_ID.fullmatch(method) is None:
         raise MethodRefused(method, "path")
-    _checked_path(root, method_scripts.MANIFEST.split("/"), stat.S_IFREG, MethodRefused)
+    try:
+        asset_root, manifest = _checked_manifest(root)
+        registered = method_scripts.read_manifest(manifest)
+    except FileNotFoundError:
+        raise MethodRefused(method_scripts.MANIFEST, "missing") from None
     name = f"{method_scripts.ARCHIVE}skills/{method}"
     prefix = name + "/"
-    registered = method_scripts.registered(root)
     hashes = {path: sha for path, sha in registered.items() if path.startswith(prefix)}
     try:
-        folder = _checked_path(root, name.split("/"), stat.S_IFDIR, MethodRefused)
+        folder = _checked_path(asset_root, name.split("/"), stat.S_IFDIR, MethodRefused)
+        for path, sha in hashes.items():
+            _verify_method_file(asset_root, path, sha)
+        for _, relative, kind in _tree(folder, asset_root, MethodRefused):
+            if kind == stat.S_IFREG and relative not in hashes:
+                raise MethodRefused(relative, "unregistered")
     except FileNotFoundError:
         raise MethodRefused(name, "missing" if hashes else "unknown_method") from None
-
-    for path, sha in hashes.items():
-        _verify_method_file(root, path, sha)
-    for _, relative, kind in _tree(folder, root, MethodRefused):
-        if kind == stat.S_IFREG and relative not in hashes:
-            raise MethodRefused(relative, "unregistered")
     if not hashes:
         raise MethodRefused(name, "unknown_method")
     return digest(hashes.items())
