@@ -1,3 +1,4 @@
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, expectTypeOf, it, vi } from "vitest";
 import {
   attachFile,
@@ -9,18 +10,46 @@ import {
   getSession,
   getStops,
   listSessions,
+  listToolEvents,
   putBudget,
   putSettings,
   readSession,
+  renameSession,
   searchIssuers,
   sendMessage,
   settleHold,
   stopAnswer,
 } from "./api";
-import type { Failure, SessionReply } from "./api";
+import type { Failure, SessionReply, SessionSummary } from "./api";
 import source from "./api.ts?raw";
+import {
+  cancelQueued,
+  createMemory,
+  enqueueMessage,
+  forkSession,
+  Iq1bError,
+  listQueue,
+  resumeQueue,
+  useSessionItemsState,
+} from "./iq1bApi";
+import type {
+  AttachPopoverProps,
+  CommandMenusProps,
+  ComposerProps,
+  ComposerSubmitIntent,
+  InspectorTab,
+  MessageListProps,
+  QueueTrayProps,
+  StructuredBodyProps,
+  ToolEventGroup,
+  ToolTimelineProps,
+} from "./workbenchTypes";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("maps every IQ operation to its specified route and method", async () => {
   const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ ok: true })));
@@ -59,6 +88,111 @@ it("maps every IQ operation to its specified route and method", async () => {
     ["/connected/iq/admin/holds/4/settle", "POST"],
     ["/connected/iq/sessions/s1/continue", "POST"],
   ]);
+});
+
+it("renames a session, pages tool activity, and sends the selected skill", async () => {
+  const renamed = { id: "s/1", title: "Maturity review" };
+  const page = { toolEvents: [], lastId: 7, more: false };
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(renamed))
+    .mockResolvedValueOnce(Response.json(page))
+    .mockResolvedValueOnce(Response.json({ rev: 2, messageId: 4, lastSeq: 6 }, { status: 202 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const { signal } = new AbortController();
+
+  await expect(renameSession("s/1", renamed.title)).resolves.toEqual(renamed);
+  await expect(listToolEvents("s/1", 7, undefined, signal)).resolves.toEqual(page);
+  await sendMessage("s/1", { rev: 1, text: "Frame the question", skillIds: ["frame-question"] });
+
+  const calls = fetchMock.mock.calls.map(([url, init]) => [url, init?.method ?? "GET", init?.body]);
+  expect(calls).toEqual([
+    ["/connected/iq/sessions/s%2F1", "PATCH", '{"title":"Maturity review"}'],
+    ["/connected/iq/sessions/s%2F1/tool-events?after=7&limit=200", "GET", undefined],
+    [
+      "/connected/iq/sessions/s%2F1/messages",
+      "POST",
+      '{"rev":1,"text":"Frame the question","skillIds":["frame-question"]}',
+    ],
+  ]);
+  expect(fetchMock.mock.calls[1]?.[1]?.signal).toBe(signal);
+});
+
+it("maps memory, queue and fork requests to their wire contracts", async () => {
+  const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({})));
+  vi.stubGlobal("fetch", fetchMock);
+  const { signal } = new AbortController();
+  await createMemory({ text: "Prefer net leverage", label: "public" });
+  await listQueue("s/1", signal);
+  await enqueueMessage("s/1", {
+    text: "Check maturities",
+    topicIds: ["issuer"],
+    acceptPrivate: true,
+  });
+  await cancelQueued("s/1", 12);
+  await resumeQueue("s/1");
+  await forkSession("s/1", { kind: "branch", afterEventId: "last" });
+
+  const calls = fetchMock.mock.calls.map(([url, init]) => [url, init?.method ?? "GET", init?.body]);
+  expect(calls).toEqual([
+    ["/connected/iq/memory", "POST", '{"text":"Prefer net leverage","label":"public"}'],
+    ["/connected/iq/sessions/s%2F1/queue", "GET", undefined],
+    [
+      "/connected/iq/sessions/s%2F1/queue",
+      "POST",
+      '{"text":"Check maturities","topicIds":["issuer"],"acceptPrivate":true}',
+    ],
+    ["/connected/iq/sessions/s%2F1/queue/12", "DELETE", undefined],
+    ["/connected/iq/sessions/s%2F1/queue/resume", "POST", undefined],
+    ["/connected/iq/sessions/s%2F1/fork", "POST", '{"kind":"branch","afterEventId":"last"}'],
+  ]);
+  expect(fetchMock.mock.calls[1]?.[1]?.signal).toBe(signal);
+});
+
+it.each([
+  [404, "not_found", "hidden"],
+  [409, "feature_off", "hidden"],
+  [403, "forbidden", "error"],
+  [409, "iq_unavailable", "error"],
+  [500, "server_error", "error"],
+  [0, "network", "error"],
+] as const)("exposes %i %s as %s in session items", async (status, code, expected) => {
+  const fetchMock = vi.fn<typeof fetch>();
+  if (status === 0) fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+  else fetchMock.mockResolvedValueOnce(Response.json({ error: code }, { status }));
+  vi.stubGlobal("fetch", fetchMock);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const load = (sid: string, signal: AbortSignal) => listQueue(sid, signal).then((q) => q.items);
+  const { result } = renderHook(() => useSessionItemsState("s1", 0, load));
+  expect(result.current.status).toBe("loading");
+  await waitFor(() => expect(result.current.status).toBe(expected));
+  expect(result.current.items).toEqual([]);
+  if (expected === "hidden") {
+    expect(result.current.error).toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+  } else {
+    expect(result.current.error).toBeInstanceOf(Iq1bError);
+    expect(result.current.error).toMatchObject({ status, error: code });
+    expect(warn).toHaveBeenCalledTimes(1);
+  }
+});
+
+it("keeps owner metadata out of the audit type and shares workbench prop types", () => {
+  expectTypeOf<keyof Awaited<ReturnType<typeof readSession>>>().toEqualTypeOf<
+    "id" | "label" | "state" | "rev" | "lastSeq" | "messages" | "files" | "budget"
+  >();
+  expectTypeOf<SessionSummary["title"]>().toEqualTypeOf<string | null | undefined>();
+  expectTypeOf<MessageListProps["viewMode"]>().toEqualTypeOf<StructuredBodyProps["viewMode"]>();
+  expectTypeOf<ToolTimelineProps["events"][number]["seqKey"]>().toEqualTypeOf<
+    ToolEventGroup["seqKey"]
+  >();
+  expectTypeOf<Parameters<ComposerProps["onSend"]>[0]>().toEqualTypeOf<
+    ComposerSubmitIntent["text"]
+  >();
+  expectTypeOf<CommandMenusProps["cursorPos"]>().toEqualTypeOf<number | undefined>();
+  expectTypeOf<AttachPopoverProps["label"]>().toEqualTypeOf<SessionReply["label"] | undefined>();
+  expectTypeOf<QueueTrayProps["queue"]>().toEqualTypeOf<Awaited<ReturnType<typeof listQueue>>>();
+  expectTypeOf<InspectorTab>().toEqualTypeOf<"activity" | "context" | "sources">();
 });
 
 function replyFailure(status: number, body: Record<string, unknown>) {

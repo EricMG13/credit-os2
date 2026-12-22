@@ -2,15 +2,16 @@ import { setImmediate } from "node:timers/promises";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useEvents } from "./api";
-import type { Failure } from "./api";
+import type { EventBatch, EventReply, Failure, ToolEventReply } from "./api";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-type Event = { seq: number; messageId: number; kind: string; body: string };
+type Event = EventReply;
 const delta = (seq: number): Event => ({ seq, messageId: 1, kind: "delta", body: "x" });
 const state = (seq: number, name: string, rev: number): Event => ({
   seq,
@@ -19,7 +20,7 @@ const state = (seq: number, name: string, rev: number): Event => ({
   body: JSON.stringify({ state: name, rev }),
 });
 const batch = (events: Event[], lastSeq: number, more = false) =>
-  Response.json({ events, lastSeq, more });
+  Response.json({ events, lastSeq, more } satisfies EventBatch);
 const pending = new Promise<Response>(() => {});
 
 function fetcher() {
@@ -215,4 +216,103 @@ it("cancels a queued retry when stopped", async () => {
   result.current.stop();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+const activity = (seq: number): Event => ({ ...delta(seq), kind: "notice", body: "tool_activity" });
+const tool = (id: number): ToolEventReply => ({
+  id,
+  messageId: 1,
+  seqKey: "invocation",
+  toolName: "run_findings",
+  phase: "start",
+  outcome: null,
+  at: "2026-12-22T10:00:00Z",
+});
+const toolPage = (ids: number[], lastId: number, more = false) =>
+  Response.json({ toolEvents: ids.map(tool), lastId, more });
+
+it("pages on tool notices from the snapshot cursor and delivers each ID once", async () => {
+  const fetchMock = fetcher()
+    .mockResolvedValueOnce(batch([activity(2), activity(3)], 3))
+    .mockResolvedValueOnce(toolPage([40, 41, 41], 41, true))
+    .mockResolvedValueOnce(toolPage([41, 42], 42));
+  const onToolEvents = vi.fn();
+  renderHook(() => useEvents("s1", 1, { onToolEvents }, 40));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+    "/connected/iq/sessions/s1/events?after=1&wait=25",
+    "/connected/iq/sessions/s1/tool-events?after=40&limit=200",
+    "/connected/iq/sessions/s1/tool-events?after=41&limit=200",
+    "/connected/iq/sessions/s1/events?after=3&wait=25",
+  ]);
+  expect(onToolEvents.mock.calls).toEqual([[[tool(41)]], [[tool(42)]]]);
+});
+
+it("aborts an old tool request and starts a new session at its own seed", async () => {
+  const old = deferredResponse();
+  const fetchMock = fetcher()
+    .mockResolvedValueOnce(batch([activity(2)], 2))
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce(batch([activity(2)], 2))
+    .mockResolvedValueOnce(toolPage([8], 8));
+  const onToolEvents = vi.fn();
+  const { rerender } = renderHook(({ id, seed }) => useEvents(id, 1, { onToolEvents }, seed), {
+    initialProps: { id: "s1", seed: 100 },
+  });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  rerender({ id: "s2", seed: 7 });
+  expect(fetchMock.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  old.release(toolPage([101], 101));
+  await waitFor(() => expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(8)]));
+  expect(fetchMock.mock.calls[3]?.[0]).toContain("/s2/tool-events?after=7&limit=200");
+});
+
+it("uses the newer snapshot seed after a failed tool request and keeps polling", async () => {
+  const next = deferredResponse();
+  const fetchMock = fetcher()
+    .mockResolvedValueOnce(batch([activity(2)], 2))
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockReturnValueOnce(next.promise)
+    .mockResolvedValueOnce(toolPage([11], 11));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const onError = vi.fn();
+  const onToolEvents = vi.fn();
+  const { rerender } = renderHook(
+    ({ seed }) => useEvents("s1", 1, { onError, onToolEvents }, seed),
+    { initialProps: { seed: 5 } },
+  );
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  rerender({ seed: 10 });
+  next.release(batch([activity(3)], 3));
+  await waitFor(() => expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(11)]));
+  expect(fetchMock.mock.calls[3]?.[0]).toContain("after=10&limit=200");
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("limits one notice batch to five tool pages even if more remain", async () => {
+  const fetchMock = fetcher().mockResolvedValueOnce(batch([activity(2)], 2));
+  for (let id = 1; id <= 5; id += 1) fetchMock.mockResolvedValueOnce(toolPage([id], id, true));
+  const onToolEvents = vi.fn();
+  renderHook(() => useEvents("s1", 1, { onToolEvents }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
+  expect(fetchMock.mock.calls[6]?.[0]).toContain("/events?after=2&wait=25");
+  expect(onToolEvents).toHaveBeenCalledTimes(5);
+});
+
+it("continues past a page overtaken by a newer transcript snapshot", async () => {
+  const first = deferredResponse();
+  const fetchMock = fetcher()
+    .mockResolvedValueOnce(batch([activity(2)], 2))
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce(toolPage([11], 11));
+  const onToolEvents = vi.fn();
+  const { rerender } = renderHook(({ seed }) => useEvents("s1", 1, { onToolEvents }, seed), {
+    initialProps: { seed: 5 },
+  });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  rerender({ seed: 10 });
+  first.release(toolPage([6], 6, true));
+  await waitFor(() => expect(onToolEvents).toHaveBeenCalledExactlyOnceWith([tool(11)]));
+  expect(fetchMock.mock.calls[2]?.[0]).toContain("after=10&limit=200");
 });
