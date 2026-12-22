@@ -33,6 +33,7 @@ Issuer source files and CP-OS run inputs must be regular files, not symbolic lin
 The ordinary loopback launch reports sign-in as off when no account store is named.
 Sign-in is on when the launch names an account store with `--accounts-dir` or
 `CREDIT_OS_ACCOUNTS_DIR`, an absolute private directory outside the shared `--root`.
+A shell that still exports `CREDIT_OS_ACCOUNTS_DIR` (for example for the accounts command) therefore starts the application with sign-in on, and startup prints `sign-in is on because CREDIT_OS_ACCOUNTS_DIR is set`; unset it to launch without sign-in.
 For office deployment, IT owns the trusted HTTPS hostname and terminates TLS at its proxy.
 Set `CREDIT_OS_HTTPS_ORIGIN` to the dedicated origin, for example
 `https://credit-os.example.org`. The backend binds only to loopback and enforces that configured
@@ -54,8 +55,8 @@ code to redeem promptly. A replacement invite clears the lock, which can be visi
 checking whether invite entry is still locked.
 
 Stop the old service before upgrading and keep a backup of `accounts.db` while it is stopped.
-The upgrade does not create a backup. To roll back, stop the new service and restore the
-pre-upgrade copy before starting the old build. That copy excludes changes made after the upgrade.
+Opening a store from before version 4 that holds any account or passcode first copies it to `accounts.db.before-v4` beside it, with the store's permissions. An earlier copy there is used only if it matches the store exactly. If it does not, or the copy cannot be made, the upgrade is refused and the store is left unchanged: move the old copy aside and start again. A store with no accounts or passcodes gets no copy. To roll back, stop the new service and restore that
+copy before starting the old build. That copy excludes changes made after the upgrade.
 `CREDIT_OS_ENTRA_TENANT` and `CREDIT_OS_ENTRA_CLIENT` are no longer used; a live start that
 finds either one stops and says so.
 
