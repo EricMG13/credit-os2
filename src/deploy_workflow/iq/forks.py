@@ -295,6 +295,13 @@ def _create_pending(
         at = utc_text(now)
         if workbench_schema.has_workbench_tables(db):
             _copy_context_state(db, deps, source, target.id, at)
+        db.execute(
+            """INSERT INTO messages (session_id, seq, role, kind, body, state, created_at)
+               SELECT ?, 1, 'host', 'opening', body, 'complete', created_at FROM messages
+               WHERE session_id = ? AND role = 'host' AND kind = 'opening'
+               ORDER BY seq LIMIT 1""",
+            (target.id, source.id),
+        )
         base = (source.id, target.id, actor.id, req.kind)
         vals = (*base, req.source_message_id, to_event_id, source.label, at, at)
         row: sqlite3.Row | None = db.execute(

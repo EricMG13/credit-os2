@@ -11,6 +11,7 @@ from test_coverage_idor_http_answer_key import _Client
 from test_iq_chat_http_files import _std_headers, _upload
 from test_iq_chat_http_wiring import IQ, Case
 
+from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.http_base import Handler
 from deploy_workflow.iq import chat, forks, gates, turn_prepare
@@ -156,8 +157,8 @@ def test_fork_refusals_and_sdk_failure(enabled_case: Case, monkeypatch: pytest.M
     sid, mid, _ = _source(case)
     path = f"/sessions/{sid}"
     req = {"kind": "edit", "sourceMessageId": mid}
-    for raw in (b"{", b'{"kind":"branch","kind":"edit","sourceMessageId":1}'):
-        assert case.raw("POST", f"{path}/fork", raw, who="admin")[0] == 400
+    for raw_body in (b"{", b'{"kind":"branch","kind":"edit","sourceMessageId":1}'):
+        assert case.raw("POST", f"{path}/fork", raw_body, who="admin")[0] == 400
     for body in (
         req | {"unknown": True},
         req | {"kind": "clone"},
@@ -191,8 +192,9 @@ def test_fork_refusals_and_sdk_failure(enabled_case: Case, monkeypatch: pytest.M
     assert _j(case, f"POST {path}/fork", req, 409)["error"] == "session_closed"
 
 
+@pytest.mark.parametrize(("opening", "system_delta"), [(None, 301), ("Earlier café summary.", 616)])
 def test_legacy_source_and_fork_have_the_same_context_boundary(
-    enabled_case: Case, monkeypatch: pytest.MonkeyPatch
+    enabled_case: Case, monkeypatch: pytest.MonkeyPatch, opening: str | None, system_delta: int
 ) -> None:
     case = enabled_case
     fresh, _ = _new(case)
@@ -203,9 +205,14 @@ def test_legacy_source_and_fork_have_the_same_context_boundary(
         current = chat.session(db, fresh)
         current_base = current.context_bytes
         legacy_base = current_base - 301
-        source = chat.new_session(
-            db, current.owner_id, current.model, context_bytes=legacy_base, now=NOW
-        )
+        if opening is None:
+            source = chat.new_session(
+                db, current.owner_id, current.model, context_bytes=legacy_base, now=NOW
+            )
+        else:
+            source = chat.continue_into(
+                db, fresh, model=current.model, base_bytes=legacy_base, opening=opening, now=NOW
+            )
         chat.set_fork_sdk_session(db, source.id, "legacy-sdk-session")
         analyst, answer = chat.add_turn(
             db, source, text=old_text, pins=(), raise_private=False, now=NOW
@@ -220,7 +227,8 @@ def test_legacy_source_and_fork_have_the_same_context_boundary(
         "FROM session_context_state WHERE session_id = ?"
     )
     text = "Café"
-    fit_bytes = current_base + transcript_bytes + len(text.encode("utf-8"))
+    fit_bytes = legacy_base + transcript_bytes + len((opening or "").encode("utf-8"))
+    fit_bytes += system_delta + len(text.encode("utf-8"))
     seat = pricing.handoff_input_bound(current.model, fit_bytes)
     for _ in range(2):
         if pricing.handoff_input_bound(current.model, fit_bytes + 1) > seat:
@@ -232,6 +240,11 @@ def test_legacy_source_and_fork_have_the_same_context_boundary(
     with store.read() as db:
         assert db.execute(sql, (source.id,)).fetchone() is None
         assert tuple(db.execute(sql, (target,)).fetchone()) == ("0" * 64, legacy_base, 0)
+        openings = db.execute(
+            "SELECT body FROM messages WHERE session_id = ? AND role = 'host' AND kind = 'opening'",
+            (target,),
+        ).fetchall()
+        assert [row[0] for row in openings] == ([] if opening is None else [opening])
         pair = (chat.session(db, source.id), chat.session(db, target))
         for session in pair:
             prepared = turn_prepare.prepare_turn(
@@ -241,32 +254,43 @@ def test_legacy_source_and_fork_have_the_same_context_boundary(
                 current_system=iq_chat.SYSTEM,
                 current_base_bytes=current_base,
             )
-            assert prepared.system_delta_bytes == 301
+            assert prepared.system_delta_bytes == system_delta
             assert session.context_bytes + prepared.prepared_bytes == fit_bytes
     for session in pair:
-        endpoint = f"POST /sessions/{session.id}/messages"
-        body = {"rev": session.rev, "text": text + "x"}
-        assert _j(case, endpoint, body, 413)["error"] == "will_not_fit"
+        path = f"/sessions/{session.id}"
+        refused = _j(case, f"POST {path}/messages", {"rev": session.rev, "text": text + "x"}, 413)
+        assert refused["error"] == "will_not_fit"
+        rev = _j(case, f"GET {path}")["rev"]
+        _j(case, f"POST {path}/messages", {"rev": rev, "text": text}, 202)
 
 
 @pytest.mark.parametrize(
-    ("disable", "status", "code"), [(True, 401, "unauthorized"), (False, 403, "forbidden")]
+    ("change", "status", "code"),
+    [
+        ("disable", 401, "unauthorized"),
+        ("demote", 403, "forbidden"),
+        ("sign_out", 401, "unauthorized"),
+    ],
 )
 def test_fork_rechecks_admin_after_body_read(
-    enabled_case: Case, monkeypatch: pytest.MonkeyPatch, disable: bool, status: int, code: str
+    enabled_case: Case, monkeypatch: pytest.MonkeyPatch, change: str, status: int, code: str
 ) -> None:
     case = enabled_case
     sid, mid, _ = _source(case)
-    account = case.sessions["admin"][0]
+    account, token = case.sessions["admin"]
     read = iq_chat._read_write_body
 
     def revoke_during_read(handler: Handler) -> bytes | None:
         body = read(handler)
         with closing(accounts.open_db(case.folder)) as db:
-            if disable:
+            if change == "disable":
                 accounts.disable_account(db, account.id)
-            else:
+            elif change == "demote":
                 accounts.set_profile_type(db, account.id, "analyst")
+            else:
+                sessions.end_session(db, token)
+                enabled = accounts.account_by_id(db, account.id)
+                assert enabled is not None and not enabled.disabled
         return body
 
     def forbidden_fork(*_args: object, **_kwargs: object) -> None:
