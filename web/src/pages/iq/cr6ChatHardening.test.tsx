@@ -124,9 +124,11 @@ describe("CR6 IQ chat hardening", () => {
     const createGate = H.makeDeferred();
     let evCalls = 0;
     const nav = vi.fn();
-    H.mockFetch((input) => {
+    H.mockFetch((input, init) => {
       const u = H.urlOf(input);
-      if (u === "/connected/iq/sessions") return createGate.promise;
+      if (u === "/connected/iq/sessions" && init?.method === "POST") {
+        return createGate.promise;
+      }
       if (u === `${BASE}/evidence-check`) {
         evCalls += 1;
         return H.jsonReply(NO_RUN);
@@ -196,9 +198,9 @@ describe("CR6 IQ chat hardening", () => {
         view?.rerender(<IqChat sessionId={path.slice(6)} navigate={nav} />);
       }
     });
-    H.mockFetch((input) => {
+    H.mockFetch((input, init) => {
       const u = H.urlOf(input);
-      if (u === "/connected/iq/sessions") {
+      if (u === "/connected/iq/sessions" && init?.method === "POST") {
         createCalls += 1;
         return createCalls === 1
           ? createGate.promise

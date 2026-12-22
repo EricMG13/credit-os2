@@ -308,9 +308,9 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     const navigate = vi.fn<(path: string) => void>();
     let createCalls = 0;
     let sendCalls = 0;
-    mockFetch((input) => {
+    mockFetch((input, init) => {
       const url = urlOf(input);
-      if (url === "/connected/iq/sessions") {
+      if (url === "/connected/iq/sessions" && init?.method === "POST") {
         createCalls += 1;
         return jsonReply({ id: TEST_SID, label: "public", rev: 1 }, 201);
       }

@@ -41,7 +41,7 @@ import {
 
 export { preloadPage } from "./connectedRoutes";
 
-/** `bleed`: the page is drawn edge to edge, so the loading state takes the padding the shell left out. */
+/** On edge-to-edge pages, the loading state supplies its own padding. */
 function LoadingPage({ bleed = false }: { bleed?: boolean }) {
   return (
     <div
@@ -71,10 +71,10 @@ const IQ: Section = { area: "iq", href: "/iq" };
 const ADMIN: Section = { area: "admin", href: "/admin" };
 
 /** Help and account information are available in every connected mode. */
-function sectionsFor(signal: boolean, admin: boolean): Section[] {
+function sectionsFor(signal: boolean, admin: boolean, iq: boolean): Section[] {
   const sections = [COVERAGE, LIBRARY, RUNS];
   if (signal) sections.push(SIGNAL);
-  if (admin) sections.push(IQ);
+  if (iq) sections.push(IQ);
   return [...sections, ...UTILITY_AREAS, ...(admin ? [ADMIN] : [])];
 }
 
@@ -145,6 +145,7 @@ function CurrentPage({
   route,
   prior,
   draftIssuer,
+  startKey,
   mode,
   readOnly,
   navigate,
@@ -157,6 +158,7 @@ function CurrentPage({
   route: Route;
   prior: string | null;
   draftIssuer: string | null;
+  startKey: string;
   mode: Mode;
   readOnly: boolean;
   navigate: (path: string) => void;
@@ -188,7 +190,7 @@ function CurrentPage({
   if (route.kind === "start")
     return (
       <StartRun
-        key={`${prior ?? ""}:${draftIssuer ?? ""}`}
+        key={startKey}
         mode={mode}
         navigate={navigate}
         from={prior ?? undefined}
@@ -290,7 +292,8 @@ export function ConnectedApp({
   }
   const adminAccess = useAdminAccess(signedIn, accountRestores);
   const admin = adminAccess === "admin";
-  const routed = routeOf(spaPath ?? path, hasSignal, signedIn);
+  const spaUrl = spaPath === null ? null : new URL(spaPath, window.location.origin);
+  const routed = routeOf(spaUrl?.pathname ?? path, hasSignal, signedIn);
   // With sign-in on, /admin and IQ routes are page-not-found for any non-Admin profile.
   const isAdminOnly = isAdminRoute(routed);
   const route: Route = isAdminOnly && adminAccess === "other" ? { kind: "missing" } : routed;
@@ -301,15 +304,16 @@ export function ConnectedApp({
           setSpaPath(nextPath);
         }
       : navigate;
-  const params = new URLSearchParams(search);
+  const params = new URLSearchParams(spaUrl?.search ?? search);
   const prior = params.get("from");
   const draftIssuer = params.get("issuer");
+  const startKey = JSON.stringify([prior, draftIssuer, params.get("draft"), params.get("purpose")]);
   // While the profile read is pending /admin shows the loading page, so it takes no console title.
   const title = isAdminOnly && adminAccess === "loading" ? "Loading" : routeTitle(route);
   useEffect(() => {
     if (spaPath === null) return;
     const onPopState = () => {
-      setSpaPath(window.location.pathname);
+      setSpaPath(window.location.pathname + window.location.search);
     };
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -332,8 +336,7 @@ export function ConnectedApp({
   useLayoutEffect(() => {
     document.title = `${title} — Credit OS`;
   }, [title]);
-  // The Signal screens fill the page region edge to edge, as they do in the design reference.
-  const bleed = route.kind === "signal";
+  const bleed = route.kind === "signal" || route.kind === "iq" || route.kind === "iq-session";
   const { items: globalItems, notice: paletteNotice } = useGlobalPaletteItems({
     open: paletteOpen && !(signedIn && sessionEnded),
     routeKind: route.kind,
@@ -341,7 +344,8 @@ export function ConnectedApp({
     preview: preview || mode === "synthetic",
     hasSignal,
   });
-  const sections = useMemo(() => sectionsFor(hasSignal, admin), [hasSignal, admin]);
+  const iq = !readOnly && (admin || adminAccess === "off");
+  const sections = useMemo(() => sectionsFor(hasSignal, admin, iq), [hasSignal, admin, iq]);
   const quickItems = useMemo<PaletteDestination[]>(
     () => [
       {
@@ -400,6 +404,7 @@ export function ConnectedApp({
               route={route}
               prior={prior}
               draftIssuer={draftIssuer}
+              startKey={startKey}
               mode={mode}
               readOnly={readOnly}
               navigate={isIqRoute(route.kind) ? navigateIq : navigate}

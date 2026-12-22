@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useReducedMotionConfig } from "motion/react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { useWide } from "../signal/parts/useWide";
 import { useResource } from "../connected/useResource";
 import {
   continueChat,
@@ -16,16 +18,23 @@ import {
   type Failure,
   type SessionReply,
 } from "./api";
+import type { EventReply, ToolEventReply } from "./api";
 import * as V2 from "./apiV2";
 import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
-import { CommandMenus, type PickedSkill, type PickedTopic } from "./CommandMenus";
-import { Composer, type MenuAction } from "./Composer";
-import { DraftsList } from "./DraftsList";
+import { CommandMenus } from "./CommandMenus";
+import type { PickedSkill, PickedTopic } from "./CommandMenus";
+import { Composer } from "./Composer";
+import type { MenuAction } from "./Composer";
+import { InspectorPane } from "./InspectorPane";
+import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
+import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
 import { PrivateCard } from "./PrivateCard";
-import { QueryNotices } from "./QueryNotices";
+import { SessionSidebar, SessionTitle } from "./SessionSidebar";
+import { WelcomeState } from "./WelcomeState";
+import type { InspectorTab, MessageRetryPayload } from "./workbenchTypes";
 import { WorkflowCards, type WorkflowAction } from "./WorkflowCards";
 import {
   IQ_OFF_TITLE,
@@ -53,13 +62,60 @@ type PendingPrivate = {
   sessionId: string;
   rev: number;
   text: string;
-  topicIds: readonly string[];
+  picks: MessageRetryPayload;
   clearComposer: boolean;
   created: boolean;
   warn?: { matchedCount: number; scanIncomplete: boolean };
 };
+type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null };
 type BoundEv = { topicsKey: string; reply: V2.EvidenceReply };
 type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply };
+type WorkflowWarning = NonNullable<PendingPrivate["warn"]> & { chain: V2.ChainReply };
+const NEW_CAPABILITIES = { queue: true, fork: false, memory: true };
+const PURPOSE_BY_SKILL = new Map([
+  ["earnings-refresh", "earnings_update"],
+  ["earnings-quality", "earnings_update"],
+  ["liquidity", "covenant_refinancing"],
+  ["covenants", "covenant_refinancing"],
+  ["relative-value", "relative_value"],
+]);
+function isDirectSendEligible(skill: V2.SkillItem) {
+  return (
+    skill.available &&
+    (skill.mode === "read" || skill.mode === "plan") &&
+    !skill.requiresEvidenceCheck &&
+    skill.viewFirstPoints.length === 0
+  );
+}
+function sendPicks({ topicIds, skillIds, skillTopicId }: MessageRetryPayload) {
+  const topics = skillIds?.length && skillTopicId ? [skillTopicId] : topicIds;
+  return {
+    ...(topics?.length ? { topicIds: topics } : {}),
+    ...(skillIds?.length ? { skillIds } : {}),
+  };
+}
+function promptKey(sid: string, chainId?: string) {
+  return chainId ? `iq-step-prompt:${sid}:${chainId}` : `iq-step-prompt:${sid}`;
+}
+function promptStorage<T>(operation: () => T): T | undefined {
+  try {
+    return operation();
+  } catch (error: unknown) {
+    console.warn("IQ workflow prompt storage is unavailable", error);
+    return undefined;
+  }
+}
+function readPrompt(cache: Map<string, string | undefined>, key: string) {
+  const value = cache.has(key) ? cache.get(key) : promptStorage(() => sessionStorage.getItem(key));
+  return value ?? undefined;
+}
+function savePrompt(cache: Map<string, string | undefined>, key: string, text?: string) {
+  cache.set(key, text);
+  promptStorage(() => {
+    if (text) sessionStorage.setItem(key, text);
+    else sessionStorage.removeItem(key);
+  });
+}
 const INIT_WF = {
   chains: null as { id: string; items: readonly V2.ChainReply[] } | null,
   drafts: null as { id: string; items: readonly V2.RunDraftReply[] } | null,
@@ -70,6 +126,7 @@ const INIT_WF = {
   busy: false,
   err: null as string | null,
   priv: null as WorkflowAction | null,
+  warning: null as WorkflowWarning | null,
 };
 type WfState = typeof INIT_WF;
 const upsert = <T extends { id: string }>(
@@ -173,19 +230,24 @@ function RefusalBanner({ notice }: { notice: Notice }) {
 function SessionPoller(p: {
   sessionId: string;
   lastSeq: number;
+  initialToolLastId: number;
+  onToolEvents: (events: readonly ToolEventReply[]) => void;
   onDelta: (seq: number, messageId: number, body: string) => void;
   onNotice: (body: string) => void;
   onReload: () => void;
   onError: (failure: Failure) => void;
 }) {
-  useEvents(p.sessionId, p.lastSeq, {
-    onEvent: (ev) => {
+  const handlers = {
+    onEvent: (ev: EventReply) => {
       if (ev.kind === "delta" && ev.messageId !== null) p.onDelta(ev.seq, ev.messageId, ev.body);
       if (ev.kind === "notice") p.onNotice(ev.body);
+      if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
     onError: p.onError,
-  });
+    onToolEvents: p.onToolEvents,
+  };
+  useEvents(p.sessionId, p.lastSeq, handlers, p.initialToolLastId);
   return null;
 }
 
@@ -198,6 +260,23 @@ export function IqChat({
   readOnly?: boolean;
   navigate?: (path: string) => void;
 }) {
+  const [sidebar, setSidebar] = useState<boolean>();
+  const [sidebarRefresh, refreshSidebar] = useState(0);
+  const wide = useWide("(min-width: 1360px)");
+  const sidebarOpen = sidebar ?? wide;
+  const [inspector, setInspector] = useState<InspectorChoice>();
+  const [activity, setActivity] = useState<string | null>(null);
+  const inspectorId = useId();
+  const sidebarId = useId();
+  const inspectorTrigger = useRef<HTMLButtonElement>(null);
+  const scrollEndRef = useRef<HTMLDivElement>(null);
+  const prefersReduced = useReducedMotionConfig();
+  const [attachment, setAttachment] = useState<File | true | null>(null);
+  const ensured = useRef<Promise<CreatedSession> | null>(null);
+  const [cursorPos, setCursorPos] = useState<number>();
+  const [liveTools, setLiveTools] = useState<readonly ToolEventReply[]>([]);
+  const [queueBusy, setQueueBusy] = useState(false);
+  const stepPrompts = useRef(new Map<string, string | undefined>());
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const epochRef = useRef(0);
   const topicVerRef = useRef(0);
@@ -207,6 +286,7 @@ export function IqChat({
       epochRef.current += 1;
       inflightRef.current = null;
       topicVerRef.current += 1;
+      ensured.current = null;
     };
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
@@ -249,6 +329,12 @@ export function IqChat({
       setSession(null);
       setSyncedValue(null);
       setDeltas([]);
+      setLiveTools([]);
+      setAttachment(null);
+      setInspector(undefined);
+      setActivity(null);
+      setCursorPos(undefined);
+      setQueueBusy(false);
       setSending(false);
       setStopping(false);
       setContinuing(false);
@@ -289,6 +375,8 @@ export function IqChat({
           prev !== null && prev.id === incoming.id && incoming.rev < prev.rev ? prev : incoming,
         );
         setDeltas((prev) => prev.filter((item) => item.seq > incoming.lastSeq));
+        const lastToolId = incoming.toolEvents?.at(-1)?.id ?? 0;
+        setLiveTools((prev) => prev.filter(({ id }) => id > lastToolId));
         if (!incoming.messages.some((msg) => msg.draft)) setStopping(false);
         if (!incoming.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
           setSummarisingState(false);
@@ -303,6 +391,19 @@ export function IqChat({
     }
   }
 
+  const savedTools = session?.toolEvents;
+  const toolEventsByMessageId = useMemo(() => {
+    const groups = new Map<number, ToolEventReply[]>();
+    const seen = new Set<number>();
+    for (const event of [...(savedTools ?? []), ...liveTools]) {
+      if (seen.has(event.id)) continue;
+      seen.add(event.id);
+      const group = groups.get(event.messageId);
+      if (group) group.push(event);
+      else groups.set(event.messageId, [event]);
+    }
+    return groups;
+  }, [savedTools, liveTools]);
   const activeId = session?.id ?? sessionId;
   const chains = session && wf.chains?.id === session.id ? wf.chains.items : [];
   const runDrafts = session && wf.drafts?.id === session.id ? wf.drafts.items : [];
@@ -323,6 +424,11 @@ export function IqChat({
       }
     };
     void get("chains", cv, V2.listChains(wfSid, ac.signal), (r) => {
+      for (const chain of r.chains) {
+        if (chain.state !== "ready" && chain.state !== "failed") continue;
+        const key = promptKey(wfSid, chain.id);
+        if (readPrompt(stepPrompts.current, key)) savePrompt(stepPrompts.current, key);
+      }
       setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
     });
     void get("drafts", dv, V2.listRunDrafts(wfSid, ac.signal), (r) => {
@@ -382,6 +488,13 @@ export function IqChat({
       }),
     [session, deltas],
   );
+  const messageCount = renderedMessages.length;
+  useEffect(() => {
+    const el = scrollEndRef.current;
+    if (messageCount && typeof el?.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "end" });
+    }
+  }, [activeId, messageCount, prefersReduced]);
 
   const handleDelta = useCallback((seq: number, messageId: number, body: string) => {
     setDeltas((prev) =>
@@ -538,6 +651,7 @@ export function IqChat({
       const fallbackLabel = same?.label ?? opts.createdLabel ?? "public";
       const label = opts.forcePrivate ? "private" : fallbackLabel;
       return {
+        ...same,
         id: nextId,
         label,
         state: found ? found.state : "open",
@@ -553,22 +667,22 @@ export function IqChat({
         files: same?.files ?? [],
         budget: same?.budget ?? EMPTY_BUDGET,
         adminReads: same?.adminReads ?? [],
+        capabilities: same?.capabilities ?? NEW_CAPABILITIES,
       };
     });
     if (opts.navigateToCreated) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
   }
 
-  async function sendTurn(text: string, clearComposer = true) {
+  async function sendTurn(text: string, picks: MessageRetryPayload, clearComposer = true) {
     if (inflightRef.current !== null || sending || wf.busy) return;
     const token = epochRef.current;
-    const topicIds = clearComposer ? pickedTopics.map((item) => item.key) : [];
     inflightRef.current = "send";
     setSending(true);
     setNotice(null);
     let created: CreatedSession | null = null;
     let sentRev: number | undefined;
     try {
-      created = !session?.id ? await createSession() : null;
+      created = session ? null : await createSession();
       if (epochRef.current !== token) return;
       const nextId = created?.id ?? session?.id;
       const rev = created?.rev ?? session?.rev;
@@ -577,7 +691,7 @@ export function IqChat({
       const sent = await sendMessage(nextId, {
         rev,
         text,
-        ...(topicIds.length > 0 ? { topicIds } : {}),
+        ...sendPicks(picks),
       });
       if (epochRef.current !== token) return;
       applySentTurn(nextId, text, sent, {
@@ -597,12 +711,13 @@ export function IqChat({
         const targetId = created?.id ?? session?.id;
         if (targetId) {
           const isWarn = error.error === "private_figure_warning";
+          if (isWarn) setInspector(undefined);
           const { matchedCount = 0, scanIncomplete = false } = error;
           setPendingPrivate({
             sessionId: targetId,
             rev: sentRev,
             text,
-            topicIds,
+            picks,
             clearComposer,
             created: created !== null,
             warn: isWarn ? { matchedCount, scanIncomplete } : undefined,
@@ -649,7 +764,7 @@ export function IqChat({
       const sent = await sendMessage(current.sessionId, {
         rev: current.rev,
         text: current.text,
-        ...(current.topicIds.length > 0 ? { topicIds: [...current.topicIds] } : {}),
+        ...sendPicks(current.picks),
         ...(isWarn ? { acknowledgePrivateWarning: true } : { acceptPrivate: true }),
       });
       if (epochRef.current !== token) return;
@@ -677,6 +792,7 @@ export function IqChat({
   }
 
   function startSeparateChat() {
+    ensured.current = null;
     const wasCreatedInline =
       pendingPrivate !== null && !pendingPrivate.warn && pendingPrivate.created;
     setPendingPrivate(null);
@@ -692,13 +808,18 @@ export function IqChat({
     navigate("/iq");
   }
 
-  async function runWfAct(a: WorkflowAction, accept: boolean) {
+  async function runWfAct(a: WorkflowAction, accept: boolean, acknowledge = false) {
     if (inflightRef.current !== null || wf.busy || sending) return;
     const tok = epochRef.current;
     const selVer = topicVerRef.current;
     const selTopics = pickedTopicsRef.current;
     const selSkills = pickedSkills;
     const selTopicsKey = selectionKey(selTopics.map((t) => t.key));
+    const planning = a.kind === "plan" || a.kind === "files" || a.kind === "gap";
+    const cache = stepPrompts.current;
+    const stepPrompt =
+      (planning && (composerText.trim() || (activeId && readPrompt(cache, promptKey(activeId))))) ||
+      undefined;
     const put = (u: Partial<WfState> | ((w: WfState) => WfState)) => {
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
@@ -714,16 +835,20 @@ export function IqChat({
       }));
     };
     const cont = async (c: V2.ChainReply) => {
+      const key = promptKey(c.sessionId, c.id);
       const idx = c.steps.find(
         (s) =>
           ["queued", "needs_you", "stopped"].includes(s.state) &&
           s.dependsOn.every((d) => c.steps[d]?.state === "ready"),
       )?.idx;
-      const r = await V2.continueChain(c.sessionId, c.id, {
+      const body = {
         rev: c.rev,
         confirmStepIdx: c.mode === "grill" ? idx : undefined,
         acceptPrivate: accept || undefined,
-      });
+        stepPrompt: readPrompt(cache, key),
+        acknowledgePrivateWarning: acknowledge || undefined,
+      };
+      const r = await V2.continueChain(c.sessionId, c.id, body);
       if (epochRef.current === tok && (r.status === "running" || r.messageId != null)) {
         if (accept) setSession((p) => (p ? { ...p, label: "private" } : p));
         setReloadReq((prev) => ({
@@ -737,28 +862,41 @@ export function IqChat({
     const t0 = selTopics[0];
     const dk = t0?.key ?? chains[0]?.steps[0]?.topicKey;
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
-    if ((a.kind === "check" && !t0) || (a.kind === "draft" && !dk) || (a.kind === "vf" && !sid0))
-      return;
+    if (a.kind === "vf" && !sid0) return;
     if (a.kind === "check" && selTopics.length !== 1) {
       put({ err: "Select one topic to check evidence." });
       return;
     }
-    const needPick = ["plan", "files", "gap"].includes(a.kind);
-    if (needPick && (!selSkills.length || !selTopics.length)) {
+    const drafting = a.kind === "draft";
+    const draftSelected = selSkills.some((s) => s.mode === "draft_run");
+    if ((drafting && !dk) || (selTopics.length > 1 && (drafting || draftSelected))) {
+      put({ err: "Select a single issuer to draft a run." });
+      return;
+    }
+    if (planning && (!selSkills.length || !selTopics.length)) {
       put({ err: "Select at least one skill and topic first." });
+      return;
+    }
+    if (
+      stepPrompt &&
+      ([...stepPrompt].length > 2000 ||
+        composerText.includes("\t") ||
+        /[\p{Cc}\p{Cf}\p{Cs}]/u.test(stepPrompt.replaceAll("\n", "")))
+    ) {
+      put({ err: "Use up to 2,000 printable characters for workflow instructions, without tabs." });
       return;
     }
     const vfAct: WorkflowAction | null = vfCh ? { kind: "continue", chain: vfCh } : null;
     const priv = a.kind === "start" || a.kind === "continue" ? a : a.kind === "vf" ? vfAct : null;
     const cid = a.kind === "continue" ? a.chain.id : a.kind === "vf" ? a.chainId : undefined;
     inflightRef.current = "wf";
-    put({ busy: true, err: null });
+    put({ busy: true, err: null, warning: null });
     let created: CreatedSession | null = null;
     let shouldNav = false;
     try {
       let sid = sid0;
       if (!sid) {
-        created = await createSession();
+        created = await (ensured.current ?? createSession());
         if (epochRef.current !== tok) return;
         sid = created.id;
       }
@@ -779,10 +917,9 @@ export function IqChat({
           shouldNav = true;
           return;
         }
-        const p0 = selSkills.some((s) => s.id.startsWith("earnings")) ? "earnings_update" : null;
-        const p1 = selSkills.some((s) => s.id === "covenants") ? "covenant_refinancing" : null;
-        const p2 = selSkills.some((s) => s.id === "relative-value") ? "relative_value" : null;
-        const purpose = p0 ?? p1 ?? p2 ?? "lite_credit_assessment";
+        const purpose =
+          selSkills.map(({ id }) => PURPOSE_BY_SKILL.get(id)).find(Boolean) ??
+          "lite_credit_assessment";
         const d = await V2.createRunDraft(sid, { issuerKey: dk, purpose });
         if (epochRef.current !== tok) return;
         wfVerRef.current.drafts += 1;
@@ -816,9 +953,19 @@ export function IqChat({
         if (a.kind === "start") {
           const tv = a.plan.thesisVersionId ?? undefined;
           const ap = accept || undefined;
-          upCh(await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap }), true);
+          const chain = await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap });
+          if (epochRef.current !== tok) return;
+          const key = promptKey(sid);
+          const text = readPrompt(cache, key);
+          if (text) {
+            savePrompt(cache, promptKey(sid, chain.id), text);
+            savePrompt(cache, key);
+          }
+          upCh(chain, true);
         } else {
-          const plan = await V2.planChain(sid, b);
+          const req = { ...b, stepPrompt };
+          savePrompt(cache, promptKey(sid), stepPrompt);
+          const plan = await V2.planChain(sid, req);
           if (epochRef.current !== tok) return;
           if (a.kind === "rerun" || topicVerRef.current === selVer) {
             put({
@@ -839,7 +986,18 @@ export function IqChat({
       } else {
         if (e.chain) upCh(e.chain as V2.ChainReply);
         const er = e.error;
-        if (er === "label_would_rise" && priv) put({ priv });
+        const chain = a.kind === "continue" ? a.chain : vfCh;
+        if (er === "private_figure_warning" && chain) {
+          setInspector(undefined);
+          put({
+            priv: null,
+            warning: {
+              chain: (e.chain as V2.ChainReply | undefined) ?? chain,
+              matchedCount: e.matchedCount ?? 0,
+              scanIncomplete: e.scanIncomplete ?? false,
+            },
+          });
+        } else if (er === "label_would_rise" && priv) put({ priv });
         else if (er === "view_first_required" && cid) {
           const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
           put({ vf: { chainId: cid, missingPoints } });
@@ -869,10 +1027,19 @@ export function IqChat({
     }
   }
 
+  function changeMode(mode: V2.ChainMode) {
+    setWf((w) => ({ ...w, mode }));
+  }
   function handleWfAction(a: WorkflowAction, accept = false) {
-    if (a.kind === "warn_send") void confirmPrivate();
-    else if (a.kind === "warn_cancel") setPendingPrivate(null);
-    else if (a.kind === "mode") setWf((w) => ({ ...w, mode: a.mode }));
+    if (a.kind === "warn_send") {
+      const warning = wf.warning;
+      if (warning) {
+        void runWfAct({ kind: "continue", chain: warning.chain }, false, true);
+      } else void confirmPrivate();
+    } else if (a.kind === "warn_cancel") {
+      setPendingPrivate(null);
+      setWf((w) => ({ ...w, warning: null }));
+    } else if (a.kind === "mode") changeMode(a.mode);
     else if (!wf.busy && !sending && (accept || pendingPrivate === null)) void runWfAct(a, accept);
   }
 
@@ -883,6 +1050,7 @@ export function IqChat({
       updatePickedTopics((prev) => (prev.some((x) => x.key === item.key) ? prev : [...prev, item]));
     }
     setComposerText((prev) => stripToken(prev, a, b));
+    setCursorPos(a);
   }
 
   async function stopTurn() {
@@ -962,6 +1130,10 @@ export function IqChat({
   }
 
   function handleAttachError(failure: Failure): boolean {
+    if (failure.error === "revision_conflict") {
+      ensured.current = null;
+      if (!session) return false;
+    }
     const pageError =
       failure.error === "iq_unavailable" ||
       isPageMissingFailure(failure) ||
@@ -971,11 +1143,83 @@ export function IqChat({
     return true;
   }
 
-  if (notFound || resource.error) return <PageNotFound readOnly={readOnly} />;
+  function ensureAttachmentSession() {
+    const epoch = epochRef.current;
+    ensured.current ??= createSession().catch((error: unknown) => {
+      if (epochRef.current === epoch) ensured.current = null;
+      throw error;
+    });
+    return ensured.current;
+  }
+  function handleAttached(id: string) {
+    setReloadReq((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
+    if (id !== session?.id) {
+      setJustCreatedId(id);
+      navigate(`/iq/s/${encodeURIComponent(id)}`);
+    }
+    selectInspector("context");
+  }
+  async function handleWorkbenchError(error: unknown, token: number) {
+    console.warn("IQ workbench request failed", error);
+    if (epochRef.current !== token) return;
+    if (isFailure(error)) {
+      const { status, message, reason } = error;
+      await applySendFailure({ status, error: error.error, message, reason }, token);
+    } else setNotice({ kind: "message", text: "The request could not be completed." });
+  }
+  async function updateQueue(action?: number | string) {
+    if (!session || queueBusy) return;
+    const text = typeof action === "string" ? action : null;
+    if (text !== null && (!text || !running || stopping || pickedSkills.length)) return;
+    const token = epochRef.current;
+    setQueueBusy(true);
+    try {
+      const sid = session.id;
+      const topicIds = pickedTopics.map(({ key }) => key);
+      const queued = text
+        ? (await enqueueMessage(sid, { text, topicIds })).queue
+        : typeof action === "number"
+          ? await cancelQueued(sid, action)
+          : (await resumeQueue(sid)).queue;
+      if (epochRef.current !== token) return;
+      setSession((prev) => prev && { ...prev, queued });
+      if (text) {
+        setComposerText((prev) => (prev.trim() === text ? "" : prev));
+        updatePickedTopics(() => []);
+      }
+      handleReload();
+    } catch (error: unknown) {
+      await handleWorkbenchError(error, token);
+    } finally {
+      if (epochRef.current === token) setQueueBusy(false);
+    }
+  }
+  function queueAction(action?: number | string) {
+    void updateQueue(action);
+  }
+  function forkFrom(request: ForkRequest) {
+    if (!session) return;
+    const epoch = epochRef.current;
+    void forkSession(session.id, request)
+      .then(({ targetSessionId }) => {
+        if (epochRef.current === epoch) navigate(`/iq/s/${encodeURIComponent(targetSessionId)}`);
+      })
+      .catch((error: unknown) => handleWorkbenchError(error, epoch));
+  }
+  function renameChat(id: string, title: string) {
+    setSession((previous) => (previous?.id === id ? { ...previous, title } : previous));
+  }
+  if (notFound || resource.error) {
+    return (
+      <div className="p-6">
+        <PageNotFound readOnly={readOnly} />
+      </div>
+    );
+  }
   if (iqOff !== null) {
     const reasonSentence = iqOffReason(iqOff.reason);
     return (
-      <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6">
+      <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6 p-6">
         <header className="cs-ops-header items-center">
           <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">IQ</h1>
         </header>
@@ -992,37 +1236,93 @@ export function IqChat({
       </div>
     );
   }
-  if (adminReadNeeded && sessionId) {
-    return <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
-  }
-  if (sessionId && !session && !sending) {
+  if (adminReadNeeded && sessionId)
     return (
-      <div role="status" aria-label="Loading chat" className="cs-ops-page mx-auto w-full max-w-4xl">
-        <Skeleton lines={3} />
+      <div className="p-6">
+        <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />
       </div>
     );
-  }
-  const locked = continuing || summarising || pendingPrivate !== null || wf.priv !== null;
+  const loading = sessionId !== undefined && !session;
+  const locked = continuing || summarising || Boolean(pendingPrivate || wf.priv || wf.warning);
   const activeTopicsKey = selectionKey(pickedTopics.map((t) => t.key));
   const activeEv = wf.ev && wf.ev.topicsKey === activeTopicsKey ? wf.ev.reply : null;
   const activePlan =
     wf.plan && (wf.plan.topicsKey === null || wf.plan.topicsKey === activeTopicsKey)
       ? wf.plan.reply
       : null;
-
-  return (
-    <div className="cs-ops-page mx-auto w-full max-w-4xl gap-6">
-      <header className="cs-ops-header items-center">
-        <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">IQ</h1>
+  const ready =
+    pickedSkills.length && pickedTopics.length && !locked
+      ? { mode: wf.mode, skills: pickedSkills }
+      : null;
+  const autoTab =
+    ready || wf.err || pendingPrivate?.warn || wf.warning || activity === session?.id
+      ? "activity"
+      : session?.files.length || session?.adminReads.length
+        ? "context"
+        : null;
+  const tab = inspector && inspector.basis === autoTab ? inspector.tab : autoTab;
+  function selectInspector(tab: InspectorTab | null = null) {
+    setInspector({ basis: autoTab, tab });
+  }
+  function submit(text: string) {
+    const [skill] = pickedSkills;
+    const single = pickedSkills.length === 1;
+    const topicIds = pickedTopics.map(({ key }) => key);
+    if (!skill || (single && topicIds.length <= 1 && isDirectSendEligible(skill))) {
+      void sendTurn(text, { topicIds, skillIds: skill ? [skill.id] : [] });
+      return;
+    }
+    selectInspector("activity");
+    void runWfAct({ kind: single && skill.mode === "draft_run" ? "draft" : "plan" }, false);
+  }
+  function paneToggle(label: "Chats" | "Inspector") {
+    const chats = label === "Chats";
+    return (
+      <button
+        type="button"
+        ref={chats ? undefined : inspectorTrigger}
+        className="cs-util-btn"
+        aria-controls={chats ? sidebarId : inspectorId}
+        aria-expanded={chats ? sidebarOpen : tab !== null}
+        onClick={() => {
+          if (chats) setSidebar(!sidebarOpen);
+          else selectInspector(tab === null ? (autoTab ?? "activity") : null);
+        }}
+      >
+        {label}
+      </button>
+    );
+  }
+  const header = (
+    <div className="shrink-0 border-b border-border-subtle">
+      <header className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
+        {paneToggle("Chats")}
+        <h1 className="cs-heading font-display text-h4 text-[var(--cs-ink)]">IQ</h1>
         {session && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            {session.title && (
+              <SessionTitle
+                key={session.id}
+                id={session.id}
+                title={session.title}
+                onRename={(id, title) => {
+                  renameChat(id, title);
+                  refreshSidebar((value) => value + 1);
+                }}
+              />
+            )}
             <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
               {session.label === "private" ? "Private" : "Public"}
             </Badge>
             <BudgetMeter budget={session.budget} />
           </div>
         )}
+        {paneToggle("Inspector")}
       </header>
+    </div>
+  );
+  const transcript = (
+    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-5 py-6">
       {effectiveOpening !== null && (
         <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
           <p className="text-small text-text-small-strong">
@@ -1030,13 +1330,30 @@ export function IqChat({
           </p>
         </div>
       )}
-      {session && renderedMessages.length > 0 && (
+      {loading ? (
+        <div role="status" aria-label="Loading chat">
+          <Skeleton lines={3} />
+        </div>
+      ) : !session ? (
+        <WelcomeState
+          onSelectStarter={(prompt, topic) => {
+            setComposerText(prompt);
+            setCursorPos(prompt.length);
+            if (topic)
+              updatePickedTopics((prev) => [...prev.filter((p) => p.key !== topic.key), topic]);
+          }}
+        />
+      ) : (
         <MessageList
           viewMode="owner"
           messages={renderedMessages}
           busy={running || stopping || continuing || summarising || wf.busy}
-          onRetry={(prompt) => {
-            void sendTurn(prompt, false);
+          toolEventsByMessageId={toolEventsByMessageId}
+          capabilities={session.capabilities}
+          onNavigate={navigate}
+          onFork={forkFrom}
+          onRetry={(prompt, meta) => {
+            void sendTurn(prompt, meta ?? {}, false);
           }}
         />
       )}
@@ -1046,25 +1363,27 @@ export function IqChat({
         </div>
       )}
       {notice !== null && <RefusalBanner notice={notice} />}
-      {session && <QueryNotices sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
-      {session && <DraftsList sessionId={session.id} reloadKey={session.rev + session.lastSeq} />}
+    </div>
+  );
+  const workflow = (
+    <>
       <WorkflowCards
         busy={sending || wf.busy}
-        locked={locked}
+        locked={locked || attachment !== null}
         evidence={activeEv}
         plan={activePlan}
         chains={chains}
         runDrafts={runDrafts}
         viewFirstTarget={wf.vf}
-        privateWarning={pendingPrivate?.warn ?? null}
+        privateWarning={pendingPrivate?.warn ?? wf.warning}
         workflowError={wf.err}
-        ready={
-          pickedSkills.length && pickedTopics.length && !locked
-            ? { mode: wf.mode, skills: pickedSkills }
-            : null
-        }
+        ready={ready}
         onAction={handleWfAction}
       />
+    </>
+  );
+  const privateActions = (
+    <>
       {((pendingPrivate !== null && !pendingPrivate.warn) || wf.priv !== null) && (
         <PrivateCard
           busy={sending || wf.busy}
@@ -1088,35 +1407,78 @@ export function IqChat({
           </Button>
         </div>
       )}
-      <div className="flex min-w-0 flex-col gap-[var(--cs-gap)]">
+    </>
+  );
+  const attachmentProps = attachment
+    ? {
+        sessionId: session?.id,
+        rev: session?.rev,
+        droppedFile: attachment === true ? null : attachment,
+        onEnsureSession: ensureAttachmentSession,
+        onAttached: handleAttached,
+        onClose: () => {
+          setAttachment(null);
+        },
+        onNavigate: startSeparateChat,
+        onSessionError: handleAttachError,
+      }
+    : undefined;
+  function stop() {
+    void stopTurn();
+  }
+  const dock = (
+    <section
+      aria-label="Composer"
+      className="relative mx-auto grid w-full max-w-3xl shrink-0 gap-2 px-4 py-3"
+    >
+      <div className="grid gap-2">
         <Composer
           running={running}
           stopping={stopping}
           disabled={locked || sending}
-          sendDisabled={wf.busy}
+          sendDisabled={wf.busy || attachment !== null}
           value={composerText}
           onChange={setComposerText}
-          menuOpen={menuState.open}
+          menuOpen={attachment === null && menuState.open}
           menuListId={menuListId}
           activeOptionId={menuState.activeOptionId}
-          onMenuAction={(action) => menuActionRef.current?.(action) ?? false}
-          onSend={(text) => {
-            void sendTurn(text);
+          onMenuAction={(action) => !attachment && (menuActionRef.current?.(action) ?? false)}
+          onSend={submit}
+          onCursorChange={setCursorPos}
+          pickedSkillCount={pickedSkills.length}
+          mode={tab === "activity" && ready ? undefined : wf.mode}
+          onModeChange={changeMode}
+          onOpenAttach={() => {
+            setAttachment((file) => file ?? true);
           }}
-          onStop={
-            session
-              ? () => {
-                  void stopTurn();
+          onDropFile={setAttachment}
+          attachment={attachmentProps}
+          onQueue={session?.capabilities?.queue ? queueAction : undefined}
+          queueTray={
+            session?.queued
+              ? {
+                  queue: session.queued,
+                  disabled: queueBusy,
+                  onCancel: queueAction,
+                  onResume: queueAction,
                 }
               : undefined
           }
+          onStop={session ? stop : undefined}
         />
         <CommandMenus
           listId={menuListId}
           text={composerText}
+          cursorPos={cursorPos}
           pickedTopics={pickedTopics}
           pickedSkills={pickedSkills}
-          disabled={running || stopping || locked || sending}
+          disabled={
+            attachment !== null ||
+            stopping ||
+            locked ||
+            sending ||
+            (running && !session?.capabilities?.queue)
+          }
           actionRef={menuActionRef}
           onMenuStateChange={setMenuState}
           onPick={handlePick}
@@ -1131,7 +1493,11 @@ export function IqChat({
           onSessionError={handleAttachError}
         />
       </div>
-      {session && (
+    </section>
+  );
+  const files = (
+    <>
+      {session && session.files.length > 0 && attachment === null && (
         <AttachFile
           key={session.id}
           sessionId={session.id}
@@ -1164,10 +1530,51 @@ export function IqChat({
           </ul>
         </section>
       )}
+    </>
+  );
+  return (
+    <div className="flex h-[calc(100dvh-var(--cs-topbar-h))] min-h-96 bg-surface-card">
+      <SessionSidebar
+        id={sidebarId}
+        open={sidebarOpen}
+        activeId={activeId}
+        session={session}
+        refreshKey={sidebarRefresh}
+        onRenamed={renameChat}
+        onNavigate={navigate}
+        onClose={() => {
+          setSidebar(false);
+        }}
+      />
+      <div className="flex min-w-0 flex-1 flex-col bg-[var(--cs-surface)]">
+        {header}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+          {transcript}
+          {privateActions}
+          <div ref={scrollEndRef} />
+        </div>
+        {!loading && dock}
+      </div>
+      <InspectorPane
+        id={inspectorId}
+        tab={tab}
+        setTab={selectInspector}
+        session={session?.adminReads.length ? { ...session, adminReads: [] } : session}
+        onActivity={setActivity}
+        workflow={workflow}
+        files={files}
+        onNavigate={navigate}
+        onClose={selectInspector}
+        returnFocusRef={inspectorTrigger}
+      />
       {session && (
         <SessionPoller
           sessionId={session.id}
           lastSeq={session.lastSeq}
+          initialToolLastId={savedTools?.at(-1)?.id ?? 0}
+          onToolEvents={(events) => {
+            setLiveTools((previous) => [...previous, ...events]);
+          }}
           onDelta={handleDelta}
           onNotice={handleNotice}
           onReload={handleReload}

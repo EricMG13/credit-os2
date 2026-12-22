@@ -115,14 +115,17 @@ async function openAdmin(page, endpoint) {
 }
 
 async function attachDoc(page, name, body, markLabel) {
-  await page.getByLabel("Attach file", { exact: true }).setInputFiles({
+  await btn(page.getByRole("region", { name: "Composer" }), "Attach file").click();
+  const form = page.getByRole("dialog", { name: "Add a file" });
+  await form.getByLabel("Attach file", { exact: true }).setInputFiles({
     name,
     mimeType: "text/plain",
     buffer: Buffer.from(body),
   });
-  await page.getByRole("radio", { name: markLabel, exact: true }).check();
-  assert.equal(await btn(page, "Attach").isDisabled(), false);
-  await btn(page, "Attach").click();
+  assert.equal(await btn(form, "Attach").isDisabled(), true);
+  await form.getByRole("radio", { name: markLabel, exact: true }).check();
+  assert.equal(await btn(form, "Attach").isDisabled(), false);
+  await btn(form, "Attach").click();
 }
 
 async function withJourney(browser, journey, roles, errors, fn) {
@@ -306,14 +309,13 @@ async function verifyAttachAndAdminRead(browser, outDir, errors) {
       await goto(ownerPage, sessionUrl);
       await has(ownerPage.locator("main header"), "Public");
       await has(ownerPage, "A covenant sets borrower terms.");
-      assert.equal(await btn(ownerPage, "Attach").isDisabled(), true);
 
       await attachDoc(ownerPage, "public-note.txt", "Public covenant note.\n", "Public file");
       const attached = ownerPage.getByRole("list", { name: "Attached files", exact: true });
       await has(attached, "public-note.txt");
 
       await attachDoc(ownerPage, "private-note.txt", "Private desk note.\n", "Private file");
-      const modal = ownerPage.getByRole("dialog");
+      const modal = ownerPage.getByRole("dialog", { name: "Make this chat private?" });
       await has(modal, "Make this chat private?", PRIVATE_SENTENCE);
       await btn(modal, "Start a separate chat").waitFor();
       await btn(modal, "Turn this chat private").waitFor();

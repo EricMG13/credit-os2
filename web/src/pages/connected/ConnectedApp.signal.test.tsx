@@ -46,12 +46,13 @@ describe("where the server hosts Signal", () => {
       ["Library", "/"],
       ["Signal", "/signal"],
       ["Runs", "/runs"],
+      ["IQ", "/iq"],
       ["Account & settings", "/settings"],
       ["Help", "/help"],
     ]);
     expect(rail().getByRole("link", { name: "Signal" })).toHaveAttribute("aria-current", "page");
     expect(rail().getByRole("link", { name: "Library" })).not.toHaveAttribute("aria-current");
-    // The frame fills the page region: CleanShell bleed leaves padding out, and SignalLive reads the library bridge once.
+    // The frame fills the page region, and SignalLive reads the library bridge once.
     expect(screen.getByRole("main")).toHaveClass("cs-main", "cs-main-bleed");
     expect(screen.getByRole("main").className).not.toMatch(/\bp-\d/);
     expect(fetch.mock.calls.map(([address]) => address)).toEqual([
@@ -161,7 +162,7 @@ describe("utility pages in a read-only connected preview", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("hides a previously verified Admin link until a restored page rechecks the profile", async () => {
+  it("hides the verified Admin link until the restored page rechecks the profile", async () => {
     let profile = "admin";
     const read = vi.fn((address: string) =>
       Promise.resolve(
