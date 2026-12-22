@@ -1,46 +1,104 @@
 name: iq targeted tests
 
-run-name: "iq tests ${{ github.event.pull_request.head.sha || github.sha }}"
+run-name: "iq tests ${{ inputs.sha || github.event.pull_request.head.sha || github.sha }}"
 
 on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA to test
+        required: true
+        type: string
   pull_request:
     paths:
       - 'src/deploy_workflow/iq/**'
       - 'react_frontend/iq*.py'
+      - 'react_frontend/iq_evidence_tools/**'
+      - 'react_frontend/routes_notes.py'
       - 'proof/iq_*.py'
       - 'tests/test_iq_*.py'
       - '.github/workflows/iq-tests.yml'
 
 concurrency:
-  group: "${{ github.workflow }}/pr/${{ github.event.pull_request.number }}"
+  group: "${{ github.workflow }}/${{ github.event_name == 'workflow_dispatch' && format('dispatch/{0}', inputs.sha) || format('pr/{0}', github.event.pull_request.number) }}"
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  preflight:
+    if: github.event_name == 'workflow_dispatch'
+    name: verify commit is on a same-repo branch or pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: require a full commit SHA reachable from same-repo refs
+        env:
+          SHA: ${{ inputs.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          askpass="$tmp/askpass.sh"
+          printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$GH_TOKEN"\n' > "$askpass"
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          export GIT_TERMINAL_PROMPT=0
+          remote="https://x-access-token@github.com/${GITHUB_REPOSITORY}.git"
+          git ls-remote --heads "$remote" | awk '{print $1}' > "$tmp/heads.txt"
+          if grep -Fxq -- "$SHA" "$tmp/heads.txt"; then
+            echo "Verified: $SHA is a same-repo branch head"
+            exit 0
+          fi
+          same_repo_prs=$(
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
+              --jq ".[] | select(.head.repo.full_name == \"${GITHUB_REPOSITORY}\") | .number"
+          )
+          refspecs=("+refs/heads/*:refs/remotes/origin/heads/*")
+          while IFS= read -r pr_num || [[ -n "$pr_num" ]]; do
+            if [[ -n "$pr_num" ]]; then
+              refspecs+=("+refs/pull/${pr_num}/head:refs/remotes/origin/pr/${pr_num}")
+            fi
+          done <<< "$same_repo_prs"
+          repo_dir="$tmp/repo.git"
+          git init --bare -q "$repo_dir"
+          git -C "$repo_dir" fetch -q --filter=tree:0 "$remote" "${refspecs[@]}"
+          git -C "$repo_dir" rev-list --all > "$tmp/commits.txt"
+          if grep -Fxq -- "$SHA" "$tmp/commits.txt"; then
+            echo "Verified: $SHA is reachable from same-repo refs/heads/* or refs/pull/*/head"
+            exit 0
+          fi
+          echo "Refusing SHA $SHA: not reachable from same-repo refs/heads/* or same-repo refs/pull/*/head" >&2
+          exit 1
+
   iq-tests:
-    name: IQ targeted pytest (PR)
+    name: IQ targeted pytest (${{ github.event_name == 'pull_request' && 'PR' || 'dispatch' }})
+    needs: preflight
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.preflight.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ inputs.sha || github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
-      - name: select changed IQ pytest files
+      - name: select IQ pytest files
         id: select
         shell: bash
         env:
           LC_ALL: C
           BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD: ${{ inputs.sha || github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
         run: |
-          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "base sha must be 40 lowercase hex characters" >&2; exit 1; }
           [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "head sha must be 40 lowercase hex characters" >&2; exit 1; }
-          git merge-base "$BASE" "$HEAD" >/dev/null
           [[ ! -L tests && -d tests ]] || { echo "missing or symlinked tests directory" >&2; exit 1; }
           WORKSPACE_REAL=$(realpath -e -- "$GITHUB_WORKSPACE")
           [[ "$(realpath -e -- tests)" == "$WORKSPACE_REAL/tests" ]] || { echo "tests escapes workspace" >&2; exit 1; }
@@ -69,118 +127,133 @@ jobs:
             fi
             add_test "$1"
           }
-          tmp_diff=$(mktemp)
-          tmp_src=$(mktemp)
-          trap 'rm -f "$tmp_diff" "$tmp_src"' EXIT
-          git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- tests > "$tmp_diff"
-          changed_tests=false
-          while IFS= read -r -d '' rel; do
-            [[ -n "$rel" ]] || continue
-            before=${#selected[@]}
-            add_test "$rel"
-            (( ${#selected[@]} > before )) && changed_tests=true
-          done < "$tmp_diff"
-          git diff --name-only --no-renames --diff-filter=ACMRTD -z "$BASE...$HEAD" -- src/deploy_workflow/iq react_frontend proof > "$tmp_src"
-          while IFS= read -r -d '' rel; do
-            [[ -n "$rel" ]] || continue
-            stem="${rel##*/}"; stem="${stem%.py}"; stem="${stem#iq_}"
-            if [[ "$rel" == src/deploy_workflow/iq/*.py || "$rel" == react_frontend/iq_*.py || "$rel" == proof/iq_*.py ]] && [[ "$stem" =~ ^[a-z0-9_]+$ ]] && [[ "$stem" != "__init__" ]]; then
-              for cand in tests/test_iq_*"$stem"*.py; do
-                [[ -f "$cand" ]] && add_source_test "$cand"
-              done
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            for path in tests/test_iq_*.py; do
+              add_source_test "$path"
+            done
+          else
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "base sha must be 40 lowercase hex characters" >&2; exit 1; }
+            git merge-base "$BASE" "$HEAD" >/dev/null
+            tmp_diff=$(mktemp)
+            tmp_src=$(mktemp)
+            trap 'rm -f "$tmp_diff" "$tmp_src"' EXIT
+            git diff --name-only --diff-filter=ACMRT -z "$BASE...$HEAD" -- tests > "$tmp_diff"
+            changed_tests=false
+            while IFS= read -r -d '' rel; do
+              [[ -n "$rel" ]] || continue
+              before=${#selected[@]}
+              add_test "$rel"
+              (( ${#selected[@]} > before )) && changed_tests=true
+            done < "$tmp_diff"
+            git diff --name-only --no-renames --diff-filter=ACMRTD -z "$BASE...$HEAD" -- \
+              src/deploy_workflow/iq 'react_frontend/iq*.py' react_frontend/iq_evidence_tools \
+              react_frontend/routes_notes.py proof > "$tmp_src"
+            while IFS= read -r -d '' rel; do
+              [[ -n "$rel" ]] || continue
+              stem="${rel##*/}"; stem="${stem%.py}"; stem="${stem#iq_}"
+              if [[ "$rel" == src/deploy_workflow/iq/*.py || "$rel" == react_frontend/iq_*.py || "$rel" == proof/iq_*.py ]] &&
+                [[ "$stem" =~ ^[a-z0-9_]+$ ]] && [[ "$stem" != "__init__" ]]; then
+                for cand in tests/test_iq_*"$stem"*.py; do
+                  [[ -f "$cand" ]] && add_source_test "$cand"
+                done
+              fi
+              case "$rel" in
+                src/deploy_workflow/iq/runner.py)
+                  for t in test_iq_runner.py test_iq_runner_end.py test_iq_runner_hardening.py test_iq_runner_held.py test_iq_runner_chain_hooks.py test_iq_cr1_http_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/outbound.py)
+                  for t in test_iq_outbound.py test_iq_authorise.py test_iq_hook.py test_iq_cr3a_outbound_mcp_hardening.py test_iq_cr3b_s1b_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/mcp_client.py)
+                  for t in test_iq_mcp.py test_iq_mcp_hardening.py test_iq_mcp_tools.py test_iq_mcp_servers.py test_iq_cr3a_outbound_mcp_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/alerts.py|src/deploy_workflow/iq/monitors.py|src/deploy_workflow/iq/alerts_schema.py)
+                  for t in test_iq_alerts_store.py test_iq_alerts_install.py test_iq_alerts_schema.py test_iq_cover_store.py test_iq_monitors.py test_iq_monitors_properties.py test_iq_cr5_s4s5_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/cover_store.py)
+                  for t in test_iq_alerts_store.py test_iq_alerts_install.py test_iq_alerts_schema.py test_iq_cover_store.py test_iq_monitors.py test_iq_monitors_properties.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/store.py)
+                  for t in test_iq_store_v2.py test_iq_thesis.py test_iq_install_family.py test_iq_order1.py test_iq_cr1_http_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/thesis.py|src/deploy_workflow/iq/workflows_schema.py)
+                  for t in test_iq_store_v2.py test_iq_thesis.py test_iq_install_family.py test_iq_cr4_s2s3_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/install.py)
+                  for t in test_iq_store_v2.py test_iq_thesis.py test_iq_install_family.py test_iq_cr3b_s1b_hardening.py test_iq_cr4_s2s3_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/direction.py)
+                  add_source_test "tests/test_iq_order1.py" ;;
+                src/deploy_workflow/iq/inputs.py)
+                  for t in test_iq_order1.py test_iq_cr1_http_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/theme_evidence.py)
+                  for t in test_iq_theme_sign_off.py test_iq_cr4_s2s3_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/theme_sheet.py)
+                  add_source_test "tests/test_iq_theme_sign_off.py" ;;
+                src/deploy_workflow/iq/skills_catalog.py)
+                  add_source_test "tests/test_iq_run_handoff_catalog.py" ;;
+                src/deploy_workflow/iq/safelog.py)
+                  add_source_test "tests/test_iq_schema_1b.py" ;;
+                src/deploy_workflow/iq/third_party/register.json)
+                  add_source_test "tests/test_iq_third_party.py" ;;
+                src/deploy_workflow/iq/chains.py)
+                  for t in test_iq_chains.py test_iq_chains_plan.py test_iq_cr4_s2s3_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                src/deploy_workflow/iq/run_handoff.py)
+                  for t in test_iq_run_handoff_catalog.py test_iq_chat_v2_http.py test_iq_premerge_hardening.py test_iq_tools.py test_iq_tools_pins.py test_iq_tools_runs.py test_iq_s2_tools_allowlist.py test_iq_cr1_http_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                react_frontend/iq_chat*.py)
+                  for t in test_iq_chat_v2_http.py test_iq_run_handoff_catalog.py test_iq_premerge_hardening.py test_iq_1b_http_routes.py test_iq_1b_http_answer_key.py test_iq_http_answer_key.py test_iq_slice0_fixes.py test_iq_tools.py test_iq_tools_pins.py test_iq_tools_runs.py test_iq_s2_tools_allowlist.py test_iq_cr1_http_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                react_frontend/routes_notes.py)
+                  for t in test_iq_1b_http_routes.py test_iq_chat_http_wiring.py test_iq_chat_v2_http.py test_iq_http_answer_key.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                react_frontend/iq_tools*.py|react_frontend/iq_evidence_tools/*)
+                  for t in test_iq_tools.py test_iq_tools_pins.py test_iq_tools_runs.py test_iq_s2_tools_allowlist.py test_iq_premerge_hardening.py test_iq_chat_v2_http.py test_iq_run_handoff_catalog.py test_iq_cr1_http_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                react_frontend/iq.py)
+                  for t in test_iq_1b_http_routes.py test_iq_1b_http_answer_key.py test_iq_http_answer_key.py test_iq_slice0_fixes.py test_iq_install_family.py test_iq_cr1_http_hardening.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                react_frontend/iq_1b.py)
+                  for t in test_iq_1b_http_routes.py test_iq_1b_http_answer_key.py test_iq_http_answer_key.py test_iq_slice0_fixes.py test_iq_install_family.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+                react_frontend/iq_topics.py|src/deploy_workflow/iq/chat.py|src/deploy_workflow/iq/chat_store.py|src/deploy_workflow/iq/files.py|src/deploy_workflow/iq/holds.py|src/deploy_workflow/iq/spend.py|proof/iq_seed.py)
+                  add_source_test "tests/test_iq_cr1_http_hardening.py" ;;
+                src/deploy_workflow/iq/drafts.py|src/deploy_workflow/iq/forks.py|src/deploy_workflow/iq/sandbox.py|src/deploy_workflow/iq/signal_tools.py|src/deploy_workflow/iq/signal_carry.py|src/deploy_workflow/iq/schema_1b.py|src/deploy_workflow/iq/gates.py|src/deploy_workflow/iq/runtime.py|src/deploy_workflow/iq/session_locks.py)
+                  add_source_test "tests/test_iq_cr3b_s1b_hardening.py" ;;
+                src/deploy_workflow/iq/private_warning.py|src/deploy_workflow/iq/theme_claims.py|src/deploy_workflow/iq/claims.py|src/deploy_workflow/iq/view_first.py)
+                  add_source_test "tests/test_iq_cr4_s2s3_hardening.py" ;;
+                src/deploy_workflow/iq/feeds.py|src/deploy_workflow/iq/plugins.py|src/deploy_workflow/iq/third_party.py|src/deploy_workflow/iq/values.py)
+                  add_source_test "tests/test_iq_cr5_s4s5_hardening.py" ;;
+                proof/iq_serve.py|proof/iq_chat_serve.py)
+                  for t in test_iq_chat_serve.py test_iq_scripted_runtime.py; do
+                    add_source_test "tests/$t"
+                  done ;;
+              esac
+            done < "$tmp_src"
+            wf_diff=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" -- .github/workflows/iq-tests.yml)
+            if [[ "$changed_tests" == false ]] && [[ -n "$wf_diff" ]]; then
+              add_test "tests/test_iq_install_family.py"
             fi
-            case "$rel" in
-              src/deploy_workflow/iq/runner.py)
-                for t in test_iq_runner.py test_iq_runner_end.py test_iq_runner_hardening.py test_iq_runner_held.py test_iq_runner_chain_hooks.py test_iq_cr1_http_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/outbound.py)
-                for t in test_iq_outbound.py test_iq_authorise.py test_iq_hook.py test_iq_cr3a_outbound_mcp_hardening.py test_iq_cr3b_s1b_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/mcp_client.py)
-                for t in test_iq_mcp.py test_iq_mcp_hardening.py test_iq_mcp_tools.py test_iq_mcp_servers.py test_iq_cr3a_outbound_mcp_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/alerts.py|src/deploy_workflow/iq/monitors.py|src/deploy_workflow/iq/alerts_schema.py)
-                for t in test_iq_alerts_store.py test_iq_alerts_install.py test_iq_alerts_schema.py test_iq_cover_store.py test_iq_monitors.py test_iq_monitors_properties.py test_iq_cr5_s4s5_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/cover_store.py)
-                for t in test_iq_alerts_store.py test_iq_alerts_install.py test_iq_alerts_schema.py test_iq_cover_store.py test_iq_monitors.py test_iq_monitors_properties.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/store.py)
-                for t in test_iq_store_v2.py test_iq_thesis.py test_iq_install_family.py test_iq_order1.py test_iq_cr1_http_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/thesis.py|src/deploy_workflow/iq/workflows_schema.py)
-                for t in test_iq_store_v2.py test_iq_thesis.py test_iq_install_family.py test_iq_cr4_s2s3_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/install.py)
-                for t in test_iq_store_v2.py test_iq_thesis.py test_iq_install_family.py test_iq_cr3b_s1b_hardening.py test_iq_cr4_s2s3_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/direction.py)
-                add_source_test "tests/test_iq_order1.py" ;;
-              src/deploy_workflow/iq/inputs.py)
-                for t in test_iq_order1.py test_iq_cr1_http_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/theme_evidence.py)
-                for t in test_iq_theme_sign_off.py test_iq_cr4_s2s3_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/theme_sheet.py)
-                add_source_test "tests/test_iq_theme_sign_off.py" ;;
-              src/deploy_workflow/iq/skills_catalog.py)
-                add_source_test "tests/test_iq_run_handoff_catalog.py" ;;
-              src/deploy_workflow/iq/safelog.py)
-                add_source_test "tests/test_iq_schema_1b.py" ;;
-              src/deploy_workflow/iq/third_party/register.json)
-                add_source_test "tests/test_iq_third_party.py" ;;
-              src/deploy_workflow/iq/chains.py)
-                for t in test_iq_chains.py test_iq_chains_plan.py test_iq_cr4_s2s3_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              src/deploy_workflow/iq/run_handoff.py)
-                for t in test_iq_run_handoff_catalog.py test_iq_chat_v2_http.py test_iq_premerge_hardening.py test_iq_tools.py test_iq_tools_pins.py test_iq_tools_runs.py test_iq_s2_tools_allowlist.py test_iq_cr1_http_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              react_frontend/iq_chat*.py)
-                for t in test_iq_chat_v2_http.py test_iq_run_handoff_catalog.py test_iq_premerge_hardening.py test_iq_1b_http_routes.py test_iq_1b_http_answer_key.py test_iq_http_answer_key.py test_iq_slice0_fixes.py test_iq_tools.py test_iq_tools_pins.py test_iq_tools_runs.py test_iq_s2_tools_allowlist.py test_iq_cr1_http_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              react_frontend/iq_tools*.py)
-                for t in test_iq_tools.py test_iq_tools_pins.py test_iq_tools_runs.py test_iq_s2_tools_allowlist.py test_iq_premerge_hardening.py test_iq_chat_v2_http.py test_iq_run_handoff_catalog.py test_iq_cr1_http_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              react_frontend/iq.py)
-                for t in test_iq_1b_http_routes.py test_iq_1b_http_answer_key.py test_iq_http_answer_key.py test_iq_slice0_fixes.py test_iq_install_family.py test_iq_cr1_http_hardening.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              react_frontend/iq_1b.py)
-                for t in test_iq_1b_http_routes.py test_iq_1b_http_answer_key.py test_iq_http_answer_key.py test_iq_slice0_fixes.py test_iq_install_family.py; do
-                  add_source_test "tests/$t"
-                done ;;
-              react_frontend/iq_topics.py|src/deploy_workflow/iq/chat.py|src/deploy_workflow/iq/chat_store.py|src/deploy_workflow/iq/files.py|src/deploy_workflow/iq/holds.py|src/deploy_workflow/iq/spend.py|proof/iq_seed.py)
-                add_source_test "tests/test_iq_cr1_http_hardening.py" ;;
-              src/deploy_workflow/iq/drafts.py|src/deploy_workflow/iq/forks.py|src/deploy_workflow/iq/sandbox.py|src/deploy_workflow/iq/signal_tools.py|src/deploy_workflow/iq/signal_carry.py|src/deploy_workflow/iq/schema_1b.py|src/deploy_workflow/iq/gates.py|src/deploy_workflow/iq/runtime.py|src/deploy_workflow/iq/session_locks.py)
-                add_source_test "tests/test_iq_cr3b_s1b_hardening.py" ;;
-              src/deploy_workflow/iq/private_warning.py|src/deploy_workflow/iq/theme_claims.py|src/deploy_workflow/iq/claims.py|src/deploy_workflow/iq/view_first.py)
-                add_source_test "tests/test_iq_cr4_s2s3_hardening.py" ;;
-              src/deploy_workflow/iq/feeds.py|src/deploy_workflow/iq/plugins.py|src/deploy_workflow/iq/third_party.py|src/deploy_workflow/iq/values.py)
-                add_source_test "tests/test_iq_cr5_s4s5_hardening.py" ;;
-              proof/iq_serve.py|proof/iq_chat_serve.py)
-                for t in test_iq_chat_serve.py test_iq_scripted_runtime.py; do
-                  add_source_test "tests/$t"
-                done ;;
-            esac
-          done < "$tmp_src"
-          wf_diff=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" -- .github/workflows/iq-tests.yml)
-          if [[ "$changed_tests" == false ]] && [[ -n "$wf_diff" ]]; then
-            add_test "tests/test_iq_install_family.py"
           fi
           if (( ${#selected[@]} == 0 )); then
             echo "has_tests=false" >> "$GITHUB_OUTPUT"
