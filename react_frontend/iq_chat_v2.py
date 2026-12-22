@@ -39,14 +39,25 @@ _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
 _LEAF_RX = re.compile(r"/sessions/([^/]+)/(evidence-check|view-first|chains(?:/plan)?|run-drafts)")
 _CONT_RX = re.compile(r"/sessions/([^/]+)/chains/([^/]+)/continue")
 _ATTACH_RX = re.compile(r"/sessions/([^/]+)/run-drafts/([^/]+)/attach")
+_DRAFT_GET_RX = re.compile(r"/run-drafts/([^/]+)")
 _r, _e, _j = http_base.Reply, iq_chat._error, iq_chat._parse_json_object
 Deps = iq_chat.Deps
+
+
+def _is_draft_path(sub: str) -> bool:
+    return sub == "/run-drafts" or sub.startswith("/run-drafts/")
 
 
 def is_v2_path(path: str) -> bool:
     """Return whether ``path`` belongs to an IQ Slice 2 HTTP endpoint."""
     s = path.removeprefix(iq.PREFIX)
-    ok = s in _STATIC or _LEAF_RX.fullmatch(s) or _CONT_RX.fullmatch(s) or _ATTACH_RX.fullmatch(s)
+    ok = (
+        s in _STATIC
+        or _LEAF_RX.fullmatch(s)
+        or _CONT_RX.fullmatch(s)
+        or _ATTACH_RX.fullmatch(s)
+        or _is_draft_path(s)
+    )
     return path.startswith(iq.PREFIX) and bool(ok)
 
 
@@ -521,6 +532,42 @@ def _require_owned_session(deps: Deps, acct: Account, sid: str) -> None:
             raise LookupError
 
 
+def _get_draft(deps: Deps, acct: Account, sub: str, method: str) -> http_base.Reply:
+    if not iq_chat.may_open_iq(acct):
+        raise _e("forbidden")
+    if method != "GET":
+        raise iq._method_not_allowed("GET")
+    draft = _DRAFT_GET_RX.fullmatch(sub)
+    if draft is None or not _SID_RX.fullmatch(draft[1]):
+        raise _e("not_found")
+    query = (
+        "SELECT d.id, d.session_id, d.issuer_key, d.issuer_name, d.purpose, d.label, d.state, "
+        "s.label AS session_label "
+        "FROM iq_run_drafts d JOIN sessions s ON s.id = d.session_id "
+        "WHERE d.id = ? AND d.owner_id = ? AND s.owner_id = ? AND s.state = 'open' "
+        "AND d.state IN ('draft', 'queued')"
+    )
+    with deps.store.read() as db:
+        row = db.execute(query, (draft[1], acct.id, acct.id)).fetchone()
+        if row is None or not forks.is_offered(db, row["session_id"]):
+            raise _e("not_found")
+        return _r(
+            200,
+            {
+                "id": row["id"],
+                "issuerKey": row["issuer_key"],
+                "issuerName": row["issuer_name"],
+                "purpose": row["purpose"],
+                "label": (
+                    "private"
+                    if row["session_label"] != "public" or row["label"] != "public"
+                    else "public"
+                ),
+                "state": row["state"],
+            },
+        )
+
+
 def reply(
     h: http_base.Handler, url: SplitResult, deps: Deps | iq.Off | None, acct: Account | None
 ) -> http_base.Reply | None:
@@ -533,6 +580,8 @@ def reply(
         b = iq._refusal("iq_unavailable")
         return _r(409, b | {"reason": deps.reason} if acct.profile_type == "admin" else b)
     sub, method = url.path.removeprefix(iq.PREFIX), h.command
+    if _is_draft_path(sub):
+        return _get_draft(deps, acct, sub, method)
     if (method, sub) in {("GET", "/skills"), ("GET", "/topics")}:
         if not iq_chat.may_open_iq(acct):
             raise _e("forbidden")

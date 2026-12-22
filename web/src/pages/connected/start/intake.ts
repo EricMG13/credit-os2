@@ -1,4 +1,5 @@
 import { displayDocuments } from "./documentFamilies";
+import type { AuthorizedRunDraft } from "../../iq/apiV2";
 import {
   getLatestIssuerRun,
   getPriorInputs,
@@ -91,6 +92,7 @@ export const SYNTHETIC_LIMITS =
 
 /** The refusal of a `?from=` ID the service holds no run for; the Documents step draws it at its top. */
 export const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
+export const DRAFT_REFUSAL = "Could not load the drafted run. Choose an issuer and pathway below.";
 
 export type EditedSections = {
   valuation?: boolean;
@@ -676,6 +678,46 @@ export function startingContext(
       issuer_id: prior?.issuer_id ?? safeSource.identity.issuer_id,
     },
   };
+}
+
+const DRAFT_ISSUER_ID = /^id:([a-z0-9][a-z0-9-]{0,39})$/u;
+
+export function draftIssuerIdNotice(draft: AuthorizedRunDraft): string | undefined {
+  if (draft.issuerKey.startsWith("id:") && !DRAFT_ISSUER_ID.test(draft.issuerKey)) {
+    return "Start Run can’t use the drafted issuer ID as-is. Review the Issuer ID below first.";
+  }
+  return undefined;
+}
+
+export function startingDraftContext(
+  template: Context,
+  profiles: Readonly<Record<string, PathwayProfile>>,
+  draft: AuthorizedRunDraft,
+): Context | undefined {
+  if (
+    typeof draft.purpose !== "string" ||
+    draft.purpose === CUSTOM ||
+    !Object.hasOwn(profiles, draft.purpose) ||
+    typeof draft.issuerName !== "string" ||
+    !draft.issuerName.trim() ||
+    typeof draft.issuerKey !== "string"
+  ) {
+    return undefined;
+  }
+  // A retained issuer may have a collision-resolved ID distinct from the slug of its name.
+  const [, issuerId = ""] = DRAFT_ISSUER_ID.exec(draft.issuerKey) ?? [];
+  return startingContext({
+    ...template,
+    run: {
+      ...template.run,
+      pathway: draft.purpose,
+      ...(draft.label === "private" && template.run.case_kind !== "synthetic"
+        ? { case_kind: "private" }
+        : {}),
+      ...(draft.purpose === "relative_value" ? { run_type: "secondary" } : {}),
+    },
+    identity: { ...template.identity, issuer_name: draft.issuerName.trim(), issuer_id: issuerId },
+  });
 }
 
 /** The Legal documents choice an earlier run recorded, when the page still offers it. */
