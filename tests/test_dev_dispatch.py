@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1210,7 +1212,9 @@ def install_dispatch_server(case, monkeypatch):
         ),
     )
     monkeypatch.setattr(dev_dispatch, "select", SimpleNamespace(select=select))
-    monkeypatch.setattr(dev_dispatch, "os", SimpleNamespace(read=read, killpg=killpg))
+    monkeypatch.setattr(
+        dev_dispatch, "os", SimpleNamespace(**{**vars(os), "read": read, "killpg": killpg})
+    )
 
 
 def run_dispatch_cli(case, monkeypatch, capsys, *, tier=None, candidate=None):
@@ -1230,6 +1234,133 @@ def run_dispatch_cli(case, monkeypatch, capsys, *, tier=None, candidate=None):
         assert refusal["ok"] is False
         return returncode, refusal
     return returncode, json.loads(output.out)
+
+
+@pytest.mark.parametrize("select_home", [False, True])
+def test_codex_home_is_scoped_to_both_processes(
+    dispatch_case, monkeypatch, capsys, tmp_path, select_home
+):
+    from tools import dev_dispatch
+
+    case = dispatch_case("b_sol")
+    home = tmp_path / "local accounts" / ".codex-b"
+    home.mkdir(parents=True)
+    (home / "auth.json").write_text('{"fixture": "not-for-output"}')
+    alias = tmp_path / "account-alias"
+    alias.symlink_to(home, target_is_directory=True)
+    monkeypatch.setenv("CODEX_HOME", "inherited-codex-home")
+    if select_home:
+        case.argv.extend(("--codex-home", str(alias)))
+    popen, environments = dev_dispatch.subprocess.Popen, []
+
+    def observe(command, **kwargs):
+        if command[0] == "codex":
+            environments.append(kwargs["env"])
+        return popen(command, **kwargs)
+
+    monkeypatch.setattr(dev_dispatch.subprocess, "Popen", observe)
+    rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+    assert rc == 0, output
+    with closing_db(case.db) as db:
+        route = case.event(db, "route:a1", "route-resolved")
+        observed = case.event(db, "observed:a1", "worker-result")
+    expected = {**os.environ, "CODEX_HOME": str(home.resolve())} if select_home else None
+    assert environments == [expected, expected]
+    assert os.environ["CODEX_HOME"] == "inherited-codex-home"
+    for record in (output, route, observed):
+        if select_home:
+            assert record["codex_home_label"] == ".codex-b"
+        else:
+            assert "codex_home_label" not in record
+        encoded = json.dumps(record)
+        assert str(home.parent) not in encoded and "not-for-output" not in encoded
+
+
+def test_codex_home_without_auth_refuses_before_launch(
+    dispatch_case, monkeypatch, capsys, tmp_path
+):
+    case = dispatch_case("b_sol")
+    home = tmp_path / ".codex-b"
+    home.mkdir()
+    case.argv.extend(("--codex-home", str(home)))
+    rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+    assert rc == 2
+    assert output["error"] == "--codex-home requires an auth.json file"
+    assert not case.processes
+    with closing_db(case.db) as db:
+        case.compare_refusal(db)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        ("missing", "existing directory"),
+        ("file", "existing directory"),
+        ("worker", "outside the worker and coordinator"),
+        ("coordinator", "outside the worker and coordinator"),
+        ("symlink", "could not verify auth.json"),
+        ("empty", "nonempty regular auth.json"),
+        ("unreadable", "could not verify auth.json"),
+        ("auth-directory", "nonempty regular auth.json"),
+    ],
+)
+def test_codex_home_rejects_invalid_location_or_auth(
+    dispatch_case, monkeypatch, capsys, tmp_path, scenario
+):
+    from tools import dev_dispatch
+
+    condition, message = scenario
+    case = dispatch_case("b_sol")
+    home = {
+        "worker": case.worker / ".codex-b",
+        "coordinator": tmp_path / "coordinator" / ".codex-b",
+    }.get(condition, tmp_path / ".codex-b")
+    auth = home / "auth.json"
+    if condition == "file":
+        home.touch()
+    elif condition != "missing":
+        home.mkdir()
+        if condition == "symlink":
+            target = tmp_path / "other.json"
+            target.write_text("{}")
+            auth.symlink_to(target)
+        elif condition == "auth-directory":
+            auth.mkdir()
+        else:
+            auth.write_text("" if condition == "empty" else "{}")
+    if condition == "unreadable":
+        open_file = os.open
+        auth = auth.resolve()
+
+        def deny_auth(path, flags, *args, **kwargs):
+            if path == auth:
+                raise PermissionError("synthetic denial")
+            return open_file(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr(dev_dispatch.os, "open", deny_auth)
+    case.argv.extend(("--codex-home", str(home)))
+    rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
+    assert rc == 2 and message in output["error"]
+    assert str(home) not in output["error"]
+    assert not case.processes
+    with closing_db(case.db) as db:
+        case.compare_refusal(db)
+
+
+@pytest.mark.parametrize("nested", ["worker", "coordinator"])
+def test_codex_home_rejects_an_ancestor_of_either_checkout(tmp_path, nested):
+    from tools import dev_dispatch
+
+    home = tmp_path / ".codex-b"
+    home.mkdir()
+    (home / "auth.json").write_text("{}")
+    worker = (home if nested == "worker" else tmp_path) / "worker"
+    coordinator = (home if nested == "coordinator" else tmp_path) / "coordinator"
+    worker.mkdir()
+    coordinator.mkdir()
+
+    with pytest.raises(ValueError, match="--codex-home must be outside"):
+        dev_dispatch._check_codex_home_boundary(home, worker, coordinator)
 
 
 @pytest.mark.parametrize(
@@ -2317,6 +2448,31 @@ def assert_gemini_refused(case, rc, err, message=None):
         )
 
 
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        ("gemini", False, "--codex-home", "requires --client codex"),
+        ("codex", True, "--codex-home", "only available for local Codex"),
+        ("codex", False, "--spec-ref", "requires a local --client gemini"),
+        ("gemini", True, "--spec-ref", "requires a local --client gemini"),
+    ],
+)
+def test_dispatch_options_refuse_incompatible_routes(gemini_case, monkeypatch, capsys, scenario):
+    client, remote, flag, message = scenario
+    case = gemini_case(client=client)
+    if remote:
+        cohort_path = Path(case.argv[case.argv.index("--cohort") + 1])
+        cohort = json.loads(cohort_path.read_text())
+        cohort_path.write_text(json.dumps({**cohort, "environment": "gh-codespace"}))
+        case.argv.extend(("--codespace", "test-space"))
+    case.argv.append(flag)
+    if flag == "--codex-home":
+        case.argv.append("/unused-home")
+    rc, err = run_gemini(case, monkeypatch, capsys, client=client)
+    assert_gemini_refused(case, rc, err, message)
+    assert not case.log.exists()
+
+
 def closing_db(path):
     from contextlib import closing
 
@@ -2458,9 +2614,10 @@ def test_gemini_success_without_model_key_is_not_route_verified(
     assert argv[argv.index("-p") + 1].startswith("<prompt sha256:")
     with closing_db(case.db) as db:
         raw = json.dumps(db.execute("SELECT result FROM events").fetchall())
-        route = db.execute("SELECT result FROM events WHERE kind='route-resolved'").fetchone()
+        route = DispatchCase.event(db, "route:a1", "route-resolved")
     assert "approved fixture" not in raw
-    assert json.loads(route[0])["subscription_check"] == {
+    assert "spec_ref" not in route and "candidate_diff_sha256" not in route
+    assert route["subscription_check"] == {
         "passed": True,
         "bucket_ids": ["gemini-4-neon"],
     }
@@ -2973,16 +3130,209 @@ def test_gemini_prompt_carries_candidate_base_and_diff(gemini_case, monkeypatch,
 
     case = gemini_case()
     base = case.argv[case.argv.index("--base") + 1]
-    candidate = commit_candidate(tmp_path, "candidate change line\n")
+    candidate = commit_candidate(tmp_path, "candidate change line\r\n")
     precheck, seen = dev_dispatch._gemini_precheck, []
 
     def capture(db, context, policy):
-        seen.append(json.loads(context.prompt)["requested_outcome"])
+        seen.append(json.loads(context.prompt))
         return precheck(db, context, policy)
 
     monkeypatch.setattr(dev_dispatch, "_gemini_precheck", capture)
     run_gemini(case, monkeypatch, capsys, candidate=candidate)
-    assert candidate in seen[0] and base in seen[0] and "+candidate change line" in seen[0]
+    prompt = seen[0]
+    outcome = prompt["requested_outcome"]
+    assert candidate in outcome and base in outcome and "+candidate change line" in outcome
+    assert "\r" not in outcome
+    expected = {
+        "instruction": "Use the approved spec and plan as binding task context.",
+        "approved_spec_sha256": hashlib.sha256(b"approved fixture").hexdigest(),
+        "approved_spec": "approved fixture",
+        "approved_plan_sha256": hashlib.sha256(b"approved fixture").hexdigest(),
+        "approved_plan": "approved fixture",
+        "requested_outcome": outcome,
+    }
+    assert list(prompt.items()) == list(expected.items())
+
+
+def test_gemini_spec_ref_uses_verified_files_and_small_argv(
+    gemini_case, monkeypatch, capsys, tmp_path
+):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    base = case.argv[case.argv.index("--base") + 1]
+    candidate = commit_candidate(tmp_path, "candidate change line\r\n" + "X" * 40_000 + "é\r\n")
+    diff = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(tmp_path / "worker"),
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            f"{base}..{candidate}",
+        ]
+    )
+    assert len(diff) > 8_000
+    files = {"spec": b"spec data\n" * 7_000, "plan": b"plan data\n" * 3_000}
+    sources = {}
+    for name, content in files.items():
+        path = tmp_path / f"approved {name}.md"
+        path.write_bytes(content)
+        case.argv[case.argv.index(f"--{name}") + 1] = str(path)
+        sources[name] = path.resolve()
+    with closing_db(case.db) as db, db:
+        db.execute(
+            "UPDATE runs SET spec=?, plan=? WHERE id='run'",
+            tuple(hashlib.sha256(files[name]).hexdigest() for name in ("spec", "plan")),
+        )
+    monkeypatch.setattr(dev_dispatch, "GEMINI_PROMPT_MAX_BYTES", 120_000)
+    rc, err = run_gemini(case, monkeypatch, capsys, candidate=candidate)
+    assert_gemini_refused(case, rc, err, "argv bound")
+
+    spawn, staged_dirs = dev_dispatch._spawn_agy, []
+    expected = {
+        "approved_spec": ("approved_spec.md", files["spec"]),
+        "approved_plan": ("approved_plan.md", files["plan"]),
+        "candidate_diff": ("candidate.diff", diff),
+    }
+
+    def observe(argv, cwd, stdout, stderr):
+        if argv[1] == "-p":
+            staged_dirs.append(cwd)
+            assert stat.S_IMODE(cwd.stat().st_mode) == 0o700
+            assert {path.name for path in cwd.iterdir()} == {name for name, _ in expected.values()}
+            prompt = json.loads(argv[2])
+            for key, (filename, content) in expected.items():
+                path = Path(prompt[f"{key}_read_file"])
+                assert path.is_absolute() and path.parent == cwd and path.name == filename
+                assert stat.S_IMODE(path.stat().st_mode) == 0o400
+                assert path.read_bytes() == content
+                assert prompt[f"{key}_sha256"] == hashlib.sha256(content).hexdigest()
+        return spawn(argv, cwd, stdout, stderr)
+
+    monkeypatch.setattr(dev_dispatch, "_spawn_agy", observe)
+    case.argv.append("--spec-ref")
+    rc, err = agy_run(case, monkeypatch, capsys, flags={"candidate": candidate})
+    assert rc == 0, err or case.stdout
+    with closing_db(case.db) as db:
+        route = DispatchCase.event(db, "route:a1", "route-resolved")
+    assert route["spec_ref"] is True
+    assert route["candidate_diff_sha256"] == hashlib.sha256(diff).hexdigest()
+    assert len(staged_dirs) == 1 and not staged_dirs[0].exists()
+    review_argv = json.loads(case.log.read_text().splitlines()[-1])
+    assert sum(len(arg.encode("utf-8")) + 1 for arg in review_argv) < 20_000
+    prompt = json.loads(review_argv[1])
+    assert all(word in prompt["instruction"] for word in ("read_file", "BLOCKED", "remaining"))
+    assert (prompt["candidate_sha"], prompt["base_sha"]) == (candidate, base)
+    assert prompt["candidate_diff_bytes"] == len(diff)
+    assert "candidate change line" not in review_argv[1]
+    assert not any(str(path) in review_argv[1] for path in sources.values())
+    assert set(prompt).isdisjoint(
+        {"approved_spec", "approved_plan", "approved_spec_path", "approved_plan_path"}
+    )
+
+
+def test_gemini_spec_ref_refuses_changed_document_at_launch(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    case.argv.append("--spec-ref")
+    source = Path(case.argv[case.argv.index("--spec") + 1])
+    launch = dev_dispatch._launch_admitted_gemini
+    stage, staged_dirs = dev_dispatch._stage_gemini_documents, []
+
+    def change_after_admission(*args):
+        source.write_text("changed after admission")
+        return launch(*args)
+
+    def capture_stage(cwd, documents):
+        staged_dirs.append(cwd)
+        return stage(cwd, documents)
+
+    monkeypatch.setattr(dev_dispatch, "_launch_admitted_gemini", change_after_admission)
+    monkeypatch.setattr(dev_dispatch, "_stage_gemini_documents", capture_stage)
+    rc, err = agy_run(case, monkeypatch, capsys)
+    assert rc == 125, err or case.stdout
+    assert len(staged_dirs) == 1 and not staged_dirs[0].exists()
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
+    payload, state = worker_payload(case)
+    assert payload["route_verified"] is False and state == "settled"
+
+
+@pytest.mark.parametrize("kind", ["symlink", "fifo", "invalid-utf8"])
+def test_gemini_spec_ref_rejects_invalid_documents_before_usage(
+    gemini_case, monkeypatch, capsys, tmp_path, kind
+):
+    case = gemini_case()
+    case.argv.append("--spec-ref")
+    bad_doc = tmp_path / "bad.md"
+    if kind == "symlink":
+        bad_doc.symlink_to(tmp_path / "approved.md")
+    elif kind == "fifo":
+        os.mkfifo(bad_doc)
+        read_bytes = Path.read_bytes
+
+        def read_regular_file(path):
+            assert path.resolve() != bad_doc.resolve(), "FIFO requires a nonblocking open"
+            return read_bytes(path)
+
+        monkeypatch.setattr(Path, "read_bytes", read_regular_file)
+    else:
+        bad_doc.write_bytes(b"\xff")
+    messages = {
+        "symlink": "symlinked document rejected",
+        "fifo": "approved document must be a regular file",
+        "invalid-utf8": "invalid start byte",
+    }
+    rc, err = run_gemini(case, monkeypatch, capsys, plan=str(bad_doc))
+    assert_gemini_refused(case, rc, err, messages[kind])
+    assert not case.log.exists()
+
+
+def test_gemini_spec_ref_checks_final_argv_bound_before_review(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    case.argv.append("--spec-ref")
+    launch = dev_dispatch._launch_admitted_gemini
+
+    def set_bound_at_launch(db, context, selected):
+        monkeypatch.setattr(dev_dispatch, "GEMINI_PROMPT_MAX_BYTES", len(context.prompt.encode()))
+        return launch(db, context, selected)
+
+    monkeypatch.setattr(dev_dispatch, "_launch_admitted_gemini", set_bound_at_launch)
+    rc, err = agy_run(case, monkeypatch, capsys)
+    assert rc == 125, err or case.stdout
+    assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
+
+
+@pytest.mark.parametrize("filename", ["", ".", "..", "../outside", "subdir/file"])
+def test_gemini_staging_rejects_non_leaf_names(tmp_path, filename):
+    from tools import dev_dispatch
+
+    content = b"candidate diff"
+    with pytest.raises(ValueError, match="invalid Gemini reference filename"):
+        dev_dispatch._stage_gemini_documents(
+            tmp_path, {filename: (content, hashlib.sha256(content).hexdigest())}
+        )
+
+
+def test_gemini_staging_verifies_bytes_and_never_overwrites(tmp_path):
+    from tools import dev_dispatch
+
+    diff = tmp_path / "candidate.diff"
+    content = b"candidate diff"
+    with pytest.raises(ValueError, match="digest mismatch"):
+        dev_dispatch._stage_gemini_documents(tmp_path, {diff.name: (content, "0" * 64)})
+    assert not diff.exists()
+    diff.write_bytes(b"existing file")
+    with pytest.raises(FileExistsError):
+        dev_dispatch._stage_gemini_documents(
+            tmp_path, {diff.name: (content, hashlib.sha256(content).hexdigest())}
+        )
+    assert diff.read_bytes() == b"existing file"
 
 
 def test_gemini_prompt_bound_is_zero_on_an_unknown_platform():
