@@ -102,6 +102,22 @@ it("restores search focus when a saved title no longer matches", async () => {
   expect(search).toHaveFocus();
 });
 
+it.each([true, false])("preserves outside focus when rename succeeds (%s)", async (ok) => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const rename = vi.spyOn(api, "renameSession");
+  if (ok) rename.mockResolvedValue({ id: "a", title: "Edited" });
+  else rename.mockRejectedValue(new Error("Offline"));
+  render(<button type="button">Elsewhere</button>);
+  render(<SessionTitle id="a" title="Chat A" onRename={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Chat A" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+  elsewhere.focus();
+  if (ok) await screen.findByRole("button", { name: "Chat A" });
+  else await screen.findByRole("alert");
+  expect(elsewhere).toHaveFocus();
+});
+
 it("leaves focus alone when a reload removes a blurred rename form", async () => {
   const row = { ...session, title: "Old", createdAt: new Date().toISOString() };
   vi.spyOn(api, "listSessions")
@@ -186,6 +202,8 @@ it("opens inspector tabs, detects existing activity, and groups report links", a
   expect(p.setTab).toHaveBeenCalledWith("context");
   rerender(<InspectorPane {...p} tab="context" session={null} />);
   expect(screen.getByText("No context or files yet.")).toBeVisible();
+  rerender(<InspectorPane {...p} tab="context" session={session} files={<></>} />);
+  expect(screen.getByText("No context or files yet.").previousElementSibling).toBeEmptyDOMElement();
   rerender(<InspectorPane {...p} tab="sources" session={null} />);
   expect(screen.getByText("No sources yet.")).toBeVisible();
   rerender(<InspectorPane {...p} tab="activity" session={session} workflow={<p>Ready</p>} />);

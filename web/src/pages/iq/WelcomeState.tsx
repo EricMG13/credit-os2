@@ -49,7 +49,9 @@ export function WelcomeState({
         <button
           key={key}
           type="button"
-          className="cs-util-btn max-w-full wrap-anywhere"
+          className="max-w-full cursor-pointer rounded-lg border border-border-control
+            bg-bg-primary px-3 py-1.5 text-left text-sm text-text-primary
+            wrap-anywhere whitespace-normal hover:bg-bg-primary_hover"
           onClick={() => {
             onSelectStarter(`What stands out about ${name}?`, { key, name, publicKey });
           }}

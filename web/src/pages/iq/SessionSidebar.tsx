@@ -6,8 +6,12 @@ import { listSessions, renameSession, type SessionReply, type SessionSummary } f
 const DAYS = ["Today", "Yesterday", "Previous 7 days", "Older"] as const;
 const OPEN = "flex w-[260px] shrink-0 flex-col gap-3 border-r border-border-subtle p-3";
 const ACTIVE_ROW = "aria-[current=page]:bg-[var(--cs-accent-soft)]";
+const SIDEBAR_INPUT =
+  "w-full min-w-0 rounded-md border border-border-control bg-bg-primary px-2.5 py-1.5 " +
+  "text-sm text-text-primary placeholder:text-placeholder focus:outline-none " +
+  "focus-visible:ring-2 focus-visible:ring-focus-ring";
 type Rename = (id: string, title: string) => void;
-type EditState = "idle" | "closed" | "edit" | "saving" | "failed" | "blank";
+type EditState = "idle" | "closed" | "saved" | "edit" | "saving" | "failed" | "blank";
 type TitleProps = {
   id: string;
   title: string;
@@ -25,16 +29,16 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const mounted = useRef(false);
-  const restoreSearchFocus = useEffectEvent(() => {
+  function focusInside(saving: boolean) {
     const focus = document.activeElement;
     const form = input.current?.form;
-    if (
-      focus === trigger.current ||
-      form?.contains(focus) ||
-      (form && state === "saving" && focus === document.body)
-    ) {
-      searchInputRef?.current?.focus();
-    }
+    return Boolean(
+      focus &&
+        (form?.contains(focus) || focus === trigger.current || (saving && focus === document.body)),
+    );
+  }
+  const restoreSearchFocus = useEffectEvent(() => {
+    if (focusInside(state === "saving")) searchInputRef?.current?.focus();
   });
   useLayoutEffect(() => {
     mounted.current = true;
@@ -44,8 +48,11 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
     };
   }, []);
   useLayoutEffect(() => {
-    if (state === "edit" || state === "failed") input.current?.focus();
-    if (state === "closed") trigger.current?.focus();
+    if (state === "edit") input.current?.focus();
+    // Focus can move again between save settlement and this commit.
+    if (state === "closed" || (state === "saved" && document.activeElement === document.body)) {
+      trigger.current?.focus();
+    }
   }, [state]);
 
   function save(event: SyntheticEvent<HTMLFormElement>) {
@@ -61,20 +68,22 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
     void renameSession(id, nextTitle).then(
       (result) => {
         if (!mounted.current) return;
-        setState("closed");
+        setState(focusInside(true) ? "saved" : "idle");
         onRename(result.id, result.title);
       },
       (error: unknown) => {
         console.warn("Failed to rename IQ session", error);
-        if (mounted.current) setState("failed");
+        if (!mounted.current) return;
+        if (focusInside(true)) input.current?.focus();
+        setState("failed");
       },
     );
   }
-  return state !== "idle" && state !== "closed" ? (
+  return state !== "idle" && state !== "closed" && state !== "saved" ? (
     <form
       onSubmit={save}
       noValidate
-      className="flex min-w-0 flex-wrap items-center gap-1"
+      className="flex basis-full min-w-0 flex-wrap items-center gap-1"
       onKeyDownCapture={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing || state === "saving") return;
         event.preventDefault();
@@ -85,7 +94,7 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
       <input
         ref={input}
         aria-label="Chat title"
-        className="cs-util-btn min-w-0 flex-1"
+        className={SIDEBAR_INPUT}
         defaultValue={title}
         maxLength={120}
         required
@@ -111,7 +120,7 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
     <button
       ref={trigger}
       type="button"
-      className="cs-util-btn min-w-0"
+      className="cs-util-btn"
       aria-label={inline ? "Rename chat" : undefined}
       title="Rename chat"
       onClick={() => {
@@ -186,7 +195,7 @@ export function SessionSidebar(p: {
         ref={searchInputRef}
         type="search"
         aria-label="Search chats"
-        className="cs-util-btn"
+        className={SIDEBAR_INPUT}
         placeholder="Search chats"
         onChange={(event) => {
           setSearch(event.target.value);
@@ -200,20 +209,22 @@ export function SessionSidebar(p: {
         {visible.map(([day, items]) => (
           <section key={day}>
             <h2 className="px-2 text-caption font-semibold text-text-small-strong">{day}</h2>
-            {items.map(({ id, title, label }) => (
-              <div key={id} className="flex min-w-0 items-center gap-1">
-                <a
-                  href={`/iq/s/${encodeURIComponent(id)}`}
-                  aria-current={id === activeId ? "page" : undefined}
-                  className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
-                  onClick={openChat}
-                >
-                  {title}
-                </a>
-                {label === "private" && <span className="text-caption">Private</span>}
-                <SessionTitle {...{ id, title, searchInputRef }} inline onRename={renamed} />
-              </div>
-            ))}
+            <ul>
+              {items.map(({ id, title, label }) => (
+                <li key={id} className="flex flex-wrap items-center gap-1.5">
+                  <a
+                    href={`/iq/s/${encodeURIComponent(id)}`}
+                    aria-current={id === activeId ? "page" : undefined}
+                    className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
+                    onClick={openChat}
+                  >
+                    {title}
+                  </a>
+                  {label === "private" && <span className="shrink-0 text-caption">Private</span>}
+                  <SessionTitle {...{ id, title, searchInputRef }} inline onRename={renamed} />
+                </li>
+              ))}
+            </ul>
           </section>
         ))}
       </div>

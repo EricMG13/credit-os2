@@ -107,35 +107,37 @@ export function InspectorPane(p: {
             </div>
             <p className="hidden text-small peer-empty:block">No activity yet.</p>
           </TabPanel>
-          <TabPanel id="context" className="grid gap-3 text-small">
-            {hasMemory && (
-              <p>
-                <a href="/iq/memory" className="cs-quiet-link" onClick={follow}>
-                  Memory
-                </a>{" "}
-                · {memory.activeCount}{" "}
-                {memory.activeCount === 1 ? "active entry" : "active entries"}
-              </p>
-            )}
-            {memory?.privatePartExists && session?.label === "public" && (
-              <p>Private memory exists and is not loaded in a public chat.</p>
-            )}
-            {p.files}
-            {reads.length > 0 && (
-              <>
-                <h3 className="text-xs font-medium text-text-secondary">Admin reads</h3>
-                <ul aria-label="Admin reads">
-                  {reads.map(({ name, at, reason }, index) => (
-                    <li key={index}>
-                      {name} · <time dateTime={at}>{at}</time> · {reason}
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {!p.files && !hasMemory && !session?.files.length && reads.length === 0 && (
-              <p>No context or files yet.</p>
-            )}
+          <TabPanel id="context" className="grid gap-3 text-small wrap-anywhere">
+            <div className="peer empty:hidden flex flex-col gap-3">
+              {hasMemory && (
+                <p>
+                  <a href="/iq/memory" className="cs-quiet-link" onClick={follow}>
+                    Memory
+                  </a>{" "}
+                  · {memory.activeCount}{" "}
+                  {memory.activeCount === 1 ? "active entry" : "active entries"}
+                </p>
+              )}
+              {memory?.privatePartExists && session?.label === "public" && (
+                <p>Private memory exists and is not loaded in a public chat.</p>
+              )}
+              {p.files}
+              {reads.length > 0 && (
+                <>
+                  <h3 className="text-xs font-medium text-text-secondary">Admin reads</h3>
+                  <ul aria-label="Admin reads">
+                    {reads.map(({ name, at, reason }, index) => (
+                      <li key={index}>
+                        {name} · <time dateTime={at}>{at}</time> · {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+            <p className="hidden peer-empty:block text-sm text-text-tertiary">
+              No context or files yet.
+            </p>
           </TabPanel>
           <TabPanel id="sources" className="grid gap-2 text-small wrap-anywhere">
             {sources.length === 0 && <p>No sources yet.</p>}
