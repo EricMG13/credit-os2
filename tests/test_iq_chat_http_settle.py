@@ -190,12 +190,21 @@ def _is_exempt_body_holder(node: Mapping[str, Any]) -> bool:
     return "role" not in node and node.get("kind") == "delta"
 
 
+def _is_session_holder(node: Mapping[str, Any]) -> bool:
+    return {"id", "label", "state", "rev"} <= node.keys()
+
+
 def _walk_no_spending_dollars(node: Any, *, exempt_currency: bool = False) -> None:
     if isinstance(node, dict):
         exempt_holder = _is_exempt_body_holder(node)
+        session_holder = _is_session_holder(node)
         for key, value in node.items():
             assert not any(bad in str(key).lower() for bad in FORBIDDEN_KEYS), key
-            _walk_no_spending_dollars(value, exempt_currency=exempt_holder and key == "body")
+            _walk_no_spending_dollars(
+                value,
+                exempt_currency=(exempt_holder and key == "body")
+                or (session_holder and key in ("title", "preview")),
+            )
         return
     if isinstance(node, list):
         for item in node:

@@ -69,6 +69,11 @@ _LOG = logging.getLogger(__name__)
 _SEAT_CHECK_S = 10.0
 _PICKER_LIMIT = 20
 _SESSION_PREVIEW_LEN = 120
+# SQLite's default trim only removes spaces. Match Python's preview splitting.
+_PREVIEW_WHITESPACE = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
 _EVENTS_LIMIT = 500
 _MAX_EVENT_WAIT_S = 25
 _MAX_EVENT_AFTER = (1 << 63) - 1
@@ -350,29 +355,41 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
     if not may_open_iq(account):
         raise _error("forbidden")
     with deps.store.read() as db:
+        has_forks = workbench_schema.has_table(db, "forks")
+        has_titles = workbench_schema.has_workbench_tables(db)
+        titles: dict[str, str] = {}
+        if has_titles:
+            titles = dict(
+                db.execute(
+                    "SELECT t.session_id, t.title FROM session_titles AS t "
+                    "JOIN sessions AS s ON s.id = t.session_id WHERE s.owner_id = ?",
+                    (account.id,),
+                )
+            )
         rows = db.execute(
             """SELECT s.id, s.label, s.state, s.rev, s.created_at,
                       COALESCE((SELECT MAX(created_at) FROM messages WHERE session_id = s.id),
                                s.created_at) AS updated_at,
                       (SELECT body FROM messages WHERE session_id = s.id AND kind = 'turn'
-                       AND role IN ('analyst', 'assistant') ORDER BY seq DESC LIMIT 1) AS preview,
+                       AND role IN ('analyst', 'assistant') AND state <> 'refused'
+                       AND length(trim(body, ?)) > 0 ORDER BY seq DESC LIMIT 1) AS preview,
                       (SELECT COUNT(*) FROM messages WHERE session_id = s.id AND kind = 'turn')
                           AS message_count
                FROM sessions AS s WHERE s.owner_id = ?
                ORDER BY updated_at DESC, s.created_at DESC, s.id""",
-            (account.id,),
+            (_PREVIEW_WHITESPACE, account.id),
         )
-        has_forks = workbench_schema.has_table(db, "forks")
         items = [
-            _session_list_item(db, row)
+            _session_list_item(row, titles.get(row["id"]))
             for row in rows
             if not has_forks or forks.is_offered(db, row["id"])
         ]
     return http_base.Reply(200, {"sessions": items})
 
 
-def _session_list_item(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, object]:
+def _session_list_item(row: sqlite3.Row, title: str | None) -> dict[str, object]:
     body: str | None = row["preview"]
+    preview = " ".join((body or "").split())[:_SESSION_PREVIEW_LEN].rstrip() or None
     return {
         "id": row["id"],
         "label": row["label"],
@@ -380,8 +397,8 @@ def _session_list_item(db: sqlite3.Connection, row: sqlite3.Row) -> dict[str, ob
         "rev": row["rev"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
-        "title": workbench_schema.get_title(db, row["id"]),
-        "preview": None if body is None else " ".join(body.split())[:_SESSION_PREVIEW_LEN],
+        "title": title,
+        "preview": preview,
         "messageCount": row["message_count"],
     }
 
@@ -399,6 +416,8 @@ def _patch_session(
 ) -> http_base.Reply:
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
+        if not workbench_schema.has_workbench_tables(db):
+            raise _error("iq_unavailable")
         body = _parse_strict_json(raw, frozenset({"title"}))
         title = workbench_schema.validate_title(body.get("title"))
         if title is None:
@@ -601,10 +620,24 @@ def _reserve_message(
             raise _conflict_reply(db, deps, account, found.id, now) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
-        if isinstance(result, Sent) and workbench_schema.has_workbench_tables(db):
-            if title := workbench_schema.derive_auto_title(title_text):
-                workbench_schema.set_title(db, found.id, title, source="auto", now=now)
+        if isinstance(result, Sent):
+            _maybe_auto_title(db, found.id, title_text, now)
         return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+
+
+def _maybe_auto_title(
+    db: sqlite3.Connection, session_id: str, fallback: str, now: datetime
+) -> None:
+    if not workbench_schema.has_workbench_tables(db):
+        return
+    row = db.execute(
+        "SELECT body FROM messages WHERE session_id = ? AND kind = 'turn' AND role = 'analyst' "
+        "AND state <> 'refused' ORDER BY seq LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    source_text = fallback if row is None else row[0]
+    if title := workbench_schema.derive_auto_title(source_text):
+        workbench_schema.set_title(db, session_id, title, source="auto", now=now)
 
 
 def _scan_private_warning(

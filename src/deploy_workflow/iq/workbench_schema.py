@@ -10,10 +10,10 @@ from typing import Final, Literal
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import install
 
-LEGACY_SYSTEM_BYTES: Final = 148
+LEGACY_SYSTEM_BYTES: Final = 142
 MAX_TITLE_LEN: Final = 120
 _AUTO_TITLE_LEN: Final = 80
-_DISALLOWED = frozenset({"Cc", "Cf", "Cs"})
+_DISALLOWED = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 DDL: tuple[str, ...] = (
     """CREATE TABLE session_titles (
@@ -28,6 +28,17 @@ DDL: tuple[str, ...] = (
     source TEXT NOT NULL CHECK (source IN ('auto', 'user')),
     updated_at TEXT NOT NULL CHECK (typeof(updated_at) = 'text' AND length(updated_at) > 0)
 );""",
+    """CREATE TRIGGER session_titles_guard_update BEFORE UPDATE ON session_titles
+WHEN OLD.session_id IS NOT NEW.session_id OR (OLD.source = 'user' AND NEW.source = 'auto')
+BEGIN
+    SELECT RAISE(ABORT, 'title update refused');
+END;""",
+    """CREATE TRIGGER session_titles_no_downgrade BEFORE INSERT ON session_titles
+WHEN NEW.source = 'auto'
+    AND (SELECT source FROM session_titles WHERE session_id = NEW.session_id) = 'user'
+BEGIN
+    SELECT RAISE(ABORT, 'title downgrade refused');
+END;""",
     """CREATE TRIGGER session_titles_no_delete BEFORE DELETE ON session_titles
 BEGIN
     SELECT RAISE(ABORT, 'delete refused');
@@ -82,9 +93,12 @@ END;""",
     created_at TEXT NOT NULL CHECK (typeof(created_at) = 'text' AND length(created_at) > 0)
 );""",
     """CREATE TRIGGER turn_inputs_no_replacement BEFORE INSERT ON turn_inputs
-WHEN EXISTS (SELECT 1 FROM turn_inputs WHERE message_id = NEW.message_id)
 BEGIN
-    SELECT RAISE(ABORT, 'row already exists');
+    SELECT RAISE(ABORT, 'assistant message required') WHERE NOT EXISTS (
+        SELECT 1 FROM messages WHERE id = NEW.message_id AND role = 'assistant'
+    );
+    SELECT RAISE(ABORT, 'row already exists')
+    WHERE EXISTS (SELECT 1 FROM turn_inputs WHERE message_id = NEW.message_id);
 END;""",
     """CREATE TRIGGER turn_inputs_no_update BEFORE UPDATE ON turn_inputs
 BEGIN
@@ -105,11 +119,11 @@ END;""",
     ),
     seq_key TEXT NOT NULL CHECK (
         typeof(seq_key) = 'text' AND length(seq_key) BETWEEN 1 AND 64
-        AND instr(seq_key, char(0)) = 0
+        AND instr(seq_key, char(0)) = 0 AND length(trim(seq_key, char(9,10,11,12,13,32))) > 0
     ),
     tool_name TEXT NOT NULL CHECK (
         typeof(tool_name) = 'text' AND length(tool_name) BETWEEN 1 AND 64
-        AND instr(tool_name, char(0)) = 0
+        AND instr(tool_name, char(0)) = 0 AND length(trim(tool_name, char(9,10,11,12,13,32))) > 0
     ),
     phase TEXT NOT NULL CHECK (phase IN ('start', 'end')),
     outcome TEXT CHECK (
@@ -125,12 +139,20 @@ END;""",
     "CREATE INDEX tool_events_by_session ON tool_events(session_id, id);",
     "CREATE INDEX tool_events_by_message ON tool_events(message_id, id);",
     """CREATE TRIGGER tool_events_no_replacement BEFORE INSERT ON tool_events
-WHEN EXISTS (
-    SELECT 1 FROM tool_events WHERE id = NEW.id
-        OR (session_id = NEW.session_id AND seq_key = NEW.seq_key AND phase = NEW.phase)
-)
 BEGIN
-    SELECT RAISE(ABORT, 'row already exists');
+    SELECT RAISE(ABORT, 'message session mismatch') WHERE NOT EXISTS (
+        SELECT 1 FROM messages
+        WHERE id = NEW.message_id AND session_id = NEW.session_id AND role = 'assistant'
+    );
+    SELECT RAISE(ABORT, 'row already exists') WHERE EXISTS (
+        SELECT 1 FROM tool_events WHERE id = NEW.id
+            OR (session_id = NEW.session_id AND seq_key = NEW.seq_key AND phase = NEW.phase)
+    );
+END;""",
+    """CREATE TRIGGER tool_events_positive_rowid AFTER INSERT ON tool_events
+WHEN NEW.rowid <= 0
+BEGIN
+    SELECT RAISE(ABORT, 'invalid row id');
 END;""",
     """CREATE TRIGGER tool_events_pair_end BEFORE INSERT ON tool_events WHEN NEW.phase = 'end'
 BEGIN
@@ -154,7 +176,7 @@ END;""",
     ),
     paused INTEGER NOT NULL CHECK (typeof(paused) = 'integer' AND paused IN (0, 1)),
     cause TEXT CHECK (
-        cause IS NULL OR (
+        cause IS NULL OR (paused = 1 AND
             typeof(cause) = 'text' AND length(cause) BETWEEN 1 AND 64
             AND instr(cause, char(0)) = 0
         )
@@ -227,7 +249,11 @@ def set_title(
         raise ValueError("Invalid session title.")
     values = (session_id, clean, source, utc_text(now))
     if source == "auto":
-        db.execute("INSERT OR IGNORE INTO session_titles VALUES (?, ?, ?, ?)", values)
+        db.execute(
+            "INSERT INTO session_titles SELECT ?, ?, ?, ? "
+            "WHERE NOT EXISTS (SELECT 1 FROM session_titles WHERE session_id = ?)",
+            (*values, session_id),
+        )
     else:
         db.execute(
             "INSERT INTO session_titles (session_id, title, source, updated_at) "
