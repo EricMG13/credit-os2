@@ -11,9 +11,9 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - `.github/workflows/iq-tests.yml`, `.github/workflows/iq-proof.yml`, `web/scripts/iq-proof-*`, `tools/dev_dispatch*`, `tools/dev_ledger.py`, `tools/dev_claude_activity.py`, and `tools/dev_done_gate.py` match the W6 tip `7008e1752`. `tools/host_codex_driver.py` matches `origin/main` commit `acd63437d`, which added PDF staging.
 - Actions configuration groups `checks` by ref, `iq-tests` by PR, `iq-proof` by PR or SHA and script, and `fast-tests` by SHA. The merge diff matches neither IQ workflow's PR path filters. `iq-proof` and `fast-tests` support manual dispatch.
 - On `3026f132b`, `checks.yml` and the `iq-proof.yml` Workbench proof passed. [Checks run 51182948740](https://github.com/EricMG13/credit-os2/actions/runs/51182948740) · [Workbench proof run 51182993794](https://github.com/EricMG13/credit-os2/actions/runs/51182993794)
-- On the same revision, `fast-tests.yml` surfaced pre-existing baseline failures in D-IQ-13 deferred IQ tests, the `pypdf` 7.2.0 `JBIG2DEC_BINARY` shard interaction, `test_host_cp8_signal_authority_hardening.py`, and `test_iq_web_search.py`. These are tracked separately in `P0-3` and `P0-Q7`. [Fast tests run 51182987838](https://github.com/EricMG13/credit-os2/actions/runs/51182987838)
+- On the same revision, only shards 4, 5, 7, and 8 of `fast-tests.yml` reported results. Those shards surfaced pre-existing baseline failures in D-IQ-13 deferred IQ tests, the `pypdf` 7.2.0 `JBIG2DEC_BINARY` shard interaction, `test_host_cp8_signal_authority_hardening.py`, and `test_iq_web_search.py`. These are tracked separately in `P0-3` and pre-existing baseline follow-ups. [Fast tests run 51182987838](https://github.com/EricMG13/credit-os2/actions/runs/51182987838)
 - `task=p0-1-sync-main agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a`
-- **Not verified:** Live runner capacity and manual browser fidelity review on this merge.
+- **Not verified:** fast-test shards 0, 1, 2, 3, 6, and 9 timed out at 30 minutes and reported no result; live runner capacity and manual browser fidelity review on this merge.
 
 ## 2026-12-22 — Bump `pypdf` `6.21.4` -> `7.2.0` for CVE-2026-150312 (PR pending; base `1d98cb0d0`)
 
