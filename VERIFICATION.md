@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-22 — PDF chip verification & hashed source registers (#1240; base `70e558d5c`, D-PDF-04, D-PDF-S1-POST-R2)
+
+- **Scope:** `S1b` `#1240` (`fix/pdf-chips-source-register`, sensitive, 799 lines prior vs `#1239`): verifies pinned PDF `source-text/` extracts against `workflow.json` (`source_text_pins` + raw PDF SHA-256) and completion seals in `credit_os_chips.py`, parses multi-column/2-column hashed Source registers and `## Sources` fallback with conflict/shadowing gap detection, adds frozen answer key `tests/test_pdf_source_text_and_driver.py` (blob `e6997edaf`) and `tests/test_pdf_chips_hardening.py`. Retargeted to `main` after `#1239` merged and reconciled with `origin/main` `70e558d5c` via merge commit (prior head `b8c5af8f5`).
+- **Reviews & Named Gaps:** Run `pdf-cli-pathways-fixes-2026-12-21-c569d0e7-r2` (`D-PDF-04`, Gemini + Codex only); split re-reviews `s1b-split-rerev-a1` (Astra high, `0H/0M`) & `s1b-split-rerev-b1-native` (Neon `mx-architect`, `0H/0M/0L/1I`) PASS on `9951cc393`; `s4-air-canada-5pdf-retest-proof` passed. Named gaps (owner-approved): D539 Claude pre-merge seat (`D-PDF-04`), `pr_combined_check.py` waived (Codespace HTTP 402; `checks.yml` 14/14 used instead), `HOME` logins readable under `env -i`.
+- **Fidelity:** Pre-reconciliation `checks.yml` 14/14 PASS on `b8c5af8f5` (`50838545663`); reconciled merge head awaits `checks.yml` 14/14.
+- `task=pdf-s1b agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=8 gates-first-pass=n` (PR #1240; shared S1 history `s1-fix1..4` + `s1-prfix-a1..a4` across prior runs plus `s1b-tests-a1`, >2 rounds approved under `D-PDF-OWNER-OPT-A` and PR manager approval)
+
 ## 2026-12-22 — PDF source-text staging & host driver (#1239; base `ea422bda4`, D-PDF-04, D-PDF-S1-POST-R2)
 
 - **Scope:** `S1a` `#1239` (`fix/pdf-source-text-staging-driver`, 798 lines prior, base of S1 split): stages PDF `source-text/` extracts, pins OCR digests in `workflow.json`, bundles UTF-8 JSONL chunks for `tools/host_codex_driver.py`, and hardens Resume/driver handling (`tests/test_pdf_staging_and_driver_hardening.py`). Reconciled with `origin/main` `ea422bda4` via merge commit (prior head `6c8c3dd12`; 1-line import conflict in `cpos.py` resolved keeping `WorkflowError, _put, _put_inside`).
