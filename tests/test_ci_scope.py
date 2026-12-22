@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess  # nosec B404
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -685,7 +685,58 @@ def test_a_browser_job_that_does_not_succeed_fails_the_connected_application_che
     assert gate["run"].rstrip().endswith('[[ "$CHECKS" == "success" && "$SHARDS" == "success" ]]')
 
 
-def test_the_runner_override_is_an_allowlist_that_excludes_fork_code():
+CHECKS_WORKFLOW = ROOT / ".github/workflows/checks.yml"
+
+
+def _trigger_names(triggers: object) -> set[str]:
+    if isinstance(triggers, str):
+        return {triggers}
+    if isinstance(triggers, list):
+        names = [item for item in triggers if isinstance(item, str)]
+        assert len(names) == len(triggers), triggers
+        return set(names)
+    if isinstance(triggers, dict):
+        names = [key for key in triggers if isinstance(key, str)]
+        assert len(names) == len(triggers), triggers
+        return set(names)
+    raise AssertionError(f"unexpected workflow triggers: {triggers!r}")
+
+
+def _walk_strings(node: object) -> Iterator[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk_strings(item)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from _walk_strings(key)
+            yield from _walk_strings(value)
+
+
+def _job_strings(jobs: dict[object, object], expected: str) -> Iterator[str]:
+    for job_name, job_def in jobs.items():
+        yield from _walk_strings(job_name)
+        if not isinstance(job_def, dict):
+            yield from _walk_strings(job_def)
+            continue
+        for field, value in job_def.items():
+            yield from _walk_strings(field)
+            if field == "runs-on" and value == expected:
+                continue
+            yield from _walk_strings(value)
+
+
+def _strings_without_allowed_runs_on(doc: dict[object, object], expected: str) -> Iterator[str]:
+    for key, value in doc.items():
+        yield from _walk_strings(key)
+        if key == "jobs" and isinstance(value, dict):
+            yield from _job_strings(value, expected)
+        else:
+            yield from _walk_strings(value)
+
+
+def test_the_runner_override_is_an_allowlist_that_excludes_fork_code() -> None:
     """vars.CI_RUNNER (possibly self-hosted) is read only for workflow_dispatch and same-repository
     pull requests. merge_group (a queue branch can hold a fork PR's code) and any other event,
     pull_request_target included, run on a hosted runner."""
@@ -694,11 +745,21 @@ def test_the_runner_override_is_an_allowlist_that_excludes_fork_code():
         "&& github.event.pull_request.head.repo.full_name == github.repository)) "
         "&& vars.CI_RUNNER || 'ubuntu-latest' }}"
     )
-    reading = [name for name, job in _jobs().items() if "CI_RUNNER" in str(job.get("runs-on"))]
-    assert reading  # the check is not vacuous
-    for name, job in _jobs().items():
-        if "CI_RUNNER" in str(job.get("runs-on")):
-            assert job["runs-on"] == expected, name
-    assert "CI_RUNNER" not in str(
-        [step for job in _jobs().values() for step in job.get("steps", [])]
-    ), "CI_RUNNER is read only in runs-on"
+    doc = yaml.safe_load(CHECKS_WORKFLOW.read_text())
+    assert isinstance(doc, dict)
+    triggers = doc.get("on", doc.get(True))
+    trigger_names = _trigger_names(triggers)
+    assert trigger_names
+    assert trigger_names <= {"pull_request", "merge_group", "workflow_dispatch"}, trigger_names
+    assert "jobs" in doc
+    jobs = doc["jobs"]
+    assert isinstance(jobs, dict) and jobs
+    runs_on_values: list[object] = []
+    for name, job in jobs.items():
+        assert isinstance(job, dict), name
+        runs_on = job.get("runs-on")
+        assert runs_on in (expected, "ubuntu-latest"), (name, runs_on)
+        runs_on_values.append(runs_on)
+    assert expected in runs_on_values
+    for text in _strings_without_allowed_runs_on(doc, expected):
+        assert "ci_runner" not in text.lower(), text
