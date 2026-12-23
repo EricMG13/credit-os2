@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
-import { readAccount } from "../../account";
+import { hasIqAccess, readAccount } from "../../account";
 import {
   FIGURES_NOT_CHECKED,
   getInputs,
@@ -20,6 +20,7 @@ import { asOfDate } from "../../runFigures";
 import { useResource } from "../../useResource";
 import { settle, STALE_WRITE, type Outcome } from "./analystView";
 import { NoteDialog, WithdrawDialog } from "./AnalystViewDialogs";
+import { analystRunLine, DeskViewHero } from "./DeskViewHero";
 import { Tile } from "./Tile";
 
 type Target = {
@@ -31,15 +32,6 @@ type Target = {
 type Open = { kind: "note" } | { kind: "withdraw"; target: Target };
 
 const day = (at: string) => asOfDate(at.slice(0, 10));
-
-function runLine(entry: Pick<PublishedInput, "runAvailable" | "runAsOf">) {
-  if (!entry.runAvailable) {
-    return entry.runAsOf === null
-      ? "run no longer available"
-      : `run no longer available (${asOfDate(entry.runAsOf)})`;
-  }
-  return entry.runAsOf === null ? null : `written on the run of ${asOfDate(entry.runAsOf)}`;
-}
 
 function Withdraw({ label, onPress }: { label: string; onPress: () => void }) {
   return (
@@ -56,7 +48,7 @@ function Withdraw({ label, onPress }: { label: string; onPress: () => void }) {
 }
 
 function Note({ note, withdraw }: { note: PublishedInput; withdraw: WithdrawControl }) {
-  const run = runLine(note);
+  const run = analystRunLine(note);
   return (
     <li
       className={cx(
@@ -143,38 +135,20 @@ function ComparisonLine({ comparison }: { comparison: Comparison }) {
   );
 }
 
-const LEADER_CLS = "border border-border-control bg-surface-inverse text-text-on-action ring-0";
-
-function LeadingSection({ leading }: { leading: LeadingBlock }) {
+function LeadingSection({ leading, researchRun }: { leading: LeadingBlock; researchRun?: string }) {
   const { leader, comparison, followers, withdrawn } = leading;
-  const leaderRun = leader === null ? null : runLine(leader);
   const divider = "border-t border-border-subtle pt-3";
   const metaRow =
     "flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-normal text-text-small-strong";
   return (
-    <div
-      className={cx(
-        "flex flex-col gap-3 rounded-ds-sm border border-border-subtle",
-        "bg-surface-subtle p-3",
-      )}
-    >
-      {leader === null ? null : (
-        <div className="flex flex-col gap-2">
-          <div className={metaRow}>
-            <Badge size="sm" color="gray" className={LEADER_CLS}>
-              {leader.grade}
-            </Badge>
-            <span className="font-medium text-text-primary">{leader.author.name}</span>
-            <span>{day(leader.committedAt)}</span>
-            {leaderRun === null ? null : <span>{leaderRun}</span>}
-          </div>
-          {comparison === null ? null : <ComparisonLine comparison={comparison} />}
-        </div>
-      )}
+    <div className="flex flex-col gap-3">
+      <DeskViewHero leading={leading} as="h4" researchRun={researchRun}>
+        {comparison === null ? null : <ComparisonLine comparison={comparison} />}
+      </DeskViewHero>
       {followers.length === 0 ? null : (
         <ul className={cx("flex flex-col gap-2", leader !== null && divider)}>
           {followers.map((item) => {
-            const run = runLine(item);
+            const run = analystRunLine(item);
             return (
               <li key={item.id} className={metaRow}>
                 <span className="font-medium text-text-primary">{item.label}</span>
@@ -201,7 +175,15 @@ function LeadingSection({ leading }: { leading: LeadingBlock }) {
   );
 }
 
-function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawControl }) {
+function Content({
+  reply,
+  withdraw,
+  researchRun,
+}: {
+  reply: InputsReply;
+  withdraw: WithdrawControl;
+  researchRun?: string;
+}) {
   const notes = [...reply.notes].sort(compareInputsDesc);
   const l = reply.leading;
   const leading =
@@ -211,7 +193,7 @@ function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawCo
   }
   return (
     <div className="flex flex-col gap-4">
-      {leading === null ? null : <LeadingSection leading={leading} />}
+      {leading === null ? null : <LeadingSection leading={leading} researchRun={researchRun} />}
       {notes.length === 0 ? null : (
         <ul className="flex flex-col gap-3">
           {notes.map((note) => (
@@ -240,10 +222,21 @@ function Content({ reply, withdraw }: { reply: InputsReply; withdraw: WithdrawCo
   );
 }
 
-function Block({ folder }: { folder: string }) {
-  const load = useCallback((signal: AbortSignal) => getInputs(folder, signal), [folder]);
+type AnalystViewRowProps = {
+  folder: string;
+  renderCall?: (hasDeskView: boolean) => ReactNode;
+};
+
+const skipAccount = () => Promise.resolve(null);
+
+function Block({ folder, renderCall }: AnalystViewRowProps) {
+  const enabled = useIqInputs() === true;
+  const load = useCallback(
+    (signal: AbortSignal) => (enabled ? getInputs(folder, signal) : Promise.resolve(undefined)),
+    [enabled, folder],
+  );
   const inputs = useResource(load, { keepPreviousValue: true });
-  const account = useResource(readAccount);
+  const account = useResource(enabled ? readAccount : skipAccount);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [reviewing, setReviewing] = useState(false);
@@ -262,7 +255,11 @@ function Block({ folder }: { folder: string }) {
     if (account.error) console.error("The signed-in account could not be read:", account.error);
   }, [account.error]);
 
-  const admin = account.value?.profile_type === "admin";
+  const viewer = account.value;
+  const admin = viewer?.profile_type === "admin";
+  const reply = inputs.error ? undefined : inputs.value;
+  const hasDeskView = enabled && reply?.leading?.leader != null;
+  const call = useMemo(() => renderCall?.(hasDeskView), [hasDeskView, renderCall]);
   const refresh = (outcome: Outcome) => {
     setNotice(outcome.kind === "stale" ? STALE_WRITE : null);
     inputs.retry();
@@ -285,7 +282,7 @@ function Block({ folder }: { folder: string }) {
     });
   };
   const withdraw: WithdrawControl = (id, rev, noun, name, mine, optional) =>
-    mine || admin ? (
+    (reply?.canWrite && mine) || admin ? (
       <Withdraw
         label={`Withdraw ${noun} by ${name}`}
         onPress={() => {
@@ -308,9 +305,13 @@ function Block({ folder }: { folder: string }) {
       : withdrawInput(target.id, { ...body, run: folder });
   };
 
-  const reply = inputs.error ? undefined : inputs.value;
+  const canOpenNotes =
+    (reply?.canWrite || reply?.canNote) &&
+    viewer != null &&
+    viewer.profile_type !== "reader" &&
+    hasIqAccess(viewer, viewer.local ? "off" : admin ? "admin" : "other");
   const reviewedByMe = reply !== undefined && reply.reviewed.some((mark) => mark.mine);
-  return (
+  const analystTile = enabled ? (
     <Tile span={12} head="small" label="Analyst view" title="Analyst view">
       {inputs.error ? (
         <div className="flex flex-wrap items-center gap-3">
@@ -323,7 +324,11 @@ function Block({ folder }: { folder: string }) {
         <p className="text-small text-text-small-strong">Loading analyst views</p>
       ) : (
         <>
-          <Content reply={reply} withdraw={withdraw} />
+          <Content
+            reply={reply}
+            withdraw={withdraw}
+            researchRun={canOpenNotes ? folder : undefined}
+          />
           {reply.canWrite || reply.canNote ? (
             <div className="flex flex-wrap gap-3">
               {reply.canWrite ? (
@@ -380,10 +385,18 @@ function Block({ folder }: { folder: string }) {
         />
       ) : null}
     </Tile>
+  ) : null;
+  // The model call stays mounted while the analyst tile moves into reading order.
+  return (
+    <>
+      {hasDeskView ? analystTile : null}
+      {call}
+      {hasDeskView ? null : analystTile}
+    </>
   );
 }
 
 /** The Overview's "Analyst view" tile; not drawn while analyst inputs are not known to be on. */
-export function AnalystViewRow({ folder }: { folder: string }) {
-  return useIqInputs() === true ? <Block key={folder} folder={folder} /> : null;
+export function AnalystViewRow(props: AnalystViewRowProps) {
+  return <Block key={props.folder} {...props} />;
 }

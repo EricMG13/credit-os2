@@ -365,15 +365,20 @@ function SpecialistCall({
   );
 }
 
-type TrancheProposals = NonNullable<RowProps["run"]["tranche_proposals"]>;
-
 const runEvidence = (
   <PublishedSource href="#evidence" name="the run">
     Open run evidence
   </PublishedSource>
 );
 
-function TrancheCalls({ proposals }: { proposals: TrancheProposals }) {
+export function TrancheCalls({
+  run,
+}: {
+  run: Pick<RowProps["run"], "publicationVerified" | "actionTreatment" | "tranche_proposals">;
+}) {
+  const proposals = run.tranche_proposals;
+  if (!run.publicationVerified || run.actionTreatment?.["CP-3"] || !proposals?.length) return null;
+
   const badge = "bg-surface-subtle text-caption text-text-small-strong";
   return (
     <div className="grid gap-2 border-t border-border-hairline pt-3">
@@ -442,9 +447,15 @@ function TrancheCalls({ proposals }: { proposals: TrancheProposals }) {
   );
 }
 
-type CallRowProps = RowProps & { retainedPreview?: boolean };
+type CallRowProps = RowProps & { retainedPreview?: boolean; hasDeskView?: boolean };
 
-function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps) {
+function CallTile({
+  snapshot,
+  run,
+  view,
+  retainedPreview = false,
+  hasDeskView = false,
+}: CallRowProps) {
   const previewLead = retainedPreviewLead(view, run, retainedPreview);
   const lead = previewLead ?? view.lead;
   const callView = lead ? { ...view, lead } : view;
@@ -453,13 +464,14 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
   const [first, ...rest] = blocks;
   const key = publishedRunForFolder(snapshot.workspace.runs, run.folder)?.[0];
   const specialist = key === undefined ? null : reportSpecialistOverview(view, run, key);
-  const trancheCalls =
-    run.publicationVerified && !run.actionTreatment?.["CP-3"] && run.tranche_proposals?.length ? (
-      <TrancheCalls proposals={run.tranche_proposals} />
-    ) : null;
+  const trancheCalls = <TrancheCalls run={run} />;
+  const modelCaption = hasDeskView ? (
+    <p className="text-caption text-text-small-strong">Model second opinion</p>
+  ) : null;
   if (specialist)
     return (
       <Tile span={8} label="The call" className="gap-7 self-start">
+        {modelCaption}
         <SpecialistCall run={run} specialist={specialist} />
         {trancheCalls}
         <RunFacts run={run} view={view} />
@@ -469,6 +481,7 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
     return (
       <Tile span={8} label="The call" className="gap-6 self-start">
         <Head>The call</Head>
+        {modelCaption}
         <GapNote>
           A verified credit view is unavailable for this run. Each module's findings are under
           Modules.
@@ -483,6 +496,7 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
     // No `self-start`: a call shorter than the trust column ends level with it, its foot at the foot.
     <Tile span={8} label="The call" className="gap-7">
       <div className="flex flex-col gap-6">
+        {modelCaption}
         {previewLead && (
           <p className="text-caption text-gap-text">
             Retained fundamental credit assessment · Unverified test preview.

@@ -439,10 +439,12 @@ const OverviewTiles = memo(function OverviewTiles({
   const structureInScope =
     moduleOrder(run).includes("CP-1") ||
     (Array.isArray(run.requested) && run.requested.includes("CP-1"));
+  const renderCall = (hasDeskView: boolean) => (
+    <CallRow {...props} retainedPreview={preview} hasDeskView={hasDeskView} />
+  );
   return (
     <Bento animate={animate}>
-      <CallRow {...props} retainedPreview={preview} />
-      {!preview && <AnalystViewRow folder={run.folder} />}
+      {preview ? renderCall(false) : <AnalystViewRow folder={run.folder} renderCall={renderCall} />}
       <OverviewCreditGauges {...props} />
       <JudgementRow {...props} view={judgementView} />
       {structureInScope && <StructureRow {...props} />}
