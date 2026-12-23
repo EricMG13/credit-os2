@@ -10,6 +10,7 @@ type DraftContent = {
 };
 type Note = DraftContent & {
   id: number;
+  issuer_id?: string | null;
   rev: number;
   status: "draft" | "in_review" | "published" | "superseded" | "withdrawn";
   supersedes_id: number | null;

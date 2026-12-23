@@ -43,6 +43,7 @@ import { InspectorPane } from "./InspectorPane";
 import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
+import type { Promotion } from "./modes/NoteEditorMode";
 import type { ClaimCheck } from "./PrePublishInspector";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
@@ -97,9 +98,7 @@ type DeltaChunk = { seq: number; messageId: number; body: string };
 type ChatMessage = SessionReply["messages"][number];
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
 type SearchOptions = { cosEnabled: boolean; webEnabled: boolean };
-type Promotion = { text: string; label: SessionReply["label"] };
 type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
-  issuer_id?: string;
   claims?: readonly ClaimCheck[];
   hasUncheckedProse?: boolean;
   mnpiBlocked?: boolean;
@@ -218,6 +217,12 @@ function initialQuestion() {
   return query.get("prompt") ?? (issuer ? `Ask about ${issuer}` : "");
 }
 
+function initialNoteId() {
+  const value = new URLSearchParams(window.location.search).get("note");
+  const id = value && /^\d+$/.test(value) ? Number(value) : 0;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 function compareText({ rows, median, metric }: CompareResult) {
   const figures = rows.map(
     ({ issuer, display, flag }) => `- ${issuer}: ${display}${flag ? ` (${flag})` : ""}`,
@@ -225,68 +230,6 @@ function compareText({ rows, median, metric }: CompareResult) {
   return [metric, ...figures, median === null ? null : `Cohort median: ${median}`]
     .filter(Boolean)
     .join("\n");
-}
-
-function ResearchNoteEditor({
-  note,
-  promotion,
-  publicPublishBlock,
-  staleness,
-  onAssessImpact,
-}: {
-  note: ResearchNote;
-  promotion: Promotion | null;
-  publicPublishBlock?: string;
-  staleness?: Staleness | null;
-  onAssessImpact: () => void;
-}) {
-  const editor = useRef<HTMLDivElement>(null);
-  const applied = useRef<Promotion | null>(null);
-  const [promotionError, setPromotionError] = useState("");
-  const mnpiDetail = note.mnpi_label === "public" ? publicPublishBlock : undefined;
-  useEffect(() => {
-    if (!promotion || applied.current === promotion) return;
-    const timer = window.setTimeout(() => {
-      applied.current = promotion;
-      const field = editor.current?.querySelector<HTMLTextAreaElement>('textarea[name="text"]');
-      if (
-        !field ||
-        field.readOnly ||
-        (promotion.label === "private" && note.mnpi_label !== "private")
-      ) {
-        setPromotionError("The selection could not be added to this draft.");
-        return;
-      }
-      setPromotionError("");
-      // Follow the editor's input path so the append retains local edits and requires Save draft.
-      const end = field.value.length;
-      field.setRangeText(`${end ? "\n\n" : ""}${promotion.text}`, end, end, "end");
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-      field.focus();
-    }, 0);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [note.mnpi_label, promotion]);
-  return (
-    <div ref={editor}>
-      {promotionError && (
-        <p role="alert" className="px-5 text-small text-text-small-strong">
-          {promotionError}
-        </p>
-      )}
-      <NoteModeChunk.Loaded
-        note={note}
-        issuerId={note.issuer_id}
-        claims={note.claims}
-        mnpiBlocked={Boolean(note.mnpiBlocked || mnpiDetail)}
-        mnpiDetail={mnpiDetail}
-        uncheckedProse={note.hasUncheckedProse}
-        staleness={staleness ?? note.staleness ?? undefined}
-        onAssessImpact={onAssessImpact}
-      />
-    </div>
-  );
 }
 
 function stoppedRemedyText(remedy: "clear" | "raise" | null): string {
@@ -403,8 +346,12 @@ export function IqChat({
     };
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
-  const [noteMode, setNoteMode] = useState<Key>("ask");
-  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>(["ask"]));
+  const [queryNoteId, setQueryNoteId] = useState(() =>
+    sessionId === undefined ? initialNoteId() : null,
+  );
+  const initialMode = queryNoteId === null ? "ask" : "note";
+  const [noteMode, setNoteMode] = useState<Key>(initialMode);
+  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
   const [splitEnabled, setSplitEnabled] = useState(false);
   const split = wideCanvas && splitEnabled && noteMode === "note";
   const sidebarOpen = sidebar ?? (wideRail && !split);
@@ -413,6 +360,9 @@ export function IqChat({
   const [webChoice, setWebChoice] = useState(false);
   const [attachmentRefresh, setAttachmentRefresh] = useState(false);
   const [promotion, setPromotion] = useState<Promotion | null>(null);
+  const clearPromotion = useCallback((applied: Promotion) => {
+    setPromotion((current) => (current === applied ? null : current));
+  }, []);
   const [syncedValue, setSyncedValue] = useState<SessionLoad | null>(null);
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
   const [sending, setSending] = useState(false);
@@ -457,10 +407,13 @@ export function IqChat({
   const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
   if (prevSessionId !== sessionId) {
+    const nextNoteId = sessionId === undefined ? initialNoteId() : null;
+    const nextMode = nextNoteId === null ? "ask" : "note";
     setPrevSessionId(sessionId);
-    setNoteMode("ask");
+    setQueryNoteId(nextNoteId);
+    setNoteMode(nextMode);
     if (!sessionId || sessionId !== justCreatedId) {
-      setVisitedModes(new Set(["ask"]));
+      setVisitedModes(new Set([nextMode]));
       setPromotion(null);
       setCosChoice(undefined);
       setWebChoice(false);
@@ -543,7 +496,7 @@ export function IqChat({
     }
   }
 
-  const noteId = session?.ideaId ?? null;
+  const noteId = session?.ideaId ?? (sessionId === undefined ? queryNoteId : null);
   const requestedNoteId = !readOnly && visitedModes.has("note") ? noteId : null;
   const noteResource = useResource(
     useCallback(
@@ -559,6 +512,8 @@ export function IqChat({
   const reason = session?.webLockReason?.trim() || (isPrivate ? "private_session" : "");
   const fallback = !reason || /^\w+_\w+$/.test(reason) ? "Web search locked" : reason;
   const webLockReason = WEB_LOCK_MESSAGES.get(reason) ?? fallback;
+  const scanLockReason = attachmentRefresh ? "Checking attachment scans" : null;
+  const publicNoteWebLocked = note?.mnpi_label === "public" && confirmedWebLock;
   const cosEnabled = cosChoice ?? session?.cosDefault ?? true;
   const webEnabled = webChoice && !webLocked;
   const customSearch = !cosEnabled || webEnabled;
@@ -1694,7 +1649,7 @@ export function IqChat({
           webEnabled={webEnabled}
           onWebToggle={setWebChoice}
           webLocked={webLocked}
-          webLockReason={confirmedWebLock ? webLockReason : "Checking attachment scans"}
+          webLockReason={confirmedWebLock ? webLockReason : scanLockReason}
           queuedCount={queue?.items.length ?? 0}
           onOpenAttach={() => {
             if (!attachBlocked) setAttachment((file) => file ?? true);
@@ -1880,7 +1835,7 @@ export function IqChat({
       >
         <TabPanel
           id="ask"
-          shouldForceMount={visitedModes.has("ask")}
+          shouldForceMount={split || visitedModes.has("ask")}
           className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
           render={(props) =>
             split ? (
@@ -1938,12 +1893,17 @@ export function IqChat({
                 {id === "note" && (
                   <>
                     {note ? (
-                      <ResearchNoteEditor
+                      <NoteModeChunk.Loaded
                         key={note.id}
                         note={note}
-                        promotion={promotion}
-                        publicPublishBlock={confirmedWebLock ? webLockReason : undefined}
-                        staleness={session?.staleness}
+                        issuerId={note.issuer_id ?? undefined}
+                        claims={note.claims}
+                        mnpiBlocked={Boolean(note.mnpiBlocked || publicNoteWebLocked)}
+                        mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
+                        uncheckedProse={note.hasUncheckedProse}
+                        pendingPromotion={promotion}
+                        onPromotionApplied={clearPromotion}
+                        staleness={session?.staleness ?? note.staleness ?? undefined}
                         onAssessImpact={assessImpact}
                       />
                     ) : (

@@ -122,6 +122,14 @@ it("loads the linked note on first visit and appends to its unsaved draft", asyn
   expect(calls(notePath)).toHaveLength(1);
 });
 
+it("opens the requested note directly", async () => {
+  window.history.replaceState(null, "", "/iq?note=17");
+  H.mockFetch(H.pendingResponse);
+  render(<IqChat />);
+  expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
+  await waitFor(() => expect(calls(notePath)).toHaveLength(1));
+});
+
 it("prefills a contextual question without submitting or looking up the issuer", () => {
   window.history.replaceState(null, "", "/iq?issuer=Cafe%20Holdings&prompt=What%20changed%3F");
   H.mockFetch(H.pendingResponse);
