@@ -627,10 +627,15 @@ def test_each_gated_job_detects_for_itself(job, output):
 
 def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     job = _jobs()["web-browser"]
-    assert job["name"] == "connected browser proof (${{ matrix.browser }})"
+    assert job["name"] == "connected browser proof (${{ matrix.browser }} ${{ matrix.shard }}/4)"
     assert job["timeout-minutes"] == 45
     assert job["strategy"]["fail-fast"] is False
-    assert [leg["browser"] for leg in job["strategy"]["matrix"]["include"]] == ["chrome", "msedge"]
+    matrix = job["strategy"]["matrix"]
+    assert matrix["browser"] == (
+        "${{ fromJSON(github.event_name == 'pull_request' && "
+        '\'["chrome"]\' || \'["chrome","msedge"]\') }}'
+    )
+    assert matrix["shard"] == [1, 2, 3, 4]
     assert "continue-on-error" not in job
     commands = (
         "run proof:connected",
@@ -643,10 +648,11 @@ def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
         assert step["env"]["CREDIT_OS_PROOF_BROWSER"] == "${{ matrix.browser }}"
     (front,) = [s for s in job["steps"] if "run proof:front" in s.get("run", "")]
     assert "--channel ${{ matrix.browser }}" in front["run"]
-    assert front.get("if") == "steps.browser.outputs.connected == 'true'"
+    assert front.get("if") == "matrix.shard == 1 && steps.browser.outputs.connected == 'true'"
     (upload,) = [s for s in job["steps"] if "actions/upload-artifact@" in s.get("uses", "")]
     assert (
-        upload["with"]["name"] == "connected-browser-proof-${{ matrix.browser }}-${{ github.sha }}"
+        upload["with"]["name"]
+        == "connected-browser-proof-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.sha }}"
     )
 
 
