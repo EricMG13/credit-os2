@@ -329,8 +329,10 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
         # The Admin's largest figure for the hold is its floor (X-17(f); owner D1558).
         floor = floors.get(int(first["id"]), Decimal(0))
         step_total = Decimal(0)
-        if first["state"] == "unknown" and first["has_step_tables"]:
-            step_total = _step_settlement_total(db, int(first["message_id"]))
+        if first["state"] in ("held", "unknown") and first["has_step_tables"]:
+            step_total = _step_settlement_total(
+                db, int(first["message_id"]), include_reservations=True
+            )
         yield max(Decimal(first["usd"]), charged, floor, step_total)
 
 
@@ -342,12 +344,14 @@ def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decim
     return _sum_money(Decimal(row[0]) for row in rows)
 
 
-def _step_settlement_total(db: sqlite3.Connection, message_id: int) -> Decimal:
-    """Sum each step's observed charge or largest exact Admin receipt, whichever is higher."""
+def _step_settlement_total(
+    db: sqlite3.Connection, message_id: int, *, include_reservations: bool = False
+) -> Decimal:
+    """Sum step charges and Admin floors, optionally counting unresolved reservations."""
     if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
         return Decimal(0)
     rows = db.execute(
-        """SELECT s.id, s.observed_usd, a.settlement_usd_exact
+        """SELECT s.id, s.state, s.reserved_usd, s.observed_usd, a.settlement_usd_exact
            FROM step_holds AS s
            LEFT JOIN step_admin_settlements AS a ON a.step_hold_id = s.id
            WHERE s.message_id = ? AND s.state <> 'released' ORDER BY s.id""",
@@ -356,13 +360,15 @@ def _step_settlement_total(db: sqlite3.Connection, message_id: int) -> Decimal:
     total = Decimal(0)
     for _, receipts in groupby(rows, key=lambda row: row["id"]):
         first = next(receipts)
-        observed = Decimal(first["observed_usd"] or "0")
+        amount = Decimal(first["observed_usd"] or "0")
+        if include_reservations and first["state"] != "settled":
+            amount = max(amount, Decimal(first["reserved_usd"]))
         exact = (
             Decimal(row["settlement_usd_exact"])
             for row in chain((first,), receipts)
             if row["settlement_usd_exact"] is not None
         )
-        total = _add_money(total, max(observed, max(exact, default=Decimal(0))))
+        total = _add_money(total, max(amount, max(exact, default=Decimal(0))))
     return total
 
 

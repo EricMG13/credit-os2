@@ -45,7 +45,7 @@ from deploy_workflow.iq.runtime import (
     session_options,
 )
 from deploy_workflow.iq.safelog import error_frames
-from deploy_workflow.iq.spend import Hold, Spend, _hold, _sum_money, month_of, usage_of_event
+from deploy_workflow.iq.spend import Hold, Spend, _hold, month_of, usage_of_event
 from deploy_workflow.iq.turn_prepare import TurnTools, framed_opening, turn_tools
 from deploy_workflow.iq.workbench_schema import has_workbench_tables
 from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S, ToolDef
@@ -382,20 +382,6 @@ def _step_priced(db: sqlite3.Connection, live: _Live, step: int) -> bool:
         (live.message_id, step),
     ).fetchone()
     return row is not None and bool(row[0])
-
-
-def _step_exposure(db: sqlite3.Connection, message_id: int) -> Decimal:
-    # Spend reads an unsettled parent as one aggregate exposure. Include known spend
-    # alongside still-open reserves so simultaneous turns cannot reuse spent headroom.
-    rows = db.execute(
-        "SELECT state, reserved_usd, observed_usd FROM step_holds "
-        "WHERE message_id = ? AND state <> 'released'",
-        (message_id,),
-    )
-    return _sum_money(
-        max(Decimal(observed or "0"), Decimal(reserved) if state != "settled" else Decimal(0))
-        for state, reserved, observed in rows
-    )
 
 
 def _clear_ambiguous_step_usage(db: sqlite3.Connection, message_id: int) -> None:
@@ -1294,8 +1280,8 @@ class Runner:
             # Its original whole-turn reservation still covers every authorized request.
             return False
         self._roll_step_hold(db, live, step)
-        extra = max(Decimal(0), _step_exposure(db, live.message_id) - live.hold.usd)
-        if self.spend._budget_refusal(db, live.account_id, live.hold.month, extra) is not None:
+        # The monthly total already sees the new reservation inside this savepoint.
+        if self.spend._budget_refusal(db, live.account_id, live.hold.month, Decimal(0)) is not None:
             raise _StepBudgetRefused
         return True
 

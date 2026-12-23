@@ -157,11 +157,12 @@ def commit_prepared_in_tx(
     tools = TurnTools(prompt.cos_enabled, prompt.web_enabled)
     if type(tools.cos_enabled) is not bool or type(tools.web_enabled) is not bool:
         raise TypeError("IQ turn tool settings must be booleans.")
-    # Store the full settings beside the frozen turn-input schema, including on legacy stores.
-    db.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        (f"chat_turn_tools:{answer_message_id}", json.dumps(tools)),
-    )
+    # Persist non-default settings beside the frozen turn-input schema.
+    if tools != TurnTools():
+        db.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (f"chat_turn_tools:{answer_message_id}", json.dumps(tools)),
+        )
     if not workbench_schema.has_workbench_tables(db):
         return
     at = utc_text(now)

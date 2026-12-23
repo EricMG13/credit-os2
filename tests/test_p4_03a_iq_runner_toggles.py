@@ -22,7 +22,7 @@ from deploy_workflow.iq import (
     thesis,
     turn_prepare,
 )
-from deploy_workflow.iq.spend import Sent
+from deploy_workflow.iq.spend import Refused, Sent
 
 rig = base.rig
 WEB_ASKS = {
@@ -114,7 +114,7 @@ def test_web_off_reaches_policy_for_both_outbound_calls(rig, monkeypatch, web_en
 
 
 @pytest.mark.parametrize("existing", [False, True])
-def test_commit_persists_default_settings_even_when_meta_key_exists(rig, existing):
+def test_commit_default_settings_leaves_meta_untouched(rig, existing):
     r = rig({})
     answer = r.ask()
     key = f"chat_turn_tools:{answer.id}"
@@ -125,8 +125,10 @@ def test_commit_persists_default_settings_even_when_meta_key_exists(rig, existin
         prompt = turn_prepare.TurnPrompt("Question", "Question")
         prepared = turn_prepare.prepare_turn(db, session, prompt)
         turn_prepare.commit_prepared_in_tx(db, session.id, answer.id, prepared, now=base.NOW)
-        (stored,) = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        assert stored == "[true, false]"
+        stored = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        assert (stored[0] if stored else None) == ("[false, true]" if existing else None)
+        expected = turn_prepare.TurnTools(False, True) if existing else turn_prepare.TurnTools()
+        assert turn_prepare.turn_tools(db, answer.id) == expected
 
 
 def test_web_on_denies_standalone_chat_with_an_attachment(rig):
@@ -384,19 +386,37 @@ def test_follow_up_over_budget_rolls_back_its_authorisation(rig):
         assert [row[0] for row in rows] == [1, 2]
 
 
-def test_affordable_follow_up_excess_leaves_parent_hold_immutable(rig):
+def test_active_follow_up_counts_against_concurrent_turn_budget(rig):
     script = base.script(
         scripted.TurnStart("t1"),
         scripted.Charge("r1", 1_460_000_000_000, "tool_calls"),
         scripted.Call("c1", "calculate_table", {}),
         scripted.TurnStart("t2"),
+        scripted.Barrier("next"),
         scripted.Charge("r2", 22_000_000_000),
         scripted.Idle(),
     )
     r = rig({"Steps": script})
     install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
     r.runner.tools = (_tool("calculate_table", []),)
+    with r.store.write() as db:
+        r.spend.set_budget(db, 1, Decimal("32.50"), base.MODEL, actor_id=7, now=base.NOW)
     answer = _start(r, "Steps")
+    r.until(lambda: bool(r.clients) and "next" in r.clients[0]._barriers)
+    assert _steps(r, answer)[1] == (2, "dispatched", Decimal("2.00"), None)
+    with r.store.write() as db:
+        parent_state, parent_usd = db.execute(
+            "SELECT state, usd FROM holds WHERE id = ?", (answer.hold_id,)
+        ).fetchone()
+        assert (parent_state, Decimal(parent_usd)) == ("held", Decimal("16.00"))
+        total = r.spend.month_total(db, 1, base.MONTH)
+        assert r.spend.open_stops(db, 1) == ()
+        session = chat.new_session(db, 1, base.MODEL, context_bytes=0, now=base.NOW)
+        second = r.spend.send(db, session, rev=session.rev, text="Another question", **base.SEND)
+    assert isinstance(second, Refused)
+    assert (second.status, second.cause) == (402, "monthly budget")
+    assert total == Decimal("16.60")
+    r.clients[0].release("next")
     done = r.wait(answer)
     assert (done.state, done.host_requests) == ("complete", 2)
     assert _steps(r, answer)[0] == (1, "settled", Decimal("14.60"), Decimal("14.60"))

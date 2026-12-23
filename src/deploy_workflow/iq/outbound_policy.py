@@ -118,10 +118,14 @@ def _denial_reason(db: sqlite3.Connection, session_id: str) -> str | None:
         ).fetchall()
         if len(files_obj) > 1 or (files_obj and files_obj[0][0] != "table"):
             raise ValueError("ambiguous IQ files schema")
-        if files_obj and db.execute(
-            "SELECT 1 FROM main.files WHERE session_id = ? AND state = 'attached' LIMIT 1",
-            (session_id,),
-        ).fetchone() is not None:
+        if (
+            files_obj
+            and db.execute(
+                "SELECT 1 FROM main.files WHERE session_id = ? AND state = 'attached' LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            is not None
+        ):
             return "attachment_scan_not_recorded"
     return None
 
