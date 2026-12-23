@@ -309,7 +309,8 @@ def test_5e_order1_leader_followers_replaced_withdrawn_and_disabled(app: Any) ->
     assert [w["id"] for w in lead["withdrawn"]] == [gone_id]
     w0 = lead["withdrawn"][0]
     assert "grade" not in w0 and "text" not in w0
-    assert w0["reason"] == "superseded" and w0["withdrawnBy"]["name"] == "Desk Admin"
+    assert w0["reason"] == "superseded"
+    assert w0["withdrawnBy"] == {"name": "Desk A", "initials": "DA"}
 
 
 def test_5e_empty_withdrawn_only_and_missing_run(app: Any) -> None:
@@ -441,13 +442,6 @@ def test_5l_5m_reader_fail_closed(app: Any, monkeypatch: Any, caplog: Any) -> No
         assert word not in json.dumps(r1_view).lower()
 
     real_payload = library_store.get_run_payload
-    seen = _spy_payload(monkeypatch)
-    case.marks()
-    assert sorted(seen) == ["P1", "P2"]
-    seen.clear()
-    assert case.overview("R1") and seen == []
-    assert case.overview("P1") and seen == ["P1"]
-
     interleaved = False
 
     def racing_payload(db: sqlite3.Connection, folder: str) -> dict[str, Any] | None:
@@ -457,19 +451,47 @@ def test_5l_5m_reader_fail_closed(app: Any, monkeypatch: Any, caplog: Any) -> No
             _patch_cp6_output(case, "P2", state={"declared": "Blocked"})
         return real_payload(db, folder)
 
-    monkeypatch.setattr(library_store, "get_run_payload", racing_payload)
-    assert case.overview("P2")["leading"]["comparison"]["kind"] == "differs" and interleaved
+    with monkeypatch.context() as payload_patch:
+        seen = _spy_payload(payload_patch)
+        case.marks()
+        assert sorted(seen) == ["P1", "P2"]
+        seen.clear()
+        assert case.overview("R1") and seen == []
+        assert case.overview("P1") and seen == ["P1"]
 
-    monkeypatch.undo()
+        payload_patch.setattr(library_store, "get_run_payload", racing_payload)
+        assert case.overview("P2")["leading"]["comparison"]["kind"] == "differs" and interleaved
+
+    _assert_missing_author_and_bad_grade(case, caplog)
+
+
+def _assert_missing_author_and_bad_grade(case: Any, caplog: Any) -> None:
     bad_id = _insert_rec(case, "R1", "MW", author_id=999, committed_at=LATE)
-    for err_cls in (KeyError, ValueError):
-        with caplog.at_level(logging.ERROR):
-            caplog.clear()
-            assert case.call("GET", "/marks")[0] == 500
-            assert case.call("GET", "/inputs?run=R1")[0] == 500
-        assert any(r.exc_info and r.exc_info[0] is err_cls for r in caplog.records)
-        with closing(sqlite3.connect(case.iq_path)) as db, db:
-            db.execute(
-                "UPDATE inputs SET author_id=?, grade='Hold' WHERE id=?",
-                (case.sessions["a"][0].id, bad_id),
-            )
+    former = {"name": "Former account", "initials": "FA"}
+    badge = _badge("recommendation", others=1) | former
+    with caplog.at_level(logging.WARNING, logger=iq_routes.__name__):
+        marks = case.get("/marks", who="reader")
+        assert marks["issuers"]["R1"] == badge | {"has": True, "needs": False}
+        assert marks["runs"]["R1"] == badge | {"latestRun": "R1"}
+        leader = case.overview("R1", who="reader")["leading"]["leader"]
+        assert leader["id"] == bad_id and leader["author"] == former and leader["mine"] is False
+    assert "IQ author account missing: 999" in caplog.messages
+
+    # A missing follower still fails closed on Overview, where alignment needs its name.
+    _insert_rec(case, "R1", "MW", committed_at=LATE)
+    failed = (500, {"error": "the service failed; see its log"})
+    with caplog.at_level(logging.ERROR):
+        caplog.clear()
+        assert case.call("GET", "/inputs?run=R1", who="reader")[:2] == failed
+    assert any(r.exc_info and r.exc_info[0] is KeyError for r in caplog.records)
+
+    with closing(sqlite3.connect(case.iq_path)) as db, db:
+        db.execute(
+            "UPDATE inputs SET author_id=?, grade='Hold' WHERE id=?",
+            (case.sessions["a"][0].id, bad_id),
+        )
+    with caplog.at_level(logging.ERROR):
+        caplog.clear()
+        assert case.call("GET", "/marks", who="reader")[:2] == failed
+        assert case.call("GET", "/inputs?run=R1", who="reader")[:2] == failed
+    assert [r.exc_info[0] for r in caplog.records if r.exc_info] == [ValueError, ValueError]

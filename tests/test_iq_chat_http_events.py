@@ -386,7 +386,9 @@ def test_switching_sessions_wakes_nothing(
         return orig_wait(waiters, session_id, seen, seconds)
 
     monkeypatch.setattr(chat.Waiters, "wait", observed_wait)
-    case, sid1 = _boot(events_service)
+    reply = "Second reply."
+    script = scripted.Script([scripted.Delta(reply), scripted.Idle()])
+    case, sid1 = _boot(events_service, factory=_make_factory({"Second session": script}))
     st2, p2, raw2 = case.call("POST", "/sessions", {}, who="admin")
     assert st2 == 201, raw2
     sid2 = str(p2["id"])
@@ -399,7 +401,8 @@ def test_switching_sessions_wakes_nothing(
         assert entered.wait(timeout=5.0)
         send_st, _, send_raw = _send(case, sid2, 1, "Second session")
         assert send_st == 202, send_raw
-        _wait_complete(case, sid2)
+        answer = _wait_complete(case, sid2)["messages"][-1]
+        assert (answer["state"], answer["body"]) == ("complete", reply)
         assert not pending.done()
         st1, payload1, raw1 = pending.result(timeout=5.0)
         elapsed = time.monotonic() - t0

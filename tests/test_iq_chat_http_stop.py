@@ -296,8 +296,7 @@ def _seed_21_issuers(layout: Layout) -> None:
             payload["run"]["folder"] = folder
             payload["catalogue"]["id"] = folder
             runs.append(library_store.RunWrite(row, payload))
-        meta = library_store.read_meta(db)
-        library_store.rebuild_atomic(db, runs=tuple(runs), meta_updates=meta)
+        library_store.rebuild_atomic(db, runs=tuple(runs), meta_updates={})
 
 
 def test_picker_lists_admitted_issuers_only(stop_service: Callable[..., Case]) -> None:

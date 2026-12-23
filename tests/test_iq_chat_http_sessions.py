@@ -24,15 +24,13 @@ from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chat, holds
-from deploy_workflow.iq import runner as iq_runner
-from deploy_workflow.iq import runtime as iq_runtime
+from deploy_workflow.iq import chat
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.spend import Spend
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import iq_chat, iq_tools
+from react_frontend import iq_chat, iq_tools, iq_tools_s2
 
 IQ = "/connected/iq"
 UNKNOWN_HEX = "0" * 32
@@ -146,6 +144,12 @@ def session_service(tmp_path: Path) -> Iterator[Callable[..., Case]]:
             case = Case(Layout(Path(base)), folder, web, cleanup.enter_context(ExitStack()))
             case.sessions["disabled"] = _mint_extra_admin(folder, "Disabled Admin", "o-dis")
             case.sessions["demoted"] = _mint_extra_admin(folder, "Demoted Admin", "o-dem")
+            # The shared fixture assigns roles after capturing the Account objects.
+            with closing(accounts.open_db(folder, create=False)) as db:
+                for who, (account, token) in case.sessions.items():
+                    saved = accounts.account_by_id(db, account.id)
+                    assert saved is not None
+                    case.sessions[who] = saved, token
             iq_seed.publish(case.layout, "base")
             if listen:
                 case.serve(scripts=scripts)
@@ -164,29 +168,22 @@ def _create_session(case: Case, *, who: str = "admin") -> dict[str, Any]:
 
 def _expected_base_bytes(case: Case) -> int:
     chat_store = ChatStore(case.folder)
-    rt = iq_runtime.Runtime(scripted.factory(lambda _t: scripted.Script([])), case.folder, {})
-    try:
-        deps = iq_tools.ToolDeps(
-            case.layout,
-            case.folder,
-            WatchlistStore(case.folder),
-            iq_store.Store(case.folder),
-            chat_store,
-            case.folder,
-        )
-        runner = iq_runner.Runner(
-            chat_store,
-            rt,
-            Spend(call=holds.worst_case_call),
-            chat.Waiters(),
-            system=iq_chat.SYSTEM,
-            clock=iq_chat._now,
-            tools=iq_tools.tools(deps),
-            files=case.folder,
-        )
-        return runner.base_bytes
-    finally:
-        rt.close()
+    deps = iq_tools.ToolDeps(
+        case.layout,
+        case.folder,
+        WatchlistStore(case.folder),
+        iq_store.Store(case.folder),
+        chat_store,
+        case.folder,
+    )
+    s2_deps = iq_tools_s2.Slice2ToolDeps(case.layout, chat_store, iq_chat._now)
+    tools = (*iq_tools.tools(deps), *iq_tools_s2.tools(s2_deps))
+    definitions = [
+        {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
+        for tool in tools
+    ]
+    tools_json = json.dumps(definitions, sort_keys=True, separators=(",", ":"))
+    return len(iq_chat.SYSTEM.encode("utf-8")) + len(tools_json.encode("utf-8"))
 
 
 def _raw_404(case: Case, method: str, endpoint: str, body: Any, *, who: str) -> bytes:
@@ -215,7 +212,19 @@ def test_post_sessions_is_admin_only(session_service: Callable[..., Case]) -> No
     assert [(r["id"], r["owner_id"]) for r in rows] == [(created["id"], admin_id)]
     z_st, z_list, _ = case.call("GET", "/sessions", who="admin")
     assert z_st == 200 and [item["id"] for item in z_list["sessions"]] == [created["id"]]
-    assert set(z_list["sessions"][0]) == {"id", "label", "state", "rev", "createdAt"}
+    listed = z_list["sessions"][0]
+    assert set(listed) == {
+        "id",
+        "label",
+        "state",
+        "rev",
+        "createdAt",
+        "updatedAt",
+        "title",
+        "preview",
+        "messageCount",
+    }
+    assert (listed["title"], listed["preview"], listed["messageCount"]) == (None, None, 0)
     assert case.call("GET", "/sessions", who="admin2")[:2] == (200, {"sessions": []})
 
 
@@ -279,7 +288,8 @@ def test_1a_9_who_may_read_a_session(session_service: Callable[..., Case]) -> No
     admin2 = case.sessions["admin2"][0]
     expected_name = accounts.effective_analyst_name(admin2) or admin2.display_name
     owner_st, owner_payload, _ = case.call("GET", f"/sessions/{sid}", who="admin")
-    assert owner_st == 200 and set(owner_payload) == expected_keys | {"adminReads"}
+    owner_keys = {"adminReads", "title", "capabilities", "memoryNotice", "queued", "toolEvents"}
+    assert owner_st == 200 and set(owner_payload) == expected_keys | owner_keys
     assert [m["draft"] for m in owner_payload["messages"]] == [False, True]
     cites_exp = [{"source": "P2", "run": "P2", "asOf": "2026-12-01", "fileId": None}]
     assert owner_payload["messages"][1]["cites"] == cites_exp
