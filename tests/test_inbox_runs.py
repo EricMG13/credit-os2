@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from deploy_workflow.inbox import runs as runs_module
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.runs import (
     Record,
@@ -42,7 +43,19 @@ def layout() -> Iterator[Layout]:
 
 
 @pytest.fixture
-def fake_env(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, object]], None]:
+def _fixture_launcher_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    def add_fixture_values(*host_only_dirs: Path) -> dict[str, str]:
+        return child_environment(*host_only_dirs) | {
+            key: os.environ[key] for key in ("FAKE_PLAN", "REAL_SHAPE_HOLD") if key in os.environ
+        }
+
+    monkeypatch.setattr(runs_module, "child_environment", add_fixture_values)
+
+
+@pytest.fixture
+def fake_env(
+    monkeypatch: pytest.MonkeyPatch, _fixture_launcher_env: None
+) -> Callable[[dict[str, object]], None]:
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "fake-key-for-the-test")
     monkeypatch.setenv("COPILOT_CLI_PATH", FAKE[1])
 
@@ -364,7 +377,7 @@ def test_m3_save_waits_out_a_refused_replace(layout, monkeypatch):
 
 
 def test_start_gives_the_child_a_pid_file_beside_the_record_and_load_all_ignores_it(
-    layout, monkeypatch, tmp_path
+    layout, monkeypatch, tmp_path, _fixture_launcher_env
 ):
     real_shape = str(Path(__file__).parent / "fixtures" / "real_shape_launcher.py")
     monkeypatch.setenv("REAL_SHAPE_HOLD", str(tmp_path / "never"))  # stays alive; killed below

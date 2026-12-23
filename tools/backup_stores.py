@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import json
 import logging
+import ntpath
 import os
 import re
 import shutil
@@ -18,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 from deploy_workflow.iq.install import CopyFailed, _require_writable, table_digests
+from deploy_workflow.platform_io import flags, regular_open
+from deploy_workflow.storage_core import _check_entry
 from deploy_workflow.storage_core.host_private import _check_windows_folder, _is_inside
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
@@ -32,6 +35,7 @@ _SHARED_DEPTH = {
 _JOURNAL_MODES = {b"\x01\x01": "delete", b"\x02\x02": "wal"}
 _SIDECARS = ("-journal", "-wal", "-shm")
 _MANIFEST = "manifest.json"
+_EDITIONS = "editions"
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
 
 
@@ -160,9 +164,56 @@ def _backup_copy(source: Path, target: Path, mode: str, busy_seconds: float) -> 
     return digest
 
 
+def _edition_name(name: str) -> str:
+    if (
+        not name.endswith(".html")
+        or ".." in name
+        or "/" in name
+        or "\\" in name
+        or ntpath.isreserved(name)
+    ):
+        raise StoreError("Invalid edition filename in the backup.")
+    return name
+
+
+def _copy_edition(source: Path, target: Path) -> tuple[str, int]:
+    _check_entry(source)
+    _make_private_file(target)
+    digest = hashlib.sha256()
+    size = 0
+    descriptor = regular_open(source, os.O_RDONLY | flags("O_NONBLOCK", "O_CLOEXEC"))
+    with os.fdopen(descriptor, "rb") as reader, target.open("wb") as writer:
+        while chunk := reader.read(1 << 20):
+            writer.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+        writer.flush()
+        os.fsync(writer.fileno())
+    return digest.hexdigest(), size
+
+
+def _copy_editions(source: Path, target: Path, rollback: ExitStack) -> list[dict[str, str | int]]:
+    _check_entry(source, directory=True)
+    try:
+        editions = sorted(path for path in source.iterdir() if path.name.endswith(".html"))
+    except FileNotFoundError:
+        return []
+    if not editions:
+        return []
+    target.mkdir(mode=0o700)
+    rollback.callback(shutil.rmtree, target)
+    entries: list[dict[str, str | int]] = []
+    for edition in editions:
+        name = _edition_name(edition.name)
+        digest, size = _copy_edition(edition, target / name)
+        entries.append({"file": f"{_EDITIONS}/{name}", "sha256": digest, "bytes": size})
+    _sync_directory(target)
+    return entries
+
+
 def _copy_stores(
-    paths: Mapping[str, Path], stage: Path, busy_seconds: float
-) -> dict[str, dict[str, str]]:
+    paths: Mapping[str, Path], stage: Path, busy_seconds: float, rollback: ExitStack
+) -> dict[str, Any]:
     stores = {}
     with _quiesce(paths, busy_seconds) as modes:
         for name, path in paths.items():
@@ -172,7 +223,14 @@ def _copy_stores(
                 "file": f"{stage.name}/{target.name}",
                 "logical_sha256": _backup_copy(path, target, mode, busy_seconds),
             }
-    return stores
+        # Snapshot publication archives the HTML while holding the host-private write lock.
+        editions = _copy_editions(
+            paths["host_private.db"].parent / _EDITIONS, stage.parent / _EDITIONS, rollback
+        )
+    manifest: dict[str, Any] = {"stores": stores}
+    if editions:
+        manifest["editions"] = editions
+    return manifest
 
 
 def _publish_manifest(destination: Path, stage: Path, manifest: dict[str, Any]) -> None:
@@ -195,7 +253,7 @@ def _publish_manifest(destination: Path, stage: Path, manifest: dict[str, Any]) 
 def backup(
     files: Mapping[str, Path], destination: Path, *, busy_seconds: float = 5.0
 ) -> dict[str, Any]:
-    """Back up all nine stores from the same write-quiescent interval."""
+    """Back up the nine stores and archived Snapshot editions in one quiescent interval."""
     try:
         paths = _store_paths(files)
         destination = destination.resolve()
@@ -212,14 +270,13 @@ def backup(
         if (destination / _MANIFEST).exists(follow_symlinks=False):
             raise StoreError("The destination already holds a backup.")
         stage = Path(tempfile.mkdtemp(prefix="stores-", dir=destination))
-        try:
+        with ExitStack() as rollback:
+            rollback.callback(shutil.rmtree, stage)
             if os.name == "posix":
                 stage.chmod(0o700)
-            manifest = {"stores": _copy_stores(paths, stage, busy_seconds)}
+            manifest = _copy_stores(paths, stage, busy_seconds, rollback)
             _publish_manifest(destination, stage, manifest)
-        except BaseException:
-            shutil.rmtree(stage)
-            raise
+            rollback.pop_all()
     except (OSError, ValueError, sqlite3.Error) as error:
         raise StoreError("The nine-store backup could not be completed.") from error
     return manifest
@@ -262,6 +319,30 @@ def _load_manifest(destination: Path) -> dict[str, Any]:
     if not isinstance(manifest, dict) or not isinstance(manifest.get("stores"), dict):
         raise StoreError("The backup manifest must contain the stores.")
     return manifest
+
+
+def _edition_entry(record: object) -> tuple[str, str, int]:
+    if not isinstance(record, dict):
+        raise StoreError("An edition entry is invalid.")
+    relative, digest, size = record.get("file"), record.get("sha256"), record.get("bytes")
+    prefix = f"{_EDITIONS}/"
+    if not isinstance(relative, str) or not relative.startswith(prefix):
+        raise StoreError("An edition entry must be relative to the backup editions directory.")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise StoreError("An edition digest is invalid.")
+    if type(size) is not int or size < 0:
+        raise StoreError("An edition size is invalid.")
+    return _edition_name(relative.removeprefix(prefix)), digest, size
+
+
+def _edition_entries(manifest: Mapping[str, Any]) -> list[tuple[str, str, int]]:
+    records = manifest.get(_EDITIONS, [])
+    if not isinstance(records, list):
+        raise StoreError("Backup editions must be a list.")
+    entries = [_edition_entry(record) for record in records]
+    if len({name for name, _, _ in entries}) != len(entries):
+        raise StoreError("The backup contains duplicate edition filenames.")
+    return entries
 
 
 def _check_restore_target(path: Path, destination: Path) -> None:
@@ -313,7 +394,30 @@ def _discard_restored(target: Path) -> None:
         sidecar.unlink(missing_ok=True)
 
 
-def _restore_verified(paths: Mapping[str, Path], entries: Mapping[str, tuple[Path, str]]) -> None:
+def _stage_editions(
+    source: Path, target: Path, entries: list[tuple[str, str, int]], scratch: ExitStack
+) -> Path:
+    _check_entry(source, directory=True)
+    if target.exists(follow_symlinks=False):
+        raise StoreError("Restore requires a fresh editions directory.")
+    parent = Path(scratch.enter_context(tempfile.TemporaryDirectory(dir=target.parent)))
+    stage = parent / _EDITIONS
+    stage.mkdir(mode=0o700)
+    if os.name == "posix":
+        stage.chmod(0o700)
+    for name, digest, size in entries:
+        if _copy_edition(source / name, stage / name) != (digest, size):
+            raise StoreError("A backup edition does not match its digest and size.")
+    _sync_directory(stage)
+    return stage
+
+
+def _restore_verified(
+    paths: Mapping[str, Path],
+    entries: Mapping[str, tuple[Path, str]],
+    destination: Path,
+    editions: list[tuple[str, str, int]],
+) -> None:
     with ExitStack() as scratch, ExitStack() as rollback:
         staged = {}
         for name, target in paths.items():
@@ -323,9 +427,18 @@ def _restore_verified(paths: Mapping[str, Path], entries: Mapping[str, tuple[Pat
             # preflight. Keep all target names absent until the full set passes.
             _verify_copy(stage, digest, iq=name == "iq.db")
             staged[target] = stage
+        edition_target = paths["host_private.db"].parent / _EDITIONS
+        edition_stage = (
+            _stage_editions(destination / _EDITIONS, edition_target, editions, scratch)
+            if editions
+            else None
+        )
         for target, stage in staged.items():
             os.link(stage, target)
             rollback.callback(_discard_restored, target)
+        if edition_stage is not None:
+            os.rename(edition_stage, edition_target)
+            rollback.callback(shutil.rmtree, edition_target)
         scratch.close()
         _reconcile(paths)
         for parent in {path.parent for path in paths.values()}:
@@ -349,7 +462,7 @@ def restore(destination: Path, files: Mapping[str, Path]) -> dict[str, Any]:
             source, digest = _entry(destination, stores.get(name))
             _verify_copy(source, digest, iq=name == "iq.db")
             entries[name] = (source, digest)
-        _restore_verified(paths, entries)
+        _restore_verified(paths, entries, destination, _edition_entries(manifest))
     except (ImportError, OSError, ValueError, sqlite3.Error) as error:
         raise StoreError("The nine-store restore could not be completed.") from error
     return manifest

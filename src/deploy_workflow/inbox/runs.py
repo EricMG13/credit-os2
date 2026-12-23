@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, cast, get_args
+from urllib.parse import unquote
 
 from pydantic import TypeAdapter
 
@@ -150,19 +151,87 @@ def pid_file(layout: Layout, run_id: str) -> Path:
 
 
 _SRC = Path(__file__).resolve().parents[2]
+_WORKER_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "TERM",
+        "TZ",
+        "SYSTEMROOT",
+        "COMSPEC",
+        "PATHEXT",
+        "WINDIR",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "PROGRAMFILES",
+        "PROGRAMDATA",
+        "PYTHONPATH",
+        "PYTHONUTF8",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "USER_AGENT",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "CREDIT_OS_PARALLEL_MODULES",
+        "CREDIT_OS_BASE_URL",
+        "CREDIT_OS_TEAMS_LINK",  # teams.LINK_VARIABLE
+    }
+)
+_WORKER_ENV_PREFIXES = ("LC_", "COPILOT_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "AZURE_")
+_HOST_ENV_KEYS = ("CREDIT_OS_ACCOUNTS_DIR", "CREDIT_OS_HOST_PRIVATE_DIR")
+_HOST_STORE_NAMES = ("accounts.db", "watchlists.db", "screens.db", "iq.db", "host_private.db")
+_SHARED_CATALOG_NAME = "shared_catalog.db"
 
 
-def child_environment() -> dict[str, str]:
-    """The environment for a launcher child: this process's, plus the engine's ``src`` folder
-    first on ``PYTHONPATH`` (so a child started outside the project's environment still finds it)
-    and UTF-8 output. The provider key
-    passes through untouched; the Teams webhook, a secret no run needs, is left out."""
-    env = dict(os.environ)
-    env.pop(TEAMS_WEBHOOK_VARIABLE, None)
-    env.pop(LEGACY_RESUME_ORIGINS_VARIABLE, None)
-    env.pop(RESUME_HYBRID_VARIABLE, None)
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = os.pathsep.join([str(_SRC), existing] if existing else [str(_SRC)])
+def _path_text(text: str) -> str:
+    return unquote(text).replace("\\", "/").casefold()
+
+
+def _worker_value_allowed(value: str, private_paths: tuple[str, ...]) -> bool:
+    normalized = _path_text(value)
+    if any(part in normalized for part in (*_HOST_STORE_NAMES, *private_paths)):
+        return False
+    return _SHARED_CATALOG_NAME not in normalized or (
+        normalized.count(_SHARED_CATALOG_NAME) == 1
+        and value.endswith(f"{_SHARED_CATALOG_NAME}?mode=ro")
+    )
+
+
+def child_environment(*host_only_dirs: Path) -> dict[str, str]:
+    """Pass only launcher settings without host-only paths, with source imports and UTF-8."""
+    configured = (Path(value) for key in _HOST_ENV_KEYS if (value := os.environ.get(key)))
+    private_paths = tuple(
+        {
+            _path_text(str(path))
+            for folder in (*host_only_dirs, *configured)
+            for path in (folder, folder.absolute(), folder.resolve())
+        }
+    )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if (key in _WORKER_ENV_KEYS or key.startswith(_WORKER_ENV_PREFIXES))
+        and _worker_value_allowed(value, private_paths)
+    }
+    if _worker_value_allowed(str(_SRC), private_paths):
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = os.pathsep.join([str(_SRC), existing] if existing else [str(_SRC)])
     env["PYTHONUTF8"] = "1"
     return env
 
@@ -481,12 +550,12 @@ def start(
     layout: Layout,
     record: Record,
     argv: Sequence[str],
-    *,
+    *host_only_dirs: Path,
     legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
 ) -> subprocess.Popen[bytes]:
     """Start the checked command as a child; stdout and stderr append to logs/<id>.log."""
-    env = child_environment()
+    env = child_environment(*host_only_dirs)
     env[PID_FILE_VARIABLE] = str(pid_file(layout, record.id))
     if resume_hybrid is not None:
         if not record.resumed_from or not record.digest:
