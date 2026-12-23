@@ -5,8 +5,11 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import os
 import shutil
 import subprocess
+import sys
+import textwrap
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,6 +41,7 @@ from deploy_vii.pdf_text import (
     is_relevant_page,
     lines_to_markdown,
     ocr_numeric_warnings,
+    pypdf_reader_context,
 )
 from deploy_vii.preparation import OCR_MARK
 from deploy_workflow import financial_workflow
@@ -401,7 +405,8 @@ def test_ocr_page_appends_numeric_warning_suffix_and_logs_tag_only(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     raw = _make_pdf([b""])
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
 
     monkeypatch.setattr(preparation.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
     monkeypatch.setattr(preparation, "_tesseract_version", lambda: "5.5.0")
@@ -725,7 +730,8 @@ def test_pdf_pages_handles_dependency_error_and_notimplemented_per_page(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     raw = _make_pdf([_text_stream("Page 1")])
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     ocr = preparation._Ocr(raw)
     try:
         monkeypatch.setattr(
@@ -1230,7 +1236,8 @@ def _mock_ocr(monkeypatch: pytest.MonkeyPatch, result: str | Exception) -> list[
 
 def _layout(raw: bytes) -> str:
     """The page's own text as pypdf's layout mode reads it, independent of `pdf_content`."""
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     return page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
 
 
@@ -1328,7 +1335,8 @@ def test_image_page_text_limit_is_fewer_than_200_visible_characters(
 
 def test_image_inside_a_form_xobject_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     raw = _blank_image_pdf(1000, 700)
-    reader = PdfReader(io.BytesIO(raw))
+    with pypdf_reader_context():
+        reader = PdfReader(io.BytesIO(raw))
     writer = PdfWriter(clone_from=reader)
     page = writer.pages[0]
     resources = page["/Resources"]
@@ -1442,7 +1450,8 @@ def test_large_image_the_page_does_not_draw_does_not_count(
     """Producers share one resources dictionary across pages: a divider page lists the chart
     image of another page but draws only its footer."""
     raw = _blank_image_pdf(1000, 700)
-    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
+    with pypdf_reader_context():
+        writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
     page = writer.pages[0]
     page.replace_contents(
         DecodedStreamObject.initialize_from_dictionary(
@@ -1461,7 +1470,8 @@ def test_malformed_image_size_does_not_hide_a_valid_large_image(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     raw = _blank_image_pdf(1000, 700)
-    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
+    with pypdf_reader_context():
+        writer = PdfWriter(clone_from=PdfReader(io.BytesIO(raw)))
     page = writer.pages[0]
     bad = DecodedStreamObject()
     bad.set_data(b"\xff")
@@ -1530,3 +1540,91 @@ def test_real_ocr_reads_an_image_page_that_has_a_footer(tmp_path: Path) -> None:
     assert result.coverage[0].status == "retained"
     assert (result.coverage[0].limitation or "").startswith(preparation.OCR_ADDED_MARK)
     assert result.ocr_version
+
+
+def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    jbig2dec = bin_dir / "jbig2dec"
+    jbig2dec.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    jbig2dec.chmod(0o755)
+
+    pdf_path = tmp_path / "sample.pdf"
+    pdf_path.write_bytes(_make_pdf([_text_stream("Revenue 100")]))
+    out_json = tmp_path / "extract.json"
+    repo_root = Path(__file__).resolve().parents[1]
+
+    script = textwrap.dedent("""\
+        import io
+        import json
+        import logging
+        import os
+        import sys
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        bin_dir, pdf_arg, root_arg, out_arg = sys.argv[1:5]
+        orig_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{orig_path}"
+        import pypdf._configuration
+
+        os.environ["PATH"] = orig_path
+        import pypdf
+        import pypdf.errors
+        import pypdf.filters
+
+        raw = Path(pdf_arg).read_bytes()
+        try:
+            pypdf.PdfReader(io.BytesIO(raw))
+        except pypdf.errors.DeprecationError as exc:
+            assert "JBIG2DEC_BINARY" in str(exc), str(exc)
+        else:
+            raise AssertionError("expected DeprecationError for JBIG2DEC_BINARY")
+
+        sys.path.insert(0, str(Path(root_arg) / "src"))
+        sys.path.insert(0, str(Path(root_arg) / "tools"))
+        import ocr_benchmark
+        import ocr_benchmark_converters
+        from deploy_vii import pdf_text, preparation, second_reading
+        from deploy_workflow.model import handoff
+        from deploy_workflow.research import pdf_extract
+
+        records: list[logging.LogRecord] = []
+
+        class _WarnHandler(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                records.append(record)
+
+        handler = _WarnHandler(level=logging.WARNING)
+        preparation.LOGGER.addHandler(handler)
+        try:
+            assert "Revenue 100" in preparation.pdf_content(raw).spans[0].text
+            assert preparation.ocr_pdf_pages(raw, ["x"]) == ["x"]
+        finally:
+            preparation.LOGGER.removeHandler(handler)
+        assert records == []
+
+        dpis = second_reading._dpis(raw)
+        assert len(dpis) == 1 and isinstance(dpis[0], int) and dpis[0] > 0
+        assert "Revenue 100" in pdf_text._extract_with_pypdf(raw)[0]
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            res_pages = pool.submit(pdf_text._extract_with_pypdf, raw).result()
+            assert "Revenue 100" in res_pages[0]
+        assert "Revenue 100" in handoff._read_pypdf_cover(raw, 1)[0]
+        out_path = Path(out_arg)
+        assert pdf_extract._extract_with_pypdf(Path(pdf_arg), out_path, 10, 100000, 10**9) == 0
+        assert "Revenue 100" in json.loads(out_path.read_text(encoding="utf-8"))["text"]
+        bench_res = ocr_benchmark_converters._run_pypdf_baseline(Path(pdf_arg), 0.0)
+        assert bench_res.error is None and "Revenue 100" in bench_res.pages[0]
+        p1 = ocr_benchmark.verify_priority1_pdf(Path(pdf_arg))
+        assert p1["byte_mismatches"] == 0
+    """)
+    proc = subprocess.run(
+        [sys.executable, "-c", script, str(bin_dir), str(pdf_path), str(repo_root), str(out_json)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env={**os.environ, "PATH": os.environ.get("PATH", "")},
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
