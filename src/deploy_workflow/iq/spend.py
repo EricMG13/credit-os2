@@ -294,7 +294,10 @@ def _hold_ratio(
 
 def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterator[Decimal]:
     rows = db.execute(
-        """SELECT h.id, h.usd, h.settled_usd, c.usd AS charge_usd
+        """SELECT h.id, h.message_id, h.state, h.usd, h.settled_usd, c.usd AS charge_usd,
+                  (SELECT count(*) FROM main.sqlite_master
+                   WHERE type = 'table' AND name IN ('step_holds', 'step_admin_settlements')
+                  ) = 2 AS has_step_tables
            FROM holds AS h
            LEFT JOIN charges AS c ON c.hold_id = h.id
                AND h.state IN ('held', 'unknown') AND c.late = 0 AND c.usd IS NOT NULL
@@ -325,7 +328,10 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
         charged = _sum_money(Decimal(amount) for amount in amounts if amount is not None)
         # The Admin's largest figure for the hold is its floor (X-17(f); owner D1558).
         floor = floors.get(int(first["id"]), Decimal(0))
-        yield max(Decimal(first["usd"]), charged, floor)
+        step_total = Decimal(0)
+        if first["state"] == "unknown" and first["has_step_tables"]:
+            step_total = _step_settlement_total(db, int(first["message_id"]))
+        yield max(Decimal(first["usd"]), charged, floor, step_total)
 
 
 def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decimal:
@@ -998,6 +1004,7 @@ class Spend:
                 raise ValueError("The settlement exceeds the step reservation.")
             if step["observed_usd"] is not None and usd < Decimal(step["observed_usd"]):
                 raise ValueError("The settlement is below the charges seen.")
+            month_before = self.month_total(db, parent["account_id"], parent["month"])
             db.execute(
                 """INSERT INTO step_admin_settlements
                        (step_hold_id, settlement_usd_exact, actor_id, reason, settled_at)
@@ -1008,9 +1015,11 @@ class Spend:
                 "UPDATE step_holds SET state = 'settled', updated_at = ? WHERE id = ?",
                 (at, step_hold_id),
             )
-            return self._settle_resolved_steps(db, parent, at)
+            return self._settle_resolved_steps(db, parent, at, month_before)
 
-    def _settle_resolved_steps(self, db: sqlite3.Connection, parent: sqlite3.Row, at: str) -> Hold:
+    def _settle_resolved_steps(
+        self, db: sqlite3.Connection, parent: sqlite3.Row, at: str, month_before: Decimal
+    ) -> Hold:
         message_id, hold_id = parent["message_id"], parent["id"]
         unresolved = db.execute(
             """SELECT 1 FROM step_holds WHERE message_id = ?
@@ -1018,6 +1027,7 @@ class Spend:
             (message_id,),
         ).fetchone()
         if unresolved is not None:
+            self._check_charge(db, parent, at, (parent["month"], month_before))
             return _hold(parent)
         amount = max(
             _step_settlement_total(db, message_id),

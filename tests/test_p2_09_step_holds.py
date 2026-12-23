@@ -10,7 +10,7 @@ import pytest
 
 from deploy_workflow.iq import chat, install, notes_schema, step_holds_schema, thesis
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.spend import Sent, Spend, Usage
+from deploy_workflow.iq.spend import ABOVE_HOLD, BUDGET, Sent, Spend, Usage
 from deploy_workflow.iq.store import Store
 
 START = datetime(2026, 12, 23, 12, tzinfo=UTC)
@@ -35,8 +35,8 @@ def store(tmp_path: Path, legacy_store: ChatStore) -> ChatStore:
     return legacy_store
 
 
-def _reserve(db: sqlite3.Connection, spend: Spend) -> Sent:
-    spend.set_budget(db, 1, Decimal(25), MODEL, actor_id=1, now=START)
+def _reserve(db: sqlite3.Connection, spend: Spend, *, budget: Decimal = Decimal(25)) -> Sent:
+    spend.set_budget(db, 1, budget, MODEL, actor_id=1, now=START)
     session = chat.new_session(db, 1, MODEL, context_bytes=0, now=START)
     sent = spend.send(
         db,
@@ -92,7 +92,7 @@ def test_keyed_usage_accumulates_once_and_settles_on_success(store: ChatStore) -
 def test_exact_settlement_waits_for_every_step_and_survives_reopen(store: ChatStore) -> None:
     spend = Spend(call=lambda _model: Decimal("0.125"))
     with store.write() as db:
-        sent = _reserve(db, spend)
+        sent = _reserve(db, spend, budget=Decimal("2.00"))
         message_id = sent.answer.id
         assert chat.acquire_generation(db, message_id) == 1
         assert chat.begin_send(db, message_id, 1, 8, now=START)
@@ -118,6 +118,7 @@ def test_exact_settlement_waits_for_every_step_and_survives_reopen(store: ChatSt
         partial = spend.admin_settle_step(db, first, tiny, actor_id=7, reason="Invoice A", now=END)
         assert partial.state == "unknown" and partial.settled_usd is None
         assert spend.month_total(db, 1, MONTH) == Decimal("2.00")
+        assert spend.open_stops(db, 1) == ()
         settled = spend.admin_settle_step(
             db, second, Decimal("0.37"), actor_id=7, reason="Invoice B", now=END
         )
@@ -132,6 +133,68 @@ def test_exact_settlement_waits_for_every_step_and_survives_reopen(store: ChatSt
             db, second, Decimal("0.20"), actor_id=7, reason="Second review", now=END
         )
         assert settled_again.settled_usd == expected
+
+
+def _settle_first_step(db: sqlite3.Connection, spend: Spend) -> Sent:
+    sent = _reserve(db, spend, budget=Decimal("1.25"))
+    assert sent.hold.usd == Decimal("1.00")
+    message_id = sent.answer.id
+    assert chat.acquire_generation(db, message_id) == 1
+    assert chat.begin_send(db, message_id, 1, 8, now=START)
+    assert chat.authorise(db, message_id, 8) == 2
+    (first,) = db.execute(
+        "UPDATE step_holds SET reserved_usd = '0.90' WHERE message_id = ? RETURNING id",
+        (message_id,),
+    ).fetchone()
+    db.execute(
+        """INSERT INTO step_holds (message_id, step_index, reserved_usd, state,
+                                   created_at, updated_at)
+           VALUES (?, 2, '0.10', 'dispatched', ?, ?)""",
+        (message_id, START.isoformat(), START.isoformat()),
+    )
+    usage = Usage("step-2", Decimal("0.60"), None, 10, 5, "stop")
+    assert spend.record_usage(db, sent.answer.session_id, usage, generation=1, now=END) == "charge"
+    assert spend.finish(db, message_id, "interrupted", now=END).state == "unknown"
+    assert spend.month_total(db, 1, MONTH) == Decimal("1.00")
+    assert spend.open_stops(db, 1) == ()
+
+    partial = spend.admin_settle_step(
+        db, first, Decimal("0.90"), actor_id=7, reason="Invoice A", now=END
+    )
+    assert partial.state == "unknown" and partial.settled_usd is None
+    step = db.execute(
+        "SELECT state, observed_usd FROM step_holds WHERE message_id = ? AND step_index = 2",
+        (message_id,),
+    ).fetchone()
+    assert tuple(step) == ("unknown", "0.60")
+    return sent
+
+
+def test_partial_settlement_counts_exposure_and_opens_both_stops(store: ChatStore) -> None:
+    spend = Spend(call=lambda _model: Decimal("0.0625"))
+    with store.write() as db:
+        sent = _settle_first_step(db, spend)
+        assert spend.cumulative(db, sent.hold.id) == Decimal("1.50")
+        assert {(stop.cause, stop.month) for stop in spend.open_stops(db, 1)} == {
+            (ABOVE_HOLD, None),
+            (BUDGET, MONTH),
+        }
+        assert spend.month_total(db, 1, MONTH) == Decimal("1.50")
+
+
+def test_reopened_percent_settlement_keeps_the_step_floor(store: ChatStore) -> None:
+    spend = Spend(call=lambda _model: Decimal("0.0625"))
+    with store.write() as db:
+        sent = _settle_first_step(db, spend)
+        settled = spend.admin_settle(
+            db, sent.hold.id, Decimal(80), actor_id=7, reason="Percent review", now=END
+        )
+        assert settled.settled_usd == spend.month_total(db, 1, MONTH) == Decimal("1.50")
+
+        unreadable = Usage("unreadable", None, None, None, None, "stop")
+        outcome = spend.record_usage(db, sent.answer.session_id, unreadable, generation=1, now=END)
+        assert outcome == "reopened"
+        assert spend.month_total(db, 1, MONTH) == Decimal("1.50")
 
 
 def test_failed_parent_settlement_rolls_back_step_and_receipt(store: ChatStore) -> None:
