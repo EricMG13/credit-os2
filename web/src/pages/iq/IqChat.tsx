@@ -77,11 +77,11 @@ import {
 } from "./refusals";
 
 const AskModeChunk = retryableLazy(() => import("./modes/AskMode"));
-const NoteModeChunk = retryableLazy<NonNullable<ComponentProps<typeof NoteEditorMode>>>(() =>
-  import("./modes/NoteEditorMode"),
+const NoteModeChunk = retryableLazy<NonNullable<ComponentProps<typeof NoteEditorMode>>>(
+  () => import("./modes/NoteEditorMode"),
 );
-const CompareModeChunk = retryableLazy<NonNullable<ComponentProps<typeof CompareMatrixMode>>>(() =>
-  import("./modes/CompareMatrixMode"),
+const CompareModeChunk = retryableLazy<NonNullable<ComponentProps<typeof CompareMatrixMode>>>(
+  () => import("./modes/CompareMatrixMode"),
 );
 const PublishedModeChunk = retryableLazy(() => import("./modes/PublishedMode"));
 const NOTE_MODES = [
@@ -455,18 +455,21 @@ export function IqChat({
     }
   }
 
-  const loadSession = useCallback(async (signal: AbortSignal): Promise<SessionLoad | null> => {
-    if (!reloadReq) return null;
-    try {
-      return { ...reloadReq, ok: true, session: await getSession(reloadReq.id, signal) };
-    } catch (error: unknown) {
-      if (signal.aborted) return null;
-      if (isFailure(error)) return { ...reloadReq, ok: false, failure: error };
-      console.warn("IQ session reload failed", error);
-      const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
-      return { ...reloadReq, ok: false, failure: fallback };
-    }
-  }, [reloadReq]);
+  const loadSession = useCallback(
+    async (signal: AbortSignal): Promise<SessionLoad | null> => {
+      if (!reloadReq) return null;
+      try {
+        return { ...reloadReq, ok: true, session: await getSession(reloadReq.id, signal) };
+      } catch (error: unknown) {
+        if (signal.aborted) return null;
+        if (isFailure(error)) return { ...reloadReq, ok: false, failure: error };
+        console.warn("IQ session reload failed", error);
+        const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
+        return { ...reloadReq, ok: false, failure: fallback };
+      }
+    },
+    [reloadReq],
+  );
   const resource = useResource(loadSession, { keepPreviousValue: true });
   const loaded = resource.value;
   if (

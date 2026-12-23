@@ -197,7 +197,11 @@ export function renameSession(id: string, title: string): Promise<{ id: string; 
 }
 export function sendMessage(
   id: string,
-  { cosEnabled, webEnabled, ...message }: {
+  {
+    cosEnabled,
+    webEnabled,
+    ...message
+  }: {
     rev: number;
     text: string;
     topicIds?: string[];
