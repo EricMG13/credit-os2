@@ -1,0 +1,164 @@
+"""Search literal terms in the catalog and verify every returned passage."""
+
+import json
+import logging
+import sqlite3
+from collections.abc import Mapping
+from contextlib import closing
+from typing import Any
+
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.iq import runner, signal_carry
+from deploy_workflow.iq.chat import Cite, Label, Labelled
+from deploy_workflow.signal import ai_ledger
+from deploy_workflow.storage_core.fts import sanitize_fts5_query
+from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
+
+from ..admission import run_owner_lookup
+from . import list_runs
+from .get_facts import live_projection_run
+from .registry import EvidenceToolDeps
+
+_LOG = logging.getLogger(__name__)
+_PUBLIC_SQL = """SELECT passage_id, issuer_id, run_folder, run_digest, source_name, page_ref,
+    substr(body, 1, 1500) AS body FROM fts_public_passages
+    WHERE fts_public_passages MATCH ? ORDER BY rank, rowid LIMIT 100"""
+_PRIVATE_SQL = """SELECT passage_id, issuer_id, run_folder, run_digest, source_name, page_ref,
+    substr(body, 1, 1500) AS body FROM fts_private_passages
+    WHERE fts_private_passages MATCH ? ORDER BY rank, rowid LIMIT 100"""
+
+
+def _passages(
+    deps: EvidenceToolDeps,
+    library: sqlite3.Connection,
+    projection: sqlite3.Connection,
+    query: str,
+    ctx: runner.ToolContext | None,
+) -> list[dict[str, Any]]:
+    projection.row_factory = sqlite3.Row
+    candidates = projection.execute(_PUBLIC_SQL if ctx is None else _PRIVATE_SQL, (query,))
+    meta = library_store.read_meta(library)
+    owner_of = run_owner_lookup(deps.layout) if ctx is not None else None
+    checked: dict[str, dict[str, Any] | None] = {}
+    passages = []
+    for hit in candidates:
+        folder = hit["run_folder"]
+        if not isinstance(folder, str):
+            continue
+        if folder not in checked:
+            checked[folder] = live_projection_run(deps, library, folder)
+        row = checked[folder]
+        if (
+            row is None
+            or row["forecast_withheld"]
+            or (hit["run_digest"], hit["issuer_id"])
+            != (row["manifest_sha256"], list_runs.issuer_key(row))
+        ):
+            continue
+        if ctx is None:
+            allowed = list_runs.run_label(row, meta) == "public"
+        else:
+            allowed = (owner_of is not None and owner_of(folder) == ctx.account_id) or (
+                list_runs.private_allowed(projection, ctx.account_id, list_runs.issuer_key(row))
+            )
+        if allowed:
+            passages.append(dict(hit))
+        if len(passages) == 10:
+            break
+    return passages
+
+
+def _search(deps: EvidenceToolDeps, query: str, ctx: runner.ToolContext) -> Labelled:
+    hits: list[dict[str, Any]] = []
+    label: Label = "public"
+    with closing(deps.open_library_ro(deps.layout)) as library:
+        library.execute("BEGIN")
+        if deps.shared_catalog_dir is not None:
+            with closing(open_shared_catalog(deps.shared_catalog_dir, read_only=True)) as catalog:
+                hits = _passages(deps, library, catalog, query, None)
+        with list_runs.private_reader(deps, ctx) as private:
+            if private is not None:
+                private_hits = _passages(deps, library, private, query, ctx)
+                if private_hits:
+                    hits.extend(private_hits)
+                    label = "private"
+    cites = tuple(Cite(hit["source_name"], hit["run_folder"], None) for hit in hits)
+    return Labelled(json.dumps({"passages": hits}), label, cites)
+
+
+def _signal_source(
+    hit: sqlite3.Row, live: sqlite3.Row | None, store_id: str
+) -> signal_carry.Carried | None:
+    if live is None or not ai_ledger.row_ai_ok(live):
+        return None
+    source_id, kind, url, excerpt_allowed, ai_epoch, ex_epoch = ai_ledger.story_policy_fields(live)
+    pin = (hit["source_id"], hit["kind"], hit["ai_epoch"], hit["excerpt_epoch"])
+    if pin != (source_id, kind, ai_epoch, ex_epoch):
+        return None
+    excerpt = hit["excerpt"]
+    if hit["title"] != live["title"] or not isinstance(excerpt, str):
+        return None
+    if (kind == "vendor_email" and not excerpt_allowed) or (
+        excerpt and (not excerpt_allowed or not live["summary"].startswith(excerpt))
+    ):
+        return None
+    return signal_carry.Carried(source_id, kind, url, bool(excerpt), ai_epoch, ex_epoch, store_id)
+
+
+def search_signal_passages(deps: EvidenceToolDeps, query: str) -> signal_carry.ToolResult:
+    """Read Signal only for a caller that releases the result with its carried sources."""
+    if not signal_carry.SG3_WITNESSED or deps.shared_catalog_dir is None:
+        raise signal_carry.NoLongerPermitted(confirmed=False)
+    match = sanitize_fts5_query(query)
+    passages = []
+    sources = []
+    if match:
+        with (
+            closing(open_shared_catalog(deps.shared_catalog_dir, read_only=True)) as catalog,
+            closing(signal_carry.open_signal_ro(deps.layout.root)) as live,
+        ):
+            catalog.row_factory = sqlite3.Row
+            hits = catalog.execute(
+                "SELECT * FROM fts_signal WHERE fts_signal MATCH ? ORDER BY rank, rowid LIMIT 20",
+                (match,),
+            ).fetchall()
+            live.execute("BEGIN")
+            store_id = ai_ledger.store_id(live)
+            stories = ai_ledger.live_story_rows(live, [int(hit["item_id"]) for hit in hits])
+            for hit in hits:
+                source = _signal_source(hit, stories.get(int(hit["item_id"])), store_id)
+                if source is not None:
+                    sources.append(source)
+                    passages.append({k: hit[k] for k in ("item_id", "title", "excerpt")})
+    carried = tuple(dict.fromkeys(sources))
+    signal_carry.before_send(deps.layout.root, carried)
+    return signal_carry.ToolResult("private", json.dumps({"passages": passages}), carried, "host")
+
+
+def build_tool(deps: EvidenceToolDeps) -> runner.Tool:
+    def run(args: Mapping[str, Any], ctx: runner.ToolContext) -> Labelled:
+        query = args.get("query")
+        if not isinstance(query, str):
+            return Labelled("Invalid search query.", "public")
+        try:
+            match = sanitize_fts5_query(query)
+        except ValueError:
+            return Labelled("Invalid search query.", "public")
+        try:
+            return _search(deps, match, ctx) if match else Labelled('{"passages": []}', "public")
+        except list_runs.READ_ERRORS as error:
+            _LOG.warning("IQ passage search unavailable (%s).", type(error).__name__)
+            return Labelled(list_runs.UNAVAILABLE, "public")
+
+    return runner.Tool(
+        "search_passages",
+        "Search sealed library passages for literal terms.",
+        {
+            "type": "object",
+            "properties": {"query": {"type": "string", "maxLength": 512}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        True,
+        run,
+    )

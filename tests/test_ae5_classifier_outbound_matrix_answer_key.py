@@ -455,7 +455,6 @@ def test_p2_11_calculate_table_joins_the_sandbox_and_witness_gates_stay_off() ->
     assert "calculate_table" in gates.PART_TOOLS["sandbox"]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-13")
 def test_p2_13_six_issuers_compare_on_one_definition() -> None:
     compare = import_module("react_frontend.iq_evidence_tools.compare_figures").compare_figures
     shared = {"period": "LTM 2026-09-30", "unit": "x"}
