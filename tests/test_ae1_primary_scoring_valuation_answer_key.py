@@ -332,7 +332,6 @@ def test_ae1_sealed_inputs_are_well_formed() -> None:
 # --- P2-01: trust strip --------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-01")
 def test_marketed_evidence_with_full_core_and_no_supporting_is_preliminary() -> None:
     axis = _planned("evidence_axis")("marketed", core=(4, 4), supp=(0, 4), solvency_core_ok=True)
     assert (axis.deal_stage, axis.band) == ("marketed", "Preliminary")
@@ -344,7 +343,6 @@ def test_marketed_evidence_with_full_core_and_no_supporting_is_preliminary() -> 
     assert axis.not_yet_due
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-01")
 def test_fifteen_of_sixteen_assessable_claims_ground_strong() -> None:
     axis = _planned("grounding_axis")(
         total_claims=20,
@@ -356,7 +354,6 @@ def test_fifteen_of_sixteen_assessable_claims_ground_strong() -> None:
     assert axis == _trust_strip().grounding
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-01")
 def test_no_assessable_claim_is_not_assessed() -> None:
     axis = _planned("grounding_axis")(
         total_claims=4,
@@ -368,14 +365,12 @@ def test_no_assessable_claim_is_not_assessed() -> None:
     assert (axis.band, axis.assessable) == ("Not Assessed", 0)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-01")
 def test_two_conditional_blockers_make_readiness_conditional() -> None:
     strip = _trust_strip()
     axis = _planned("readiness_axis")(strip.evidence, strip.grounding, _blockers())
     assert axis == strip.readiness
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-01")
 @pytest.mark.parametrize(
     ("evidence", "grounding"),
     [
