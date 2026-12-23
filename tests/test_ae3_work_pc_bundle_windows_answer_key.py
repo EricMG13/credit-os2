@@ -384,7 +384,6 @@ def unpacked(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return folder / "unpacked"
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-15b")
 def test_bundle_has_no_proof_material_and_no_docs_folder(unpacked: Path) -> None:
     entries = [path.relative_to(unpacked) for path in unpacked.rglob("*")]
     assert [e for e in entries if "proof" in e.parts] == []
@@ -392,7 +391,6 @@ def test_bundle_has_no_proof_material_and_no_docs_folder(unpacked: Path) -> None
     assert not (unpacked / "docs").exists()
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-15b")
 def test_bundle_assets_are_the_checkout_bytes_under_the_same_keys(unpacked: Path) -> None:
     source, shipped = (dict(iter_runtime_files(root=root)) for root in (ROOT, unpacked))
     built = {key for key in shipped if key.startswith("web/dist/")}  # absent from a clean checkout
@@ -404,7 +402,6 @@ def test_bundle_assets_are_the_checkout_bytes_under_the_same_keys(unpacked: Path
         assert shipped[key] == unpacked / RUNTIME_ASSET_DIR / key
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-15b")
 def test_unpacked_bundle_boots_from_its_own_files(unpacked: Path) -> None:
     probe = (
         "import react_frontend, deploy_workflow.iq.runtime\n"
@@ -425,7 +422,6 @@ def test_unpacked_bundle_boots_from_its_own_files(unpacked: Path) -> None:
     ]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-15b")
 @pytest.mark.parametrize("healthy", [True, False], ids=["fixed-drive", "remote-drive"])
 def test_doctor_reports_each_check_as_pass_or_fail(
     healthy: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
