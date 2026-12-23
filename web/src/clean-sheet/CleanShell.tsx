@@ -49,7 +49,11 @@ export function AskInResearchNotes({ issuer, prompt }: { issuer?: string; prompt
   return (
     <a
       href={`/iq?${query.toString()}`}
-      className="inline-flex min-h-8 w-fit items-center rounded-ds-xs text-small font-medium text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      className={
+        "inline-flex min-h-8 w-fit items-center rounded-ds-xs text-small font-medium " +
+        "text-text-link hover:underline focus-visible:outline-2 " +
+        "focus-visible:outline-offset-2 focus-visible:outline-focus"
+      }
     >
       Ask in Research Notes
     </a>

@@ -203,7 +203,9 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
   const scene = useMemo(() => {
     if (source === null) return undefined;
     const slice = readSlice(source.signal);
-    return slice.kind === "ok" ? slice.data.scenes.find((item) => item.id === LIVE_SCENE) : undefined;
+    return slice.kind === "ok"
+      ? slice.data.scenes.find((item) => item.id === LIVE_SCENE)
+      : undefined;
   }, [source]);
   const quickItems = useMemo<PaletteDestination[]>(() => {
     if (scene === undefined) return [];

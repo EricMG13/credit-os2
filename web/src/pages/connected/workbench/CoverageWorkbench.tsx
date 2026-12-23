@@ -96,7 +96,7 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
   const [collapsed, setCollapsed] = useState(false);
   const rows = data.rows.slice(0, 15);
   const selectedKey = issuer ?? (selected.size === 1 ? selected.values().next().value : undefined);
-  const selectedName = rows.find(({ key }) => key === selectedKey)?.name?.trim();
+  const selectedName = data.rows.find(({ key }) => key === selectedKey)?.name?.trim();
   const { cohortStats: stats, cohortTraceId: traceId, excludedCounts: ex } = data;
   const cols = showRec ? [...SUMMARY_COLS, "Proposed"] : SUMMARY_COLS;
   const toggleRow = (k: string) => {

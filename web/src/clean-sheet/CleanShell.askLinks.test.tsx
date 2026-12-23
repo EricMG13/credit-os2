@@ -5,6 +5,7 @@ import { Modules } from "../pages/connected/report/Modules";
 import type { ReportView } from "../pages/connected/reportView";
 import { CoverageWorkbench } from "../pages/connected/workbench/CoverageWorkbench";
 import { COVERAGE_META_ADDRESS } from "../pages/connected/workbench/workbenchApi";
+import type { QuerySpec } from "../pages/connected/workbench/workbenchTypes";
 import { SignalLive } from "../pages/signal/live/SignalLive";
 import { format2With, go, serve } from "../pages/signal/live/test-helpers";
 import { CleanShell, useHasIq } from "./CleanShell";
@@ -101,13 +102,19 @@ function envelope(data: object) {
 beforeEach(() => {
   window.history.replaceState(null, "", "/signal#/signal/main/issuer/1");
   const service = serve(format2With());
+  const issuerRow = { key: "north-coast", name: COVERAGE_ISSUER };
+  const peers = Array.from({ length: 15 }, (_, index) => ({
+    key: `peer-${index + 1}`,
+    name: `Coverage peer ${index + 1}`,
+  }));
+  const allRows = [...peers, issuerRow];
   service.replies.set(`GET ${COVERAGE_META_ADDRESS}`, () =>
     envelope({
-      totalCount: 1,
+      totalCount: allRows.length,
       rvLoaded: false,
       taxonomy: { l1: [], l2: [], l3: [], subGroup: [], deskGroup: [] },
       instrumentCurrencies: [],
-      runSectors: [],
+      runSectors: ["Industrials"],
       runStates: [],
       portfolios: [],
       recReferences: [],
@@ -115,13 +122,15 @@ beforeEach(() => {
       periods: [],
     }),
   );
-  service.replies.set("POST /connected/coverage/query", () =>
-    envelope({
-      rows: [{ key: "north-coast", name: COVERAGE_ISSUER }],
-      totalCount: 1,
+  service.replies.set("POST /connected/coverage/query", (init) => {
+    const { scope } = JSON.parse(String(init?.body)) as QuerySpec;
+    const rows = scope?.kind === "sector" ? [issuerRow] : allRows;
+    return envelope({
+      rows,
+      totalCount: rows.length,
       excludedCounts: { unverified: 0, preview: 0, missing: 0 },
-    }),
-  );
+    });
+  });
 });
 
 afterEach(() => {
@@ -174,11 +183,23 @@ it("writes issuer and prompt context in native links when Research Notes is enab
     },
   ]);
 
-  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${COVERAGE_ISSUER}` }));
-  const coverage = within(screen.getByRole("region", { name: "Scope summary" }));
-  const selected = hrefOf(coverage.getByRole("link", { name: ASK }));
+  const scopeButton = () => screen.getByRole("button", { name: /Scope\*?$/ });
+  fireEvent.click(scopeButton());
+  fireEvent.click(await screen.findByRole("option", { name: "Sector · Industrials" }));
+  const issuerCheckbox = { name: `Select ${COVERAGE_ISSUER}` };
+  fireEvent.click(await screen.findByRole("checkbox", issuerCheckbox));
+  const coverage = () => within(screen.getByRole("region", { name: "Scope summary" }));
+  const selected = hrefOf(coverage().getByRole("link", { name: ASK }));
   expect(selected.searchParams.get("issuer")).toBe(COVERAGE_ISSUER);
   expect(selected.searchParams.get("prompt")).toContain(COVERAGE_ISSUER);
+
+  fireEvent.click(scopeButton());
+  fireEvent.click(await screen.findByRole("option", { name: "All Coverage" }));
+  await screen.findByRole("checkbox", { name: "Select Coverage peer 1" });
+  expect(coverage().queryByRole("checkbox", issuerCheckbox)).toBeNull();
+  const widened = hrefOf(coverage().getByRole("link", { name: ASK }));
+  expect(widened.searchParams.get("issuer")).toBe(COVERAGE_ISSUER);
+  expect(widened.searchParams.get("prompt")).toContain(COVERAGE_ISSUER);
 
   rerender(
     <CleanShell current="library" sections={IQ_SECTION}>
