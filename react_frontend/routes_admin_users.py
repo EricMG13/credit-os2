@@ -1,5 +1,6 @@
 """Account-mode Admin handlers for sessions and user governance."""
 
+import json
 import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
@@ -86,6 +87,10 @@ def _clearance(value: object) -> Clearance | None:
     raise ValueError("invalid deal clearance")
 
 
+def _audit_json(**state: str | int | bool | None) -> str:
+    return json.dumps(state, sort_keys=True, separators=(",", ":"))
+
+
 def handle_auth_sessions_get(
     principal: Principal, *, accounts_db_path: Path, hmac_key: bytes
 ) -> Response:
@@ -138,7 +143,8 @@ def handle_feature_grants_post(
     except ValueError:
         return 400, {"error": "invalid feature grant"}
     with closing(_open_private(host_private_db_path)) as db, store.write_transaction(db):
-        if before is not None and before != entitlements.has_feature(db, user_id, feature):
+        current = entitlements.has_feature(db, user_id, feature)
+        if before is not None and before != current:
             return 409, {"error": "grant changed"}
         now = datetime.now(UTC).isoformat()
         grant = UserFeatureGrantDto(user_id, feature, enabled, actor.id, now)
@@ -148,6 +154,8 @@ def handle_feature_grants_post(
             actor_id=actor.id,
             action="enable_feature" if enabled else "disable_feature",
             target=f"{user_id}/{feature}",
+            before_json=_audit_json(user_id=user_id, feature=feature, enabled=current),
+            after_json=_audit_json(user_id=user_id, feature=feature, enabled=enabled),
             reason=reason,
             created_at=now,
         )
@@ -175,10 +183,10 @@ def handle_coverage_owners_post(
     except (KeyError, ValueError):
         return 400, {"error": "invalid coverage owner"}
     with closing(_open_private(host_private_db_path)) as db, store.write_transaction(db):
-        if "before" in payload:
-            current = entitlements.get_coverage_owner(db, issuer)
-            if before != (None if current is None else current.owner_user_id):
-                return 409, {"error": "coverage owner changed"}
+        owner = entitlements.get_coverage_owner(db, issuer)
+        current = None if owner is None else owner.owner_user_id
+        if "before" in payload and before != current:
+            return 409, {"error": "coverage owner changed"}
         now = datetime.now(UTC).isoformat()
         if user_id is None:
             entitlements.clear_coverage_owner(db, issuer)
@@ -189,6 +197,8 @@ def handle_coverage_owners_post(
             actor_id=actor.id,
             action="clear_coverage_owner" if user_id is None else "set_coverage_owner",
             target=issuer,
+            before_json=_audit_json(issuer_id=issuer, owner_user_id=current),
+            after_json=_audit_json(issuer_id=issuer, owner_user_id=user_id),
             reason=reason,
             created_at=now,
         )
@@ -217,10 +227,10 @@ def handle_deal_entitlements_post(
     except (KeyError, ValueError):
         return 400, {"error": "invalid deal entitlement"}
     with closing(_open_private(host_private_db_path)) as db, store.write_transaction(db):
-        if "before" in payload:
-            current = entitlements.get_entitlement(db, issuer, user_id)
-            if before != (None if current is None else current.clearance):
-                return 409, {"error": "deal entitlement changed"}
+        entitlement = entitlements.get_entitlement(db, issuer, user_id)
+        current = None if entitlement is None else entitlement.clearance
+        if "before" in payload and before != current:
+            return 409, {"error": "deal entitlement changed"}
         now = datetime.now(UTC).isoformat()
         if clearance is None:
             entitlements.revoke_entitlement(db, issuer, user_id)
@@ -232,6 +242,8 @@ def handle_deal_entitlements_post(
             actor_id=actor.id,
             action="revoke_deal_entitlement" if clearance is None else "grant_deal_entitlement",
             target=f"{issuer}/{user_id}",
+            before_json=_audit_json(issuer_id=issuer, user_id=user_id, clearance=current),
+            after_json=_audit_json(issuer_id=issuer, user_id=user_id, clearance=clearance),
             reason=reason,
             created_at=now,
         )
@@ -241,16 +253,20 @@ def handle_deal_entitlements_post(
 def _iq_audit_entries(path: Path | None) -> list[dict[str, object]]:
     if path is None:
         return []
+    if path.name != "iq.db":
+        raise ValueError("expected the IQ database path")
     try:
         path.stat()
     except FileNotFoundError:
         return []
-    with install.connect(path.absolute(), mode="ro") as db, db:
+    with install.connect(path.absolute(), mode="ro", preserve_wal=True) as db, db:
         db.execute("BEGIN")
         if not has_table(db, "admin_reads"):
             return []
         rows = db.execute(
-            "SELECT rowid, admin_id, session_id, reason, at FROM admin_reads ORDER BY rowid DESC"
+            "SELECT rowid, admin_id, session_id, reason, at FROM admin_reads "
+            "ORDER BY rowid DESC LIMIT ?",
+            (entitlements.AUDIT_LOG_LIMIT,),
         )
         return [
             {
@@ -275,5 +291,8 @@ def handle_audit_log_get(
     with closing(_open_private(host_private_db_path, read_only=True)) as db:
         entries = entitlements.list_adm_audit_log(db)
     entries.extend(_iq_audit_entries(iq_db_path))
-    entries.sort(key=lambda entry: str(entry["created_at"]), reverse=True)
+    entries.sort(
+        key=lambda entry: datetime.fromisoformat(str(entry["created_at"])).astimezone(UTC),
+        reverse=True,
+    )
     return 200, {"entries": entries}

@@ -9,9 +9,10 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from account_fixtures import account, make_account
@@ -43,6 +44,31 @@ def host_path(private_root: Path) -> Path:
     folder = private_root / "host"
     entitlements.open_host_private(folder).close()
     return folder / "host_private.db"
+
+
+def _audit_snapshots(db: sqlite3.Connection) -> list[tuple[str, str]]:
+    return db.execute("SELECT before_json, after_json FROM adm_audit_log ORDER BY id").fetchall()
+
+
+def test_session_operations_require_a_key_even_with_no_sessions(private_root: Path) -> None:
+    with closing(store.open_db(private_root / "accounts")) as db:
+        with pytest.raises(ValueError, match="hmac_key must be non-empty"):
+            sessions.list_active_sessions(db, hmac_key=b"")
+        with pytest.raises(ValueError, match="hmac_key must be non-empty"):
+            sessions.revoke_session_by_opaque_id(db, "0" * 32, hmac_key=b"")
+
+
+def test_session_revocation_checks_all_candidates_after_a_match(private_root: Path) -> None:
+    now = datetime.now(UTC)
+    with closing(store.open_db(private_root / "accounts")) as db:
+        admin = make_account(db, "Admin User", "admin@example.org", "admin", now=now)
+        for _ in range(2):
+            sessions.mint_session(db, admin.id, now=now)
+        first_hash = db.execute("SELECT token_hash FROM sessions").fetchall()[0][0]
+        opaque_id = hmac.digest(_KEY, first_hash.encode("utf-8"), "sha256").hex()[:32]
+        with patch.object(hmac, "compare_digest", wraps=hmac.compare_digest) as compare:
+            assert sessions.revoke_session_by_opaque_id(db, opaque_id, hmac_key=_KEY)
+        assert compare.call_count == 2
 
 
 def test_sessions_project_an_opaque_id_and_revoke_only_its_session(private_root: Path) -> None:
@@ -105,6 +131,9 @@ def test_feature_grant_checks_before_and_audits_the_edit(host_path: Path) -> Non
     assert get() == (200, {"grants": [{**grant, "enabled": False}]})
     with closing(entitlements.open_host_private(host_path.parent, read_only=True)) as db:
         entries = entitlements.list_adm_audit_log(db)
+        disabled = '{"enabled":false,"feature":"iq_research_notes","user_id":2}'
+        enabled = '{"enabled":true,"feature":"iq_research_notes","user_id":2}'
+        assert _audit_snapshots(db) == [(disabled, enabled), (enabled, disabled)]
     assert [entry["action"] for entry in entries] == ["disable_feature", "enable_feature"]
     assert all(entry["actor_id"] == _ADMIN.id and entry["reason"] == _REASON for entry in entries)
 
@@ -125,6 +154,9 @@ def test_coverage_owner_sets_and_clears_with_audited_before_check(host_path: Pat
     assert get() == (200, {"coverage_owners": []})
     with closing(entitlements.open_host_private(host_path.parent, read_only=True)) as db:
         entries = entitlements.list_adm_audit_log(db)
+        cleared = '{"issuer_id":"issuer-1","owner_user_id":null}'
+        assigned = '{"issuer_id":"issuer-1","owner_user_id":2}'
+        assert _audit_snapshots(db) == [(cleared, assigned), (assigned, cleared)]
     assert [entry["action"] for entry in entries] == ["clear_coverage_owner", "set_coverage_owner"]
     assert all(entry["target"] == _ISSUER and entry["actor_id"] == _ADMIN.id for entry in entries)
 
@@ -152,6 +184,10 @@ def test_deal_entitlement_checks_before_then_revokes_private_access(
     assert get() == (200, {"deal_entitlements": []})
     with closing(entitlements.open_host_private(host_path.parent, read_only=True)) as db:
         entries = entitlements.list_adm_audit_log(db)
+        revoked = '{"clearance":null,"issuer_id":"issuer-1","user_id":2}'
+        reader = '{"clearance":"private_read","issuer_id":"issuer-1","user_id":2}'
+        writer = '{"clearance":"private_write","issuer_id":"issuer-1","user_id":2}'
+        assert _audit_snapshots(db) == [(revoked, reader), (reader, writer), (writer, revoked)]
     assert [entry["action"] for entry in entries] == [
         "revoke_deal_entitlement",
         "grant_deal_entitlement",
@@ -212,7 +248,7 @@ def test_two_edits_with_same_before_only_commit_once(host_path: Path) -> None:
 
 
 def test_audit_log_merges_d1019_and_supports_iq_unavailable(host_path: Path) -> None:
-    earlier = datetime(2026, 12, 21, tzinfo=UTC)
+    earlier = datetime(2026, 12, 22, 1, tzinfo=timezone(timedelta(hours=2)))
     later = datetime(2026, 12, 22, tzinfo=UTC)
     with (
         closing(entitlements.open_host_private(host_path.parent)) as db,
@@ -240,6 +276,8 @@ def test_audit_log_merges_d1019_and_supports_iq_unavailable(host_path: Path) -> 
     assert get() == (200, {"entries": [private]})
     assert get(iq_db_path=path) == (200, {"entries": [private]})
     assert not path.exists()
+    with pytest.raises(ValueError, match="expected the IQ database path"):
+        get(iq_db_path=host_path)
     IqStore(path.parent)
     assert get(iq_db_path=path) == (200, {"entries": [private]})
 
@@ -255,7 +293,16 @@ def test_audit_log_merges_d1019_and_supports_iq_unavailable(host_path: Path) -> 
         "reason": "Governance review",
         "created_at": later.isoformat(),
     }
-    assert get(iq_db_path=path) == (200, {"entries": [d1019, private]})
+    with patch.object(routes.install, "connect", wraps=routes.install.connect) as connect:
+        assert get(iq_db_path=path) == (200, {"entries": [d1019, private]})
+    connect.assert_called_once_with(path.absolute(), mode="ro", preserve_wal=True)
+    with ChatStore(path.parent).write() as db:
+        for _ in range(200):
+            chat.log_admin_read(db, _ADMIN.id, session.id, "Governance review", now=later)
+    assert get(iq_db_path=path) == (
+        200,
+        {"entries": [{**d1019, "id": row_id} for row_id in range(201, 1, -1)] + [private]},
+    )
 
 
 @pytest.mark.parametrize(

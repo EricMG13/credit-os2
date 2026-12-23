@@ -4,7 +4,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime
 from secrets import randbelow
-from typing import TypedDict, Unpack
+from typing import NotRequired, TypedDict, Unpack
 
 from deploy_workflow.storage_core.host_private import open_host_private as _open_host_private
 from deploy_workflow.storage_core.publications import (
@@ -17,6 +17,7 @@ from deploy_workflow.storage_core.publications import can_read_private as allows
 from deploy_workflow.storage_core.publications import can_write_private as allows_write
 
 open_host_private = _open_host_private
+AUDIT_LOG_LIMIT = 200
 
 
 class VersionConflict(ValueError):
@@ -144,7 +145,9 @@ def list_deal_entitlements(db: sqlite3.Connection) -> list[dict[str, object]]:
     ]
 
 
-def list_adm_audit_log(db: sqlite3.Connection, *, limit: int = 200) -> list[dict[str, object]]:
+def list_adm_audit_log(
+    db: sqlite3.Connection, *, limit: int = AUDIT_LOG_LIMIT
+) -> list[dict[str, object]]:
     if limit < 0:
         raise ValueError("audit limit must be nonnegative")
     rows = db.execute(
@@ -170,6 +173,8 @@ class _GovernanceAudit(TypedDict):
     actor_id: int | None
     action: str
     target: str
+    before_json: NotRequired[str | None]
+    after_json: NotRequired[str | None]
     reason: str
     created_at: str
 
@@ -179,9 +184,10 @@ def record_governance_audit(db: sqlite3.Connection, **entry: Unpack[_GovernanceA
     if not db.in_transaction:
         raise RuntimeError("governance audit requires a write transaction")
     db.execute(
-        """INSERT INTO adm_audit_log (actor_id, action, target, reason, created_at)
-           VALUES (:actor_id, :action, :target, :reason, :created_at)""",
-        entry,
+        """INSERT INTO adm_audit_log
+               (actor_id, action, target, before_json, after_json, reason, created_at)
+           VALUES (:actor_id, :action, :target, :before_json, :after_json, :reason, :created_at)""",
+        {"before_json": None, "after_json": None, **entry},
     )
 
 

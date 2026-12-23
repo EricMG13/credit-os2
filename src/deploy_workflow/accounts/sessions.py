@@ -150,6 +150,8 @@ def list_active_sessions(
     db: sqlite3.Connection, *, hmac_key: bytes, now: datetime | None = None
 ) -> list[dict[str, object]]:
     """Project enabled accounts' live sessions without exposing their credential hashes."""
+    if not hmac_key:
+        raise ValueError("hmac_key must be non-empty")
     current = utc_text(datetime.now(UTC) if now is None else now)
     rows = db.execute(
         """SELECT s.token_hash, s.account_id, s.created_at, s.expires_at
@@ -171,14 +173,18 @@ def list_active_sessions(
 
 def revoke_session_by_opaque_id(db: sqlite3.Connection, opaque_id: str, *, hmac_key: bytes) -> bool:
     """Resolve and delete one session under the account store's write lock."""
+    if not hmac_key:
+        raise ValueError("hmac_key must be non-empty")
     if OPAQUE_SESSION_ID.fullmatch(opaque_id) is None:
         return False
     with write_transaction(db):
+        matched_hash: str | None = None
         with closing(db.execute("SELECT token_hash FROM sessions")) as rows:
             for (token_hash,) in rows:
-                if hmac.compare_digest(_opaque_id(token_hash, hmac_key), opaque_id):
-                    break
-            else:
-                return False
-        db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+                matches = hmac.compare_digest(_opaque_id(token_hash, hmac_key), opaque_id)
+                if matches and matched_hash is None:
+                    matched_hash = token_hash
+        if matched_hash is None:
+            return False
+        db.execute("DELETE FROM sessions WHERE token_hash = ?", (matched_hash,))
         return True
