@@ -1,7 +1,7 @@
-"""Serve the Credit Snapshot of one admitted, finished run as one standalone HTML page.
+"""Serve the Credit Snapshot of one admitted, finished run.
 
-`credit-snapshot.html` opens inline; `?download=1` is the same bytes as an attachment. Any other
-query is refused before the run is read or built.
+`credit-snapshot.html` opens the connected shell. `?download=1` attaches a portable HTML file.
+Any other query is refused before the run is read or built.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import stat
 import threading
 from collections import OrderedDict
@@ -211,9 +212,12 @@ def _record_flight_error(flight: _InFlight, exc: BaseException) -> None:
     flight.error_summary = f"{name}: {detail}" if detail else name
 
 
+def _run_payload(run: credit_snapshot.SnapshotRun) -> dict[str, Any]:
+    return credit_snapshot_payload.build_payload(credit_snapshot.gather(run))
+
+
 def _build_html(run: credit_snapshot.SnapshotRun, assets_dir: Path | None) -> bytes:
-    payload = credit_snapshot_payload.build_payload(credit_snapshot.gather(run))
-    data = credit_snapshot_html.html_bytes(payload, assets_dir=assets_dir)
+    data = credit_snapshot_html.html_bytes(_run_payload(run), assets_dir=assets_dir)
     if not isinstance(data, bytes):
         raise TypeError("html_bytes must return bytes")
     return data
@@ -320,6 +324,33 @@ def _cached_report(run: credit_snapshot.SnapshotRun, *, assets_dir: Path | None 
     return _build_and_store(digest, flight, run, assets_dir)
 
 
+def portable_snapshot_bytes(
+    run: credit_snapshot.SnapshotRun,
+    *,
+    assets_dir: Path | None = None,
+    publication: credit_snapshot_html.SnapshotPublication | None = None,
+) -> bytes:
+    """Build from an admitted run and, if supplied, an authorized publication."""
+    if publication is None:
+        return _cached_report(run, assets_dir=assets_dir)
+    with _BUILD_SEMAPHORE:
+        return credit_snapshot_html.html_bytes(
+            _run_payload(run), assets_dir=assets_dir, publication=publication
+        )
+
+
+def _snapshot_response(run: credit_snapshot.SnapshotRun, serving: Serving) -> tuple[bytes, str]:
+    if serving.query == "download=1":
+        data = portable_snapshot_bytes(run, assets_dir=serving.assets_dir)
+        return data, credit_snapshot_html.STANDALONE_CSP
+    nonce = secrets.token_urlsafe(24)
+    with _BUILD_SEMAPHORE:
+        data = credit_snapshot_html.render_html(
+            _run_payload(run), assets_dir=serving.assets_dir, mode="connected", nonce=nonce
+        ).encode("utf-8")
+    return data, credit_snapshot_html.connected_csp(nonce)
+
+
 def _stores(layout: Layout, folder: str) -> list[portfolios.Store]:
     stores = [portfolios.Store(reference_portfolio.standing_root(layout))]
     try:
@@ -338,7 +369,6 @@ def _plain_folder(path: Path) -> bool:
     )
 
 
-_CSP = f"{credit_snapshot_html.STANDALONE_CSP}; frame-ancestors 'none'"
 _DISPOSITIONS = {"": "inline", "download=1": "attachment"}
 _NAME_ID = re.compile(r"[a-z0-9-]+")
 _NAME_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -354,10 +384,12 @@ def snapshot_filename(issuer_id: str, as_of: str) -> str:
 
 @dataclass(frozen=True)
 class Serving:
-    """How one request asks for the page: its raw query, and the built bundle's folder."""
+    """Request mode, built bundle location and optional host-side publication context."""
 
     query: str = ""
     assets_dir: Path | None = None
+    account_id: int | None = None
+    host_private_dir: Path | None = None
 
 
 def reply(
@@ -385,7 +417,7 @@ def reply(
         _LOG.warning("credit snapshot refused for run %r: %s", folder, why)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
     try:
-        data = _cached_report(run, assets_dir=serving.assets_dir)
+        data, policy = _snapshot_response(run, serving)
     except library_index.Refused as reason:
         _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
@@ -407,7 +439,7 @@ def reply(
             "Content-Disposition": (
                 f'{disposition}; filename="{snapshot_filename(str(issuer_id or ""), run.as_of)}"'
             ),
-            "Content-Security-Policy": _CSP,
+            "Content-Security-Policy": f"{policy}; frame-ancestors 'none'",
             "X-Frame-Options": "DENY",
             "Cache-Control": "no-store",
         },

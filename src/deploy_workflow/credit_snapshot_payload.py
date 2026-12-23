@@ -437,7 +437,7 @@ def _missing_cell() -> dict[str, Any]:
 
 
 def _model_section(
-    ctx: _Context, block: snap.Block, ids: Mapping[str, str]
+    ctx: _Context, block: snap.Block, ids: Mapping[str, str], editable: set[tuple[str, str]]
 ) -> dict[str, Any] | None:
     title = block.name
     periods = list(ids)
@@ -482,7 +482,7 @@ def _model_section(
                 "display": display,
                 "style": style,
                 "groupParentId": None if total is None else f"{title}|{total}",
-                "editable": (title, name) in _INPUT_ROWS,
+                "editable": (title, name) in editable,
                 "formatKind": kind,
                 "unit": unit if kind == "money" else None,
                 "cells": {
@@ -502,25 +502,24 @@ def _model_section(
     }
 
 
-def _lists(value: Any) -> Any:
-    """A dataclass dump as JSON holds it: tuples and mappings as lists and dicts."""
-    if isinstance(value, Mapping):
-        return {key: _lists(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [_lists(item) for item in value]
-    return value
-
-
-def _remap(value: Any, ids: Mapping[str, str]) -> Any:
-    """The forecast engine with every period id as the model draws it."""
-    if isinstance(value, dict):
-        return {
-            k: ids.get(v, v) if k in ("anchor_period_id", "period_id") else _remap(v, ids)
-            for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [_remap(item, ids) for item in value]
-    return value
+def _forecast_payload(
+    engine: axis_mod.ForecastEngineSpec, ids: Mapping[str, str]
+) -> dict[str, Any]:
+    """Use the drawn period IDs and omit absent optional fields from legacy years."""
+    data = asdict(engine)
+    anchor = engine.anchor_period_id
+    if anchor is not None:
+        data["anchor_period_id"] = ids.get(anchor, anchor)
+    for case in ("base_years", "downside_years"):
+        years = list(data[case])
+        for year in years:
+            period = year["period_id"]
+            year["period_id"] = ids.get(period, period)
+            for key in axis_mod._SEPARATED_CASH_FLOW_ROWS:
+                if year[key] is None:
+                    del year[key]
+        data[case] = years
+    return data
 
 
 def _as_reported_table(ctx: _Context, table: axis_mod.AsReportedTable) -> dict[str, Any]:
@@ -551,7 +550,13 @@ def _as_reported_table(ctx: _Context, table: axis_mod.AsReportedTable) -> dict[s
 def _build_model(ctx: _Context) -> dict[str, Any]:
     taken: set[str] = set()
     ids = {p.id: _unique(ctx.clean(p.id), taken) for p in ctx.model.periods}  # one map for all
-    sections = [_model_section(ctx, block, ids) for block in ctx.model.blocks]
+    engine = ctx.model.forecast_engine
+    editable = _INPUT_ROWS | {
+        ("Cash flow", label)
+        for key, label in axis_mod._SEPARATED_CASH_FLOW_ROWS.items()
+        if key in engine.outflow_signs
+    }
+    sections = [_model_section(ctx, block, ids, editable) for block in ctx.model.blocks]
     return {
         "unit": ctx.model.unit or None,
         "periods": [
@@ -566,7 +571,7 @@ def _build_model(ctx: _Context) -> dict[str, Any]:
             for p in ctx.model.periods
         ],
         "sections": [section for section in sections if section is not None],
-        "forecastEngine": _remap(_lists(asdict(ctx.model.forecast_engine)), ids),
+        "forecastEngine": _forecast_payload(engine, ids),
         "asReportedTables": [_as_reported_table(ctx, table) for table in ctx.model.tables],
     }
 

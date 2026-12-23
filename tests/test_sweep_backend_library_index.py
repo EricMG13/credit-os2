@@ -17,6 +17,7 @@ import pytest
 from deploy_workflow import (
     credit_os_catalogue,
     credit_snapshot,
+    credit_snapshot_html,
     http_base,
     library_index,
     recommendation_review,
@@ -507,6 +508,7 @@ def test_deliverables_reply_propagates_asset_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     layout, match, snapshot = _snapshot_request(tmp_path)
+    folder_pattern = re.compile(r"[a-z0-9-]+")
 
     def fake_load(folder: Path, stores: object) -> object:
         return object()
@@ -517,7 +519,17 @@ def test_deliverables_reply_propagates_asset_oserror(
     monkeypatch.setattr(credit_snapshot, "load_run", fake_load)
     monkeypatch.setattr(deliverables, "_cached_report", fail_render)
     with pytest.raises(FileNotFoundError, match="missing snapshot.js"):
-        deliverables.reply(match, layout, re.compile(r"[a-z0-9-]+"), snapshot)
+        deliverables.reply(
+            match, layout, folder_pattern, snapshot, deliverables.Serving(query="download=1")
+        )
+
+    def fail_inline(payload: object, **options: object) -> str:
+        raise FileNotFoundError("missing inline snapshot.js")
+
+    monkeypatch.setattr(deliverables, "_run_payload", lambda _run: {})
+    monkeypatch.setattr(credit_snapshot_html, "render_html", fail_inline)
+    with pytest.raises(FileNotFoundError, match="missing inline snapshot.js"):
+        deliverables.reply(match, layout, folder_pattern, snapshot)
 
 
 @pytest.mark.parametrize("mode", ["delivery", "completed", "host", "withheld"])

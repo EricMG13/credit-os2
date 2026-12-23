@@ -615,7 +615,6 @@ def test_writes_need_this_sessions_token_and_a_same_origin_request(world: _World
 # --- Sealed: P2-19, the two HTML modes ------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-4 awaits P2-19")
 def test_the_authoring_shell_has_a_fresh_nonce_and_is_never_cached(world: _World) -> None:
     author = world.client("owner")
     deliverables.clear_cache()
