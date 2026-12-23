@@ -1,5 +1,7 @@
 import { useId, useMemo, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
+import { EvidenceBreakdownCard } from "./EvidenceBreakdownCard";
+import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 import type { ToolEventGroup, ToolTimelineProps } from "./workbenchTypes";
 
 const TOOL_NAMES = new Map([
@@ -34,7 +36,10 @@ function toolLabel(toolName: string): string {
   return TOOL_NAMES.get(toolName) ?? label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-export function ToolTimeline({ events }: ToolTimelineProps) {
+export function ToolTimeline({
+  events,
+  evidenceBreakdowns,
+}: ToolTimelineProps & { evidenceBreakdowns?: Readonly<Record<string, EvidenceBreakdown>> }) {
   const tools = useMemo(() => groupTools(events), [events]);
   const id = useId();
   const running = tools.some((tool) => tool.status === "running");
@@ -65,12 +70,23 @@ export function ToolTimeline({ events }: ToolTimelineProps) {
         </span>
       </Button>
       <ol id={id} hidden={!open} className={LIST}>
-        {tools.map(({ seqKey, toolName, status }) => (
-          <li key={seqKey} className="flex flex-wrap items-baseline gap-x-2">
-            <span className="font-medium">{toolLabel(toolName)}</span>
-            <span className="text-text-small-strong">{STATUS[status]}</span>
-          </li>
-        ))}
+        {tools.map(({ seqKey, toolName, status }) => {
+          const breakdown =
+            open && evidenceBreakdowns && Object.hasOwn(evidenceBreakdowns, seqKey)
+              ? evidenceBreakdowns[seqKey]
+              : undefined;
+          return (
+            <li key={seqKey} className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-medium">{toolLabel(toolName)}</span>
+              <span className="text-text-small-strong">{STATUS[status]}</span>
+              {breakdown ? (
+                <div className="mt-1 w-full min-w-0">
+                  <EvidenceBreakdownCard breakdown={breakdown} />
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
     </div>
   );
