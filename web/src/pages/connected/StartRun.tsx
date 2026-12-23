@@ -56,9 +56,14 @@ import {
   issuerIdRefusal,
   LEVELS,
   copilotEfforts,
+  isDealStage,
   nameKey,
+  needsAgreementFile,
   storedName,
+  type DealStage,
 } from "./start/plain";
+import type { DealStageProps } from "./start/ContextStep";
+import { requiresDealTerms } from "./start/reviewInputs";
 import { asSentence, errorText, useResource } from "./useResource";
 import { PageHeader } from "../../shell/PageHeader";
 import {
@@ -645,6 +650,9 @@ function IntakeForm({
       ignoredCopies,
       chosen: modules,
     });
+  const runWithStage: Context["run"] & { deal_stage?: unknown } = run;
+  const { deal_stage: recordedDealStage, ...runWithoutDealStage } = runWithStage;
+  const dealStage = isDealStage(recordedDealStage) ? recordedDealStage : undefined;
   const { text: issuerNotice, priorAsOf } = useIssuerNotice(
     issuerId,
     identity.issuer_name,
@@ -738,6 +746,22 @@ function IntakeForm({
     if (key === "pathway") invalidateReview();
     if (key === "current_period" || key === "prior_period" || key === "as_of") clearProblem(key);
     setContext((previous) => ({ ...previous, run: { ...previous.run, [key]: value } }));
+  }
+
+  function changeDealStage(stage: DealStage | "") {
+    clearProblem("deal_terms");
+    if (approved || accepted.size > 0 || reviewedRef.current) {
+      setChangeNotice(
+        "You changed the deal stage, so the approval and your decisions were cleared. Decide again.",
+      );
+    }
+    reviewedRef.current = null;
+    setLastReview(undefined);
+    invalidateReview();
+    setContext((previous) => {
+      const nextRun = { ...previous.run, deal_stage: stage || undefined };
+      return { ...previous, run: nextRun };
+    });
   }
 
   function invalidateReview() {
@@ -1225,7 +1249,7 @@ function IntakeForm({
     // agreement is drawn with the Legal documents choice, which is on every pathway.
     const drawn = new Set<Attachment>(fileRoles({ earnings, level, run }));
     const chosen = (key: Attachment) => (key === "agreement" || drawn.has(key)) && held(key);
-    if (legal !== "none" && !chosen("agreement"))
+    if (needsAgreementFile(legal) && !chosen("agreement"))
       throw new FieldProblem("agreement", "Choose the uploaded file that is the agreement.");
     checkEarningsPeriods();
     const runSettings = {
@@ -1235,7 +1259,11 @@ function IntakeForm({
     const answerContext: Context = {
       ...context,
       ...details,
-      run: { ...run, cutoff: run.cutoff || run.as_of },
+      run: {
+        ...runWithoutDealStage,
+        cutoff: run.cutoff || run.as_of,
+        ...(dealStage ? { deal_stage: dealStage } : {}),
+      },
       identity: {
         ...identity,
         issuer_name: identity.issuer_name.trim(),
@@ -1246,7 +1274,7 @@ function IntakeForm({
           ? { listed_equity: (identity.ticker ?? "").trim() !== "" }
           : {}),
       },
-      ...(context.attachments
+      ...(context.attachments || legal === "summary_terms"
         ? {
             attachments: {
               legal_documents: legal,
@@ -1324,7 +1352,7 @@ function IntakeForm({
   }
 
   function checkRunRequirements(details: Record<string, unknown>) {
-    if (run.run_type === "primary") {
+    if (requiresDealTerms(run.run_type, dealStage)) {
       const deals = details.deal_terms ?? context.deal_terms;
       if (!Array.isArray(deals) || deals.length === 0)
         throw new FieldProblem(
@@ -1730,7 +1758,7 @@ function IntakeForm({
     if (previous !== null) goTo(previous);
   }
 
-  const view: IntakeView = {
+  const view: IntakeView & DealStageProps = {
     step,
     busy,
     canRead,
@@ -1745,6 +1773,8 @@ function IntakeForm({
     submittedBy: signIn ? effectiveSubmittedBy : submittedBy,
     signedIn: signIn,
     run,
+    dealStage,
+    onDealStageChange: changeDealStage,
     documentRows,
     inspected,
     ignored,

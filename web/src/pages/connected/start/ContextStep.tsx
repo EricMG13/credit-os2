@@ -30,17 +30,23 @@ import {
 import { CustomPicker } from "./CustomPicker";
 import { CUSTOM } from "./customSelection";
 import { ModuleOptionsFields } from "./ModuleOptionsFields";
+import { requiresDealTerms } from "./reviewInputs";
 import { RowEditor } from "./RowEditor";
 import { ROW_SPECS, type RowKind } from "./rows";
 import { ValuationFields } from "./ValuationFields";
 import {
   ATTACHMENTS,
+  DEAL_STAGE,
+  DEAL_STAGES,
+  isDealStage,
   ISSUER_LIST_BOXES,
   ISSUER_TEXT_BOXES,
   LEGAL_CHOICES,
   LEGAL_DOCUMENTS,
+  needsAgreementFile,
   SECTOR_L1,
   SECTOR_L2,
+  type DealStage,
 } from "./plain";
 import type { IntakeView } from "./intake";
 import { LoanChecklist } from "./LoanChecklist";
@@ -131,9 +137,22 @@ function useSections(view: IntakeView): SectionOf {
   });
 }
 
-export function ContextFields({ view }: { view: IntakeView }) {
+export type DealStageProps = {
+  dealStage?: DealStage;
+  onDealStageChange?: (stage: DealStage | "") => void;
+};
+
+export function ContextFields({ view }: { view: IntakeView & DealStageProps }) {
   const section = useSections(view);
   const roles = fileRoles(view);
+  const { dealStage, onDealStageChange } = view;
+  const requireFacilities = requiresDealTerms(view.run.run_type, dealStage);
+  const summary = dealSummary(view);
+  const facilitySummary = requireFacilities
+    ? summary
+    : summary.replace(", at least one required", " (optional)");
+  const deal = dealStage ? `${DEAL_STAGES[dealStage]} · ${facilitySummary}` : facilitySummary;
+  const legal = view.legal === "summary_terms" ? LEGAL_CHOICES.summary_terms : legalSummary(view);
   return (
     <div className="min-w-0 divide-y divide-border-hairline rounded-ds-md border border-border-hairline sm:col-span-2">
       <Section {...section("research", researchSummary(view))}>
@@ -143,7 +162,7 @@ export function ContextFields({ view }: { view: IntakeView }) {
       <Section {...section("dates", datesSummary(view))}>
         <DateFields view={view} />
       </Section>
-      <Section {...section("legal", legalSummary(view))}>
+      <Section {...section("legal", legal)}>
         <LegalFields view={view} />
       </Section>
       {roles.length > 0 && (
@@ -151,13 +170,65 @@ export function ContextFields({ view }: { view: IntakeView }) {
           <FileRoleFields view={view} roles={roles} />
         </Section>
       )}
-      <Section {...section("deal", dealSummary(view))}>
-        <RowEditors view={view} kinds={DEAL_ROWS} />
+      <Section {...section("deal", deal)}>
+        {onDealStageChange && (
+          <DealStageField
+            dealStage={dealStage}
+            onDealStageChange={onDealStageChange}
+            requireFacilities={requireFacilities}
+            pathway={view.run.pathway}
+          />
+        )}
+        <RowEditors view={view} kinds={DEAL_ROWS} requireFacilities={requireFacilities} />
       </Section>
       <Section {...section("issuer", issuerSummary(view))}>
         <IssuerDetailsFields view={view} />
       </Section>
       <AdvancedSections view={view} section={section} />
+    </div>
+  );
+}
+
+function DealStageField({
+  dealStage,
+  onDealStageChange,
+  requireFacilities,
+  pathway,
+}: {
+  dealStage?: DealStage;
+  onDealStageChange: (stage: DealStage | "") => void;
+  requireFacilities: boolean;
+  pathway: string;
+}) {
+  const helpId = useId();
+  const legalModule = moduleName("CP-4", pathway);
+  return (
+    <div className="grid content-start gap-1 lg:col-span-2">
+      <label className={LABEL}>
+        {DEAL_STAGE}
+        <select
+          className={cx(field, "min-h-8 min-w-8 lg:max-w-xs")}
+          name="deal_stage"
+          aria-describedby={helpId}
+          value={dealStage ?? ""}
+          onChange={(event) => {
+            const stage = event.currentTarget.value;
+            if (stage === "" || isDealStage(stage)) onDealStageChange(stage);
+          }}
+        >
+          <option value="">Not stated</option>
+          {Object.entries(DEAL_STAGES).map(([value, title]) => (
+            <option key={value} value={value}>
+              {title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id={helpId} className={cx(HINT, "max-w-[74ch]")}>
+        {requireFacilities
+          ? "Add at least one facility for this primary run."
+          : `Facility rows are optional. ${legalModule} uses Provisional Terms mode for summary terms.`}
+      </p>
     </div>
   );
 }
@@ -267,6 +338,7 @@ function DateFields({ view }: { view: IntakeView }) {
 }
 
 function LegalFields({ view }: { view: IntakeView }) {
+  const legalModule = moduleName("CP-4", view.run.pathway);
   return (
     <>
       <SelectField
@@ -275,9 +347,14 @@ function LegalFields({ view }: { view: IntakeView }) {
         choices={LEGAL_CHOICES}
         problem={view.problem}
         problemField="legal_documents"
+        help={
+          view.legal === "summary_terms"
+            ? `Add the term sheet to Documents. If the run includes ${legalModule}, it uses Provisional Terms mode and leaves enforceable covenant headroom unassessed.`
+            : undefined
+        }
         onChange={view.changeLegal}
       />
-      {view.legal !== "none" && (
+      {needsAgreementFile(view.legal) && (
         <SelectField
           title="The agreement"
           value={view.attachments.agreement ?? ""}
@@ -409,7 +486,15 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
   );
 }
 
-function RowEditors({ view, kinds }: { view: IntakeView; kinds: readonly RowKind[] }) {
+function RowEditors({
+  view,
+  kinds,
+  requireFacilities = false,
+}: {
+  view: IntakeView;
+  kinds: readonly RowKind[];
+  requireFacilities?: boolean;
+}) {
   const focusChoices = focusChoicesFor(
     runModules(view.run.pathway, view.requested, view.modules),
     view.run.pathway,
@@ -428,7 +513,7 @@ function RowEditors({ view, kinds }: { view: IntakeView; kinds: readonly RowKind
               view.changeRows(kind, next);
             }}
             primary={view.run.run_type === "primary"}
-            required={kind === "deal_terms" && view.run.run_type === "primary"}
+            required={kind === "deal_terms" && requireFacilities}
             focusChoices={focusChoices}
             error={view.problem?.field === kind ? view.problem.message : undefined}
           />
