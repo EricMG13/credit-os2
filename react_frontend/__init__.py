@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import sys
 import threading
 from collections.abc import Iterator, Mapping
@@ -17,11 +16,10 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
-from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
 
 from deploy_vii.bics import BICS
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
-from deploy_vii.live.schema import too_deep
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -38,7 +36,6 @@ from deploy_workflow.accounts.office import (
     configured_https_origin,
 )
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
@@ -65,42 +62,85 @@ from deploy_workflow.signal import fetch as signal_fetch
 
 from . import (
     admission,
-    artifacts,
     auth_gate,
     auth_routes,
     coverage,
-    deliverables,
     iq_1b,
     iq_admission,
     iq_chat,
     iq_chat_v2,
     iq_tools,
     iq_tools_s2,
-    library,
-    library_evidence,
     market,
     market_match,
     pathway_profile,
-    portfolio,
-    run_activity,
     screens,
-    signal_companions,
     signal_host,
     sources,
 )
+from . import deliverables as deliverables
 from . import iq as iq_routes
+from . import run_activity as run_activity
 from .coverage_engine import http_routes, live_builder, screens_v2_eval, watchlist_routes
-from .coverage_engine.authz import CoverageAuthorizer, Principal, ScreenAccessPolicy
+from .coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
 from .coverage_engine.live_builder import run_owner_lookup
 from .coverage_engine.service import CoverageService
 from .coverage_engine.signal_projection import SignalProjectionReader, projection_path
 from .library import library_index_reply as _library_index
-from .library_cards import (
-    delivered_with_gaps_modules,
-    lead_summary,
-    not_assessable_modules,
-)
 from .passcode_routes import front_assets, read_front_page, with_renewal
+
+# Keep the package-level route names used by callers and test patches.
+from .routes_admin import _ACTIVITY_SUFFIXES as _ACTIVITY_SUFFIXES
+from .routes_admin import _RUN_ACTIVITY_JS as _RUN_ACTIVITY_JS
+from .routes_admin import _SAFE_ACTIVITY_REASONS as _SAFE_ACTIVITY_REASONS
+from .routes_admin import _activity_reply as _activity_reply
+from .routes_admin import _auth_me as _auth_me
+from .routes_admin import _only_get as _only_get
+from .routes_admin import _reject_json_constant as _reject_json_constant
+from .routes_admin import _run_access as _run_access
+from .routes_admin import _sanitize_activity_row as _sanitize_activity_row
+from .routes_admin import _sanitized_activity_js as _sanitized_activity_js
+from .routes_admin import _sanitized_rows as _sanitized_rows
+from .routes_admin import _strip_activity_js_payload as _strip_activity_js_payload
+from .routes_coverage import _coverage_v2_request as _coverage_v2_request
+from .routes_coverage import _db_issuer_scope as _db_issuer_scope
+from .routes_coverage import _issuer_scope as _issuer_scope
+from .routes_coverage import _library_issuers as _library_issuers
+from .routes_coverage import _library_principal as _library_principal
+from .routes_coverage import _library_request as _library_request
+from .routes_coverage import _market_request as _market_request
+from .routes_coverage import _screens_request as _screens_request
+from .routes_coverage import _signal_companions_request as _signal_companions_request
+from .routes_coverage import _watchlists_request as _watchlists_request
+from .routes_deliverables import REPORT_FOLDER as REPORT_FOLDER
+from .routes_deliverables import REPORT_PREFIX as REPORT_PREFIX
+from .routes_deliverables import _admitted_scope as _admitted_scope
+from .routes_deliverables import _calls_without_costs as _calls_without_costs
+from .routes_deliverables import _connected_report_reply as _connected_report_reply
+from .routes_deliverables import _db_report_entries as _db_report_entries
+from .routes_deliverables import _db_report_entry as _db_report_entry
+from .routes_deliverables import _deliverable_reply as _deliverable_reply
+from .routes_deliverables import _legacy_scope as _legacy_scope
+from .routes_deliverables import _library_db_dir as _library_db_dir
+from .routes_deliverables import _publication_db as _publication_db
+from .routes_deliverables import _report_entries as _report_entries
+from .routes_deliverables import _report_metadata as _report_metadata
+from .routes_deliverables import _report_request as _report_request
+from .routes_deliverables import _report_response as _report_response
+from .routes_deliverables import _reports_reply as _reports_reply
+from .routes_deliverables import _run_publication as _run_publication
+from .routes_deliverables import _scope_query as _scope_query
+from .routes_deliverables import _source_reply as _source_reply
+from .routes_deliverables import _strip_snapshot_costs as _strip_snapshot_costs
+from .routes_deliverables import _valid_report_folder as _valid_report_folder
+from .routes_deliverables import _visible_publication as _visible_publication
+from .routes_deliverables import _visible_scope as _visible_scope
+from .routes_deliverables import _without_workspace as _without_workspace
+from .routes_notes import _iq_1b_request as _iq_1b_request
+from .routes_notes import _iq_chat_any_request as _iq_chat_any_request
+from .routes_notes import _iq_chat_request as _iq_chat_request
+from .routes_notes import _iq_chat_v2_request as _iq_chat_v2_request
+from .routes_notes import _iq_request as _iq_request
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -108,15 +148,9 @@ RUN_PAGE = re.compile(rf"/run/{RUN_ID.pattern}/?")
 IQ_SESSION_PAGE = re.compile(r"/iq/s/[0-9a-f]{32}/?")
 RUN_ACTIVITY = re.compile(rf"/connected/activity(?:/({RUN_ID.pattern}))?")
 REPORT_PAGE = re.compile(r"/report/([^/]+)/?")
-REPORT_FOLDER = re.compile(r"[\w. -]+")
-REPORT_PREFIX = "/connected/report/"
 STATIC_FILES = {"/data.js", "/symbol.svg", "/THIRD-PARTY-NOTICES.md"}
 STATIC_DIRS = ("/assets/", "/connected-assets/", "/fonts/")
 STABLE_NAME_CACHE = "public, max-age=86400"
-
-
-def _valid_report_folder(folder: str) -> bool:
-    return folder not in {".", ".."} and REPORT_FOLDER.fullmatch(folder) is not None
 
 
 def _report_page(path: str) -> bool:
@@ -124,249 +158,6 @@ def _report_page(path: str) -> bool:
     found = REPORT_PAGE.fullmatch(path)
     folder = unquote(found[1]) if found else ""
     return _valid_report_folder(folder)
-
-
-_RUN_ACTIVITY_JS = "window.RUN_ACTIVITY="
-_ACTIVITY_SUFFIXES = frozenset({";window.onRunActivity&&window.onRunActivity();", ";", ""})
-_SAFE_ACTIVITY_REASONS = frozenset({run_activity._CAPPED, *run_activity._STOPS.values()})
-
-
-def _reject_json_constant(constant: str) -> Any:
-    raise ValueError(f"invalid JSON constant {constant}")
-
-
-def _sanitize_activity_row(row: Any) -> dict[str, Any] | None:
-    """The row without cost keys and cap reasons; ``None`` for a row that is not an object, which
-    fails closed (the caller drops it) because nothing in it can be checked."""
-    if not isinstance(row, dict):
-        logging.getLogger(__name__).warning("non-object activity row dropped fail-closed")
-        return None
-    clean = without_costs(row)
-    reason = clean.get("reason")
-    if isinstance(reason, str) and reason not in _SAFE_ACTIVITY_REASONS:
-        clean["reason"] = service.visible_cost_error(reason)
-    return clean
-
-
-def _sanitized_rows(rows: Any) -> list[dict[str, Any]]:
-    """The rows, cleaned; anything but a list gives none, and non-object rows are dropped."""
-    if not isinstance(rows, list):
-        logging.getLogger(__name__).warning("non-list activity rows dropped fail-closed")
-        return []
-    return [row for row in map(_sanitize_activity_row, rows) if row is not None]
-
-
-def _calls_without_costs(calls: list[Any]) -> list[Any]:
-    return [
-        {key: value for key, value in call.items() if key != "settled_usd"}
-        if isinstance(call, dict)
-        else call
-        for call in calls
-    ]
-
-
-def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
-    """Replace the shared execution record and scrub cost figures in each run mapping."""
-    for record in runs.values():
-        if not isinstance(record, dict):
-            continue
-        changes = record.get("changes")
-        if isinstance(changes, dict) and isinstance(changes.get("note"), str):
-            record["changes"] = {
-                **changes,
-                "note": service.visible_changes_note(changes["note"]),
-            }
-        evidence = record.get("evidence")
-        if not isinstance(evidence, dict):
-            continue
-        run_record = evidence.get("record")
-        if not isinstance(run_record, dict):
-            continue
-        visible = dict(run_record)
-        visible.pop("cap", None)
-        calls = visible.get("calls")
-        if isinstance(calls, list):
-            visible["calls"] = _calls_without_costs(calls)
-        evidence["record"] = visible
-
-
-def _strip_activity_js_payload(raw: bytes) -> bytes | None:
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as error:
-        logging.getLogger(__name__).warning("activity.js decode failed: %s", error)
-        return None
-    if not text.startswith(_RUN_ACTIVITY_JS) or too_deep(text):
-        return None
-    try:
-        payload, end = json.JSONDecoder(parse_constant=_reject_json_constant).raw_decode(
-            text, len(_RUN_ACTIVITY_JS)
-        )
-    except (ValueError, RecursionError) as error:
-        logging.getLogger(__name__).warning("activity.js JSON parse failed: %s", error)
-        return None
-    suffix = text[end:]
-    if not isinstance(payload, dict) or suffix.rstrip() not in _ACTIVITY_SUFFIXES:
-        return None
-    clean = without_costs(payload)
-    if isinstance(payload.get("held"), str):
-        clean["held"] = payload["held"]
-    if "runs" in clean:
-        rows = clean["runs"]
-        if not isinstance(rows, list):
-            logging.getLogger(__name__).warning("non-list activity.js runs emptied fail-closed")
-            rows = []
-        clean["runs"] = [row for row in map(_sanitize_activity_row, rows) if row is not None]
-    try:
-        encoded = json.dumps(clean, ensure_ascii=True, allow_nan=False).replace("<", "\\u003c")
-    except (ValueError, RecursionError) as error:
-        logging.getLogger(__name__).warning("activity.js JSON encode failed: %s", error)
-        return None
-    return f"{_RUN_ACTIVITY_JS}{encoded}{suffix}".encode()
-
-
-def _sanitized_activity_js(reply: http_base.Reply) -> http_base.Reply:
-    """Serve /activity.js with cost keys stripped, failing closed on non-standard payloads."""
-    body = _strip_activity_js_payload(reply.body) if isinstance(reply.body, bytes) else None
-    if body is None:
-        logging.getLogger(__name__).warning("non-standard activity.js sanitized fail-closed")
-        body = b'window.RUN_ACTIVITY={"runs":[]};\n'
-    return http_base.Reply(reply.status, body, reply.headers)
-
-
-def _visible_publication(layout: Layout) -> tuple[bytes, dict[str, Any] | None]:
-    return _visible_scope(layout, None)
-
-
-def _visible_scope(
-    layout: Layout,
-    folder: str | None,
-    desk: market.Desk | None = None,
-    *,
-    show_costs: bool = False,
-) -> tuple[bytes, dict[str, Any] | None]:
-    admitted = _admitted_scope(layout, folder)
-    if admitted is None:
-        return b"null", None
-    visible = sources.enrich(admitted, layout.runs)
-    # This identity belongs to the HTTP projection, not the stored publication.
-    visible.pop("reportFolder", None)
-    if folder is not None:
-        visible["reportFolder"] = folder
-    workspace = visible["workspace"]
-    if folder is None and "inputs" in workspace:
-        # The legacy publication can retain inputs for runs removed by admission.
-        workspace["inputs"] = sources.inputs_for_runs(workspace, workspace["runs"])
-    for key, record in workspace["runs"].items():
-        record.update(_report_metadata(workspace, record, key))
-        if not record["publicationVerified"]:
-            record.pop("actionTreatment", None)
-    if not show_costs:
-        _strip_snapshot_costs(workspace["runs"])
-    visible["catalogue"] = _without_workspace(visible["catalogue"])
-    visible.update(coverage.credit_bands(desk))
-    return json.dumps(visible, ensure_ascii=False).encode("utf-8"), visible
-
-
-def _without_workspace(catalogue: dict[str, Any]) -> dict[str, Any]:
-    """The catalogue without ``workspace``: an older build wrote the service's folder there, and
-    nothing reads it. Every reply that sends the catalogue drops it here."""
-    return {key: value for key, value in catalogue.items() if key != "workspace"}
-
-
-def _library_db_dir(layout: Layout) -> Path | None:
-    library_dir = layout.engine / "library"
-    return library_dir if os.path.lexists(library_store.db_path(library_dir)) else None
-
-
-@contextmanager
-def _publication_db(library_dir: Path) -> Iterator[sqlite3.Connection]:
-    with closing(library_store.open_db(library_dir, read_only=True)) as db:
-        # Pin all rows, blobs and metadata to the same publication during a writer commit.
-        db.execute("BEGIN")
-        yield db
-
-
-def _legacy_scope(
-    layout: Layout, *, state: admission.AdmissionFilter | None = None
-) -> dict[str, Any] | None:
-    snapshot = admission.published(layout)
-    return None if snapshot is None else admission.admitted(snapshot, layout, state=state)
-
-
-def _admitted_scope(
-    layout: Layout, folder: str | None, *, state: admission.AdmissionFilter | None = None
-) -> dict[str, Any] | None:
-    library_dir = _library_db_dir(layout)
-    if library_dir is not None:
-        flt = admission.admitted_filter(layout) if state is None else state
-        if folder is not None and (not _valid_report_folder(folder) or flt.is_hidden(folder)):
-            raise http_base.refuse(404, "unknown report")
-        with _publication_db(library_dir) as db:
-            admitted = (
-                sources.db_publication(db, flt)
-                if folder is None
-                else sources.db_scoped(db, flt, folder)
-            )
-    else:
-        admitted = _legacy_scope(layout, state=state)
-        if folder is not None and admitted is not None:
-            admitted = sources.scoped(admitted, folder)
-    if folder is not None and admitted is None:
-        raise http_base.refuse(404, "unknown report")
-    return admitted
-
-
-def _run_publication(
-    layout: Layout, encoded_folder: str, *, missing: str | None = "unknown report"
-) -> dict[str, Any] | None:
-    library_dir = _library_db_dir(layout)
-    if library_dir is None:
-        return _legacy_scope(layout)
-    flt = admission.admitted_filter(layout)
-    folder = unquote(encoded_folder)
-    if not _valid_report_folder(folder) or flt.is_hidden(folder):
-        if missing is not None:
-            raise http_base.refuse(404, missing)
-        return None
-    with _publication_db(library_dir) as db:
-        snapshot = sources.db_run(db, folder)
-    if snapshot is None and missing is not None:
-        raise http_base.refuse(404, missing)
-    return snapshot
-
-
-def _report_metadata(workspace: dict[str, Any], record: dict[str, Any], key: str) -> dict[str, Any]:
-    verified = record.get("publicationVerified") is True
-    return {
-        "publicationVerified": verified,
-        "lead": lead_summary(workspace, record, key) if verified else None,
-        "assessmentScope": (record.get("assessmentScope") or "unverified")
-        if verified
-        else "unverified",
-        "publishedAt": record.get("publishedAt") if verified else None,
-    }
-
-
-def _scope_query(query: str) -> str | None:
-    if not query:
-        return None
-    if re.search(r"%(?![0-9A-Fa-f]{2})", query):
-        raise http_base.refuse(400, "invalid report query")
-    try:
-        values = parse_qs(
-            query, keep_blank_values=True, strict_parsing=True, encoding="utf-8", errors="strict"
-        )
-    except (UnicodeDecodeError, ValueError) as error:
-        raise http_base.refuse(400, "invalid report query") from error
-    if set(values) != {"run"} or len(values["run"]) != 1:
-        raise http_base.refuse(400, "invalid report query")
-    folder = values["run"][0]
-    if not folder:
-        raise http_base.refuse(400, "invalid report query")
-    if not _valid_report_folder(folder):
-        raise http_base.refuse(404, "unknown report")
-    return folder
 
 
 def _vary(headers: dict[str, str]) -> None:
@@ -423,33 +214,6 @@ def _compressible(reply: http_base.Reply, path: str) -> bool:
         "application/xml",
         "image/svg+xml",
     }
-
-
-def _report_entries(snapshot: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    if snapshot is None:
-        return {}
-    workspace = snapshot["workspace"]
-    workspace_runs = {run["folder"]: (key, run) for key, run in workspace["runs"].items()}
-    entries = {}
-    for run in snapshot["catalogue"]["real"]:
-        run_id = run["id"]
-        if not _valid_report_folder(run_id) or run_id not in workspace_runs:
-            continue
-        key, record = workspace_runs[run_id]
-        entry: dict[str, Any] = {
-            "id": run_id,
-            "issuer": run["name"],
-            "asOf": run["date"] or "",
-            "pathway": record["pathway"] or "",
-        }
-        blocked = not_assessable_modules(workspace, record, key)
-        if blocked:
-            entry["not_assessable"] = blocked
-        gaps = delivered_with_gaps_modules(workspace, record, key)
-        if gaps:
-            entry["delivered_with_gaps"] = gaps
-        entries[run_id] = entry
-    return entries
 
 
 def _read_page(
@@ -518,103 +282,9 @@ def _app_page(path: str, *, signal: bool = False, sign_in: bool = False) -> bool
     )
 
 
-def _report_request(path: str) -> tuple[bool, str]:
-    listing = path == "/connected/reports"
-    run_id = unquote(path.removeprefix(REPORT_PREFIX))
-    if not listing and not _valid_report_folder(run_id):
-        raise http_base.refuse(404, "unknown report")
-    return listing, run_id
-
-
-def _report_response(
-    entries: dict[str, dict[str, Any]], listing: bool, run_id: str
-) -> http_base.Reply:
-    if listing:
-        return http_base.Reply(200, {"reports": list(entries.values())})
-    if run_id not in entries:
-        return http_base.refuse(404, "unknown report")
-    return http_base.Reply(200, entries[run_id])
-
-
-def _db_report_entry(row: Mapping[str, Any]) -> dict[str, Any]:
-    catalogue = json.loads(row["catalogue_json"])
-    entry = {
-        "id": row["folder"],
-        "issuer": catalogue["name"],
-        "asOf": catalogue["date"] or "",
-        "pathway": row["pathway"] or "",
-    }
-    for field in ("not_assessable", "delivered_with_gaps"):
-        if modules := json.loads(row[f"{field}_json"]):
-            entry[field] = modules
-    return entry
-
-
-def _db_report_entries(
-    db: sqlite3.Connection, flt: admission.AdmissionFilter, listing: bool, run_id: str
-) -> dict[str, dict[str, Any]]:
-    if flt.state_blocked:
-        return {}
-    if not listing:
-        row = None if flt.is_hidden(run_id) else library_store.get_run_row(db, run_id)
-        return {run_id: _db_report_entry(row)} if row is not None else {}
-    rows = db.execute(
-        """SELECT folder, issuer_name, as_of, pathway, catalogue_json,
-                  not_assessable_json, delivered_with_gaps_json FROM runs
-           ORDER BY coalesce(json_extract(catalogue_json, '$.name'), ''),
-                    coalesce(json_extract(catalogue_json, '$.date'), '') DESC, folder"""
-    )
-    return {
-        row["folder"]: _db_report_entry(row)
-        for row in rows
-        if _valid_report_folder(row["folder"]) and not flt.is_hidden(row["folder"])
-    }
-
-
-def _reports_reply(layout: Layout, path: str) -> http_base.Reply:
-    listing, run_id = _report_request(path)
-    library_dir = _library_db_dir(layout)
-    if library_dir is None:
-        entries = _report_entries(_legacy_scope(layout))
-    else:
-        flt = admission.admitted_filter(layout)
-        with _publication_db(library_dir) as db:
-            entries = _db_report_entries(db, flt, listing, run_id)
-    return _report_response(entries, listing, run_id)
-
-
-def _source_reply(layout: Layout, url: SplitResult) -> http_base.Reply:
-    match = sources.ADDRESS.fullmatch(url.path)
-    if match is None:
-        raise http_base.refuse(404, "source unavailable")
-    snapshot = _run_publication(layout, match[1], missing="source unavailable")
-    return sources.reply(url, layout.runs, snapshot)
-
-
 def _require_writable(read_only: bool) -> None:
     if read_only:
         raise http_base.refuse(405, "read-only retained preview")
-
-
-def _activity_reply(layout: Layout, run_id: str | None, show_costs: bool) -> http_base.Reply:
-    """One run by its ID, or the runs in progress; replies strip cost figures and cap reasons."""
-    if not run_id:
-        listed = run_activity.listing(layout)
-        if show_costs:
-            return listed
-        if not isinstance(listed.body, dict):
-            logging.getLogger(__name__).warning("non-object activity listing emptied fail-closed")
-            return http_base.Reply(listed.status, {"runs": [], "ended": []}, listed.headers)
-        body = {
-            **listed.body,
-            "runs": _sanitized_rows(listed.body.get("runs", [])),
-            "ended": _sanitized_rows(listed.body.get("ended", [])),
-        }
-        return http_base.Reply(listed.status, body, listed.headers)
-    one = run_activity.reply(layout, run_id)
-    if show_costs:
-        return one
-    return http_base.Reply(one.status, _sanitize_activity_row(one.body) or {}, one.headers)
 
 
 def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only additions
@@ -662,42 +332,6 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
         signal_root=signal_root,
         snapshot_assets_dir=snapshot_assets_dir,
     )
-
-
-def _deliverable_reply(
-    match: re.Match[str], layout: Layout, query: str, assets_dir: Path | None
-) -> http_base.Reply:
-    snapshot = _run_publication(layout, match[1])
-    if match.re is deliverables.REVIEW:
-        return deliverables.review_reply(match, layout, REPORT_FOLDER, snapshot)
-    serving = deliverables.Serving(query=query, assets_dir=assets_dir)
-    return deliverables.reply(match, layout, REPORT_FOLDER, snapshot, serving)
-
-
-def _connected_report_reply(
-    layout: Layout,
-    url: SplitResult,
-    *,
-    market_desk: market.Desk | None = None,
-    signal_root: Path | None = None,
-    snapshot_assets_dir: Path | None = None,
-) -> http_base.Reply | None:
-    path = url.path
-    if path == "/connected/coverage":  # Preview has no desk: the reply's market is null.
-        body = coverage.coverage_for_layout(layout, desk=market_desk, signal_root=signal_root)
-        return http_base.Reply(200, body, {"Cache-Control": "no-store"})
-    if match := artifacts.GRAPH.fullmatch(path):
-        snapshot = _run_publication(layout, match[1])
-        return artifacts.reply(match, layout.engine / "runs", REPORT_FOLDER, snapshot)
-    if match := deliverables.SNAPSHOT.fullmatch(path) or deliverables.REVIEW.fullmatch(path):
-        return _deliverable_reply(match, layout, url.query, snapshot_assets_dir)
-    if match := portfolio.PORTFOLIO.fullmatch(path):
-        snapshot = _run_publication(layout, match[1], missing=None)
-        basis = portfolio.attested(layout.runs, match[1], snapshot)
-        return http_base.Reply(200, {"basis": basis}, {"Cache-Control": "no-store"})
-    if path == "/connected/reports" or path.startswith(REPORT_PREFIX):
-        return _reports_reply(layout, path)
-    return None
 
 
 def _form_template(*, synthetic: bool) -> dict[str, Any]:
@@ -794,48 +428,6 @@ class _SignalReplies(service.Handler):
                 raise reply
 
 
-def _auth_me(
-    accounts: Path | None,
-    url: SplitResult,
-    account: account_store.Account | None,
-    *,
-    local: bool = False,
-) -> None:
-    """Where sign-in is on, answer ``GET /auth/me``: the signed-in account, or none."""
-    if accounts is None or url.path != "/auth/me":
-        return
-    headers = {} if local else {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-    if not local and (url.query or url.fragment):
-        raise http_base.Reply(400, {"error": "invalid account request"}, headers)
-    shown: dict[str, Any] | None = None
-    if account is not None:
-        shown = {
-            "id": account.id,
-            "display_name": account.display_name,
-            "profile_type": account.profile_type,
-        }
-        if local:
-            shown["local"] = True
-    raise http_base.Reply(200, {"account": shown}, headers)
-
-
-def _only_get(accounts: Path | None, path: str) -> None:
-    """``/auth/me`` answers GET only (reached with a session; the gate refused the rest)."""
-    if accounts is not None and path == "/auth/me":
-        raise http_base.Reply(405, {"error": "method not allowed"}, {"Allow": "GET"})
-
-
-def _run_access(
-    accounts: Path | None, account: account_store.Account | None
-) -> dict[str, Any] | None:
-    """The per-request runner role and display name, only when account sign-in is enabled."""
-    if accounts is None:
-        return None
-    can_prepare = account is not None and account.profile_type in service.PREPARERS
-    name = account_store.effective_analyst_name(account) if can_prepare and account else None
-    return {"can_prepare": can_prepare, "analyst_name": name}
-
-
 def _draft_preparer(
     accounts: Path | None, account: account_store.Account | None
 ) -> account_store.Account | None:
@@ -883,193 +475,6 @@ class _AppRoutes(NamedTuple):
     iq_chat: iq_chat.Deps | iq_routes.Off | None = None
     iq_1b: iq_1b.Deps | iq_routes.Off | None = None
     iq_chat_v2: iq_chat_v2.Deps | iq_routes.Off | None = None
-
-
-def _db_issuer_scope(db: sqlite3.Connection, flt: admission.AdmissionFilter) -> dict[str, Any]:
-    catalogue, records = [], {}
-    for row in db.execute("SELECT folder, run_key, catalogue_json, run_summary_json FROM runs"):
-        if not flt.is_hidden(row["folder"]):
-            catalogue.append(json.loads(row["catalogue_json"]))
-            records[row["run_key"]] = json.loads(row["run_summary_json"])
-    sources.order_catalogue(catalogue)
-    return {
-        "catalogue": {"real": catalogue},
-        "workspace": {"runs": records},
-    }
-
-
-def _issuer_scope(layout: Layout) -> dict[str, Any] | None:
-    library_dir = _library_db_dir(layout)
-    if library_dir is None:
-        return _legacy_scope(layout)
-    flt = admission.admitted_filter(layout)
-    if flt.state_blocked:
-        return None
-    with _publication_db(library_dir) as db:
-        return _db_issuer_scope(db, flt)
-
-
-def _library_issuers(layout: Layout) -> list[Any]:
-    scope = _issuer_scope(layout)
-    if scope is None:
-        return []
-    # signal_root is None on purpose: these are the Library's own identities, the target Signal's
-    # automatic link (issuers.link_key) matches against, never matched with the RV book. Adding
-    # Signal-linked names would make a link justify itself and break _unlink's "would an automatic
-    # link remain" test.
-    return screens.library_issuers(
-        market.issuer_identities(scope, None),
-        screens.library_details(scope),
-        screens.library_runs(scope),
-    )
-
-
-def _screens_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    signal_root = routes.signal.loop.root if routes.signal is not None else None
-    reply = screens.reply(handler, url, routes.screens, handler.account)
-    if reply is None:
-        reply = screens.links_reply(
-            handler,
-            url,
-            handler.account,
-            signal_root,
-            lambda: _library_issuers(handler._layout),
-            on_link_change=routes.signal.publish_projection if routes.signal is not None else None,
-        )
-    if reply is not None:
-        raise reply
-
-
-def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    reply = market.admin_reply(
-        handler,
-        url,
-        routes.market_desk,
-        handler.account,
-        lambda: market.issuer_identities(
-            _issuer_scope(handler._layout),
-            routes.signal.loop.root if routes.signal is not None else None,
-        ),
-    )
-    if reply is None:
-        reply = market_match.match_reply(
-            handler, url, routes.market_desk, handler.accounts, handler.account
-        )
-    if reply is not None:
-        raise reply
-
-
-def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    reply = watchlist_routes.reply(handler, url, routes.watchlists, handler.account)
-    if reply is not None:
-        raise reply
-
-
-def _iq_1b_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if iq_1b.is_1b_path(url.path):
-        reply = iq_1b.reply(handler, url, routes.iq_1b, handler.account)
-        if reply is not None:
-            raise reply
-
-
-def _iq_chat_any_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    _iq_chat_v2_request(handler, url, routes)
-    _iq_chat_request(handler, url, routes)
-
-
-def _iq_chat_v2_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if iq_chat_v2.is_v2_path(url.path):
-        reply = iq_chat_v2.reply(handler, url, routes.iq_chat_v2, handler.account)
-        if reply is not None:
-            raise reply
-
-
-def _iq_chat_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if iq_chat.is_chat_path(url.path):
-        reply = iq_chat.reply(handler, url, routes.iq_chat, handler.account)
-        if reply is not None:
-            raise reply
-
-
-def _iq_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if url.path.startswith(iq_routes.PREFIX + "/"):
-        reply = iq_routes.reply(handler, url, routes.iq, handler.account)
-        if reply is not None:
-            raise reply
-
-
-def _coverage_v2_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if not http_routes.is_coverage_v2_path(url.path):
-        return
-    if not routes.preview and handler.account is None:
-        body = {"error": "unauthorized", "message": "Sign in or configure --local-user."}
-        raise http_base.Reply(401, body, {"Cache-Control": "no-store"})
-    mode: Literal["preview", "local_user", "account"] = "preview"
-    if not routes.preview:
-        mode = "local_user" if handler.local_user_id is not None else "account"
-    reply = http_routes.reply(
-        handler, url, routes.coverage_v2, Principal(handler.account, mode), routes.coverage_gate
-    )
-    if reply is not None:
-        raise reply
-
-
-def _library_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
-    if preview:
-        return Principal(handler.account, "preview")
-    local = handler.local_user_id is not None or handler.accounts is None
-    return Principal(handler.account, "local_user" if local else "account")
-
-
-def _library_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if url.path not in {"/connected/library", "/connected/library/evidence"}:
-        return
-    if handler.command != "GET":
-        raise http_base.Reply(
-            405,
-            {"error": "method_not_allowed", "message": "Method not allowed."},
-            {"Allow": "GET", "Cache-Control": "no-store"},
-        )
-    principal = _library_principal(handler, preview=routes.preview)
-    library.check_principal(principal)
-    if url.path == "/connected/library/evidence":
-        raise library_evidence.evidence_reply_for_layout(handler._layout, url, principal)
-    sig_root = routes.signal.loop.root if routes.signal is not None else None
-    ctx = library.LibraryContext(
-        routes.market_desk,
-        sig_root,
-        routes.signal_reader,
-        routes.watchlists,
-        principal,
-        routes.preview,
-    )
-    raise _library_index(handler._layout, library_ctx=ctx)
-
-
-def _signal_companions_request(
-    handler: _SignalReplies, url: SplitResult, routes: _AppRoutes
-) -> None:
-    if not signal_companions.is_signal_companion_path(url.path):
-        return
-    if routes.preview or routes.signal is None:
-        raise http_base.refuse(404, "Signal companions are unavailable here.")
-    if handler.account is None:
-        body = {"error": "unauthorized", "message": "Sign in or configure --local-user."}
-        raise http_base.Reply(401, body, {"Cache-Control": "no-store"})
-    mode: Literal["local_user", "account"] = (
-        "local_user" if handler.local_user_id is not None else "account"
-    )
-    principal = Principal(handler.account, mode)
-    reply = signal_companions.reply(
-        handler,
-        url,
-        principal,
-        signal_companions.CompanionDeps(
-            handler._layout, watchlists=routes.watchlists, market_desk=routes.market_desk
-        ),
-    )
-    if reply is not None:
-        raise reply
 
 
 _PAGE_HEADERS = {

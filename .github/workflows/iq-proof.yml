@@ -26,6 +26,8 @@ on:
       - 'web/src/pages/connected/start/intake.ts'
       - 'web/src/pages/connected/report/overview/AnalystViewRow.tsx'
       - 'react_frontend/iq*.py'
+      - 'react_frontend/iq_evidence_tools/**'
+      - 'react_frontend/routes_notes.py'
       - 'src/deploy_workflow/iq/**'
       - '.github/workflows/iq-proof.yml'
 
@@ -174,6 +176,8 @@ jobs:
               web/src/pages/connected/{ConnectedApp.tsx,StartRun.tsx,start/intake.ts} \
               web/src/pages/connected/report/overview/AnalystViewRow.tsx \
               'react_frontend/iq*.py' \
+              react_frontend/iq_evidence_tools \
+              react_frontend/routes_notes.py \
               src/deploy_workflow/iq \
               .github/workflows/iq-proof.yml > "$tmp_diff"
             while IFS= read -r -d '' rel; do
