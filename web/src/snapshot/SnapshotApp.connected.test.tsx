@@ -72,7 +72,9 @@ function holdResponse(id: number, version: number) {
   });
   return {
     promise,
-    finish: () => resolve(Response.json({ id, version, run_digest: runDigest }, { status: 201 })),
+    finish: () => {
+      resolve(Response.json({ id, version, run_digest: runDigest }, { status: 201 }));
+    },
   };
 }
 
