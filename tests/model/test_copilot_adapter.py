@@ -843,6 +843,31 @@ def test_two_readable_usage_events_in_a_timeout_body_are_summed(rig: Rig) -> Non
     assert reply.usage is not None and reply.raw == body
 
 
+def _single_usage_timeout_reply(rig: Rig, finish_reason: str) -> tuple[AdapterReply, bytes]:
+    adapter = rig.make(text_script())
+    step = usage(finishReason=finish_reason, copilotUsage={"totalNanoAiu": 1000})
+    records = [event_record(SessionEvent.from_dict(step.event))]
+    body = dump_json(records).encode()
+    call_ = _Call(request(), DIGEST, 0, "medium", 0.0, 0.0, "r")
+    return adapter._timeout_reply(call_, body, body, "IdleTimeout", Redactor()), body
+
+
+@pytest.mark.parametrize("finish_reason", ["tool_calls", "tool_use"])
+def test_single_tool_finish_usage_in_a_timeout_body_is_sent_unknown(
+    rig: Rig, finish_reason: str
+) -> None:
+    reply, body = _single_usage_timeout_reply(rig, finish_reason)
+    assert reply.kind == "sent_unknown" and reply.usage is None and reply.billed_usd is None
+    assert reply.error_class == "IdleTimeout" and reply.raw == body
+
+
+def test_single_stop_usage_in_a_timeout_body_is_sent_usage(rig: Rig) -> None:
+    reply, body = _single_usage_timeout_reply(rig, "stop")
+    assert reply.kind == "sent_usage" and reply.error_class == "IdleTimeout"
+    assert reply.usage is not None and reply.billed_usd == Decimal("0.00000001")
+    assert reply.raw == body
+
+
 def test_f1b_a_second_usage_without_a_charge_is_sent_unknown(rig: Rig) -> None:
     script: list[Step] = [
         said(""),
