@@ -106,6 +106,7 @@ function yearOverridesEqual(
 function caseEqual(a: CaseAssumptions, b: CaseAssumptions): boolean {
   return (
     a.cashSweep === b.cashSweep &&
+    (a.capexMode ?? "percent") === (b.capexMode ?? "percent") &&
     deltaListsEqual(a.deltas, b.deltas) &&
     numberRecordsEqual(a.allDeltas, b.allDeltas) &&
     yearOverridesEqual(a.yearOverrides, b.yearOverrides)
@@ -178,6 +179,7 @@ function cloneCase(side: CaseAssumptions): CaseAssumptions {
     side.yearOverrides === undefined ? [] : Object.entries(side.yearOverrides)
   ) as [string, Readonly<Record<number, number>> | undefined][];
   return {
+    ...(side.capexMode === undefined ? {} : { capexMode: side.capexMode }),
     deltas: Object.fromEntries(
       deltaEntries
         .filter((pair): pair is [string, readonly number[]] => pair[1] !== undefined)
