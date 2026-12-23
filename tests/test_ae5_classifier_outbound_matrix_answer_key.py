@@ -421,7 +421,6 @@ def test_p2_11_sec_fetch_is_denied_alongside_web_search(
     assert denied(other) == set()
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-11")
 @pytest.mark.parametrize("consent", ["attach", "turn"])
 def test_p2_11_consent_elevates_every_sibling_in_one_transaction(
     deps: iq_chat.Deps, monkeypatch: pytest.MonkeyPatch, consent: str

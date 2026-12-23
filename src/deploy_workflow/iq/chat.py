@@ -12,6 +12,7 @@ from typing import Final, Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq.workbench_schema import has_table
 
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
@@ -532,17 +533,29 @@ def refuse_turn(
 
 
 def raise_label(db: sqlite3.Connection, session_id: str, *, now: datetime) -> bool:
-    """Raise the label once. The caller accounts for the enclosing request's revision."""
+    """Raise a chat and its Note siblings together, returning whether this chat changed."""
     at = utc_text(now)
     with _savepoint(db):
-        updated = db.execute(
-            "UPDATE sessions SET label = 'private' WHERE id = ? AND label = 'public'",
-            (session_id,),
-        )
-        if updated.rowcount == 0:
+        row = db.execute("SELECT idea_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if row is None:
             return False
-        _append_event(db, session_id, (None, "notice", "This chat is now private."), at)
-        return True
+        idea_id = row["idea_id"]
+        updated = db.execute(
+            "UPDATE sessions SET label = 'private' "
+            "WHERE label = 'public' AND (id = ? OR (idea_id IS NOT NULL AND idea_id = ?)) "
+            "RETURNING id",
+            (session_id, idea_id),
+        )
+        elevated = {row[0] for row in updated}
+        for elevated_id in sorted(elevated):
+            _append_event(db, elevated_id, (None, "notice", "This chat is now private."), at)
+        if idea_id is not None and has_table(db, "research_notes"):
+            db.execute(
+                """UPDATE research_notes SET mnpi_label = 'private', updated_at = ?
+                   WHERE idea_id = ? AND mnpi_label = 'public'""",
+                (at, idea_id),
+            )
+        return session_id in elevated
 
 
 def add_context(db: sqlite3.Connection, session_id: str, n: int) -> None:
@@ -710,6 +723,12 @@ def begin_send(
         if row is None:
             return False
         _record_authorisation(db, row)
+        if has_table(db, "step_holds"):
+            db.execute(
+                """UPDATE step_holds SET state = 'dispatched', updated_at = ?
+                   WHERE message_id = ? AND step_index = 1 AND state = 'reserved'""",
+                (at, message_id),
+            )
         message = _message(row)
         _state_event(db, message, session(db, message.session_id).rev, at)
         return True
