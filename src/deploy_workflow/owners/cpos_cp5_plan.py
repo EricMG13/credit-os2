@@ -21,6 +21,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP5_LAYER_HYBRID_BLOCK,
     TRANSPORT_RULES,
 )
+from deploy_workflow.storage_core.caps import admitted_run_ceiling
 
 __all__ = ["audited_estimate", "planned", "with_audits"]
 
@@ -113,7 +114,7 @@ def audited_estimate(
     figures = (rates.high if aid in elevated else rates.medium for aid, _ in audits)
     extra = sum((cost.quantize(cpos_custom.CENT, ROUND_HALF_UP) for cost in figures), Decimal(0))
     total = base.total + extra
-    cap = Decimal(PATHWAY_CAP_USD[run.pathway])
+    cap = admitted_run_ceiling(PATHWAY_CAP_USD[run.pathway], run.pathway)
     if total + base.hold > cap:
         raise refuse(
             f"CP-5 hybrid: the modules and {len(audits)} audits are estimated at USD {total} and "
@@ -123,7 +124,7 @@ def audited_estimate(
     if estimate is None:
         return None
     whole = int((total + base.hold).to_integral_value(ROUND_CEILING))
-    cap_whole = min(int(PATHWAY_CAP_USD["custom"]), whole)
+    cap_whole = int(admitted_run_ceiling(whole, "custom"))
     kind = "layer" if mode == "layer" else "module"
     targets = f"the one {kind}" if len(audits) == 1 else f"each of the {len(audits)} {kind}s"
     note = f"Includes an estimated cost for auditing {targets} it reviews."

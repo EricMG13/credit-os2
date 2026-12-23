@@ -40,7 +40,7 @@ from uuid import uuid4
 
 from pydantic import Field, TypeAdapter, ValidationInfo, model_validator
 
-from deploy_vii.contracts import PATHWAY_CAP_USD, Contract, Hash, PathwayId, Run, View
+from deploy_vii.contracts import Contract, Hash, PathwayId, Run, View
 from deploy_vii.execution import _read_existing_fd
 from deploy_vii.registry import (
     HybridMode,
@@ -131,6 +131,7 @@ from deploy_workflow.owners.cpos_writers import module_writers
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
+from deploy_workflow.storage_core.caps import admitted_run_ceiling, new_run_cap
 from deploy_workflow.workflow import WorkflowError, _put, _put_inside
 
 if TYPE_CHECKING:
@@ -352,6 +353,8 @@ class ComparisonPlan(Contract):
     def execution_budget(self) -> "ComparisonPlan":
         if self.execution == "live-provider":
             _require_pathway_cap(self.run.pathway, self.provider_cap_usd)
+            if self.provider_cap_usd > (cap := new_run_cap(self.run.pathway)):
+                raise ValueError(f"cpos_provider_cap: {self.run.pathway} has a cap of USD {cap}")
             if self.provider_cap_usd <= 0 or self.max_attempts != 1:
                 raise ValueError(
                     "Live mode needs a positive cap and one outer attempt; "
@@ -363,7 +366,7 @@ class ComparisonPlan(Contract):
 
 
 def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
-    ceiling = PATHWAY_CAP_USD[pathway]
+    ceiling = admitted_run_ceiling(cap, pathway)
     if cap > ceiling:
         raise ValueError(f"cpos_provider_cap: {pathway} has a ceiling of USD {ceiling}")
 

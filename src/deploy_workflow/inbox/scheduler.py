@@ -26,10 +26,10 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
-from typing import IO, Any, cast
+from typing import IO, Any
 
-from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow.accounts.analyst_names import (
     ANALYST_NAME_RULE,
     SUBMITTER_AT_MOST,
@@ -46,6 +46,7 @@ from deploy_workflow.model import run_lock
 from deploy_workflow.owners import cpos_custom, cpos_launch
 from deploy_workflow.run_start import public_sources, reference_portfolio, submissions
 from deploy_workflow.run_start.submissions import Answers
+from deploy_workflow.storage_core.caps import new_run_cap
 
 __all__ = ["MAX_QUEUED", "Scheduler", "Settings", "StartupRefused"]
 
@@ -88,6 +89,7 @@ class Settings:
     )
     submission_blocker: Callable[[Path, Answers, str], str] | None = None
     publish_on_start: bool = True
+    host_private_dir: Path | None = None
 
 
 def _local_now() -> datetime:
@@ -288,12 +290,16 @@ class Scheduler:
 
     @staticmethod
     def _cap_is_approved(record: Record) -> bool:
-        """Whether the record's cap is one its pathway allows. A custom run's cap is the one its
-        summary issued (the digest binds it, so an edited cap fails the comparison); every preset's
-        is the table's."""
+        """Check the ruled bounds; the approval digest checks the exact pinned amount."""
         if record.pathway == submissions.CUSTOM:
             return submissions.custom_cap_ok(record.cap)
-        return record.cap == str(PATHWAY_CAP_USD[cast(PathwayId, record.pathway)])
+        if not record.cap:
+            return False
+        try:
+            runs.cap_of(record)
+        except ValueError:
+            return False
+        return True
 
     def _submission_approval_digest(self, record: Record, folder: Path) -> str:
         try:
@@ -319,15 +325,17 @@ class Scheduler:
                 if pathway != record.pathway or not self._cap_is_approved(record):
                     return ""
             submissions.refuse_filed_elsewhere(self.layout, answers)
-            source_digest = (
-                submissions.folder_digest(folder, answers)
-                if record.preset_modules is None
-                else submissions.folder_digest(
-                    folder,
-                    answers,
-                    preset_modules=record.preset_modules,
-                )
-            )
+            options: submissions.FolderDigestOptions = {}
+            if record.preset_modules is not None:
+                options["preset_modules"] = record.preset_modules
+            if (
+                record.config
+                and record.pathway != submissions.CUSTOM
+                and record.cap
+                and record.cap != str(submissions.legacy_folder_cap(record.pathway))
+            ):
+                options["cap"] = record.cap
+            source_digest = submissions.folder_digest(folder, answers, **options)
             value = submissions.bound(source_digest, record.prior)
             if record.pathway == submissions.CUSTOM:
                 return submissions.bound_cap(value, record.cap)
@@ -371,6 +379,13 @@ class Scheduler:
             raise submissions.Refused("this submission was already accepted by another account")
         return record
 
+    def new_run_cap(self, pathway: str) -> Decimal:
+        return new_run_cap(
+            pathway,
+            host_private_dir=self.settings.host_private_dir,
+            shared_root=self.layout.root,
+        )
+
     def issue_summary(
         self,
         sid: str,
@@ -378,7 +393,9 @@ class Scheduler:
         actor: submissions.RunActor | None = None,
     ) -> dict[str, Any]:
         """Issue an approved summary; acceptance synchronizes against sealing the draft."""
-        summary = submissions.summary(self.layout, sid, answers, actor)
+        summary = submissions.summary(
+            self.layout, sid, answers, actor, host_private_dir=self.settings.host_private_dir
+        )
         if self.settings.submission_blocker and summary.get("digest"):
             files = submissions.files_folder(self.layout, sid)
             if reason := self.settings.submission_blocker(files, answers, summary["prior_choice"]):
@@ -742,12 +759,16 @@ class Scheduler:
         approval = submissions.issued_approval(self.layout, sid)
         self._check_approval_actor(approval, actor)
         context = answers["context"]
-        custom = context["run"]["pathway"] == submissions.CUSTOM
-        cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
+        pathway = context["run"]["pathway"]
+        new_cap = self.new_run_cap(pathway)
+        custom = pathway == submissions.CUSTOM
+        cap = approval.cap if custom else str(new_cap)
         if custom and not submissions.custom_cap_ok(approval.cap):
             raise submissions.CostRefused(
                 "the run's cap is not the one the summary showed; review the summary again"
             )
+        if custom and Decimal(cap) > new_cap:
+            raise submissions.CapChanged(submissions.CAP_CHANGED, str(new_cap))
         # Report an obsolete cap before checking the roster pin. Older summaries can lack both.
         if approval.digest and approval.cap != cap:
             raise submissions.CapChanged(submissions.CAP_CHANGED, cap)
@@ -764,6 +785,7 @@ class Scheduler:
                 sid,
                 answers,
                 preset_modules=approval.preset_modules,
+                cap=None if custom else cap,
             ),
             approval.prior,
         )

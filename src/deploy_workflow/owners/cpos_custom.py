@@ -15,10 +15,11 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
-from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD
+from deploy_vii.contracts import MODULE_ESTIMATE_USD
 from deploy_vii.registry import dependencies, modules, plan
 from deploy_workflow.credit_os_chips import MODULE_NAMES
 from deploy_workflow.owners.cpos_launch_methods import PHASES, complete_phases
+from deploy_workflow.storage_core.caps import new_run_cap
 
 SOURCE_REASON = "Every run needs the source register and the financial base."
 CP8_REASON = "Compares this run with the earlier run named in this summary."
@@ -181,5 +182,5 @@ def estimate(
             )
         )
     total = sum((row.figure for row in rows), Decimal(0))
-    cap = min(int(PATHWAY_CAP_USD["custom"]), int((total + hold).to_integral_value(ROUND_CEILING)))
+    cap = min(int(new_run_cap("custom")), int((total + hold).to_integral_value(ROUND_CEILING)))
     return Estimate(tuple(rows), total, _round(hold), cap)
