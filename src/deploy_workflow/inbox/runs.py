@@ -557,7 +557,7 @@ def command(
     return argv
 
 
-def start(  # noqa: PLR0913 - host-only dirs passed for AE-8 isolation
+def start(
     layout: Layout,
     record: Record,
     argv: Sequence[str],
