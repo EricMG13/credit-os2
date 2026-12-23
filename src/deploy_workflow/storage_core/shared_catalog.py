@@ -86,4 +86,4 @@ def open_shared_catalog(folder: Path, *, read_only: bool = False) -> sqlite3.Con
         folder.mkdir(parents=True, exist_ok=True)
     path = folder / SHARED_CATALOG_FILE
     _check_database_paths(path)
-    return _open_sqlite(path, _DDL, SHARED_CATALOG_SCHEMA_VERSION, _TABLES, read_only=read_only)
+    return _open_sqlite(path, (SHARED_CATALOG_SCHEMA_VERSION, _DDL), _TABLES, read_only=read_only)

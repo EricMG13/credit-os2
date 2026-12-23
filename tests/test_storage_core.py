@@ -308,6 +308,14 @@ def test_private_schema_constraints_and_reopen(tmp_path: Path) -> None:
         assert db.execute("SELECT id FROM deliv_revisions").fetchall() == [("v1",)]
 
 
+def test_host_private_refuses_missing_immutability_trigger(tmp_path: Path) -> None:
+    folder = tmp_path / "private"
+    with closing(open_host_private(folder)) as db, db:
+        db.execute("DROP TRIGGER adm_audit_log_no_update")
+    with pytest.raises(StoreError, match="missing required triggers"):
+        open_host_private(folder).close()
+
+
 def test_note_publication_receipts_are_immutable(tmp_path: Path) -> None:
     with closing(open_host_private(tmp_path / "private")) as db, db:
         db.execute("INSERT INTO note_publications (note_id, published_at) VALUES (12, 'now')")

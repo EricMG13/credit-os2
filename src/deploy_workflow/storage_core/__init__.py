@@ -87,25 +87,26 @@ def _retry_locked[T](action: Callable[[], T]) -> T:
 
 def _open_sqlite(
     path: Path,
-    ddl: tuple[str, ...],
-    version: int,
+    versioned_ddl: tuple[int, tuple[str, ...]],
     tables: frozenset[str],
     *,
+    triggers: frozenset[str] = frozenset(),
     read_only: bool = False,
 ) -> sqlite3.Connection:
+    version, ddl = versioned_ddl
     mode = "ro" if read_only else "rwc"
     try:
         db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=_BUSY_SECONDS)
         try:
             db.execute("PRAGMA foreign_keys = ON")
-            initialized = _retry_locked(lambda: _inspect_schema(db, version, tables))
+            initialized = _retry_locked(lambda: _inspect_schema(db, version, tables, triggers))
             if read_only:
                 if not initialized:
                     raise StoreError("The storage database is uninitialized.")
             else:
                 _enable_wal(db)
                 if not initialized:
-                    _initialize(db, ddl, version, tables)
+                    _initialize(db, ddl, version, tables, triggers)
         except BaseException:
             db.close()
             raise
@@ -118,7 +119,9 @@ def _open_sqlite(
     return db
 
 
-def _inspect_schema(db: sqlite3.Connection, version: int, tables: frozenset[str]) -> bool:
+def _inspect_schema(
+    db: sqlite3.Connection, version: int, tables: frozenset[str], triggers: frozenset[str]
+) -> bool:
     # Read the version and object list in the same SQLite snapshot during concurrent creation.
     rows = db.execute(
         "SELECT user_version, type, name FROM pragma_user_version() LEFT JOIN sqlite_schema ON TRUE"
@@ -130,6 +133,9 @@ def _inspect_schema(db: sqlite3.Connection, version: int, tables: frozenset[str]
     installed = {name for _, kind, name in rows if kind == "table"}
     if not tables <= installed or "schema_meta" not in installed:
         raise StoreError("The storage database schema is incomplete.")
+    installed_triggers = {name for _, kind, name in rows if kind == "trigger"}
+    if not triggers <= installed_triggers:
+        raise StoreError("The storage database schema is missing required triggers.")
     row = db.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
     if row != (str(version),):
         raise StoreError("Storage schema version is unsupported.")
@@ -145,11 +151,15 @@ def _enable_wal(db: sqlite3.Connection) -> None:
 
 
 def _initialize(
-    db: sqlite3.Connection, ddl: tuple[str, ...], version: int, tables: frozenset[str]
+    db: sqlite3.Connection,
+    ddl: tuple[str, ...],
+    version: int,
+    tables: frozenset[str],
+    triggers: frozenset[str],
 ) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if _inspect_schema(db, version, tables):
+        if _inspect_schema(db, version, tables, triggers):
             return  # Another opener initialized the database before we got the lock.
         db.execute(
             "CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID"

@@ -35,7 +35,7 @@ DDL: tuple[str, ...] = (
                  ELSE 0 END
         ),
         cleared_by INTEGER,
-        cleared_reason TEXT,
+        cleared_reason TEXT CHECK (cleared_reason IS NULL OR length(trim(cleared_reason)) > 0),
         scanned_at TEXT NOT NULL,
         CHECK ((cleared_by IS NULL) = (cleared_reason IS NULL)),
         CHECK (scan_status <> 'marker_hit' OR cleared_by IS NULL)

@@ -219,3 +219,9 @@ def test_attachment_scan_validates_status_markers_and_clearance(
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         db.execute(insert_scan, (status, markers, *clearance))
     db.execute(insert_scan, ("partial_ocr", "[]", 2, "audited"))
+
+
+def test_attachment_scan_rejects_blank_clearance(db: sqlite3.Connection, note_file: None) -> None:
+    insert_scan = "INSERT INTO note_file_scans VALUES (7, 12, 'partial_ocr', '[]', 2, ?, 'now')"
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        db.execute(insert_scan, ("   ",))

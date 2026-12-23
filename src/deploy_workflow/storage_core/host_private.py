@@ -20,6 +20,16 @@ _TABLES = frozenset(
     "deliv_revisions note_links note_publications stale_note_events private_lib_facts "
     "fts_notes fts_private_passages adm_metrics_proj".split()
 )
+_TRIGGERS = frozenset(
+    (
+        "adm_audit_log_no_update",
+        "adm_audit_log_no_delete",
+        "adm_audit_log_no_replace",
+        "note_publications_no_update",
+        "note_publications_no_delete",
+        "note_publications_no_replace",
+    )
+)
 _ACL_ATTRIBUTES = {"system.posix_acl_access", "system.posix_acl_default"}
 
 _DDL = (
@@ -263,4 +273,4 @@ def open_host_private(folder: Path, *, shared_root: Path | None = None) -> sqlit
     _check_database_paths(path)
     if os.name == "posix":
         _prepare_private_file(folder, path)
-    return _open_sqlite(path, _DDL, HOST_PRIVATE_SCHEMA_VERSION, _TABLES)
+    return _open_sqlite(path, (HOST_PRIVATE_SCHEMA_VERSION, _DDL), _TABLES, triggers=_TRIGGERS)
