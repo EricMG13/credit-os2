@@ -1143,6 +1143,7 @@ def _sector_rv_check(  # noqa: PLR0913 - explicit run and refresher inputs
                 as_of=run.as_of.isoformat(),
                 case_kind=run.case_kind,
                 refresher=rv_refresher,
+                issuer_name=run.issuer_name,
             )
         else:
             configured = (

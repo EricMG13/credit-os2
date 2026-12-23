@@ -322,7 +322,6 @@ def test_the_loans_fixture_is_read_as_a_formula_bearing_book(tmp_path: Path) -> 
     assert book.formula_cells == tuple(f"Loans!{MID_YTM}{row}" for row in LOAN_ROWS)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-15a")
 def test_deployment_profile_has_each_section_and_no_secret() -> None:
     assert PROFILE.is_file()
     text = PROFILE.read_text(encoding="utf-8")
@@ -334,7 +333,6 @@ def test_deployment_profile_has_each_section_and_no_secret() -> None:
         assert re.fullmatch(r"[A-Z][A-Z0-9_]*", value), "name the environment variable only"
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-15a")
 def test_synthetic_refresher_command_refreshes_a_loans_book(tmp_path: Path) -> None:
     assert REFRESHER.is_file()
     assert [*REFRESHER.parent.rglob("*.xlsx"), *PROFILE.parent.rglob("*.xlsx")] == []
@@ -345,7 +343,6 @@ def test_synthetic_refresher_command_refreshes_a_loans_book(tmp_path: Path) -> N
     assert receipt.snapshot_sha256 not in (None, receipt.original_sha256)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-15a")
 @pytest.mark.parametrize("stray", [False, True], ids=["requested-rows", "one-row-too-many"])
 def test_d437_loans_refresh_is_row_selective(tmp_path: Path, stray: bool) -> None:
     refresher = _RowRefresher(tmp_path, stray=stray)
