@@ -88,19 +88,24 @@ def test_moved_http_routes_keep_get_anchors() -> None:
     assert f"http:GET {source_path}" in anchors
     assert f"http:ANY {source_path}" not in anchors
 
-    for domain, paths in {
-        "admin": ("/auth/me",),
-        "coverage": ("/connected/library", "/connected/library/evidence"),
-        "deliverables": (
-            "/connected/coverage",
-            "/connected/reports",
-            "/connected/report/",
-            "/connected/report/{var}",
-        ),
-    }.items():
+    expected_anchors = {
+        "admin": {
+            "http:GET /auth/me",
+            "http:GET /admin/api/spend",
+            "http:PUT /admin/api/caps/",
+        },
+        "coverage": {"http:GET /connected/library", "http:GET /connected/library/evidence"},
+        "deliverables": {
+            "http:GET /connected/coverage",
+            "http:GET /connected/reports",
+            "http:GET /connected/report/",
+            "http:GET /connected/report/{var}",
+        },
+    }
+    for domain, expected in expected_anchors.items():
         source = f"http react_frontend/routes_{domain}.py"
         found = {row["anchor"] for row in rows if source in row["sources"]}
-        assert found == {f"http:GET {path}" for path in paths}
+        assert found == expected
 
 
 def test_server_composition_exports() -> None:

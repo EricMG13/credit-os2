@@ -29,7 +29,11 @@ from deploy_workflow import (
 )
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
-from deploy_workflow.accounts.cost_visibility import may_see_costs, without_costs
+from deploy_workflow.accounts.cost_visibility import (
+    may_see_costs,
+    strip_working_route_spend,
+    without_costs,
+)
 from deploy_workflow.accounts.office import (
     ACCOUNTS_DIR_ENV,
     PUBLIC_ORIGIN_ENV,
@@ -82,6 +86,7 @@ from . import (
     market,
     market_match,
     pathway_profile,
+    routes_admin,
     screens,
     signal_host,
     sources,
@@ -383,6 +388,11 @@ class _SignalReplies(service.Handler):
 
     def check_origin(self) -> None:
         super().check_origin()
+        path = self._safe_request_target(self.path)
+        if (path == routes_admin.SPEND_PATH or path.startswith(routes_admin.CAP_PREFIX)) and (
+            self.auth_routes is None or self.local_user_id is not None
+        ):
+            raise http_base.refuse(403, "auth_required")
         if self.local_user_id is not None and self.accounts is not None:
             if getattr(self.server, "origin_scheme", "http") != "http" or not _is_loopback_peer(
                 self.client_address[0]
@@ -526,7 +536,11 @@ def _other_method(
 
 def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
     path = urlsplit(handler.path).path
-    if watchlist_routes.is_watchlist_path(path):
+    if path.startswith(routes_admin.CAP_PREFIX):
+        handler.serve_request(
+            lambda url: routes_admin.cap_request(handler, url, read_only=routes.preview)
+        )
+    elif watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
     elif iq_1b.is_1b_path(path):
         handler.serve_request(lambda url: _iq_1b_request(handler, url, routes))
@@ -543,6 +557,10 @@ def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
+    if path == routes_admin.SPEND_PATH:
+        chats = routes.iq_chat.store if isinstance(routes.iq_chat, iq_chat.Deps) else None
+        signal_root = routes.signal.loop.root if routes.signal is not None else None
+        raise routes_admin.spend_request(handler, chats, signal_root)
     _watchlists_request(handler, url, routes)
     _iq_1b_request(handler, url, routes)
     _iq_chat_v2_request(handler, url, routes)
@@ -593,6 +611,42 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         raise http_base.Reply(404, routes.page, _PAGE_HEADERS)
 
 
+def _working_json_reply(reply: http_base.Reply, *, path: str = "") -> http_base.Reply:
+    if not isinstance(reply.body, bytes):
+        clean = strip_working_route_spend(reply.body)
+        return http_base.Reply(reply.status, clean, reply.headers, cookies=reply.cookies)
+    content_type = next(
+        (value for key, value in reply.headers.items() if key.lower() == "content-type"), ""
+    )
+    if content_type.split(";", 1)[0].strip().lower() != "application/json":
+        return reply
+    try:
+        value = json.loads(reply.body, parse_constant=routes_admin._reject_json_constant)
+        clean = strip_working_route_spend(value)
+        if clean == value:
+            return reply
+        body = json.dumps(clean, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, RecursionError) as error:
+        # A library file may be downloaded for inspection even if it cannot be parsed.
+        if path.startswith(service._DOWNLOADS) and isinstance(
+            error, (json.JSONDecodeError, UnicodeDecodeError)
+        ):
+            return reply
+        logging.getLogger(__name__).warning("Could not sanitize an encoded working JSON reply")
+        return http_base.Reply(500, {"error": http_base.FAILED}, cookies=reply.cookies)
+    return http_base.Reply(reply.status, body, reply.headers, cookies=reply.cookies)
+
+
+def _prepare_reply(handler: _SignalReplies, reply: http_base.Reply) -> http_base.Reply:
+    path = handler._safe_request_target(handler.path)
+    if handler.command != "GET" or path != routes_admin.SPEND_PATH:
+        reply = _working_json_reply(reply, path=path)
+    renewed, handler.renewed = handler.renewed, None  # taken once: an error reply never renews
+    if renewed is not None and handler.accounts is not None and reply.status < 500:
+        reply = with_renewal(handler, reply, renewed, handler.accounts)
+    return reply
+
+
 def _handler(
     routes: _AppRoutes,
     *,
@@ -611,9 +665,7 @@ def _handler(
             return may_see_costs(self.accounts, self.account)
 
         def send_reply(self, reply: http_base.Reply) -> None:
-            renewed, self.renewed = self.renewed, None  # taken once: an error reply never renews
-            if renewed is not None and self.accounts is not None and reply.status < 500:
-                reply = with_renewal(self, reply, renewed, self.accounts)
+            reply = _prepare_reply(self, reply)
             if isinstance(reply.body, bytes):
                 body, headers = reply.body, dict(reply.headers)
             else:

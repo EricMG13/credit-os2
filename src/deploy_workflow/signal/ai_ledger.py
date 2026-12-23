@@ -443,6 +443,27 @@ def totals(db: sqlite3.Connection, month: str) -> Month:
     )
 
 
+@dataclass(frozen=True)
+class MonthBreakdown:
+    """The display-only USD split for the Admin spend projection."""
+
+    settled_usd: Decimal
+    held_usd: Decimal
+    unknown_usd: Decimal
+
+
+def month_breakdown(db: sqlite3.Connection, month: str) -> MonthBreakdown:
+    """Split settled charges, open holds and unknown reservations in one ledger read."""
+    rows = db.execute(
+        "SELECT status, reserved_usd, settled_usd FROM ai_usage WHERE month=?", (month,)
+    ).fetchall()
+    return MonthBreakdown(
+        exact_sum(_amount(row["settled_usd"]) for row in rows if row["status"] == "settled"),
+        exact_sum(_amount(row["reserved_usd"]) for row in rows if row["status"] == "open"),
+        exact_sum(_amount(row["reserved_usd"]) for row in rows if row["status"] == "unknown"),
+    )
+
+
 def _expire(db: sqlite3.Connection, now: datetime, bound: timedelta = STALE_AFTER) -> int:
     """Inside the caller's write transaction: every open reservation older than `bound` becomes a
     call of unknown cost (counted in full), and the pass is switched off. Returns how many."""
