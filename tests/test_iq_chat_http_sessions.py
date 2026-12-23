@@ -288,7 +288,18 @@ def test_1a_9_who_may_read_a_session(session_service: Callable[..., Case]) -> No
     admin2 = case.sessions["admin2"][0]
     expected_name = accounts.effective_analyst_name(admin2) or admin2.display_name
     owner_st, owner_payload, _ = case.call("GET", f"/sessions/{sid}", who="admin")
-    owner_keys = {"adminReads", "title", "capabilities", "memoryNotice", "queued", "toolEvents"}
+    owner_keys = {
+        "adminReads",
+        "title",
+        "capabilities",
+        "memoryNotice",
+        "queued",
+        "toolEvents",
+        "ideaId",
+        "cosDefault",
+        "webLocked",
+        "webLockReason",
+    }
     assert owner_st == 200 and set(owner_payload) == expected_keys | owner_keys
     assert [m["draft"] for m in owner_payload["messages"]] == [False, True]
     cites_exp = [{"source": "P2", "run": "P2", "asOf": "2026-12-01", "fileId": None}]

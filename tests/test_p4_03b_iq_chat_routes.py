@@ -126,23 +126,32 @@ def test_private_label_locks_web_after_clean_upload(files_service: Callable[...,
     assert (loaded["webLocked"], loaded["webLockReason"]) == (True, "private_session")
 
 
+@pytest.mark.parametrize(
+    ("linked_to_note", "lock_reason"),
+    [(False, "attachment_scan_not_recorded"), (True, None)],
+    ids=["legacy-locked", "note-unlocked"],
+)
 def test_attach_shortcut_binds_active_session_file_in_turn(
     files_service: Callable[..., Case],
+    linked_to_note: bool,
+    lock_reason: str | None,
 ) -> None:
     case, sid = http_files._boot(files_service)
+    if linked_to_note:
+        sid = _linked_session(case, "ideaId", _new_note(case))
     headers = http_files._std_headers({"X-IQ-File-Name": "deal%20terms.txt"})
     status, uploaded, raw = http_files._upload(case.clients["admin"], sid, b"terms", headers)
     assert status == 201 and uploaded is not None, raw
+    assert uploaded["webLocked"] is (lock_reason is not None)
+    assert uploaded["webLockReason"] == lock_reason
     endpoint = f"/sessions/{sid}/messages"
     status, error, _ = case.call(
         "POST", endpoint, {"text": "/attach other.txt", "rev": 2}, who="admin"
     )
     assert status == 400 and error["error"] == "attachment_not_found"
     text = '/attach "deal terms.txt"\nSummarize pricing.'
-    status, sent, raw = case.call(
-        "POST", endpoint, {"text": text, "rev": 2, "cosEnabled": False, "webEnabled": True},
-        who="admin",
-    )
+    body = {"text": text, "rev": 2, "cosEnabled": False, "webEnabled": True}
+    status, sent, raw = case.call("POST", endpoint, body, who="admin")
     assert status == 202, raw
     with ChatStore(case.folder).read() as db:
         row = db.execute(
@@ -154,7 +163,10 @@ def test_attach_shortcut_binds_active_session_file_in_turn(
         tool_settings = db.execute(
             "SELECT value FROM meta WHERE key = ?", (f"chat_turn_tools:{sent['messageId']}",)
         ).fetchone()
-        assert tool_settings is not None and json.loads(tool_settings[0]) == [False, True]
+        assert tool_settings is not None
+        cos_enabled, web_enabled = json.loads(tool_settings[0])
+        assert cos_enabled is False
+        assert web_enabled is (lock_reason is None)
 
 
 def test_extra_tools_require_witness_and_admin_toggle(

@@ -218,6 +218,9 @@ def test_a_private_file_on_a_public_session(files_service: Callable[..., Case]) 
         "mark": "private",
         "state": "attached",
         "rev": 2,
+        "scanStatus": "clean",
+        "webLocked": True,
+        "webLockReason": "private_session",
     }
     sess_st, sess, _ = case.call("GET", f"/sessions/{sid}", who="admin")
     assert sess_st == 200 and sess["label"] == "private" and sess["rev"] == 2
@@ -279,6 +282,9 @@ def test_a_replacement_over_http(files_service: Callable[..., Case]) -> None:
         "mark": "public",
         "state": "attached",
         "rev": rev_before + 1,
+        "scanStatus": "clean",
+        "webLocked": True,
+        "webLockReason": "attachment_scan_not_recorded",
     }
 
     sess_st, sess, _ = case.call("GET", f"/sessions/{sid}", who="admin")

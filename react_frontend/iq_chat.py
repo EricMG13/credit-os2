@@ -119,7 +119,6 @@ _ADMIN_HOLD_SETTLE_ROUTE = re.compile(r"/admin/holds/([^/]+)/settle")
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
         "invalid_request": (400, "Invalid request."),
-        "attachment_not_found": (400, "Select one current attachment from this chat."),
         "unknown_topic": (400, "Unknown topic."),
         "unmarked": (400, "The file needs a public or private mark."),
         "mark_lowered": (400, "A private file cannot be replaced by a public one."),
@@ -151,6 +150,7 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
 
 _EXTRA_CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
+        "attachment_not_found": (400, "Select one current attachment from this chat."),
         "unauthorized": (401, "Sign in first."),
         "body_length_required": (411, "A request body needs Content-Length."),
         "body_too_large": (413, "A request body is at most 64 KiB."),
@@ -821,9 +821,10 @@ def _send_in_tx(
     if isinstance(result, Sent):
         turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
         # The existing meta table keeps turn options separate from the frozen turn-input schema.
-        tool_settings = json.dumps([body.cos_enabled, body.web_enabled])
+        effective_web = body.web_enabled and web_lock_reason(db, found.id) is None
+        tool_settings = json.dumps([body.cos_enabled, effective_web])
         db.execute(
-            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
             (f"chat_turn_tools:{result.answer.id}", tool_settings),
         )
         _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)

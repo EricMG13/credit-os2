@@ -45,7 +45,15 @@ _OWNER_DETAIL_BASE = frozenset(
     {"id", "label", "state", "rev", "lastSeq", "messages", "files", "budget", "adminReads"}
 )
 _OWNER_DETAIL_KEYS = _OWNER_DETAIL_BASE | {"title", "capabilities"}
-_OWNER_DETAIL_ALLOWED = _OWNER_DETAIL_KEYS | {"toolEvents", "memoryNotice", "queued"}
+_OWNER_DETAIL_ALLOWED = _OWNER_DETAIL_KEYS | {
+    "toolEvents",
+    "memoryNotice",
+    "queued",
+    "ideaId",
+    "cosDefault",
+    "webLocked",
+    "webLockReason",
+}
 
 
 def _make_factory(

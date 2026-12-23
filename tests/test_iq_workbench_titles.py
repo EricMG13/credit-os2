@@ -182,6 +182,10 @@ def test_owner_title_and_capabilities_stay_out_of_admin_audit(
         "toolEvents",
         "memoryNotice",
         "queued",
+        "ideaId",
+        "cosDefault",
+        "webLocked",
+        "webLockReason",
     }
     assert detail["toolEvents"] == []
     assert detail["capabilities"] == {"fork": False, "memory": True, "queue": True}

@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, TypedDict, Unpack, cast
+from typing import Any, cast
 from urllib.parse import SplitResult, parse_qs, quote
 from uuid import uuid4
 
@@ -223,7 +223,9 @@ class _OutboundTools:
                 web_search.SearchRefused,
                 sec_fetch.SecRefused,
                 sec_fetch.NameTaken,
-            ):
+            ) as error:
+                code = "name_taken" if isinstance(error, sec_fetch.NameTaken) else error.code
+                _LOG.warning("IQ outbound tool refused (%s).", code)
                 return _UNAVAILABLE
         return chat.Labelled(json.dumps({"filing": filing.origin.as_json()}), filing.label)
 
@@ -254,23 +256,16 @@ class _OutboundTools:
         )
 
 
-class _ToolDatabase(TypedDict, total=False):
-    iq_db_path: Path | None
-
-
-def build_p4_extra_tools(
+def build_p4_extra_tools(  # noqa: PLR0913 - signature fixed for RUN-10b
     *,
     layout: Layout,
     open_library_ro: Callable[[Layout], sqlite3.Connection],
     admitted_filter: Callable[[Layout], admission.AdmissionFilter],
     shared_catalog_dir: Path | None,
     host_private_dir: Path | None,
-    **database: Unpack[_ToolDatabase],
+    iq_db_path: Path | None = None,
 ) -> tuple[runner.Tool, ...]:
     """Build COS evidence tools and the independently gated sandbox and outbound tools."""
-    iq_db_path = database.pop("iq_db_path", None)
-    if database:
-        raise TypeError("Unexpected extra tool database option.")
     deps = iq_evidence_tools.EvidenceToolDeps(
         layout, open_library_ro, admitted_filter, shared_catalog_dir, host_private_dir
     )
