@@ -304,7 +304,6 @@ def test_seeded_vendor_email_is_linked_to_the_note_issuer(
     assert stored == [("vendor_email", int(ai_permitted), 1, summary, _ISSUER)]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14a")
 @pytest.mark.parametrize("stated_value", ["3.1", "4.2"], ids=["value", "display-only"])
 def test_tampered_cited_pill_blocks_publication(stated_value: str) -> None:
     genuine = _cited("c1", _PRIMARY_RUN)
@@ -314,7 +313,6 @@ def test_tampered_cited_pill_blocks_publication(stated_value: str) -> None:
     assert ("provenance_mismatch", "c1") in tampered.reasons
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14a")
 @pytest.mark.parametrize(
     ("prose", "figure"),
     [("Net leverage is 3.1x", "3.1x"), ("Management targets ~3.5x by 2028", "~3.5x")],
@@ -328,7 +326,6 @@ def test_unpilled_figure_publishes_with_the_unchecked_badge(prose: str, figure: 
     assert figure in {subject for _, subject in verdict.advisories}
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14a")
 def test_analyst_override_publishes_with_its_baseline_and_an_advisory() -> None:
     statement = "Net leverage 3.9x (Model baseline: 4.2x)"
     verdict = _verdict(_sheet(claims.Accepted("a1", statement, _ANALYST)))
@@ -337,7 +334,6 @@ def test_analyst_override_publishes_with_its_baseline_and_an_advisory() -> None:
     assert "a1" in {subject for _, subject in verdict.advisories}
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14a")
 def test_cross_issuer_operations_compute_from_exact_operands() -> None:
     first, second = _operand(_PRIMARY_RUN, "numerator"), _operand(_PEER_RUN, "denominator")
     output = _output_of("ratio", first, second)
@@ -353,7 +349,6 @@ def test_cross_issuer_operations_compute_from_exact_operands() -> None:
     assert difference.compute((first.value, second.value)) == Decimal("0.4")
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14a")
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
@@ -367,7 +362,6 @@ def test_cross_issuer_ratio_refuses_unusable_operands(change: dict[str, Any], re
     assert _output_of("ratio", _operand(_PRIMARY_RUN, "numerator"), denominator) == reason
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14a")
 @pytest.mark.parametrize(("result", "blocked"), [("1.1053", False), ("1.2053", True)])
 def test_derived_cross_issuer_pill_is_recomputed(result: str, blocked: bool) -> None:
     operands = _operand(_PRIMARY_RUN, "numerator"), _operand(_PEER_RUN, "denominator")
