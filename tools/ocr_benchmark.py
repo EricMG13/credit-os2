@@ -18,6 +18,7 @@ from typing import Any
 
 from pypdf import PageObject, PdfReader
 
+from deploy_vii.pdf_text import pypdf_reader_context
 from deploy_vii.preparation import (
     PLAIN_HEADER,
     _alnum,
@@ -166,7 +167,8 @@ def verify_priority1_pdf(pdf_path: Path) -> dict[str, Any]:
     full_pages = handoff_read_pages(pdf_path.name, raw)
     read_pages_seconds = time.perf_counter() - t1
 
-    reader = PdfReader(io.BytesIO(raw))
+    with pypdf_reader_context():
+        reader = PdfReader(io.BytesIO(raw))
     pages = list(reader.pages)
     form_xobject_pages = sum(1 for page in pages if _has_form_xobject(page))
 
