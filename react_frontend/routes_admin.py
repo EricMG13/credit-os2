@@ -517,22 +517,27 @@ def handle_admin_step_hold_settle_post(
         try:
             step, usd, reason, at = _step_settlement_input(step_hold_id, payload, account.id, now)
         except (ValueError, InvalidOperation, OverflowError):
-            return 400, {"error": "invalid_step_settlement"}
+            raise http_base.refuse(400, "invalid_step_settlement") from None
         if iq_db_path is None or not iq_db_path.is_file():
             raise http_base.refuse(501, "iq_step_settlement_unavailable")
         with install.connect(iq_db_path.absolute()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
+                raise http_base.refuse(501, "iq_step_settlement_unavailable")
             Spend().admin_settle_step(db, step, usd, actor_id=account.id, reason=reason, now=at)
     except http_base.Reply as denied:
         return denied.status, denied.body
     except chat.Missing:
         return 404, {"error": "step_hold_not_found"}
-    except (account_store.StoreError, OSError, sqlite3.Error) as error:
+    except account_store.StoreError as error:
         _LOG.warning("IQ step settlement unavailable (%s)", type(error).__name__)
         return 501, {"error": "iq_step_settlement_unavailable"}
-    except ValueError:
+    except (sqlite3.IntegrityError, ValueError):
         return 409, {"error": "step_settlement_conflict"}
-    return 200, {"settled": True, "step_hold_id": step_hold_id, "usd": str(usd)}
+    except (OSError, sqlite3.Error) as error:
+        _LOG.warning("IQ step settlement unavailable (%s)", type(error).__name__)
+        return 503, {"error": "iq_step_settlement_unavailable"}
+    return 200, {"settled": True, "step_hold_id": step_hold_id, "usd": money_text(usd.copy_abs())}
 
 
 def _bounded_cap(value: object, ceiling: int) -> Decimal:

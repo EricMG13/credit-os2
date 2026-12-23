@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
+from uuid import uuid4
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import LOCAL_IDENTITY_KEY, Account
@@ -23,11 +25,11 @@ from deploy_workflow.storage_core.identity import (
     list_unmatched_candidates,
 )
 from deploy_workflow.storage_core.protocols import StoreError
-from tools import backup_stores
 
 from .coverage_engine.authz import Principal
 
 _LOG = logging.getLogger(__name__)
+_MAINTENANCE_LOCK = threading.Lock()
 _MAX_APPROVAL_BODY = 16 * 1024
 _SQLITE_MAX_ID = (1 << 63) - 1
 _STORES = (
@@ -42,7 +44,9 @@ _STORES = (
     "shared_catalog.db",
 )
 _STORE_STATUSES = {"healthy", "unavailable", "not_configured", "degraded"}
-_FORBIDDEN_COPY = re.compile(r"usd|spend|spent|\b(?:caps?|costs?|prices?)\b", re.IGNORECASE)
+_FORBIDDEN_COPY = re.compile(
+    r"usd|spend|spent|\$|\b(?:caps?|costs?|pric(?:es?|ing)|budgets?|charg(?:es?|ed))\b", re.I
+)
 _DRILL_PATHS = {
     "library.db": "shared/_engine/library/library.db",
     "_engine/market.sqlite": "shared/_engine/market.sqlite",
@@ -74,15 +78,10 @@ def _admin_error(principal: Principal) -> str | None:
 
 
 def _require_admin(principal: Principal) -> Account:
-    if error := _admin_error(principal):
-        raise http_base.refuse(403, error)
-    account = principal.account
-    assert account is not None
+    error, account = _admin_error(principal), principal.account
+    if error or account is None:
+        raise http_base.refuse(403, error or "auth_required")
     return account
-
-
-def _overview_text(value: str) -> str:
-    return "" if _FORBIDDEN_COPY.search(value) else value
 
 
 def handle_admin_overview_get(
@@ -96,8 +95,8 @@ def handle_admin_overview_get(
         return 403, {"error": error}
     return 200, {
         "release": {
-            "commit": _overview_text(release_commit),
-            "profile": _overview_text(release_profile),
+            name: "" if _FORBIDDEN_COPY.search(value) else value
+            for name, value in (("commit", release_commit), ("profile", release_profile))
         },
         "stores": [
             {"name": name, "status": status}
@@ -173,11 +172,12 @@ def handle_admin_match_batch_approve_post(
     return http_base.Reply(200, result)
 
 
-def _store_status(store: str, probe: Callable[[], bool] | None) -> str:
+def _store_status(store: str, probe: Callable[[], bool | Literal["degraded"]] | None) -> str:
     if probe is None:
         return "not_configured"
     try:
-        return "healthy" if probe() else "unavailable"
+        result = probe()
+        return "degraded" if result == "degraded" else "healthy" if result else "unavailable"
     except (StoreError, sqlite3.Error, OSError, ValueError):
         _LOG.warning("Admin health probe failed for %s", store)
         return "unavailable"
@@ -233,18 +233,20 @@ def _zone_path(zones: _Zones, name: str) -> Path | None:
     return zones.get(name, fallback)
 
 
-def _run_sqlite_operation(path: Path, action: str) -> bool:
+def _run_sqlite_operation(path: Path, action: str) -> bool | Literal["degraded"]:
     path = _checked_local_folder(path.parent) / path.name
     _check_database_paths(path)
     mode = "ro" if action in ("doctor", "integrity-check") else "rw"
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=0.25)) as db:
-        table = db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' LIMIT 1").fetchone()
-        if table is None:
+    timeout = 5.0 if action == "gc" else 0.25
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=timeout)) as db:
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table'").fetchone() is None:
             return False
         rows = db.execute(_SQLITE_OPERATIONS[action]).fetchall()
         if action == "wal-checkpoint":
             ((busy, frames, written),) = rows
-            return busy == 0 and frames == written
+            if busy == 0 and frames != written:
+                return "degraded"
+            return bool(busy == 0)
         return action == "gc" or rows == [("ok",)]
 
 
@@ -268,7 +270,12 @@ def _status_log(statuses: Mapping[str, str]) -> str:
 def handle_admin_maintenance_doctor_get(principal: Principal, *, zones: _Zones) -> _AdminResult:
     if error := _admin_error(principal):
         return 403, {"error": error}
-    statuses = _maintenance_store_statuses(zones, "doctor")
+    if not _MAINTENANCE_LOCK.acquire(blocking=False):
+        return 409, {"error": "maintenance_in_progress"}
+    try:
+        statuses = _maintenance_store_statuses(zones, "doctor")
+    finally:
+        _MAINTENANCE_LOCK.release()
     healthy = list(statuses.values()).count("healthy")
     status: _Status = "ok" if healthy == len(_STORES) else "degraded" if healthy else "failed"
     return 200, _maintenance_receipt(
@@ -277,6 +284,8 @@ def handle_admin_maintenance_doctor_get(principal: Principal, *, zones: _Zones) 
 
 
 def _backup_or_restore(action: str, zones: _Zones, backup_dir: Path | None) -> str:
+    from tools import backup_stores
+
     files = {
         "_engine/market.sqlite" if name == "market.sqlite" else name: path
         for name in _STORES
@@ -285,7 +294,8 @@ def _backup_or_restore(action: str, zones: _Zones, backup_dir: Path | None) -> s
     if action == "backup":
         if backup_dir is None:
             raise StoreError("A backup directory is not configured.")
-        backup_stores.backup(files, backup_dir)
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        backup_stores.backup(files, backup_dir / f"backup-{stamp}-{uuid4().hex}")
         return "Verified backup of all nine stores."
     private = files.get(HOST_PRIVATE_FILE)
     if private is None:
@@ -296,33 +306,36 @@ def _backup_or_restore(action: str, zones: _Zones, backup_dir: Path | None) -> s
         if backup_dir is None:
             backup_dir = root / "backup"
             backup_stores.backup(files, backup_dir)
+        else:
+            folders = (manifest.parent for manifest in backup_dir.glob("backup-*/manifest.json"))
+            backup_dir = max(
+                (folder for folder in folders if not (folder.is_symlink() or folder.is_junction())),
+                default=backup_dir,
+            )
         targets = {name: root / _DRILL_PATHS.get(name, f"private/{name}") for name in files}
         backup_stores.restore(backup_dir, targets)
     return "Backup restored and verified in isolated store paths."
 
 
 def _record_maintenance(
-    path: Path, action: str, actor_id: int, status: _Status, message: str
+    zones: _Zones, action: str, actor_id: int, status: _Status, message: str
 ) -> bool:
-    if path.name != HOST_PRIVATE_FILE:
-        return False
+    path = zones.get(HOST_PRIVATE_FILE)
+    if path is None:
+        return True
     try:
-        with (
-            closing(open_host_private(path.parent, read_only=True)),
-            closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=rw", uri=True)) as db,
-            db,
-        ):
+        if path.name != HOST_PRIVATE_FILE or not path.exists(follow_symlinks=False):
+            return False
+        catalog = zones.get("shared_catalog.db")
+        shared_root = None if catalog is None else catalog.parent
+        db = open_host_private(path.parent, shared_root=shared_root, read_only=False)
+        with closing(db), db:
+            at = datetime.now(UTC).isoformat()
             db.execute(
-                """INSERT INTO adm_audit_log
-                       (actor_id, action, target, after_json, reason, created_at)
-                   VALUES (?, 'maintenance_job', ?, ?, ?, ?)""",
-                (
-                    actor_id,
-                    action,
-                    json.dumps({"status": status}),
-                    message,
-                    datetime.now(UTC).isoformat(),
-                ),
+                "INSERT INTO adm_audit_log "
+                "(actor_id, action, target, after_json, reason, created_at) "
+                "VALUES (?, 'maintenance_job', ?, ?, ?, ?)",
+                (actor_id, action, json.dumps({"status": status}), message, at),
             )
     except (StoreError, OSError, sqlite3.Error) as error:
         _LOG.warning("Could not record maintenance receipt (%s)", type(error).__name__)
@@ -336,15 +349,17 @@ def _execute_maintenance(
     if action in ("backup", "restore-drill"):
         try:
             message = _backup_or_restore(action, zones, backup_dir)
-        except (StoreError, OSError, sqlite3.Error) as error:
+        except (ImportError, StoreError, OSError, sqlite3.Error) as error:
             _LOG.warning("Maintenance %s failed (%s)", action, type(error).__name__)
             return "failed", f"Could not complete {action}.", ""
         return "ok", message, message
     statuses = _maintenance_store_statuses(zones, action)
-    passed = "healthy" in statuses.values() and "unavailable" not in statuses.values()
-    if passed:
-        return "ok", f"Completed {action} on the configured stores.", _status_log(statuses)
-    return "failed", f"Could not complete {action}.", _status_log(statuses)
+    states, log = set(statuses.values()), _status_log(statuses)
+    if "unavailable" in states or states.isdisjoint({"healthy", "degraded"}):
+        return "failed", f"Could not complete {action}.", log
+    if "degraded" in states:
+        return "degraded", "The WAL checkpoint partially completed.", log
+    return "ok", f"Completed {action} on the configured stores.", log
 
 
 def handle_admin_maintenance_action_post(
@@ -356,9 +371,12 @@ def handle_admin_maintenance_action_post(
         return denied.status, denied.body
     if action not in ("backup", "integrity-check", "restore-drill", "wal-checkpoint", "gc"):
         return 400, {"error": "unknown_maintenance_action"}
-    status, message, log = _execute_maintenance(action, zones, backup_dir)
-    private = zones.get(HOST_PRIVATE_FILE)
-    recorded = private is None or _record_maintenance(private, action, account.id, status, message)
-    if not recorded:
-        log = f"{log}\nThe maintenance history could not be updated.".strip()
+    if not _MAINTENANCE_LOCK.acquire(blocking=False):
+        return 409, {"error": "maintenance_in_progress"}
+    try:
+        status, message, log = _execute_maintenance(action, zones, backup_dir)
+        if not _record_maintenance(zones, action, account.id, status, message):
+            log = f"{log}\nThe maintenance history could not be updated.".strip()
+    finally:
+        _MAINTENANCE_LOCK.release()
     return (500 if status == "failed" else 200), _maintenance_receipt(status, message, log)
