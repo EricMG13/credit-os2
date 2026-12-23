@@ -513,9 +513,9 @@ def handle_admin_step_hold_settle_post(
     now: str | None = None,
 ) -> tuple[int, dict[str, object]]:
     try:
-        account = routes_admin_ops._require_admin(principal)
+        uid = routes_admin_ops._require_admin(principal).id
         try:
-            step, usd, reason, at = _step_settlement_input(step_hold_id, payload, account.id, now)
+            step, usd, reason, at = _step_settlement_input(step_hold_id, payload, uid, now)
         except (ValueError, InvalidOperation, OverflowError):
             raise http_base.refuse(400, "invalid_step_settlement") from None
         if iq_db_path is None or not iq_db_path.is_file():
@@ -524,7 +524,7 @@ def handle_admin_step_hold_settle_post(
             db.execute("BEGIN IMMEDIATE")
             if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
                 raise http_base.refuse(501, "iq_step_settlement_unavailable")
-            Spend().admin_settle_step(db, step, usd, actor_id=account.id, reason=reason, now=at)
+            Spend().admin_settle_step(db, step, usd.copy_abs(), actor_id=uid, reason=reason, now=at)
     except http_base.Reply as denied:
         return denied.status, denied.body
     except chat.Missing:

@@ -23,7 +23,8 @@ from deploy_workflow.iq import install, step_holds_schema
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.store import Store
 from deploy_workflow.model.budget import Budget
-from deploy_workflow.signal import ai_ledger, store as signal_store
+from deploy_workflow.signal import ai_ledger
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.analytics_proj import record_metric_event
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
