@@ -10,7 +10,7 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
 from deploy_workflow.storage_core import _check_database_paths, _checked_local_folder, _open_sqlite
-from deploy_workflow.storage_core.protocols import TrustZoneViolation
+from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 HOST_PRIVATE_FILE: Final = "host_private.db"
 HOST_PRIVATE_SCHEMA_VERSION: Final = 1
@@ -238,9 +238,7 @@ def _check_owner_only(info: os.stat_result, message: str) -> None:
         raise TrustZoneViolation(message)
 
 
-def _prepare_private_file(folder: Path, path: Path) -> None:
-    _check_owner_only(folder.lstat(), "The host storage folder must be private.")
-    _check_no_acl(folder)
+def _create_private_file(path: Path) -> None:
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -250,7 +248,13 @@ def _prepare_private_file(folder: Path, path: Path) -> None:
             os.fchmod(fd, 0o600)
         finally:
             os.close(fd)
-    info = path.lstat()
+
+
+def _check_private_file(path: Path) -> None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError as error:
+        raise StoreError("The host database does not exist.") from error
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise TrustZoneViolation("The host database must be a private regular file with one link.")
     _check_owner_only(info, "The host database must be a private regular file.")
@@ -269,8 +273,10 @@ def _make_private_folder(folder: Path) -> None:
             folder.chmod(0o700)
 
 
-def open_host_private(folder: Path, *, shared_root: Path | None = None) -> sqlite3.Connection:
-    """Open or create the host database in a private folder."""
+def open_host_private(
+    folder: Path, *, shared_root: Path | None = None, read_only: bool = False
+) -> sqlite3.Connection:
+    """Open the host database in a private folder, creating it only for a writer."""
     if os.name == "nt" and not folder.is_absolute():
         raise TrustZoneViolation("The host storage folder must be an absolute Windows path.")
     folder = _checked_local_folder(folder)
@@ -280,9 +286,16 @@ def open_host_private(folder: Path, *, shared_root: Path | None = None) -> sqlit
         shared = shared_root.resolve()
         if _is_inside(folder, shared) or _is_inside(shared, folder):
             raise TrustZoneViolation("The host storage folder must be outside the shared root.")
-    _make_private_folder(folder)
+    if not read_only:
+        _make_private_folder(folder)
     path = folder / HOST_PRIVATE_FILE
     _check_database_paths(path)
     if os.name == "posix":
-        _prepare_private_file(folder, path)
-    return _open_sqlite(path, (HOST_PRIVATE_SCHEMA_VERSION, _DDL), _TABLES, triggers=_TRIGGERS)
+        _check_owner_only(folder.lstat(), "The host storage folder must be private.")
+        _check_no_acl(folder)
+        if not read_only:
+            _create_private_file(path)
+        _check_private_file(path)
+    return _open_sqlite(
+        path, (HOST_PRIVATE_SCHEMA_VERSION, _DDL), _TABLES, triggers=_TRIGGERS, read_only=read_only
+    )

@@ -42,7 +42,6 @@ from pydantic import TypeAdapter
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
     DEACTIVATED_PATHWAYS,
-    PATHWAY_CAP_USD,
     PATHWAY_MODULES,
     PathwayId,
     Run,
@@ -389,6 +388,11 @@ from deploy_workflow.run_expectations import (
     no_legal_documents,
 )
 from deploy_workflow.rv_history_pin import RvSnapshotPin
+from deploy_workflow.storage_core.caps import (
+    RULED_CAPS_USD,
+    admitted_run_ceiling,
+    new_run_cap,
+)
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
@@ -1960,20 +1964,34 @@ def _custom_estimate(
     return cpos_custom.estimate(completion, compared=compared, high=high, hold=hold)
 
 
-def _provider_cap(cap: Decimal | str | None, estimate: cpos_custom.Estimate | None) -> Decimal:
+def _launch_cap_ceiling(pathway: PathwayId, asked: Decimal) -> Decimal:
+    try:
+        return admitted_run_ceiling(asked, pathway)
+    except ValueError as error:
+        raise LaunchCostRefused(f"--cap must be at least USD 1 and finite (got {asked})") from error
+
+
+def _provider_cap(
+    pathway: PathwayId, cap: Decimal | str | None, estimate: cpos_custom.Estimate | None
+) -> Decimal:
     """The cap the run's request records. A custom run launches at exactly its computed cap: none
     asked gives it and any other is refused, lower included (a cap below it could not cover the
     estimate, and the summary the analyst approved named this one). A preset takes the cap asked."""
     if estimate is None:
         if cap is None:
             raise LaunchCostRefused("--cap: this pathway's run needs a cap")
-        return Decimal(cap)
-    computed = Decimal(estimate.cap)
-    if cap is not None and Decimal(cap) != computed:
-        raise LaunchCostRefused(
-            f"--cap {cap}: this custom selection's cap is USD {computed}; review the summary again"
-        )
-    return computed
+        pinned = Decimal(cap)
+    else:
+        pinned = Decimal(estimate.cap)
+        if cap is not None and Decimal(cap) != pinned:
+            raise LaunchCostRefused(
+                f"--cap {cap}: this custom selection's cap is USD {pinned}; "
+                "review the summary again"
+            )
+    ceiling = _launch_cap_ceiling(pathway, pinned)
+    if pinned > ceiling:
+        raise LaunchCostRefused(f"--cap {pinned}: above the {pathway} cap of USD {ceiling}")
+    return pinned
 
 
 def _cap_differs(held: HandoffPlan | None, request: HandoffPlan) -> str:
@@ -2219,7 +2237,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
     them on a config whose own effort is high), and launched at the cap that estimate gives; any
-    other cap is refused. A preset needs ``cap`` and uses ``high_modules`` for hybrid pricing.
+    other cap is refused. A preset defaults to its pathway cap and uses ``high_modules``
+    for hybrid pricing.
 
     ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
     scheduler's verified resume approval at launch.
@@ -2258,6 +2277,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
 
     rv_cache: list[srv.SectorRvCheck] = []
     resolved = _target_directory(context, sources, out, config)
+    if config != HOST and cap is None:
+        cap = run_cap(resolved[3].run.pathway, None)
     directory = resolved[-1]
     prior_workspace = workspace.absolute() if workspace is not None else workspace_of(directory)
 
@@ -2846,7 +2867,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         # custom run's cap is computed from it, so the ceiling it is compared with is the pathway's.
         cp8_hold = _cp8_hold(
             config,
-            Decimal(PATHWAY_CAP_USD["custom"]) if custom else _provider_cap(cap, None),
+            Decimal(RULED_CAPS_USD["custom"]) if custom else _provider_cap(run.pathway, cap, None),
             len(texts["CP-8"]),
             ordered,
             earlier,
@@ -2868,7 +2889,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         if mode is not None and not host
         else estimate
     )
-    provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
+    provider_cap = Decimal(0) if host else _provider_cap(run.pathway, cap, estimate)
     items = expectations(
         ordered,
         tuple(guesses.values()),
@@ -4143,16 +4164,17 @@ def _cap(text: str) -> Decimal:
 
 
 def run_cap(pathway: PathwayId, asked: Decimal | None) -> Decimal | None:
-    """The cap a launch runs at: the pathway's (`PATHWAY_CAP_USD`), or a lower one asked for.
+    """The cap a launch runs at: the offline default or an explicit approved amount.
     A custom run has no fixed cap: none asked gives None (the launcher computes it from the
     estimate, `_provider_cap`), and the table's USD 50 is only the ceiling of what may be asked.
 
     Owner, 2026-11-15: "Hard cap per pathway". Every launch ends here (the run start service
     passes `--cap` too), so a cap above the pathway's is refused whoever asks; the pathway is the
     context's, which is what runs."""
-    ceiling = PATHWAY_CAP_USD[pathway]
     if asked is None:
-        return None if pathway == "custom" else ceiling
+        default = new_run_cap(pathway)
+        return None if pathway == "custom" else default
+    ceiling = _launch_cap_ceiling(pathway, asked)
     if asked > ceiling:
         ruling = {"credit_screening": CREDIT_SCREENING_CAP_RULING, "custom": CUSTOM_CAP_RULING}.get(
             pathway, LAYER_1_RULING

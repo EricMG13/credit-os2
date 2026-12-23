@@ -18,6 +18,7 @@ from deploy_workflow.model.adapter import (
 )
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.platform_io import runtime_asset_path
+from deploy_workflow.storage_core.caps import RULED_CAPS_USD, new_run_caps_map
 
 ROOT = Path(__file__).resolve().parents[3]
 # The only ruling the service runs under; ``Settings.ruling`` defaults to it and start-up checks it.
@@ -27,26 +28,6 @@ STANDING_RULING = runtime_asset_path("docs/rulings/2026-11-11-run-start-submit.m
 LAYER_1_RULING = "docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md"
 CREDIT_SCREENING_CAP_RULING = "docs/rulings/2026-11-25-deliverables-and-recommendations.md"
 CUSTOM_CAP_RULING = "docs/rulings/2026-11-26-custom-routing.md"
-
-# The caps the owner ruled, USD per run (docs/rulings/2026-11-15-pathway-tiers-and-caps.md; Lite,
-# Full and Deep raised on 2026-11-25, "raise cap to 20/30/50",
-# docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md; the credit screening's USD 10 is
-# ruled in docs/rulings/2026-11-25-deliverables-and-recommendations.md), written here a second
-# time on purpose: start-up refuses a `PATHWAY_CAP_USD` entry above its figure here (or with
-# none), so raising a cap takes a ruling and two deliberate edits.
-RULED_CAPS_USD: dict[str, int] = {
-    "lite_credit_assessment": 20,
-    "credit_snapshot": 30,
-    "deep_credit_assessment": 50,
-    "earnings_update": 20,
-    "relative_value": 20,
-    "covenant_refinancing": 20,
-    "distressed_restructuring": 20,
-    "portfolio_decision": 20,
-    "short_snapshot": 20,
-    "credit_screening": 10,
-    "custom": 50,  # ruled 2026-11-26, docs/rulings/2026-11-26-custom-routing.md
-}
 
 _CAP_RULINGS = {"credit_screening": CREDIT_SCREENING_CAP_RULING, "custom": CUSTOM_CAP_RULING}
 
@@ -102,7 +83,8 @@ def check_launchable(ruling: Path) -> None:
     Each run's cap is its pathway's (``runs.cap_of``,
     ruling 2026-11-15-pathway-tiers-and-caps), and no pathway's cap may pass the ruled figure
     in ``RULED_CAPS_USD``."""
-    for pathway, cap in PATHWAY_CAP_USD.items():
+    # Check the source table for unexpected pathways as well as the resolver's offered caps.
+    for pathway, cap in (*PATHWAY_CAP_USD.items(), *new_run_caps_map().items()):
         ruled = RULED_CAPS_USD.get(pathway)
         if ruled is None or not cap.is_finite() or cap > ruled:
             cited = _CAP_RULINGS.get(pathway, LAYER_1_RULING)
@@ -111,6 +93,8 @@ def check_launchable(ruling: Path) -> None:
                 if ruled is not None
                 else f"the {pathway} cap USD {cap} has no ruled figure in {cited}"
             )
+        if cap < 1:
+            raise StartupRefused(f"the {pathway} cap USD {cap} is below USD 1")
     if ruling.resolve() != STANDING_RULING.resolve():
         raise StartupRefused(
             f"the service runs only under its standing ruling {STANDING_RULING}, not {ruling}"

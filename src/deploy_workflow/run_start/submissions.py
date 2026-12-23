@@ -116,6 +116,12 @@ from deploy_workflow.research.websearch import (
     usable_search_key,
 )
 from deploy_workflow.run_expectations import Item
+from deploy_workflow.storage_core.caps import (
+    RULED_CAPS_USD,
+    CapResolutionError,
+    admitted_run_ceiling,
+    new_run_cap,
+)
 
 MAX_FILE = 50 * 1024 * 1024
 MAX_FILES = 500
@@ -319,14 +325,16 @@ def _validate_custom(answers: dict[str, Any]) -> None:
 def custom_cap_ok(cap: object) -> bool:
     """Whether ``cap`` is a custom run's cap as the launcher issues it: whole USD from 1 to the
     pathway's ceiling, written without a sign, a zero in front or a decimal point."""
-    return (
+    if not (
         isinstance(cap, str)
         and cap.isascii()
-        and len(cap) <= len(str(int(PATHWAY_CAP_USD[CUSTOM])))
+        and len(cap) <= len(str(RULED_CAPS_USD[CUSTOM]))
         and cap.isdigit()
-        and cap == str(int(cap))
-        and 1 <= int(cap) <= int(PATHWAY_CAP_USD[CUSTOM])
-    )
+        and not cap.startswith("0")
+    ):
+        return False
+    amount = int(cap)
+    return amount == admitted_run_ceiling(amount, CUSTOM)
 
 
 def validated(answers: object) -> Answers:
@@ -1199,17 +1207,28 @@ def document_names(root: Path) -> list[str]:
     return sorted(rel for rel in _stored(root, strict=True) if rel != _CONTEXT_NAME)
 
 
+class FolderDigestOptions(TypedDict, total=False):
+    preset_modules: Sequence[str]
+    cap: str
+
+
+def legacy_folder_cap(pathway: object) -> Decimal | None:
+    """The cap field encoded by historical digest callers that omit an explicit pin."""
+    return PATHWAY_CAP_USD.get(cast(PathwayId, pathway)) if isinstance(pathway, str) else None
+
+
 def folder_digest(
     root: Path,
     answers: Answers,
     *,
     preset_modules: Sequence[str] | None = None,
     file_manifest: Sequence[Sequence[str]] | None = None,
+    cap: Decimal | str | None = None,
 ) -> str:
-    """Bind the current launch settings and source bytes in an upload or queued folder."""
+    """Bind the launch settings and source bytes, preserving the default cap digest format."""
     run = answers["context"].get("run")
-    pathway = run.get("pathway") if isinstance(run, dict) else None
-    cap = PATHWAY_CAP_USD.get(cast(PathwayId, pathway)) if isinstance(pathway, str) else None
+    if cap is None and isinstance(run, dict):
+        cap = legacy_folder_cap(run.get("pathway"))
     files = (
         [list(item) for item in file_manifest]
         if file_manifest is not None
@@ -1270,6 +1289,7 @@ def digest(
     answers: Answers,
     *,
     preset_modules: Sequence[str] | None = None,
+    cap: Decimal | str | None = None,
 ) -> str:
     """SHA-256 over the context, each stored file's name and hash, the modules, the turns, the model
     and the effort, approved cap and the analyst's newest-document date override if supplied.
@@ -1279,17 +1299,10 @@ def digest(
     answers = validated(answers)
     refuse_filed_elsewhere(layout, answers)
     root = files_folder(layout, sid)
-    value = (
-        folder_digest(root, answers)
-        if preset_modules is None
-        else folder_digest(root, answers, preset_modules=preset_modules)
-    )
+    value = folder_digest(root, answers, preset_modules=preset_modules, cap=cap)
     if not root.is_dir():  # a seal renamed the folder before the walk: it saw nothing
-        replacement = files_folder(layout, sid)
-        value = (
-            folder_digest(replacement, answers)
-            if preset_modules is None
-            else folder_digest(replacement, answers, preset_modules=preset_modules)
+        value = folder_digest(
+            files_folder(layout, sid), answers, preset_modules=preset_modules, cap=cap
         )
     return value
 
@@ -1529,13 +1542,18 @@ def _record_issued(
 
 
 def summary(
-    layout: Layout, sid: str, answers: object, actor: RunActor | None = None
+    layout: Layout,
+    sid: str,
+    answers: object,
+    actor: RunActor | None = None,
+    *,
+    host_private_dir: Path | None = None,
 ) -> dict[str, Any]:
     """The launcher's own forecast for these files and answers, with the digest to approve.
 
     The forecast is for the config the answers' model and effort launch with (``runs.config_for``)
-    and at the pathway's cap (``PATHWAY_CAP_USD``), which the answer names (``cap``) and the
-    submission records beside the digest; Submit refuses when the table gives another cap.
+    and at the resolved pathway cap, which the submission records beside the digest.
+    Submit checks that the approval still agrees with the cap in force.
 
     The digest it returns is the one approval this service will accept for the submission: it is
     recorded in ``uploads/<id>/issued``, replaced by each later summary and removed when a summary
@@ -1552,7 +1570,9 @@ def summary(
 
     authorize_draft(layout, sid, actor, bind=True)
     answers = authorized_answers(answers, actor)
-    result = reference_portfolio.bind(layout, sid, _summarise(layout, sid, answers))
+    result = reference_portfolio.bind(
+        layout, sid, _summarise(layout, sid, answers, host_private_dir=host_private_dir)
+    )
     if actor is not None and result.get("digest"):
         result["submitted_by"] = actor.analyst_name
     digest_issued = result.get("digest", "")
@@ -1712,7 +1732,14 @@ def _host_search_fields(
     return {"copilot_search": disclosure, "host_search": host_search}
 
 
-def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
+def _check_custom_summary_cap(prepared: Prepared, limit: Decimal) -> None:
+    if prepared.plan.run.pathway == CUSTOM and prepared.plan.provider_cap_usd > limit:
+        raise Refused("This custom selection exceeds the configured run limit.")
+
+
+def _summarise(
+    layout: Layout, sid: str, answers: object, *, host_private_dir: Path | None = None
+) -> dict[str, Any]:
     try:
         answers = validated(answers)
         config = config_for(answers["model"], answers["effort"])
@@ -1724,21 +1751,26 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
         work = Path(tempfile.mkdtemp(prefix="summary-", dir=layout.state))
         try:
             try:
+                run = load_context(context_bytes(answers))
+                refuse_deactivated(run.run.pathway)
+                new_cap = new_run_cap(
+                    run.run.pathway,
+                    host_private_dir=host_private_dir,
+                    shared_root=layout.root,
+                    fallback_caps=cast("Mapping[str, Decimal]", PATHWAY_CAP_USD),
+                )
+                custom = run.run.pathway == CUSTOM
+                cap = None if custom else new_cap
                 try:
                     before_manifest = document_manifest(files)
-                    before = folder_digest(files, answers, file_manifest=before_manifest)
+                    before = folder_digest(files, answers, file_manifest=before_manifest, cap=cap)
                 except OSError as error:
                     log.warning("summary %s: the files could not be read: %s", sid, error)
                     return {"error": _CHANGED}
-                run = load_context(context_bytes(answers))
-                refuse_deactivated(run.run.pathway)
                 refuse_filed_elsewhere(layout, answers)
                 refuse_filed_after_as_of(files, run.run.as_of)
                 refuse_written_for_other_as_of(files, run.run.as_of)
                 refuse_written_answers_missing(files)
-                custom = run.run.pathway == CUSTOM
-                # A custom run's cap is the launcher's own computed one, shown after `prepare`.
-                cap: Decimal | None = None if custom else PATHWAY_CAP_USD[run.run.pathway]
                 if len(run.identity.issuer_id) > MAX_ISSUER_ID:
                     raise Refused(
                         f"issuer_id is {len(run.identity.issuer_id)} characters; "
@@ -1766,9 +1798,10 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                         signal_root=layout.root,
                     )
                     after_manifest = document_manifest(files)
-                    after = folder_digest(files, answers, file_manifest=after_manifest)
+                    after = folder_digest(files, answers, file_manifest=after_manifest, cap=cap)
                     if before != after or before_manifest != after_manifest:
                         return {"error": _CHANGED}
+                    _check_custom_summary_cap(prepared, new_cap)
                     preset_modules = (
                         tuple(m for m in prepared.ordered if m != "CP-8")
                         + (("CP-MODEL",) if "CP-MODEL" in prepared.selected_modules else ())
@@ -1781,6 +1814,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                             answers,
                             preset_modules=preset_modules,
                             file_manifest=after_manifest,
+                            cap=cap,
                         )
                         if preset_modules is not None
                         else after
@@ -1796,6 +1830,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                     _sha256_bytes(context_bytes(answers)),
                 )
             except (
+                CapResolutionError,
                 SignalAuthorityRevoked,
                 ValueError,
             ) as refusal:  # Refused, ContextRefused and LaunchRefused included
@@ -2953,7 +2988,7 @@ def _prepare_resume_candidate(
     try:
         config, balanced = runs.launch_options(old_record.model, old_record.effort)
         previous_cap = runs.cap_of(old_record)
-        cap_ceiling = min(previous_cap, PATHWAY_CAP_USD[cast(PathwayId, old_record.pathway)])
+        cap_ceiling = admitted_run_ceiling(previous_cap, old_record.pathway)
     except (ValueError, KeyError) as err:
         raise Refused(str(err)) from err
     high_modules = BALANCED_HIGH_MODULES if balanced else ()

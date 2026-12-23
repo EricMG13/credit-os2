@@ -28,6 +28,7 @@ from deploy_workflow.owners.cpos_launch import RESUME_HYBRID_VARIABLE, ResumeHyb
 from deploy_workflow.owners.cpos_launch_methods import METHODS, PHASES
 from deploy_workflow.run_events import EVENTS, progress, read_events
 from deploy_workflow.run_expectations import Item
+from deploy_workflow.storage_core.caps import RULED_CAPS_USD, admitted_run_ceiling
 
 log = logging.getLogger(__name__)
 
@@ -119,26 +120,24 @@ LEGACY_CAP = Decimal(20)
 def cap_of(record: Record) -> Decimal:
     """The USD cap the record's run launches with (ruling 2026-11-15-pathway-tiers-and-caps).
 
-    A record keeps the cap its approved summary showed, which may not pass its pathway's cap in
-    ``PATHWAY_CAP_USD``. A record written before per-pathway caps holds none: its summary showed
-    ``LEGACY_CAP``, so it runs at the lower of that and its pathway's cap, never at more than was
-    approved or than the table now allows. ``ValueError`` for an unknown pathway or a cap that is
-    not an amount within those bounds (a hand-edited record)."""
-    ceiling = PATHWAY_CAP_USD.get(cast(PathwayId, record.pathway))
-    if ceiling is None:
+    A pinned cap must be within the ruled ceiling. Records predating per-pathway caps use
+    the lower of their USD 20 approval and the pathway's offline default and ruled ceiling."""
+    pathway = record.pathway
+    if not isinstance(pathway, str) or pathway not in RULED_CAPS_USD:
         raise ValueError(f"run {record.id}: pathway {record.pathway!r} has no cap")
     if record.cap == "":
-        return min(LEGACY_CAP, ceiling)
+        default = PATHWAY_CAP_USD[cast(PathwayId, pathway)]
+        return admitted_run_ceiling(min(LEGACY_CAP, default), pathway)
     try:
         value = Decimal(record.cap) if isinstance(record.cap, str) else Decimal("NaN")
     except InvalidOperation:
         value = Decimal("NaN")
-    if not (value.is_finite() and 0 < value <= ceiling):
-        raise ValueError(
-            f"run {record.id}: cap {record.cap!r} is not an amount above zero and at most the "
-            f"{record.pathway} cap USD {ceiling}"
-        )
-    return value
+    if value.is_finite() and value >= 1 and admitted_run_ceiling(value, pathway) == value:
+        return value
+    raise ValueError(
+        f"run {record.id}: cap {record.cap!r} is not an amount above zero and at most the "
+        f"{pathway} cap USD {RULED_CAPS_USD[pathway]}"
+    )
 
 
 TEAMS_WEBHOOK_VARIABLE = "CREDIT_OS_TEAMS_WEBHOOK"  # read by deploy_workflow.inbox.teams
