@@ -1,10 +1,12 @@
 // Boot of the standalone Credit Snapshot.
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { ReaderVerifyChrome } from "./ReaderVerifyChrome";
 import { SnapshotApp } from "./SnapshotApp";
 import { hasForbiddenKey, isForbiddenKey } from "./engines/editableFields";
 import { DRIVER_IDS } from "./engines/modelEngine";
 import { MAX_CHECKPOINTS } from "./engines/modelHistory";
+import { CONNECTED_SNAPSHOT_ID, publishedAnalystBaseline } from "./engines/saveFinalizedHtml";
 import type { AnalystState, SnapshotPayload } from "./types";
 import "./snapshot.css";
 
@@ -111,7 +113,7 @@ function validateCaseAssumptions(side: unknown, path: string, yearCount: number)
   const fixedAmounts = deltas["capexAmount"] as readonly number[] | undefined;
   if (
     capexMode !== "absolute" &&
-    (fixedAmounts?.some((value) => value !== 0) === true ||
+    ((fixedAmounts?.some((value) => value !== 0) ?? false) ||
       (allDeltas?.["capexAmount"] ?? 0) !== 0 ||
       Object.values(yearOverrides?.["capexAmount"] ?? {}).some((value) => value !== 0))
   ) {
@@ -333,8 +335,23 @@ function app(pristineDocHtml: string) {
   try {
     const payload = readPayload();
     const saved = readAnalyst(payload);
+    const edition = document.querySelector(".snapshot-edition");
+    const asOf = payload.meta.asOf;
+    const publishedBaseline =
+      document.getElementById(CONNECTED_SNAPSHOT_ID) === null
+        ? publishedAnalystBaseline(document, saved, asOf)
+        : null;
     return (
-      <SnapshotApp payload={payload} initialAnalyst={saved} pristineDocHtml={pristineDocHtml} />
+      <>
+        <ReaderVerifyChrome
+          model={payload.model}
+          initialAnalyst={saved}
+          asOf={asOf}
+          publishedBaseline={publishedBaseline}
+          edition={edition}
+        />
+        <SnapshotApp payload={payload} initialAnalyst={saved} pristineDocHtml={pristineDocHtml} />
+      </>
     );
   } catch (error) {
     console.error("Credit Snapshot could not be read", error);
