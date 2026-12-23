@@ -6,10 +6,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 ## P0-1 — Main reconciliation into IQ
 
-- Merged main `e25b3dd64a4056ce3907ebef0718b6140508e9a7` (#1235, #1239, #1240, #1258, #1268) into IQ `7008e1752817839025912bbed0b9ff6d4d469ba1`, which retains Workbench W0 through W6 (#1242 through #1266).
-- The pinned IQ revision is the D-IQ-13 baseline. All 15 paths in `is_frozen_drift` in `.github/workflows/iq-tests.yml` match it byte for byte. The IQ workflows, Workbench proof files, and dispatch tools match that revision as well.
+- Merged `origin/main` `e25b3dd64a4056ce3907ebef0718b6140508e9a7` (#1235, #1239, #1240, #1258, #1268) into the `iq/all` W6 tip `7008e1752817839025912bbed0b9ff6d4d469ba1` (Workbench W0 through W6, #1242 through #1266, plus the `pypdf` 7.2.0 bump on `iq/all` in #1267).
+- All 15 D-IQ-13 deferred files listed in `is_frozen_drift` in `.github/workflows/iq-tests.yml` match `7008e1752`, `7fa0e10da`, and `486404dad` byte for byte.
+- `.github/workflows/iq-tests.yml`, `.github/workflows/iq-proof.yml`, `web/scripts/iq-proof-*`, `tools/dev_dispatch*`, `tools/dev_ledger.py`, `tools/dev_claude_activity.py`, and `tools/dev_done_gate.py` match the W6 tip `7008e1752`. `tools/host_codex_driver.py` matches `origin/main` commit `acd63437d`, which added PDF staging.
 - Actions configuration groups `checks` by ref, `iq-tests` by PR, `iq-proof` by PR or SHA and script, and `fast-tests` by SHA. The merge diff matches neither IQ workflow's PR path filters. `iq-proof` and `fast-tests` support manual dispatch.
-- **Not verified:** GitHub Actions checks, live runner capacity, and rendered browser fidelity on this merge.
+- On `3026f132b`, `checks.yml` and the `iq-proof.yml` Workbench proof passed. [Checks run 51182948740](https://github.com/EricMG13/credit-os2/actions/runs/51182948740) · [Workbench proof run 51182993794](https://github.com/EricMG13/credit-os2/actions/runs/51182993794)
+- On the same revision, only shards 4, 5, 7, and 8 of `fast-tests.yml` reported results. Those shards surfaced pre-existing baseline failures in D-IQ-13 deferred IQ tests, the `pypdf` 7.2.0 `JBIG2DEC_BINARY` shard interaction, `test_host_cp8_signal_authority_hardening.py`, and `test_iq_web_search.py`. These are tracked separately in `P0-3` and pre-existing baseline follow-ups. [Fast tests run 51182987838](https://github.com/EricMG13/credit-os2/actions/runs/51182987838)
+- `task=p0-1-sync-main agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n/a`
+- **Not verified:** fast-test shards 0, 1, 2, 3, 6, and 9 timed out at 30 minutes and reported no result; live runner capacity and manual browser fidelity review on this merge.
 
 ## 2026-12-22 — Bump `pypdf` `6.21.4` -> `7.2.0` for CVE-2026-150312 (PR pending; base `1d98cb0d0`)
 
@@ -950,7 +954,7 @@ Docs only. Project `CLAUDE.md`, `GEMINI.md` and `docs/rulings/2026-12-02-pr-mana
 
 - task=D610 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=0 gates-first-pass=y
 
-- 2026-12-12 Correction to the S8 line in the D600 entry below (#622): the owner rolled S8 back fully. `~/.agents` main is at ed86549 again and the `last-generated` tag at f7623a9; xloop.json is restored and LATEST points to 20261212T122446Z. The landed state and ledger commit b036f5a are kept on branch `s8-landed` in ~/.agents.
+- 2026-12-12 correction to the S8 line in the D600 entry (#622). The owner rolled S8 back fully. `~/.agents` main is at ed86549 again, the `last-generated` tag is at f7623a9, `xloop.json` is restored, and LATEST points to 20261212T122446Z. The landed state and ledger commit b036f5a are kept on branch `s8-landed` in `~/.agents`. [D600 entry in Git history](https://github.com/EricMG13/credit-os2/blob/6dd02b7bdce19449b748c0e37c8dd37d649c97d9/VERIFICATION.md#L965)
 
 ## 2026-12-12 — Live-run motion: feed entry and state settle
 
@@ -960,35 +964,3 @@ Docs only. Project `CLAUDE.md`, `GEMINI.md` and `docs/rulings/2026-12-02-pr-mana
 - Feed entry + state settle: agent=mx-feature fix-rounds=1 gates-first-pass=y
 - #620 review nits (follow-up PR): pipeline hover/focus 0s override scoped to linked nodes; answer key now reads `transition:` shorthand durations and strips each no-preference block separately; each proven by a mutant run (exit 1, then 0), including `animation-duration: 500ms` and a second duration in a `transition:` list after review. vitest styles/pipeline/activity 19 files, 304 tests; tsc, prettier, eslint exit 0. Review (`mx-feature`): 1 Medium (ceiling stopped reading `animation-duration`) fixed in round 1. agent=mx-scaffold fix-rounds=1 gates-first-pass=y
 - Not verified: the connected app with a real live run; Dark and Dim themes; full web suite. Lows parked: marker glyph contrast for ~33 ms mid-transition, labels switch ahead of the fill, instant node reflow undocumented (hover-skips-ease now fixed); pre-existing 180 ms `::after` ring curve goes to the owner.
-
-## 2026-12-12 — Factory gaps: PR-manager skill and ruling aligned (D600); S8 recorded
-
-Docs only. `.agents/skills/pr-manager/SKILL.md` and `docs/rulings/2026-12-02-pr-manager.md` now state the current fix-round rule (root cause after a failed first round, no third), the docs-PR review (one batched review by the vendor that did not write the change), and the Codex session model as Astra 6.3 at medium; the ruling also states the `route=` ledger format, which SKILL.md has had since #619. Reviews: Claude `mx-feature` on Luna's files PASS, Astra high on SKILL.md PASS, `/code-review` 4 nits and 1 pre-existing (ledger lines added here; the rest go to the end batch). `tests/test_repo_rules.py` 33 passed.
-
-- task=D600-ruling agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=0 gates-first-pass=y
-- task=D600-skill agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
-
-- 2026-12-12 Factory gaps S8 xloop per-role routing (global repo ~/.agents, a39e6ed, landed by owner O8): 8 tasks, max fix-rounds=1, gate.sh 0, 213 tests; ledger in ~/.agents/VERIFICATION.md; O5 (model-matrix, ~/.codex/agents/mx-precise.toml, memory notes) still with owner (D607).
-
-## 2026-12-12 — Factory gaps Plan 3, PR D (T4): model routes, record contracts, Codex agent fields (#619)
-
-Branch `claude/fg3-d-routing-prose`, base main `cbe62512d`. Docs and config only. Commits: `83b13b425` build; `e18396718` fix round 1; `1fccd0e41` PR-manager ledger wording and `mx-advisor` at medium (D601); `38f13875c` and `f0ec0771d` root-cause round (Luna); `1e80b8f7f` M13 (Sonnet).
-
-Writing method (D602, D603): a hook blocks Edit and Write into another worktree. The Sonnet edits in `83b13b425` (the two `.codex/agents` TOMLs, the PR-manager SKILL ledger text, the restored CLAUDE.md lines, the spec rows and the AGENTS.md Gemini id) and all of `1fccd0e41` (SKILL.md and the `mx-advisor.toml` effort) were written by Python and Bash replaces from the coordinator's worktree, around that hook. Their content was reviewed and kept by owner decision D603. From `38f13875c` on, every edit came from a session rooted in this worktree, through the writers' own edit tools.
-
-Reviews:
-- First head: Claude `mx-feature` and Astra high FAIL; fix round 1 (Sol).
-- Claude scoped re-review PASS; `mx-adversary` on the TOML model fields PASS (three Lows, owner items or fixed); `/security-review` clean.
-- Astra re-review of `1fccd0e41`: M13 open, H7 closed. `/code-review` there: two important findings and six nits.
-- Root-cause round (`mx-autonomous` plan; Luna for the prose, Sonnet for M13 because Codex's sandbox refuses `.agents/`): Astra high on M13 PASS; Claude `mx-feature` on Luna's files PASS, two Lows to the end batch (AGENTS.md:151 and CLAUDE.md:10 still say "Codex unavailable" where the spec says capacity or a refused dispatch; AGENTS.md:152 omits the D601 Codex-hosted advisor route).
-- `/code-review` on the final head and CI: recorded in the PR body.
-
-Gates on `1e80b8f7f`: `tests/test_repo_rules.py` 33 passed; `git diff --check` 0; both drift checks 0.
-
-Ledger:
-- `task=T4 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=2 gates-first-pass=n` (round 1 by Sol, `codex/gpt-6.2-sol/high/ultrafast`; round 2, the root-cause round, by Luna, not the fresh Sol writer CLAUDE.md names: a deviation on the run coordinator's routing instruction, "Luna and Sol write"; inside Codex's sandbox `test_tracked_raises_outside_a_checkout` fails; it passes outside the sandbox)
-- `task=T4-fallback agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=y` (fallback: Codex's sandbox refuses writes under `.codex/` and `.agents/`)
-
-Parked: the D-06 auto-switch example nit and the two Lows above (end batch). Owner items: PR-manager SKILL.md lines 17, 57 and 73–75 (D600 follow-up); the two TOMLs' read-only rule is prose only.
-
-Not verified: no test covers the prose beyond `tests/test_repo_rules.py`; cloud sessions' reading of CLAUDE.md; xloop per-role routes until O8; the global `~/.claude` and `~/.codex` copies keep the old routes until O5.
