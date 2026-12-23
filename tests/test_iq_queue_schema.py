@@ -399,7 +399,17 @@ def _assert_startup_timeline(timeline: list[tuple[str, str]]) -> None:
     ensure_done = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_done"]
     ensure_start = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_start"]
     recover_at = [i for i, (k, _) in enumerate(timeline) if k == "recover"]
-    families = ["chat", "iq1b", "iq1bfork", "iq1bqueue", "thesis", "iq2chat", "iq2workbench"]
+    families = [
+        "chat",
+        "iq1b",
+        "iq1bfork",
+        "iq1bqueue",
+        "thesis",
+        "iq2chat",
+        "iq2workbench",
+        "iq2stepholds",
+        "iq2notes",
+    ]
     assert [n for _, n in ensure_start] == [n for _, n in ensure_done] == families
     assert len(recover_at) == 1
     assert all(done_idx < recover_at[0] for done_idx, _ in ensure_done)

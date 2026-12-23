@@ -10,7 +10,7 @@ from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.handoff import HandoffExecutor
 from deploy_workflow.model.turn import TurnRequest
 from deploy_workflow.owners.cpos import HandoffTask
-from deploy_workflow.owners.cpos_launch import LaunchRefused, Prepared, prepare
+from deploy_workflow.owners.cpos_launch import LaunchCostRefused, LaunchRefused, Prepared, prepare
 from deploy_workflow.run_events import read_events
 
 
@@ -102,12 +102,16 @@ def test_prepared_hold_covers_first_screening_exchange(
     assert actual == expected
     assert probe.hold == expected
 
-    tight = prepare(context, sources, tmp_path / "tight", config=config, cap=probe.hold)
-    assert first_exchange(tight, config, max_output) == (actual, request)
-
-    # The exact hold is the boundary for this source-heavy case. A lower cap fails in prepare,
-    # before the output folder or its manifest has been created.
+    minimum_cap = Decimal(1)
     small = tmp_path / "too-small"
-    with pytest.raises(LaunchRefused, match="call holds up to USD"):
-        prepare(context, sources, small, config=config, cap=actual - Decimal("0.00000001"))
+    if probe.hold < minimum_cap:
+        with pytest.raises(LaunchCostRefused, match="at least USD 1"):
+            prepare(context, sources, small, config=config, cap=probe.hold)
+    else:
+        with pytest.raises(LaunchRefused, match="call holds up to USD"):
+            prepare(context, sources, small, config=config, cap=actual - Decimal("0.00000001"))
     assert not small.exists()
+
+    tight_cap = max(probe.hold, minimum_cap)
+    tight = prepare(context, sources, tmp_path / "tight", config=config, cap=tight_cap)
+    assert first_exchange(tight, config, max_output) == (actual, request)

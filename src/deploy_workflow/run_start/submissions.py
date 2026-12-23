@@ -1570,9 +1570,12 @@ def summary(
 
     authorize_draft(layout, sid, actor, bind=True)
     answers = authorized_answers(answers, actor)
-    result = reference_portfolio.bind(
-        layout, sid, _summarise(layout, sid, answers, host_private_dir=host_private_dir)
+    forecast = (
+        _summarise(layout, sid, answers)
+        if host_private_dir is None
+        else _summarise(layout, sid, answers, host_private_dir=host_private_dir)
     )
+    result = reference_portfolio.bind(layout, sid, forecast)
     if actor is not None and result.get("digest"):
         result["submitted_by"] = actor.analyst_name
     digest_issued = result.get("digest", "")
