@@ -1562,7 +1562,10 @@ def _timeout_usages(
     if len(usage_indices) > 1:
         return _summed_usages(records)
     data = records[usage_indices[0]]["data"]
-    if data.get("aiCreditsStatus", "complete") != "complete":
+    if (
+        data.get("aiCreditsStatus", "complete") != "complete"
+        or data.get("finishReason") in _TOOL_FINISH
+    ):
         return None
     try:
         counts = _usage(data)
