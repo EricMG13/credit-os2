@@ -18,8 +18,7 @@ from deploy_workflow.model.adapter import (
 )
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.platform_io import runtime_asset_path
-from deploy_workflow.storage_core.caps import RULED_CAPS_USD as RULED_CAPS_USD
-from deploy_workflow.storage_core.caps import new_run_caps_map
+from deploy_workflow.storage_core.caps import RULED_CAPS_USD, new_run_caps_map
 
 ROOT = Path(__file__).resolve().parents[3]
 # The only ruling the service runs under; ``Settings.ruling`` defaults to it and start-up checks it.
