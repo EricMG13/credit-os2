@@ -338,20 +338,20 @@ def test_receipts_with_a_gap_stay_on_the_parent_ledger(rig):
         scripted.TurnStart("t1"),
         scripted.Call("c1", "calculate_table", {}),
         scripted.TurnStart("t2"),
-        scripted.Charge("r1", 40_000_000_000, "tool_calls"),
-        scripted.Charge("r2", 22_000_000_000),
-        scripted.Idle(),
+        scripted.Charge("r2", 1_460_000_000_000, "tool_calls"),
+        scripted.Call("c2", "calculate_table", {}),
     )
     r = rig({"Steps": script})
     install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
     r.runner.tools = (_tool("calculate_table", []),)
+    with r.store.write() as db:
+        r.spend.set_budget(db, 1, Decimal("16.50"), base.MODEL, actor_id=7, now=base.NOW)
     answer = _start(r, "Steps")
-    assert r.wait(answer).host_requests == 2
-    reserve = Decimal("2.00")
-    assert _steps(r, answer) == [(1, "unknown", reserve, None), (2, "unknown", reserve, None)]
-    hold_id = r.hold(answer)[0]
+    done = r.wait(answer)
+    assert (done.state, done.host_requests) == ("capped", 2)
+    assert _steps(r, answer) == [(i, "unknown", Decimal("2.00"), None) for i in (1, 2)]
     with r.store.read() as db:
-        assert r.spend.cumulative(db, hold_id) == Decimal("0.62")
+        assert r.spend.cumulative(db, done.hold_id) == Decimal("14.60")
     assert r.total() == Decimal("16.00")
 
 
