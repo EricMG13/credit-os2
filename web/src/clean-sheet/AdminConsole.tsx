@@ -118,7 +118,14 @@ function isModelMap(value: unknown): value is Record<string, string[]> {
  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
  * runtime metadata, configured pathways, model configuration, and session permissions.
  */
-export function AdminConsole({ mode, readOnly, signIn, signal, tab, onTabChange }: AdminConsoleProps) {
+export function AdminConsole({
+  mode,
+  readOnly,
+  signIn,
+  signal,
+  tab,
+  onTabChange,
+}: AdminConsoleProps) {
   const [context, setContext] = useState<RuntimeContext>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -334,7 +341,7 @@ export function AdminConsole({ mode, readOnly, signIn, signal, tab, onTabChange 
         {...(tab === undefined ? { defaultSelectedKey: "overview" } : { selectedKey: tab })}
         onSelectionChange={(key) => {
           const nextTab = ADMIN_TABS.find(([id]) => id === key)?.[0];
-          if (nextTab) onTabChange?.(nextTab);
+          if (nextTab && nextTab !== tab) onTabChange?.(nextTab);
         }}
         className="min-w-0 gap-4"
       >

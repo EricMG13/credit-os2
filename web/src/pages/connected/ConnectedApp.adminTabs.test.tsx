@@ -12,7 +12,11 @@ afterEach(() => {
   document.title = "Credit OS";
 });
 
-function openPage(path: string, profile: "admin" | "analyst" = "admin") {
+function openPage(
+  path: string,
+  profile: "admin" | "analyst" = "admin",
+  navigate?: (path: string) => void,
+) {
   const fetchMock = vi.fn((address: string) => {
     if (address === "/auth/me") {
       return Promise.resolve(
@@ -35,13 +39,17 @@ function openPage(path: string, profile: "admin" | "analyst" = "admin") {
   });
   vi.stubGlobal("fetch", fetchMock);
   window.history.replaceState(null, "", path);
-  render(<ConnectedApp path={path} mode="live" signIn />);
+  render(<ConnectedApp path={path} mode="live" signIn navigate={navigate} />);
   return fetchMock;
 }
 
 it("opens Controls from its URL and synchronizes tab selection with Back and Forward", async () => {
   openPage("/admin/spend");
-  expect(await screen.findByRole("tab", { name: "Controls", selected: true })).toBeVisible();
+  const controls = await screen.findByRole("tab", { name: "Controls", selected: true });
+  expect(controls).toBeVisible();
+  const historyLength = window.history.length;
+  fireEvent.click(controls);
+  expect(window.history.length).toBe(historyLength);
   const controlsPanel = screen.getByRole("tabpanel", { name: "Controls" });
   expect(
     await within(controlsPanel).findByRole("heading", { name: "Spend and controls" }),
@@ -65,6 +73,14 @@ it("opens Controls from its URL and synchronizes tab selection with Back and For
   fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
   expect(window.location.pathname).toBe("/admin");
   expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+});
+
+it("uses the supplied navigator to change Admin tabs", async () => {
+  const navigate = vi.fn();
+  openPage("/admin/spend", "admin", navigate);
+  fireEvent.click(await screen.findByRole("tab", { name: "Analytics" }));
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("/admin/analytics");
+  expect(window.location.pathname).toBe("/admin/spend");
 });
 
 it("moves tab focus with the arrow key and changes the URL on activation", async () => {
@@ -112,4 +128,8 @@ it("keeps /admin/spend at page not found for an Analyst without loading Admin da
   expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
   expect(fetchMock).not.toHaveBeenCalledWith("/connected/context", expect.anything());
   expect(fetchMock).not.toHaveBeenCalledWith("/admin/api/spend", expect.anything());
+
+  window.history.replaceState(null, "", "/research-notes");
+  fireEvent(window, new PopStateEvent("popstate"));
+  expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
 });
