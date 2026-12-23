@@ -504,7 +504,11 @@ export function actionBias(entry: OutputEntry) {
       if (raw === undefined) continue;
       // Use the same value boundaries as the published CP-6 call reader in markdown_delivery.py.
       const [value = ""] = raw.split(/\.(?=\s|$)|[,;:—–(]|\s-(?=\s|$)/, 1);
-      const label = value.trim().toLowerCase().replace(/\s+/g, " ").replace(/ *\/ */g, "/");
+      const label = value
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .replace(/ *\/ */g, "/");
       return ACTION_BIASES.get(label) ?? "Unclassified";
     }
   }
