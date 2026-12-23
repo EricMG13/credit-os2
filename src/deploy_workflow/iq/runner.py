@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, S
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from decimal import Decimal, localcontext
+from decimal import ROUND_DOWN, Context, Decimal
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
@@ -27,7 +27,6 @@ from deploy_workflow.iq import (
     chat,
     files,
     forks,
-    holds,
     labels,
     outbound,
     queue,
@@ -417,6 +416,21 @@ def _clear_ambiguous_step_usage(db: sqlite3.Connection, message_id: int) -> None
              )""",
         (message_id,),
     )
+
+
+def _cover_observed_step_usage(db: sqlite3.Connection, message_id: int) -> None:
+    # A last step can end unknown without rolling into a follow-up. Keep its Admin
+    # settlement range valid as soon as its usage is recorded.
+    row = db.execute(
+        "SELECT id, reserved_usd, observed_usd FROM step_holds WHERE message_id = ? "
+        "AND state IN ('reserved', 'dispatched', 'unknown') ORDER BY step_index DESC LIMIT 1",
+        (message_id,),
+    ).fetchone()
+    if row is None:
+        return
+    step_id, reserved, observed = row
+    if observed is not None and Decimal(observed) > Decimal(reserved):
+        db.execute("UPDATE step_holds SET reserved_usd = ? WHERE id = ?", (observed, step_id))
 
 
 def _has_iq_chains(db: sqlite3.Connection) -> bool:
@@ -1285,27 +1299,34 @@ class Runner:
         return True
 
     def _roll_step_hold(self, db: sqlite3.Connection, live: _Live, step: int) -> None:
-        # The first hold predates step dispatch. Its cap includes the retry allowance per step.
-        with localcontext(holds._EXACT_CONTEXT):
-            reserved = money_text(live.hold.usd / live.cap)
+        # Round a repeating share down so splitting a hold cannot create extra exposure.
+        reserved = Context(prec=38, rounding=ROUND_DOWN).divide(live.hold.usd, live.cap)
+        preceding = db.execute(
+            "SELECT id, observed_usd FROM step_holds "
+            "WHERE message_id = ? AND step_index = ? AND state = 'dispatched'",
+            (live.message_id, step - 1),
+        ).fetchone()
+        if preceding is None:
+            raise sqlite3.IntegrityError("IQ preceding step is not dispatched")
+        prior_id, observed = preceding
         at = utc_text(self.clock())
         prior = "settled" if _step_priced(db, live, step - 1) else "unknown"
-        updated = db.execute(
-            "UPDATE step_holds SET state = ?, reserved_usd = ?, updated_at = ? "
-            "WHERE message_id = ? AND step_index = ? AND state = 'dispatched'",
-            (prior, reserved, at, live.message_id, step - 1),
+        db.execute(
+            "UPDATE step_holds SET state = ?, reserved_usd = ?, updated_at = ? WHERE id = ?",
+            (prior, money_text(max(reserved, Decimal(observed or "0"))), at, prior_id),
         )
-        if updated.rowcount != 1:
-            raise sqlite3.IntegrityError("IQ preceding step is not dispatched")
         db.execute(
             "INSERT INTO step_holds (message_id, step_index, reserved_usd, state, created_at, "
             "updated_at) VALUES (?, ?, ?, 'dispatched', ?, ?)",
-            (live.message_id, step, reserved, at, at),
+            (live.message_id, step, money_text(reserved), at, at),
         )
-        db.execute(
-            "UPDATE holds SET usd = ? WHERE id = ?",
-            (money_text(_step_exposure(db, live.message_id)), live.hold.id),
-        )
+        # Spend uses the parent ceiling for the entire turn, even as step exposure falls.
+        (current_usd,) = db.execute(
+            "SELECT usd FROM holds WHERE id = ?", (live.hold.id,)
+        ).fetchone()
+        ceiling = max(live.hold.usd, _step_exposure(db, live.message_id))
+        if ceiling > Decimal(current_usd):
+            db.execute("UPDATE holds SET usd = ? WHERE id = ?", (money_text(ceiling), live.hold.id))
 
     async def _await_held(self, waiters: set[asyncio.Future[None]]) -> str:
         waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -1511,8 +1532,12 @@ class Runner:
                 generation=live.generation,
                 now=self.clock(),
             )
-            if live.step_holds and recorded in ("charge", "reopened"):
-                _clear_ambiguous_step_usage(db, live.message_id)
+            if recorded in ("charge", "reopened") and (
+                live.step_holds or workbench_schema.has_table(db, "step_holds")
+            ):
+                if live.step_holds:
+                    _clear_ambiguous_step_usage(db, live.message_id)
+                _cover_observed_step_usage(db, live.message_id)
             if not check_cap:
                 return
             events: int = db.execute(

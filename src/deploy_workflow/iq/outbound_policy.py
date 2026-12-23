@@ -110,6 +110,11 @@ def _denial_reason(db: sqlite3.Connection, session_id: str) -> str | None:
             raise TypeError("Research Note link must be an integer")
         if (note_reason := _note_denial(db, idea_id)) is not None:
             return note_reason
+    elif db.execute(
+        "SELECT 1 FROM main.files WHERE session_id = ? AND state = 'attached' LIMIT 1",
+        (session_id,),
+    ).fetchone() is not None:
+        return "attachment_scan_not_recorded"
     return "private_session" if label == "private" else None
 
 

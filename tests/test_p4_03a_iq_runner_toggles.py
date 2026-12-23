@@ -9,6 +9,7 @@ import test_iq_runner as base
 import proof.iq_scripted_runtime as scripted
 from deploy_workflow.iq import (
     chat,
+    files,
     install,
     notes_schema,
     outbound,
@@ -71,7 +72,8 @@ def _public_note(r):
     return session.id
 
 
-def test_web_off_reaches_policy_for_both_outbound_calls(rig, monkeypatch):
+@pytest.mark.parametrize("web_enabled", [False, None])
+def test_web_off_reaches_policy_for_both_outbound_calls(rig, monkeypatch, web_enabled):
     calls = [scripted.Call(f"c{i}", name, args) for i, (name, args) in enumerate(WEB_ASKS.items())]
     script = base.script(scripted.TurnStart("t1"), *calls, scripted.Idle())
     r = rig({"Read news": script, "Check again": script})
@@ -88,7 +90,13 @@ def test_web_off_reaches_policy_for_both_outbound_calls(rig, monkeypatch):
         return result
 
     monkeypatch.setattr(outbound, "hook_decision_detail", record)
-    answer = _start(r, "Read news", session_id=session_id, web_enabled=False)
+    if web_enabled is None:
+        answer = r.ask("Read news", session_id)
+        with r.store.read() as db:
+            assert turn_prepare.turn_tools(db, answer.id).web_enabled is False
+        r.runner.start(session_id, answer.id)
+    else:
+        answer = _start(r, "Read news", session_id=session_id, web_enabled=web_enabled)
     assert r.wait(answer).state == "complete"
     sdk = r.clients[0].sessions[-1]
     assert sdk.options["tools"] == []
@@ -96,12 +104,60 @@ def test_web_off_reaches_policy_for_both_outbound_calls(rig, monkeypatch):
     assert details == [("deny", "web_disabled")] * 2
     assert dispatched == []
 
-    enabled = _start(r, "Check again", session_id=session_id)
+    enabled = _start(r, "Check again", session_id=session_id, web_enabled=True)
     assert r.wait(enabled).state == "complete"
     sdk = r.clients[0].sessions[-1]
     assert [t.name for t in sdk.options["tools"]] == list(WEB_ASKS)
     assert sdk.hook_outputs == [None, None]
     assert dispatched == list(WEB_ASKS)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_commit_persists_default_settings_even_when_meta_key_exists(rig, existing):
+    r = rig({})
+    answer = r.ask()
+    key = f"chat_turn_tools:{answer.id}"
+    with r.store.write() as db:
+        session = chat.session(db, answer.session_id)
+        if existing:
+            db.execute("INSERT INTO meta VALUES (?, ?)", (key, "[false, true]"))
+        prompt = turn_prepare.TurnPrompt("Question", "Question")
+        prepared = turn_prepare.prepare_turn(db, session, prompt)
+        turn_prepare.commit_prepared_in_tx(db, session.id, answer.id, prepared, now=base.NOW)
+        (stored,) = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        assert stored == "[true, false]"
+
+
+def test_web_on_denies_standalone_chat_with_an_attachment(rig):
+    calls = [scripted.Call(f"c{i}", name, args) for i, (name, args) in enumerate(WEB_ASKS.items())]
+    r = rig({"Read news": base.script(scripted.TurnStart("t1"), *calls, scripted.Idle())})
+    root = r.store._path.parent
+    install.ensure(root, schema_1b.FAMILY)
+    with r.store.write() as db:
+        session = chat.new_session(db, 1, base.MODEL, context_bytes=0, now=base.NOW)
+        assert outbound_policy.policy_for(db, session.id).deny_reason is None
+    files.attach(
+        r.store,
+        root,
+        session.id,
+        rev=session.rev,
+        name="memo.txt",
+        data=b"Public issuer background",
+        mark="public",
+        replaces=None,
+        accept_private=False,
+        now=base.NOW,
+    )
+    dispatched = []
+    r.runner.tools = tuple(_tool(name, dispatched) for name in WEB_ASKS)
+    r.runner.hook_policy_for = outbound_policy.policy_for
+    answer = _start(r, "Read news", session_id=session.id, web_enabled=True)
+    assert r.wait(answer).state == "complete"
+    assert r.clients[0].sessions[-1].hook_outputs == [{"permissionDecision": "deny"}] * 2
+    assert dispatched == []
+    with r.store.read() as db:
+        policy = outbound_policy.policy_for(db, session.id)
+        assert policy.deny_reason == "attachment_scan_not_recorded"
 
 
 def test_cos_off_blocks_registered_database_tools_on_a_reused_chat(rig):
@@ -136,7 +192,7 @@ def test_cos_off_blocks_registered_database_tools_on_a_reused_chat(rig):
         "web_search",
     ]
 
-    second = _start(r, "Disabled", session_id=first.session_id, cos_enabled=False)
+    second = _start(r, "Disabled", session_id=first.session_id, cos_enabled=False, web_enabled=True)
     assert r.wait(second).state == "complete"
     sdk = r.clients[0].sessions[-1]
     assert sdk is not initial and sdk.session_id == initial.session_id
@@ -179,18 +235,14 @@ def _steps(r, answer):
 
 @pytest.mark.parametrize("confirmed", [True, False])
 def test_follow_up_reserves_before_dispatch_and_settles_only_confirmed_usage(rig, confirmed):
-    ending = (
-        (scripted.Charge("r2", 22_000_000_000), scripted.Idle())
-        if confirmed
-        else (scripted.Exit(),)
-    )
     script = base.script(
         scripted.TurnStart("t1"),
         scripted.Charge("r1", 40_000_000_000, "tool_calls"),
         scripted.Call("c1", "calculate_table", {}),
         scripted.TurnStart("t2"),
         scripted.Barrier("next"),
-        *ending,
+        scripted.Charge("r2", 210_000_000_000),
+        scripted.Idle() if confirmed else scripted.Exit(),
     )
     r = rig({"Steps": script})
     install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
@@ -202,16 +254,69 @@ def test_follow_up_reserves_before_dispatch_and_settles_only_confirmed_usage(rig
         (1, "settled", reservation, Decimal("0.40")),
         (2, "dispatched", reservation, None),
     ]
-    assert r.total() == Decimal("2.40")
+    assert r.total() == Decimal("16.00")
     r.clients[0].release("next")
     assert r.wait(answer).state == ("complete" if confirmed else "interrupted")
     assert _steps(r, answer)[-1] == (
         2,
         "settled" if confirmed else "unknown",
-        reservation,
-        Decimal("0.22") if confirmed else None,
+        Decimal("2.10"),
+        Decimal("2.10"),
     )
-    assert r.total() == Decimal("0.62" if confirmed else "2.40")
+    assert r.total() == Decimal("2.50" if confirmed else "16.00")
+    with r.store.read() as db:
+        (parent_usd,) = db.execute(
+            "SELECT usd FROM holds WHERE id = ?", (answer.hold_id,)
+        ).fetchone()
+        assert Decimal(parent_usd) == Decimal("16.00")
+        assert r.spend.open_stops(db, 1) == ()
+
+
+def test_rolled_unknown_step_can_be_settled_at_observed_usage(rig):
+    script = base.script(
+        scripted.TurnStart("t1"),
+        scripted.Charge("priced", 300_000_000_000, "tool_calls"),
+        scripted.Charge("unpriced", None, "tool_calls"),
+        scripted.Call("c1", "calculate_table", {}),
+        scripted.TurnStart("t2"),
+        scripted.Exit(),
+    )
+    r = rig({"Steps": script})
+    install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
+    r.runner.tools = (_tool("calculate_table", []),)
+    answer = _start(r, "Steps")
+    assert r.wait(answer).state == "interrupted"
+    assert _steps(r, answer)[0] == (1, "unknown", Decimal("3.00"), Decimal("3.00"))
+    with r.store.write() as db:
+        (step_id,) = db.execute(
+            "SELECT id FROM step_holds WHERE message_id = ? AND step_index = 1", (answer.id,)
+        ).fetchone()
+        hold = r.spend.admin_settle_step(
+            db, step_id, Decimal("3.00"), actor_id=7, reason="Reviewed usage", now=base.NOW
+        )
+        assert hold.usd == Decimal("16.00")
+
+
+def test_follow_up_with_a_non_terminating_reservation_still_dispatches(rig):
+    script = base.script(
+        scripted.TurnStart("t1"),
+        scripted.Charge("r1", 40_000_000_000, "tool_calls"),
+        scripted.Call("c1", "calculate_table", {}),
+        scripted.TurnStart("t2"),
+        scripted.Charge("r2", 22_000_000_000),
+        scripted.Idle(),
+    )
+    r = rig({"Steps": script})
+    install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
+    r.runner.tools = (_tool("calculate_table", []),)
+    answer = r.ask("Steps")
+    with r.store.write() as db:
+        # A saved parent ceiling need not divide exactly by its request cap.
+        db.execute("UPDATE holds SET cap = 3 WHERE message_id = ?", (answer.id,))
+    r.runner.start(answer.session_id, answer.id)
+    done = r.wait(answer)
+    assert (done.state, done.host_requests) == ("complete", 2)
+    assert Decimal("5.33") < _steps(r, answer)[1][2] < Decimal("5.34")
 
 
 def test_receipts_with_a_gap_stay_on_the_parent_ledger(rig):
@@ -233,7 +338,7 @@ def test_receipts_with_a_gap_stay_on_the_parent_ledger(rig):
     hold_id = r.hold(answer)[0]
     with r.store.read() as db:
         assert r.spend.cumulative(db, hold_id) == Decimal("0.62")
-    assert r.total() == Decimal("4.00")
+    assert r.total() == Decimal("16.00")
 
 
 def test_follow_up_over_budget_rolls_back_its_authorisation(rig):
@@ -242,24 +347,20 @@ def test_follow_up_over_budget_rolls_back_its_authorisation(rig):
         scripted.Charge("r1", 40_000_000_000, "tool_calls"),
         scripted.Call("c1", "calculate_table", {}),
         scripted.TurnStart("t2"),
-        scripted.Barrier("next"),
-        scripted.Charge("r2", 190_000_000_000, "tool_calls"),
+        scripted.Charge("r2", 1_460_000_000_000, "tool_calls"),
         scripted.Call("c2", "calculate_table", {}),
     )
     r = rig({"Steps": script})
     install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
     r.runner.tools = (_tool("calculate_table", []),)
     with r.store.write() as db:
-        r.spend.set_budget(db, 1, Decimal("18.50"), base.MODEL, actor_id=7, now=base.NOW)
+        r.spend.set_budget(db, 1, Decimal("16.50"), base.MODEL, actor_id=7, now=base.NOW)
     answer = _start(r, "Steps")
-    r.until(lambda: bool(r.clients) and "next" in r.clients[0]._barriers)
-    r.ask("Another reserved turn")
-    assert r.total() == Decimal("18.40")
-    r.clients[0].release("next")
     done = r.wait(answer)
     assert (done.state, done.host_requests) == ("capped", 2)
     assert set(r.clients[0].sessions[0].answered) == {"c1"}
     assert [step[0] for step in _steps(r, answer)] == [1, 2]
+    assert r.total() == Decimal("16.00")
     with r.store.read() as db:
         rows = db.execute(
             "SELECT n FROM authorisations WHERE hold_id = ? ORDER BY n", (done.hold_id,)
