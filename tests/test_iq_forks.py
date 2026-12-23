@@ -762,9 +762,9 @@ def test_a_pending_fork_is_failed_at_start_up(
         assert forks.fail_pending(chats, now=NOW) == 0 and writes == []
         monkeypatch.setattr(forks, "fail_pending", lambda *_a, **_kw: _raise(AssertionError("hit")))
         _assert_partial_fork_starts_off(tmp_path / "refused", monkeypatch, factory)
-        err = iq_store.StoreError("bad")
+        err = account_store.StoreError("bad")
         monkeypatch.setattr(react_frontend, "_open_iq", lambda *_a: _raise(err))
-        with pytest.raises(iq_store.StoreError), react_frontend.make_server(root, **srv_kw):
+        with pytest.raises(account_store.StoreError), react_frontend.make_server(root, **srv_kw):
             pass
 
 
