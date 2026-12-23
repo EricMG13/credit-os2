@@ -230,6 +230,15 @@ def test_backup_refuses_resolved_shared_root_of_a_symlinked_store_directory(
     assert not destination.exists()
 
 
+def test_backup_rejects_shared_ancestor_and_warns_on_deferred_reconciliation(
+    live: dict[str, Path], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pytest.raises(TrustZoneViolation, backup, live, live["signal.db"].parents[2])
+    monkeypatch.setitem(sys.modules, _RECONCILER, None)
+    backup_stores._reconcile(live)
+    assert "Post-restore reconciler not installed yet (deferred to P2-16)" in caplog.text
+
+
 @pytest.mark.parametrize("damage", ["traversal", "absolute", "missing", "corrupt", "sidecar"])
 def test_restore_checks_last_copy_before_creating_any_target(
     live: dict[str, Path], tmp_path: Path, damage: str

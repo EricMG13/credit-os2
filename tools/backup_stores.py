@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -20,6 +21,7 @@ from deploy_workflow.iq.install import CopyFailed, _require_writable, table_dige
 from deploy_workflow.storage_core.host_private import _check_windows_folder, _is_inside
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
+_LOG = logging.getLogger(__name__)
 _HOST_ONLY = frozenset({"accounts.db", "watchlists.db", "screens.db", "iq.db", "host_private.db"})
 _SHARED_DEPTH = {
     "signal.db": 2,
@@ -197,7 +199,10 @@ def backup(
     try:
         paths = _store_paths(files)
         destination = destination.resolve()
-        if any(_is_inside(destination, root) for root in _shared_roots(files)):
+        if any(
+            _is_inside(destination, root) or _is_inside(root, destination)
+            for root in _shared_roots(files)
+        ):
             raise TrustZoneViolation("The backup destination must be outside the shared roots.")
         if isinstance(busy_seconds, bool) or not 0 <= busy_seconds <= (2**31 - 1) / 1000:
             raise StoreError("The backup timeout is outside the supported range.")
@@ -293,6 +298,11 @@ def _reconcile(paths: Mapping[str, Path]) -> None:
     except ModuleNotFoundError as error:
         if error.name != _RECONCILER:
             raise
+        # P2-16 adds reconciliation in RUN-08. Until then, allow offline restores.
+        _LOG.warning(
+            "Post-restore reconciler not installed yet (deferred to P2-16); "
+            "skipping reconciliation."
+        )
     else:
         reconciler.reconcile(paths)
 
