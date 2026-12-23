@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,8 +21,16 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import chat, install
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.spend import Spend, _add_money, _admin_floor, _charge_amount
+from deploy_workflow.iq.spend import (
+    Spend,
+    _add_money,
+    _admin_floor,
+    _charge_amount,
+    _check_step_settlement,
+)
+from deploy_workflow.iq.store import FILE as IQ_FILE
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.model.budget import (
     BudgetError,
@@ -29,15 +38,16 @@ from deploy_workflow.model.budget import (
     exact_sum,
     read_reservation_snapshot,
 )
-from deploy_workflow.model.pricing import money_text
+from deploy_workflow.model.pricing import PricingError, money_text
 from deploy_workflow.run_start import service
 from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal import store as signal_store
-from deploy_workflow.storage_core.caps import RULED_CAPS_USD
+from deploy_workflow.storage_core.caps import RULED_CAPS_USD, new_run_caps_map
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 
-from . import run_activity
+from . import routes_admin_ops, run_activity
+from .coverage_engine.authz import Principal
 
 if TYPE_CHECKING:
     from . import _SignalReplies
@@ -48,6 +58,8 @@ _SAFE_ACTIVITY_REASONS = frozenset({run_activity._CAPPED, *run_activity._STOPS.v
 SPEND_PATH = "/admin/api/spend"
 CAP_PREFIX = "/admin/api/caps/"
 _LOG = logging.getLogger(__name__)
+_STEP_ID = re.compile(r"[1-9][0-9]{0,18}")
+_USD = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 
 
 def _reject_json_constant(constant: str) -> Never:
@@ -199,10 +211,23 @@ def _run_access(
 
 
 def _require_admin(handler: _SignalReplies) -> account_store.Account:
-    account = handler.account
-    if account is None or account.profile_type != "admin":
-        raise http_base.refuse(403, "forbidden")
-    return account
+    local = handler.auth_routes is None or handler.local_user_id is not None
+    return routes_admin_ops._require_admin(
+        Principal(
+            handler.account,
+            "local_user" if local else "account",
+            background=getattr(handler, "background", False),
+        )
+    )
+
+
+def _host_private_dir(handler: _SignalReplies, explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit
+    routed = getattr(getattr(handler, "_routes", None), "host_private_dir", None)
+    if isinstance(routed, Path):
+        return routed
+    return handler._service.scheduler.settings.host_private_dir
 
 
 @dataclass(frozen=True)
@@ -210,6 +235,17 @@ class _SpendAmounts:
     settled: Decimal = Decimal(0)
     held: Decimal = Decimal(0)
     unknown: Decimal = Decimal(0)
+
+    def wire(self) -> dict[str, str]:
+        return {
+            "settled_usd": money_text(self.settled),
+            "held_usd": money_text(self.held),
+            "unknown_exposure_usd": money_text(self.unknown),
+        }
+
+
+_AttributedSpend = tuple[int | None, str, Decimal]
+_ByAccount = dict[int, list[tuple[str, Decimal]]]
 
 
 def _split_amounts(rows: Iterable[tuple[str, Decimal]]) -> _SpendAmounts:
@@ -221,7 +257,16 @@ def _split_amounts(rows: Iterable[tuple[str, Decimal]]) -> _SpendAmounts:
     )
 
 
-def _run_amounts(layout: Layout, month: str) -> Iterator[tuple[str, Decimal]]:
+def _attributed_rows(
+    rows: Iterable[_AttributedSpend], by_account: _ByAccount | None
+) -> Iterator[tuple[str, Decimal]]:
+    for account_id, state, amount in rows:
+        if by_account is not None and account_id is not None:
+            by_account.setdefault(account_id, []).append((state, amount))
+        yield state, amount
+
+
+def _run_amounts(layout: Layout, month: str) -> Iterator[_AttributedSpend]:
     records, unreadable = run_activity._load_readable_cached(layout)
     if unreadable:
         raise BudgetError("a CP-OS run record is unreadable")
@@ -240,11 +285,11 @@ def _run_amounts(layout: Layout, month: str) -> Iterator[tuple[str, Decimal]]:
             raise BudgetError("invalid CP-OS execution directory")
         for row in read_reservation_snapshot(live):
             if row.status in ("settled", "overrun") and row.settled_usd is not None:
-                yield "settled", row.settled_usd
+                yield record.account_id, "settled", row.settled_usd
             elif row.status == "unknown":
-                yield "unknown", row.usd
+                yield record.account_id, "unknown", row.usd
             elif row.status is None:
-                yield "held", row.usd
+                yield record.account_id, "held", row.usd
 
 
 def _step_settlement_total(db: sqlite3.Connection, message_id: int) -> Decimal:
@@ -269,22 +314,22 @@ def _step_settlement_total(db: sqlite3.Connection, message_id: int) -> Decimal:
     return total
 
 
-def _iq_amounts(db: sqlite3.Connection, month: str) -> _SpendAmounts:
+def _iq_rows(db: sqlite3.Connection, month: str) -> Iterator[_AttributedSpend]:
     # Each unsettled parent includes its early charges and settlement floors in one exposure.
     # Attributed late charges are posted separately in their recorded month.
     rows = db.execute(
         """SELECT state, COALESCE(settled_usd, usd),
                   CASE WHEN state IN ('held', 'unknown') AND settled_usd IS NULL THEN id END,
-                  message_id
+                  message_id, account_id
            FROM holds
            WHERE month = ? AND state <> 'released'
            UNION ALL
-           SELECT 'settled', c.usd, NULL, NULL FROM charges AS c JOIN holds AS h ON h.id = c.hold_id
+           SELECT 'settled', c.usd, NULL, NULL, h.account_id
+           FROM charges AS c JOIN holds AS h ON h.id = c.hold_id
            WHERE c.month = ? AND c.late = 1 AND h.state <> 'released'""",
         (month, month),
     )
-    amounts: list[tuple[str, Decimal]] = []
-    for state, usd, unsettled_id, message_id in rows:
+    for state, usd, unsettled_id, message_id, account_id in rows:
         amount = Decimal(usd)
         if unsettled_id is not None:
             early = _charge_amount(db, unsettled_id, late=False)
@@ -292,8 +337,31 @@ def _iq_amounts(db: sqlite3.Connection, month: str) -> _SpendAmounts:
             if state == "unknown":
                 floor = max(floor, _step_settlement_total(db, message_id))
             amount = max(amount, early, floor)
-        amounts.append((state, amount))
-    return _split_amounts(amounts)
+        yield account_id, state, amount
+
+
+def _iq_amounts(
+    db: sqlite3.Connection, month: str, by_account: _ByAccount | None = None
+) -> _SpendAmounts:
+    return _split_amounts(_attributed_rows(_iq_rows(db, month), by_account))
+
+
+def _unknown_iq_holds(db: sqlite3.Connection) -> list[dict[str, str]]:
+    if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
+        return []
+    rows = db.execute(
+        """SELECT s.id, s.reserved_usd, s.observed_usd
+           FROM step_holds AS s JOIN holds AS h ON h.message_id = s.message_id
+           WHERE s.state = 'unknown' AND h.state = 'unknown' ORDER BY s.id"""
+    )
+    return [
+        {
+            "hold_id": str(step),
+            "reserved_usd": money_text(Decimal(reserved)),
+            "observed_usd": money_text(Decimal(observed or "0")),
+        }
+        for step, reserved, observed in rows
+    ]
 
 
 def _iq_budget_remaining(db: sqlite3.Connection, month: str) -> Decimal | None:
@@ -307,9 +375,18 @@ def _iq_budget_remaining(db: sqlite3.Connection, month: str) -> Decimal | None:
     return exact_sum(remaining) if remaining else None
 
 
-def _iq_month(chats: ChatStore, month: str) -> tuple[_SpendAmounts, Decimal | None]:
+def _iq_month(
+    chats: ChatStore | None, month: str, by_account: _ByAccount, accounts: Path | None
+) -> tuple[_SpendAmounts, Decimal | None, list[dict[str, str]]]:
+    if chats is None:
+        if accounts is not None and (path := accounts / IQ_FILE).exists(follow_symlinks=False):
+            with install.connect(path, "ro") as db:
+                if has_table(db, "holds"):
+                    raise BudgetError("The configured IQ spend ledger is unavailable.")
+        return _SpendAmounts(), None, []
     with chats.read() as db:
-        return _iq_amounts(db, month), _iq_budget_remaining(db, month)
+        amounts = _iq_amounts(db, month, by_account)
+        return amounts, _iq_budget_remaining(db, month), _unknown_iq_holds(db)
 
 
 def _signal_month(root: Path | None, month: str) -> tuple[_SpendAmounts, Decimal | None]:
@@ -324,17 +401,48 @@ def _signal_month(root: Path | None, month: str) -> tuple[_SpendAmounts, Decimal
     return spent, None if cap is None else exact_subtract(cap, used)
 
 
+def _analyst_spend(
+    by_account: _ByAccount, directory: Path | None, actor: account_store.Account
+) -> list[dict[str, str]]:
+    # Legacy CP-OS runs without an account and Signal's host-wide ledger are service-only.
+    if not by_account:
+        return []
+    accounts = [actor]
+    if directory is not None:
+        with closing(account_store.open_db(directory, create=False)) as db:
+            accounts = account_store.list_accounts(db)
+    names = {
+        account.id: account_store.effective_analyst_name(account) or account.display_name.strip()
+        for account in accounts
+    }
+    return [
+        {
+            "analyst_id": str(account_id),
+            "analyst_name": names.get(account_id) or f"Account {account_id}",
+            **_split_amounts(rows).wire(),
+        }
+        for account_id, rows in sorted(by_account.items())
+    ]
+
+
 def spend_request(
-    handler: _SignalReplies, chats: ChatStore | None, signal_root: Path | None
+    handler: _SignalReplies,
+    chats: ChatStore | None,
+    signal_root: Path | None,
+    *,
+    host_private_dir: Path | None = None,
 ) -> http_base.Reply:
-    _require_admin(handler)
-    if chats is None:
-        raise http_base.refuse(503, "spend_unavailable")
+    actor = _require_admin(handler)
     month = ai_ledger.month_of(datetime.now(UTC))
+    by_account: _ByAccount = {}
     try:
-        cpos = _split_amounts(_run_amounts(handler._layout, month))
-        iq, iq_remaining = _iq_month(chats, month)
+        cpos = _split_amounts(_attributed_rows(_run_amounts(handler._layout, month), by_account))
+        iq, iq_remaining, unknown_holds = _iq_month(chats, month, by_account, handler.accounts)
         signal, signal_remaining = _signal_month(signal_root, month)
+        caps = new_run_caps_map(
+            host_private_dir=_host_private_dir(handler, host_private_dir),
+            shared_root=handler._layout.root,
+        )
         return http_base.Reply(
             200,
             {
@@ -349,17 +457,82 @@ def spend_request(
                 "signal_budget_remaining_usd": (
                     None if signal_remaining is None else money_text(signal_remaining)
                 ),
+                "by_service": {"cpos": cpos.wire(), "iq": iq.wire(), "signal": signal.wire()},
+                "by_analyst": _analyst_spend(by_account, handler.accounts, actor),
+                "pathway_caps": [
+                    {
+                        "pathway": pathway,
+                        "cap_usd": money_text(cap),
+                        "ruled_ceiling_usd": str(RULED_CAPS_USD[pathway]),
+                    }
+                    for pathway, cap in caps.items()
+                ],
+                "unknown_iq_holds": unknown_holds,
             },
+            {"Cache-Control": "no-store"},
         )
     except (
         BudgetError,
         InvalidOperation,
         OSError,
+        PricingError,
         sqlite3.Error,
+        StoreError,
+        account_store.StoreError,
         signal_store.StoreError,
     ) as error:
         _LOG.warning("Admin spend unavailable (%s)", type(error).__name__)
         raise http_base.refuse(503, "spend_unavailable") from None
+
+
+def _step_settlement_input(
+    step_hold_id: str, payload: Mapping[str, object], actor: int, now: str | None
+) -> tuple[int, Decimal, str, datetime]:
+    raw, reason = payload.get("usd"), payload.get("reason")
+    if (
+        not _STEP_ID.fullmatch(step_hold_id)
+        or not isinstance(raw, str)
+        or not _USD.fullmatch(raw)
+        or not isinstance(reason, str)
+    ):
+        raise ValueError("Invalid settlement input.")
+    step, usd = int(step_hold_id), Decimal(raw)
+    at = datetime.now(UTC) if now is None else datetime.fromisoformat(now)
+    if at.utcoffset() is None:
+        raise ValueError("A settlement timestamp requires a timezone.")
+    _check_step_settlement(step, usd, actor, reason)
+    return step, usd, reason.strip(), at.astimezone(UTC)
+
+
+def handle_admin_step_hold_settle_post(
+    principal: Principal,
+    *,
+    iq_db_path: Path | None,
+    step_hold_id: str,
+    payload: Mapping[str, object],
+    now: str | None = None,
+) -> tuple[int, dict[str, object]]:
+    try:
+        account = routes_admin_ops._require_admin(principal)
+        try:
+            step, usd, reason, at = _step_settlement_input(step_hold_id, payload, account.id, now)
+        except (ValueError, InvalidOperation, OverflowError):
+            return 400, {"error": "invalid_step_settlement"}
+        if iq_db_path is None or not iq_db_path.is_file():
+            raise http_base.refuse(501, "iq_step_settlement_unavailable")
+        with install.connect(iq_db_path.absolute()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            Spend().admin_settle_step(db, step, usd, actor_id=account.id, reason=reason, now=at)
+    except http_base.Reply as denied:
+        return denied.status, denied.body
+    except chat.Missing:
+        return 404, {"error": "step_hold_not_found"}
+    except (account_store.StoreError, OSError, sqlite3.Error) as error:
+        _LOG.warning("IQ step settlement unavailable (%s)", type(error).__name__)
+        return 501, {"error": "iq_step_settlement_unavailable"}
+    except ValueError:
+        return 409, {"error": "step_settlement_conflict"}
+    return 200, {"settled": True, "step_hold_id": step_hold_id, "usd": str(usd)}
 
 
 def _bounded_cap(value: object, ceiling: int) -> Decimal:
@@ -414,7 +587,13 @@ def _write_cap(
         )
 
 
-def cap_request(handler: _SignalReplies, url: SplitResult, *, read_only: bool) -> http_base.Reply:
+def cap_request(
+    handler: _SignalReplies,
+    url: SplitResult,
+    *,
+    read_only: bool,
+    host_private_dir: Path | None = None,
+) -> http_base.Reply:
     account = _require_admin(handler)
     if read_only:
         raise http_base.refuse(405, "read-only retained preview")
@@ -422,7 +601,7 @@ def cap_request(handler: _SignalReplies, url: SplitResult, *, read_only: bool) -
     ceiling = RULED_CAPS_USD.get(pathway)
     if ceiling is None:
         raise http_base.refuse(404, "unknown_pathway")
-    private = handler._service.scheduler.settings.host_private_dir
+    private = _host_private_dir(handler, host_private_dir)
     if private is None:
         raise http_base.refuse(503, "cap_settings_unavailable")
     cap, reason = _cap_body(handler, ceiling)
