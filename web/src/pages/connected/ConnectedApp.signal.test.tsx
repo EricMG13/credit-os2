@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import sample from "../signal/live/snapshot.sample.json";
 import { ConnectedApp, preloadPage } from "./ConnectedApp";
+import { routeOf } from "./connectedRoutes";
 
 function serve() {
   const fetch = vi.fn<(address: string, init?: RequestInit) => Promise<Response>>((address) =>
@@ -110,6 +111,42 @@ describe("without one", () => {
 });
 
 describe("Admin navigation", () => {
+  it.each([
+    ["/admin", "overview"],
+    ["/admin/overview", "overview"],
+    ["/admin/spend", "spend"],
+    ["/admin/analytics", "analytics"],
+    ["/admin/users", "users"],
+    ["/admin/data", "data"],
+    ["/admin/maintenance/", "maintenance"],
+  ])("parses %s as its Admin tab", (path, tab) => {
+    expect(routeOf(path, false)).toEqual({ kind: "admin", tab });
+  });
+
+  it.each(["/admin/unknown", "/admin/spend/extra", "/admin//"])("leaves %s unmatched", (path) => {
+    expect(routeOf(path, false)).toEqual({ kind: "missing" });
+  });
+
+  it("opens the Admin workspace at /admin/spend for a verified Admin", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((address: string) => {
+        if (address === "/auth/me")
+          return Promise.resolve(
+            Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
+          );
+        if (address === "/connected/context")
+          return Promise.resolve(
+            Response.json({ run_access: { can_prepare: true, analyst_name: "Ada" } }),
+          );
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+    render(<ConnectedApp path="/admin/spend" mode="live" signIn />);
+    expect(await screen.findByRole("heading", { name: "Admin console" })).toBeVisible();
+    expect(rail().getByRole("link", { name: "Admin" })).toHaveAttribute("aria-current", "page");
+  });
+
   it.each(["analyst", "admin"] as const)(
     "offers Admin only to the verified %s role",
     async (role) => {
@@ -162,7 +199,7 @@ describe("utility pages in a read-only connected preview", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("hides a previously verified Admin link until a restored page rechecks the profile", async () => {
+  it("hides the Admin link on page restore until the profile is rechecked", async () => {
     let profile = "admin";
     const read = vi.fn((address: string) =>
       Promise.resolve(

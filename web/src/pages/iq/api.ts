@@ -1,4 +1,7 @@
 import { useEffect, useRef } from "react";
+import type { ToolEventReply } from "../connected/api/iqEvidenceApi";
+
+export type { ToolEventReply } from "../connected/api/iqEvidenceApi";
 
 export type Failure = {
   status: number;
@@ -24,15 +27,6 @@ export type SessionSummary = {
   preview?: string | null;
   updatedAt?: string;
   messageCount?: number;
-};
-export type ToolEventReply = {
-  id: number;
-  messageId: number;
-  seqKey: string;
-  toolName: string;
-  phase: "start" | "end";
-  outcome: "ok" | "failed" | "refused" | "capped" | "interrupted" | null;
-  at: string;
 };
 export type QueuedItemReply = {
   id: number;

@@ -1,10 +1,107 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeDeferred } from "../iq/iqTestHelpers";
 import { ConnectedApp } from "./ConnectedApp";
+
+vi.mock("../iq/IqChat", () => ({
+  IqChat: ({ sessionId }: { sessionId?: string }) => <h1>{sessionId ? "IQ session" : "IQ"}</h1>,
+}));
+vi.mock("../iq/Memory", () => ({ Memory: () => <h1>IQ Memory</h1> }));
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const iqRail = () => within(screen.getByRole("navigation", { name: "Areas" }));
+
+function serveAnalyst(capabilities?: unknown) {
+  const fetchMock = vi.fn((path: string) =>
+    Promise.resolve(
+      path === "/auth/me"
+        ? Response.json({
+            account: { id: 7, display_name: "Ada", profile_type: "analyst", capabilities },
+          })
+        : new Response(null, { status: 404 }),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("signed-in IQ access", () => {
+  it.each([
+    ["/iq", "IQ"],
+    ["/iq/s/0123456789abcdef0123456789abcdef", "IQ session"],
+    ["/iq/memory", "IQ Memory"],
+  ])("opens %s for an Analyst with the IQ capability", async (path, heading) => {
+    serveAnalyst({ iq_access: true });
+    render(<ConnectedApp path={path} mode="live" signIn />);
+    expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
+    expect(iqRail().getByRole("link", { name: "IQ" })).toHaveAttribute("href", "/iq");
+    expect(iqRail().queryByRole("link", { name: "Admin" })).toBeNull();
+  });
+
+  it.each(["/admin", "/admin/spend", "/iq/admin"])(
+    "keeps %s Admin-only for an Analyst with the IQ capability",
+    async (path) => {
+      const fetchMock = serveAnalyst({ iq_access: true });
+      render(<ConnectedApp path={path} mode="live" signIn />);
+      expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+      expect(iqRail().getByRole("link", { name: "IQ" })).toBeVisible();
+      expect(iqRail().queryByRole("link", { name: "Admin" })).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalledWith("/connected/context", expect.anything());
+      expect(fetchMock).not.toHaveBeenCalledWith("/connected/iq/admin/stops", expect.anything());
+    },
+  );
+
+  it.each([undefined, null, {}, { iq_access: false }, { iq_access: "true" }])(
+    "refuses /iq for an Analyst with capabilities %j",
+    async (capabilities) => {
+      serveAnalyst(capabilities);
+      render(<ConnectedApp path="/iq" mode="live" signIn />);
+      expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+      expect(iqRail().queryByRole("link", { name: "IQ" })).toBeNull();
+    },
+  );
+
+  it("withholds a restored Analyst's IQ access while the grant is rechecked", async () => {
+    serveAnalyst({ iq_access: true });
+    render(<ConnectedApp path="/iq" mode="live" signIn />);
+    await screen.findByRole("heading", { name: "IQ" });
+    const profile = makeDeferred();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string) =>
+        path === "/auth/me"
+          ? profile.promise
+          : Promise.resolve(new Response(null, { status: 404 })),
+      ),
+    );
+    fireEvent(window, new PageTransitionEvent("pageshow", { persisted: true }));
+    expect(screen.getByRole("status", { name: "Loading this page" })).toBeVisible();
+    expect(iqRail().queryByRole("link", { name: "IQ" })).toBeNull();
+    await act(async () => {
+      profile.resolve(
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "analyst" } }),
+      );
+      await profile.promise;
+    });
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+  });
+
+  it.each(["/iq", "/iq/admin", "/admin/spend"])(
+    "withholds %s and its rail links in a read-only preview",
+    (path) => {
+      const fetchMock = serveAnalyst({ iq_access: true });
+      render(<ConnectedApp path={path} mode="live" readOnly signIn />);
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeVisible();
+      expect(iqRail().queryByRole("link", { name: "IQ" })).toBeNull();
+      expect(iqRail().queryByRole("link", { name: "Admin" })).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalledWith("/auth/me", expect.anything());
+    },
+  );
 });
 
 describe("connected account controls", () => {
