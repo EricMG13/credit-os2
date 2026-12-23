@@ -39,7 +39,7 @@ from deploy_workflow.model.handoff import _read_pages as handoff_read_pages
 from deploy_workflow.model.turn import ToolCall, Turn, TurnRequest, Usage
 from deploy_workflow.owners import cpos, cpos_launch
 from deploy_workflow.owners.cpos import MAX_MODULE_WIDTH
-from deploy_workflow.owners.cpos_launch import LaunchRefused, refuse_deactivated
+from deploy_workflow.owners.cpos_launch import LaunchCostRefused, LaunchRefused, refuse_deactivated
 from deploy_workflow.owners.cpos_launch_review import _attempt as _event_attempt
 from deploy_workflow.owners.cpos_launch_review import _uncharged_summaries
 from deploy_workflow.research.intake import effective_cutoff
@@ -978,12 +978,14 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
                 modules=opts.modules,
                 prior=opts.prior,
             )
-        except LaunchRefused as exc:
-            if (
-                trial_cap is not None
-                and completed_arms
-                and (arm_cap < 1 or "call holds up to USD" in str(exc))
-            ):
+        except LaunchCostRefused as exc:
+            msg = str(exc)
+            hold_refusal = "call holds up to USD" in msg or (
+                settings.run.pathway != "custom"
+                and arm_cap < 1
+                and msg.startswith("--cap must be at least USD 1 and finite")
+            )
+            if trial_cap is not None and completed_arms and hold_refusal:
                 halted_reason = "trial_cap_insufficient_for_hold"
                 break
             raise

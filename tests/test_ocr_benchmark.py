@@ -28,7 +28,7 @@ from deploy_workflow.model import handoff
 from deploy_workflow.model.adapter import LivePauseInForce
 from deploy_workflow.model.budget import Budget
 from deploy_workflow.owners import cpos, cpos_launch
-from deploy_workflow.owners.cpos_launch import LaunchRefused
+from deploy_workflow.owners.cpos_launch import LaunchCostRefused, LaunchRefused, SourceReadRefused
 from tools import ocr_benchmark, ocr_benchmark_compare, ocr_benchmark_converters
 from tools.ocr_benchmark import (
     LiveOptions,
@@ -1531,11 +1531,19 @@ def test_m2_stage_live_sources_mirrors_cpos_launch_ignore_rules(
 
 
 @pytest.mark.parametrize(
-    "settled_usd",
-    [pytest.param("22.00", id="three-dollars-left"), pytest.param("24.50", id="fifty-cents-left")],
+    ("settled_usd", "refusal"),
+    [
+        pytest.param("22.00", None, id="three-dollars-left"),
+        pytest.param("24.50", None, id="fifty-cents-left"),
+        pytest.param(None, LaunchCostRefused, id="custom-cap-mismatch-sub-dollar"),
+        pytest.param("24.50", SourceReadRefused, id="source-read-refused-sub-dollar"),
+    ],
 )
 def test_m3_live_trial_cap_insufficient_for_hold_halts_cleanly_on_arm2_plus(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settled_usd: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settled_usd: str | None,
+    refusal: type[LaunchRefused] | None,
 ) -> None:
     ctx_path, sources, _ = _setup_live_gate_env(tmp_path, monkeypatch)
     ruling = tmp_path / "ruling_sol.md"
@@ -1543,12 +1551,35 @@ def test_m3_live_trial_cap_insufficient_for_hold_halts_cleanly_on_arm2_plus(
         "lifts: live-provider-pause\nby: user\ndate: 2026-11-28\nconfigs: copilot-sol-medium\n",
         encoding="utf-8",
     )
+    cap: Decimal | None = None
+    trial_cap = Decimal(25)
+    modules = BENCHMARK_MODULES
+    match = "scanned image"
+    if refusal is LaunchCostRefused:
+        data = json.loads(ctx_path.read_bytes())
+        data["run"]["pathway"] = "custom"
+        ctx_path = tmp_path / "custom.json"
+        ctx_path.write_text(json.dumps(data), encoding="utf-8")
+        modules = ("CP-1",)
+        prepared = cpos_launch.prepare(
+            ctx_path,
+            sources,
+            tmp_path / "p",
+            config="copilot-sol-medium",
+            cap=None,
+            modules=modules,
+            prior="none",
+        )
+        cap = prepared.plan.provider_cap_usd
+        trial_cap = cap + Decimal("0.50")
+        settled_usd = str(cap)
+        match = "this custom selection's cap is USD"
+
+    page = "" if refusal is SourceReadRefused else "FORM 10-K\nSeptember 30, 2024"
     monkeypatch.setattr(
         ocr_benchmark,
         "convert_pdf",
-        lambda pdf, arm, **_k: ConversionResult(
-            arm, str(pdf), ("FORM 10-K\nSeptember 30, 2024",), 0.01, 1, 1, (), 30, 40
-        ),
+        lambda pdf, arm: ocr_benchmark_converters._build_result(arm, pdf, (page,), 0.01),
     )
 
     def record_spend(manifest: Path, directory: Path, **_kwargs: Any) -> Path:
@@ -1561,6 +1592,27 @@ def test_m3_live_trial_cap_insufficient_for_hold_halts_cleanly_on_arm2_plus(
         return manifest
 
     out_dir = tmp_path / "out_hold_halt"
+    if refusal is not None:
+        options = LiveOptions(
+            ctx_path,
+            sources,
+            "copilot-sol-medium",
+            ruling,
+            out_dir,
+            arms=("pypdf-baseline", "pypdfium2-md"),
+            cap=cap,
+            trial_cap=trial_cap,
+            modules=modules,
+        )
+        with (
+            patch.object(cpos, "run_live_handoffs", side_effect=record_spend) as run_live,
+            pytest.raises(refusal, match=match),
+        ):
+            run_live_benchmark(options)
+        run_live.assert_called_once()
+        assert not (out_dir / "live_benchmark.json").exists()
+        return
+
     with patch.object(cpos, "run_live_handoffs", side_effect=record_spend):
         rc = ocr_benchmark.main(
             [
