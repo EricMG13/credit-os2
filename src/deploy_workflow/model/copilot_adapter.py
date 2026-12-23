@@ -15,10 +15,11 @@ import re
 import shutil
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from itertools import pairwise
+from itertools import chain, pairwise
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Protocol, cast
@@ -76,6 +77,7 @@ from deploy_workflow.model.reply_classes import (
     TOOL_CALL_LOST,
     TOOL_CALL_MISMATCH,
 )
+from deploy_workflow.model.transport import IDLE_S as STREAM_IDLE_S
 from deploy_workflow.model.transport import OVERALL_S
 from deploy_workflow.model.turn import (
     Compaction,
@@ -110,10 +112,14 @@ _WINDOWS_PATH = re.compile(
     rf"|{_ROOT}/(?:[^\s\\/:*?\"<>|()']+/)*[^\s\\/:*?\"<>|()']*"
 )
 _TOKEN_VARIABLE = KEY_VARIABLES["copilot"]
-# The reply is not streamed (streaming=False): the runtime emits no event while the model writes,
-# so the HTTP idle bound would cut long answers. ponytail: a hung runtime is now caught only by
-# the overall bound (30 min); switch to streaming=True if that matters.
-IDLE_S = OVERALL_S  # this adapter's idle bound (not transport.IDLE_S, which is for streamed HTTP)
+# In the default, non-streaming session the runtime can be silent while the model writes.
+IDLE_S = OVERALL_S
+_DELTA_IDS = {"assistant.message_delta": "messageId", "assistant.reasoning_delta": "reasoningId"}
+# Bound the per-call scratch space across both output channels and all stream IDs.
+_MAX_DELTA_CHARS = 8 * MAX_OUTPUT_TOKENS
+_MAX_DELTA_STREAMS = 1024
+_MAX_MESSAGE_IDS = 1024
+_MAX_MESSAGE_ID_CHARS = 65536
 _DIGEST = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _TOOL_FINISH = ("tool_calls", "tool_use")
 # Bounds of the release of one exchange. STOP_S covers the SDK's own stop: shutdown RPC 10 s,
@@ -156,6 +162,7 @@ _ENV_ALLOWED = frozenset(
 )
 log = logging.getLogger(__name__)
 _INVOKED = object()  # queue marker: a tool handler was called
+_HEARTBEAT = object()  # queue marker: at least one delta arrived
 _CLOSED_MSG = "AdapterClosed: the adapter was closed before sending"
 
 
@@ -301,11 +308,54 @@ class _Refuse(Exception):
 
 
 @dataclass
+class _StreamDeltas:
+    """Private redaction buffer for one call, with separate message and reasoning streams."""
+
+    chunks: dict[tuple[str, str], list[str]] = field(default_factory=dict, repr=False)
+    channels: dict[str, list[str]] = field(default_factory=dict, repr=False)
+    arrivals: list[str] = field(default_factory=list, repr=False)
+    chars: int = 0
+    overflow: bool = False
+    heartbeat_pending: bool = False
+
+    def add(self, kind: str, data: Mapping[str, Any]) -> bool:
+        delta = data.get("deltaContent")
+        if self.overflow or not isinstance(delta, str) or not delta:
+            return False
+        stream_id = data.get(_DELTA_IDS[kind])
+        key = (kind, stream_id if isinstance(stream_id, str) else "")
+        parts = self.chunks.setdefault(key, [])
+        self.chars += len(delta) + (len(key[1]) if not parts else 0)
+        if self.chars > _MAX_DELTA_CHARS or len(self.chunks) > _MAX_DELTA_STREAMS:
+            self.overflow = True
+            self.chunks.clear()
+            self.channels.clear()
+            self.arrivals.clear()
+            return False
+        parts.append(delta)
+        self.channels.setdefault(kind, []).append(delta)
+        self.arrivals.append(delta)
+        return True
+
+    def issue(self, redactor: Redactor) -> str | None:
+        if self.overflow:
+            return "the reply exceeded the streaming redaction scan limit"
+        for parts in chain(self.chunks.values(), self.channels.values(), (self.arrivals,)):
+            text = "".join(parts)
+            if redactor.text(text) != text:
+                return "the streamed reply reflected a key"
+        return None
+
+
+@dataclass
 class _State:
     """One exchange's session, the history the adapter has seen, and the handlers it holds."""
 
     client: ClientLike
     queue: asyncio.Queue[Any] = field(default_factory=asyncio.Queue)
+    stream: _StreamDeltas | None = None
+    message_ids: OrderedDict[str, None] = field(default_factory=OrderedDict, repr=False)
+    message_id_chars: int = 0
     session: SessionLike | None = None
     unsubscribe: Callable[[], None] | None = None
     tool_names: frozenset[str] = frozenset()
@@ -322,6 +372,22 @@ class _State:
     # charges a call already billed for a summariser usage inside a compaction span that was still
     # open at its boundary; the span's later ``session.compaction_complete`` carries the same charge
     booked_open: list[Decimal] = field(default_factory=list)
+
+    def repeated_message(self, message_id: object) -> bool:
+        """Remember recent final-message IDs across turns within the exchange."""
+        if not isinstance(message_id, str) or not 0 < len(message_id) <= _MAX_MESSAGE_ID_CHARS:
+            return False
+        if message_id in self.message_ids:
+            return True
+        self.message_ids[message_id] = None
+        self.message_id_chars += len(message_id)
+        while (
+            len(self.message_ids) > _MAX_MESSAGE_IDS
+            or self.message_id_chars > _MAX_MESSAGE_ID_CHARS
+        ):
+            oldest, _ = self.message_ids.popitem(last=False)
+            self.message_id_chars -= len(oldest)
+        return False
 
 
 class _ToolCallLost(Exception):
@@ -645,7 +711,7 @@ class CopilotAdapter:
     """Every construction runs the R2 gate; the environment is read when ``auth`` is first read
     (executor init) or at the first ``complete``, whichever comes first."""
 
-    def __init__(  # noqa: PLR0913 - one more keyword (long_context) on an existing signature
+    def __init__(  # noqa: PLR0913 - keyword-only adapter and transport options
         self,
         model: ModelSpec,
         ruling: Path,
@@ -654,21 +720,28 @@ class CopilotAdapter:
         clock: Callable[[], float] = time.time,
         rulings_root: Path | None = None,
         client_factory: ClientFactory = real_client,
-        idle_s: float = IDLE_S,
+        idle_s: float | None = None,
         overall_s: float = OVERALL_S,
         long_context: bool = False,
+        streaming: bool = False,
     ) -> None:
         """``long_context`` opens the session on the seat's long-context tier where the price
-        covers it and the seat lists it (``_long_tier``); only a run asks for it."""
+        covers it and the seat lists it (``_long_tier``); only a run asks for it.
+        ``streaming`` opts into SDK deltas and the shorter default idle watchdog."""
         self._gate = check_live_gate(model, ruling, rulings_root=rulings_root)  # first
+        if not isinstance(streaming, bool):
+            raise TypeError("streaming must be a bool")
+        default_idle = min(STREAM_IDLE_S, overall_s) if streaming else IDLE_S
         self.config_id = model.config_id
         self._ruling = Path(ruling)
         self._model = model
         self._environ = environ  # None: os.environ, read only at the first complete
         self._clock = clock
         self._factory = client_factory
-        self._idle_s, self._overall_s = idle_s, overall_s
+        self._idle_s = default_idle if idle_s is None else idle_s
+        self._overall_s = overall_s
         self._long_context = long_context
+        self._streaming = streaming
         self._cached: _Creds | None = None
         self._states: dict[str, _State] = {}
         self._exchanges: set[asyncio.Task[Any]] = set()
@@ -951,7 +1024,7 @@ class CopilotAdapter:
         records: list[dict[str, Any]] = []
         while not state.queue.empty():
             item = state.queue.get_nowait()
-            if item is not _INVOKED:
+            if item is not _INVOKED and item is not _HEARTBEAT:
                 records.append(event_record(item))
         return _net_of_booked(state, compactions(dump_json(records)))
 
@@ -1112,6 +1185,7 @@ class CopilotAdapter:
         state = self._states.get(digest)
         if state is None or state.releasing is not None:
             return
+        state.stream = None
         if state.unsubscribe is not None:
             state.unsubscribe()
         for future in state.pending.values():
@@ -1146,9 +1220,28 @@ class CopilotAdapter:
         except RuntimeError:
             here = None
         if here is self._loop:
-            state.queue.put_nowait(item)
+            self._enqueue(state, item)
         elif self._loop is not None:
-            self._loop.call_soon_threadsafe(state.queue.put_nowait, item)
+            self._loop.call_soon_threadsafe(self._enqueue, state, item)
+
+    def _enqueue(self, state: _State, item: Any) -> None:
+        """Keep the stream buffer, replay tracking and queue on the same loop."""
+        if self._streaming and item is not _INVOKED:
+            kind = item.type.value
+            if kind in _DELTA_IDS:
+                self._stream_heartbeat(state, kind, item.data.to_dict())
+                return
+            if kind == MESSAGE and state.repeated_message(item.data.to_dict().get("messageId")):
+                return
+        state.queue.put_nowait(item)
+
+    @staticmethod
+    def _stream_heartbeat(state: _State, kind: str, data: Mapping[str, Any]) -> None:
+        stream = state.stream
+        if stream is None or not stream.add(kind, data) or stream.heartbeat_pending:
+            return
+        stream.heartbeat_pending = True
+        state.queue.put_nowait(_HEARTBEAT)
 
     def _tool_def(self, spec: Any, state: _State) -> ToolDef:
         async def handler(invocation: Any) -> str:
@@ -1201,7 +1294,7 @@ class CopilotAdapter:
                     tools=tools,
                     available_tools=["custom:*"],
                     on_permission_request=reject_permission,
-                    streaming=False,
+                    streaming=self._streaming,
                     infinite_sessions={"enabled": False},
                     autopilot={"continuation_enabled": False},
                     session_id=call.digest,
@@ -1331,6 +1424,7 @@ class CopilotAdapter:
                 raise _Refuse(PRE_SEND_FAILURE, _CLOSED_MSG)
             call.sent = True
             state.calls.clear()
+            state.stream = _StreamDeltas() if self._streaming else None
             await self._deliver(state, answers, nudge, call.deadline)
             records, timeout = await self._collect(state, call.deadline)
             reply = await self._settle(call, state, records, timeout, redactor)
@@ -1395,7 +1489,7 @@ class CopilotAdapter:
         """The call's event records up to its boundary, and the timeout class if it timed out."""
         loop = asyncio.get_running_loop()
         records: list[dict[str, Any]] = []
-        while not _boundary(records, state.calls):
+        while True:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 return records, OVERALL_TIMEOUT
@@ -1403,9 +1497,14 @@ class CopilotAdapter:
                 item = await asyncio.wait_for(state.queue.get(), min(self._idle_s, remaining))
             except TimeoutError:
                 return records, OVERALL_TIMEOUT if remaining <= self._idle_s else IDLE_TIMEOUT
+            if item is _HEARTBEAT:
+                if state.stream is not None:
+                    state.stream.heartbeat_pending = False
+                continue
             if item is not _INVOKED:
                 records.append(event_record(item))
-        return records, None
+            if _boundary(records, state.calls):
+                return records, None
 
     async def _settle(
         self,
@@ -1415,14 +1514,25 @@ class CopilotAdapter:
         timeout: str | None,
         redactor: Redactor,
     ) -> AdapterReply:
+        stream, state.stream = state.stream, None
+        stream_issue = stream.issue(redactor) if stream is not None else None
         body = dump_json(_home_free(records)).encode("utf-8")
-        raw = redactor.bytes_(body)
         if timeout is not None:
             assert state.session is not None
+            raw = _REFLECTED_RAW if stream_issue is not None else redactor.bytes_(body)
             failure = await _attempt("abort", state.session.abort(), _ABORT_S)
             reply = self._timeout_reply(call, body, raw, timeout, redactor)
             self._release(call.digest)
             return self._with_note(reply, failure)
+        if stream_issue is not None:
+            reply = AdapterReply(
+                "sent_unknown", None, _REFLECTED_RAW, 200, "KeyReflected", None,
+                call.started, self._clock(), message=stream_issue,
+            )  # fmt: skip
+            loaded = cast(list[dict[str, Any]], load_json(body.decode("utf-8")))
+            reply = self._with_collected_usage(call, loaded, reply, completed=True)
+            self._release(call.digest)
+            return reply
         return self._settle_sent(call, state, records, body, redactor)
 
     def _settle_sent(
@@ -1541,31 +1651,42 @@ class CopilotAdapter:
         records = cast(list[dict[str, Any]], load_json(body.decode("utf-8")))
         if _joined_message_changed(records, redactor):
             raw = _REFLECTED_RAW  # a key split across messages: none of them is kept
+        reply = AdapterReply(
+            "sent_unknown", None, raw, None, timeout, None, call.started, self._clock(),
+            message=f"no further event within the {timeout} bound",
+        )  # fmt: skip
+        return self._with_collected_usage(call, records, reply)
+
+    def _with_collected_usage(
+        self,
+        call: _Call,
+        records: list[dict[str, Any]],
+        reply: AdapterReply,
+        *,
+        completed: bool = False,
+    ) -> AdapterReply:
         state = self._states.get(call.digest)
         booked_open = [] if state is None else state.booked_open
-        tallied = _timeout_usages(records, self._model.model, booked_open)
-        finished = self._clock()
-        text = f"no further event within the {timeout} bound"
+        tallied = _timeout_usages(records, self._model.model, booked_open, completed=completed)
         if tallied is None:
-            return AdapterReply(
-                "sent_unknown", None, raw, None, timeout, None, call.started, finished,
-                message=text,
-            )  # fmt: skip
-        return AdapterReply(
-            "sent_usage", None, raw, None, timeout, None, call.started, finished,
-            *tallied, message=text,
-        )  # fmt: skip
+            return reply
+        usage, billed_usd = tallied
+        return dataclasses.replace(reply, kind="sent_usage", usage=usage, billed_usd=billed_usd)
 
 
 def _timeout_usages(
-    records: list[dict[str, Any]], model: str, booked_open: list[Decimal]
+    records: list[dict[str, Any]],
+    model: str,
+    booked_open: list[Decimal],
+    *,
+    completed: bool = False,
 ) -> tuple[Usage, Decimal | None] | None:
-    """Tally the usage collected before timeout, excluding charges on completed compactions."""
+    """Tally usage for a timeout or withheld stream, excluding completed compaction charges."""
     usage_indices = [i for i, r in enumerate(records) if r["type"] == USAGE]
     if not usage_indices or not _timeout_spans_readable(records, booked_open, usage_indices[0]):
         return None
     if any(r["type"] in (COMPACTION_START, COMPACTION_COMPLETE) for r in records):
-        return _timeout_compaction_usages(records, usage_indices, model)
+        return _timeout_compaction_usages(records, usage_indices, model, completed=completed)
     if len(usage_indices) > 1:
         return _summed_usages(records)
     data = records[usage_indices[0]]["data"]
@@ -1575,7 +1696,8 @@ def _timeout_usages(
         counts = _usage(data)
     except _BadReply:
         return None
-    return None if counts == Usage() else (counts, _billed_usd(data))
+    billed = _billed_usd(data)
+    return (counts, billed) if billed is not None or counts != Usage() else None
 
 
 def _timeout_spans_readable(
@@ -1583,32 +1705,42 @@ def _timeout_spans_readable(
 ) -> bool:
     """Check completion charges, including those already booked by an earlier call."""
     pending = booked_open.copy()
+    possible_replays: set[Decimal] = set()
     span_open = False
     for index, record in enumerate(records):
+        if pending and record["type"] == USAGE:
+            usage_charge = _billed_usd(record["data"])
+            if usage_charge is not None and usage_charge in pending:
+                possible_replays.add(usage_charge)
         if record["type"] == COMPACTION_START:
             if span_open or pending:
                 return False
             span_open = True
         if record["type"] != COMPACTION_COMPLETE:
             continue
-        if not span_open and first_usage < index:
-            return False  # usage before a completion whose start is outside this call
-        span_open = False
         data = record["data"]
         charge = _compaction_usd(data)
-        if charge is None:
-            used = isinstance(data.get("compactionTokensUsed"), dict)
-            if pending or data.get("success") is not False or used:
-                return False
-        elif pending:
-            if charge not in pending:
+        if pending:
+            # An equal earlier usage may be a replay of the already-booked summariser.
+            if charge is None or charge not in pending or charge in possible_replays:
                 return False
             pending.remove(charge)
+        elif not span_open and first_usage < index:
+            return False  # usage before an unmatched completion from outside this call
+        elif charge is None and (
+            data.get("success") is not False or isinstance(data.get("compactionTokensUsed"), dict)
+        ):
+            return False
+        span_open = False
     return True
 
 
 def _timeout_compaction_usages(
-    records: list[dict[str, Any]], usage_indices: list[int], model: str
+    records: list[dict[str, Any]],
+    usage_indices: list[int],
+    model: str,
+    *,
+    completed: bool = False,
 ) -> tuple[Usage, Decimal] | None:
     events = [records[i]["data"] for i in usage_indices]
     spans = _compaction_spans(records, usage_indices)
@@ -1632,7 +1764,9 @@ def _timeout_compaction_usages(
     if not by_index:
         return Usage(), Decimal(0)
     if records[next(reversed(by_index))]["data"].get("finishReason") in _TOOL_FINISH:
-        return None
+        # A completed call can use the normal compaction accounting for the tool turn.
+        compacted = _compaction_turn(records, model) if completed else None
+        return (compacted[1], compacted[2]) if compacted is not None else None
     counts = _sum_usage_counts([records[i]["data"] for i in by_index])
     return None if counts is None else (counts, exact_sum(by_index.values()))
 
