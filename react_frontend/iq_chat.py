@@ -336,12 +336,15 @@ def _session_idea_id(db: sqlite3.Connection, session_id: str) -> int | None:
 def web_lock_reason(db: sqlite3.Connection, session_id: str) -> str | None:
     """Use the live Note policy and withhold untracked legacy attachments from the web."""
     reason = outbound_policy.policy_for(db, session_id).deny_reason
-    if reason is None and _session_idea_id(db, session_id) is None:
-        if db.execute(
+    if (
+        reason is None
+        and _session_idea_id(db, session_id) is None
+        and db.execute(
             "SELECT 1 FROM files WHERE session_id = ? AND state = 'attached' LIMIT 1",
             (session_id,),
-        ).fetchone():
-            return "attachment_scan_not_recorded"
+        ).fetchone()
+    ):
+        return "attachment_scan_not_recorded"
     return reason
 
 
