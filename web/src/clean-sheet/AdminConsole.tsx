@@ -9,6 +9,7 @@ import {
   type RunAccess,
 } from "../pages/connected/api";
 import { readAccount } from "../pages/connected/account";
+import type { AdminTab } from "../pages/connected/connectedRoutes";
 import { retryableLazy, TabLoadBoundary } from "../pages/connected/retryableLazy";
 import { useResource } from "../pages/connected/useResource";
 import { TextLink } from "../pages/run/TextLink";
@@ -26,7 +27,14 @@ type Shortcut = {
   visible: boolean;
 };
 
-type AdminConsoleProps = { mode: Mode; readOnly: boolean; signIn: boolean; signal: boolean };
+type AdminConsoleProps = {
+  mode: Mode;
+  readOnly: boolean;
+  signIn: boolean;
+  signal: boolean;
+  tab?: AdminTab;
+  onTabChange?: (tab: AdminTab) => void;
+};
 
 const ADMIN_TABS = [
   ["overview", "Overview", retryableLazy(() => import("../pages/admin/tabs/OverviewHealthTab"))],
@@ -110,7 +118,7 @@ function isModelMap(value: unknown): value is Record<string, string[]> {
  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
  * runtime metadata, configured pathways, model configuration, and session permissions.
  */
-export function AdminConsole({ mode, readOnly, signIn, signal }: AdminConsoleProps) {
+export function AdminConsole({ mode, readOnly, signIn, signal, tab, onTabChange }: AdminConsoleProps) {
   const [context, setContext] = useState<RuntimeContext>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -322,7 +330,14 @@ export function AdminConsole({ mode, readOnly, signIn, signal }: AdminConsolePro
           </p>
         </div>
       </header>
-      <Tabs defaultSelectedKey="overview" className="min-w-0 gap-4">
+      <Tabs
+        {...(tab === undefined ? { defaultSelectedKey: "overview" } : { selectedKey: tab })}
+        onSelectionChange={(key) => {
+          const nextTab = ADMIN_TABS.find(([id]) => id === key)?.[0];
+          if (nextTab) onTabChange?.(nextTab);
+        }}
+        className="min-w-0 gap-4"
+      >
         <TabList aria-label="Admin sections" className="overflow-x-auto px-1">
           {ADMIN_TABS.map(([id, label]) => (
             <Tab key={id} id={id} className="min-h-8 px-3">

@@ -32,7 +32,7 @@ const PRIMARY_AREAS = [
   { area: "library", label: "Library", href: "/", icon: BookOpen01 },
   { area: "signal", label: "Signal", href: "/signal", icon: Signal01 },
   { area: "run", label: "Runs", href: "/runs", icon: PlayCircle },
-  { area: "iq", label: "IQ", href: "/iq", icon: MessageChatSquare },
+  { area: "iq", label: "Research Notes", href: "/iq", icon: MessageChatSquare },
   { area: "model", label: "Model", href: "#/model", icon: Cube01 },
 ] as const;
 const ADMIN = { area: "admin", label: "Admin", href: "/admin", icon: Shield01 } as const;

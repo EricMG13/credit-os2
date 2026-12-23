@@ -47,7 +47,7 @@ describe("where the server hosts Signal", () => {
       ["Library", "/"],
       ["Signal", "/signal"],
       ["Runs", "/runs"],
-      ["IQ", "/iq"],
+      ["Research Notes", "/iq"],
       ["Account & settings", "/settings"],
       ["Help", "/help"],
     ]);

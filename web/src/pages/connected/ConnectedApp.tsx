@@ -137,7 +137,7 @@ function routeTitle(route: Route) {
   if (route.kind === "run") return "Run progress";
   if (route.kind === "report") return "Credit report";
   if (route.kind === "signal") return "Signal";
-  if (route.kind === "iq" || route.kind === "iq-session") return "IQ";
+  if (route.kind === "iq" || route.kind === "iq-session") return "Research Notes";
   if (route.kind === "iq-memory") return "IQ Memory";
   if (route.kind === "iq-admin") return "IQ administration";
   if (route.kind === "coverage") return "Coverage";
@@ -187,7 +187,18 @@ function CurrentPage({
   if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
   if (route.kind === "landing") return <LandingPage readOnly={readOnly} signal={signal} />;
   if (route.kind === "admin")
-    return <AdminConsole mode={mode} readOnly={readOnly} signIn={signedIn} signal={signal} />;
+    return (
+      <AdminConsole
+        mode={mode}
+        readOnly={readOnly}
+        signIn={signedIn}
+        signal={signal}
+        tab={route.tab}
+        onTabChange={(tab) => {
+          navigate(tab === "overview" ? "/admin" : `/admin/${tab}`);
+        }}
+      />
+    );
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
   if (route.kind === "coverage") return <Coverage readOnly={readOnly} />;
   if (readOnly && route.kind === "run-list") return <RunReadOnly title="Run activity" />;
@@ -309,20 +320,22 @@ export function ConnectedApp({
     !accessPending && ((adminOnly && !canOpenAdmin) || (iqUser && !iq))
       ? { kind: "missing" }
       : routed;
-  const navigateIq =
-    navigate === assign
-      ? (nextPath: string) => {
-          window.history.pushState(null, "", nextPath);
-          setSpaPath(nextPath);
-        }
+  const navigateInApp = (nextPath: string) => {
+    window.history.pushState(null, "", nextPath);
+    setSpaPath(nextPath);
+  };
+  const pageNavigate =
+    route.kind === "admin" || (isIqUserRoute(route) && navigate === assign)
+      ? navigateInApp
       : navigate;
   const params = new URLSearchParams(spaUrl?.search ?? search);
   const prior = params.get("from");
   const draftIssuer = params.get("issuer");
   const startKey = JSON.stringify([prior, draftIssuer, params.get("draft"), params.get("purpose")]);
   const title = accessPending ? "Loading" : routeTitle(route);
+  const tracksHistory = routed.kind === "admin" || spaPath !== null;
   useEffect(() => {
-    if (spaPath === null) return;
+    if (!tracksHistory) return;
     const onPopState = () => {
       setSpaPath(window.location.pathname + window.location.search);
     };
@@ -330,7 +343,7 @@ export function ConnectedApp({
     return () => {
       window.removeEventListener("popstate", onPopState);
     };
-  }, [spaPath]);
+  }, [tracksHistory]);
   useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
@@ -421,7 +434,7 @@ export function ConnectedApp({
                 mode={mode}
                 readOnly={readOnly}
                 bleed={bleed}
-                navigate={isIqUserRoute(route) ? navigateIq : navigate}
+                navigate={pageNavigate}
                 signIn={signIn}
                 signedIn={signedIn}
                 signal={hasSignal}

@@ -82,15 +82,16 @@ function reportFolder(path: string) {
 }
 
 const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
-const IQ_SESSION = /^\/iq\/s\/([0-9a-f]{32})\/?$/;
+const IQ_HOME = /^\/(?:iq|research-notes)\/?$/;
+const IQ_SESSION = /^\/(?:iq|research-notes)\/s\/([0-9a-f]{32})\/?$/;
 const ADMIN = /^\/admin(?:\/([^/]+))?\/?$/;
 const ADMIN_TABS = ["overview", "spend", "analytics", "users", "data", "maintenance"] as const;
-type AdminTab = (typeof ADMIN_TABS)[number];
+export type AdminTab = (typeof ADMIN_TABS)[number];
 
 export type Route =
   | { kind: "workspace" | "settings" | "help"; signal: boolean }
   | { kind: "landing" }
-  | { kind: "admin"; tab?: AdminTab }
+  | { kind: "admin"; tab: AdminTab }
   | { kind: "library" }
   | { kind: "coverage" }
   | { kind: "run-list" }
@@ -120,7 +121,7 @@ export function routeOf(path: string, signal: boolean, signedIn = false): Route 
   if (path === "/coverage" || path === "/coverage/") return { kind: "coverage" };
   if (path === "/runs" || path === "/runs/") return { kind: "run-list" };
   if (path === "/start" || path === "/start/") return { kind: "start" };
-  if (path === "/iq" || path === "/iq/") return { kind: "iq" };
+  if (IQ_HOME.test(path)) return { kind: "iq" };
   if (path === "/iq/memory" || path === "/iq/memory/") return { kind: "iq-memory" };
   if (path === "/iq/admin" || path === "/iq/admin/") return { kind: "iq-admin" };
   const iqSession = IQ_SESSION.exec(path)?.[1];
