@@ -7,7 +7,7 @@ this layer so the engine has no dependency on ``deploy_workflow``.
 
 import sys
 from collections.abc import Iterator
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Final
 
 from deploy_vii import platform_io as _moved
@@ -35,7 +35,7 @@ def project_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _relative_asset(rel: str | Path) -> PurePosixPath:
+def _relative_asset(rel: str | PurePath) -> PurePosixPath:
     raw = str(rel)
     clean = PurePosixPath(raw.replace("\\", "/"))
     if (
