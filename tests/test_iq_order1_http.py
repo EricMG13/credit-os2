@@ -462,6 +462,10 @@ def test_5l_5m_reader_fail_closed(app: Any, monkeypatch: Any, caplog: Any) -> No
         payload_patch.setattr(library_store, "get_run_payload", racing_payload)
         assert case.overview("P2")["leading"]["comparison"]["kind"] == "differs" and interleaved
 
+    _assert_missing_author_and_bad_grade(case, caplog)
+
+
+def _assert_missing_author_and_bad_grade(case: Any, caplog: Any) -> None:
     bad_id = _insert_rec(case, "R1", "MW", author_id=999, committed_at=LATE)
     former = {"name": "Former account", "initials": "FA"}
     badge = _badge("recommendation", others=1) | former
