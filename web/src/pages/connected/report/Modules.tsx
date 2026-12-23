@@ -1,5 +1,6 @@
 import { ArrowRight } from "@untitledui/icons";
 import { createElement, useMemo } from "react";
+import { AskInResearchNotes, useHasIq } from "@/clean-sheet/CleanShell";
 import { Button } from "@/components/base/buttons/button";
 import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
@@ -10,7 +11,7 @@ import {
 } from "@/pages/library/parts/RunContext";
 import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
-import { moduleSlug } from "../api";
+import { moduleName, moduleSlug } from "../api";
 import { drawnView } from "../drawnNames";
 import { sectionTraces, traceForConfidence, traceForLine } from "../ReportContent";
 import {
@@ -659,6 +660,7 @@ export function Modules({
 }) {
   // G-28: re-read which following cards the chip leaves empty after each choice.
   useKindChange();
+  const hasIq = useHasIq();
   const view = drawnView(given);
   const current =
     module === undefined
@@ -689,6 +691,8 @@ export function Modules({
         0,
       );
   const fixed = Boolean(page?.fixed ?? emptySlots);
+  const moduleTitle = moduleName(current.id, run.pathway);
+  const savedOutputs = <SavedOutputs current={current} entry={entry} />;
   return (
     <div className="cs-mod-frame grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
       <ReadingProgress />
@@ -702,7 +706,19 @@ export function Modules({
         trackSections
       />
       <div className="flex min-w-0 flex-col gap-4">
-        <SavedOutputs current={current} entry={entry} />
+        {hasIq ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {savedOutputs}
+            <div className="ml-auto">
+              <AskInResearchNotes
+                issuer={run.issuer}
+                prompt={`Summarize the key findings in ${moduleTitle} for ${run.issuer}.`}
+              />
+            </div>
+          </div>
+        ) : (
+          savedOutputs
+        )}
         {entry && page ? (
           <ModulePage
             key={entry.output.id}

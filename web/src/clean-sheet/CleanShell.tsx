@@ -35,6 +35,27 @@ export function useHasSignal(): boolean {
   return useContext(HasSignalContext);
 }
 
+const HasIqContext = createContext(false);
+
+/** Whether the hosting shell offers Research Notes. */
+export function useHasIq(): boolean {
+  return useContext(HasIqContext);
+}
+
+export function AskInResearchNotes({ issuer, prompt }: { issuer?: string; prompt: string }) {
+  const query = new URLSearchParams();
+  if (issuer) query.set("issuer", issuer);
+  query.set("prompt", prompt);
+  return (
+    <a
+      href={`/iq?${query.toString()}`}
+      className="inline-flex min-h-8 w-fit items-center rounded-ds-xs text-small font-medium text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    >
+      Ask in Research Notes
+    </a>
+  );
+}
+
 /** Registers page-specific destinations (such as loaded issuers) into CleanShell's CommandPalette. */
 export function useRegisterQuickItems(items: readonly PaletteDestination[]) {
   const register = useContext(QuickItemsContext);
@@ -57,6 +78,7 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 };
 
 type Props = ComponentProps<typeof Shell> & {
+  iq?: boolean;
   quickItems?: readonly PaletteDestination[];
   paletteNotice?: string;
   headerExtra?: ReactNode;
@@ -76,6 +98,8 @@ export function CleanShell(props: Props) {
   const { sections, action, quickItems, onPaletteOpenChange } = props;
   const links = useMemo(() => railLinks(sections), [sections]);
   const hasSignal = Boolean(sections?.some((entry) => entry.area === "signal"));
+  // ConnectedApp publishes IQ access through its navigation sections.
+  const iq = props.iq ?? sections?.some((entry) => entry.area === "iq");
   const paletteItems = useMemo<PaletteDestination[]>(
     () => [
       ...[...links.primary, ...links.utilities, ...links.admin].map((navItem) => ({
@@ -188,9 +212,11 @@ export function CleanShell(props: Props) {
           className={props.bleed ? "cs-main cs-main-bleed" : "cs-main"}
         >
           <HasSignalContext.Provider value={hasSignal}>
-            <QuickItemsContext.Provider value={setRegisteredItems}>
-              {props.children}
-            </QuickItemsContext.Provider>
+            <HasIqContext.Provider value={Boolean(iq)}>
+              <QuickItemsContext.Provider value={setRegisteredItems}>
+                {props.children}
+              </QuickItemsContext.Provider>
+            </HasIqContext.Provider>
           </HasSignalContext.Provider>
         </main>
       </div>
