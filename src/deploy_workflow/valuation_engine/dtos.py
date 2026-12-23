@@ -350,6 +350,13 @@ class IntraperiodLiquidityEventDto(_Dto):
         _require_iso_date(self.event_date, "event_date")
         _require_iso_date(self.quarter_end_date, "quarter_end_date")
 
+    @property
+    def cash_before_draw(self) -> Decimal | None:
+        if self.minimum_liquidity_threshold is None:
+            return None
+        with localcontext(CONTEXT):
+            return self.minimum_liquidity_threshold - self.draw_amount
+
 
 @dataclass(frozen=True, slots=True)
 class ForecastRunwayDto(_Dto):

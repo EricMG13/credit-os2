@@ -211,7 +211,6 @@ def _one(items: Iterable[Any], field: str, wanted: str) -> Any:
     return found
 
 
-@pytest.mark.xfail(strict=True, reason="AE-7 awaits P2-06a")
 def test_baseline_maturity_draws_the_rcf_inside_the_quarter() -> None:
     runway = _dated_runway("Baseline")
     q2 = _one(runway.periods, "period_end_date", "2027-06-30")
@@ -225,7 +224,6 @@ def test_baseline_maturity_draws_the_rcf_inside_the_quarter() -> None:
     assert runway.first_breach_date is None
 
 
-@pytest.mark.xfail(strict=True, reason="AE-7 awaits P2-06a")
 def test_baseline_q3_end_pays_fifteen_days_of_interest_then_sweeps() -> None:
     q3 = _one(_dated_runway("Baseline").periods, "period_end_date", "2027-09-30")
     assert q3.cash_interest == Decimal("0.0863")
@@ -233,7 +231,6 @@ def test_baseline_q3_end_pays_fifteen_days_of_interest_then_sweeps() -> None:
     assert q3.ending_cash == Decimal("30.0000")
 
 
-@pytest.mark.xfail(strict=True, reason="AE-7 awaits P2-06a")
 def test_stressed_capex_needs_five_more_than_the_rcf() -> None:
     runway = _dated_runway("Stressed", STRESSED_CAPEX)
     maturity = _one(runway.intraperiod_events, "event_date", "2027-09-15")
