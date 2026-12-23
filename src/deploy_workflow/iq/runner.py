@@ -1294,13 +1294,15 @@ class Runner:
             # Its original whole-turn reservation still covers every authorized request.
             return False
         self._roll_step_hold(db, live, step)
-        if self.spend._budget_refusal(db, live.account_id, live.hold.month, Decimal(0)) is not None:
+        extra = max(Decimal(0), _step_exposure(db, live.message_id) - live.hold.usd)
+        if self.spend._budget_refusal(db, live.account_id, live.hold.month, extra) is not None:
             raise _StepBudgetRefused
         return True
 
     def _roll_step_hold(self, db: sqlite3.Connection, live: _Live, step: int) -> None:
         # Round a repeating share down so splitting a hold cannot create extra exposure.
-        reserved = Context(prec=38, rounding=ROUND_DOWN).divide(live.hold.usd, live.cap)
+        ctx = Context(prec=38, rounding=ROUND_DOWN)
+        reserved = ctx.quantize(ctx.divide(live.hold.usd, live.cap), Decimal("0.000000000001"))
         preceding = db.execute(
             "SELECT id, observed_usd FROM step_holds "
             "WHERE message_id = ? AND step_index = ? AND state = 'dispatched'",
@@ -1320,13 +1322,6 @@ class Runner:
             "updated_at) VALUES (?, ?, ?, 'dispatched', ?, ?)",
             (live.message_id, step, money_text(reserved), at, at),
         )
-        # Spend uses the parent ceiling for the entire turn, even as step exposure falls.
-        (current_usd,) = db.execute(
-            "SELECT usd FROM holds WHERE id = ?", (live.hold.id,)
-        ).fetchone()
-        ceiling = max(live.hold.usd, _step_exposure(db, live.message_id))
-        if ceiling > Decimal(current_usd):
-            db.execute("UPDATE holds SET usd = ? WHERE id = ?", (money_text(ceiling), live.hold.id))
 
     async def _await_held(self, waiters: set[asyncio.Future[None]]) -> str:
         waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()

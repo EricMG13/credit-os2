@@ -5,6 +5,7 @@ from hashlib import sha256
 
 import pytest
 import test_iq_runner as base
+from iq_1b_fixtures import iq_db
 
 import proof.iq_scripted_runtime as scripted
 from deploy_workflow.iq import (
@@ -158,6 +159,17 @@ def test_web_on_denies_standalone_chat_with_an_attachment(rig):
     with r.store.read() as db:
         policy = outbound_policy.policy_for(db, session.id)
         assert policy.deny_reason == "attachment_scan_not_recorded"
+    with r.store.write() as db:
+        chat.raise_label(db, session.id, now=base.NOW)
+        assert outbound_policy.policy_for(db, session.id).deny_reason == "private_session"
+
+
+def test_standalone_public_chat_without_files_table_has_no_outbound_lock():
+    with iq_db() as db:
+        session = chat.new_session(db, 1, base.MODEL, context_bytes=0, now=base.NOW)
+        files_obj = db.execute("SELECT 1 FROM main.sqlite_schema WHERE name = 'files'")
+        assert files_obj.fetchone() is None
+        assert outbound_policy.policy_for(db, session.id).deny_reason is None
 
 
 def test_cos_off_blocks_registered_database_tools_on_a_reused_chat(rig):
@@ -316,7 +328,7 @@ def test_follow_up_with_a_non_terminating_reservation_still_dispatches(rig):
     r.runner.start(answer.session_id, answer.id)
     done = r.wait(answer)
     assert (done.state, done.host_requests) == ("complete", 2)
-    assert Decimal("5.33") < _steps(r, answer)[1][2] < Decimal("5.34")
+    assert _steps(r, answer)[1][2] == Decimal("5.333333333333")
 
 
 def test_receipts_with_a_gap_stay_on_the_parent_ledger(rig):
@@ -362,10 +374,37 @@ def test_follow_up_over_budget_rolls_back_its_authorisation(rig):
     assert [step[0] for step in _steps(r, answer)] == [1, 2]
     assert r.total() == Decimal("16.00")
     with r.store.read() as db:
+        (parent_usd,) = db.execute(
+            "SELECT usd FROM holds WHERE id = ?", (done.hold_id,)
+        ).fetchone()
+        assert Decimal(parent_usd) == Decimal("16.00")
         rows = db.execute(
             "SELECT n FROM authorisations WHERE hold_id = ? ORDER BY n", (done.hold_id,)
         )
         assert [row[0] for row in rows] == [1, 2]
+
+
+def test_affordable_follow_up_excess_leaves_parent_hold_immutable(rig):
+    script = base.script(
+        scripted.TurnStart("t1"),
+        scripted.Charge("r1", 1_460_000_000_000, "tool_calls"),
+        scripted.Call("c1", "calculate_table", {}),
+        scripted.TurnStart("t2"),
+        scripted.Charge("r2", 22_000_000_000),
+        scripted.Idle(),
+    )
+    r = rig({"Steps": script})
+    install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
+    r.runner.tools = (_tool("calculate_table", []),)
+    answer = _start(r, "Steps")
+    done = r.wait(answer)
+    assert (done.state, done.host_requests) == ("complete", 2)
+    assert _steps(r, answer)[0] == (1, "settled", Decimal("14.60"), Decimal("14.60"))
+    with r.store.read() as db:
+        (parent_usd,) = db.execute(
+            "SELECT usd FROM holds WHERE id = ?", (done.hold_id,)
+        ).fetchone()
+        assert Decimal(parent_usd) == Decimal("16.00")
 
 
 def test_direct_qa_guidance_keeps_the_twelve_formal_checklists():

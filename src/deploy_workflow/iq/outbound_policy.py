@@ -110,12 +110,20 @@ def _denial_reason(db: sqlite3.Connection, session_id: str) -> str | None:
             raise TypeError("Research Note link must be an integer")
         if (note_reason := _note_denial(db, idea_id)) is not None:
             return note_reason
-    elif db.execute(
-        "SELECT 1 FROM main.files WHERE session_id = ? AND state = 'attached' LIMIT 1",
-        (session_id,),
-    ).fetchone() is not None:
-        return "attachment_scan_not_recorded"
-    return "private_session" if label == "private" else None
+    if label == "private":
+        return "private_session"
+    if idea_id is None:
+        files_obj = db.execute(
+            "SELECT type FROM main.sqlite_schema WHERE lower(name) = 'files'"
+        ).fetchall()
+        if len(files_obj) > 1 or (files_obj and files_obj[0][0] != "table"):
+            raise ValueError("ambiguous IQ files schema")
+        if files_obj and db.execute(
+            "SELECT 1 FROM main.files WHERE session_id = ? AND state = 'attached' LIMIT 1",
+            (session_id,),
+        ).fetchone() is not None:
+            return "attachment_scan_not_recorded"
+    return None
 
 
 def policy_for(
