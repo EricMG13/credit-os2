@@ -78,7 +78,7 @@ def parse_readiness_blockers(text: str, *, required: bool = False) -> tuple[Read
             raise ReadinessBlockersAbsent("The handoff has no readiness_blockers field")
         return ()
     if not isinstance(data, list):
-        raise ValueError("readiness_blockers must be a JSON array")
+        raise TypeError("readiness_blockers must be a JSON array")
     return tuple(ReadinessBlocker.from_dict(row) for row in data)
 
 

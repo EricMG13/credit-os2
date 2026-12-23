@@ -471,7 +471,7 @@ def grounding_axis(
 ) -> GroundingAxisDto:
     """Grade the assessable claims, retaining the two excluded counts separately."""
     if isinstance(total_claims, bool):
-        raise ValueError("Total claims must be an integer")
+        raise TypeError("Total claims must be an integer")
     assessable = total_claims - expected_absences - insufficient_info_disclosures
     if not 0 <= verified_assessable <= assessable:
         raise ValueError("Verified claims must be between zero and the assessable claim count")
@@ -480,7 +480,9 @@ def grounding_axis(
         key = str(severity).strip().casefold()
         if key not in PENALTIES:
             raise ValueError(f"unknown finding severity {severity!r}")
-        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        if isinstance(count, bool) or not isinstance(count, int):
+            raise TypeError(f"finding count for {severity!r} must be an integer")
+        if count < 0:
             raise ValueError(f"finding count for {severity!r} must be a non-negative integer")
         counts[key] += count
     critical = counts["critical"]

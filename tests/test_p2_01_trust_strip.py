@@ -178,11 +178,18 @@ def test_grounding_rejects_unknown_severity() -> None:
 
 
 @pytest.mark.parametrize(
-    ("total", "findings"),
-    [(True, {}), (1, {"CRITICAL": True}), (1, {"MINOR": 2, "minor": -1})],
+    ("total", "findings", "error"),
+    [
+        (True, {}, TypeError),
+        (1, {"CRITICAL": True}, TypeError),
+        (1, {"CRITICAL": "1"}, TypeError),
+        (1, {"MINOR": 2, "minor": -1}, ValueError),
+    ],
 )
-def test_grounding_rejects_invalid_counts(total: int, findings: dict[str, int]) -> None:
-    with pytest.raises(ValueError):
+def test_grounding_rejects_invalid_counts(
+    total: int, findings: dict[str, int], error: type[Exception]
+) -> None:
+    with pytest.raises(error, match="must be"):
         grounding_axis(total_claims=total, verified_assessable=1, findings=findings)
 
 
@@ -294,13 +301,18 @@ def test_parser_can_distinguish_absence_from_an_explicit_empty_list() -> None:
     assert parse_readiness_blockers("---\nreadiness_blockers: []\n---", required=True) == ()
 
 
+@pytest.mark.parametrize("value", ["null", "{}"])
+def test_parser_rejects_a_blocker_field_that_is_not_an_array(value: str) -> None:
+    with pytest.raises(TypeError, match="readiness_blockers must be a JSON array"):
+        parse_readiness_blockers(f'{{"readiness_blockers": {value}}}')
+
+
 @pytest.mark.parametrize(
     "handoff",
     [
         "---\nreadiness_blockers: [\n---",
         "---\nreadiness_blockers: []\nreadiness_blockers: []\n---",
         "---\nreadiness_blockers: []",
-        '{"readiness_blockers": null}',
         '{"readiness_blockers": [], "readiness_blockers": []}',
         '[{"id": "agreement"}]',
         '[{"id": "a", "item": "Missing", "severity": "unknown", "module": "CP-4", "locator": ""}]',
