@@ -1,0 +1,5 @@
+{
+  "WebSearchProvider": {"provider": "disabled"},
+  "ModelConfigOverlay": {"enabled": false},
+  "SectorRvRefresher": {"provider": "disabled"}
+}
