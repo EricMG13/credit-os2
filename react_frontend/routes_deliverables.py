@@ -17,9 +17,8 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_vii.live.schema import payload_document
-from deploy_workflow import credit_snapshot, credit_snapshot_html, http_base, library_index
+from deploy_workflow import credit_snapshot_html, http_base, library_index
 from deploy_workflow.accounts import entitlements, store
-from deploy_workflow.accounts.cost_visibility import WORKING_ROUTE_SPEND_KEYS
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import service
@@ -37,36 +36,7 @@ REPORT_PREFIX = "/connected/report/"
 SNAPSHOT_INDEX = "/connected/deliverables/snapshot"
 SNAPSHOT_REVISION = re.compile(r"/connected/deliverables/snapshot/([A-Za-z0-9_-]{1,128})")
 SNAPSHOT_PUBLISH = re.compile(r"/connected/deliverables/snapshot/([A-Za-z0-9_-]{1,128})/publish")
-_ANALYST_KEY_NAMES = (
-    "schema thesis analystName reviewDate portfolios inputs "
-    "evMultiple equityValue assumptions manualOverrides checkpoints"
-)
-_ANALYST_STATE_KEYS = _ANALYST_KEY_NAMES.split()
-_NON_PORTABLE_NAMES = (
-    "connectedconfig connected_config csrftoken csrf_token x-csrf-token "
-    "sessiontoken session_token session-token credit_os_session "
-    "__host-credit_os_session nonce"
-)
-_NON_PORTABLE_KEYS = WORKING_ROUTE_SPEND_KEYS | frozenset(_NON_PORTABLE_NAMES.split())
 _LOG = logging.getLogger(__name__)
-
-
-def _connected(value: object) -> bool:
-    return isinstance(value, str) and "/connected/" in value
-
-
-def _portable_value(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return {
-            key: _portable_value(item)
-            for key, item in value.items()
-            if not (isinstance(key, str) and key.casefold() in _NON_PORTABLE_KEYS)
-            and not _connected(key)
-            and not _connected(item)
-        }
-    if isinstance(value, (list, tuple)):
-        return [_portable_value(item) for item in value if not _connected(item)]
-    return value
 
 
 def _snapshot_identity(handler: _SignalReplies) -> tuple[int, str]:
@@ -94,7 +64,7 @@ def _require_snapshot_csrf(handler: _SignalReplies, expected: str) -> None:
 @contextmanager
 def _snapshot_db(
     handler: _SignalReplies, routes: _AppRoutes, *, read_only: bool
-) -> Iterator[sqlite3.Connection]:
+) -> Iterator[tuple[Path, sqlite3.Connection]]:
     configured = handler._service.scheduler.settings.host_private_dir
     folder = routes.host_private_dir or configured or handler.accounts
     if folder is None:
@@ -105,7 +75,7 @@ def _snapshot_db(
                 folder, shared_root=handler._layout.root, read_only=read_only
             )
         ) as db:
-            yield db
+            yield folder, db
     except entitlements.VersionConflict:
         raise http_base.refuse(409, "version_conflict") from None
     except (sqlite3.ProgrammingError, sqlite3.InterfaceError):
@@ -147,7 +117,7 @@ def _snapshot_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes)
     headers = {"X-CSRF-Token": token, "Cache-Control": "no-store"}
     if match is None:
         raise http_base.Reply(200, {}, headers)
-    with _snapshot_db(handler, routes, read_only=True) as db, db:
+    with _snapshot_db(handler, routes, read_only=True) as (_, db), db:
         db.execute("BEGIN")
         revision = _authorized_revision(db, match[1], actor)
     raise http_base.Reply(200, _revision_payload(revision), headers)
@@ -227,7 +197,7 @@ def _new_snapshot(layout: Layout, actor: int, body: Mapping[str, object]) -> Del
 
 
 def portable_snapshot_bytes(layout: Layout, revision: DelivRevisionDto, assets_dir: Path) -> bytes:
-    """Render the offline edition bytes whose hash publication records."""
+    """Verify that the revision still points to an admitted run before rendering."""
     folder = revision.run_folder
     if not _valid_report_folder(folder):
         raise http_base.refuse(409, "stale_run")
@@ -236,25 +206,15 @@ def portable_snapshot_bytes(layout: Layout, revision: DelivRevisionDto, assets_d
     if not deliverables._plain_folder(path):
         raise http_base.refuse(409, "stale_run")
     try:
-        if library_index.report_completion(path).get("delivery_sha256") != revision.run_digest:
-            raise http_base.refuse(409, "stale_run")
-        run = credit_snapshot.load_run(path, deliverables._stores(layout, folder))
-        if library_index.report_completion(path).get("delivery_sha256") != revision.run_digest:
-            raise http_base.refuse(409, "stale_run")
+        run = deliverables.load_snapshot_run(layout, folder, revision)
     except (library_index.Refused, OSError):
         raise http_base.refuse(409, "stale_run") from None
     try:
-        baseline = deliverables._cached_report(run, assets_dir=assets_dir)
+        return deliverables.portable_snapshot_bytes(
+            run, assets_dir=assets_dir, publication=deliverables.snapshot_publication(revision)
+        )
     except library_index.Refused:
         raise http_base.refuse(409, "stale_run") from None
-    analyst = json.loads(revision.analyst_state_json)
-    portable = _portable_value({key: analyst[key] for key in _ANALYST_STATE_KEYS if key in analyst})
-    portable |= {"schema": "credit-snapshot-analyst/1", "initialMode": "reader"}
-    state = credit_snapshot_html.safe_json_for_script(portable)
-    marker = b'<script id="credit-snapshot-analyst" type="application/json">'
-    if baseline.count(marker + b"{}</script>") != 1:
-        raise RuntimeError("the standalone renderer did not provide one empty analyst state")
-    return baseline.replace(marker + b"{}", marker + state.encode("utf-8"), 1)
 
 
 def _require_snapshot_publisher(db: sqlite3.Connection, actor: int) -> None:
@@ -265,13 +225,13 @@ def _require_snapshot_publisher(db: sqlite3.Connection, actor: int) -> None:
 def _change_snapshot(
     handler: _SignalReplies, routes: _AppRoutes, revision_id: str, actor: int, *, publish: bool
 ) -> DelivRevisionDto:
-    with _snapshot_db(handler, routes, read_only=True) as db, db:
+    with _snapshot_db(handler, routes, read_only=True) as (_, db), db:
         db.execute("BEGIN")
         revision = _authorized_revision(db, revision_id, actor, write=True)
         if publish:
             _require_snapshot_publisher(db, actor)
     body = _snapshot_body(handler)
-    with _snapshot_db(handler, routes, read_only=False) as db, store.write_transaction(db):
+    with _snapshot_db(handler, routes, read_only=False) as (_, db), store.write_transaction(db):
         live = _authorized_revision(db, revision_id, actor, write=True)
         if publish:
             _require_snapshot_publisher(db, actor)
@@ -286,12 +246,17 @@ def _change_snapshot(
     # Rendering can wait on shared assets. Recheck the draft and grants when freezing the edition.
     data = portable_snapshot_bytes(handler._layout, live, routes.dist / "snapshot-assets")
     digest = hashlib.sha256(data).hexdigest()
-    with _snapshot_db(handler, routes, read_only=False) as db, store.write_transaction(db):
+    with (
+        _snapshot_db(handler, routes, read_only=False) as (folder, db),
+        store.write_transaction(db),
+    ):
         current = _authorized_revision(db, revision_id, actor, write=True)
         _require_snapshot_publisher(db, actor)
         if current != live:
             raise entitlements.VersionConflict("the revision changed")
-        return entitlements.publish(db, current, base_version=base, html_sha256=digest)
+        edition = entitlements.publish(db, current, base_version=base, html_sha256=digest)
+        deliverables.archive_snapshot_edition(folder, digest, data)
+        return edition
 
 
 def _snapshot_post(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -305,7 +270,10 @@ def _snapshot_post(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes
         raise http_base.refuse(405, "read-only retained preview")
     if match is None:
         draft = _new_snapshot(handler._layout, actor, _snapshot_body(handler))
-        with _snapshot_db(handler, routes, read_only=False) as db, store.write_transaction(db):
+        with (
+            _snapshot_db(handler, routes, read_only=False) as (_, db),
+            store.write_transaction(db),
+        ):
             revision = entitlements.save_draft(db, draft, base_version=0, analyst_state_json="{}")
     else:
         revision = _change_snapshot(handler, routes, match[1], actor, publish=publish is not None)
@@ -594,12 +562,11 @@ def _source_get_reply(layout: Layout, url: SplitResult) -> http_base.Reply:
 
 
 def _deliverable_reply(
-    match: re.Match[str], layout: Layout, query: str, assets_dir: Path | None
+    match: re.Match[str], layout: Layout, serving: deliverables.Serving
 ) -> http_base.Reply:
     snapshot = _run_publication(layout, match[1])
     if match.re is deliverables.REVIEW:
         return deliverables.review_reply(match, layout, REPORT_FOLDER, snapshot)
-    serving = deliverables.Serving(query=query, assets_dir=assets_dir)
     return deliverables.reply(match, layout, REPORT_FOLDER, snapshot, serving)
 
 
@@ -609,14 +576,14 @@ def _connected_report_reply(
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
-    snapshot_assets_dir: Path | None = None,
+    snapshot_serving: deliverables.Serving | None = None,
 ) -> http_base.Reply | None:
     return _connected_report_get(
         layout,
         url,
         market_desk=market_desk,
         signal_root=signal_root,
-        snapshot_assets_dir=snapshot_assets_dir,
+        snapshot_serving=snapshot_serving,
     )
 
 
@@ -626,7 +593,7 @@ def _connected_report_get(
     *,
     market_desk: market.Desk | None,
     signal_root: Path | None,
-    snapshot_assets_dir: Path | None,
+    snapshot_serving: deliverables.Serving | None,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/coverage":  # Preview has no desk: the reply's market is null.
@@ -636,7 +603,8 @@ def _connected_report_get(
         snapshot = _run_publication(layout, match[1])
         return artifacts.reply(match, layout.engine / "runs", REPORT_FOLDER, snapshot)
     if match := deliverables.SNAPSHOT.fullmatch(path) or deliverables.REVIEW.fullmatch(path):
-        return _deliverable_reply(match, layout, url.query, snapshot_assets_dir)
+        serving = snapshot_serving or deliverables.Serving(query=url.query)
+        return _deliverable_reply(match, layout, serving)
     if match := portfolio.PORTFOLIO.fullmatch(path):
         snapshot = _run_publication(layout, match[1], missing=None)
         basis = portfolio.attested(layout.runs, match[1], snapshot)

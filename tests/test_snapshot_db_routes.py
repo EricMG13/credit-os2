@@ -333,6 +333,40 @@ def _assert_snapshot_html(body: bytes, issuer: str) -> None:
     assert snapshot_payload["meta"]["issuer"] == issuer
 
 
+def _normalise_snapshot_nonce(
+    response: tuple[int, Any, dict[str, str]],
+) -> tuple[tuple[int, bytes, dict[str, str]], str]:
+    status, body, headers = response
+    assert isinstance(body, bytes)
+    csp = headers["Content-Security-Policy"]
+    match = re.search(r"script-src 'nonce-([A-Za-z0-9_-]{32})'", csp)
+    assert match is not None
+    nonce = match.group(1)
+    assert f"style-src 'nonce-{nonce}'" in csp
+    assert f'<style nonce="{nonce}">'.encode() in body
+    assert f'<script nonce="{nonce}">'.encode() in body
+    return (
+        (
+            status,
+            body.replace(nonce.encode("ascii"), b"<NONCE>"),
+            {key: value.replace(nonce, "<NONCE>") for key, value in headers.items()},
+        ),
+        nonce,
+    )
+
+
+def _assert_route_matches(
+    path: str, fresh: tuple[int, Any, dict[str, str]], old: tuple[int, Any, dict[str, str]]
+) -> None:
+    if path.endswith("/credit-snapshot.html"):
+        norm_fresh, fresh_nonce = _normalise_snapshot_nonce(fresh)
+        norm_old, old_nonce = _normalise_snapshot_nonce(old)
+        assert fresh_nonce != old_nonce, path
+        assert norm_fresh == norm_old, path
+    else:
+        assert fresh == old, path
+
+
 def test_routes_match_legacy_with_bounded_payload_reads(
     published: Publication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -390,7 +424,7 @@ def test_routes_match_legacy_with_bounded_payload_reads(
     expected = [[CURRENT, PRIOR], *([[CURRENT]] * 5), [], [], []]
     for path, old, reads in zip(paths, legacy, expected, strict=True):
         payloads.clear()
-        assert _get(layout, path) == old, path
+        _assert_route_matches(path, _get(layout, path), old)
         assert payloads == reads, path
     assert _library_issuers(layout) == legacy_issuers
     assert payloads == []

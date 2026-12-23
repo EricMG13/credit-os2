@@ -637,7 +637,6 @@ def test_the_authoring_shell_has_a_fresh_nonce_and_is_never_cached(world: _World
     assert not [text for text in (*nonces, THESIS) if text.encode("utf-8") in cached]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-4 awaits P2-19")
 def test_the_download_is_offline_stamped_and_carries_verify(world: _World) -> None:
     author = world.client("owner")
     edition = world.publish_override(author)
