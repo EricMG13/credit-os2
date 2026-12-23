@@ -1,4 +1,13 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Alert, Callout } from "@/components/alert/Alert";
@@ -28,7 +37,13 @@ import { withSearchText } from "./libraryTable/searchText";
 import { usePinnedIssuers } from "./usePinnedIssuers";
 import { AnalystMark } from "./iq/AnalystMark";
 import { getMarks, useIqInputs, type MarksReply } from "./iq/api";
+import type { PublishedItem } from "./library/PublishedShelf";
 import type { IssuerGroup } from "./libraryRows/group";
+import { retryableLazy, TabLoadBoundary } from "./retryableLazy";
+
+const shelfChunk = retryableLazy(() => import("./library/PublishedShelf"));
+
+type LibraryWithPublications = LibraryReply & { publishedItems?: readonly PublishedItem[] };
 
 type LibraryTab = "issuers" | "evidence";
 const tabFromAddress = (): LibraryTab =>
@@ -59,7 +74,7 @@ const PROBLEMS = {
 
 /** The library index, asked for again by `retry`; a failure stays on screen until the next answer. */
 function useLibrary(enabled: boolean) {
-  const [value, setValue] = useState<LibraryReply | null>();
+  const [value, setValue] = useState<LibraryWithPublications | null>();
   const [problem, setProblem] = useState<Problem>();
   const [attempts, setAttempts] = useState(0);
   const [retrying, setRetrying] = useState(false);
@@ -423,6 +438,8 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
 
 export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const [tab, setTab] = useState<LibraryTab>(tabFromAddress);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  const shelfId = useId();
   useEffect(() => {
     document.title = "Library — Credit OS";
     const onPopState = () => {
@@ -471,6 +488,41 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
           {value?.preview && <Callout title="Test preview">{value.preview.reason}</Callout>}
           {empty && <EmptyLibrary readOnly={!canStart} />}
           {value && !empty && <LibraryBody index={value} readOnly={readOnly} />}
+          {value?.publishedItems !== undefined && (
+            <div className="grid min-w-0 gap-2 border-t border-border-hairline pt-2">
+              <Button
+                size="sm"
+                color="secondary"
+                className="min-h-8 min-w-8 justify-self-start"
+                aria-expanded={shelfOpen}
+                aria-controls={shelfId}
+                onPress={() => {
+                  setShelfOpen((open) => !open);
+                }}
+              >
+                Published deliverables
+              </Button>
+              <div id={shelfId} hidden={!shelfOpen}>
+                {shelfOpen && (
+                  <TabLoadBoundary
+                    onRetry={() => {
+                      shelfChunk.reset();
+                    }}
+                  >
+                    <Suspense
+                      fallback={
+                        <p role="status" className="text-small text-text-small-strong">
+                          Loading published deliverables…
+                        </p>
+                      }
+                    >
+                      <shelfChunk.Loaded items={value.publishedItems} />
+                    </Suspense>
+                  </TabLoadBoundary>
+                )}
+              </div>
+            </div>
+          )}
         </section>
       </TabPanel>
     </Tabs>
