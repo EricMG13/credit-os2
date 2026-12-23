@@ -68,7 +68,7 @@ def _text(value: object) -> str:
 
 def _enabled(value: object) -> bool:
     if not isinstance(value, bool):
-        raise ValueError("enabled must be a boolean")
+        raise TypeError("enabled must be a boolean")
     return value
 
 
@@ -140,7 +140,7 @@ def handle_feature_grants_post(
         enabled = _enabled(payload.get("enabled"))
         reason = _text(payload.get("reason"))
         before = _enabled(payload["before"]) if "before" in payload else None
-    except ValueError:
+    except (TypeError, ValueError):
         return 400, {"error": "invalid feature grant"}
     with closing(_open_private(host_private_db_path)) as db, store.write_transaction(db):
         current = entitlements.has_feature(db, user_id, feature)
