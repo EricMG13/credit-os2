@@ -376,9 +376,7 @@ def test_follow_up_over_budget_rolls_back_its_authorisation(rig):
     assert [step[0] for step in _steps(r, answer)] == [1, 2]
     assert r.total() == Decimal("16.00")
     with r.store.read() as db:
-        (parent_usd,) = db.execute(
-            "SELECT usd FROM holds WHERE id = ?", (done.hold_id,)
-        ).fetchone()
+        (parent_usd,) = db.execute("SELECT usd FROM holds WHERE id = ?", (done.hold_id,)).fetchone()
         assert Decimal(parent_usd) == Decimal("16.00")
         rows = db.execute(
             "SELECT n FROM authorisations WHERE hold_id = ? ORDER BY n", (done.hold_id,)
@@ -421,9 +419,7 @@ def test_active_follow_up_counts_against_concurrent_turn_budget(rig):
     assert (done.state, done.host_requests) == ("complete", 2)
     assert _steps(r, answer)[0] == (1, "settled", Decimal("14.60"), Decimal("14.60"))
     with r.store.read() as db:
-        (parent_usd,) = db.execute(
-            "SELECT usd FROM holds WHERE id = ?", (done.hold_id,)
-        ).fetchone()
+        (parent_usd,) = db.execute("SELECT usd FROM holds WHERE id = ?", (done.hold_id,)).fetchone()
         assert Decimal(parent_usd) == Decimal("16.00")
 
 

@@ -326,17 +326,18 @@ def _hold_amounts(
         if settled is not None:
             yield Decimal(settled)
             continue
-        priced = [usd for row in chain((first,), group) if (usd := row["charge_usd"]) is not None]
-        charged = _sum_money(map(Decimal, priced))
+        amounts = (row["charge_usd"] for row in chain((first,), group))
+        charged = _sum_money(Decimal(amount) for amount in amounts if amount is not None)
         # The Admin's largest figure for the hold is its floor (X-17(f); owner D1558).
         floor = floors.get(int(first["id"]), Decimal(0))
         step_total = Decimal(0)
         if first["has_step_tables"] and (
             (state := first["state"]) == "unknown" or (include_step_reserves and state == "held")
         ):
-            admission = (charged, len(priced) if state == "unknown" else None)
             step_total = _step_settlement_total(
-                db, int(first["message_id"]), admission=admission if include_step_reserves else None
+                db,
+                int(first["message_id"]),
+                admission_charged=charged if include_step_reserves else None,
             )
         yield max(Decimal(first["usd"]), charged, floor, step_total)
 
@@ -350,9 +351,9 @@ def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decim
 
 
 def _step_settlement_total(
-    db: sqlite3.Connection, message_id: int, *, admission: tuple[Decimal, int | None] | None = None
+    db: sqlite3.Connection, message_id: int, *, admission_charged: Decimal | None = None
 ) -> Decimal:
-    """Sum step receipts and Admin floors, with a parent-ledger floor at admission."""
+    """Sum step receipts and Admin floors, including unattributed charges at admission."""
     if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
         return Decimal(0)
     rows = db.execute(
@@ -363,27 +364,26 @@ def _step_settlement_total(
         (message_id,),
     )
     total = Decimal(0)
-    gap_floor, n_charges = admission or (Decimal(0), None)
-    unobserved: list[Decimal] = []
+    observed_sum = Decimal(0)
     for _, receipts in groupby(rows, key=lambda row: row["id"]):
         first = next(receipts)
-        amount = Decimal(first["observed_usd"] or "0")
-        if admission is not None and (state := first["state"]) != "settled":
-            reserve = Decimal(first["reserved_usd"])
-            observed, amount = amount, max(amount, reserve)
-            if state == "dispatched":
-                gap_floor = _add_money(gap_floor, _add_money(amount, observed.copy_negate()))
-            elif state == "unknown" and first["observed_usd"] is None:
-                unobserved.append(reserve)
+        observed = Decimal(first["observed_usd"] or "0")
+        observed_sum = _add_money(observed_sum, observed)
+        if admission_charged is not None and first["state"] != "settled":
+            amount = max(observed, Decimal(first["reserved_usd"]))
+        else:
+            amount = observed
         exact = (
             Decimal(row["settlement_usd_exact"])
             for row in chain((first,), receipts)
             if row["settlement_usd_exact"] is not None
         )
         total = _add_money(total, max(amount, max(exact, default=Decimal(0))))
-    if n_charges is not None and (uncovered := len(unobserved) - n_charges) > 0:
-        gap_floor = _add_money(gap_floor, _sum_money(sorted(unobserved)[:uncovered]))
-    return max(total, gap_floor)
+    if admission_charged is not None:
+        unattributed = _add_money(admission_charged, observed_sum.copy_negate())
+        if unattributed > 0:
+            total = _add_money(total, unattributed)
+    return total
 
 
 def _admin_floor(db: sqlite3.Connection, hold_id: int) -> Decimal | None:
