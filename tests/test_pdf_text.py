@@ -5,11 +5,14 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import os
 import shutil
 import subprocess
+import sys
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from textwrap import dedent
 from types import SimpleNamespace
 from typing import Any
 
@@ -116,6 +119,39 @@ def test_lines_to_markdown_single_column_negative_numbers_preserved() -> None:
 
 
 # --- 2. extract_pdf_pages & pypdfium2 / pypdf fallback --------------------------------------------
+
+
+def test_pdf_reader_opens_after_path_changes(tmp_path: Path) -> None:
+    # A fresh interpreter controls import order. The text-only PDF won't invoke the decoder.
+    decoder = tmp_path / ("jbig2dec.exe" if os.name == "nt" else "jbig2dec")
+    decoder.touch(mode=0o755)
+    probe = dedent("""
+        import io
+        import runpy
+        import shutil
+        import sys
+
+        from pytest import MonkeyPatch
+
+        assert shutil.which("jbig2dec") is not None
+        from pypdf import PdfReader
+
+        sys.path.insert(0, ".")
+        runpy.run_path("conftest.py")
+        with MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setenv("PATH", "")
+            assert shutil.which("jbig2dec") is None
+            reader = PdfReader(io.BytesIO(sys.stdin.buffer.read()))
+            assert reader.pages[0].extract_text().strip() == "Revenue 1,234.5"
+        """)
+    subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=Path(__file__).resolve().parent,
+        env={**os.environ, "PATH": str(tmp_path)},
+        input=_make_pdf([_text_stream("Revenue 1,234.5")]),
+        check=True,
+        timeout=30,
+    )
 
 
 def test_extract_pdf_pages_with_real_pypdfium2_table_cover_and_form() -> None:
