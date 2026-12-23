@@ -26,20 +26,23 @@ it("opens the live console on Overview and loads each Admin section on selection
   expect(await within(panel).findByText("balanced")).toBeVisible();
   expect(within(panel).getByRole("heading", { name: "Configured pathways" })).toBeVisible();
 
-  const spend = list.getByRole("tab", { name: "Spend" });
+  const controls = list.getByRole("tab", { name: "Controls" });
   act(() => {
     overview.focus();
     fireEvent.keyDown(overview, { key: "ArrowRight", code: "ArrowRight" });
   });
-  expect(spend).toHaveFocus();
+  expect(controls).toHaveFocus();
   expect(overview).toHaveAttribute("aria-selected", "true");
-  fireEvent.keyDown(spend, { key: "Enter", code: "Enter" });
-  fireEvent.keyUp(spend, { key: "Enter", code: "Enter" });
-  const spendPanel = screen.getByRole("tabpanel", { name: "Spend" });
-  const hideUsd = await within(spendPanel).findByRole("checkbox", { name: "Hide USD" });
+  fireEvent.keyDown(controls, { key: "Enter", code: "Enter" });
+  fireEvent.keyUp(controls, { key: "Enter", code: "Enter" });
+  const controlsPanel = screen.getByRole("tabpanel", { name: "Controls" });
+  expect(panel).toBeInTheDocument();
+  expect(panel).toHaveAttribute("inert");
+  expect(panel).toHaveClass("hidden");
+  const hideUsd = await within(controlsPanel).findByRole("checkbox", { name: "Hide USD" });
   expect(hideUsd).toBeChecked();
   expect(hideUsd).toBeDisabled();
-  expect(within(spendPanel).queryByRole("table")).toBeNull();
+  expect(within(controlsPanel).queryByRole("table")).toBeNull();
 
   for (const [name, heading] of [
     ["Analytics", "Operations and quality analytics"],
@@ -56,6 +59,7 @@ it("opens the live console on Overview and loads each Admin section on selection
   }
 
   fireEvent.click(overview);
+  expect(screen.getByRole("tabpanel", { name: "Overview" })).toBe(panel);
   expect(await screen.findByText("balanced")).toBeVisible();
   expect(fetchContext).toHaveBeenCalledTimes(1);
 });

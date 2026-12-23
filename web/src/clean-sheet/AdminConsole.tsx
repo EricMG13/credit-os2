@@ -30,7 +30,7 @@ type AdminConsoleProps = { mode: Mode; readOnly: boolean; signIn: boolean; signa
 
 const ADMIN_TABS = [
   ["overview", "Overview", retryableLazy(() => import("../pages/admin/tabs/OverviewHealthTab"))],
-  ["spend", "Spend", retryableLazy(() => import("../pages/admin/tabs/SpendControlsTab"))],
+  ["spend", "Controls", retryableLazy(() => import("../pages/admin/tabs/SpendControlsTab"))],
   ["analytics", "Analytics", retryableLazy(() => import("../pages/admin/tabs/AnalyticsTab"))],
   ["users", "Users", retryableLazy(() => import("../pages/admin/tabs/UsersGovernanceTab"))],
   ["data", "Data", retryableLazy(() => import("../pages/admin/tabs/DataSourcesTab"))],
@@ -323,16 +323,25 @@ export function AdminConsole({ mode, readOnly, signIn, signal }: AdminConsolePro
         </div>
       </header>
       <Tabs defaultSelectedKey="overview" className="min-w-0 gap-4">
-        <TabList aria-label="Admin sections" className="overflow-x-auto p-1">
+        <TabList aria-label="Admin sections" className="overflow-x-auto px-1">
           {ADMIN_TABS.map(([id, label]) => (
             <Tab key={id} id={id} className="min-h-8 px-3">
               {label}
             </Tab>
           ))}
         </TabList>
-        {ADMIN_TABS.map(([id, label, { Loaded, reset }]) => (
-          <TabPanel key={id} id={id}>
-            <TabLoadBoundary onRetry={reset}>
+        {ADMIN_TABS.map(([id, label, chunk]) => (
+          <TabPanel
+            key={id}
+            id={id}
+            shouldForceMount={id === "overview"}
+            className={({ isInert }) => (isInert ? "hidden" : "")}
+          >
+            <TabLoadBoundary
+              onRetry={() => {
+                chunk.reset();
+              }}
+            >
               <Suspense
                 fallback={
                   <div role="status" aria-label={`Loading ${label.toLowerCase()}`}>
@@ -340,7 +349,7 @@ export function AdminConsole({ mode, readOnly, signIn, signal }: AdminConsolePro
                   </div>
                 }
               >
-                <Loaded>{id === "overview" ? overview : undefined}</Loaded>
+                <chunk.Loaded>{id === "overview" ? overview : undefined}</chunk.Loaded>
               </Suspense>
             </TabLoadBoundary>
           </TabPanel>

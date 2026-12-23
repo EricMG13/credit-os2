@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { useReducedMotionConfig } from "motion/react";
+import type { Key } from "react-aria-components";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
@@ -291,6 +292,7 @@ export function IqChat({
     };
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
+  const [noteMode, setNoteMode] = useState<Key>("ask");
   const [session, setSession] = useState<SessionReply | null>(null);
   const [syncedValue, setSyncedValue] = useState<SessionLoad | null>(null);
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
@@ -336,6 +338,7 @@ export function IqChat({
 
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
+    setNoteMode("ask");
     if (!sessionId || sessionId !== justCreatedId) {
       setJustCreatedId(null);
       setSession(null);
@@ -1310,7 +1313,11 @@ export function IqChat({
           <Skeleton lines={3} />
         </div>
       ) : !session ? (
-        <TabLoadBoundary onRetry={AskModeChunk.reset}>
+        <TabLoadBoundary
+          onRetry={() => {
+            AskModeChunk.reset();
+          }}
+        >
           <Suspense fallback={<Skeleton lines={3} />}>
             <AskModeChunk.Loaded
               onSelectStarter={(prompt, topic) => {
@@ -1563,10 +1570,11 @@ export function IqChat({
   );
   return (
     <Tabs
-      defaultSelectedKey="ask"
+      selectedKey={noteMode}
+      onSelectionChange={setNoteMode}
       className="h-[calc(100dvh-var(--cs-topbar-h))] min-h-96 bg-surface-card"
     >
-      <TabList aria-label="Research Notes modes" className="shrink-0 overflow-x-auto px-4 py-1">
+      <TabList aria-label="Research Notes modes" className="shrink-0 overflow-x-auto px-4 pt-1">
         <Tab id="ask" className="min-h-8 px-3">
           Ask
         </Tab>
@@ -1583,9 +1591,13 @@ export function IqChat({
       >
         {ask}
       </TabPanel>
-      {NOTE_MODES.map(([id, label, { Loaded, reset }]) => (
+      {NOTE_MODES.map(([id, label, chunk]) => (
         <TabPanel key={id} id={id} className="min-h-0 flex-1 overflow-y-auto">
-          <TabLoadBoundary onRetry={reset}>
+          <TabLoadBoundary
+            onRetry={() => {
+              chunk.reset();
+            }}
+          >
             <Suspense
               fallback={
                 <div role="status" aria-label={`Loading ${label.toLowerCase()}`} className="p-4">
@@ -1593,7 +1605,7 @@ export function IqChat({
                 </div>
               }
             >
-              <Loaded />
+              <chunk.Loaded />
             </Suspense>
           </TabLoadBoundary>
         </TabPanel>

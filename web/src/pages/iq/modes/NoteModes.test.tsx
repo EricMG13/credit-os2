@@ -38,3 +38,17 @@ it("keeps Ask available by default and preserves its draft across the other thre
   expect(restored).toBe(composer);
   expect(restored).toHaveValue("What changed in liquidity?");
 });
+
+it("returns to Ask when the active session changes", () => {
+  mockFetch(pendingResponse);
+  const { rerender } = render(<IqChat sessionId="s1" />);
+  const list = within(screen.getByRole("tablist", { name: "Research Notes modes" }));
+
+  fireEvent.click(list.getByRole("tab", { name: "Compare" }));
+  rerender(<IqChat sessionId="s1" />);
+  expect(list.getByRole("tab", { name: "Compare" })).toHaveAttribute("aria-selected", "true");
+
+  rerender(<IqChat sessionId="s2" />);
+  expect(list.getByRole("tab", { name: "Ask" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel", { name: "Ask" })).toBeInTheDocument();
+});
