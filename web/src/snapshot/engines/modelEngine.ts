@@ -52,8 +52,16 @@ const abs = (x: BigDecimal): BigDecimal => (x.coef < 0n ? negate(x) : x);
 const signed = (x: BigDecimal, sign: number) => (sign < 0 ? negate(x) : x);
 const asNumber = (x: DecimalFigure): Figure => (x === null ? null : toNumber(x));
 
-function readFigure(text: string | null | undefined): DecimalFigure {
-  const value = parseBigDecimal(text);
+function cleanNumericDelta(value: number): number {
+  // Compounding sub-display numeric noise can exhaust the decimal exponent.
+  return Math.abs(value) < 1e-12 ? 0 : value;
+}
+
+function readFigure(written: number): BigDecimal;
+function readFigure(written: string | null | undefined): DecimalFigure;
+function readFigure(written: number | string | null | undefined): DecimalFigure {
+  if (typeof written === "number") return parseBigDecimal(cleanNumericDelta(written));
+  const value = parseBigDecimal(written);
   if (value === null) return null;
   // Keep the legacy wire range for finite figures. Exponent checks avoid expanding tiny inputs.
   const order = abs(value).coef.toString().length - 1 + value.exp;
@@ -119,7 +127,7 @@ export function readCaseMatrix(side: CaseAssumptions, yearCount: number): CaseMa
     for (const driver of DRIVER_IDS) {
       const allVal = side.allDeltas?.[driver];
       if (typeof allVal === "number" && Number.isFinite(allVal)) {
-        all[driver] = cleanZero(allVal);
+        all[driver] = cleanNumericDelta(allVal);
       }
       const yrMap = side.yearOverrides?.[driver];
       if (yrMap !== undefined) {
@@ -128,7 +136,7 @@ export function readCaseMatrix(side: CaseAssumptions, yearCount: number): CaseMa
           if (!/^(?:0|[1-9]\d{0,2})$/.test(key)) continue;
           const idx = Number(key);
           if (idx >= 0 && idx < yearCount && typeof val === "number" && Number.isFinite(val)) {
-            kept[idx] = cleanZero(val);
+            kept[idx] = cleanNumericDelta(val);
           }
         }
         if (Object.keys(kept).length > 0) years[driver] = kept;
@@ -141,7 +149,7 @@ export function readCaseMatrix(side: CaseAssumptions, yearCount: number): CaseMa
     if (list === undefined || list.length === 0) continue;
     const padded = Array.from({ length: yearCount }, (_, i) => {
       const raw = list[i];
-      return typeof raw === "number" && Number.isFinite(raw) ? cleanZero(raw) : 0;
+      return typeof raw === "number" && Number.isFinite(raw) ? cleanNumericDelta(raw) : 0;
     });
     const first = padded[0] ?? 0;
     if (yearCount > 0 && first !== 0 && padded.every((v) => v === first)) {
@@ -772,7 +780,7 @@ interface Year {
 }
 
 const delta = (year: Year, driver: DriverId): BigDecimal =>
-  parseBigDecimal(year.assumptions.deltas[driver]?.[year.index] ?? 0);
+  readFigure(year.assumptions.deltas[driver]?.[year.index] ?? 0);
 
 const signOf = (spec: ForecastEngineSpec, account: string): number =>
   spec.outflow_signs[account] ?? 1;
@@ -1179,7 +1187,7 @@ function isActive(
   overridden: readonly string[],
 ): boolean {
   const scrubbed = deltaLists(assumptions).some(
-    ([, list]) => list?.some((value) => value !== 0) === true,
+    ([, list]) => list?.some((value) => cleanNumericDelta(value) !== 0) ?? false,
   );
   const entered = years.some((year) =>
     overridden.some((key) => key.endsWith(`:${year.period_id}`)),

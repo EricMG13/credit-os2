@@ -44,7 +44,7 @@ import {
   modelWorkbenchReducer,
   type ModelSnapshotUpdater,
 } from "./engines/modelHistory";
-import { downloadFinalizedHtml } from "./engines/saveFinalizedHtml";
+import { CONNECTED_SNAPSHOT_ID, downloadFinalizedHtml } from "./engines/saveFinalizedHtml";
 import type { AnalystState, SnapshotPayload, ViewMode } from "./types";
 
 const TAB_LABELS = {
@@ -181,7 +181,9 @@ export function SnapshotApp({
   const [openTrace, setOpenTrace] = useState<string | null>(null);
   const [highlightTraceId, setHighlight] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedJson, setSavedJson] = useState(() => JSON.stringify(analyst));
+  const analystJson = useMemo(() => JSON.stringify(analyst), [analyst]);
+  const [savedJson, setSavedJson] = useState(analystJson);
+  const lastDispatchedJson = useRef<string | null>(null);
   const tab = useTab();
   const printFrameRef = useRef<number | null>(null);
   const cancelPrintFrames = useCallback(() => {
@@ -278,9 +280,27 @@ export function SnapshotApp({
     () => ({ traceById, onTrace, mode: effectiveMode }),
     [traceById, onTrace, effectiveMode],
   );
-  const unsaved = useMemo(() => JSON.stringify(analyst) !== savedJson, [analyst, savedJson]);
+  const unsaved = analystJson !== savedJson;
   useEffect(() => {
-    if (!unsaved) return;
+    if (document.getElementById(CONNECTED_SNAPSHOT_ID) === null) return;
+    const handleRevisionSaved = () => {
+      const dispatched = lastDispatchedJson.current;
+      if (dispatched !== null) setSavedJson(dispatched);
+    };
+    window.addEventListener("credit-snapshot-revision-saved", handleRevisionSaved);
+    return () => {
+      window.removeEventListener("credit-snapshot-revision-saved", handleRevisionSaved);
+    };
+  }, []);
+  useEffect(() => {
+    const previous = lastDispatchedJson.current;
+    lastDispatchedJson.current = analystJson;
+    // A clean mount (including Strict Mode's effect replay) only establishes the baseline.
+    if (previous === null || previous === analystJson) return;
+    window.dispatchEvent(new CustomEvent("credit-snapshot-analyst-change", { detail: analyst }));
+  }, [analyst, analystJson]);
+  useEffect(() => {
+    if (!unsaved || document.getElementById(CONNECTED_SNAPSHOT_ID) !== null) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
@@ -301,7 +321,7 @@ export function SnapshotApp({
   const save = () => {
     try {
       downloadFinalizedHtml(pristineDocHtml, analyst, payload.meta.issuerSlug, payload.meta.asOf);
-      setSavedJson(JSON.stringify(analyst));
+      setSavedJson(analystJson);
       setSaveError(null);
     } catch (error) {
       console.error("Credit Snapshot could not be saved", error);
