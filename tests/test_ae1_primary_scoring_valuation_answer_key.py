@@ -451,12 +451,10 @@ def test_oas_peers_are_refused_for_a_discount_margin_subject() -> None:
 # --- P2-03: provisional score, cohort proposal and mandate cap -----------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-03")
 def test_nine_scored_factors_give_a_provisional_three() -> None:
     assert _planned("credit_score_summary")(_scorecard(SCORED)) == _credit_summary()
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-03")
 def test_seven_scored_factors_are_not_scored_and_the_call_is_withheld() -> None:
     summary = _planned("credit_score_summary")(_scorecard(SCORED[:7]))
     assert (summary.status, summary.scored_count) == ("Not Scored", 7)
@@ -465,7 +463,6 @@ def test_seven_scored_factors_are_not_scored_and_the_call_is_withheld() -> None:
     assert proposal.uncapped_call == "Withheld"
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-03")
 @STRADDLES
 def test_straddling_talk_proposes_a_provisional_call(
     score: int, valued: ValuationResultDto, call: str, label: str
@@ -477,7 +474,6 @@ def test_straddling_talk_proposes_a_provisional_call(
     assert (proposal.mandate_adjusted_call, proposal.mandate_cap_reason) == (None, None)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-03")
 def test_mandate_cap_keeps_the_uncapped_call_beside_the_adjusted_one() -> None:
     breach = LimitReading(
         Limit("constraints.csv", 2, "Rating", "B", "<= 40%", "Hard", "41%", "-1%", "Breach", ""),

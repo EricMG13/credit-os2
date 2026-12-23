@@ -174,26 +174,62 @@ describe("reader data fidelity", () => {
     expect(foundationMetrics(foundation([foreign, ledger]), usd)).toEqual([]);
   });
 
-  it("does not turn an earnings lead or an unrecognised decision into a committee action", () => {
+  it("reads action bias only from the CP-6 Decision prose", () => {
     const decision: Section = {
       heading: "Decision",
       level: 2,
       line: 1,
-      blocks: [{ type: "text", line: 2, end: 2, text: "Final Action Bias: Watchlist." }],
+      blocks: [{ type: "text", line: 2, end: 2, text: "Final Action Bias: Avoid." }],
     };
     const earnings = foundation([decision]);
     earnings.output.module = "CP-1B";
     expect(actionBias(earnings)).toBeUndefined();
     const committee = { ...earnings, output: { ...earnings.output, module: "CP-6" } };
-    expect(actionBias(committee)).toBe("Watchlist");
+    expect(actionBias(committee)).toBe("Avoid");
     expect(
       actionBias({ ...committee, sections: [{ ...decision, heading: "Limitations" }] }),
     ).toBeUndefined();
     expect(
       actionBias({ ...committee, sections: [table("Decision", ["Action"], [["Avoid"]], 5)] }),
     ).toBeUndefined();
-    decision.blocks = [{ type: "text", line: 2, end: 2, text: "Final Action Bias: Unspecified." }];
+    const setDecision = (text: string) => {
+      decision.blocks = [{ type: "text", line: 2, end: 2, text }];
+    };
+    setDecision("Final Sizing Posture: Avoid.");
     expect(actionBias(committee)).toBeUndefined();
+    setDecision("Final Action Bias: Core Hold — peer pricing is pending.");
+    expect(actionBias(committee)).toBe("Marketweight");
+    setDecision("Final Action Bias: Unspecified");
+    expect(actionBias(committee)).toBe("Unclassified");
+  });
+
+  it.each([
+    ["add / INCREASE", "Overweight"],
+    ["Add Exposure", "Overweight"],
+    ["Modest  OW", "Modest OW"],
+    ["Starter Position", "Marketweight"],
+    ["Core Hold", "Marketweight"],
+    ["MW", "Marketweight"],
+    ["reduce/ trim", "Underweight"],
+    ["Exit", "Underweight"],
+    ["SELL", "Sell"],
+    ["Watchlist", "Unclassified"],
+    ["Requires More Work", "Unclassified"],
+    ["Unspecified", "Unclassified"],
+    ["constructor", "Unclassified"],
+  ])("normalizes the stated action bias %s to %s", (raw, expected) => {
+    const committee = foundation([
+      {
+        heading: "Decision",
+        level: 2,
+        line: 1,
+        blocks: [
+          { type: "text", line: 2, end: 2, text: `Final Action Bias: ${raw}. Rationale follows.` },
+        ],
+      },
+    ]);
+    committee.output.module = "CP-6";
+    expect(actionBias(committee)).toBe(expected);
   });
 
   it("derives a figure trace from its own rows and a row trace from only the selected row", () => {

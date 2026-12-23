@@ -32,6 +32,35 @@ ACTION_BIAS_DIRECTIONS: Mapping[str, Direction] = {
     "Underweight": "UW",
 }
 
+# Canonical cohort labels and historical report aliases, mirrored in reportView.ts.
+UNIFIED_ACTION_BIASES: Mapping[str, str] = {
+    "overweight": "Overweight",
+    "add/increase": "Overweight",
+    "add exposure": "Overweight",
+    "strong ow": "Overweight",
+    "modest ow": "Modest OW",
+    "marketweight": "Marketweight",
+    "mw": "Marketweight",
+    "starter position": "Marketweight",
+    "core hold": "Marketweight",
+    "neutral": "Marketweight",
+    "modest uw": "Modest UW",
+    "underweight": "Underweight",
+    "reduce/trim": "Underweight",
+    "exit": "Underweight",
+    "strong uw": "Underweight",
+    "avoid": "Avoid",
+    "buy": "Buy",
+    "hold": "Hold",
+    "sell": "Sell",
+}
+
+
+def normalize_action_bias(raw: str | None) -> str:
+    """Return the canonical label for an action bias or its historical alias."""
+    label = " ".join((raw or "").lower().split()).replace(" /", "/").replace("/ ", "/")
+    return UNIFIED_ACTION_BIASES.get(label, "Unclassified")
+
 
 @dataclass(frozen=True)
 class ModelCall:
