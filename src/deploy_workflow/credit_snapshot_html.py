@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from deploy_workflow.platform_io import project_root, runtime_asset_dir
+
 STANDALONE_CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; "
     "img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
@@ -64,7 +66,7 @@ def strip_external_font_faces(css: str) -> str:
 
 def default_project_root() -> Path:
     """The repository, or the unpacked Windows bundle, that holds `src/` and `web/`."""
-    return Path(__file__).resolve().parents[2]
+    return project_root()
 
 
 def _reject_link(path: Path) -> None:
@@ -165,9 +167,9 @@ def render_html(
     asset or payload that cannot be inlined and `TypeError` for a payload, or its meta, that is
     not a mapping."""
     if assets_dir is None:
-        assets_dir = default_project_root() / "web" / "dist" / "snapshot-assets"
+        assets_dir = runtime_asset_dir("web/dist/snapshot-assets", root=default_project_root())
     if public_dir is None:
-        public_dir = default_project_root() / "web" / "public"
+        public_dir = runtime_asset_dir("web/public", root=default_project_root())
     title = _title(payload)
     script = _bundle_script(_safe_asset(assets_dir, "snapshot.js"))
     css = _bundle_css(_safe_asset(assets_dir, "snapshot.css"))

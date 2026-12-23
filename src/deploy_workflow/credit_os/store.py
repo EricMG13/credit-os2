@@ -265,6 +265,7 @@ from deploy_workflow.credit_os.source import (
 )
 from deploy_workflow.derived import derived
 from deploy_workflow.library_index import view_fields
+from deploy_workflow.platform_io import runtime_asset_path
 from deploy_workflow.prose_checks import without_lead_lines
 
 # The names moved to the sibling modules, re-exported: callers and tests read and patch them here.
@@ -1644,7 +1645,8 @@ def catalogue_models(
 
 
 def visual_catalogue() -> list[dict[str, str]]:
-    with (REPO / "docs/visualisations/catalogue.csv").open(encoding="utf-8-sig") as source:
+    catalogue = runtime_asset_path("docs/visualisations/catalogue.csv", root=REPO)
+    with catalogue.open(encoding="utf-8-sig") as source:
         return list(csv.DictReader(source))
 
 
