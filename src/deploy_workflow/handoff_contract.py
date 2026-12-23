@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict, astuple, dataclass, field
@@ -11,12 +12,89 @@ from types import MappingProxyType
 
 from deploy_vii.contracts import Contract, Hash, Identifier, Run
 from deploy_vii.registry import is_audit_id, is_layer_audit_id
+from deploy_workflow.valuation_engine.dtos import ReadinessBlocker
 
 HEADINGS = ("Request", "Sources", "Findings", "Calculations", "Gaps", "Next module")
 AUDIT_MARKER = "CP-5 per-module audit contract v1"
 LAYER_AUDIT_MARKER = "CP-5 layer audit contract v1"
 SIGNAL_AUTHORITY_NOTE = ".signal_authority.json"
 LEGACY_RESUME_ORIGINS_VARIABLE = "DEPLOY_WORKFLOW_LEGACY_RESUME_ORIGINS"
+_BLOCKERS_FIELD = "readiness_blockers"
+_BLOCKERS_FRONT_MATTER = re.compile(r"readiness_blockers[ \t]*:[ \t]*(.*)")
+_BLOCKER_ID_SEPARATOR = re.compile(r"[\s_-]+")
+
+
+class ReadinessBlockersAbsent(ValueError):
+    """The handoff did not record a readiness_blockers field."""
+
+
+def _front_matter_blockers(text: str) -> str | None:
+    """Read a single-line JSON value from the root of leading Markdown front matter."""
+    lines = iter(text.replace("\r\n", "\n").split("\n"))
+    if next(lines).rstrip() != "---":
+        return None
+    payload = None
+    for line in lines:
+        if line.rstrip() == "---":
+            return payload
+        if match := _BLOCKERS_FRONT_MATTER.fullmatch(line):
+            if payload is not None:
+                raise ValueError("readiness_blockers is written more than once")
+            payload = match[1]
+    if payload is not None:
+        raise ValueError("The readiness_blockers front matter must close with ---")
+    return None
+
+
+def _unique_blocker_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate readiness_blockers JSON key: {key!r}")
+        result[key] = value
+    return result
+
+
+def parse_readiness_blockers(text: str, *, required: bool = False) -> tuple[ReadinessBlocker, ...]:
+    """Read blockers from handoff front matter or standalone JSON (object or array).
+
+    Set required to distinguish a legacy handoff with no field from an explicit empty array.
+    A malformed field raises even when the field is optional.
+    """
+    source = text.lstrip("\ufeff").lstrip()
+    absent = object()
+    data: object
+    if source.startswith(("{", "[")):
+        data = json.loads(source, object_pairs_hook=_unique_blocker_keys)
+        if isinstance(data, dict):
+            data = data.get(_BLOCKERS_FIELD, absent)
+    else:
+        payload = _front_matter_blockers(source)
+        data = absent
+        if payload is not None:
+            data = json.loads(payload, object_pairs_hook=_unique_blocker_keys)
+    if data is absent:
+        if required:
+            raise ReadinessBlockersAbsent("The handoff has no readiness_blockers field")
+        return ()
+    if not isinstance(data, list):
+        raise ValueError("readiness_blockers must be a JSON array")
+    return tuple(ReadinessBlocker.from_dict(row) for row in data)
+
+
+def deduplicate_readiness_blockers(
+    blockers: Iterable[ReadinessBlocker],
+) -> tuple[ReadinessBlocker, ...]:
+    """Keep the first report at the worst severity, in first-seen ID order."""
+    deduped: dict[str, ReadinessBlocker] = {}
+    for blocker in blockers:
+        key = _BLOCKER_ID_SEPARATOR.sub("-", blocker.id.strip().casefold())
+        existing = deduped.get(key)
+        if existing is None or (
+            existing.severity == "conditional" and blocker.severity == "blocking"
+        ):
+            deduped[key] = blocker
+    return tuple(deduped.values())
 
 
 def is_layer_audit_task(module_id: str, instructions: bytes) -> bool:

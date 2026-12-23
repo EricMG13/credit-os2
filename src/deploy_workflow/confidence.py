@@ -1,4 +1,4 @@
-"""The CP Confidence Score, computed by Python from the inputs table a module writes.
+"""The stage-aware Trust Strip and the original CP Confidence Score.
 
 The formula, weights, caps and bands are those of CANON_SHARED.md (CP_CONFIDENCE_SCORE.md) and of
 the archived `confidence_score.py`, whose float arithmetic and `round` (half to even) are kept
@@ -6,10 +6,24 @@ exactly. A module states inputs only; it never writes the score or the band; a b
 states one not-assessable row. Pure functions."""
 
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict, Unpack
 
+from deploy_workflow.handoff_contract import deduplicate_readiness_blockers
 from deploy_workflow.prose_checks import bottom_line_text
+from deploy_workflow.valuation_engine.dtos import (
+    SCHEMA_VERSION,
+    DealStage,
+    EvidenceAxisDto,
+    EvidenceBand,
+    GroundingAxisDto,
+    GroundingBand,
+    ReadinessAxisDto,
+    ReadinessBand,
+    ReadinessBlocker,
+    TrustStripDto,
+)
 
 HEADING = "Confidence inputs"
 LINEAGE_WEIGHTS = {
@@ -299,3 +313,256 @@ def from_handoff(text: str) -> Score | Refused:
         return Refused(str(error), shown=error.shown)
     except ValueError as error:  # `score` refusing a value that is outside what it allows
         return Refused(str(error), shown=SHOWN_RANGE)
+
+
+STAGE_DUE_CORE: Mapping[DealStage, tuple[str, ...]] = {
+    "pre_launch": (
+        "Preliminary financials OR teaser/investor deck",
+        "Capital-structure/deal summary",
+    ),
+    "marketed": (
+        "Preliminary OM / lender presentation",
+        "Audited historicals (≥2y, incl. inside Prelim OM)",
+        "Summary terms (summary_terms+)",
+        "Price talk",
+    ),
+    "priced": (
+        "Final OM / final term sheet",
+        "Final pricing terms",
+        "Audited historicals (≥2y)",
+        "Pro-forma cap table",
+    ),
+    "executed": (
+        "Executed credit agreement/indenture",
+        "Audited financials",
+        "Current cap table",
+        "Facility register",
+    ),
+    "secondary": (
+        "Latest audited annuals",
+        "Latest interim/quarterly",
+        "Executed credit agreement/indenture",
+        "Current market/RV pricing",
+    ),
+}
+STAGE_DUE_SUPPORTING: Mapping[DealStage, tuple[str, ...]] = {
+    "pre_launch": ("Sector/peer comps OR RV book", "Management/rating agency summary"),
+    "marketed": (
+        "Management model / financial projections",
+        "Rating agency presale / credit opinion",
+        "Current peer RV book",
+        "Historical quarterly/interim bridge",
+    ),
+    "priced": ("Rating agency report", "Current peer RV book", "Quarterly/interim financials"),
+    "executed": ("Latest quarterly/interim", "Rating agency report", "Peer RV book"),
+    "secondary": (
+        "Latest earnings presentation/transcript",
+        "Rating agency report",
+        "Compliance certificate / covenant calculation",
+    ),
+}
+STAGE_NOT_YET_DUE: Mapping[DealStage, tuple[str, ...]] = {
+    "pre_launch": (
+        "Executed credit agreement",
+        "final OM/indenture",
+        "final pricing",
+        "compliance cert",
+    ),
+    "marketed": (
+        "Executed credit agreement/indenture",
+        "final pricing",
+        "post-close compliance cert",
+    ),
+    "priced": ("Executed credit agreement (pre-funding)", "first compliance cert"),
+    "executed": ("First post-close compliance cert (if < 90d from close)",),
+    "secondary": (),
+}
+
+
+class _EvidenceDocuments(TypedDict, total=False):
+    """Document names the host can supply alongside aggregate counts."""
+
+    missing_due: tuple[str, ...] | None
+    not_yet_due: tuple[str, ...] | None
+
+
+def _evidence_band(
+    core: tuple[int, int], supp: tuple[int, int], solvency_core_ok: bool
+) -> EvidenceBand:
+    core_present, core_due = core
+    supp_present, supp_due = supp
+    if core_present == core_due and supp_present * 10 >= supp_due * 9:
+        return "Full"
+    total_present = core_present + supp_present
+    total_due = core_due + supp_due
+    if not solvency_core_ok:
+        return "Sparse"
+    if core_present * 4 >= core_due * 3 and total_present * 20 >= total_due * 13:
+        return "Working"
+    if total_present * 5 >= total_due * 2:
+        return "Preliminary"
+    return "Sparse"
+
+
+def evidence_axis(
+    deal_stage: DealStage,
+    *,
+    core: tuple[int, int],
+    supp: tuple[int, int],
+    solvency_core_ok: bool,
+    **documents: Unpack[_EvidenceDocuments],
+) -> EvidenceAxisDto:
+    """Band due-document counts. Pass exact missing names when document identities are known.
+
+    Counts alone identify the incomplete groups, so the fallback gives those stage checklists.
+    """
+    if documents.keys() - {"missing_due", "not_yet_due"}:
+        raise TypeError("Unknown evidence document override")
+    core_present, core_due = core
+    supp_present, supp_due = supp
+    if core_due < 1 or supp_due < 1:
+        raise ValueError("Evidence due counts must be positive")
+    if not (0 <= core_present <= core_due and 0 <= supp_present <= supp_due):
+        raise ValueError("Evidence present counts must be between zero and their due counts")
+
+    missing_due = documents.get("missing_due")
+    if missing_due is None:
+        missing_due = (
+            *(STAGE_DUE_CORE[deal_stage] if core_present < core_due else ()),
+            *(STAGE_DUE_SUPPORTING[deal_stage] if supp_present < supp_due else ()),
+        )
+    not_yet_due = documents.get("not_yet_due")
+    if not_yet_due is None:
+        not_yet_due = STAGE_NOT_YET_DUE[deal_stage]
+    return EvidenceAxisDto(
+        deal_stage,
+        _evidence_band(core, supp, solvency_core_ok),
+        core_present,
+        core_due,
+        supp_present,
+        supp_due,
+        solvency_core_ok,
+        not_yet_due=not_yet_due,
+        missing_due=missing_due,
+    )
+
+
+def _grounding_band(
+    assessable: int, verified: int, critical: int, material: int, minor: int
+) -> GroundingBand:
+    if critical >= 1:
+        return "Unusable"
+    if assessable == 0:
+        return "Not Assessed"
+    if material >= 1 or minor >= 2 or verified * 20 < assessable * 13:
+        return "Weak"
+    if minor == 0 and verified * 20 >= assessable * 17:
+        return "Strong"
+    return "Moderate"
+
+
+def grounding_axis(
+    *,
+    total_claims: int,
+    verified_assessable: int,
+    expected_absences: int = 0,
+    insufficient_info_disclosures: int = 0,
+    findings: Mapping[str, int] | None = None,
+) -> GroundingAxisDto:
+    """Grade the assessable claims, retaining the two excluded counts separately."""
+    if isinstance(total_claims, bool):
+        raise ValueError("Total claims must be an integer")
+    assessable = total_claims - expected_absences - insufficient_info_disclosures
+    if not 0 <= verified_assessable <= assessable:
+        raise ValueError("Verified claims must be between zero and the assessable claim count")
+    counts = dict.fromkeys(PENALTIES, 0)
+    for severity, count in (findings if findings is not None else {}).items():
+        key = str(severity).strip().casefold()
+        if key not in PENALTIES:
+            raise ValueError(f"unknown finding severity {severity!r}")
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise ValueError(f"finding count for {severity!r} must be a non-negative integer")
+        counts[key] += count
+    critical = counts["critical"]
+    material = counts["material"]
+    minor = counts["minor"]
+    return GroundingAxisDto(
+        _grounding_band(assessable, verified_assessable, critical, material, minor),
+        assessable,
+        verified_assessable,
+        critical,
+        material,
+        minor,
+        expected_absences,
+        insufficient_info_disclosures,
+    )
+
+
+def readiness_axis(
+    evidence: EvidenceAxisDto, grounding: GroundingAxisDto, blockers: Sequence[ReadinessBlocker]
+) -> ReadinessAxisDto:
+    """Combine the two axes and the full set of module-written blockers."""
+    deduped = deduplicate_readiness_blockers(blockers)
+    blocking_count = sum(blocker.severity == "blocking" for blocker in deduped)
+    conditional_count = len(deduped) - blocking_count
+    band: ReadinessBand
+    if (
+        grounding.band in {"Unusable", "Weak", "Not Assessed"}
+        or blocking_count >= 1
+        or (evidence.band == "Sparse" and not evidence.solvency_core_ok)
+    ):
+        band = "Not Decidable"
+    elif (
+        grounding.band == "Strong"
+        and evidence.band in {"Full", "Working"}
+        and conditional_count == 0
+    ):
+        band = "Ready"
+    else:
+        band = "Conditional"
+    return ReadinessAxisDto(band, blocking_count, conditional_count, deduped)
+
+
+def _rollup_grounding(module_groundings: Iterable[GroundingAxisDto]) -> GroundingAxisDto:
+    # A critical finding remains scored even when the module has no assessable claims.
+    scored = [axis for axis in module_groundings if axis.band != "Not Assessed"]
+    assessable = sum(axis.assessable for axis in scored)
+    verified = sum(axis.verified_assessable for axis in scored)
+    critical = sum(axis.critical_errors for axis in scored)
+    material = sum(axis.material_errors for axis in scored)
+    minor = sum(axis.minor_errors for axis in scored)
+    band = _grounding_band(assessable, verified, critical, material, minor)
+    bands = {axis.band for axis in scored}
+    if "Unusable" in bands:
+        band = "Unusable"
+    elif "Weak" in bands:
+        band = "Weak"
+    return GroundingAxisDto(
+        band,
+        assessable,
+        verified,
+        critical,
+        material,
+        minor,
+        sum(axis.expected_absences for axis in scored),
+        sum(axis.insufficient_info_disclosures for axis in scored),
+    )
+
+
+def rollup_trust_strip(
+    evidence: EvidenceAxisDto,
+    module_groundings: Iterable[GroundingAxisDto],
+    blockers: Sequence[ReadinessBlocker] | None,
+    *,
+    legacy_archive: bool = False,
+) -> TrustStripDto:
+    """Roll up module grounding and blockers against the host's run-wide evidence check.
+
+    Pass None when legacy handoffs never supplied blockers, or set legacy_archive when the
+    host had to map the deal stage from historical fields.
+    """
+    grounding = _rollup_grounding(module_groundings)
+    readiness = readiness_axis(evidence, grounding, blockers if blockers is not None else ())
+    return TrustStripDto(
+        SCHEMA_VERSION, evidence, grounding, readiness, legacy_archive or blockers is None
+    )
