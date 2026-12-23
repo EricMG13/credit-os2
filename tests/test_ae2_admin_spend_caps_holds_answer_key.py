@@ -409,7 +409,6 @@ def test_control_issuer_figures_reach_every_working_page(
 # --- Sealed: P2-08, the route-based sanitizer and /admin/api/spend ---------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-08")
 @pytest.mark.parametrize("page", ROUTES)
 @pytest.mark.parametrize("role", ROLES)
 def test_p2_08_working_pages_strip_spend_and_keep_issuer_figures(
@@ -420,7 +419,6 @@ def test_p2_08_working_pages_strip_spend_and_keep_issuer_figures(
     assert _read_planted(server, page, cookies[role]) == SANITIZED
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-08")
 @pytest.mark.parametrize("page", ROUTES)
 def test_p2_08_working_pages_strip_spend_with_sign_in_off(
     dirs: Dirs, monkeypatch: pytest.MonkeyPatch, page: str
@@ -431,7 +429,6 @@ def test_p2_08_working_pages_strip_spend_with_sign_in_off(
         assert _read_planted(server, page) == SANITIZED
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-08")
 @pytest.mark.parametrize("route", [SPEND_READ, CAP_EDIT], ids=["read", "edit"])
 @pytest.mark.parametrize("role", ["analyst", "reader"])
 def test_p2_08_admin_spend_routes_refuse_a_non_admin(app: App, role: str, route: Route) -> None:
@@ -441,7 +438,6 @@ def test_p2_08_admin_spend_routes_refuse_a_non_admin(app: App, role: str, route:
     assert not PROJECTION.keys() & body.keys()
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-08")
 @pytest.mark.parametrize("route", [SPEND_READ, CAP_EDIT], ids=["read", "edit"])
 @pytest.mark.parametrize("local_user", [None, "Eric Green"], ids=["no_accounts", "local_user"])
 def test_p2_08_admin_spend_routes_fail_closed_with_sign_in_off(
@@ -456,7 +452,6 @@ def test_p2_08_admin_spend_routes_fail_closed_with_sign_in_off(
     assert body["error"] == "auth_required"
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-08")
 def test_p2_08_an_admin_cap_edit_prices_new_runs_and_is_audited(app: App) -> None:
     server, accounts, cookies = app
     private, scheduler = accounts.with_name("private"), server.scheduler
@@ -476,7 +471,6 @@ def test_p2_08_an_admin_cap_edit_prices_new_runs_and_is_audited(app: App) -> Non
     assert [Decimal(json.loads(value)) for value in (before, after)] == [Decimal(20), Decimal(15)]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-08")
 def test_p2_08_admin_projection_matches_the_frozen_fixture(app: App) -> None:
     now = datetime.now(UTC)
     _seed_ae2(app, now)
