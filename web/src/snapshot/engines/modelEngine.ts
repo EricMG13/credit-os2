@@ -3,8 +3,8 @@
 // rule is the forward model's (owners/cp2g.py `_year`): revenue compounds, EBITDA, capex and cash
 // taxes with working capital are shares of revenue, and interest is charged on opening debt.
 // Outflows are worked as positive amounts and written back with the handoff's own sign (CS-R3).
-// Ratios follow CS-R7 and never mix EBITDA bases (CS-R8). Floats are used: these are the analyst's
-// what-if figures, not the run's.
+// Ratios follow CS-R7 and never mix EBITDA bases (CS-R8). Published text and the numeric
+// interfaces for charting and editing are retained at the boundary.
 
 import type {
   CaseAssumptions,
@@ -18,12 +18,49 @@ import type {
   ModelRow,
   SnapshotPayload,
 } from "../types";
+import {
+  add,
+  compare,
+  div38HalfEven,
+  groupedHalfUp,
+  max,
+  min,
+  mul,
+  parseBigDecimal,
+  quantizeHalfEven,
+  runwayPeriod,
+  sub,
+  toExactString,
+  toNumber,
+  type BigDecimal,
+} from "./bigDecimal";
 
 type Model = SnapshotPayload["model"];
 type Kpis = SnapshotPayload["kpis"];
 type Basis = ForecastEngineSpec["ebitda_basis"];
 type CaseId = "base" | "downside";
 type Figure = number | null;
+type DecimalFigure = BigDecimal | null;
+
+const ZERO = parseBigDecimal(0);
+const ONE = parseBigDecimal(1);
+const HUNDRED = parseBigDecimal(100);
+const BASIS_POINTS = parseBigDecimal(10_000);
+const MAX_FINITE = parseBigDecimal(Number.MAX_VALUE);
+const negate = (x: BigDecimal): BigDecimal => ({ coef: -x.coef, exp: x.exp });
+const abs = (x: BigDecimal): BigDecimal => (x.coef < 0n ? negate(x) : x);
+const signed = (x: BigDecimal, sign: number) => (sign < 0 ? negate(x) : x);
+const asNumber = (x: DecimalFigure): Figure => (x === null ? null : toNumber(x));
+
+function readFigure(text: string | null): DecimalFigure {
+  const value = parseBigDecimal(text);
+  if (value === null) return null;
+  // Keep the legacy wire range for finite figures. Exponent checks avoid expanding tiny inputs.
+  const order = abs(value).coef.toString().length - 1 + value.exp;
+  if (value.coef === 0n || order < -324) return ZERO;
+  if (order > 308 || (order === 308 && compare(abs(value), MAX_FINITE) > 0)) return null;
+  return value;
+}
 
 export const DRIVER_IDS: readonly DriverId[] = [
   "revenueGrowthPp",
@@ -362,15 +399,15 @@ interface Rule {
   annualOnly: boolean;
   // Written on the LTM column only, so never filled elsewhere.
   ltmOnly?: boolean;
-  compute: (values: readonly Figure[]) => Figure;
+  compute: (values: readonly DecimalFigure[]) => DecimalFigure;
   // Amounts move by the change in their operands, keeping what the run wrote on top.
   signs?: readonly number[];
 }
 
-const ratio = (top: Figure, bottom: Figure): Figure =>
-  top === null || bottom === null || bottom <= 0 ? null : top / bottom;
+const ratio = (top: DecimalFigure, bottom: DecimalFigure): DecimalFigure =>
+  top === null || bottom === null || bottom.coef <= 0n ? null : div38HalfEven(top, bottom);
 
-const magnitude = (value: Figure): Figure => (value === null ? null : Math.abs(value));
+const magnitude = (value: DecimalFigure): DecimalFigure => (value === null ? null : abs(value));
 
 function quotient(target: Ref, top: Ref, bottom: Ref, annualOnly = false): Rule {
   return {
@@ -393,11 +430,11 @@ function mirror(target: Ref, source: Ref, annualOnly: boolean): Rule {
 }
 
 function sum(target: Ref, operands: readonly Ref[], signs: readonly number[], text: string): Rule {
-  const compute = (values: readonly Figure[]) =>
-    values.reduce<Figure>(
+  const compute = (values: readonly DecimalFigure[]) =>
+    values.reduce<DecimalFigure>(
       (total, value, i) =>
-        total === null || value === null ? null : total + value * (signs[i] ?? 1),
-      0,
+        total === null || value === null ? null : add(total, signed(value, signs[i] ?? 1)),
+      ZERO,
     );
   return { target, operands, signs, text, annualOnly: false, compute };
 }
@@ -416,7 +453,7 @@ function metricRules(metrics: Metrics): Rule[] {
       text: `= Net debt ({0}) / ${nameOf(ltm)} ({3})`,
       annualOnly: false,
       compute: ([written = null, debt = null, cash = null, ebitda = null]) =>
-        ratio(written ?? (debt === null || cash === null ? null : debt - cash), ebitda),
+        ratio(written ?? (debt === null || cash === null ? null : sub(debt, cash)), ebitda),
     },
     {
       target: cover,
@@ -460,14 +497,14 @@ const RULES: readonly Rule[] = [
 
 export const cellKey = (rowId: string, periodId: string): string => `${rowId}:${periodId}`;
 
-// From here `toFixed` writes scientific notation.
-const LIMIT = 1e21;
+// Retain the legacy display limit for changed figures.
+const LIMIT = parseBigDecimal(1e21);
 const OUT_OF_RANGE = "The figure is out of range.";
 
 const cleanZero = (value: number): number => (value === 0 ? 0 : value);
 
-const inRange = (value: Figure): Figure =>
-  value !== null && Math.abs(value) < LIMIT ? cleanZero(value) : null;
+const inRange = (value: DecimalFigure): DecimalFigure =>
+  value !== null && compare(abs(value), LIMIT) < 0 ? value : null;
 
 export const parseFigure = (text: string | null | undefined): Figure => {
   if (text === null || text === undefined || text.trim() === "") return null;
@@ -476,14 +513,18 @@ export const parseFigure = (text: string | null | undefined): Figure => {
 };
 
 // Baseline text is rounded to six places, so a smaller difference is no change.
-const differs = (a: Figure, b: Figure): boolean =>
-  a === null || b === null ? a !== b : Math.abs(a - b) > 5e-7 + 1e-12 * Math.abs(b);
+const BASE_TOLERANCE = parseBigDecimal(5e-7);
+const RELATIVE_TOLERANCE = parseBigDecimal(1e-12);
+const differs = (a: DecimalFigure, b: DecimalFigure): boolean =>
+  a === null || b === null
+    ? a !== b
+    : compare(abs(sub(a, b)), add(BASE_TOLERANCE, mul(RELATIVE_TOLERANCE, abs(b)))) > 0;
 
 interface Working {
   row: ModelRow;
   source: ModelCell;
-  base: Figure;
-  value: Figure;
+  base: DecimalFigure;
+  value: DecimalFigure;
   overridden: boolean;
   scrubbed: boolean;
   // Rests on an analyst's own figure, so it may fill a cell the run left empty.
@@ -512,7 +553,7 @@ class Grid {
 
   private addRow(row: ModelRow): void {
     for (const [periodId, source] of Object.entries(row.cells)) {
-      const base = parseFigure(source.value);
+      const base = readFigure(source.value);
       this.cells.set(cellKey(row.id, periodId), {
         row,
         source,
@@ -532,10 +573,14 @@ class Grid {
   }
 
   value(ref: Ref, periodId: string): Figure {
-    return this.get(ref, periodId)?.value ?? null;
+    return asNumber(this.get(ref, periodId)?.value ?? null);
   }
 
-  base(ref: Ref, periodId: string): Figure {
+  valueAt(key: string): DecimalFigure {
+    return this.cells.get(key)?.value ?? null;
+  }
+
+  base(ref: Ref, periodId: string): DecimalFigure {
     return this.get(ref, periodId)?.base ?? null;
   }
 
@@ -545,7 +590,7 @@ class Grid {
       if (!Number.isFinite(value)) throw new RangeError(`The figure for ${key} is not finite.`);
       const cell = this.cells.get(key);
       if (cell === undefined) continue;
-      const figure = inRange(value);
+      const figure = inRange(parseBigDecimal(value));
       const reason = figure === null ? OUT_OF_RANGE : null;
       Object.assign(cell, { value: figure, overridden: true, analyst: true, reason });
       applied.push(key);
@@ -554,7 +599,7 @@ class Grid {
   }
 
   // The analyst's figure for the first of `refs` that carries one in this column.
-  entered(refs: readonly Ref[], periodId: string): number | undefined {
+  entered(refs: readonly Ref[], periodId: string): BigDecimal | undefined {
     for (const ref of refs) {
       const cell = this.get(ref, periodId);
       if (cell?.overridden === true && cell.value !== null) return cell.value;
@@ -563,13 +608,13 @@ class Grid {
   }
 
   // Move a cell by `change` from its baseline; an absent figure stays absent.
-  shift(ref: Ref, periodId: string, change: number): void {
+  shift(ref: Ref, periodId: string, change: BigDecimal): void {
     const cell = this.get(ref, periodId);
     if (cell === undefined || cell.base === null) return;
-    this.put(cell, cell.base + change, OUT_OF_RANGE);
+    this.put(cell, add(cell.base, change), OUT_OF_RANGE);
   }
 
-  put(cell: Working, next: Figure, gapReason: string): void {
+  put(cell: Working, next: DecimalFigure, gapReason: string): void {
     if (cell.overridden) return;
     const value = inRange(next);
     cell.scrubbed = differs(value, cell.base);
@@ -613,45 +658,45 @@ const gapReason = (rule: Rule): string =>
     ? `${nameOf(rule.operands.at(-1) ?? "")} is zero or negative, or a figure is missing.`
     : "A figure is missing or out of range.";
 
-function derivedValue(rule: Rule, base: Figure, inputs: readonly (Working | undefined)[]): Figure {
+function derivedValue(
+  rule: Rule,
+  base: DecimalFigure,
+  inputs: readonly (Working | undefined)[],
+): DecimalFigure {
   const values = inputs.map((input) => input?.value ?? null);
   if (rule.signs === undefined || base === null) return rule.compute(values);
   // An operand the run wrote and that is now a gap leaves no sum; one never written moves nothing.
   if (inputs.some((input) => input !== undefined && input.base !== null && input.value === null)) {
     return null;
   }
-  return inputs.reduce<number>((total, input, i) => {
+  return inputs.reduce((total, input, i) => {
     const from = input?.base ?? null;
     const to = input?.value ?? null;
-    return from === null || to === null ? total : total + (to - from) * (rule.signs?.[i] ?? 1);
+    return from === null || to === null
+      ? total
+      : add(total, signed(sub(to, from), rule.signs?.[i] ?? 1));
   }, base);
 }
 
 // --- Formatting ------------------------------------------------------------------------------
 
-const grouped = (value: number, places: number): string => {
-  const [whole = "", part] = Math.abs(value).toFixed(places).split(".");
-  const spaced = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return part === undefined ? spaced : `${spaced}.${part}`;
-};
-
-function formatFigure(value: Figure, kind: ModelRow["formatKind"]): string {
-  const scaled = value !== null && kind === "percent" ? value * 100 : value;
+function formatFigure(value: DecimalFigure, kind: ModelRow["formatKind"]): string {
+  const scaled = value !== null && kind === "percent" ? mul(value, HUNDRED) : value;
   if (scaled === null || inRange(scaled) === null) return "–";
   const places = kind === "multiple" ? 2 : 1;
   const suffix = { money: "", percent: "%", multiple: "x" }[kind];
-  const text = `${grouped(scaled, places)}${suffix}`;
-  return scaled < 0 && /[1-9]/.test(text) ? `(${text})` : text;
+  const text = `${groupedHalfUp(scaled, places)}${suffix}`;
+  return scaled.coef < 0n && /[1-9]/.test(text) ? `(${text})` : text;
 }
 
-const exact = (value: Figure): string | null =>
-  value === null ? null : (Math.abs(value) < 5e-7 ? 0 : value).toFixed(6);
+const exact = (value: DecimalFigure): string | null =>
+  value === null ? null : toExactString(quantizeHalfEven(value, 6));
 
 function toEvaluated(cell: Working): EvaluatedCell {
   const { source, value, overridden, scrubbed, reason, row } = cell;
   const changed = overridden || scrubbed;
   return {
-    value,
+    value: asNumber(value),
     exactText: changed ? exact(value) : source.value,
     display: changed ? formatFigure(value, row.formatKind) : source.display,
     isOverridden: overridden,
@@ -671,15 +716,15 @@ function ebitdaMirrors(refs: readonly Ref[], basis: Basis): Ref[] {
 
 // What one forecast year hands to the next.
 interface Carry {
-  baseRevenue: Figure;
-  revenue: Figure;
-  baseDebt: Figure;
-  debt: Figure;
-  cash: Figure;
-  debtChange: number;
-  cashChange: number;
-  undrawnChange: number;
-  revolverDrawn: number;
+  baseRevenue: DecimalFigure;
+  revenue: DecimalFigure;
+  baseDebt: DecimalFigure;
+  debt: DecimalFigure;
+  cash: DecimalFigure;
+  debtChange: BigDecimal;
+  cashChange: BigDecimal;
+  undrawnChange: BigDecimal;
+  revolverDrawn: BigDecimal;
 }
 
 interface Year {
@@ -692,8 +737,8 @@ interface Year {
   index: number;
 }
 
-const delta = (year: Year, driver: DriverId): number =>
-  year.assumptions.deltas[driver]?.[year.index] ?? 0;
+const delta = (year: Year, driver: DriverId): BigDecimal =>
+  parseBigDecimal(year.assumptions.deltas[driver]?.[year.index] ?? 0);
 
 const signOf = (spec: ForecastEngineSpec, account: string): number =>
   spec.outflow_signs[account] ?? 1;
@@ -702,8 +747,8 @@ const signOf = (spec: ForecastEngineSpec, account: string): number =>
 // historical columns, so it serves only where no forecast year has a figure.
 function amountSign(year: Year, account: "interest" | "capex"): number {
   for (const baseline of [year.baseline, ...year.years]) {
-    const written = parseFigure(baseline[account]);
-    if (written !== null && written !== 0) return Math.sign(written);
+    const written = readFigure(baseline[account]);
+    if (written !== null && written.coef !== 0n) return written.coef < 0n ? -1 : 1;
   }
   return signOf(year.spec, account);
 }
@@ -712,18 +757,20 @@ function amountSign(year: Year, account: "interest" | "capex"): number {
 // closes CFO = EBITDA − |interest| − outflow is taken. The forward model writes outflows as
 // positive on the combined row.
 function taxSign({ grid, spec, years }: Year): number {
-  let outflowPositive = 0;
-  let outflowNegative = 0;
+  let outflowPositive = ZERO;
+  let outflowNegative = ZERO;
   for (const year of years) {
     const [ebitda, interest, tax, cfo] = [year.ebitda, year.interest, year.tax_wc, year.cfo].map(
-      parseFigure,
+      readFigure,
     );
-    if (ebitda == null || interest == null || tax == null || tax === 0 || cfo == null) continue;
-    const beforeTax = ebitda - Math.abs(interest);
-    outflowPositive += Math.abs(beforeTax - tax - cfo);
-    outflowNegative += Math.abs(beforeTax + tax - cfo);
+    if (ebitda == null || interest == null || tax == null || tax.coef === 0n || cfo == null)
+      continue;
+    const beforeTax = sub(sub(ebitda, abs(interest)), cfo);
+    outflowPositive = add(outflowPositive, abs(sub(beforeTax, tax)));
+    outflowNegative = add(outflowNegative, abs(add(beforeTax, tax)));
   }
-  if (outflowPositive !== outflowNegative) return outflowPositive < outflowNegative ? 1 : -1;
+  const order = compare(outflowPositive, outflowNegative);
+  if (order !== 0) return order < 0 ? 1 : -1;
   return grid.rows.has(TAX) ? 1 : signOf(spec, "tax_wc");
 }
 
@@ -733,43 +780,49 @@ function ebitdaRows(grid: Grid, basis: Basis, periodId: string): Ref[] {
   if (basis === "structuring_ebitda") return [STRUCT];
   if (basis === "adj_ebitda") return [ADJ];
   const adjusted = grid.base(ADJ, periodId);
-  return adjusted !== null && adjusted === grid.base(REPORTED, periodId)
+  const reported = grid.base(REPORTED, periodId);
+  return adjusted !== null && reported !== null && compare(adjusted, reported) === 0
     ? [REPORTED, ADJ]
     : [REPORTED];
 }
 
-function revenueStep(year: Year, carry: Carry): { base: Figure; next: Figure } {
-  const base = parseFigure(year.baseline.revenue);
+type Revenue = { base: DecimalFigure; next: DecimalFigure };
+
+const scaledChange = (amount: BigDecimal, from: BigDecimal, to: BigDecimal): BigDecimal =>
+  div38HalfEven(mul(sub(to, from), amount), from);
+
+function revenueStep(year: Year, carry: Carry): Revenue {
+  const base = readFigure(year.baseline.revenue);
   const entered = year.grid.entered([REVENUE], year.baseline.period_id);
-  const growth = delta(year, "revenueGrowthPp") / 100;
+  const growth = div38HalfEven(delta(year, "revenueGrowthPp"), HUNDRED);
   if (entered !== undefined) return { base, next: entered };
   if (base === null) return { base, next: null };
   const { revenue: prior, baseRevenue } = carry;
-  if (prior === null || baseRevenue === null || baseRevenue <= 0) {
-    return { base, next: base * (1 + growth) };
+  if (prior === null || baseRevenue === null || baseRevenue.coef <= 0n) {
+    return { base, next: mul(base, add(ONE, growth)) };
   }
-  return { base, next: base + ((prior - baseRevenue) * base) / baseRevenue + prior * growth };
+  return { base, next: add(add(base, scaledChange(base, baseRevenue, prior)), mul(prior, growth)) };
 }
 
 interface Earnings {
   // EBITDA's change, and whether the year has an EBITDA at all.
-  change: number;
+  change: BigDecimal;
   known: boolean;
 }
 
-function ebitdaStep(year: Year, revenue: { base: Figure; next: Figure }): Earnings {
+function ebitdaStep(year: Year, revenue: Revenue): Earnings {
   const { grid, baseline, spec } = year;
   const refs = ebitdaRows(grid, spec.ebitda_basis, baseline.period_id);
   const mirrors = ebitdaMirrors(refs, spec.ebitda_basis);
-  const base = parseFigure(baseline.ebitda);
+  const base = readFigure(baseline.ebitda);
   const entered = grid.entered([...refs, ...mirrors], baseline.period_id);
-  const margin = delta(year, "ebitdaMarginPp") / 100;
+  const margin = div38HalfEven(delta(year, "ebitdaMarginPp"), HUNDRED);
   let next = entered ?? base;
-  if (entered === undefined && base !== null && revenue.base !== null && revenue.base !== 0) {
+  if (entered === undefined && base !== null && revenue.base !== null && revenue.base.coef !== 0n) {
     const to = revenue.next ?? revenue.base;
-    next = base + ((to - revenue.base) * base) / revenue.base + to * margin;
+    next = add(add(base, scaledChange(base, revenue.base, to)), mul(to, margin));
   }
-  const change = next === null || base === null ? 0 : next - base;
+  const change = next === null || base === null ? ZERO : sub(next, base);
   if (base !== null || entered !== undefined) {
     for (const ref of refs) grid.shift(ref, baseline.period_id, change);
   }
@@ -784,121 +837,130 @@ function shareStep(
   account: "capex" | "tax_wc",
   ref: Ref,
   driver: DriverId,
-  revenue: { base: Figure; next: Figure },
+  revenue: Revenue,
   earnings: Earnings,
-): number {
+): BigDecimal {
   const { grid, baseline } = year;
   const sign = account === "tax_wc" ? taxSign(year) : amountSign(year, account);
-  const written = parseFigure(baseline[account]);
-  const base = written === null ? null : written * sign;
+  const written = readFigure(baseline[account]);
+  const base = written === null ? null : signed(written, sign);
   const entered = grid.entered([ref], baseline.period_id);
-  const points = delta(year, driver) / 100;
-  if (entered !== undefined) return base === null ? 0 : entered * sign - base;
-  if (base === null || revenue.base === null || revenue.base === 0 || revenue.next === null) {
-    return 0;
+  const points = div38HalfEven(delta(year, driver), HUNDRED);
+  if (entered !== undefined) return base === null ? ZERO : sub(signed(entered, sign), base);
+  if (base === null || revenue.base === null || revenue.base.coef === 0n || revenue.next === null) {
+    return ZERO;
   }
-  const scale = ((revenue.next - revenue.base) * base) / revenue.base;
-  const added = revenue.next * points;
-  grid.shift(ref, baseline.period_id, (scale + added) * sign);
-  return (earnings.known ? scale : 0) + added;
+  const scale = scaledChange(base, revenue.base, revenue.next);
+  const added = mul(revenue.next, points);
+  grid.shift(ref, baseline.period_id, signed(add(scale, added), sign));
+  return add(earnings.known ? scale : ZERO, added);
 }
 
-function interestStep(year: Year, carry: Carry): number {
+function interestStep(year: Year, carry: Carry): BigDecimal {
   const { grid, baseline } = year;
   const sign = amountSign(year, "interest");
-  const written = parseFigure(baseline.interest);
-  const base = written === null ? null : written * sign;
+  const written = readFigure(baseline.interest);
+  const base = written === null ? null : signed(written, sign);
   const entered = grid.entered([INTEREST], baseline.period_id);
-  const points = delta(year, "interestRateBps") / 10_000;
-  if (entered !== undefined) return base === null ? 0 : entered * sign - base;
-  if (base === null || carry.debt === null) return 0;
+  const points = div38HalfEven(delta(year, "interestRateBps"), BASIS_POINTS);
+  if (entered !== undefined) return base === null ? ZERO : sub(signed(entered, sign), base);
+  if (base === null || carry.debt === null) return ZERO;
   const { baseDebt, debt } = carry;
-  const onDebt = baseDebt === null || baseDebt <= 0 ? 0 : ((debt - baseDebt) * base) / baseDebt;
-  const change = onDebt + debt * points;
-  grid.shift(INTEREST, baseline.period_id, change * sign);
+  const onDebt =
+    baseDebt === null || baseDebt.coef <= 0n ? ZERO : scaledChange(base, baseDebt, debt);
+  const change = add(onDebt, mul(debt, points));
+  grid.shift(INTEREST, baseline.period_id, signed(change, sign));
   return change;
 }
 
 // CFO or FCF: the computed change, unless the analyst entered the figure itself.
-function totalStep(year: Year, row: Ref, written: string | null, computed: number): number {
-  const base = parseFigure(written);
+function totalStep(year: Year, row: Ref, written: string | null, computed: BigDecimal): BigDecimal {
+  const base = readFigure(written);
   const entered = year.grid.entered([row], year.baseline.period_id);
-  if (entered !== undefined && base !== null) return entered - base;
+  if (entered !== undefined && base !== null) return sub(entered, base);
   if (base !== null) year.grid.shift(row, year.baseline.period_id, computed);
   return computed;
 }
 
-function operatingStep(year: Year, carry: Carry): { fcfChange: number; revenue: Figure } {
+function operatingStep(
+  year: Year,
+  carry: Carry,
+): { fcfChange: BigDecimal; revenue: DecimalFigure } {
   const { grid, baseline } = year;
   const revenue = revenueStep(year, carry);
   if (revenue.base !== null && revenue.next !== null) {
-    grid.shift(REVENUE, baseline.period_id, revenue.next - revenue.base);
+    grid.shift(REVENUE, baseline.period_id, sub(revenue.next, revenue.base));
   }
   const earnings = ebitdaStep(year, revenue);
   const interest = interestStep(year, carry);
   const tax = shareStep(year, "tax_wc", TAX, "taxWcPp", revenue, earnings);
-  const cfo = totalStep(year, CFO, baseline.cfo, earnings.change - interest - tax);
+  const cfo = totalStep(year, CFO, baseline.cfo, sub(sub(earnings.change, interest), tax));
   const capex = shareStep(year, "capex", CAPEX, "capexPctRevenuePp", revenue, earnings);
-  const fcfChange = totalStep(year, FCF, baseline.fcf, cfo - capex);
+  const fcfChange = totalStep(year, FCF, baseline.fcf, sub(cfo, capex));
   return { fcfChange, revenue: revenue.next };
 }
 
 // Dividends or acquisitions: the change in cash paid out. A row the run lacks stays empty, but
 // the analyst's assumption still leaves the bank.
-function payoutStep(year: Year, row: Ref, account: string, driver: DriverId): number {
+function payoutStep(year: Year, row: Ref, account: string, driver: DriverId): BigDecimal {
   const { grid, baseline, spec } = year;
   const sign = signOf(spec, account);
   const entered = grid.entered([row], baseline.period_id);
   const base = grid.base(row, baseline.period_id);
-  const change = entered === undefined ? delta(year, driver) : (entered - (base ?? 0)) * sign;
-  grid.shift(row, baseline.period_id, change * sign);
+  const change =
+    entered === undefined ? delta(year, driver) : signed(sub(entered, base ?? ZERO), sign);
+  grid.shift(row, baseline.period_id, signed(change, sign));
   return change;
 }
 
 // The change in debt issued (negative is repaid); never more repaid than is owed.
-function issuanceStep(year: Year, carry: Carry): number {
+function issuanceStep(year: Year, carry: Carry): BigDecimal {
   const { grid, baseline } = year;
   const entered = grid.entered([DEBT_ISSUED], baseline.period_id);
   const change =
     entered === undefined
-      ? -delta(year, "debtRepayment")
-      : entered - (grid.base(DEBT_ISSUED, baseline.period_id) ?? 0);
-  const debt = parseFigure(baseline.closing_debt);
+      ? negate(delta(year, "debtRepayment"))
+      : sub(entered, grid.base(DEBT_ISSUED, baseline.period_id) ?? ZERO);
+  const debt = readFigure(baseline.closing_debt);
   // With nothing changed there is nothing to hold, whatever the baseline says.
-  if (debt === null || (change === 0 && carry.debtChange >= 0)) return change;
-  return Math.max(change, -(debt + carry.debtChange));
+  if (debt === null || (change.coef === 0n && carry.debtChange.coef >= 0n)) return change;
+  return max(change, negate(add(debt, carry.debtChange)));
 }
 
 interface Balances {
-  debt: number;
-  cash: number;
-  undrawn: number;
-  drawn: number;
+  debt: BigDecimal;
+  cash: BigDecimal;
+  undrawn: BigDecimal;
+  drawn: BigDecimal;
 }
 
 // Cash built up in the year repays debt (and restores any revolver draw); a shortfall below zero
 // draws the revolver as far as it goes. The arguments are changes from the baseline.
-function sweep(year: Year, opening: Figure, changes: Balances): Balances {
-  const debt = parseFigure(year.baseline.closing_debt);
-  const cash = parseFigure(year.baseline.closing_cash);
-  const facility = parseFigure(year.baseline.undrawn);
+function sweep(year: Year, opening: DecimalFigure, changes: Balances): Balances {
+  const debt = readFigure(year.baseline.closing_debt);
+  const cash = readFigure(year.baseline.closing_cash);
+  const facility = readFigure(year.baseline.undrawn);
   if (debt === null || cash === null || opening === null) return changes;
   const next = { ...changes };
   // Only cash above zero is surplus: a shortfall carried in is recovered, never swept back to.
-  const built = cash + next.cash - Math.max(0, opening);
-  const paid = Math.max(0, Math.min(built, debt + next.debt));
+  const built = sub(add(cash, next.cash), max(ZERO, opening));
+  const paid = max(ZERO, min(built, add(debt, next.debt)));
   // Never restored above the year's own facility.
-  const restored = facility === null ? 0 : Math.min(paid, next.drawn, Math.max(0, -next.undrawn));
-  next.debt -= paid;
-  next.cash -= paid;
-  next.drawn -= restored;
-  next.undrawn += restored;
+  const restored =
+    facility === null ? ZERO : min(min(paid, next.drawn), max(ZERO, negate(next.undrawn)));
+  next.debt = sub(next.debt, paid);
+  next.cash = sub(next.cash, paid);
+  next.drawn = sub(next.drawn, restored);
+  next.undrawn = add(next.undrawn, restored);
   if (facility === null) return next;
-  const draw = Math.max(0, Math.min(-(cash + next.cash), facility + next.undrawn));
-  next.debt += draw;
-  next.cash += draw;
-  next.drawn += draw;
-  next.undrawn -= draw;
+  const available = max(ZERO, add(facility, next.undrawn));
+  const closing = { cash: add(cash, next.cash), drawn: ZERO };
+  const { drawn } = runwayPeriod(closing, { available, minimumCash: ZERO });
+  const draw = min(drawn, available);
+  next.debt = add(next.debt, draw);
+  next.cash = add(next.cash, draw);
+  next.drawn = add(next.drawn, draw);
+  next.undrawn = sub(next.undrawn, draw);
   return next;
 }
 
@@ -913,13 +975,13 @@ function closeBalances(year: Year, worked: Balances): Balances {
   const next = { ...worked };
   const { grid, baseline } = year;
   for (const { row, field, key } of BALANCE_ROWS) {
-    const base = parseFigure(baseline[field]);
+    const base = readFigure(baseline[field]);
     const entered = grid.entered([row], baseline.period_id);
-    if (entered !== undefined && base !== null) next[key] = entered - base;
+    if (entered !== undefined && base !== null) next[key] = sub(entered, base);
     else if (base !== null) grid.shift(row, baseline.period_id, next[key]);
     // An entered revolver balance bounds what is still to be restored.
     if (row === UNDRAWN && entered !== undefined) {
-      next.drawn = Math.min(next.drawn, Math.max(0, -next.undrawn));
+      next.drawn = min(next.drawn, max(ZERO, negate(next.undrawn)));
     }
   }
   return next;
@@ -930,14 +992,14 @@ function hasLevelEntry(year: Year): boolean {
   return year.grid.entered(levels, year.baseline.period_id) !== undefined;
 }
 
-function financingStep(year: Year, carry: Carry, fcfChange: number): Balances {
+function financingStep(year: Year, carry: Carry, fcfChange: BigDecimal): Balances {
   const dividends = payoutStep(year, DIVIDENDS, "dividends", "distributions");
   const acquisitions = payoutStep(year, ACQUISITIONS, "acquisitions", "acquisitions");
   const issued = issuanceStep(year, carry);
   const scheduled: Balances = {
-    debt: carry.debtChange + issued,
-    cash: carry.cashChange + fcfChange - dividends - acquisitions + issued,
-    undrawn: Math.max(carry.undrawnChange, Math.min(0, -(parseFigure(year.baseline.undrawn) ?? 0))),
+    debt: add(carry.debtChange, issued),
+    cash: add(sub(sub(add(carry.cashChange, fcfChange), dividends), acquisitions), issued),
+    undrawn: max(carry.undrawnChange, min(ZERO, negate(readFigure(year.baseline.undrawn) ?? ZERO))),
     drawn: carry.revolverDrawn,
   };
   const swept =
@@ -945,23 +1007,24 @@ function financingStep(year: Year, carry: Carry, fcfChange: number): Balances {
       ? sweep(year, carry.cash, scheduled)
       : scheduled;
   const { grid, baseline } = year;
-  grid.shift(DEBT_ISSUED, baseline.period_id, swept.debt - carry.debtChange);
-  grid.shift(NET_CASH, baseline.period_id, swept.cash - carry.cashChange);
+  grid.shift(DEBT_ISSUED, baseline.period_id, sub(swept.debt, carry.debtChange));
+  grid.shift(NET_CASH, baseline.period_id, sub(swept.cash, carry.cashChange));
   return closeBalances(year, swept);
 }
 
-const moved = (base: Figure, change: number): Figure => (base === null ? null : base + change);
+const moved = (base: DecimalFigure, change: BigDecimal): DecimalFigure =>
+  base === null ? null : add(base, change);
 
 function forecastYear(year: Year, carry: Carry): Carry {
   const { fcfChange, revenue } = operatingStep(year, carry);
   const balances = financingStep(year, carry, fcfChange);
-  const baseDebt = parseFigure(year.baseline.closing_debt);
+  const baseDebt = readFigure(year.baseline.closing_debt);
   return {
-    baseRevenue: parseFigure(year.baseline.revenue),
+    baseRevenue: readFigure(year.baseline.revenue),
     revenue,
     baseDebt,
     debt: moved(baseDebt, balances.debt),
-    cash: moved(parseFigure(year.baseline.closing_cash), balances.cash),
+    cash: moved(readFigure(year.baseline.closing_cash), balances.cash),
     debtChange: balances.debt,
     cashChange: balances.cash,
     undrawnChange: balances.undrawn,
@@ -978,9 +1041,9 @@ const ANCHOR_REFS = [REVENUE, DEBT, CASH] as const;
 function findAnchorPeriodId(grid: Grid, spec: ForecastEngineSpec): string | null {
   if (spec.anchor_period_id !== null) return spec.anchor_period_id;
   const anchors = [
-    [REVENUE, parseFigure(spec.anchor_revenue)],
-    [DEBT, parseFigure(spec.anchor_closing_debt)],
-    [CASH, parseFigure(spec.anchor_closing_cash)],
+    [REVENUE, readFigure(spec.anchor_revenue)],
+    [DEBT, readFigure(spec.anchor_closing_debt)],
+    [CASH, readFigure(spec.anchor_closing_cash)],
   ] as const;
   const candidates = [...grid.periods]
     .filter((p) => p.group === "historic" || p.group === "ltm" || p.group === "pf")
@@ -1027,9 +1090,9 @@ function forecastCase(
 ): void {
   const years = caseId === "base" ? spec.base_years : spec.downside_years;
   if (!isActive(grid, anchorId, assumptions, years, overridden)) return;
-  const baseRevenue = parseFigure(spec.anchor_revenue);
-  const baseDebt = parseFigure(spec.anchor_closing_debt);
-  const baseCash = parseFigure(spec.anchor_closing_cash);
+  const baseRevenue = readFigure(spec.anchor_revenue);
+  const baseDebt = readFigure(spec.anchor_closing_debt);
+  const baseCash = readFigure(spec.anchor_closing_cash);
   const revenue =
     (anchorId === null ? undefined : grid.entered([REVENUE], anchorId)) ?? baseRevenue;
   const debt = (anchorId === null ? undefined : grid.entered([DEBT], anchorId)) ?? baseDebt;
@@ -1040,10 +1103,10 @@ function forecastCase(
     baseDebt,
     debt,
     cash,
-    debtChange: debt !== null && baseDebt !== null ? debt - baseDebt : 0,
-    cashChange: cash !== null && baseCash !== null ? cash - baseCash : 0,
-    undrawnChange: 0,
-    revolverDrawn: 0,
+    debtChange: debt !== null && baseDebt !== null ? sub(debt, baseDebt) : ZERO,
+    cashChange: cash !== null && baseCash !== null ? sub(cash, baseCash) : ZERO,
+    undrawnChange: ZERO,
+    revolverDrawn: ZERO,
   };
   years.forEach((baseline, index) => {
     carry = forecastYear({ grid, spec, baseline, assumptions, years, index }, carry);
@@ -1052,15 +1115,19 @@ function forecastCase(
 
 // The year-earlier figure: the one implied by the run's own growth, moved by the change in the
 // prior column; a prior column the run left empty counts only as the analyst entered it.
-function priorFigure(base: Figure, growth: number, prior: Working | undefined): Figure {
-  const raw = base === null ? null : base / (1 + growth);
-  const implied = raw !== null && Number.isFinite(raw) ? raw : null;
+function priorFigure(
+  base: DecimalFigure,
+  growth: BigDecimal,
+  prior: Working | undefined,
+): DecimalFigure {
+  const factor = add(ONE, growth);
+  const implied = base === null || factor.coef === 0n ? null : div38HalfEven(base, factor);
   // Growth of -100% implies no prior figure, so the prior column's own is the only one.
   const known = prior?.value ?? null;
-  if (known !== null && (growth === -1 || (base !== null && implied === null))) return known;
+  if (known !== null && factor.coef === 0n) return known;
   if (prior === undefined || !isChanged(prior)) return implied;
   if (prior.value === null || prior.base === null) return prior.value;
-  return implied === null ? null : implied + prior.value - prior.base;
+  return implied === null ? null : add(implied, sub(prior.value, prior.base));
 }
 
 // Growth on the prior column moves by the change in both figures, keeping the run's own base.
@@ -1079,7 +1146,11 @@ function deriveGrowth(
     if (cell === undefined || cell.base === null || now === undefined) return;
     if (!isChanged(now) && !isChanged(prior)) return;
     const growth = ratio(now.value, priorFigure(now.base, cell.base, prior));
-    grid.put(cell, growth === null ? null : growth - 1, "The prior-year figure is not positive.");
+    grid.put(
+      cell,
+      growth === null ? null : sub(growth, ONE),
+      "The prior-year figure is not positive.",
+    );
   });
 }
 
@@ -1097,19 +1168,23 @@ function derive(grid: Grid, spec: ForecastEngineSpec, anchorId: string | null): 
 // --- KPIs and the chart series ---------------------------------------------------------------
 
 // The tile's new figure inside its published decoration (`$412m` keeps `$`, `m` and no places).
-function tileDisplay(published: string, value: Figure, kind: KpiModelRef["formatKind"]): string {
+function tileDisplay(
+  published: string,
+  value: DecimalFigure,
+  kind: KpiModelRef["formatKind"],
+): string {
   const parts = /^\(?-?([^\d(–-]*)\(?-?[\d,]*\d(\.\d+)?(.*?)\)?$/.exec(published);
   if (value === null || parts === null || kind === "percent") return formatFigure(value, kind);
   const [, prefix = "", fraction = "", suffix = ""] = parts;
-  const figure = grouped(value, Math.max(0, fraction.length - 1));
+  const figure = groupedHalfUp(value, Math.max(0, fraction.length - 1));
   const text = `${prefix}${figure}${suffix}`;
-  return value < 0 && /[1-9]/.test(figure) ? `(${text})` : text;
+  return value.coef < 0n && /[1-9]/.test(figure) ? `(${text})` : text;
 }
 
 function liveCard(
   card: Kpis["liquidity"],
   cells: Readonly<Record<string, EvaluatedCell>>,
-  periods: readonly ModelPeriod[],
+  grid: Grid,
 ): { card: Kpis["liquidity"]; modified: boolean } {
   const link = card.modelRef;
   if (link === null) return { card, modified: false };
@@ -1121,14 +1196,15 @@ function liveCard(
   }
   // The published subline quotes the old figures, so it gives way to the Model's compare columns.
   const subline = link.comparePeriodIds.map((id) => {
-    const label = periods.find((period) => period.id === id)?.compactLabel ?? id;
+    const label = grid.periods.find((period) => period.id === id)?.compactLabel ?? id;
     return `${label} ${at(id)?.display ?? "–"}`;
   });
+  const primaryValue = grid.valueAt(cellKey(link.rowId, link.primaryPeriodId));
   return {
     card: {
       ...card,
       value: primary.exactText,
-      display: tileDisplay(card.display, primary.value, link.formatKind),
+      display: tileDisplay(card.display, primaryValue, link.formatKind),
       subline,
     },
     modified: true,
@@ -1147,12 +1223,12 @@ const KPI_KEYS = [
 function liveKpis(
   kpis: Kpis,
   cells: Readonly<Record<string, EvaluatedCell>>,
-  periods: readonly ModelPeriod[],
+  grid: Grid,
 ): { liveKpis: Kpis; modifiedKpis: ReadonlySet<keyof Kpis> } {
   const next = { ...kpis };
   const modified = new Set<keyof Kpis>();
   for (const key of KPI_KEYS) {
-    const result = liveCard(kpis[key], cells, periods);
+    const result = liveCard(kpis[key], cells, grid);
     next[key] = result.card;
     if (result.modified) modified.add(key);
   }
@@ -1255,7 +1331,7 @@ export function evaluateModel(
   forecastCase(grid, spec, "downside", assumptions.downside, overridden, anchorId);
   derive(grid, spec, anchorId);
   const cells = grid.evaluated();
-  const kpiState = liveKpis(kpis, cells, model.periods);
+  const kpiState = liveKpis(kpis, cells, grid);
   return {
     cells,
     ebitdaBasis: spec.ebitda_basis,

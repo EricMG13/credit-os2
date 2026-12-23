@@ -326,7 +326,6 @@ PARITY_VECTOR = (
 )
 
 
-@pytest.mark.xfail(strict=True, reason="AE-7 awaits P2-07")
 def test_browser_bigint_decimal_and_parity_vector_are_exported() -> None:
     """Static contract only: vitest runs the browser arithmetic in P2-07's web tests."""
     sources = {
