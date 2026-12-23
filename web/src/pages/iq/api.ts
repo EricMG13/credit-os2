@@ -4,7 +4,6 @@ import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 import type { CompareResult, ProvenancePill, Staleness } from "./workbenchTypes";
 
 type ToolEventsReply = Awaited<ReturnType<typeof iqEvidenceApi.listToolEvents>>;
-
 export type ToolEventReply = ToolEventsReply["toolEvents"][number] & {
   evidenceBreakdown?: EvidenceBreakdown;
   comparison?: CompareResult;
