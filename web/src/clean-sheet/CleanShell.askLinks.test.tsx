@@ -104,8 +104,8 @@ beforeEach(() => {
   const service = serve(format2With());
   const issuerRow = { key: "north-coast", name: COVERAGE_ISSUER };
   const peers = Array.from({ length: 15 }, (_, index) => ({
-    key: `peer-${index + 1}`,
-    name: `Coverage peer ${index + 1}`,
+    key: `peer-${String(index + 1)}`,
+    name: `Coverage peer ${String(index + 1)}`,
   }));
   const allRows = [...peers, issuerRow];
   service.replies.set(`GET ${COVERAGE_META_ADDRESS}`, () =>
@@ -123,7 +123,8 @@ beforeEach(() => {
     }),
   );
   service.replies.set("POST /connected/coverage/query", (init) => {
-    const { scope } = JSON.parse(String(init?.body)) as QuerySpec;
+    if (typeof init?.body !== "string") throw new Error("Expected JSON query body");
+    const { scope } = JSON.parse(init.body) as QuerySpec;
     const rows = scope?.kind === "sector" ? [issuerRow] : allRows;
     return envelope({
       rows,
