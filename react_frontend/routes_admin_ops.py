@@ -286,6 +286,7 @@ def handle_admin_maintenance_doctor_get(principal: Principal, *, zones: _Zones) 
 
 def _backup_or_restore(action: str, zones: _Zones, backup_dir: Path | None) -> str:
     from tools import backup_stores
+
     files = {
         "_engine/market.sqlite" if name == "market.sqlite" else name: path
         for name in _STORES
