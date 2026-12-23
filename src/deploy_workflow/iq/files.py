@@ -24,10 +24,12 @@ from pathlib import Path
 
 from deploy_workflow import platform_io
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import chat
+from deploy_workflow.iq import chat, file_classifier
 from deploy_workflow.iq.chat import Label
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.spend import LabelWouldRise
+from deploy_workflow.model.handoff import _workbook_pages
+from deploy_workflow.storage_core.publications import NoteFileScanDto, is_note_web_locked
 
 MAX_BYTES = 10 * 1024 * 1024
 FILES = "iq-files"
@@ -47,6 +49,7 @@ _SHA256 = re.compile(r"[a-f0-9]{64}")
 _NOT_STORED = "The file could not be stored."
 _NOT_SWEPT = "The stored files could not be swept."
 _DAMAGED = "The stored file is damaged."
+_CLEARABLE_SCAN_LOCKS = frozenset({"file_scan_partial_ocr", "file_scan_unreadable"})
 
 
 class DamagedFile(OSError):
@@ -307,8 +310,76 @@ def _check_session_request(
     return current
 
 
+def _note_for_scan(db: sqlite3.Connection, session_id: str) -> tuple[int, str | None] | None:
+    installed = db.execute(
+        "SELECT count(*) FROM sqlite_schema WHERE type = 'table' "
+        "AND name IN ('note_file_scans', 'research_notes')"
+    ).fetchone()[0]
+    if installed != 2:
+        return None
+    row = db.execute(
+        "SELECT n.idea_id, n.web_lock_reason FROM research_notes n "
+        "JOIN sessions s ON s.idea_id = n.idea_id WHERE s.id = ?",
+        (session_id,),
+    ).fetchone()
+    return (row[0], row[1]) if row is not None else None
+
+
+def _note_scan_lock(db: sqlite3.Connection, idea_id: int) -> str | None:
+    if db.execute(
+        "SELECT 1 FROM note_file_scans WHERE idea_id = ? AND scan_status = 'marker_hit' LIMIT 1",
+        (idea_id,),
+    ).fetchone():
+        return "mnpi_marker_hit"
+    rows = db.execute(
+        "SELECT scans.* FROM files f JOIN sessions s ON s.id = f.session_id "
+        "LEFT JOIN note_file_scans scans ON scans.file_id = f.id AND scans.idea_id = s.idea_id "
+        "WHERE s.idea_id = ? AND f.state = 'attached' ORDER BY f.id",
+        (idea_id,),
+    )
+    scans: list[NoteFileScanDto] = []
+    missing = False
+    for row in rows:
+        if row["file_id"] is None:
+            missing = True
+            continue
+        data = dict(row)
+        data["matched_markers"] = json.loads(data.pop("matched_markers_json"))
+        scans.append(NoteFileScanDto.from_dict(data))
+    _, reason = is_note_web_locked(scans)
+    # An active file predating scan records needs a clean replacement or a scan of its own.
+    return reason or ("file_scan_unreadable" if missing else None)
+
+
+def _record_note_scan(
+    db: sqlite3.Connection, session_id: str, file_id: int, scan: file_classifier.ScanResult, at: str
+) -> None:
+    note = _note_for_scan(db, session_id)
+    if note is None:
+        return
+    idea_id, existing = note
+    status, markers = scan
+    db.execute(
+        "INSERT INTO note_file_scans "
+        "(file_id, idea_id, scan_status, matched_markers_json, cleared_by, cleared_reason, "
+        "scanned_at) "
+        "VALUES (?, ?, ?, ?, NULL, NULL, ?)",
+        (file_id, idea_id, status, json.dumps(markers), at),
+    )
+    scan_lock = _note_scan_lock(db, idea_id)
+    if scan_lock == "mnpi_marker_hit" or existing is None or existing in _CLEARABLE_SCAN_LOCKS:
+        db.execute(
+            "UPDATE research_notes SET web_lock_reason = ? WHERE idea_id = ?",
+            (scan_lock, idea_id),
+        )
+
+
 def _record(
-    db: sqlite3.Connection, session_id: str, request: _Request, now: datetime
+    db: sqlite3.Connection,
+    session_id: str,
+    request: _Request,
+    now: datetime,
+    scan: file_classifier.ScanResult,
 ) -> StoredFile:
     current = _check_session_request(db, session_id, request)
     name, sha256, size, mark, replaces = request.row
@@ -322,8 +393,10 @@ def _record(
     if replaces is not None:
         db.execute("UPDATE files SET state = 'replaced' WHERE id = ?", (replaces,))
         _flag_answers(db, session_id, replaces, now)
+    stored = _stored(added)
+    _record_note_scan(db, session_id, stored.id, scan, utc_text(now))
     chat._advance_turn(db, current, 0)
-    return _stored(added)
+    return stored
 
 
 def attach(  # noqa: PLR0913 - signature fixed by plan Task 21
@@ -347,10 +420,23 @@ def attach(  # noqa: PLR0913 - signature fixed by plan Task 21
     request = _Request(rev, (name, sha256, len(data), checked, replaces), accept_private)
     with store.read() as db:  # refuse invalid chat, rev, replacement or rise before disk I/O
         _check_session_request(db, session_id, request)
+    scan = file_classifier.classify_bytes(name, data)
     _store_bytes(store, folder, session_id, data, sha256)
     with store.write() as db:
         _require_stored(folder, session_id, sha256)
-        return _record(db, session_id, request, now)
+        return _record(db, session_id, request, now, scan)
+
+
+def extract_workbook_text(raw: bytes) -> str:
+    """Render stored cell text and formula caches with Desk RV omissions applied."""
+    try:
+        with file_classifier.checked_ooxml_archive(raw):
+            pages = _workbook_pages(raw)
+    except file_classifier.DOCUMENT_PARSE_ERRORS as error:
+        raise ValueError(f"Workbook text is unreadable ({type(error).__name__}).") from None
+    if not pages:
+        raise ValueError("Workbook has no readable sheets.")
+    return "\n\n".join(pages)
 
 
 def files_of(db: sqlite3.Connection, session_id: str) -> tuple[StoredFile, ...]:
