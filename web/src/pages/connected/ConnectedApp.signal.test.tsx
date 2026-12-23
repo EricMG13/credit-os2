@@ -199,7 +199,7 @@ describe("utility pages in a read-only connected preview", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("hides a previously verified Admin link until a restored page rechecks the profile", async () => {
+  it("hides the Admin link on page restore until the profile is rechecked", async () => {
     let profile = "admin";
     const read = vi.fn((address: string) =>
       Promise.resolve(

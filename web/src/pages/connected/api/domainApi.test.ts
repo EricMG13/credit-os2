@@ -54,7 +54,7 @@ it("uses the market, IQ settings and Admin overview wire methods", async () => {
   expectRequest("/admin/api/overview");
 });
 
-it("encodes deliverable folders and sends revision versions and CSRF on authoring writes", async () => {
+it("encodes deliverable folders and sends revision versions and CSRF", async () => {
   const folder = "Issuer #1/2026?";
   const prefix = "/connected/deliverables/Issuer%20%231%2F2026%3F";
   expect(deliverablesApi.snapshotHref(folder)).toBe(`${prefix}/credit-snapshot.html`);
@@ -127,7 +127,7 @@ it("encodes the Notes filter and sends the draft and publication methods", async
   expectRequest(`${notes}/7/withdraw`, "POST", { rev: 3 });
 });
 
-it("sends structured evidence checks and preserves the existing session and tool query paths", async () => {
+it("preserves structured evidence, session evidence and tool event requests", async () => {
   const query = { issuerKey: "Issuer & Co", period: "FY 2026", terms_version: "1" };
   const evidence = { outcome: "use_run", dimensions: { period: "verified" } };
   serve(evidence);
@@ -138,15 +138,27 @@ it("sends structured evidence checks and preserves the existing session and tool
   expectRequest(`${session}/evidence-check`, "POST", { issuerKey: query.issuerKey });
   await iqEvidenceApi.listToolEvents("session/#?", 4, 10);
   expectRequest(`${session}/tool-events?after=4&limit=10`);
+  const { signal } = new AbortController();
+  const page = { toolEvents: [], lastId: 0, more: false };
+  serve(page);
+  expect(await iqEvidenceApi.listToolEvents("session/#?", undefined, undefined, signal)).toEqual(
+    page,
+  );
+  expectRequest(`${session}/tool-events?after=0&limit=200`);
+  expect(fetchMock.mock.lastCall?.[1]?.signal).toBe(signal);
 });
 
-it("propagates refusals through each domain's existing transport", async () => {
+it("propagates refusals through the connected transport", async () => {
   serve({ error: "forbidden" }, 403);
   await expect(adminApi.getOverview()).rejects.toMatchObject({ status: 403, message: "forbidden" });
-  await expect(notesApi.publish(7, 2)).rejects.toMatchObject({ status: 403, error: "forbidden" });
+  await expect(adminApi.saveIqSettings({ cap: 3, allowance: 5 })).rejects.toMatchObject({
+    status: 403,
+    message: "forbidden",
+  });
+  await expect(notesApi.publish(7, 2)).rejects.toMatchObject({ status: 403, message: "forbidden" });
   await expect(iqEvidenceApi.check({ issuerKey: "issuer" })).rejects.toMatchObject({
     status: 403,
-    error: "forbidden",
+    message: "forbidden",
   });
   serve({ error: "version_conflict" }, 409);
   await expect(deliverablesApi.publish(12, 1, "token")).rejects.toMatchObject({

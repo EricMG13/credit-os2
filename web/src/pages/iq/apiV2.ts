@@ -1,4 +1,7 @@
 import { call, callStatus } from "./api";
+import type { EvidenceReply } from "../connected/api/iqEvidenceApi";
+
+export type { EvidenceReply } from "../connected/api/iqEvidenceApi";
 
 export type SkillItem = {
   id: string;
@@ -51,14 +54,7 @@ export function listTopics(query: string, signal?: AbortSignal): Promise<TopicsR
 }
 
 export type ViewFirstPoint = "direction" | "call" | "order_of_names" | "what_would_change";
-type EvidenceOutcome = "use_run" | "use_run_with_gap" | "use_files" | "draft_run";
-export type EvidenceReply = {
-  outcome: EvidenceOutcome;
-  label: string;
-  offers: readonly EvidenceOutcome[];
-  gaps: readonly { field: "event" | "period" | "instrument" | "terms_version"; reason: string }[];
-  runFolder: string | null;
-};
+type EvidenceOutcome = EvidenceReply["outcome"];
 export type ChainMode = "auto" | "guided" | "grill";
 export type ChainStepState =
   "queued" | "running" | "needs_you" | "blocked" | "stopped" | "failed" | "ready";

@@ -1,4 +1,3 @@
-import { call } from "../../iq/api";
 import { postJson, request } from "../api";
 
 const MARKET = "/connected/admin/market";
@@ -29,6 +28,6 @@ export const adminApi = {
   getMarket: (signal?: AbortSignal) => request<MarketStatus>(MARKET, { signal }),
   saveMarket: (options: MarketOptions) => request<MarketStatus>(MARKET, postJson(options)),
   saveIqSettings: (settings: IqSettings) =>
-    call<IqSettings>("/connected/iq/admin/settings", { ...postJson(settings), method: "PUT" }),
+    request<IqSettings>("/connected/iq/admin/settings", { ...postJson(settings), method: "PUT" }),
   getOverview: (signal?: AbortSignal) => request<AdminOverview>("/admin/api/overview", { signal }),
 } as const;
