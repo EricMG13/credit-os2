@@ -52,7 +52,7 @@ const abs = (x: BigDecimal): BigDecimal => (x.coef < 0n ? negate(x) : x);
 const signed = (x: BigDecimal, sign: number) => (sign < 0 ? negate(x) : x);
 const asNumber = (x: DecimalFigure): Figure => (x === null ? null : toNumber(x));
 
-function readFigure(text: string | null): DecimalFigure {
+function readFigure(text: string | null | undefined): DecimalFigure {
   const value = parseBigDecimal(text);
   if (value === null) return null;
   // Keep the legacy wire range for finite figures. Exponent checks avoid expanding tiny inputs.
@@ -66,7 +66,10 @@ export const DRIVER_IDS: readonly DriverId[] = [
   "revenueGrowthPp",
   "ebitdaMarginPp",
   "capexPctRevenuePp",
+  "capexAmount",
   "taxWcPp",
+  "cashTaxPct",
+  "workingCapitalPct",
   "interestRateBps",
   "distributions",
   "acquisitions",
@@ -78,7 +81,10 @@ export const DRIVER_BOUNDS: Readonly<Record<DriverId, { min: number; max: number
     revenueGrowthPp: { min: -25, max: 25, step: 0.5 },
     ebitdaMarginPp: { min: -15, max: 15, step: 0.25 },
     capexPctRevenuePp: { min: -10, max: 15, step: 0.25 },
+    capexAmount: { min: -500, max: 500, step: 5 },
     taxWcPp: { min: -20, max: 20, step: 0.5 },
+    cashTaxPct: { min: -20, max: 20, step: 0.5 },
+    workingCapitalPct: { min: -20, max: 20, step: 0.5 },
     interestRateBps: { min: -300, max: 500, step: 25 },
     distributions: { min: -500, max: 500, step: 5 },
     acquisitions: { min: -500, max: 500, step: 5 },
@@ -156,6 +162,7 @@ export function materializeCase(
   years: Readonly<Partial<Record<DriverId, Readonly<Record<number, number>>>>>,
   cashSweep: boolean,
   yearCount: number,
+  capexMode?: CaseAssumptions["capexMode"],
 ): CaseAssumptions {
   const cleanAll: Partial<Record<DriverId, number>> = {};
   const cleanYears: Partial<Record<DriverId, Record<number, number>>> = {};
@@ -192,6 +199,7 @@ export function materializeCase(
     deltas,
     ...(Object.keys(cleanAll).length > 0 ? { allDeltas: cleanAll } : {}),
     ...(Object.keys(cleanYears).length > 0 ? { yearOverrides: cleanYears } : {}),
+    ...(capexMode === "absolute" ? { capexMode } : {}),
     cashSweep,
   };
 }
@@ -204,7 +212,7 @@ export function setAllDriverDelta(
 ): CaseAssumptions {
   const { all, years } = readCaseMatrix(side, yearCount);
   all[driver] = clampDriverDelta(driver, value);
-  return materializeCase(all, years, side.cashSweep, yearCount);
+  return materializeCase(all, years, side.cashSweep, yearCount, side.capexMode);
 }
 
 export function setYearDriverDelta(
@@ -218,7 +226,7 @@ export function setYearDriverDelta(
   if (Number.isInteger(yearIndex) && yearIndex >= 0 && yearIndex < yearCount) {
     years[driver] = { ...(years[driver] ?? {}), [yearIndex]: clampDriverDelta(driver, value) };
   }
-  return materializeCase(all, years, side.cashSweep, yearCount);
+  return materializeCase(all, years, side.cashSweep, yearCount, side.capexMode);
 }
 
 export function clearYearDriverDelta(
@@ -234,7 +242,7 @@ export function clearYearDriverDelta(
       Object.entries(existing).filter(([key]) => Number(key) !== yearIndex),
     );
   }
-  return materializeCase(all, years, side.cashSweep, yearCount);
+  return materializeCase(all, years, side.cashSweep, yearCount, side.capexMode);
 }
 
 export function resetAllDriverDelta(
@@ -244,21 +252,41 @@ export function resetAllDriverDelta(
 ): CaseAssumptions {
   const { all, years } = readCaseMatrix(side, yearCount);
   all[driver] = 0;
-  return materializeCase(all, years, side.cashSweep, yearCount);
+  return materializeCase(all, years, side.cashSweep, yearCount, side.capexMode);
+}
+
+export function setCapexMode(
+  side: CaseAssumptions,
+  mode: NonNullable<CaseAssumptions["capexMode"]>,
+  yearCount: number,
+): CaseAssumptions {
+  if ((side.capexMode ?? "percent") === mode) return side;
+  const { all, years } = readCaseMatrix(side, yearCount);
+  const previous = mode === "absolute" ? "capexPctRevenuePp" : "capexAmount";
+  all[previous] = 0;
+  years[previous] = {};
+  return materializeCase(all, years, side.cashSweep, yearCount, mode);
 }
 
 export function copyBaseToDownside(
   base: CaseAssumptions,
   baseYearCount: number,
   downYearCount: number,
+  supported: (driver: DriverId) => boolean = () => true,
 ): CaseAssumptions {
   const { all, years } = readCaseMatrix(base, baseYearCount);
-  return materializeCase(all, years, base.cashSweep, downYearCount);
+  for (const driver of DRIVER_IDS) {
+    if (supported(driver)) continue;
+    all[driver] = 0;
+    years[driver] = {};
+  }
+  const capexMode = supported("capexAmount") ? base.capexMode : undefined;
+  return materializeCase(all, years, base.cashSweep, downYearCount, capexMode);
 }
 
 export function countCaseChanges(side: CaseAssumptions, yearCount: number): number {
   const { all, years } = readCaseMatrix(side, yearCount);
-  let count = side.cashSweep ? 1 : 0;
+  let count = Number(side.cashSweep) + Number(side.capexMode === "absolute");
   for (const driver of DRIVER_IDS) {
     const baseVal = all[driver] ?? 0;
     if (baseVal !== 0) count += 1;
@@ -338,6 +366,8 @@ const STRUCT = IS("Structuring EBITDA");
 const STRUCT_LTM = CM("LTM Structuring EBITDA");
 const INTEREST = CF("Cash interest");
 const TAX = CF("Cash taxes and working capital, combined");
+const CASH_TAX = CF("Cash taxes");
+const WORKING_CAPITAL = CF("Change in working capital");
 const CFO = CF("CFO");
 const CAPEX = CF("Capex and intangibles");
 const FCF = CF("FCF");
@@ -610,14 +640,14 @@ class Grid {
   // Move a cell by `change` from its baseline; an absent figure stays absent.
   shift(ref: Ref, periodId: string, change: BigDecimal): void {
     const cell = this.get(ref, periodId);
-    if (cell === undefined || cell.base === null) return;
-    this.put(cell, add(cell.base, change), OUT_OF_RANGE);
+    if (cell === undefined || cell.base === null || change.coef === 0n) return;
+    this.put(cell, add(cell.base, change), OUT_OF_RANGE, true);
   }
 
-  put(cell: Working, next: DecimalFigure, gapReason: string): void {
+  put(cell: Working, next: DecimalFigure, gapReason: string, hasExactDelta = false): void {
     if (cell.overridden) return;
     const value = inRange(next);
-    cell.scrubbed = differs(value, cell.base);
+    cell.scrubbed = hasExactDelta || differs(value, cell.base);
     cell.value = cell.scrubbed ? value : cell.base;
     if (cell.scrubbed) cell.reason = value === null ? gapReason : null;
   }
@@ -689,15 +719,19 @@ function formatFigure(value: DecimalFigure, kind: ModelRow["formatKind"]): strin
   return scaled.coef < 0n && /[1-9]/.test(text) ? `(${text})` : text;
 }
 
-const exact = (value: DecimalFigure): string | null =>
-  value === null ? null : toExactString(quantizeHalfEven(value, 6));
+function exact(value: DecimalFigure, overridden: boolean): string | null {
+  if (value === null) return null;
+  // Override text uses six places. Calculated figures keep every significant place.
+  if (overridden || value.exp >= -6) return toExactString(quantizeHalfEven(value, 6));
+  return toExactString(value).replace(/(\.\d{6}\d*?)0+$/, "$1");
+}
 
 function toEvaluated(cell: Working): EvaluatedCell {
   const { source, value, overridden, scrubbed, reason, row } = cell;
   const changed = overridden || scrubbed;
   return {
     value: asNumber(value),
-    exactText: changed ? exact(value) : source.value,
+    exactText: changed ? exact(value, overridden) : source.value,
     display: changed ? formatFigure(value, row.formatKind) : source.display,
     isOverridden: overridden,
     isScrubbed: scrubbed,
@@ -829,31 +863,106 @@ function ebitdaStep(year: Year, revenue: Revenue): Earnings {
   return { change, known: base !== null || entered !== undefined };
 }
 
-// Capex and cash taxes with working capital: shares of revenue. Returns the change in the cash
-// paid. Without an EBITDA the revenue effect is shown on its row but not taken to cash, which
-// would otherwise move on the cost side alone.
-function shareStep(
-  year: Year,
-  account: "capex" | "tax_wc",
-  ref: Ref,
-  driver: DriverId,
+function shareMove(
+  base: BigDecimal,
   revenue: Revenue,
-  earnings: Earnings,
-): BigDecimal {
-  const { grid, baseline } = year;
-  const sign = account === "tax_wc" ? taxSign(year) : amountSign(year, account);
-  const written = readFigure(baseline[account]);
-  const base = written === null ? null : signed(written, sign);
-  const entered = grid.entered([ref], baseline.period_id);
-  const points = div38HalfEven(delta(year, driver), HUNDRED);
-  if (entered !== undefined) return base === null ? ZERO : sub(signed(entered, sign), base);
-  if (base === null || revenue.base === null || revenue.base.coef === 0n || revenue.next === null) {
-    return ZERO;
+  points: BigDecimal,
+  statedShare: DecimalFigure = null,
+): { scale: BigDecimal; adjustment: BigDecimal } {
+  const { base: from, next: to } = revenue;
+  if (from === null || to === null || (from.coef === 0n && statedShare === null)) {
+    return { scale: ZERO, adjustment: ZERO };
   }
-  const scale = scaledChange(base, revenue.base, revenue.next);
-  const added = mul(revenue.next, points);
-  grid.shift(ref, baseline.period_id, signed(add(scale, added), sign));
-  return add(earnings.known ? scale : ZERO, added);
+  return {
+    scale: statedShare === null ? scaledChange(base, from, to) : mul(sub(to, from), statedShare),
+    adjustment: mul(to, div38HalfEven(points, HUNDRED)),
+  };
+}
+
+function capexStep(year: Year, revenue: Revenue, earnings: Earnings): BigDecimal {
+  const { grid, baseline, assumptions } = year;
+  const written = readFigure(baseline.capex);
+  if (written === null) return ZERO;
+  const sign = amountSign(year, "capex");
+  const base = signed(written, sign);
+  const entered = grid.entered([CAPEX], baseline.period_id);
+  if (entered !== undefined) return sub(signed(entered, sign), base);
+  const absolute = assumptions.capexMode === "absolute";
+  const share = shareMove(base, revenue, delta(year, "capexPctRevenuePp"));
+  const scale = absolute ? ZERO : share.scale;
+  // Scenario percentage-point shocks remain incremental over a fixed-dollar assumption.
+  const adjustment = add(share.adjustment, absolute ? delta(year, "capexAmount") : ZERO);
+  grid.shift(CAPEX, baseline.period_id, signed(add(scale, adjustment), sign));
+  return add(earnings.known ? scale : ZERO, adjustment);
+}
+
+const TAX_COMPONENTS = {
+  cashTaxPct: ["cash_tax", "cash_tax_pct_revenue", CASH_TAX],
+  workingCapitalPct: ["working_capital", "working_capital_pct_revenue", WORKING_CAPITAL],
+} as const;
+
+type SplitTaxDriver = keyof typeof TAX_COMPONENTS;
+
+export function splitTaxSupplied(baseline: ForecastYearBaseline, driver: SplitTaxDriver): boolean {
+  return readFigure(baseline[TAX_COMPONENTS[driver][0]]) !== null;
+}
+
+function splitTaxMove(year: Year, revenue: Revenue, driver: SplitTaxDriver) {
+  const { grid, baseline, spec } = year;
+  const [field, shareKey, ref] = TAX_COMPONENTS[driver];
+  const amount = readFigure(baseline[field]);
+  if (amount === null) return null;
+  // A nonzero forecast pair identifies the column convention even when history differs.
+  let sign = signOf(spec, field);
+  for (const row of [baseline, ...year.years]) {
+    const written = grid.base(ref, row.period_id);
+    const other = readFigure(row[field]);
+    if (written !== null && written.coef !== 0n && other !== null && other.coef !== 0n) {
+      sign = written.coef * other.coef < 0n ? -1 : 1;
+      break;
+    }
+  }
+  const entered = grid.entered([ref], baseline.period_id);
+  if (entered !== undefined) {
+    return { amount, scale: ZERO, adjustment: sub(signed(entered, sign), amount) };
+  }
+  const move = shareMove(
+    amount,
+    revenue,
+    delta(year, driver),
+    readFigure(baseline.drivers[shareKey]),
+  );
+  grid.shift(ref, baseline.period_id, signed(add(move.scale, move.adjustment), sign));
+  return { amount, ...move };
+}
+
+function taxStep(year: Year, revenue: Revenue, earnings: Earnings): BigDecimal {
+  const { grid, baseline } = year;
+  const written = readFigure(baseline.tax_wc);
+  const sign = written === null ? 1 : taxSign(year);
+  const base = written === null ? null : signed(written, sign);
+  const entered = grid.entered([TAX], baseline.period_id);
+  if (entered !== undefined) return base === null ? ZERO : sub(signed(entered, sign), base);
+  const cashTax = splitTaxMove(year, revenue, "cashTaxPct");
+  const workingCapital = splitTaxMove(year, revenue, "workingCapitalPct");
+  const split = cashTax !== null || workingCapital !== null;
+  // When only one component is available, scale the rest from the combined amount once.
+  const residual =
+    base === null || (cashTax !== null && workingCapital !== null)
+      ? null
+      : sub(sub(base, cashTax?.amount ?? ZERO), workingCapital?.amount ?? ZERO);
+  const combined =
+    residual === null ? null : shareMove(residual, revenue, split ? ZERO : delta(year, "taxWcPp"));
+  const scale = add(
+    add(cashTax?.scale ?? ZERO, workingCapital?.scale ?? ZERO),
+    combined?.scale ?? ZERO,
+  );
+  const adjustment = split
+    ? add(cashTax?.adjustment ?? ZERO, workingCapital?.adjustment ?? ZERO)
+    : (combined?.adjustment ?? ZERO);
+  if (base !== null) grid.shift(TAX, baseline.period_id, signed(add(scale, adjustment), sign));
+  // Without an EBITDA, keep the cost-side revenue effect out of cash, as in the legacy model.
+  return add(earnings.known ? scale : ZERO, adjustment);
 }
 
 function interestStep(year: Year, carry: Carry): BigDecimal {
@@ -893,9 +1002,9 @@ function operatingStep(
   }
   const earnings = ebitdaStep(year, revenue);
   const interest = interestStep(year, carry);
-  const tax = shareStep(year, "tax_wc", TAX, "taxWcPp", revenue, earnings);
+  const tax = taxStep(year, revenue, earnings);
   const cfo = totalStep(year, CFO, baseline.cfo, sub(sub(earnings.change, interest), tax));
-  const capex = shareStep(year, "capex", CAPEX, "capexPctRevenuePp", revenue, earnings);
+  const capex = capexStep(year, revenue, earnings);
   const fcfChange = totalStep(year, FCF, baseline.fcf, sub(cfo, capex));
   return { fcfChange, revenue: revenue.next };
 }
@@ -1376,8 +1485,10 @@ const FLOW_TEXT: Readonly<Record<Ref, readonly [string, readonly Ref[]]>> = {
   [STRUCT]: ["= Revenue ({0}) × EBITDA margin", [REVENUE]],
   [INTEREST]: ["= Opening debt × interest rate", []],
   [TAX]: ["= Revenue ({0}) × cash tax and working capital share", [REVENUE]],
+  [CASH_TAX]: ["= Revenue ({0}) × cash tax share", [REVENUE]],
+  [WORKING_CAPITAL]: ["= Revenue ({0}) × working capital share", [REVENUE]],
   [CFO]: ["= Baseline CFO + change in EBITDA − change in interest, tax and working capital", []],
-  [CAPEX]: ["= Revenue ({0}) × capex share", [REVENUE]],
+  [CAPEX]: ["= Baseline capex, scaled with revenue in % mode, + change from capex assumptions", []],
   [FCF]: ["= CFO ({0}) − |Capex and intangibles| ({1})", [CFO, CAPEX]],
   [DIVIDENDS]: ["= Baseline dividends + change in distributions", []],
   [ACQUISITIONS]: ["= Baseline acquisitions + change in acquisitions", []],
@@ -1468,10 +1579,23 @@ function affectedRows(
   // Less debt is less interest only from the year after the repayment.
   const onInterest = laterYear ? [INTEREST, CFO, FCF, cover] : [];
   const rows: Record<DriverId, Ref[]> = {
-    revenueGrowthPp: [REVENUE, REVENUE_YOY, TAX, CAPEX, CFO, ...onEarnings, ...operating],
+    revenueGrowthPp: [
+      REVENUE,
+      REVENUE_YOY,
+      TAX,
+      CASH_TAX,
+      WORKING_CAPITAL,
+      CAPEX,
+      CFO,
+      ...onEarnings,
+      ...operating,
+    ],
     ebitdaMarginPp: [CFO, ...onEarnings, ...operating],
     capexPctRevenuePp: [CAPEX, CAPEX_TO_REVENUE, ...operating],
+    capexAmount: [CAPEX, CAPEX_TO_REVENUE, ...operating],
     taxWcPp: [TAX, CFO, ...operating],
+    cashTaxPct: [CASH_TAX, TAX, CFO, ...operating],
+    workingCapitalPct: [WORKING_CAPITAL, TAX, CFO, ...operating],
     interestRateBps: [INTEREST, CFO, cover, ...operating],
     distributions: [DIVIDENDS, ...onCash],
     acquisitions: [ACQUISITIONS, ...onCash],

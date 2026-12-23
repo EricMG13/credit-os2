@@ -34,6 +34,7 @@ import {
   resetAllDriverDelta,
   setAllDriverDelta,
   setYearDriverDelta,
+  splitTaxSupplied,
   type EvaluatedCell,
   type EvaluatedModel,
   type LeverageChartPoint,
@@ -367,9 +368,9 @@ function expectVerbatim(model: Model, evaluated: EvaluatedModel, only: (id: stri
 }
 
 describe("zero-delta baseline", () => {
-  it("names the eight drivers and default assumptions", () => {
-    expect(DRIVER_IDS).toHaveLength(8);
-    expect(new Set(DRIVER_IDS).size).toBe(8);
+  it("names the eleven drivers and default assumptions", () => {
+    expect(DRIVER_IDS).toHaveLength(11);
+    expect(new Set(DRIVER_IDS).size).toBe(11);
     expect(DEFAULT_CASE_ASSUMPTIONS).toEqual({ deltas: {}, cashSweep: false });
   });
 
@@ -954,8 +955,14 @@ function realShape(sign: 1 | -1): Model {
 }
 
 // One written figure in one column, adding the row where the fixture has none.
-function withRow(model: Model, section: string, label: string, id: string, value: string): Model {
-  const written: ModelCell = { value, display: value, traceId: null, reason: null };
+function withRow(
+  model: Model,
+  section: string,
+  label: string,
+  id: string,
+  value: string | null,
+): Model {
+  const written: ModelCell = { value, display: value ?? "–", traceId: null, reason: null };
   return {
     ...model,
     sections: model.sections.map((s) => {
@@ -983,6 +990,120 @@ function withRow(model: Model, section: string, label: string, id: string, value
 
 const TAXES = "Cash taxes and working capital, combined";
 const CAPEX = "Capex and intangibles";
+
+it.each([undefined, "33"])("reconciles split tax and WC with combined amount %s", (tax_wc) => {
+  // 1,100 revenue grows by 10 to 1,110. Cash tax rises from 55 to 66.60
+  // (6% of 1,110), and the WC inflow falls from 22 to 16.65 (-1.5% of 1,110).
+  // EBITDA rises by 2, so CFO falls by 14.95 and FCF by 24.95 with 10 more Capex.
+  let model = withBaseYears(realShape(1), {
+    tax_wc,
+    cash_tax: "55",
+    working_capital: "-22",
+    cfo: "127",
+    fcf: "83",
+    drivers: { cash_tax_pct_revenue: "0.05", working_capital_pct_revenue: "-0.02" },
+  });
+  model = withRow(model, CF, "Cash taxes", "B1", "55");
+  model = withRow(model, CF, "Change in working capital", "B1", "-22");
+  if (tax_wc !== undefined) model = withRow(model, CF, TAXES, "B1", tax_wc);
+  model = withRow(model, CF, "CFO", "B1", "127");
+  model = withRow(model, CF, "FCF", "B1", "83");
+  const adjusted = assume("base", {
+    revenueGrowthPp: [1],
+    cashTaxPct: [1],
+    workingCapitalPct: [0.5],
+    capexAmount: [10],
+  });
+  const out = run(model, { ...adjusted, base: { ...adjusted.base, capexMode: "absolute" } });
+  expect(cell(out, CF, "Cash taxes", "B1").exactText).toBe("66.600000");
+  expect(cell(out, CF, "Change in working capital", "B1").exactText).toBe("-16.650000");
+  expect(cell(out, CF, "CFO", "B1").exactText).toBe("112.050000");
+  expect(cell(out, CF, "FCF", "B1").exactText).toBe("58.050000");
+  expect(cell(out, CF, CAPEX, "B1").exactText).toBe("54.000000");
+});
+
+it("keeps the unsplit residual when the payload supplies only cash tax", () => {
+  let model = withBaseYears(realShape(1), {
+    tax_wc: "30",
+    cash_tax: "55",
+    drivers: { cash_tax_pct_revenue: "0.05" },
+  });
+  model = withRow(model, CF, "Cash taxes", "B1", "55");
+  // At 1,110 revenue, cash tax rises by 11.60 and the residual falls by 25 / 110.
+  const out = run(model, assume("base", { revenueGrowthPp: [1], cashTaxPct: [1] }));
+  expect(num(out, CF, "CFO", "B1")).toBeCloseTo(120.6272727273, 9);
+});
+
+it("leaves working capital missing and unavailable to scrub when only a zero share is supplied", () => {
+  const model = withBaseYears(withRow(realShape(1), CF, "Change in working capital", "B1", null), {
+    working_capital: null,
+    drivers: { working_capital_pct_revenue: "0.00" },
+  });
+  expect(
+    model.forecastEngine.base_years.map((year) => splitTaxSupplied(year, "workingCapitalPct")),
+  ).toEqual([false, false, false]);
+  const out = run(model, assume("base", { workingCapitalPct: [1] }));
+  expect(num(out, CF, "Change in working capital", "B1")).toBeNull();
+  expect(num(out, CF, "CFO", "B1")).toBe(130);
+  expect(num(out, CF, "FCF", "B1")).toBe(86);
+});
+
+it.each([
+  ["30", 120],
+  [null, 130],
+] as const)(
+  "gives the combined tax override precedence over split drivers with baseline %s",
+  (tax_wc, cfo) => {
+    let model = withBaseYears(realShape(1), { tax_wc, cash_tax: "20", working_capital: "10" });
+    model = withRow(model, CF, "Cash taxes", "B1", "20");
+    model = withRow(model, CF, "Change in working capital", "B1", "10");
+    const out = run(model, assume("base", { cashTaxPct: [1], workingCapitalPct: [1] }), {
+      [key(CF, TAXES, "B1")]: 40,
+    });
+    expect(num(out, CF, TAXES, "B1")).toBe(40);
+    expect(num(out, CF, "Cash taxes", "B1")).toBe(20);
+    expect(num(out, CF, "Change in working capital", "B1")).toBe(10);
+    expect(num(out, CF, "CFO", "B1")).toBe(cfo);
+  },
+);
+
+it("uses the supplied split outflow signs when the baseline amounts are zero", () => {
+  let model = withBaseYears(realShape(1), {
+    cash_tax: "0.00",
+    working_capital: "0.00",
+    tax_wc: "0",
+  });
+  model = withRow(model, CF, "Cash taxes", "B1", "0.00");
+  model = withRow(model, CF, "Change in working capital", "B1", "0.00");
+  model = withRow(model, CF, TAXES, "B1", "0");
+  const spec = model.forecastEngine;
+  model.forecastEngine = {
+    ...spec,
+    outflow_signs: { ...spec.outflow_signs, cash_tax: -1, working_capital: -1 },
+  };
+  const out = run(model, assume("base", { cashTaxPct: [1], workingCapitalPct: [2] }));
+  expect(num(out, CF, "Cash taxes", "B1")).toBe(-11);
+  expect(num(out, CF, "Change in working capital", "B1")).toBe(-22);
+  expect(num(out, CF, "CFO", "B1")).toBe(97);
+});
+
+it("infers positive=outflow for a zero split WC year from a nonzero sibling", () => {
+  const wc = "Change in working capital";
+  let model = withRow(withRow(realShape(1), CF, wc, "B1", "0.00"), CF, wc, "B2", "-22");
+  const spec = model.forecastEngine;
+  const base_years = spec.base_years.map((y) => ({
+    ...y,
+    working_capital: y.period_id === "B2" ? "-22" : "0.00",
+  }));
+  const outflow_signs = { ...spec.outflow_signs, working_capital: -1 as const };
+  model = { ...model, forecastEngine: { ...spec, outflow_signs, base_years } };
+  const scrubbed = run(model, assume("base", { workingCapitalPct: [1] }));
+  const entered = run(model, DEFAULT_MODEL_ASSUMPTIONS, { [key(CF, wc, "B1")]: 11 });
+  for (const out of [scrubbed, entered]) {
+    const got = [num(out, CF, wc, "B1"), num(out, CF, TAXES, "B1"), num(out, CF, "CFO", "B1")];
+    expect(got).toEqual([11, 41, 119]);
+  }
+});
 
 it("preserves a tax and working capital inflow and reduces it after a share increase", () => {
   // Year 1 has revenue 1,100, EBITDA 220, interest 60, and capex 44.
@@ -1551,6 +1672,10 @@ describe("M1 driver bounds, matrix helpers & canonical sparsity", () => {
       cashSweep: true,
     });
     expect(countModelChanges({ base, downside: down }, 3, 2)).toBe(3 + 2);
+    const extra = setAllDriverDelta({ ...base, capexMode: "absolute" }, "cashTaxPct", 1, 3);
+    expect(
+      copyBaseToDownside(extra, 3, 2, (d) => d !== "cashTaxPct" && d !== "capexAmount"),
+    ).toEqual(down);
   });
 
   it("finds model rows by section title and row label", () => {

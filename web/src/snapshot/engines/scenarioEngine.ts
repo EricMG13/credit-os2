@@ -9,6 +9,19 @@ import type {
   SnapshotPayload,
 } from "../types";
 import {
+  add,
+  compare,
+  div38HalfEven,
+  groupedHalfUp,
+  max,
+  min,
+  mul,
+  parseBigDecimal,
+  sub,
+  toNumber,
+  type BigDecimal,
+} from "./bigDecimal";
+import {
   cellKey,
   chartColumns,
   clampDriverDelta,
@@ -27,6 +40,15 @@ import {
 type Model = SnapshotPayload["model"];
 type Kpis = SnapshotPayload["kpis"];
 type Basis = ForecastEngineSpec["ebitda_basis"];
+type DecimalFigure = BigDecimal | null;
+const ZERO = parseBigDecimal(0);
+const abs = (value: BigDecimal): BigDecimal =>
+  value.coef < 0n ? { coef: -value.coef, exp: value.exp } : value;
+const asNumber = (value: DecimalFigure): number | null => {
+  if (value === null) return null;
+  const number = toNumber(value);
+  return Number.isFinite(number) ? number : null;
+};
 
 export type ScenarioMetricKey = "netLevExit" | "cumFcf" | "minCash" | "intCovExit";
 export type TornadoDriverKey =
@@ -125,20 +147,20 @@ export const SCENARIO_METRICS: Readonly<Record<ScenarioMetricKey, ScenarioMetric
   },
 };
 
-export interface ScenarioCaseOutcome {
-  netLevByYear: readonly (number | null)[];
-  netLevExit: number | null;
-  cumFcf: number | null;
-  minCash: number | null;
-  intCovExit: number | null;
+export interface ScenarioCaseOutcome<T = number> {
+  netLevByYear: readonly (T | null)[];
+  netLevExit: T | null;
+  cumFcf: T | null;
+  minCash: T | null;
+  intCovExit: T | null;
 }
 
-export interface TornadoBar {
+export interface TornadoBar<T = number> {
   driver: TornadoDriverKey;
   label: string;
   swingLabel: string;
-  low: number | null;
-  high: number | null;
+  low: T | null;
+  high: T | null;
   clampedLow?: boolean;
   clampedHigh?: boolean;
 }
@@ -265,25 +287,26 @@ function applyPresetWithClamped(
     return clamped;
   };
   for (const driver of DRIVER_IDS) {
-    const add = deltas[driver];
-    if (add === undefined || add === 0) continue;
+    const change = deltas[driver];
+    if (change === undefined || change === 0) continue;
+    const bump = (value: number) => toNumber(add(parseBigDecimal(value), parseBigDecimal(change)));
     const baseBefore = all[driver] ?? 0;
     const pins = years[driver];
     const allYearsOverridden =
       pins !== undefined && yearCount > 0 && Object.keys(pins).length >= yearCount;
     all[driver] = allYearsOverridden
-      ? clampDriverDelta(driver, baseBefore + add)
-      : clampChecked(driver, baseBefore + add);
+      ? clampDriverDelta(driver, bump(baseBefore))
+      : clampChecked(driver, bump(baseBefore));
     if (pins !== undefined) {
       const updatedPins: Record<number, number> = {};
       for (const [yrKey, val] of Object.entries(pins)) {
-        updatedPins[Number(yrKey)] = clampChecked(driver, val + add);
+        updatedPins[Number(yrKey)] = clampChecked(driver, bump(val));
       }
       years[driver] = updatedPins;
     }
   }
   return {
-    caseAssumptions: materializeCase(all, years, side.cashSweep, yearCount),
+    caseAssumptions: materializeCase(all, years, side.cashSweep, yearCount, side.capexMode),
     clampedDrivers,
   };
 }
@@ -324,49 +347,52 @@ function cellValue(
   evaluated: EvaluatedModel,
   rowId: string | null,
   periodId: string,
-): number | null {
+): DecimalFigure {
   if (rowId === null || periodId === "") return null;
-  return evaluated.cells[cellKey(rowId, periodId)]?.value ?? null;
+  const cell = evaluated.cells[cellKey(rowId, periodId)];
+  if (cell === undefined || cell.value === null) return null;
+  return cell.isOverridden ? parseBigDecimal(cell.value) : parseBigDecimal(cell.exactText);
+}
+
+function foldMetric(
+  values: readonly DecimalFigure[],
+  combine: (a: BigDecimal, b: BigDecimal) => BigDecimal,
+): DecimalFigure {
+  const [first, ...rest] = values;
+  if (first == null) return null;
+  let result = first;
+  for (const value of rest) {
+    if (value === null) return null;
+    result = combine(result, value);
+  }
+  return result;
 }
 
 function extractOutcome(
   evaluated: EvaluatedModel,
   handles: RowHandles,
   periodIds: readonly string[],
-): ScenarioCaseOutcome {
+): ScenarioCaseOutcome<BigDecimal> {
   const netLevByYear = periodIds.map((pid) => cellValue(evaluated, handles.netLevRowId, pid));
   const lastPeriodId = periodIds.at(-1) ?? "";
   const fcfValues = periodIds.map((pid) => cellValue(evaluated, handles.fcfRowId, pid));
-  const cumFcf =
-    periodIds.length > 0 && fcfValues.every((v): v is number => v !== null)
-      ? fcfValues.reduce((sum, v) => sum + v, 0)
-      : null;
   const cashValues = periodIds.map((pid) => cellValue(evaluated, handles.cashRowId, pid));
-  const minCash =
-    periodIds.length > 0 && cashValues.every((v): v is number => v !== null)
-      ? Math.min(...cashValues)
-      : null;
   return {
     netLevByYear,
     netLevExit: netLevByYear.at(-1) ?? null,
-    cumFcf,
-    minCash,
+    cumFcf: foldMetric(fcfValues, add),
+    minCash: foldMetric(cashValues, min),
     intCovExit: cellValue(evaluated, handles.coverRowId, lastPeriodId),
   };
 }
 
-function outcomeMetric(outcome: ScenarioCaseOutcome, metric: ScenarioMetricKey): number | null {
-  switch (metric) {
-    case "netLevExit":
-      return outcome.netLevExit;
-    case "cumFcf":
-      return outcome.cumFcf;
-    case "minCash":
-      return outcome.minCash;
-    case "intCovExit":
-      return outcome.intCovExit;
-  }
-}
+const chartOutcome = (outcome: ScenarioCaseOutcome<BigDecimal>): ScenarioCaseOutcome => ({
+  netLevByYear: outcome.netLevByYear.map(asNumber),
+  netLevExit: asNumber(outcome.netLevExit),
+  cumFcf: asNumber(outcome.cumFcf),
+  minCash: asNumber(outcome.minCash),
+  intCovExit: asNumber(outcome.intCovExit),
+});
 
 function eligibleTornadoDrivers(spec: ForecastEngineSpec): TornadoDriverKey[] {
   const years = spec.base_years;
@@ -398,59 +424,78 @@ function formatSwingLabel(swing: number, unit: "pp" | "bps", intensity: TornadoI
   return unit === "bps" ? `±${String(Math.round(mag))}bps` : `±${String(Number(mag.toFixed(2)))}pp`;
 }
 
-function fmtValue(meta: ScenarioMetricMeta, value: number): string {
-  const abs = Math.abs(value);
-  const body =
-    meta.unit === "x"
-      ? `${abs.toFixed(2)}x`
-      : abs.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  return value < 0 && /[1-9]/.test(body) ? `(${body})` : body;
+function fmtValue(meta: ScenarioMetricMeta, value: BigDecimal): string {
+  const body = fmtMag(meta, value);
+  return value.coef < 0n && /[1-9]/.test(body) ? `(${body})` : body;
 }
 
-function fmtMag(meta: ScenarioMetricMeta, value: number): string {
-  const abs = Math.abs(value);
+function fmtMag(meta: ScenarioMetricMeta, value: BigDecimal): string {
   return meta.unit === "x"
-    ? `${abs.toFixed(2)}x`
-    : abs.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    ? `${groupedHalfUp(value, 2).replaceAll(",", "")}x`
+    : groupedHalfUp(value, 1);
 }
 
-function skewLabel(ratio: number): string {
-  if (ratio >= 1.5) return "markedly downside-skewed";
-  if (ratio >= 1.15) return "modestly downside-skewed";
-  if (ratio <= 0.67) return "markedly upside-skewed";
-  return ratio <= 0.87 ? "modestly upside-skewed" : "roughly symmetric";
+function skewLabel(downside: BigDecimal, upside: BigDecimal): string {
+  const at = (threshold: number) => compare(downside, mul(upside, parseBigDecimal(threshold)));
+  if (at(1.5) >= 0) return "markedly downside-skewed";
+  if (at(1.15) >= 0) return "modestly downside-skewed";
+  if (at(0.67) <= 0) return "markedly upside-skewed";
+  return at(0.87) <= 0 ? "modestly upside-skewed" : "roughly symmetric";
 }
 
-function concentrationText(topSpan: number, second: TornadoBar | undefined): string {
-  if (topSpan === 0) return "no sensitivity across eligible factors";
+function concentrationText(
+  topSpan: BigDecimal,
+  second: TornadoBar<BigDecimal> | undefined,
+): string {
   if (second === undefined) return "only eligible driver";
   if (second.low === null || second.high === null) return "alongside another unbounded factor";
-  const secondSpan = Math.abs(second.high - second.low);
-  if (secondSpan === 0) return "far wider than any other factor";
-  return `${(topSpan / secondSpan).toFixed(1)}× the next-widest factor (${second.label})`;
+  const secondSpan = abs(sub(second.high, second.low));
+  if (secondSpan.coef === 0n) return "far wider than any other factor";
+  return `${groupedHalfUp(div38HalfEven(topSpan, secondSpan), 1)}× the next-widest factor (${second.label})`;
 }
 
-function sortBars(bars: readonly TornadoBar[], base: number | null): TornadoBar[] {
-  const score = (bar: TornadoBar): { broken: number; span: number } => {
+function sortBars(
+  bars: readonly TornadoBar<BigDecimal>[],
+  base: DecimalFigure,
+): TornadoBar<BigDecimal>[] {
+  const score = (bar: TornadoBar<BigDecimal>): { broken: number; span: BigDecimal } => {
     if (bar.low !== null && bar.high !== null) {
-      return { broken: 0, span: Math.abs(bar.high - bar.low) };
+      return { broken: 0, span: abs(sub(bar.high, bar.low)) };
     }
     const finite = bar.low ?? bar.high;
-    const partialSpan = finite !== null && base !== null ? Math.abs(finite - base) : 0;
+    const partialSpan = finite !== null && base !== null ? abs(sub(finite, base)) : ZERO;
     return { broken: base !== null ? 1 : 0, span: partialSpan };
   };
   return [...bars].sort((a, b) => {
     const sa = score(a);
     const sb = score(b);
     if (sa.broken !== sb.broken) return sb.broken - sa.broken;
-    return sb.span - sa.span;
+    return compare(sb.span, sa.span);
   });
 }
 
 export function buildTornadoRead(
   meta: ScenarioMetricMeta,
-  bars: readonly TornadoBar[],
-  base: number | null,
+  bars: readonly TornadoBar<BigDecimal | number>[],
+  base: BigDecimal | number | null,
+): string {
+  const decimal = (value: BigDecimal | number | null) =>
+    typeof value === "number" ? parseBigDecimal(value) : value;
+  return buildExactTornadoRead(
+    meta,
+    bars.map((bar) => ({
+      ...bar,
+      low: decimal(bar.low),
+      high: decimal(bar.high),
+    })),
+    decimal(base),
+  );
+}
+
+function buildExactTornadoRead(
+  meta: ScenarioMetricMeta,
+  bars: readonly TornadoBar<BigDecimal>[],
+  base: DecimalFigure,
 ): string {
   const top = bars[0];
   if (top === undefined) {
@@ -464,39 +509,32 @@ export function buildTornadoRead(
       meta.unit === "x" ? "breaks the ratio denominator" : "produces an unavailable figure";
     return `${top.label} is the widest lever: a ${top.swingLabel} swing ${cause} on one flank, leaving that outcome undefined rather than skewed.`;
   }
-  const minEnd = Math.min(top.low, top.high);
-  const maxEnd = Math.max(top.low, top.high);
-  const span = maxEnd - minEnd;
-  if (span === 0) {
+  const minEnd = min(top.low, top.high);
+  const maxEnd = max(top.low, top.high);
+  const span = sub(maxEnd, minEnd);
+  if (span.coef === 0n) {
     return `There is no sensitivity across eligible factors for ${meta.label.toLowerCase()}: tested swings leave the outcome at ${fmtValue(meta, base)}.`;
   }
   const concentration = concentrationText(span, bars[1]);
   const isClamped = Boolean(top.clampedLow || top.clampedHigh);
-  const neutral =
-    !meta.directional || (meta.unit === "x" && (base < 0 || minEnd < 0 || maxEnd < 0));
+  const neutral = !meta.directional || (meta.unit === "x" && (base.coef < 0n || minEnd.coef < 0n));
   if (neutral) {
     const subject = meta.key === "minCash" ? "minimum cash" : meta.label.toLowerCase();
-    const higherDiff = Math.max(0, maxEnd - base);
-    const lowerDiff = Math.max(0, base - minEnd);
+    const higherDiff = max(ZERO, sub(maxEnd, base));
+    const lowerDiff = max(ZERO, sub(base, minEnd));
     const boundNote = isClamped ? " (clipped at a driver bound)" : "";
     return `${top.label} is the widest lever. A ${top.swingLabel} swing moves ${subject} across ${fmtValue(meta, minEnd)}–${fmtValue(meta, maxEnd)} (spread ${fmtMag(meta, span)}), ${concentration}${boundNote}: ${fmtMag(meta, higherDiff)} higher vs ${fmtMag(meta, lowerDiff)} lower around the ${fmtValue(meta, base)} base.`;
   }
   const worseValue = meta.lowerIsBetter ? maxEnd : minEnd;
   const betterValue = meta.lowerIsBetter ? minEnd : maxEnd;
-  const downsideAmount = Math.abs(worseValue - base);
-  const upsideAmount = Math.abs(betterValue - base);
-  const ratio =
-    upsideAmount === 0
-      ? downsideAmount === 0
-        ? 1
-        : Number.POSITIVE_INFINITY
-      : downsideAmount / upsideAmount;
-  const adverseDir = worseValue >= base ? "above" : "below";
-  const favorableDir = betterValue >= base ? "above" : "below";
+  const downsideAmount = abs(sub(worseValue, base));
+  const upsideAmount = abs(sub(betterValue, base));
+  const adverseDir = compare(worseValue, base) >= 0 ? "above" : "below";
+  const favorableDir = compare(betterValue, base) >= 0 ? "above" : "below";
   if (isClamped) {
     return `${top.label} is the binding lever. A ${top.swingLabel} swing alone moves the outcome ${fmtValue(meta, minEnd)}–${fmtValue(meta, maxEnd)} (${fmtMag(meta, span)}), ${concentration}. The swing was clipped at a driver bound: the adverse case (${fmtValue(meta, worseValue)}) sits ${fmtMag(meta, downsideAmount)} ${adverseDir} the ${fmtValue(meta, base)} base versus ${fmtMag(meta, upsideAmount)} ${favorableDir} on the upside.`;
   }
-  return `${top.label} is the binding lever. A ${top.swingLabel} swing alone moves the outcome ${fmtValue(meta, minEnd)}–${fmtValue(meta, maxEnd)} (${fmtMag(meta, span)}), ${concentration}. Risk is ${skewLabel(ratio)}: the adverse case (${fmtValue(meta, worseValue)}) sits ${fmtMag(meta, downsideAmount)} ${adverseDir} the ${fmtValue(meta, base)} base versus ${fmtMag(meta, upsideAmount)} ${favorableDir} on the upside.`;
+  return `${top.label} is the binding lever. A ${top.swingLabel} swing alone moves the outcome ${fmtValue(meta, minEnd)}–${fmtValue(meta, maxEnd)} (${fmtMag(meta, span)}), ${concentration}. Risk is ${skewLabel(downsideAmount, upsideAmount)}: the adverse case (${fmtValue(meta, worseValue)}) sits ${fmtMag(meta, downsideAmount)} ${adverseDir} the ${fmtValue(meta, base)} base versus ${fmtMag(meta, upsideAmount)} ${favorableDir} on the upside.`;
 }
 
 export function buildScenarioLens(
@@ -604,14 +642,14 @@ export function buildScenarioLens(
     const forMetric = (metric: ScenarioMetricKey): TornadoResult => {
       const hit = metricCache.get(metric);
       if (hit !== undefined) return hit;
-      const base = outcomeMetric(baseOutcome, metric);
+      const base = baseOutcome[metric];
       const bars = sortBars(
         evaluatedSwings.map((swing) => ({
           driver: swing.driver,
           label: swing.label,
           swingLabel: swing.swingLabel,
-          low: outcomeMetric(swing.downOutcome, metric),
-          high: outcomeMetric(swing.upOutcome, metric),
+          low: swing.downOutcome[metric],
+          high: swing.upOutcome[metric],
           clampedLow: swing.clampedLow,
           clampedHigh: swing.clampedHigh,
         })),
@@ -619,8 +657,8 @@ export function buildScenarioLens(
       );
       const result: TornadoResult = {
         metric,
-        base,
-        bars,
+        base: asNumber(base),
+        bars: bars.map((bar) => ({ ...bar, low: asNumber(bar.low), high: asNumber(bar.high) })),
         read: buildTornadoRead(SCENARIO_METRICS[metric], bars, base),
       };
       metricCache.set(metric, result);
@@ -641,9 +679,9 @@ export function buildScenarioLens(
       label: plainLabel(col.period.label),
       compactLabel: plainLabel(col.period.compactLabel),
     })),
-    best: bestOutcome,
-    base: baseOutcome,
-    worst: worstOutcome,
+    best: chartOutcome(bestOutcome),
+    base: chartOutcome(baseOutcome),
+    worst: worstOutcome === null ? null : chartOutcome(worstOutcome),
     eligibleDrivers,
     computeTornado,
   };

@@ -308,7 +308,9 @@ export interface ForecastYearBaseline {
   revenue: Exact;
   ebitda: Exact;
   interest: Exact;
-  tax_wc: Exact;
+  tax_wc?: Exact;
+  cash_tax?: Exact;
+  working_capital?: Exact;
   cfo: Exact;
   capex: Exact;
   fcf: Exact;
@@ -387,7 +389,10 @@ export type DriverId =
   | "revenueGrowthPp"
   | "ebitdaMarginPp"
   | "capexPctRevenuePp"
+  | "capexAmount"
   | "taxWcPp"
+  | "cashTaxPct"
+  | "workingCapitalPct"
   | "interestRateBps"
   | "distributions"
   | "acquisitions"
@@ -398,6 +403,7 @@ export interface CaseAssumptions {
   deltas: Readonly<Partial<Record<DriverId, readonly number[]>>>;
   allDeltas?: Readonly<Partial<Record<DriverId, number>>>;
   yearOverrides?: Readonly<Partial<Record<DriverId, Readonly<Record<number, number>>>>>;
+  capexMode?: "percent" | "absolute";
   cashSweep: boolean;
 }
 
