@@ -1,9 +1,21 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useReducedMotionConfig } from "motion/react";
+import type { Key } from "react-aria-components";
+import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
 import { useWide } from "../signal/parts/useWide";
 import { useResource } from "../connected/useResource";
 import {
@@ -31,7 +43,6 @@ import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
-import { WelcomeState } from "./WelcomeState";
 import type { InspectorTab, MessageRetryPayload } from "./workbenchTypes";
 import { WorkflowCards, type WorkflowAction } from "./WorkflowCards";
 import {
@@ -52,6 +63,13 @@ import {
   type Notice,
   type OpeningKind,
 } from "./refusals";
+
+const AskModeChunk = retryableLazy(() => import("./modes/AskMode"));
+const NOTE_MODES = [
+  ["note", "Note", retryableLazy(() => import("./modes/NoteEditorMode"))],
+  ["compare", "Compare", retryableLazy(() => import("./modes/CompareMatrixMode"))],
+  ["published", "Published", retryableLazy(() => import("./modes/PublishedMode"))],
+] as const;
 
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type ChatMessage = SessionReply["messages"][number];
@@ -274,6 +292,7 @@ export function IqChat({
     };
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
+  const [noteMode, setNoteMode] = useState<Key>("ask");
   const [session, setSession] = useState<SessionReply | null>(null);
   const [syncedValue, setSyncedValue] = useState<SessionLoad | null>(null);
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
@@ -319,6 +338,7 @@ export function IqChat({
 
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
+    setNoteMode("ask");
     if (!sessionId || sessionId !== justCreatedId) {
       setJustCreatedId(null);
       setSession(null);
@@ -1293,14 +1313,22 @@ export function IqChat({
           <Skeleton lines={3} />
         </div>
       ) : !session ? (
-        <WelcomeState
-          onSelectStarter={(prompt, topic) => {
-            setComposerText(prompt);
-            setCursorPos(prompt.length);
-            if (topic)
-              updatePickedTopics((prev) => [...prev.filter((p) => p.key !== topic.key), topic]);
+        <TabLoadBoundary
+          onRetry={() => {
+            AskModeChunk.reset();
           }}
-        />
+        >
+          <Suspense fallback={<Skeleton lines={3} />}>
+            <AskModeChunk.Loaded
+              onSelectStarter={(prompt, topic) => {
+                setComposerText(prompt);
+                setCursorPos(prompt.length);
+                if (topic)
+                  updatePickedTopics((prev) => [...prev.filter((p) => p.key !== topic.key), topic]);
+              }}
+            />
+          </Suspense>
+        </TabLoadBoundary>
       ) : (
         <MessageList
           viewMode="owner"
@@ -1491,8 +1519,8 @@ export function IqChat({
       )}
     </>
   );
-  return (
-    <div className="flex h-[calc(100dvh-var(--cs-topbar-h))] min-h-96 bg-surface-card">
+  const ask = (
+    <div className="flex min-w-0 flex-1">
       <SessionSidebar
         id={sidebarId}
         open={sidebarOpen}
@@ -1539,5 +1567,49 @@ export function IqChat({
         />
       )}
     </div>
+  );
+  return (
+    <Tabs
+      selectedKey={noteMode}
+      onSelectionChange={setNoteMode}
+      className="h-[calc(100dvh-var(--cs-topbar-h))] min-h-96 bg-surface-card"
+    >
+      <TabList aria-label="Research Notes modes" className="shrink-0 overflow-x-auto px-4 pt-1">
+        <Tab id="ask" className="min-h-8 px-3">
+          Ask
+        </Tab>
+        {NOTE_MODES.map(([id, label]) => (
+          <Tab key={id} id={id} className="min-h-8 px-3">
+            {label}
+          </Tab>
+        ))}
+      </TabList>
+      <TabPanel
+        id="ask"
+        shouldForceMount
+        className={({ isInert }) => (isInert ? "hidden" : "flex min-h-0 flex-1")}
+      >
+        {ask}
+      </TabPanel>
+      {NOTE_MODES.map(([id, label, chunk]) => (
+        <TabPanel key={id} id={id} className="min-h-0 flex-1 overflow-y-auto">
+          <TabLoadBoundary
+            onRetry={() => {
+              chunk.reset();
+            }}
+          >
+            <Suspense
+              fallback={
+                <div role="status" aria-label={`Loading ${label.toLowerCase()}`} className="p-4">
+                  <Skeleton lines={3} />
+                </div>
+              }
+            >
+              <chunk.Loaded />
+            </Suspense>
+          </TabLoadBoundary>
+        </TabPanel>
+      ))}
+    </Tabs>
   );
 }
