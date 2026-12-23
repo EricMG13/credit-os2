@@ -9,7 +9,7 @@ import unicodedata
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -17,6 +17,7 @@ from typing import Any, Literal
 from urllib.parse import SplitResult, parse_qs
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.credit_os import library_store
@@ -25,6 +26,8 @@ from deploy_workflow.iq import direction, inputs, leading, model_call
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.iq.store import InputRow, RunMark, Snapshot
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE
+from deploy_workflow.storage_core.protocols import StoreError
 
 from . import admission, library_cards, market
 
@@ -70,6 +73,7 @@ class Deps:
     layout: Layout
     accounts: Path
     desk: market.Desk | None
+    host_private_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,7 @@ class _View:
     names: Mapping[int, str]
     folders: frozenset[str]
     folder: str | None
+    coverage_owner_id: int | None = None
 
 
 def is_iq_path(path: str) -> bool:
@@ -404,10 +409,31 @@ def _comparison(grade: str, call: direction.ModelCall | None) -> ReplyBody:
     }
 
 
+def _coverage_owner(layout: Layout, folder: Path | None, issuer_id: str | None) -> int | None:
+    if folder is None or not issuer_id:
+        return None
+    try:
+        if not (folder / HOST_PRIVATE_FILE).is_file():
+            return None
+        with closing(
+            entitlements.open_host_private(folder, shared_root=layout.root, read_only=True)
+        ) as db:
+            owner = entitlements.get_coverage_owner(db, issuer_id)
+    except (StoreError, sqlite3.DatabaseError, OSError) as error:
+        _LOG.warning("Coverage owner unavailable (%s).", type(error).__name__)
+        return None
+    return owner.owner_user_id if owner is not None else None
+
+
 def _leading_reply(
     db: sqlite3.Connection, run: RunRef, rows: list[InputRow], viewer: _View, run_key: str
 ) -> ReplyBody | None:
-    lead = leading.leading([row for row in rows if row.state == "published"])
+    coverage_owner_id = viewer.coverage_owner_id
+    lead = (
+        leading.leading(rows)
+        if coverage_owner_id is None
+        else leading.leading_for_coverage(rows, coverage_owner_id=coverage_owner_id)
+    )
     withdrawn_recs = [
         row for row in rows if row.kind == "recommendation" and row.state == "withdrawn"
     ]
@@ -438,7 +464,10 @@ def _get_inputs(deps: Deps, url: SplitResult, account: Account) -> http_base.Rep
         issuer = inputs.issuer_of(run.folder, library.runs)
         snap = deps.store.snapshot(library.private_runs)
         rows = sorted(_public_inputs(snap, issuer.key), key=_input_order, reverse=True)
-        viewer = _view(deps, account, library, run.folder)
+        viewer = replace(
+            _view(deps, account, library, run.folder),
+            coverage_owner_id=_coverage_owner(deps.layout, deps.host_private_dir, run.issuer_id),
+        )
         notes = [row for row in rows if row.kind in _NOTE_KINDS and row.state == "published"]
         withdrawn = [row for row in rows if row.kind in _NOTE_KINDS and row.state == "withdrawn"]
         reviews = sorted(_reviews(run, rows, snap), key=_input_order, reverse=True)
