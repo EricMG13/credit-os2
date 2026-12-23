@@ -44,7 +44,7 @@ from test_iq_chat_http_wiring import Case
 
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chat, holds
+from deploy_workflow.iq import chat, holds, turn_prepare
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq.chat_store import ChatStore
@@ -455,7 +455,8 @@ def test_a_destinations_first_send_carries_the_opening(continue_service: Service
     dest_sdk = next(s for s in clients[0].sessions if not s.resumed and "Follow up" in s.sent)
     sys_msg = str(dest_sdk.options["system_message"]["content"])
     with ChatStore(case.folder).read() as db:
-        exp_after = dest_before + len(b"Follow up") + len(b"Confirmed.")
+        framing_bytes = turn_prepare.continuation_framing_bytes()
+        exp_after = dest_before + framing_bytes + len(b"Follow up") + len(b"Confirmed.")
         assert chat.session(db, dest_id).context_bytes == exp_after
     case.serve(iq_client_factory=_make_factory(scripts, clients=clients))
     rev = int(_get(case, f"/sessions/{dest_id}")["rev"])
