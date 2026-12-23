@@ -289,7 +289,11 @@ def _assert_triggers(db: sqlite3.Connection, sid: str, other_sid: str, msg_id: i
 def _setup_server_dirs(tmp_path: Path, base: Path) -> tuple[Path, Path, Path]:
     web = tmp_path / "web"
     (web / "assets").mkdir(parents=True)
-    (web / "index.html").write_text("<html><body></body></html>", encoding="utf-8")
+    (web / "index.html").write_text(
+        '<html><head><meta http-equiv="Content-Security-Policy" '
+        "content=\"connect-src 'none'\"></head><body></body></html>",
+        encoding="utf-8",
+    )
     folder = tmp_path / f"accounts-{base.name}"
     with closing(account_store.open_db(folder)):
         pass
@@ -395,9 +399,19 @@ def _assert_startup_timeline(timeline: list[tuple[str, str]]) -> None:
     ensure_done = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_done"]
     ensure_start = [(i, n) for i, (k, n) in enumerate(timeline) if k == "ensure_start"]
     recover_at = [i for i, (k, _) in enumerate(timeline) if k == "recover"]
-    assert [n for _, n in ensure_done][:4] == ["chat", "iq1b", "iq1bfork", "iq1bqueue"]
-    assert len(recover_at) == 1 and len(ensure_done) == len(ensure_start)
+    families = ["chat", "iq1b", "iq1bfork", "iq1bqueue", "thesis", "iq2chat", "iq2workbench"]
+    assert [n for _, n in ensure_start] == [n for _, n in ensure_done] == families
+    assert len(recover_at) == 1
     assert all(done_idx < recover_at[0] for done_idx, _ in ensure_done)
+    queue_start = timeline.index(("ensure_start", "iq1bqueue"))
+    queue_done = timeline.index(("ensure_done", "iq1bqueue"))
+    backup = timeline.index(("backup_done", "iq1bqueue"))
+    assert queue_start < backup < queue_done
+    # The installer locks the database and checks writability with a zero-row DELETE.
+    assert [sql for kind, sql in timeline[queue_start:backup] if kind == "sql_write"] == [
+        "BEGIN IMMEDIATE",
+        "DELETE FROM main.meta WHERE 0",
+    ]
     gaps = [
         timeline[ensure_done[i][0] + 1 : ensure_start[i + 1][0]]
         for i in range(len(ensure_done) - 1)
@@ -410,6 +424,7 @@ def test_open_iq_installs_iq1bqueue_before_recover(
 ) -> None:
     timeline: list[tuple[str, str]] = []
     original_ensure = install.ensure
+    original_backup = install._acquire_backup
     original_recover = iq_runner.Runner.recover
 
     def tracked_connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
@@ -438,12 +453,19 @@ def test_open_iq_installs_iq1bqueue_before_recover(
         timeline.append(("recover", ""))
         original_recover(self_runner)
 
+    def tracked_backup(
+        live: Path, family: install.Family, copy: Callable[[Path], Path] | None
+    ) -> None:
+        original_backup(live, family, copy)
+        timeline.append(("backup_done", family.name))
+
     factory = scripted.factory(lambda _text: scripted.Script([]))
     with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as base_name:
         root, web, folder = _setup_server_dirs(tmp_path, Path(base_name))
         with monkeypatch.context() as patch:
             patch.setattr(sqlite3, "connect", tracked_connect)
             patch.setattr(install, "ensure", tracked_ensure)
+            patch.setattr(install, "_acquire_backup", tracked_backup)
             patch.setattr(iq_runner.Runner, "recover", tracked_recover)
             with react_frontend.make_server(
                 root,

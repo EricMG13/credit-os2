@@ -185,23 +185,17 @@ def test_1a_15_a_pending_tool_call_is_never_answered(make_rig):
 
 def test_an_old_call_handled_after_the_new_send_started(make_rig, monkeypatch):
     ans1, _ = _interrupted_with_call(make_rig)
-    entered, gate = threading.Event(), []
-    real_handler = runner.Runner._tool_handler
+    entered, release = threading.Event(), asyncio.Event()
+    real_hook = scripted.ScriptedSession._run_pre_tool_hook
 
-    def held_handler(self, tool, session_id, holder):
-        inner = real_handler(self, tool, session_id, holder)
+    async def held_hook(self, step):
+        if step.call_id == "c1":
+            entered.set()
+            await release.wait()
+        return await real_hook(self, step)
 
-        async def wrapped(invocation):
-            if invocation.tool_call_id == "c1":
-                entered.set()
-                event = asyncio.Event()
-                gate.append(event)
-                await event.wait()
-            return await inner(invocation)
-
-        return wrapped
-
-    monkeypatch.setattr(runner.Runner, "_tool_handler", held_handler)
+    # A pre-tool decision made during resume denies dispatch before the handler can run.
+    monkeypatch.setattr(scripted.ScriptedSession, "_run_pre_tool_hook", held_hook)
     scripts = {
         "": base.script(on_resume=[scripted.Call("c1", "find_issuer", {"n": 1}, turn="t-old")]),
         "Second": base.script(scripted.TurnStart("t2"), scripted.Barrier("wait_send")),
@@ -210,11 +204,12 @@ def test_an_old_call_handled_after_the_new_send_started(make_rig, monkeypatch):
     r2.runner.recover()
     ans2 = r2.go("Second", ans1.session_id)
     assert entered.wait(base.WAIT)
-    r2.until(lambda: r2.message(ans2).state == "sending")
-    r2.on_loop(lambda: gate[0].set())
+    r2.until(lambda: "wait_send" in r2.clients[0]._barriers)
+    r2.on_loop(release.set)
     done = r2.wait(ans2)
     r2.clients[0].release("wait_send")
     session = r2.clients[0].sessions[0]
+    assert session.sent == ["Second"] and session.hook_outputs == [None]
     assert session.aborted == 1
     assert "c1" not in session.answered
     assert (done.state, done.cause, done.host_requests) == (

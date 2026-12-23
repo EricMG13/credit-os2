@@ -77,7 +77,7 @@ def _go(r, text="Example question", *, session_id=None, **send_overrides):
     return sent.answer
 
 
-def _nine_calls_rig(make_rig, *, ack="before_return"):
+def _nine_calls_rig(make_rig, *, ack="before_return", enforce_hook_deny=True):
     seen = []
 
     def run(args, _ctx):
@@ -86,12 +86,14 @@ def _nine_calls_rig(make_rig, *, ack="before_return"):
 
     calls = [scripted.Call(f"c{n}", "find_issuer", {"n": n}) for n in range(1, 10)]
     steps = (scripted.TurnStart("t1"), scripted.Delta("Part 1."), *calls, scripted.Idle())
-    r = make_rig({"Example question": base.script(*steps, ack=ack)}, tools=(_tool(run),))
+    script = base.script(*steps, ack=ack, enforce_hook_deny=enforce_hook_deny)
+    r = make_rig({"Example question": script}, tools=(_tool(run),))
     return r, _go(r), seen
 
 
 def test_1a_4_nine_tool_calls(make_rig):
-    r, answer, _ = _nine_calls_rig(make_rig)
+    # Exercise the runner's abort when the SDK delivers the denied call anyway.
+    r, answer, _ = _nine_calls_rig(make_rig, enforce_hook_deny=False)
     done = r.wait(answer)
     session = r.clients[0].sessions[0]
     expected = {f"c{n}": f"d{n}" for n in range(1, 7)} | {"c7": "last step: answer now"}
@@ -107,14 +109,14 @@ def test_at_cap_minus_one_the_tool_is_not_run(make_rig):
 
 
 def test_1a_13_the_abort_is_never_acknowledged(make_rig):
-    r, answer, _ = _nine_calls_rig(make_rig, ack="never")
+    r, answer, _ = _nine_calls_rig(make_rig, ack="never", enforce_hook_deny=False)
     start = time.monotonic()
     r.until(lambda: r.clients and r.clients[0].force_stopped == 1)
     assert time.monotonic() - start < BOUND
     done = r.wait(answer)
     session = r.clients[0].sessions[0]
-    assert done.state == "capped"
-    assert "c8" not in session.answered
+    assert (done.state, done.host_requests, session.aborted) == ("capped", 8, 1)
+    assert session.answered.keys() == {f"c{n}" for n in range(1, 8)}
     assert r.hold(answer)[1:] == ("unknown", None, 1)
     assert r.total() == Decimal("16.00")
 
@@ -218,7 +220,8 @@ def test_a_call_for_another_session_id_is_unproven(make_rig):
 def test_the_pre_tool_hook_denies_at_the_cap_and_after_a_stop_request(make_rig):
     r, answer, _ = _nine_calls_rig(make_rig)
     assert r.wait(answer).state == "capped"
-    assert r.clients[0].sessions[0].hook_outputs == [None] * 7 + [{"permissionDecision": "deny"}]
+    deny = {"permissionDecision": "deny"}
+    assert r.clients[0].sessions[0].hook_outputs == [None] * 7 + [deny, deny]
 
     steps = (
         scripted.TurnStart("t1"),
@@ -235,7 +238,7 @@ def test_the_pre_tool_hook_denies_at_the_cap_and_after_a_stop_request(make_rig):
     r2.clients[0].release("b")
     assert r2.wait(ans2).state == "stopped"
     session2 = r2.clients[0].sessions[0]
-    assert session2.hook_outputs == [None, {"permissionDecision": "deny"}]
+    assert session2.hook_outputs == [None, deny]
     assert session2.answered == {"c1": "ok"}
 
 
@@ -377,21 +380,18 @@ def test_send_after_finished_unacknowledged_idle_abort_succeeds(make_rig):
 
 
 def test_pre_tool_deny_ends_capped_when_handler_is_skipped(make_rig, monkeypatch):
-    real_call = scripted.ScriptedSession._call
+    invoked: list[str] = []
+    real_invoke = scripted.ScriptedSession._invoke_tool
 
-    async def no_handler_on_deny(self, step, turn):
-        if isinstance(step, scripted.Call):
-            hook = self.options.get("hooks", {}).get("on_pre_tool_use")
-            if hook is not None:
-                data = {"sessionId": self.session_id, "toolName": step.name}
-                if hook(data, {"session_id": self.session_id}) == {"permissionDecision": "deny"}:
-                    self.hook_outputs.append({"permissionDecision": "deny"})
-                    return
-        await real_call(self, step, turn)
+    async def record_invocation(self, step, details, args):
+        invoked.append(step.call_id)
+        return await real_invoke(self, step, details, args)
 
-    monkeypatch.setattr(scripted.ScriptedSession, "_call", no_handler_on_deny)
+    monkeypatch.setattr(scripted.ScriptedSession, "_invoke_tool", record_invocation)
     r, answer, _ = _nine_calls_rig(make_rig)
-    assert r.wait(answer).state == "capped" and "c8" not in r.clients[0].sessions[0].answered
+    done = r.wait(answer)
+    assert (done.state, done.host_requests) == ("capped", 8)
+    assert invoked == [f"c{n}" for n in range(1, 8)]
 
 
 def test_subagent_and_replayed_tool_call_ids_are_unproven(make_rig):
