@@ -1,0 +1,305 @@
+"""Regression tests for the nine-store backup and isolated restore."""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Mapping
+from contextlib import closing
+from pathlib import Path
+from stat import S_IMODE
+from types import ModuleType
+
+import pytest
+
+from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
+from tools import backup_stores
+from tools.backup_stores import backup, restore
+
+_RECONCILER = "deploy_workflow.storage_core.reconciler"
+
+
+def _paths(base: Path) -> dict[str, Path]:
+    private, shared = base / "private", base / "shared"
+    return {
+        "accounts.db": private / "accounts.db",
+        "watchlists.db": private / "watchlists.db",
+        "screens.db": private / "screens.db",
+        "iq.db": private / "iq.db",
+        "host_private.db": private / "host_private.db",
+        "library.db": shared / "_engine/library/library.db",
+        "_engine/market.sqlite": shared / "_engine/market.sqlite",
+        "signal.db": shared / "signal/signal.db",
+        "shared_catalog.db": shared / "catalog/shared_catalog.db",
+    }
+
+
+@pytest.fixture
+def live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    paths = _paths(tmp_path / "live")
+    for name, path in paths.items():
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as db, db:
+            if name in {"iq.db", "shared_catalog.db"}:
+                db.execute("PRAGMA journal_mode = WAL")
+            db.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("INSERT INTO records VALUES (1, ?)", (name,))
+    return paths
+
+
+def _values(path: Path) -> list[str]:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        return [value for (value,) in db.execute("SELECT value FROM records ORDER BY id")]
+
+
+def test_backup_includes_committed_wal_frames(live: dict[str, Path], tmp_path: Path) -> None:
+    destination = tmp_path / "backup"
+    catalog = live["shared_catalog.db"]
+    with closing(sqlite3.connect(catalog)) as db:
+        db.execute("PRAGMA wal_autocheckpoint = 0")
+        with db:
+            db.execute("INSERT INTO records VALUES (2, 'in the WAL')")
+        assert _values(catalog) == ["shared_catalog.db"]
+        manifest = backup(live, destination)
+    assert manifest == json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    stores = manifest["stores"]
+    copy = destination / stores["shared_catalog.db"]["file"]
+    assert _values(copy) == ["shared_catalog.db", "in the WAL"]
+    assert copy.read_bytes()[18:20] == b"\x02\x02"
+    iq = destination / stores["iq.db"]["file"]
+    assert iq.read_bytes()[18:20] == b"\x01\x01"
+    assert live["iq.db"].read_bytes()[18:20] == b"\x02\x02"
+    if os.name == "posix":
+        assert S_IMODE(copy.parent.stat().st_mode) == 0o700
+        assert S_IMODE(copy.stat().st_mode) == 0o600
+        assert S_IMODE((destination / "manifest.json").stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Regression for POSIX record locks")
+def test_backup_keeps_market_write_lock_during_copy(
+    live: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    market = live["_engine/market.sqlite"].resolve()
+    copy = backup_stores._backup_copy
+    progress = backup_stores._backup_progress
+    probe_ran = False
+    probe = """
+import sqlite3
+import sys
+from contextlib import closing
+
+with closing(sqlite3.connect(sys.argv[1], timeout=0)) as db:
+    try:
+        db.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as error:
+        assert error.sqlite_errorcode == sqlite3.SQLITE_BUSY, error
+    else:
+        raise AssertionError("Market writer acquired the lock during backup")
+"""
+
+    def check_market_lock(status: int, remaining: int, total: int) -> None:
+        nonlocal probe_ran
+        progress(status, remaining, total)
+        subprocess.run([sys.executable, "-c", probe, str(market)], check=True, timeout=10)
+        probe_ran = True
+
+    def copy_with_probe(source: Path, target: Path, mode: str, busy_seconds: float) -> str:
+        if source != market:
+            return copy(source, target, mode, busy_seconds)
+        with monkeypatch.context() as patch:
+            patch.setattr(backup_stores, "_backup_progress", check_market_lock)
+            return copy(source, target, mode, busy_seconds)
+
+    monkeypatch.setattr(backup_stores, "_backup_copy", copy_with_probe)
+    backup(live, tmp_path / "backup")
+    assert probe_ran
+
+
+def test_backup_reserves_stores_in_path_order(
+    live: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = {path.resolve() for path in live.values()}
+    reserved: list[Path] = []
+    open_store = backup_stores._open
+
+    def trace_open(path: Path, mode: str, timeout: float = 5.0) -> sqlite3.Connection:
+        def record_reservation(statement: str) -> None:
+            if statement == "BEGIN IMMEDIATE":
+                reserved.append(path)
+
+        db = open_store(path, mode, timeout)
+        if mode == "rw" and path in paths:
+            db.set_trace_callback(record_reservation)
+        return db
+
+    monkeypatch.setattr(backup_stores, "_open", trace_open)
+    backup(live, tmp_path / "backup")
+    assert reserved == sorted(paths, key=os.fspath)
+
+
+@pytest.mark.parametrize("busy_seconds", [True, False])
+def test_backup_refuses_a_boolean_timeout(
+    live: dict[str, Path], tmp_path: Path, busy_seconds: bool
+) -> None:
+    with pytest.raises(StoreError, match="timeout"):
+        backup(live, tmp_path / "backup", busy_seconds=busy_seconds)
+
+
+@pytest.mark.parametrize("fault", ["missing", "empty"])
+def test_backup_refusal_cleans_stage_and_unlocks_stores(
+    live: dict[str, Path], tmp_path: Path, fault: str
+) -> None:
+    last = live["shared_catalog.db"]
+    last.unlink()
+    if fault == "empty":
+        last.touch()
+    destination = tmp_path / "backup"
+    with pytest.raises(StoreError):
+        backup(live, destination, busy_seconds=0)
+    assert not list(destination.iterdir())
+    for name, path in live.items():
+        if name == "shared_catalog.db" and fault == "missing":
+            assert not path.exists()
+        else:
+            with closing(sqlite3.connect(path, timeout=0)) as db:
+                db.execute("BEGIN IMMEDIATE")
+
+
+def test_backup_refuses_a_connection_that_fell_back_to_read_only(
+    live: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = live["shared_catalog.db"].resolve().as_uri()
+    connect = sqlite3.connect
+
+    def open_database(
+        database: str, *, uri: bool = False, timeout: float = 5.0
+    ) -> sqlite3.Connection:
+        if database == f"{catalog}?mode=rw":
+            database = f"{catalog}?mode=ro"
+        return connect(database, uri=uri, timeout=timeout)
+
+    monkeypatch.setattr(sqlite3, "connect", open_database)
+    destination = tmp_path / "backup"
+    with pytest.raises(StoreError):
+        backup(live, destination)
+    assert not list(destination.iterdir())
+
+
+def test_backup_preserves_an_existing_published_manifest(
+    live: dict[str, Path], tmp_path: Path
+) -> None:
+    destination = tmp_path / "backup"
+    first = backup(live, destination)
+    with pytest.raises(StoreError):
+        backup(live, destination)
+    assert json.loads((destination / "manifest.json").read_text(encoding="utf-8")) == first
+    assert len(list(destination.iterdir())) == 2
+
+
+def test_backup_refuses_destination_symlink_into_shared_root(
+    live: dict[str, Path], tmp_path: Path
+) -> None:
+    shared = live["signal.db"].parent.parent
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("Creating symlinks requires additional privileges on this host.")
+    with pytest.raises(TrustZoneViolation):
+        backup(live, alias / "backup")
+    assert not (shared / "backup").exists()
+
+
+def test_backup_refuses_resolved_shared_root_of_a_symlinked_store_directory(
+    live: dict[str, Path], tmp_path: Path
+) -> None:
+    signal_dir = live["signal.db"].parent
+    real_shared = tmp_path / "real-shared"
+    real_shared.mkdir()
+    target = signal_dir.rename(real_shared / "signal")
+    try:
+        signal_dir.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("Creating symlinks requires additional privileges on this host.")
+    destination = real_shared / "backup"
+    with pytest.raises(TrustZoneViolation):
+        backup(live, destination)
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("damage", ["traversal", "absolute", "missing", "corrupt", "sidecar"])
+def test_restore_checks_last_copy_before_creating_any_target(
+    live: dict[str, Path], tmp_path: Path, damage: str
+) -> None:
+    destination = tmp_path / "backup"
+    manifest = backup(live, destination)
+    store = manifest["stores"]["shared_catalog.db"]
+    copy = destination / store["file"]
+    if damage == "traversal":
+        store["file"] = "../" + store["file"]
+    elif damage == "absolute":
+        store["file"] = str(copy)
+    elif damage == "missing":
+        del manifest["stores"]["shared_catalog.db"]
+    elif damage == "corrupt":
+        copy.write_bytes(b"not SQLite")
+    else:
+        copy.with_name(copy.name + "-wal").touch()
+    (destination / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(StoreError):
+        restore(destination, _paths(tmp_path / "restore"))
+    assert not (tmp_path / "restore").exists()
+
+
+def test_restore_does_not_overwrite_a_live_store(live: dict[str, Path], tmp_path: Path) -> None:
+    destination = tmp_path / "backup"
+    backup(live, destination)
+    targets = _paths(tmp_path / "restore")
+    targets["shared_catalog.db"] = live["shared_catalog.db"]
+    with pytest.raises(StoreError):
+        restore(destination, targets)
+    assert not (tmp_path / "restore").exists()
+    assert _values(live["shared_catalog.db"]) == ["shared_catalog.db"]
+
+
+@pytest.mark.parametrize("reconcile_succeeds", [True, False])
+def test_restore_installs_fresh_stores_and_reconciles_before_return(
+    live: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reconcile_succeeds: bool
+) -> None:
+    destination = tmp_path / "backup"
+    manifest = backup(live, destination)
+    targets = _paths(tmp_path.resolve() / "restore")
+    reconciled = []
+
+    def reconcile(files: Mapping[str, Path]) -> None:
+        assert files == targets
+        assert {name: _values(path) for name, path in files.items()} == {
+            name: [name] for name in targets
+        }
+        reconciled.append(True)
+        with closing(sqlite3.connect(files["host_private.db"])) as db, db:
+            db.execute("DELETE FROM records")
+        if not reconcile_succeeds:
+            raise StoreError("Reconciliation failed.")
+
+    reconciler = ModuleType(_RECONCILER)
+    monkeypatch.setattr(reconciler, "reconcile", reconcile, raising=False)
+    monkeypatch.setitem(sys.modules, _RECONCILER, reconciler)
+
+    if reconcile_succeeds:
+        assert restore(destination, targets) == manifest
+        assert _values(targets["host_private.db"]) == []
+        if os.name == "posix":
+            assert S_IMODE(targets["host_private.db"].parent.stat().st_mode) == 0o700
+            assert S_IMODE(targets["host_private.db"].stat().st_mode) == 0o600
+    else:
+        with pytest.raises(StoreError, match="Reconciliation failed"):
+            restore(destination, targets)
+        assert not any(path.exists() for path in targets.values())
+    assert reconciled == [True]
+    assert _values(live["host_private.db"]) == ["host_private.db"]
+    original = destination / manifest["stores"]["host_private.db"]["file"]
+    assert _values(original) == ["host_private.db"]
