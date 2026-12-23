@@ -4,7 +4,7 @@ import type { MessageReply } from "./api";
 import type { ForkRequest } from "./iq1bApi";
 import { CopyTextButton, StructuredBody } from "./StructuredBody";
 import { ToolTimeline } from "./ToolTimeline";
-import type { MessageListProps } from "./workbenchTypes";
+import type { MessageListProps, ProvenancePill } from "./workbenchTypes";
 
 const REPLACED_FLAG = "file replaced";
 const TURN = "flex min-w-0 flex-col gap-2 text-text-primary";
@@ -24,8 +24,6 @@ const PROVENANCE = {
   Derived: "bg-pastel-violet-fill text-pastel-violet-ink",
   Analyst: "bg-pastel-teal-fill text-pastel-teal-ink",
 };
-
-type ProvenancePill = { readonly id: string; readonly kind: keyof typeof PROVENANCE };
 
 interface TranscriptProps extends MessageListProps {
   branchEventIdsByMessageId?: ReadonlyMap<number, string>;
@@ -157,6 +155,7 @@ export function MessageList({
   busy = false,
   viewMode = "admin-audit",
   toolEventsByMessageId,
+  evidenceBreakdowns,
   capabilities,
   onRetry,
   onFork,
@@ -208,7 +207,7 @@ export function MessageList({
                   </Badge>
                 )}
               </div>
-              {tools && <ToolTimeline events={tools} />}
+              {tools && <ToolTimeline events={tools} evidenceBreakdowns={evidenceBreakdowns} />}
               {isAssistant ? (
                 <StructuredBody body={message.body} viewMode={viewMode} />
               ) : (
