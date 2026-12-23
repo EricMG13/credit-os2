@@ -640,6 +640,16 @@ def _latest_draft(layout: Layout, folder: str, serving: Serving) -> DelivRevisio
         raise http_base.refuse(503, "snapshot_store_unavailable") from None
 
 
+def _current_draft(path: Path, draft: DelivRevisionDto | None) -> DelivRevisionDto | None:
+    if (
+        draft is not None
+        and library_index.report_completion(path).get("delivery_sha256") != draft.run_digest
+    ):
+        _LOG.warning("Ignoring stale Snapshot draft for run %r", path.name)
+        return None
+    return draft
+
+
 def reply(
     match: re.Match[str],
     layout: Layout,
@@ -667,9 +677,9 @@ def reply(
         else None
     )
     try:
-        run = load_snapshot_run(
-            layout, folder, draft or revision, include_references=archived is None
-        )
+        draft = _current_draft(path, draft)
+        run = load_snapshot_run(layout, folder, revision, include_references=archived is None)
+        draft = _current_draft(path, draft)
     except (library_index.Refused, OSError) as reason:
         why = reason if isinstance(reason, library_index.Refused) else type(reason).__name__
         _LOG.warning("credit snapshot refused for run %r: %s", folder, why)

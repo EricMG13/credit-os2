@@ -373,7 +373,7 @@ def _page_policy(
     return STANDALONE_CSP, ""
 
 
-def render_html(
+def render_html(  # noqa: PLR0913 - mode 1 autosave requires explicit nonce and connected config
     payload: Mapping[str, Any],
     *,
     assets_dir: Path | None = None,

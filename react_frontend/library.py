@@ -43,7 +43,7 @@ from deploy_workflow.valuation_engine import (
     ValuationResultDto,
 )
 
-from . import admission, deliverables, market
+from . import admission, market
 from .coverage_engine import authz as authz_mod
 from .coverage_engine import live_builder, live_market, profiles, service_projections, statements
 from .coverage_engine.signal_projection import (
@@ -68,7 +68,6 @@ _TIERS = {"deep_credit_assessment": 0, "credit_snapshot": 0}
 _TIERS |= {"lite_credit_assessment": 1, "custom": 2}
 _FULL = frozenset(_TIERS) - {"custom"}
 _META_KIND = "library_meta"
-_NOTE_EDITION_PATH = "connected/iq/notes"
 _META_PACKAGES = ("deploy_vii", "deploy_workflow", "react_frontend")
 _CARD_IDENTITY = ("folder", "issuerKey", "pathway")
 _RUN_FIELDS = (
@@ -437,10 +436,7 @@ def _tranche_proposals(inputs: Mapping[str, object]) -> list[dict[str, object]]:
 
 def run_analysis_fields(record: Mapping[str, Any]) -> dict[str, object]:
     """Project structured run inputs through the shared Trust Strip and cohort contracts."""
-    treatment = record.get("actionTreatment")
-    if record.get("publicationVerified") is not True or (
-        isinstance(treatment, Mapping) and treatment.get("CP-3") is not None
-    ):
+    if record.get("publicationVerified") is not True:
         return {}
     result: dict[str, object] = {}
     trust = record.get("trust_inputs")
@@ -451,6 +447,9 @@ def run_analysis_fields(record: Mapping[str, Any]) -> dict[str, object]:
             result["trust_strip"] = _trust_strip(trust)
         except (ValueError, TypeError) as error:
             _LOG.warning("Library: invalid Trust Strip inputs (%s)", type(error).__name__)
+    treatment = record.get("actionTreatment")
+    if isinstance(treatment, Mapping) and treatment.get("CP-3") is not None:
+        return result
     valuation = record.get("valuation_inputs")
     if isinstance(valuation, Mapping) and {"credit_score", "valuations"} <= valuation.keys():
         try:
@@ -829,19 +828,29 @@ class _PublishedEdition:
     href: str
 
 
-def _snapshot_editions(db: sqlite3.Connection, actor: int | None) -> Iterator[_PublishedEdition]:
+def _snapshot_editions(
+    db: sqlite3.Connection, actor: int | None, folders: Mapping[str, str]
+) -> Iterator[_PublishedEdition]:
     for row in db.execute("SELECT * FROM deliv_revisions WHERE state = 'published'"):
-        revision = DelivRevisionDto(*row)
+        try:
+            revision = DelivRevisionDto(*row)
+        except ValueError:
+            _LOG.warning("Library: withholding a malformed Snapshot edition")
+            continue
         if revision.mnpi_label == "public" or (
             actor is not None and entitlements.can_read_private(db, revision, actor)
         ):
+            folder = revision.run_folder
+            issuer = revision.issuer_id.removeprefix("id:")
             yield _PublishedEdition(
                 "Credit Snapshot Edition",
                 (revision.issuer_id,),
                 revision.owner_id,
                 revision.created_at,
                 revision.version,
-                f"/{deliverables.SNAPSHOT_REVISION_PATH}/{quote(str(revision.id), safe='')}",
+                f"/connected/deliverables/{quote(folder, safe='')}/credit-snapshot.html"
+                if folders.get(folder) in (issuer, f"id:{issuer}")
+                else "",
             )
 
 
@@ -864,7 +873,7 @@ def _may_read_edition(
             actor_id=actor,
             entitlement=None if actor == owner else entitlements.get_entitlement(db, issuer, actor),
         )
-        for issuer in issuers
+        for issuer in (key.removeprefix("id:") for key in issuers)
     )
 
 
@@ -889,8 +898,10 @@ def _note_editions(
                 "Library: withholding a note with unreadable issuers (%s)", type(error).__name__
             )
             continue
-        if not isinstance(keys, list) or not keys or not all(
-            isinstance(key, str) and key.strip() for key in keys
+        if (
+            not isinstance(keys, list)
+            or not keys
+            or not all(isinstance(key, str) and key.strip() for key in keys)
         ):
             _LOG.warning("Library: withholding a published note with invalid issuer identities")
             continue
@@ -906,7 +917,7 @@ def _note_editions(
             owner,
             receipt[0] if receipt is not None else stamp,
             version,
-            f"/{_NOTE_EDITION_PATH}/{note_id}",
+            f"/research-notes?note={note_id}",
         )
 
 
@@ -924,7 +935,7 @@ def _desk_editions(
     for topic, author, stamp, version, folder, label, input_id in rows:
         if folders.get(folder) == topic:
             issuer = topic.removeprefix("id:")
-            if _may_read_edition(host, label, (issuer,), author, actor):
+            if _may_read_edition(host, label, (topic,), author, actor):
                 yield _PublishedEdition(
                     "Desk View",
                     (issuer,),
@@ -939,21 +950,16 @@ def _iq_editions(
     ctx: LibraryContext, host: sqlite3.Connection, folders: Mapping[str, str], shared_root: Path
 ) -> list[_PublishedEdition]:
     path = ctx.iq_db_path
-    if path is None or not path.exists():
+    if path is None:
         return []
-    try:
-        if path.resolve().is_relative_to(shared_root.resolve()):
-            _LOG.warning("Library: withholding IQ publications from a store in the shared root")
-            return []
-        with install.connect(path, mode="ro", preserve_wal=True) as iq, iq:
-            iq.execute("BEGIN")
-            return [
-                *_note_editions(iq, host, ctx.viewer_user_id),
-                *_desk_editions(iq, host, ctx.viewer_user_id, folders),
-            ]
-    except (store.StoreError, sqlite3.DatabaseError, OSError) as error:
-        _LOG.warning("Library: published IQ items unavailable (%s)", type(error).__name__)
-        return []
+    if path.resolve().is_relative_to(shared_root.resolve()):
+        raise StoreError("IQ publication store is inside the shared root")
+    with install.connect(path, mode="ro", preserve_wal=True) as iq, iq:
+        iq.execute("BEGIN")
+        return [
+            *_note_editions(iq, host, ctx.viewer_user_id),
+            *_desk_editions(iq, host, ctx.viewer_user_id, folders),
+        ]
 
 
 def _author_names(folder: Path | None) -> dict[int, str]:
@@ -985,21 +991,24 @@ def _published_items(
                 if name := record.get("issuerName") or record.get("issuer"):
                     issuer_names[issuer.removeprefix("id:")] = name
     try:
-        with closing(
-            entitlements.open_host_private(
-                ctx.host_private_dir, shared_root=layout.root, read_only=True
-            )
-        ) as db, db:
+        with (
+            closing(
+                entitlements.open_host_private(
+                    ctx.host_private_dir, shared_root=layout.root, read_only=True
+                )
+            ) as db,
+            db,
+        ):
             db.execute("BEGIN")
             # Deal access applies equally to Administrators and other signed-in readers.
             editions = [
                 *_iq_editions(ctx, db, folders, layout.root),
-                *_snapshot_editions(db, ctx.viewer_user_id),
+                *_snapshot_editions(db, ctx.viewer_user_id, folders),
             ]
             items = [_shelf_item(db, edition, names, issuer_names) for edition in editions]
-    except (StoreError, sqlite3.DatabaseError, OSError) as error:
+    except (StoreError, store.StoreError, sqlite3.DatabaseError, OSError) as error:
         _LOG.warning("Library: published shelf unavailable (%s)", type(error).__name__)
-        items = []
+        return {}
     items.sort(key=lambda item: str(item["publishedAt"]), reverse=True)
     return {"publishedItems": items}
 

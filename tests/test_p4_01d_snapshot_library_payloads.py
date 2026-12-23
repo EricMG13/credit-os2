@@ -7,11 +7,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import library_fixtures as lf
 import pytest
 import test_ae4_snapshot_entitlements_csp_answer_key as ae4
 from test_ae4_snapshot_entitlements_csp_answer_key import host, world
 from test_credit_snapshot_html import PUBLIC, assets
-from test_p2_14b1_notes_leading import _Stores, _new_draft, _publish, stores
+from test_p2_14b1_notes_leading import _new_draft, _publish, _Stores, stores
 
 from deploy_workflow import credit_snapshot_html as html
 from deploy_workflow.accounts import entitlements
@@ -95,8 +96,7 @@ def test_run_page_hydrates_only_the_owners_latest_draft(world: ae4._World) -> No
     assert status == 200 and headers["cache-control"] == "no-store"
     page = ae4._Page(document)
     endpoint = f"{ae4.SNAPSHOTS}/{saved['id']}"
-    config = page.data("credit-snapshot-connected")
-    assert config == {
+    assert page.data("credit-snapshot-connected") == {
         "endpoint": endpoint,
         "csrfHeader": "X-CSRF-Token",
         "csrfToken": owner.csrf,
@@ -116,6 +116,18 @@ def test_run_page_hydrates_only_the_owners_latest_draft(world: ae4._World) -> No
         assert 'id="credit-snapshot-connected"' not in other
 
 
+def test_run_page_ignores_stale_owner_draft_after_redelivery(world: ae4._World) -> None:
+    folder = world.server.scheduler.layout.runs / world.private.run_folder
+    (receipt,) = folder.glob("deliveries/*/delivery.json")
+    seal = lf.put(receipt, receipt.read_bytes() + b"\n")
+    lf.rewrite_completion(folder, lambda record: record.update(delivery_sha256=seal))
+
+    status, document, _ = world.client("owner").send("GET", world.page)
+    assert status == 200
+    assert 'id="credit-snapshot-connected"' not in document
+    assert ae4.THESIS not in document
+
+
 def _library_publication(root: Path, records: dict[str, Any]) -> Layout:
     layout = Layout(root)
     index = layout.engine / "library"
@@ -123,7 +135,6 @@ def _library_publication(root: Path, records: dict[str, Any]) -> Layout:
     publication = {
         "catalogue": {"real": []},
         "workspace": {"runs": records},
-        "preview": None,
         "activity": {},
         "chips": {},
     }
@@ -135,7 +146,8 @@ def _library_publication(root: Path, records: dict[str, Any]) -> Layout:
 
 def test_published_shelf_checks_live_private_authority(tmp_path: Path, stores: _Stores) -> None:
     run = {"folder": "P1", "issuerKey": "id:xp", "issuerName": "Example Credit"}
-    layout = _library_publication(tmp_path / "shared", {"P1": run})
+    listed = {"P1": run, "P2": {"folder": "P2", "issuerKey": ae4.ISSUER}}
+    layout = _library_publication(tmp_path / "shared", listed)
     public = _new_draft(stores.iq)
     private = _new_draft(stores.iq, label="private", issuers=("id:xp", "id:peer"))
     for idea in (public, private):
@@ -149,15 +161,16 @@ def test_published_shelf_checks_live_private_authority(tmp_path: Path, stores: _
             (ae4.STAMP,),
         )
     with stores.host:
-        for issuer in ("id:xp", "id:peer", "xp"):
+        for issuer in ("xp", "peer"):
             entitlements.grant_entitlement(
                 stores.host, DealEntitlementDto(issuer, 8, "private_read", 7, ae4.STAMP)
             )
             entitlements.set_coverage_owner(
                 stores.host, CoverageOwnerDto(issuer, 7, 7, ae4.STAMP)
             )
-        ae4._insert(stores.host, "deliv_revisions", ae4.DRAFT.to_dict())
-        ae4._insert(stores.host, "deliv_revisions", ae4.EDITION.to_dict())
+        for revision in (ae4.DRAFT, ae4.EDITION):
+            edition = replace(revision, run_folder="P2")
+            ae4._insert(stores.host, "deliv_revisions", edition.to_dict())
 
     ctx = library.LibraryContext(
         host_private_dir=tmp_path / "host", iq_db_path=tmp_path / "iq" / "iq.db"
@@ -174,19 +187,27 @@ def test_published_shelf_checks_live_private_authority(tmp_path: Path, stores: _
         ("Desk View", "Edition 1"),
     }
     assert all(row["coverageOwner"] is True for row in visitor)
+    assert f"/research-notes?note={public}" in {row["href"] for row in visitor}
     assert visitor == items(viewer_user_id=9, viewer_is_admin=True)
-    assert len(items(viewer_user_id=8)) == 3
-    assert {row["kind"] for row in items(viewer_user_id=ae4.OWNER_A)} == {
-        "Published Research Note",
-        "Credit Snapshot Edition",
-        "Desk View",
-    }
+    unlocked = items(viewer_user_id=8)
+    assert len(unlocked) == 3
+    assert f"/research-notes?note={private}" in {row["href"] for row in unlocked}
+    owner_links = {row["href"] for row in items(viewer_user_id=ae4.OWNER_A)}
+    assert "/connected/deliverables/P2/credit-snapshot.html" in owner_links
     with stores.host:
-        entitlements.revoke_entitlement(stores.host, "id:peer", 8)
+        entitlements.revoke_entitlement(stores.host, "peer", 8)
     assert items(viewer_user_id=8) == visitor
     notes.withdraw(stores.iq, private, actor_id=7, now=datetime.fromisoformat(ae4.STAMP))
     assert items(viewer_user_id=7) == visitor
     assert "publishedItems" not in library.library_index_reply(layout).body
+    with stores.host:
+        stores.host.execute("UPDATE deliv_revisions SET run_folder = 'unlisted'")
+    assert "" in {row["href"] for row in items(viewer_user_id=ae4.OWNER_A)}
+    with stores.host:
+        stores.host.execute("UPDATE deliv_revisions SET html_sha256 = '' WHERE state = 'published'")
+    assert items(viewer_user_id=ae4.OWNER_A) == visitor
+    missing = replace(ctx, iq_db_path=tmp_path / "unavailable.db")
+    assert "publishedItems" not in library.library_index_reply(layout, library_ctx=missing).body
 
 
 def _analysis_run() -> dict[str, Any]:
@@ -269,6 +290,8 @@ def test_analysis_is_projected_on_both_run_surfaces(tmp_path: Path) -> None:
         assert proposal["uncapped_call"] == "Hold to Buy"
         assert proposal["provisional"] is True
         assert proposal["valuation"]["wide_diff_bps"] == "43.333333"
-        for key in ("held", "unverified", "legacy"):
+        assert runs["held"]["trust_strip"] == trust
+        assert "tranche_proposals" not in runs["held"]
+        for key in ("unverified", "legacy"):
             assert {"trust_strip", "tranche_proposals"}.isdisjoint(runs[key])
         assert {"trust_inputs", "valuation_inputs"}.isdisjoint(runs["P1"])
