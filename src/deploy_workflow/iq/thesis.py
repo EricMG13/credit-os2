@@ -9,6 +9,7 @@ from datetime import datetime
 
 from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text
 from deploy_workflow.iq import install
+from deploy_workflow.iq.workbench_schema import has_table
 
 STATES = ("draft", "published", "archived")
 DDL: tuple[str, ...] = (
@@ -114,7 +115,10 @@ def idea(db: sqlite3.Connection, idea_id: int) -> Idea:
     ).fetchone()
     if row is None:
         raise LookupError("Idea not found.")
-    return Idea(row[0], row[1], row[2], tuple(json.loads(row[3])), row[4], row[5], row[6], row[7])
+    topics = json.loads(row[3])
+    if not isinstance(topics, list):
+        raise InvalidValue("topic_ids")
+    return Idea(row[0], row[1], row[2], tuple(topics), row[4], row[5], row[6], row[7])
 
 
 def versions(db: sqlite3.Connection, idea_id: int) -> tuple[ThesisVersion, ...]:
@@ -128,6 +132,22 @@ def versions(db: sqlite3.Connection, idea_id: int) -> tuple[ThesisVersion, ...]:
         ThesisVersion(row[0], row[1], row[2], row[3], tuple(json.loads(row[4])), row[5])
         for row in rows
     )
+
+
+def latest_version(db: sqlite3.Connection, idea_id: int) -> ThesisVersion | None:
+    if not _positive_id(idea_id):
+        raise LookupError("Idea not found.")
+    row = db.execute(
+        "SELECT id, idea_id, n, text, issuers, created_at"
+        " FROM thesis_versions WHERE idea_id = ? ORDER BY n DESC LIMIT 1",
+        (idea_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    issuers = json.loads(row[4])
+    if not isinstance(issuers, list):
+        raise InvalidValue("issuers")
+    return ThesisVersion(row[0], row[1], row[2], row[3], _issuer_list(issuers), row[5])
 
 
 def version_topics(db: sqlite3.Connection, version_id: int) -> tuple[int, ...]:
@@ -172,6 +192,24 @@ def _writable_idea(db: sqlite3.Connection, idea_id: int, actor_id: int, rev: int
     if current.state == "archived":
         raise InvalidTransition("The idea is archived.")
     return current
+
+
+def _research_note_status(db: sqlite3.Connection, idea_id: int) -> str | None:
+    if not has_table(db, "research_notes"):
+        return None
+    sql = "SELECT status FROM main.research_notes WHERE idea_id = ?"
+    row = db.execute(sql, (idea_id,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _is_research_note(db: sqlite3.Connection, idea_id: int) -> bool:
+    return _research_note_status(db, idea_id) is not None
+
+
+def _require_editable_note(db: sqlite3.Connection, current: Idea) -> None:
+    status = _research_note_status(db, current.id)
+    if status is not None and (status != "draft" or current.state != "draft"):
+        raise InvalidTransition("Only a draft research note can be edited.")
 
 
 def _check_text(text: str, field: str, limit: int, *, allow_line_feed: bool = False) -> None:
@@ -262,6 +300,9 @@ def add_version(  # noqa: PLR0913 - signature fixed by plan Task 4
     now: datetime,
 ) -> tuple[Idea, ThesisVersion]:
     current = _writable_idea(db, idea_id, actor_id, rev)
+    if current.state != "draft":
+        raise InvalidTransition("Only a draft can take a new thesis version.")
+    _require_editable_note(db, current)
     _check_text(text, "text", 20_000, allow_line_feed=True)
     keys = _issuer_list(issuers)
     updated = _update(db, current, now)
@@ -282,6 +323,7 @@ def set_title(  # noqa: PLR0913 - signature fixed by plan Task 4
     db: sqlite3.Connection, idea_id: int, *, rev: int, actor_id: int, title: str, now: datetime
 ) -> Idea:
     current = _writable_idea(db, idea_id, actor_id, rev)
+    _require_editable_note(db, current)
     _check_text(title, "title", 200)
     return _update(db, replace(current, title=title), now)
 
@@ -296,6 +338,7 @@ def set_topics(  # noqa: PLR0913 - signature fixed by plan Task 4
     now: datetime,
 ) -> Idea:
     current = _writable_idea(db, idea_id, actor_id, rev)
+    _require_editable_note(db, current)
     topics = _topic_list(topic_ids)
     return _update(db, replace(current, topic_ids=topics), now)
 
@@ -306,6 +349,8 @@ def publish(
     current = _writable_idea(db, idea_id, actor_id, rev)
     if current.state != "draft":
         raise InvalidTransition("Only a draft can be published.")
+    if _is_research_note(db, current.id):
+        raise InvalidTransition("Publish through the research note lifecycle.")
     has_version = db.execute(
         "SELECT 1 FROM thesis_versions WHERE idea_id = ? LIMIT 1", (current.id,)
     ).fetchone()
@@ -318,4 +363,6 @@ def archive(
     db: sqlite3.Connection, idea_id: int, *, rev: int, actor_id: int, now: datetime
 ) -> Idea:
     current = _writable_idea(db, idea_id, actor_id, rev)
+    if _is_research_note(db, current.id):
+        raise InvalidTransition("Withdraw through the research note lifecycle.")
     return _update(db, replace(current, state="archived"), now)
