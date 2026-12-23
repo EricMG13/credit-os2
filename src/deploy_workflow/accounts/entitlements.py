@@ -4,6 +4,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime
 from secrets import randbelow
+from typing import TypedDict, Unpack
 
 from deploy_workflow.storage_core.host_private import open_host_private as _open_host_private
 from deploy_workflow.storage_core.publications import (
@@ -116,6 +117,72 @@ def has_feature(db: sqlite3.Connection, user_id: int, feature: str) -> bool:
         (user_id, feature),
     ).fetchone()
     return row is not None
+
+
+def list_feature_grants(db: sqlite3.Connection) -> list[dict[str, object]]:
+    rows = db.execute(
+        "SELECT user_id, feature, enabled FROM user_feature_grants ORDER BY user_id, feature"
+    )
+    return [
+        {"user_id": user_id, "feature": feature, "enabled": bool(enabled)}
+        for user_id, feature, enabled in rows
+    ]
+
+
+def list_coverage_owners(db: sqlite3.Connection) -> list[dict[str, object]]:
+    rows = db.execute("SELECT issuer_id, owner_user_id FROM coverage_owners ORDER BY issuer_id")
+    return [{"issuer_id": issuer_id, "owner_user_id": user_id} for issuer_id, user_id in rows]
+
+
+def list_deal_entitlements(db: sqlite3.Connection) -> list[dict[str, object]]:
+    rows = db.execute(
+        "SELECT issuer_id, user_id, clearance FROM deal_entitlements ORDER BY issuer_id, user_id"
+    )
+    return [
+        {"issuer_id": issuer_id, "user_id": user_id, "clearance": clearance}
+        for issuer_id, user_id, clearance in rows
+    ]
+
+
+def list_adm_audit_log(db: sqlite3.Connection, *, limit: int = 200) -> list[dict[str, object]]:
+    if limit < 0:
+        raise ValueError("audit limit must be nonnegative")
+    rows = db.execute(
+        """SELECT id, actor_id, action, target, reason, created_at FROM adm_audit_log
+           ORDER BY created_at DESC, id DESC LIMIT ?""",
+        (limit,),
+    )
+    return [
+        {
+            "id": row_id,
+            "source": "adm_audit_log",
+            "actor_id": actor_id,
+            "action": action,
+            "target": target,
+            "reason": reason,
+            "created_at": created_at,
+        }
+        for row_id, actor_id, action, target, reason, created_at in rows
+    ]
+
+
+class _GovernanceAudit(TypedDict):
+    actor_id: int | None
+    action: str
+    target: str
+    reason: str
+    created_at: str
+
+
+def record_governance_audit(db: sqlite3.Connection, **entry: Unpack[_GovernanceAudit]) -> None:
+    """Append an audit entry to the caller's governance transaction."""
+    if not db.in_transaction:
+        raise RuntimeError("governance audit requires a write transaction")
+    db.execute(
+        """INSERT INTO adm_audit_log (actor_id, action, target, reason, created_at)
+           VALUES (:actor_id, :action, :target, :reason, :created_at)""",
+        entry,
+    )
 
 
 def get_revision(db: sqlite3.Connection, revision_id: str) -> DelivRevisionDto | None:

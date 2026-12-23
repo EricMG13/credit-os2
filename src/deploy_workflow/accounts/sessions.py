@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
 import secrets
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 from deploy_workflow.accounts.store import (
@@ -21,6 +23,7 @@ from deploy_workflow.accounts.store import (
 SESSION_LENGTH = timedelta(days=30)
 REFRESH_AFTER = timedelta(hours=1)  # a session in use is extended at most once in this time
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}", re.ASCII)  # 32 random bytes, URL-safe base64
+OPAQUE_SESSION_ID = re.compile(r"[0-9a-f]{32}")
 
 
 def _hash(token: str) -> str:
@@ -137,3 +140,45 @@ def end_session(db: sqlite3.Connection, token: str) -> None:
         return
     with write_transaction(db):
         _delete_locked(db, token)
+
+
+def _opaque_id(token_hash: str, key: bytes) -> str:
+    return hmac.new(key, token_hash.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def list_active_sessions(
+    db: sqlite3.Connection, *, hmac_key: bytes, now: datetime | None = None
+) -> list[dict[str, object]]:
+    """Project enabled accounts' live sessions without exposing their credential hashes."""
+    current = utc_text(datetime.now(UTC) if now is None else now)
+    rows = db.execute(
+        """SELECT s.token_hash, s.account_id, s.created_at, s.expires_at
+           FROM sessions AS s JOIN accounts AS a ON a.id = s.account_id
+           WHERE a.disabled = 0 AND s.expires_at > ? AND s.expires_at != s.created_at
+           ORDER BY s.created_at DESC, s.account_id""",
+        (current,),
+    )
+    return [
+        {
+            "id": _opaque_id(token_hash, hmac_key),
+            "user_id": account_id,
+            "created_at": created_at,
+            "expires_at": expires_at,
+        }
+        for token_hash, account_id, created_at, expires_at in rows
+    ]
+
+
+def revoke_session_by_opaque_id(db: sqlite3.Connection, opaque_id: str, *, hmac_key: bytes) -> bool:
+    """Resolve and delete one session under the account store's write lock."""
+    if OPAQUE_SESSION_ID.fullmatch(opaque_id) is None:
+        return False
+    with write_transaction(db):
+        with closing(db.execute("SELECT token_hash FROM sessions")) as rows:
+            for (token_hash,) in rows:
+                if hmac.compare_digest(_opaque_id(token_hash, hmac_key), opaque_id):
+                    break
+            else:
+                return False
+        db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+        return True
