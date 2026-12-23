@@ -498,7 +498,6 @@ def test_marketed_summary_terms_validate_without_a_full_facility_register() -> N
     assert [term["size_m"] for term in context["deal_terms"]] == ["", ""]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-04a")
 def test_summary_terms_run_cp4_on_provisional_terms() -> None:
     context = load_context(json.dumps(_primary_context()).encode())
     assert not no_legal_documents(context)
