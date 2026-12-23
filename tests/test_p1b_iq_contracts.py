@@ -109,7 +109,8 @@ def test_outbound_check_accepts_a_keyword_only_policy_denial() -> None:
     query = outbound.Query("web_search", "web_search", "Merger update", None, None)
     outbound.check("public", query, guard)
     outbound.check("public", query, legacy)
-    outbound.check("public", query, replace(legacy, deny_reason=""))
+    with pytest.raises(ValueError, match="deny_reason"):
+        replace(legacy, deny_reason="")
     with pytest.raises(outbound.OutboundRefused, match="^mnpi_web_lock$"):
         outbound.check("public", query, replace(legacy, deny_reason="mnpi_web_lock"))
 

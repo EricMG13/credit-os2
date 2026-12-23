@@ -39,14 +39,14 @@ def test_1b_1_private_session_refuses_web_search_and_mcp(tool, value):
     _refuses("private_session", iq.check, "private", query, iq.Guard())
 
 
-@pytest.mark.parametrize("label", ["private", "public"])
-def test_1b_2_sec_fetch_is_the_structured_ask_only(label):
+def test_1b_2_sec_fetch_is_the_structured_ask_only():
     ask = iq.sec_ask(**SEC)
     assert [field.name for field in fields(ask)] == ["cik", "accession", "document"]
     query = iq.Query("sec_fetch", "sec_fetch", None, ask, None)
-    iq.check(label, query, iq.Guard())
-    _refuses("free_text", iq.check, label, replace(query, text="anything"), iq.Guard())
-    _refuses("bad_ask", iq.check, label, replace(query, sec=None), iq.Guard())
+    iq.check("public", query, iq.Guard())
+    _refuses("private_session", iq.check, "private", query, iq.Guard())
+    _refuses("free_text", iq.check, "public", replace(query, text="anything"), iq.Guard())
+    _refuses("bad_ask", iq.check, "public", replace(query, sec=None), iq.Guard())
 
 
 @pytest.mark.parametrize(
@@ -136,7 +136,7 @@ def test_query_of_never_raises():
         query = _query(name, args)
         assert query.malformed and query.text == expected
     assert iq.query_of("find_issuer", {}) is None
-    assert iq.query_of("sec_fetch", SEC) is None
+    assert _query("sec_fetch", SEC) == iq.sec_query(SEC)
     assert iq.sec_query({**SEC, "note": "Example P"}).text == SEC_JSON[:-1] + ',"note":"Example P"}'
     assert iq.sec_query([]).malformed
 

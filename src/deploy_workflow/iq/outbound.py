@@ -10,14 +10,19 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from secrets import token_hex
-from typing import Literal, TypeGuard
+from typing import Literal, TypedDict, TypeGuard, Unpack
 
 from deploy_workflow.intel.leak_guard import check_outbound_text
 from deploy_workflow.iq import safelog
 
 Label = Literal["public", "private"]
 TOOLS = ("web_search", "mcp", "sec_fetch")
-HOST_TOOLS: Mapping[str, str] = {"web_search": "web_search", "mcp_tools": "mcp", "mcp_call": "mcp"}
+HOST_TOOLS: Mapping[str, str] = {
+    "web_search": "web_search",
+    "sec_fetch": "sec_fetch",
+    "mcp_tools": "mcp",
+    "mcp_call": "mcp",
+}
 MAX_SEARCH_CHARS = 400
 MAX_MCP_CHARS = 16 * 1024
 MAX_NAME_CHARS = 200
@@ -94,6 +99,20 @@ class Policy:
     notify: Notify | None
     deny_reason: str | None = field(default=None, kw_only=True)
 
+    def __post_init__(self) -> None:
+        reason = self.deny_reason
+        if reason is not None and (not isinstance(reason, str) or not reason.strip()):
+            raise ValueError("deny_reason must be non-blank text")
+
+
+PolicyFor = Callable[[sqlite3.Connection, str], Policy]
+"""Read policy in the caller's transaction without committing or rolling it back."""
+
+
+class _HookPolicy(TypedDict, total=False):
+    policy: Policy | None
+    policy_for: PolicyFor | None
+
 
 @dataclass(frozen=True)
 class Call:
@@ -105,8 +124,10 @@ class Call:
 @dataclass(frozen=True)
 class _DecisionContext:
     now: datetime
-    policy: Policy
+    policy: Policy | None = None
+    policy_for: PolicyFor | None = None
     malformed_inbound: bool = False
+    write_on_allow: bool = False
 
 
 class OutboundRefused(Exception):
@@ -181,6 +202,8 @@ def _valid_ask(ask: SecAsk | None) -> TypeGuard[SecAsk]:
 def query_of(tool_name: str, arguments: object) -> Query | None:
     if type(tool_name) is not str or (tool := HOST_TOOLS.get(tool_name)) is None:
         return None
+    if tool == "sec_fetch":
+        return sec_query(arguments)
     if type(arguments) is dict and all(type(key) is str for key in arguments):
         match tool_name, arguments:
             case "web_search", {"query": text, **extra} if not extra and _text(text):
@@ -343,7 +366,7 @@ def _check_mcp_strings(text: str, guard: Guard) -> None:
 
 def _allowed_guard(guard: Guard | Policy) -> Guard:
     if isinstance(guard, Policy):
-        if guard.deny_reason:
+        if guard.deny_reason is not None:
             raise OutboundRefused(guard.deny_reason)
         return guard.guard
     return guard
@@ -355,7 +378,7 @@ def check(label: Label, query: Query, guard: Guard | Policy) -> None:
     if query.tool not in TOOLS:
         long_name = not _text(query.name) or len(query.name) > MAX_NAME_CHARS
         raise OutboundRefused("bad_ask" if long_name else "unknown_tool")
-    if label != "public" and query.tool != "sec_fetch":
+    if label != "public":
         raise OutboundRefused("private_session")
     if query.malformed or not _text(query.name):
         raise OutboundRefused("bad_ask")
@@ -427,7 +450,7 @@ def _notify(
 def authorise(
     db: sqlite3.Connection, turn: Turn, query: Query, *, now: datetime, policy: Policy
 ) -> int:
-    row_id = _authorise(db, turn, query, _DecisionContext(now, policy), write_on_allow=True)
+    row_id = _authorise(db, turn, query, _DecisionContext(now, policy, write_on_allow=True))
     if row_id is None:
         raise RuntimeError("authorise must record an allowed call")
     return row_id
@@ -444,31 +467,33 @@ def _notice_details(
     db: sqlite3.Connection,
     label: Label,
     query: Query,
+    guard: Guard,
     context: _DecisionContext,
-    *,
-    write_on_allow: bool,
 ) -> tuple[str, str, str] | None:
-    # Policy-denied arguments must stay out of the outbound log and notice.
-    guard = _allowed_guard(context.policy)
     if context.malformed_inbound:
         return "bad_ask", "malformed", _MALFORMED
     outcome = _outcome(db, label, query, guard)
-    if outcome == "allowed" and not write_on_allow:
+    if outcome == "allowed" and not context.write_on_allow:
         return None
     return outcome, notice_kind(query), shown(query)
 
 
+def _resolve_policy(db: sqlite3.Connection, session_id: str, context: _DecisionContext) -> Policy:
+    policy = context.policy
+    if context.policy_for is not None:
+        policy = context.policy_for(db, session_id)
+        if not db.in_transaction:
+            raise ValueError("policy resolver ended its transaction")
+    if policy is None:
+        raise ValueError("outbound policy required")
+    return policy
+
+
 def _authorise(
-    db: sqlite3.Connection,
-    turn: Turn,
-    query: Query,
-    context: _DecisionContext,
-    *,
-    write_on_allow: bool,
+    db: sqlite3.Connection, turn: Turn, query: Query, context: _DecisionContext
 ) -> int | None:
     if db.in_transaction:
         raise ValueError("authorise requires its own transaction")
-    policy = context.policy
     try:
         db.execute("BEGIN IMMEDIATE")
         _check_replay(db, turn.call_key)
@@ -477,7 +502,10 @@ def _authorise(
             _LOG.warning("no_session %s", turn.session_id)
             raise OutboundRefused("no_session")
         label: Label = "public" if row[0] == "public" else "private"
-        details = _notice_details(db, label, query, context, write_on_allow=write_on_allow)
+        policy = _resolve_policy(db, turn.session_id, context)
+        # Policy-denied arguments must stay out of the outbound log and notice.
+        guard = _allowed_guard(policy)
+        details = _notice_details(db, label, query, guard, context)
         if details is None:
             return None
         outcome, kind, sentence = details
@@ -517,17 +545,17 @@ def _authorise(
 
 
 def hook_decision(
-    db: sqlite3.Connection, turn: Turn, call: Call, *, now: datetime, policy: Policy
+    db: sqlite3.Connection, turn: Turn, call: Call, *, now: datetime, **options: Unpack[_HookPolicy]
 ) -> Literal["allow", "deny"]:
     """Return the SDK hook decision."""
-    decision, _ = hook_decision_detail(db, turn, call, now=now, policy=policy)
+    decision, _ = hook_decision_detail(db, turn, call, now=now, **options)
     return decision
 
 
 def hook_decision_detail(
-    db: sqlite3.Connection, turn: Turn, call: Call, *, now: datetime, policy: Policy
+    db: sqlite3.Connection, turn: Turn, call: Call, *, now: datetime, **options: Unpack[_HookPolicy]
 ) -> tuple[Literal["allow", "deny"], str | None]:
-    """Report a decision and its refusal code. Unexpected errors fail closed."""
+    """Report a decision and refusal code, resolving ``policy_for`` in the write transaction."""
     try:
         name = call.tool_name
         arguments = call.arguments
@@ -544,8 +572,8 @@ def hook_decision_detail(
                 return "allow", None
             query = unknown_query(name, arguments)
             malformed_inbound = True
-        context = _DecisionContext(now, policy, malformed_inbound=malformed_inbound)
-        _authorise(db, turn, query, context, write_on_allow=False)
+        context = _DecisionContext(now, malformed_inbound=malformed_inbound, **options)
+        _authorise(db, turn, query, context)
     except OutboundRefused as error:
         return "deny", error.code
     except BaseException as error:  # noqa: BLE001 -- fail closed: PD-8, error is deny
