@@ -448,9 +448,11 @@ def _leading_reply(
         }
     by_id = {row.id: row for row in rows if row.kind == "recommendation"}
     leader_row = by_id[lead.leader.id]
+    leader = _published_rec(leader_row, viewer)
+    leader["coverageOwner"] = leader_row.author_id == coverage_owner_id
     call = _read_model_call(db, run, run_key)
     return {
-        "leader": _published_rec(leader_row, viewer),
+        "leader": leader,
         "comparison": _comparison(leader_row.grade or "", call),
         "followers": [_follower(by_id[f.row.id], f.agrees, viewer) for f in lead.others],
         "withdrawn": [_withdrawn(row, viewer) for row in withdrawn_recs],
