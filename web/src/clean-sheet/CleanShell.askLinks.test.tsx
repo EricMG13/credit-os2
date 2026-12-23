@@ -221,6 +221,15 @@ it("writes issuer and prompt context in native links when Research Notes is enab
     .map((link) => hrefOf(link).searchParams.get("prompt"));
   expect(prompts).toContain(`Summarize the key findings in Legal & covenants for ${ISSUER}.`);
 
+  const signalCrossFade = () =>
+    document.getElementById("signal-content")?.closest("[data-motion]")?.parentElement;
+  const issuerCrossFade = signalCrossFade();
+  expect(issuerCrossFade).toBeInTheDocument();
+  window.history.replaceState(null, "", "/signal#/signal");
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  await screen.findByRole("heading", { level: 1, name: "For you" });
+  expect(signalCrossFade()).toBe(issuerCrossFade);
+
   window.history.replaceState(null, "", "/signal#/signal/main/issuer/unknown");
   fireEvent(window, new HashChangeEvent("hashchange"));
   await screen.findByRole("heading", { name: "No such issuer" });

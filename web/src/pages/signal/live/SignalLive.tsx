@@ -252,40 +252,33 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
     hasIq && !readOnly && issuerId !== undefined
       ? scene?.snapshot.channels.issuers?.find(({ id }) => id === issuerId)
       : undefined;
-  const snapshot = (
-    <CrossFade stateKey="snapshot" className={issuer ? "min-h-0 flex-1" : "h-full"}>
-      {source === null ? null : (
-        <SignalActionsContext value={actions}>
-          <SignalAsOfContext value={asOf}>
-            <SignalLogosContext value={logos}>
-              <CompanionsProvider readOnly={readOnly}>
-                <SourceContext value={source}>
-                  {place.matched.route.render(place.matched.params)}
-                </SourceContext>
-              </CompanionsProvider>
-            </SignalLogosContext>
-          </SignalAsOfContext>
-        </SignalActionsContext>
-      )}
-    </CrossFade>
-  );
   return (
     <SignalLibraryProvider route={route}>
       {/* The page skeleton has no sidebar, so remove it as the Signal frame enters. */}
       {source === null && <Loading />}
       {issuer ? (
-        <div className="flex h-full flex-col">
-          <div className="flex shrink-0 justify-end border-b border-secondary px-4 sm:px-8">
-            <AskInResearchNotes
-              issuer={issuer.name}
-              prompt={`Which recent Signal updates should I review for ${issuer.name}?`}
-            />
-          </div>
-          {snapshot}
+        <div className="flex h-12 shrink-0 items-center justify-end border-b border-secondary px-4 sm:px-8">
+          <AskInResearchNotes
+            issuer={issuer.name}
+            prompt={`Which recent Signal updates should I review for ${issuer.name}?`}
+          />
         </div>
-      ) : (
-        snapshot
-      )}
+      ) : null}
+      <CrossFade stateKey="snapshot" className={issuer ? "h-[calc(100%-3rem)]" : "h-full"}>
+        {source === null ? null : (
+          <SignalActionsContext value={actions}>
+            <SignalAsOfContext value={asOf}>
+              <SignalLogosContext value={logos}>
+                <CompanionsProvider readOnly={readOnly}>
+                  <SourceContext value={source}>
+                    {place.matched.route.render(place.matched.params)}
+                  </SourceContext>
+                </CompanionsProvider>
+              </SignalLogosContext>
+            </SignalAsOfContext>
+          </SignalActionsContext>
+        )}
+      </CrossFade>
     </SignalLibraryProvider>
   );
 }
