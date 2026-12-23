@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from test_cpos_launch import answer, context_file, good_task, issuer_folder
 from test_p1b_caps import _set_cap
-from test_p1b_caps import private_dir as private_dir
+from test_p1b_caps import private_dir as private_dir  # noqa: PLC0414  (fixture)
 
 from deploy_vii.contracts import Run
 from deploy_workflow.handoff_delivery import HandoffInput

@@ -6,6 +6,7 @@ here: `PathwayId` gains it in Task 3, so these tests never build a prepared run 
 import dataclasses
 import re
 from datetime import date
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -132,7 +133,12 @@ def _instructions_of(pathway: str) -> str:
         pathway="credit_snapshot",
         requested_modules=("CP-0", "CP-1", "CP-L10"),
     ).model_copy(update={"pathway": pathway})  # PathwayId has no `credit_screening` before Task 3
-    return cpos_launch._instructions(run, "CP-L10", (), context=cast(Any, None)).decode()
+    return cpos_launch._instructions(
+        run,
+        "CP-L10",
+        (),
+        context=cast(Any, SimpleNamespace(run=SimpleNamespace(run_type="research"))),
+    ).decode()
 
 
 def test_cp_l10_is_sent_the_five_screen_method_the_presence_rule_and_the_confidence_inputs():
