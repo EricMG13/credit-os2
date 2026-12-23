@@ -1,7 +1,12 @@
 import { expect, it } from "vitest";
 import { makePayload } from "../components/payload.fixture";
 import type { CaseAssumptions, ForecastYearBaseline, ModelPeriod } from "../types";
-import { countModelChanges, DEFAULT_MODEL_ASSUMPTIONS, evaluateModel } from "./modelEngine";
+import {
+  countModelChanges,
+  DEFAULT_MODEL_ASSUMPTIONS,
+  evaluateModel,
+  materializeCase,
+} from "./modelEngine";
 
 const years = [
   { id: "B1", revenue: "1100.000000", tax: "55" },
@@ -78,6 +83,21 @@ const subnormals: CaseAssumptions["deltas"] = {
   revenueGrowthPp: [-5e-324, 5e-324, -5e-324],
   taxWcPp: [0, 0, -5e-324],
 };
+
+it("normalizes tiny deltas and keeps a zero pin against a nonzero default", () => {
+  const actual = materializeCase(
+    { revenueGrowthPp: 5e-324, taxWcPp: -1e-12 },
+    { revenueGrowthPp: { 0: -5e-324, 1: 1e-12 }, taxWcPp: { 1: 5e-324 } },
+    false,
+    3,
+  );
+  expect(actual).toEqual({
+    deltas: { revenueGrowthPp: [0, 1e-12, 0], taxWcPp: [-1e-12, 0, -1e-12] },
+    allDeltas: { taxWcPp: -1e-12 },
+    yearOverrides: { revenueGrowthPp: { 1: 1e-12 }, taxWcPp: { 1: 0 } },
+    cashSweep: false,
+  });
+});
 
 it("returns the written three-year baseline for the subnormal counterexample", () => {
   const { model, kpis } = forecastFixture();

@@ -300,8 +300,10 @@ export function SnapshotApp({
     window.dispatchEvent(new CustomEvent("credit-snapshot-analyst-change", { detail: analyst }));
   }, [analyst, analystJson]);
   useEffect(() => {
-    if (!unsaved || document.getElementById(CONNECTED_SNAPSHOT_ID) !== null) return;
+    if (!unsaved) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      const connected = document.getElementById(CONNECTED_SNAPSHOT_ID);
+      if (connected?.dataset.autosaveActive === "1") return;
       event.preventDefault();
     };
     window.addEventListener("beforeunload", handleBeforeUnload);

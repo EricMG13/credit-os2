@@ -179,7 +179,7 @@ export function materializeCase(
   for (const driver of DRIVER_IDS) {
     const rawBase = all[driver];
     const baseVal =
-      typeof rawBase === "number" && Number.isFinite(rawBase) ? cleanZero(rawBase) : 0;
+      typeof rawBase === "number" && Number.isFinite(rawBase) ? cleanNumericDelta(rawBase) : 0;
     if (baseVal !== 0) cleanAll[driver] = baseVal;
 
     const rawPins = years[driver];
@@ -191,7 +191,7 @@ export function materializeCase(
         if (idx < 0 || idx >= yearCount || typeof val !== "number" || !Number.isFinite(val)) {
           continue;
         }
-        const pinVal = cleanZero(val);
+        const pinVal = cleanNumericDelta(val);
         if (pinVal === 0 && baseVal === 0) continue;
         pins[idx] = pinVal;
       }
