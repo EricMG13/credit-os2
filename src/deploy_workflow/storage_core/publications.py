@@ -1,8 +1,8 @@
 """Publication contracts shared by the host and IQ repository adapters.
 
-Adapters map C4's text revision and link keys to the integer DTO IDs, and
-decode matched_markers_json as a tuple. NotePublicationDto carries the note
-metadata alongside the immutable receipt's note_id and published_at.
+Snapshot revision IDs and note link keys are text. Research Note idea IDs and
+publication receipt note IDs are integers. Receipts contain only the note ID
+and publication time. Adapters decode matched_markers_json as a tuple.
 """
 
 import json
@@ -23,12 +23,12 @@ FeatureGrantKey = Literal["iq_research_notes", "deliverables_publish"]
 
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _WRITE_CLEARANCES = ("private_write", "owner")
-_IDEA_STATES: dict[NoteStatus, Literal["draft", "published", "withdrawn"]] = {
+_IDEA_STATES: dict[NoteStatus, Literal["draft", "published", "archived"]] = {
     "draft": "draft",
     "in_review": "draft",
     "published": "published",
-    "superseded": "withdrawn",
-    "withdrawn": "withdrawn",
+    "superseded": "archived",
+    "withdrawn": "archived",
 }
 
 
@@ -89,14 +89,15 @@ class DealEntitlementDto(_PublicationDto):
     issuer_id: str
     user_id: int
     clearance: Clearance
-    granted_by: int
+    granted_by: int | None
     updated_at: str
 
     def __post_init__(self) -> None:
         _text("issuer_id", self.issuer_id)
         _integer("user_id", self.user_id)
         _choice("clearance", self.clearance, get_args(Clearance))
-        _integer("granted_by", self.granted_by)
+        if self.granted_by is not None:
+            _integer("granted_by", self.granted_by)
         _text("updated_at", self.updated_at)
 
 
@@ -104,13 +105,14 @@ class DealEntitlementDto(_PublicationDto):
 class CoverageOwnerDto(_PublicationDto):
     issuer_id: str
     owner_user_id: int
-    assigned_by: int
+    assigned_by: int | None
     updated_at: str
 
     def __post_init__(self) -> None:
         _text("issuer_id", self.issuer_id)
         _integer("owner_user_id", self.owner_user_id)
-        _integer("assigned_by", self.assigned_by)
+        if self.assigned_by is not None:
+            _integer("assigned_by", self.assigned_by)
         _text("updated_at", self.updated_at)
 
 
@@ -119,20 +121,21 @@ class UserFeatureGrantDto(_PublicationDto):
     user_id: int
     feature: str
     enabled: bool
-    granted_by: int
+    granted_by: int | None
     updated_at: str
 
     def __post_init__(self) -> None:
         _integer("user_id", self.user_id)
         _text("feature", self.feature)
         _boolean("enabled", self.enabled)
-        _integer("granted_by", self.granted_by)
+        if self.granted_by is not None:
+            _integer("granted_by", self.granted_by)
         _text("updated_at", self.updated_at)
 
 
 @dataclass(frozen=True, slots=True)
 class DelivRevisionDto(_PublicationDto):
-    id: int | None
+    id: str | None
     issuer_id: str
     run_folder: str
     run_digest: str
@@ -142,14 +145,14 @@ class DelivRevisionDto(_PublicationDto):
     state: RevisionState
     base_version: int
     version: int
-    supersedes_id: int | None
+    supersedes_id: str | None
     analyst_state_json: str
     html_sha256: str
     created_at: str
 
     def __post_init__(self) -> None:
         if self.id is not None:
-            _integer("id", self.id)
+            _text("id", self.id)
         _text("issuer_id", self.issuer_id)
         _text("run_folder", self.run_folder)
         _text("run_digest", self.run_digest)
@@ -160,7 +163,7 @@ class DelivRevisionDto(_PublicationDto):
         _integer("base_version", self.base_version, minimum=0)
         _integer("version", self.version)
         if self.supersedes_id is not None:
-            _integer("supersedes_id", self.supersedes_id)
+            _text("supersedes_id", self.supersedes_id)
         _validate_analyst_state(self.analyst_state_json)
         if self.state == "published" or self.html_sha256 != "":
             _sha256("html_sha256", self.html_sha256)
@@ -169,16 +172,16 @@ class DelivRevisionDto(_PublicationDto):
 
 @dataclass(frozen=True, slots=True)
 class NoteLinkDto(_PublicationDto):
-    note_id: int
-    snapshot_revision_id: int
+    note_id: str
+    snapshot_revision_id: str
     html_sha256: str
     run_folder: str
     run_digest: str
     created_at: str
 
     def __post_init__(self) -> None:
-        _integer("note_id", self.note_id)
-        _integer("snapshot_revision_id", self.snapshot_revision_id)
+        _text("note_id", self.note_id)
+        _text("snapshot_revision_id", self.snapshot_revision_id)
         _sha256("html_sha256", self.html_sha256)
         _text("run_folder", self.run_folder)
         _text("run_digest", self.run_digest)
@@ -188,21 +191,10 @@ class NoteLinkDto(_PublicationDto):
 @dataclass(frozen=True, slots=True)
 class NotePublicationDto(_PublicationDto):
     note_id: int
-    issuer_id: str | None
-    owner_id: int
-    mnpi_label: MnpiLabel
-    title: str
-    content_sha256: str
     published_at: str
 
     def __post_init__(self) -> None:
         _integer("note_id", self.note_id)
-        if self.issuer_id is not None:
-            _text("issuer_id", self.issuer_id)
-        _integer("owner_id", self.owner_id)
-        _choice("mnpi_label", self.mnpi_label, get_args(MnpiLabel))
-        _text("title", self.title)
-        _sha256("content_sha256", self.content_sha256)
         _text("published_at", self.published_at)
 
 
@@ -216,7 +208,7 @@ class ResearchNoteDto(_PublicationDto):
     supersedes_id: int | None
     cos_default: bool
     web_lock_reason: str | None
-    snapshot_revision_id: int | None
+    snapshot_revision_id: str | None
     snapshot_html_sha256: str | None
     created_at: str
     updated_at: str
@@ -235,7 +227,7 @@ class ResearchNoteDto(_PublicationDto):
         if (self.snapshot_revision_id is None) != (self.snapshot_html_sha256 is None):
             raise ValueError("snapshot_revision_id and snapshot_html_sha256 must be paired")
         if self.snapshot_revision_id is not None:
-            _integer("snapshot_revision_id", self.snapshot_revision_id)
+            _text("snapshot_revision_id", self.snapshot_revision_id)
             _sha256("snapshot_html_sha256", self.snapshot_html_sha256)
         _text("created_at", self.created_at)
         _text("updated_at", self.updated_at)
@@ -255,7 +247,7 @@ class NoteFileScanDto(_PublicationDto):
         _integer("file_id", self.file_id)
         _integer("idea_id", self.idea_id)
         _choice("scan_status", self.scan_status, get_args(ScanStatus))
-        if not isinstance(self.matched_markers, tuple):
+        if type(self.matched_markers) is not tuple:
             raise ValueError("matched_markers must be a tuple of strings")
         for marker in self.matched_markers:
             _text("matched_markers", marker)
@@ -280,6 +272,7 @@ class NoteFileScanDto(_PublicationDto):
 
 
 def _has_clearance(
+    issuer_id: str | None,
     owner_id: int,
     actor_id: int,
     entitlement: DealEntitlementDto | None,
@@ -288,59 +281,68 @@ def _has_clearance(
     if type(owner_id) is not int or type(actor_id) is not int or min(owner_id, actor_id) < 1:
         return False
     return actor_id == owner_id or (
-        entitlement is not None
+        isinstance(issuer_id, str)
+        and bool(issuer_id.strip())
+        and entitlement is not None
+        and entitlement.issuer_id == issuer_id
         and entitlement.user_id == actor_id
         and entitlement.clearance in clearances
     )
 
 
 def can_read_private(
-    *, mnpi_label: MnpiLabel, owner_id: int, actor_id: int, entitlement: DealEntitlementDto | None
+    *,
+    mnpi_label: MnpiLabel,
+    issuer_id: str | None,
+    owner_id: int,
+    actor_id: int,
+    entitlement: DealEntitlementDto | None,
 ) -> bool:
-    """Check visibility using an entitlement resolved for the requested issuer."""
+    """Allow public reads, owner reads, and reads granted for this issuer."""
     return mnpi_label == "public" or (
         mnpi_label == "private"
-        and _has_clearance(owner_id, actor_id, entitlement, get_args(Clearance))
+        and _has_clearance(issuer_id, owner_id, actor_id, entitlement, get_args(Clearance))
     )
 
 
 def can_write_private(
-    *, mnpi_label: MnpiLabel, owner_id: int, actor_id: int, entitlement: DealEntitlementDto | None
+    *,
+    mnpi_label: MnpiLabel,
+    issuer_id: str | None,
+    owner_id: int,
+    actor_id: int,
+    entitlement: DealEntitlementDto | None,
 ) -> bool:
     """Check edit rights for either visibility using an issuer-scoped entitlement."""
     return mnpi_label in get_args(MnpiLabel) and _has_clearance(
-        owner_id, actor_id, entitlement, _WRITE_CLEARANCES
+        issuer_id, owner_id, actor_id, entitlement, _WRITE_CLEARANCES
     )
 
 
-def derived_idea_state(note_status: NoteStatus) -> Literal["draft", "published", "withdrawn"]:
+def derived_idea_state(note_status: NoteStatus) -> Literal["draft", "published", "archived"]:
     return _IDEA_STATES[note_status]
 
 
 def is_note_web_locked(scans: Iterable[NoteFileScanDto]) -> tuple[bool, str | None]:
-    """Inspect this note's scans, giving marker hits priority over incomplete scans."""
+    """Require one scan per attached file on this note. Marker hits take priority."""
     reason = None
     for scan in scans:
         if scan.scan_status == "marker_hit":
             return True, "mnpi_marker_hit"
-        if (
-            reason is None
-            and scan.scan_status in ("partial_ocr", "unreadable")
-            and scan.cleared_by is None
-        ):
+        if reason is None and scan.scan_status != "clean" and scan.cleared_by is None:
             reason = f"file_scan_{scan.scan_status}"
     return reason is not None, reason
 
 
 class DelivRevisionRepository(Protocol):
-    def get_revision(self, revision_id: int) -> DelivRevisionDto | None: ...
+    def get_revision(self, revision_id: str) -> DelivRevisionDto | None: ...
     def latest_for_run(self, issuer_id: str, run_folder: str) -> DelivRevisionDto | None: ...
     def save_draft(self, revision: DelivRevisionDto) -> DelivRevisionDto:
         """Save a draft only if its base_version still matches."""
         ...
 
     def publish_revision(
-        self, revision_id: int, *, base_version: int, html_sha256: str
+        self, revision_id: str, *, base_version: int, html_sha256: str
     ) -> DelivRevisionDto:
         """Publish an immutable edition only if the draft version still matches."""
         ...
@@ -355,7 +357,7 @@ class EntitlementRepository(Protocol):
 
 class NotePublicationRepository(Protocol):
     def get_note(self, idea_id: int) -> ResearchNoteDto | None: ...
-    def list_links(self, note_id: int) -> tuple[NoteLinkDto, ...]: ...
-    def record_publication(self, publication: NotePublicationDto) -> None:
+    def list_links(self, note_id: str) -> tuple[NoteLinkDto, ...]: ...
+    def record_publication(self, receipt: NotePublicationDto) -> None:
         """Append a receipt for a publication committed in the note authority."""
         ...

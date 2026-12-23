@@ -1,11 +1,16 @@
 import ast
 import json
+import os
+import sqlite3
 import sys
-from dataclasses import FrozenInstanceError, fields
+from contextlib import closing
+from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 
 import pytest
 
+from deploy_workflow.iq import chat_schema, notes_schema, thesis
+from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import (
     SCHEMA_VERSION,
     Clearance,
@@ -37,7 +42,7 @@ _ENTITLEMENT = DealEntitlementDto(_ISSUER, _ACTOR, "private_read", _OWNER, _STAM
 _COVERAGE_OWNER = CoverageOwnerDto(_ISSUER, _OWNER, 21, _STAMP)
 _FEATURE = UserFeatureGrantDto(_ACTOR, "iq_research_notes", False, 21, _STAMP)
 _REVISION = DelivRevisionDto(
-    id=31,
+    id="snapshot-v2",
     issuer_id=_ISSUER,
     run_folder=_RUN,
     run_digest=_DIGEST,
@@ -47,13 +52,13 @@ _REVISION = DelivRevisionDto(
     state="published",
     base_version=1,
     version=2,
-    supersedes_id=30,
+    supersedes_id="snapshot-v1",
     analyst_state_json='{"thesis": "Refinancing expected in FY27"}',
     html_sha256=_DIGEST,
     created_at=_STAMP,
 )
-_LINK = NoteLinkDto(41, 31, _DIGEST, _RUN, _DIGEST, _STAMP)
-_PUBLICATION = NotePublicationDto(41, None, _OWNER, "private", "Refinancing", _DIGEST, _STAMP)
+_LINK = NoteLinkDto("41", "snapshot-v2", _DIGEST, _RUN, _DIGEST, _STAMP)
+_PUBLICATION = NotePublicationDto(41, _STAMP)
 _NOTE = ResearchNoteDto(
     idea_id=41,
     note_kind="comparison",
@@ -63,7 +68,7 @@ _NOTE = ResearchNoteDto(
     supersedes_id=None,
     cos_default=True,
     web_lock_reason=None,
-    snapshot_revision_id=31,
+    snapshot_revision_id="snapshot-v2",
     snapshot_html_sha256=_DIGEST,
     created_at=_STAMP,
     updated_at=_STAMP,
@@ -109,6 +114,77 @@ def test_dto_wire_round_trip(dto: _Dto) -> None:
         setattr(dto, fields(dto)[0].name, None)
 
 
+def _assert_sqlite_round_trip(db: sqlite3.Connection, table: str, *dtos: _Dto) -> None:
+    # Table names are test literals. SQLite supplies the actual column names and order.
+    select = f"SELECT * FROM {table}"
+    description = db.execute(select).description
+    assert description is not None
+    columns = [column[0] for column in description]
+    placeholders = ", ".join(f":{column}" for column in columns)
+    for dto in dtos:
+        data = dto.to_dict()
+        if isinstance(dto, NoteFileScanDto):
+            data["matched_markers_json"] = json.dumps(data.pop("matched_markers"))
+        assert set(data) == set(columns)
+        db.execute(f"INSERT INTO {table} VALUES ({placeholders})", data)
+
+    dto_type = type(dtos[0])
+    restored: set[_Dto] = set()
+    for row in db.execute(select):
+        stored = dict(row)
+        for key in ("enabled", "cos_default"):
+            if key in stored:
+                stored[key] = {0: False, 1: True}[stored[key]]
+        if "matched_markers_json" in stored:
+            stored["matched_markers"] = json.loads(stored.pop("matched_markers_json"))
+        restored.add(dto_type.from_dict(stored))
+    assert restored == set(dtos)
+
+
+def test_host_dtos_round_trip_against_c4_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    with closing(sqlite3.connect(":memory:")) as db:
+        with closing(open_host_private(tmp_path / "private")) as source:
+            source.backup(db)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        _assert_sqlite_round_trip(db, "deal_entitlements", replace(_ENTITLEMENT, granted_by=None))
+        _assert_sqlite_round_trip(db, "coverage_owners", replace(_COVERAGE_OWNER, assigned_by=None))
+        _assert_sqlite_round_trip(db, "user_feature_grants", replace(_FEATURE, granted_by=None))
+        prior = replace(_REVISION, id="snapshot-v1", base_version=0, version=1, supersedes_id=None)
+        _assert_sqlite_round_trip(db, "deliv_revisions", prior, _REVISION)
+        _assert_sqlite_round_trip(db, "note_links", _LINK)
+        _assert_sqlite_round_trip(db, "note_publications", _PUBLICATION)
+
+
+def test_iq_note_dtos_round_trip_against_c4_schema() -> None:
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
+        for statement in (*chat_schema.DDL, *thesis.DDL, *notes_schema.DDL):
+            db.execute(statement)
+        db.execute(
+            "INSERT INTO ideas VALUES (?, ?, 'Refinancing', '[]', 'published', 1, ?, ?)",
+            (_NOTE.idea_id, _NOTE.owner_id, _STAMP, _STAMP),
+        )
+        db.execute(
+            "INSERT INTO sessions (id, owner_id, idea_id, label, model, state, rev, generation, "
+            "context_bytes, created_at) VALUES ('session', ?, ?, 'private', 'model', 'open', "
+            "1, 0, 0, ?)",
+            (_NOTE.owner_id, _NOTE.idea_id, _STAMP),
+        )
+        db.execute(
+            "INSERT INTO files VALUES (?, 'session', 'test.pdf', ?, 12, 'private', NULL, "
+            "'attached')",
+            (_SCAN.file_id, _DIGEST),
+        )
+        _assert_sqlite_round_trip(db, "research_notes", _NOTE)
+        _assert_sqlite_round_trip(db, "note_file_scans", _SCAN)
+
+
 def test_file_scan_wire_uses_json_array_and_keeps_an_immutable_tuple() -> None:
     payload = _SCAN.to_dict()
     markers = payload["matched_markers"]
@@ -141,7 +217,9 @@ def test_from_dict_rejects_missing_and_unknown_fields() -> None:
         (_COVERAGE_OWNER, "assigned_by", "21"),
         (_FEATURE, "feature", ""),
         (_FEATURE, "enabled", 1),
-        (_REVISION, "id", True),
+        (_REVISION, "id", 31),
+        (_REVISION, "id", ""),
+        (_REVISION, "supersedes_id", 30),
         (_REVISION, "mnpi_label", "unknown"),
         (_REVISION, "state", "in_review"),
         (_REVISION, "base_version", -1),
@@ -153,12 +231,16 @@ def test_from_dict_rejects_missing_and_unknown_fields() -> None:
         (_REVISION, "html_sha256", ""),
         (_REVISION, "html_sha256", _DIGEST.upper()),
         (_REVISION, "html_sha256", _DIGEST + "\n"),
-        (_LINK, "snapshot_revision_id", "31"),
+        (_LINK, "note_id", 41),
+        (_LINK, "snapshot_revision_id", 31),
         (_LINK, "html_sha256", "not-a-digest"),
-        (_PUBLICATION, "content_sha256", _DIGEST[:-1]),
+        (_PUBLICATION, "note_id", "41"),
+        (_PUBLICATION, "published_at", ""),
+        (_NOTE, "idea_id", "41"),
         (_NOTE, "note_kind", "letter"),
         (_NOTE, "status", "revoked"),
         (_NOTE, "cos_default", 0),
+        (_NOTE, "snapshot_revision_id", 31),
         (_NOTE, "snapshot_revision_id", None),
         (_NOTE, "snapshot_html_sha256", None),
         (_SCAN, "scan_status", "unknown"),
@@ -212,22 +294,57 @@ def test_entitlement_matrix(
         None if clearance is None else DealEntitlementDto(_ISSUER, user_id, clearance, 21, _STAMP)
     )
     can_read = can_read_private(
-        mnpi_label=mnpi_label, owner_id=_OWNER, actor_id=actor_id, entitlement=entitlement
+        mnpi_label=mnpi_label,
+        issuer_id=_ISSUER,
+        owner_id=_OWNER,
+        actor_id=actor_id,
+        entitlement=entitlement,
     )
     can_write = can_write_private(
-        mnpi_label=mnpi_label, owner_id=_OWNER, actor_id=actor_id, entitlement=entitlement
+        mnpi_label=mnpi_label,
+        issuer_id=_ISSUER,
+        owner_id=_OWNER,
+        actor_id=actor_id,
+        entitlement=entitlement,
     )
     assert can_read == (mnpi_label == "public" or actor_id == _OWNER or access[0])
     assert can_write == (actor_id == _OWNER or access[1])
 
 
+@pytest.mark.parametrize("issuer_id", ["issuer-b", None, "", " \t"])
+def test_entitlement_requires_the_requested_issuer(issuer_id: str | None) -> None:
+    entitlement = DealEntitlementDto("issuer-a", _ACTOR, "owner", _OWNER, _STAMP)
+    assert not can_read_private(
+        mnpi_label="private",
+        issuer_id=issuer_id,
+        owner_id=_OWNER,
+        actor_id=_ACTOR,
+        entitlement=entitlement,
+    )
+    assert not can_write_private(
+        mnpi_label="private",
+        issuer_id=issuer_id,
+        owner_id=_OWNER,
+        actor_id=_ACTOR,
+        entitlement=entitlement,
+    )
+
+
 @pytest.mark.parametrize(("owner_id", "actor_id"), [(1, True), (True, 1), (0, 0), (-1, -1)])
 def test_invalid_identities_cannot_grant_owner_access(owner_id: int, actor_id: int) -> None:
     assert not can_read_private(
-        mnpi_label="private", owner_id=owner_id, actor_id=actor_id, entitlement=None
+        mnpi_label="private",
+        issuer_id=_ISSUER,
+        owner_id=owner_id,
+        actor_id=actor_id,
+        entitlement=None,
     )
     assert not can_write_private(
-        mnpi_label="public", owner_id=owner_id, actor_id=actor_id, entitlement=None
+        mnpi_label="public",
+        issuer_id=_ISSUER,
+        owner_id=owner_id,
+        actor_id=actor_id,
+        entitlement=None,
     )
 
 
@@ -237,12 +354,14 @@ def test_invalid_identities_cannot_grant_owner_access(owner_id: int, actor_id: i
         ("draft", "draft"),
         ("in_review", "draft"),
         ("published", "published"),
-        ("superseded", "withdrawn"),
-        ("withdrawn", "withdrawn"),
+        ("superseded", "archived"),
+        ("withdrawn", "archived"),
     ],
 )
 def test_derived_idea_state(status: NoteStatus, expected: str) -> None:
-    assert derived_idea_state(status) == expected
+    state = derived_idea_state(status)
+    assert state == expected
+    assert state in thesis.STATES
 
 
 @pytest.mark.parametrize(
