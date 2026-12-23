@@ -216,7 +216,12 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
 
 
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)  # the adapter's own rule for both names
-_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_DIR = (
+    os.O_RDONLY
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
 
 
 def _named_here(home: Path, base: Path) -> bool:
@@ -253,20 +258,52 @@ def _remove_one(base_fd: int, digest: str, reservation: str) -> None:
         os.rmdir(digest, dir_fd=base_fd)
 
 
+def _is_real_dir(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink() and not path.is_junction()
+
+
+def _remove_windows(base: Path, named: list[Path]) -> None:
+    """Check each directory before removing the named exchange homes by path."""
+    try:
+        if not _is_real_dir(base):
+            return
+    except OSError:
+        return
+    for home in named:
+        digest_dir = base / home.parent.name
+        target = digest_dir / home.name
+        try:
+            if not (_is_real_dir(digest_dir) and _is_real_dir(target)):
+                continue
+            shutil.rmtree(target)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            log.warning("could not remove a Signal exchange home: %s", type(error).__name__)
+        else:
+            with contextlib.suppress(OSError):  # another exchange can still hold the folder
+                digest_dir.rmdir()
+
+
 def remove_homes(guard: Guard) -> None:
     """Remove the exchange homes this job's calls caused to be made, once its model is closed.
 
     A home is removed only when it is <cwd>/.copilot-home/<digest>/<id> by its real path, with
     plain names, and ``.copilot-home``, the digest folder and the home are real folders, not
     links (a link anywhere there, ``.copilot-home`` itself included, and nothing is removed); then
-    its digest folder when empty. The folders are opened one below the other without following a
-    link, so a folder swapped for a link meanwhile is not followed either. Nothing else is
-    touched; a home that cannot be removed is logged by type and left (its ids are the store's
-    own, so it never collides with a later call)."""
+    its digest folder when empty. POSIX opens each folder relative to the one above it, refusing
+    links swapped in during cleanup. Windows checks each directory before deleting by path.
+    A home that cannot be removed is logged by type and left (its ids are the store's own, so it
+    never collides with a later call)."""
     homes, base = list(guard.homes), Path.cwd() / HOMES
     guard.homes.clear()
     named = [home for home in homes if _named_here(home, base)]
     if not named:
+        return
+    if not (
+        os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")
+    ):
+        _remove_windows(base, named)
         return
     try:
         base_fd = os.open(base, _DIR)
