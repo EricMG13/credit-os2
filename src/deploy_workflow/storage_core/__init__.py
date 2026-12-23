@@ -11,8 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 
-from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
-
+from .protocols import StoreError, TrustZoneViolation
 
 _BUSY_SECONDS = 30
 

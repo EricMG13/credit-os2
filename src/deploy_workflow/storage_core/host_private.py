@@ -16,9 +16,21 @@ HOST_PRIVATE_FILE: Final = "host_private.db"
 HOST_PRIVATE_SCHEMA_VERSION: Final = 1
 
 _TABLES = frozenset(
-    "adm_settings adm_audit_log user_feature_grants coverage_owners deal_entitlements "
-    "deliv_revisions note_links note_publications stale_note_events private_lib_facts "
-    "fts_notes fts_private_passages adm_metrics_proj".split()
+    {
+        "adm_settings",
+        "adm_audit_log",
+        "user_feature_grants",
+        "coverage_owners",
+        "deal_entitlements",
+        "deliv_revisions",
+        "note_links",
+        "note_publications",
+        "stale_note_events",
+        "private_lib_facts",
+        "fts_notes",
+        "fts_private_passages",
+        "adm_metrics_proj",
+    }
 )
 _TRIGGERS = frozenset(
     (

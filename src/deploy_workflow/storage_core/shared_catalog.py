@@ -10,8 +10,15 @@ SHARED_CATALOG_FILE: Final = "shared_catalog.db"
 SHARED_CATALOG_SCHEMA_VERSION: Final = 1
 
 _TABLES = frozenset(
-    "issuers issuer_aliases issuer_identity_candidates instrument_figi_map "
-    "public_lib_facts fts_public_passages fts_signal".split()
+    {
+        "issuers",
+        "issuer_aliases",
+        "issuer_identity_candidates",
+        "instrument_figi_map",
+        "public_lib_facts",
+        "fts_public_passages",
+        "fts_signal",
+    }
 )
 
 _DDL = (

@@ -285,8 +285,10 @@ def test_private_schema_constraints_and_reopen(tmp_path: Path) -> None:
         for statement in (
             "UPDATE adm_audit_log SET reason = 'changed'",
             "DELETE FROM adm_audit_log",
-            "INSERT OR REPLACE INTO adm_audit_log (id, action, target, reason, created_at) "
-            "VALUES (1, 'edit', 'lite', 'changed', 'now')",
+            (
+                "INSERT OR REPLACE INTO adm_audit_log (id, action, target, reason, created_at) "
+                "VALUES (1, 'edit', 'lite', 'changed', 'now')"
+            ),
         ):
             with pytest.raises(sqlite3.IntegrityError, match="append-only"):
                 db.execute(statement)
