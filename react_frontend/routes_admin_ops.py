@@ -45,7 +45,8 @@ _STORES = (
 )
 _STORE_STATUSES = {"healthy", "unavailable", "not_configured", "degraded"}
 _FORBIDDEN_COPY = re.compile(
-    r"usd|spend|spent|\$|\b(?:caps?|costs?|pric(?:es?|ing)|budgets?|charg(?:es?|ed))\b", re.I
+    r"usd|spend|spent|\$|\b(?:caps?|costs?|pric(?:es?|ing)|budgets?|charg(?:es?|ed))\b",
+    re.IGNORECASE,
 )
 _DRILL_PATHS = {
     "library.db": "shared/_engine/library/library.db",
@@ -285,7 +286,6 @@ def handle_admin_maintenance_doctor_get(principal: Principal, *, zones: _Zones) 
 
 def _backup_or_restore(action: str, zones: _Zones, backup_dir: Path | None) -> str:
     from tools import backup_stores
-
     files = {
         "_engine/market.sqlite" if name == "market.sqlite" else name: path
         for name in _STORES

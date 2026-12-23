@@ -12,9 +12,10 @@ from unittest.mock import Mock
 
 import pytest
 from test_ae8_storage_isolation_backup_answer_key import _zones
-from test_ae8_storage_isolation_backup_answer_key import local_appdata as local_appdata
+from test_ae8_storage_isolation_backup_answer_key import (
+    local_appdata as local_appdata,  # noqa: PLC0414
+)
 from test_p2_08_admin_spend import MODEL, _seed_unknown_hold
-
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import LOCAL_IDENTITY_KEY, Account
 from deploy_workflow.inbox import runs
@@ -88,7 +89,6 @@ def test_spend_breakdowns_use_real_ledgers_and_resolved_caps(
     with closing(open_host_private(private, shared_root=root)) as db:
         admin._write_cap(db, LITE, Decimal("15.25"), "Test cap", ADMIN.id)
     monkeypatch.setattr(admin, "datetime", Mock(now=Mock(return_value=NOW)))
-
     body = admin.spend_request(handler, chats, root).body
     assert body["settled_usd"] == "1.23"
     assert body["unknown_exposure_usd"] == "1.25"
