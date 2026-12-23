@@ -313,6 +313,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     signal_root: Path | None = None,
     show_costs: bool = False,
     snapshot_assets_dir: Path | None = None,
+    snapshot_serving: deliverables.Serving | None = None,
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
@@ -340,12 +341,15 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
         )
     if path.startswith(sources.PREFIX):
         return _source_reply(layout, url)
+    serving = snapshot_serving or deliverables.Serving(
+        query=url.query, assets_dir=snapshot_assets_dir
+    )
     return _connected_report_reply(
         layout,
         url,
         market_desk=market_desk,
         signal_root=signal_root,
-        snapshot_assets_dir=snapshot_assets_dir,
+        snapshot_serving=serving,
     )
 
 
@@ -595,7 +599,15 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         market_desk=routes.market_desk,
         signal_root=routes.signal.loop.root if routes.signal is not None else None,
         show_costs=may_see_costs(handler.accounts, handler.account),
-        snapshot_assets_dir=routes.dist / "snapshot-assets",
+        snapshot_serving=deliverables.Serving(
+            query=url.query,
+            assets_dir=routes.dist / "snapshot-assets",
+            account_id=handler.account.id if handler.auth_routes and handler.account else None,
+            host_private_dir=(
+                routes.host_private_dir or handler._service.scheduler.settings.host_private_dir
+            ),
+            accounts_dir=handler.accounts,
+        ),
     )
     if reply is not None:
         raise reply

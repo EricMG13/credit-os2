@@ -292,9 +292,10 @@ def _edition_chrome(
         raise ValueError("publication version must be a positive integer")
     day = date.fromisoformat(publication.published_at[:10]).isoformat()
     details = _verify_rows(payload, overrides)
+    author = "Author not recorded" if _connected_path(publication.author) else publication.author
     return (
         '<header class="snapshot-edition">'
-        f"<p>v{publication.version} · {html.escape(publication.author)} · "
+        f"<p>v{publication.version} · {html.escape(author)} · "
         f'<time datetime="{day}">{day}</time></p>'
         '<p id="snapshot-modified-copy" hidden>Modified copy</p>'
         '<details class="snapshot-verify"><summary>Verify</summary>'
