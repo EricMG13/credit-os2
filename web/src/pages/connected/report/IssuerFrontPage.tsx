@@ -580,7 +580,7 @@ export function IssuerFrontPage({
       {deskView ? (
         <DeskViewHero
           leading={deskView}
-          researchRun={canOpenResearchNotes ? page.folder : undefined}
+          researchIssuer={canOpenResearchNotes ? page.issuer : undefined}
         />
       ) : null}
       {brief ? (

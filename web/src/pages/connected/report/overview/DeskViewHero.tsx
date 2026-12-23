@@ -22,12 +22,12 @@ export function analystRunLine({
 
 export function DeskViewHero({
   leading,
-  researchRun,
+  researchIssuer,
   as: Heading = "h3",
   children,
 }: {
   leading: DeskLeading;
-  researchRun?: string;
+  researchIssuer?: string;
   as?: "h3" | "h4";
   children?: ReactNode;
 }) {
@@ -60,9 +60,9 @@ export function DeskViewHero({
         {runLine === null ? null : <span>{runLine}</span>}
       </div>
       {children}
-      {researchRun ? (
+      {researchIssuer ? (
         <Button
-          href={`/iq?run=${encodeURIComponent(researchRun)}`}
+          href={`/iq?issuer=${encodeURIComponent(researchIssuer)}`}
           color="link-gray"
           size="sm"
           className="min-h-8 w-fit text-text-small-strong"

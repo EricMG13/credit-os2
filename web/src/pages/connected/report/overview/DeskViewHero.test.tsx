@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { folder, publication } from "../../export/purposeReport.fixture";
 import { resetIqCapabilityForTests, type InputsReply, type LeadingBlock } from "../../iq/api";
@@ -46,12 +46,12 @@ it("shows the published grade, author, date and pin without reader controls", ()
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
-it("links an authorized analyst to Research Notes with the run context", () => {
+it("links an authorized analyst to Research Notes with the issuer context", () => {
   const leader = { ...pinnedLeader, coverageOwner: false };
-  render(<DeskViewHero leading={{ ...leading, leader }} researchRun="Acme Q2 / 2026" />);
+  render(<DeskViewHero leading={{ ...leading, leader }} researchIssuer="Acme / Partners" />);
   expect(screen.getByRole("link", { name: "Open in Research Notes" })).toHaveAttribute(
     "href",
-    "/iq?run=Acme%20Q2%20%2F%202026",
+    "/iq?issuer=Acme%20%2F%20Partners",
   );
   expect(screen.queryByText("Coverage owner / House view")).not.toBeInTheDocument();
 });
@@ -66,12 +66,12 @@ it("labels the model call when a desk view leads and preserves the call landmark
   expect(call.queryByText("Model second opinion")).not.toBeInTheDocument();
 });
 
-it("promotes the analyst tile in the real Overview after the published inputs load", async () => {
+it("keeps the analyst tile mounted and in order across load and refresh failure", async () => {
   const { snapshot, run } = publication("credit_snapshot");
   const reply: InputsReply = {
     run: { folder, asOf: run.asOf, latest: true },
     leading,
-    canWrite: false,
+    canWrite: true,
     canNote: true,
     notes: [],
     reviewed: [],
@@ -82,12 +82,26 @@ it("promotes the analyst tile in the real Overview after the published inputs lo
   const inputs = new Promise<Response>((resolve) => {
     publishInputs = resolve;
   });
-  const fetch = vi.fn((url: string) => {
+  const readInputs = vi
+    .fn(() => Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 })))
+    .mockReturnValueOnce(inputs);
+  const fetch = vi.fn((url: string, init?: RequestInit) => {
     if (url === "/connected/context") return Promise.resolve(Response.json({ iq_inputs: true }));
     if (url === `/connected/snapshot?run=${folder}`) {
       return Promise.resolve(Response.json(snapshot));
     }
-    if (url === inputUrl) return inputs;
+    if (url === inputUrl) return readInputs();
+    if (url === "/connected/iq/inputs" && init?.method === "POST") {
+      return Promise.resolve(
+        Response.json({
+          id: "r1",
+          rev: 1,
+          author: { name: "Analyst", initials: "A" },
+          committedAt: "2026-12-02T11:00:00Z",
+          mine: true,
+        }),
+      );
+    }
     if (url === "/auth/me") {
       return Promise.resolve(
         Response.json({
@@ -107,16 +121,27 @@ it("promotes the analyst tile in the real Overview after the published inputs lo
   render(<ReportReader id={folder} mode="synthetic" />);
   const overview = within(await screen.findByRole("region", { name: "Overview" }));
   const originalCall = overview.getByRole("region", { name: "The call" });
+  const originalDesk = await overview.findByRole("region", { name: "Analyst view" });
   expect(within(originalCall).queryByText("Model second opinion")).not.toBeInTheDocument();
   publishInputs(Response.json(reply));
-  const desk = await overview.findByRole("region", { name: "Analyst view" });
-  expect(await within(desk).findByRole("link", { name: "Open in Research Notes" })).toBeVisible();
+  const researchLink = await overview.findByRole("link", { name: "Open in Research Notes" });
+  expect(researchLink).toBeVisible();
+  expect(researchLink).toHaveAttribute("href", "/iq?issuer=Example%20Issuer");
+  const desk = overview.getByRole("region", { name: "Analyst view" });
   const call = overview.getByRole("region", { name: "The call" });
+  expect(desk).toBe(originalDesk);
   expect(call).toBe(originalCall);
   expect(desk.compareDocumentPosition(call) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   expect(within(call).getByText("Model second opinion")).toBeVisible();
   expect(overview.getAllByRole("heading", { level: 2 })).toHaveLength(1);
   expect(fetch.mock.calls.filter(([url]) => url === inputUrl)).toHaveLength(1);
+
+  fireEvent.click(within(desk).getByRole("button", { name: "Reviewed" }));
+  expect(await within(desk).findByText("Analyst views could not be loaded")).toBeVisible();
+  expect(within(desk).getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(within(desk).queryByRole("link", { name: "Open in Research Notes" })).toBeNull();
+  expect(desk.compareDocumentPosition(call) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  expect(within(call).getByText("Model second opinion")).toBeVisible();
 });
 
 it("renders the desk view, checked trust axes and tranche calls on the issuer front page", () => {
@@ -214,6 +239,12 @@ it("renders the desk view, checked trust axes and tranche calls on the issuer fr
   expect(bond.getByText("Hold to Buy")).toBeVisible();
   expect(bond.getByText("Indicative (n=4, Talk)")).toBeVisible();
   expect(screen.queryByRole("link", { name: "Open in Research Notes" })).not.toBeInTheDocument();
+
+  rerender(<IssuerFrontPage page={page} leading={leading} run={run} canOpenResearchNotes />);
+  expect(screen.getByRole("link", { name: "Open in Research Notes" })).toHaveAttribute(
+    "href",
+    "/iq?issuer=Example%20Issuer",
+  );
 
   rerender(<IssuerFrontPage page={page} leading={leading} run={run} canOpenResearchNotes print />);
   expect(screen.queryByRole("group", { name: "Trust strip" })).not.toBeInTheDocument();

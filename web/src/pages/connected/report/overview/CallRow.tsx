@@ -306,13 +306,17 @@ function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action
 function SpecialistCall({
   run,
   specialist,
-}: Pick<RowProps, "run"> & { specialist: SpecialistOverview }) {
+  modelCaption,
+}: Pick<RowProps, "run"> & { specialist: SpecialistOverview; modelCaption: ReactNode }) {
   const { title, findings, restriction } = specialist;
   const trace = (owner: { id: string; sha256: string }, line: number) =>
     evidenceHref(run.folder, evidenceToken({ output: owner }, line));
   return (
     <div className="flex flex-col gap-6">
-      <h3 className="text-small font-medium text-text-small-strong">The call · {title}</h3>
+      <div className="flex flex-col gap-1">
+        <h3 className="text-small font-medium text-text-small-strong">The call · {title}</h3>
+        {modelCaption}
+      </div>
       {findings.map((finding, index) => {
         const name =
           index === 0
@@ -471,8 +475,7 @@ function CallTile({
   if (specialist)
     return (
       <Tile span={8} label="The call" className="gap-7 self-start">
-        {modelCaption}
-        <SpecialistCall run={run} specialist={specialist} />
+        <SpecialistCall run={run} specialist={specialist} modelCaption={modelCaption} />
         {trancheCalls}
         <RunFacts run={run} view={view} />
       </Tile>
@@ -480,8 +483,10 @@ function CallTile({
   if (!lead || !first)
     return (
       <Tile span={8} label="The call" className="gap-6 self-start">
-        <Head>The call</Head>
-        {modelCaption}
+        <div className="flex flex-col gap-1">
+          <Head>The call</Head>
+          {modelCaption}
+        </div>
         <GapNote>
           A verified credit view is unavailable for this run. Each module's findings are under
           Modules.
@@ -496,7 +501,6 @@ function CallTile({
     // No `self-start`: a call shorter than the trust column ends level with it, its foot at the foot.
     <Tile span={8} label="The call" className="gap-7">
       <div className="flex flex-col gap-6">
-        {modelCaption}
         {previewLead && (
           <p className="text-caption text-gap-text">
             Retained fundamental credit assessment · Unverified test preview.
@@ -504,18 +508,23 @@ function CallTile({
         )}
         <div className="flex flex-col gap-3">
           <div data-trace-item className="flex flex-col gap-3">
-            {/* One line names the tile and the passage, with the passage's trace at its right. */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-                <h3 className="text-small font-medium text-text-small-strong">The call · {name}</h3>
-                <span className="text-caption text-text-small-strong">{heading}</span>
+            <div className="flex flex-col gap-1">
+              {/* Keep the trace control beside the passage heading. */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <h3 className="text-small font-medium text-text-small-strong">
+                    The call · {name}
+                  </h3>
+                  <span className="text-caption text-text-small-strong">{heading}</span>
+                </div>
+                <Source
+                  run={run}
+                  entry={lead}
+                  line={first.line}
+                  name={`the ${heading.toLowerCase()}`}
+                />
               </div>
-              <Source
-                run={run}
-                entry={lead}
-                line={first.line}
-                name={`the ${heading.toLowerCase()}`}
-              />
+              {modelCaption}
             </div>
             <Sentence
               run={run}

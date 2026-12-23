@@ -135,14 +135,20 @@ function ComparisonLine({ comparison }: { comparison: Comparison }) {
   );
 }
 
-function LeadingSection({ leading, researchRun }: { leading: LeadingBlock; researchRun?: string }) {
+function LeadingSection({
+  leading,
+  researchIssuer,
+}: {
+  leading: LeadingBlock;
+  researchIssuer?: string;
+}) {
   const { leader, comparison, followers, withdrawn } = leading;
   const divider = "border-t border-border-subtle pt-3";
   const metaRow =
     "flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-normal text-text-small-strong";
   return (
     <div className="flex flex-col gap-3">
-      <DeskViewHero leading={leading} as="h4" researchRun={researchRun}>
+      <DeskViewHero leading={leading} as="h4" researchIssuer={researchIssuer}>
         {comparison === null ? null : <ComparisonLine comparison={comparison} />}
       </DeskViewHero>
       {followers.length === 0 ? null : (
@@ -178,11 +184,11 @@ function LeadingSection({ leading, researchRun }: { leading: LeadingBlock; resea
 function Content({
   reply,
   withdraw,
-  researchRun,
+  researchIssuer,
 }: {
   reply: InputsReply;
   withdraw: WithdrawControl;
-  researchRun?: string;
+  researchIssuer?: string;
 }) {
   const notes = [...reply.notes].sort(compareInputsDesc);
   const l = reply.leading;
@@ -193,7 +199,9 @@ function Content({
   }
   return (
     <div className="flex flex-col gap-4">
-      {leading === null ? null : <LeadingSection leading={leading} researchRun={researchRun} />}
+      {leading === null ? null : (
+        <LeadingSection leading={leading} researchIssuer={researchIssuer} />
+      )}
       {notes.length === 0 ? null : (
         <ul className="flex flex-col gap-3">
           {notes.map((note) => (
@@ -224,12 +232,13 @@ function Content({
 
 type AnalystViewRowProps = {
   folder: string;
+  issuer?: string;
   renderCall?: (hasDeskView: boolean) => ReactNode;
 };
 
 const skipAccount = () => Promise.resolve(null);
 
-function Block({ folder, renderCall }: AnalystViewRowProps) {
+function Block({ folder, issuer, renderCall }: AnalystViewRowProps) {
   const enabled = useIqInputs() === true;
   const load = useCallback(
     (signal: AbortSignal) => (enabled ? getInputs(folder, signal) : Promise.resolve(undefined)),
@@ -258,7 +267,7 @@ function Block({ folder, renderCall }: AnalystViewRowProps) {
   const viewer = account.value;
   const admin = viewer?.profile_type === "admin";
   const reply = inputs.error ? undefined : inputs.value;
-  const hasDeskView = enabled && reply?.leading?.leader != null;
+  const hasDeskView = enabled && inputs.value?.leading?.leader != null;
   const call = useMemo(() => renderCall?.(hasDeskView), [hasDeskView, renderCall]);
   const refresh = (outcome: Outcome) => {
     setNotice(outcome.kind === "stale" ? STALE_WRITE : null);
@@ -312,7 +321,7 @@ function Block({ folder, renderCall }: AnalystViewRowProps) {
     hasIqAccess(viewer, viewer.local ? "off" : admin ? "admin" : "other");
   const reviewedByMe = reply !== undefined && reply.reviewed.some((mark) => mark.mine);
   const analystTile = enabled ? (
-    <Tile span={12} head="small" label="Analyst view" title="Analyst view">
+    <Tile key="analyst" span={12} head="small" label="Analyst view" title="Analyst view">
       {inputs.error ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-small text-text-primary">Analyst views could not be loaded</p>
@@ -327,7 +336,7 @@ function Block({ folder, renderCall }: AnalystViewRowProps) {
           <Content
             reply={reply}
             withdraw={withdraw}
-            researchRun={canOpenNotes ? folder : undefined}
+            researchIssuer={canOpenNotes ? issuer : undefined}
           />
           {reply.canWrite || reply.canNote ? (
             <div className="flex flex-wrap gap-3">

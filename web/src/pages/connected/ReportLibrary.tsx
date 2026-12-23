@@ -444,7 +444,11 @@ const OverviewTiles = memo(function OverviewTiles({
   );
   return (
     <Bento animate={animate}>
-      {preview ? renderCall(false) : <AnalystViewRow folder={run.folder} renderCall={renderCall} />}
+      {preview ? (
+        renderCall(false)
+      ) : (
+        <AnalystViewRow folder={run.folder} issuer={run.issuer} renderCall={renderCall} />
+      )}
       <OverviewCreditGauges {...props} />
       <JudgementRow {...props} view={judgementView} />
       {structureInScope && <StructureRow {...props} />}
