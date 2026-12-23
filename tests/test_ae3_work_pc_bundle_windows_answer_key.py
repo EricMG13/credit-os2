@@ -455,7 +455,6 @@ def test_doctor_reports_each_check_as_pass_or_fail(
 # --- P2-18: the Windows workflow ------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-3 awaits P2-18")
 def test_windows_workflow_proves_the_unpacked_bundle() -> None:
     assert WORKFLOW.is_file()
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]

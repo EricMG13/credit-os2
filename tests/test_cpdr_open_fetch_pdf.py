@@ -82,16 +82,40 @@ def test_windows_pdf_setup_denial_precedes_parser(
     )
 
 
+def test_windows_cpu_limit_exit_codes_map_to_pdf_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pdf_extract, "_WINDOWS", True)
+    output = tmp_path / "absent.json"
+    timeout = pdf_extract.PdfExtractRefused(
+        "pdf_timeout", "pdf_timeout: PDF extractor exceeded CPU limit"
+    )
+    # Use literal OS statuses so the regression is independent of the production allowlist.
+    for code in (1816, 0xC0000044, -1073741756):
+        assert pdf_extract._map_result(code, output, 150, 100) == timeout, code
+    for code in (0, 1):
+        refused = pdf_extract._map_result(code, output, 150, 100)
+        assert isinstance(refused, pdf_extract.PdfExtractRefused)
+        assert refused.code == "pdf_unreadable"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="requires a native Windows kernel Job Object")
 @pytest.mark.parametrize(
-    ("work", "exit_code", "outcome"),
+    ("work", "cpu_limit_s", "expected_codes", "outcome"),
     [
-        ("while process_time() - started < 5: pass", 1816, "pdf_timeout"),
-        ("allocate()", 42, "pdf_memory_limit"),
+        # Allow time for the kernel's periodic CPU limit checks. On Windows,
+        # process_time() includes both user and kernel time.
+        (
+            "while process_time() - started < 20: sum(range(10_000))",
+            1,
+            pdf_extract.pdf_windows.CPU_LIMIT_EXITS,
+            "pdf_timeout",
+        ),
+        ("allocate()", 6, frozenset((42,)), "pdf_memory_limit"),
     ],
 )
 def test_windows_pdf_job_enforces_kernel_limits(
-    tmp_path: Path, work: str, exit_code: int, outcome: str
+    tmp_path: Path, work: str, cpu_limit_s: int, expected_codes: frozenset[int], outcome: str
 ) -> None:
     code = f"""
 from time import process_time
@@ -103,12 +127,12 @@ def allocate():
     except MemoryError:
         raise SystemExit(42)
 
-apply_job_limits(1 if {exit_code} == 1816 else 6, 48 * 1024 * 1024)
+apply_job_limits({cpu_limit_s}, 48 * 1024 * 1024)
 started = process_time()
 {work}
 """
-    done = subprocess.run([sys.executable, "-c", code], timeout=12, check=False)
-    assert done.returncode == exit_code
+    done = subprocess.run([sys.executable, "-c", code], timeout=30, check=False)
+    assert done.returncode in expected_codes
     refused = pdf_extract._map_result(done.returncode, tmp_path / "absent.json", 150, 100)
     assert isinstance(refused, pdf_extract.PdfExtractRefused)
     assert refused.code == outcome
