@@ -1084,9 +1084,17 @@ def test_credit_snapshot_downloads_for_an_admitted_finished_run(
     assert headers["Content-Disposition"] == (
         f'inline; filename="{built.case.issuer_id}-credit-snapshot-{built.case.as_of}.html"'
     )
-    assert headers["Content-Security-Policy"] == (
-        f"{credit_snapshot_html.STANDALONE_CSP}; frame-ancestors 'none'"
-    )
+    csp = headers["Content-Security-Policy"]
+    policy = csp.removesuffix("; frame-ancestors 'none'")
+    assert csp != policy
+    assert "connect-src 'self'" in policy
+    assert "'unsafe-inline'" not in policy
+    nonce = re.search(r"script-src 'nonce-([A-Za-z0-9_-]{32})'", policy)
+    assert nonce is not None
+    assert f"style-src 'nonce-{nonce[1]}'" in policy
+    assert f'<meta http-equiv="Content-Security-Policy" content="{policy}">'.encode() in body
+    assert f'<style nonce="{nonce[1]}">'.encode() in body
+    assert f'<script nonce="{nonce[1]}">'.encode() in body
     assert headers["X-Frame-Options"] == "DENY"
     assert headers["Cache-Control"] == "no-store"
     _parse_snapshot_html(body)
@@ -1106,6 +1114,10 @@ def test_credit_snapshot_download_query_makes_an_attachment(hosted: _Server, roo
         f'attachment; filename="{built.case.issuer_id}-credit-snapshot-{built.case.as_of}.html"'
     )
     assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert headers["Content-Security-Policy"] == (
+        f"{credit_snapshot_html.STANDALONE_CSP}; frame-ancestors 'none'"
+    )
+    assert b" nonce=" not in body
     _parse_snapshot_html(body)
 
 
@@ -1341,7 +1353,7 @@ def test_credit_snapshot_coalesces_concurrent_identical_requests_and_caches(
 
     monkeypatch.setattr(credit_snapshot_html, "html_bytes", counted_html_bytes)
 
-    path = SNAPSHOT_PATH.format(folder)
+    path = SNAPSHOT_PATH.format(folder) + "?download=1"
     with ThreadPoolExecutor(max_workers=10) as pool:
         results = list(pool.map(lambda _: _long_request(hosted, path), range(10)))
 
@@ -1383,7 +1395,7 @@ def test_credit_snapshot_cache_invalidates_on_portfolio_refresh_and_refuses_tamp
 
     monkeypatch.setattr(credit_snapshot_html, "html_bytes", counted_html_bytes)
 
-    path = SNAPSHOT_PATH.format(folder)
+    path = SNAPSHOT_PATH.format(folder) + "?download=1"
     status1, body1, _ = request(hosted, path)
     assert status1 == 200
     assert calls == 1
@@ -1434,7 +1446,7 @@ def test_credit_snapshot_singleflight_error_releases_waiters_and_lru_bounds_cach
 
     monkeypatch.setattr(credit_snapshot_html, "html_bytes", failing_html_bytes)
 
-    path = SNAPSHOT_PATH.format(folder)
+    path = SNAPSHOT_PATH.format(folder) + "?download=1"
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda _: request(hosted, path), range(4)))
 
