@@ -491,7 +491,6 @@ def test_p2_08_admin_projection_matches_the_frozen_fixture(app: App) -> None:
 # --- Sealed: P2-09, per-step holds and exact USD settlement ----------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-09")
 def test_p2_09_parent_hold_is_the_sum_of_its_active_steps_in_one_transaction(app: App) -> None:
     now = datetime.now(UTC)
     spend = Spend(call=lambda _model: Decimal("0.01"))
@@ -519,7 +518,6 @@ def test_p2_09_parent_hold_is_the_sum_of_its_active_steps_in_one_transaction(app
         assert db.execute("SELECT count(*) FROM holds").fetchone()[0] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-09")
 def test_p2_09_a_zero_dispatch_crash_releases_its_step_and_uses_no_budget(dirs: Dirs) -> None:
     now = datetime.now(UTC)
     chats, hold_id = _crash(dirs, _Seed("0.80", "saved", "held", "reserved", requests=0), now)
@@ -528,7 +526,6 @@ def test_p2_09_a_zero_dispatch_crash_releases_its_step_and_uses_no_budget(dirs: 
         assert _month_total(db, now) == 0
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-09")
 def test_p2_09_an_ambiguous_crash_keeps_the_reservation_and_the_observed_charge(dirs: Dirs) -> None:
     now, charge = datetime.now(UTC), Usage("req-1", Decimal("0.22"), 22_000_000_000, 10, 5, "stop")
     chats, hold_id = _crash(dirs, _Seed("1.20", "streaming", "held", "dispatched"), now, charge)
@@ -537,7 +534,6 @@ def test_p2_09_an_ambiguous_crash_keeps_the_reservation_and_the_observed_charge(
         assert _month_total(db, now) == Decimal("1.20")
 
 
-@pytest.mark.xfail(strict=True, reason="AE-2 awaits P2-09")
 def test_p2_09_an_unknown_step_settles_at_the_exact_usd_given(app: App) -> None:
     """No two-place percent of 1.20 is 0.37: 30.83% is 0.36996 and 30.84% is 0.37008."""
     now = datetime.now(UTC)

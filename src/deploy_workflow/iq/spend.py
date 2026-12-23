@@ -19,6 +19,7 @@ from typing import Any, Final, Literal, TypedDict, Unpack
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, holds
+from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.model import copilot
 from deploy_workflow.model.budget import BudgetError
 from deploy_workflow.model.copilot_adapter import _TOOL_FINISH
@@ -31,6 +32,7 @@ TOO_LONG = "too long for its model"
 _MAX_SQLITE_INTEGER = (1 << 63) - 1
 # Technical bound so money_text(limit) stays small while admitting large exact-math test budgets.
 _MAX_BUDGET_ADJUSTED = 200
+_MAX_SETTLEMENT_PLACES = 200
 _MONTH_RE = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 _UNKEYED_UNATTRIBUTED = "chat_unkeyed_unattributed"
 _LOG = logging.getLogger(__name__)
@@ -334,6 +336,30 @@ def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decim
     return _sum_money(Decimal(row[0]) for row in rows)
 
 
+def _step_settlement_total(db: sqlite3.Connection, message_id: int) -> Decimal:
+    """Sum each step's observed charge or largest exact Admin receipt, whichever is higher."""
+    if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
+        return Decimal(0)
+    rows = db.execute(
+        """SELECT s.id, s.observed_usd, a.settlement_usd_exact
+           FROM step_holds AS s
+           LEFT JOIN step_admin_settlements AS a ON a.step_hold_id = s.id
+           WHERE s.message_id = ? AND s.state <> 'released' ORDER BY s.id""",
+        (message_id,),
+    )
+    total = Decimal(0)
+    for _, receipts in groupby(rows, key=lambda row: row["id"]):
+        first = next(receipts)
+        observed = Decimal(first["observed_usd"] or "0")
+        exact = (
+            Decimal(row["settlement_usd_exact"])
+            for row in chain((first,), receipts)
+            if row["settlement_usd_exact"] is not None
+        )
+        total = _add_money(total, max(observed, max(exact, default=Decimal(0))))
+    return total
+
+
 def _admin_floor(db: sqlite3.Connection, hold_id: int) -> Decimal | None:
     """The largest Admin settlement figure of a hold, compared exactly (D1558)."""
     rows = db.execute("SELECT usd FROM admin_settlements WHERE hold_id = ?", (hold_id,))
@@ -392,6 +418,15 @@ def _has_recorded_usage(db: sqlite3.Connection, turn: sqlite3.Row) -> bool:
     return row is not None
 
 
+def _finish_steps(db: sqlite3.Connection, message_id: int, state: str, at: str) -> None:
+    if has_table(db, "step_holds"):
+        db.execute(
+            """UPDATE step_holds SET state = ?, updated_at = ?
+               WHERE message_id = ? AND state IN ('reserved', 'dispatched', 'unknown')""",
+            (state, at, message_id),
+        )
+
+
 def _settle_hold(
     db: sqlite3.Connection, turn: sqlite3.Row, at: str, *, forced: bool
 ) -> sqlite3.Row:
@@ -411,6 +446,7 @@ def _settle_hold(
            WHERE id = ? RETURNING *""",
         (state, amount, at if amount is not None else None, forced, turn["id"]),
     ).fetchone()
+    _finish_steps(db, turn["message_id"], state, at)
     return updated
 
 
@@ -428,6 +464,20 @@ def _check_settlement(hold_id: int, percent: Decimal, actor_id: int, reason: str
     # A technical bound, not a business limit: it keeps stored money text short.
     if percent.adjusted() > 5:
         raise ValueError("The percent is too large.")
+
+
+def _check_step_settlement(step_hold_id: int, usd: Decimal, actor_id: int, reason: str) -> None:
+    _check_ids(step_hold_id, actor_id, message="The step hold and actor ids must be integers.")
+    if not isinstance(usd, Decimal):
+        raise TypeError("The settlement must be a Decimal.")
+    if not usd.is_finite() or usd < 0:
+        raise ValueError("The settlement must be finite and non-negative.")
+    exponent = usd.as_tuple().exponent
+    # Bound the fixed-point expansion before formatting, without rounding the settlement.
+    if isinstance(exponent, int) and exponent < -_MAX_SETTLEMENT_PLACES:
+        raise ValueError("The settlement has too many decimal places.")
+    if not isinstance(reason, str) or not reason.strip() or "\x00" in reason or len(reason) > 500:
+        raise ValueError("A settlement reason of 1 to 500 characters is required.")
 
 
 def _percent_text(hundredths: int) -> str:
@@ -466,6 +516,31 @@ def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> s
         (session_id, generation),
     ).fetchone()
     return row
+
+
+def _record_step_usage(
+    db: sqlite3.Connection, target: sqlite3.Row, amount: Decimal | None, at: str
+) -> None:
+    if not has_table(db, "step_holds"):
+        return
+    # An unreadable event can reopen a settlement, or a late event can expose a released hold.
+    previous = target["hold_state"]
+    reopened = previous in ("settled", "released")
+    step = db.execute(
+        """SELECT id, state, observed_usd FROM step_holds
+           WHERE message_id = ? AND (state IN ('reserved', 'dispatched', 'unknown') OR state = ?)
+           ORDER BY step_index DESC LIMIT 1""",
+        (target["message_id"], previous if reopened else None),
+    ).fetchone()
+    if step is None:
+        return
+    observed = step["observed_usd"]
+    if amount is not None:
+        observed = money_text(_add_money(Decimal(observed or "0"), amount))
+    db.execute(
+        "UPDATE step_holds SET state = ?, observed_usd = ?, updated_at = ? WHERE id = ?",
+        ("unknown" if reopened else step["state"], observed, at, step["id"]),
+    )
 
 
 def _sqlite_token_count(count: int | None) -> int | None:
@@ -563,7 +638,9 @@ def _insert_hold(
     settings: Settings,
     sizing: tuple[str, int, Decimal],
 ) -> Hold:
-    month, context_tokens, amount = sizing
+    at, context_tokens, amount = sizing
+    month = at[:7]
+    usd = money_text(amount)
     (hold_id,) = db.execute(
         """INSERT INTO holds (account_id, message_id, month, model, cap, allowance,
                               context_tokens, usd, state)
@@ -576,10 +653,18 @@ def _insert_hold(
             settings.cap,
             settings.allowance,
             context_tokens,
-            money_text(amount),
+            usd,
         ),
     ).fetchone()
     db.execute("UPDATE messages SET hold_id = ? WHERE id = ?", (hold_id, message_id))
+    if has_table(db, "step_holds"):
+        db.execute(
+            """INSERT INTO step_holds
+                   (message_id, step_index, reserved_usd, observed_usd, state,
+                    created_at, updated_at)
+               VALUES (?, 1, ?, NULL, 'reserved', ?, ?)""",
+            (message_id, usd, at, at),
+        )
     return Hold(
         id=hold_id,
         account_id=current.owner_id,
@@ -714,15 +799,19 @@ class Spend:
 
     def cumulative(self, db: sqlite3.Connection, hold_id: int) -> Decimal:
         """Read the hold's charge total, including its late postings."""
-        row = db.execute("SELECT settled_usd FROM holds WHERE id = ?", (hold_id,)).fetchone()
+        row = db.execute(
+            "SELECT settled_usd, message_id, state FROM holds WHERE id = ?", (hold_id,)
+        ).fetchone()
         if row is None:
             raise chat.Missing("Hold not found.")
-        # A settled hold's own figure governs; an unknown one keeps the Admin's largest figure.
+        # A settled hold's own figure governs; an unknown one keeps its settlement floor.
         if row["settled_usd"] is not None:
             settled = Decimal(row["settled_usd"])
         else:
             admin = _admin_floor(db, hold_id)
-            settled = admin if admin is not None else Decimal(0)
+            settled = admin or Decimal(0)
+            if row["state"] == "unknown":
+                settled = max(settled, _step_settlement_total(db, row["message_id"]))
         early = _charge_amount(db, hold_id, late=False)
         return _add_money(max(settled, early), _charge_amount(db, hold_id, late=True))
 
@@ -782,6 +871,8 @@ class Spend:
                 "UPDATE holds SET state = 'unknown', settled_usd = NULL WHERE id = ?",
                 (target["id"],),
             )
+        if (priced and not late) or reopen or restore:
+            _record_step_usage(db, target, usage.usd if priced else None, at)
         self._check_charge(db, target, at, (month, before))
         if reopen:
             return "reopened"
@@ -867,22 +958,86 @@ class Spend:
             amount = _exact_share(Decimal(row["usd"]), percent)
             # The hold keeps its largest Admin figure as its floor, settled or not (D1558).
             earlier = _admin_floor(db, hold_id)
-            floor = amount if earlier is None else max(amount, earlier)
+            step_total = _step_settlement_total(db, row["message_id"])
+            floor = max(amount, earlier or Decimal(0), step_total)
             db.execute(
                 """INSERT INTO admin_settlements (hold_id, percent, usd, actor_id, reason, at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (hold_id, money_text(percent), money_text(amount), actor_id, reason, at),
             )
-            updated: sqlite3.Row = db.execute(
-                """UPDATE holds
-                   SET state = 'settled', settled_usd = ?,
-                       first_settled_at = coalesce(first_settled_at, ?)
-                   WHERE id = ? RETURNING *""",
-                (money_text(floor), at, hold_id),
+            _finish_steps(db, row["message_id"], "settled", at)
+            return self._settle_admin_parent(db, hold_id, floor, at)
+
+    def admin_settle_step(  # noqa: PLR0913 - signature fixed by the AE-2 contract
+        self,
+        db: sqlite3.Connection,
+        step_hold_id: int,
+        usd: Decimal,
+        *,
+        actor_id: int,
+        reason: str,
+        now: datetime,
+    ) -> Hold:
+        """Append an exact USD decision and settle the parent once every step is resolved."""
+        _check_step_settlement(step_hold_id, usd, actor_id, reason)
+        at = utc_text(now)
+        with chat._savepoint(db):
+            if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
+                raise chat.Missing("Step hold not found.")
+            step = db.execute("SELECT * FROM step_holds WHERE id = ?", (step_hold_id,)).fetchone()
+            if step is None:
+                raise chat.Missing("Step hold not found.")
+            parent = db.execute(
+                "SELECT * FROM holds WHERE message_id = ?", (step["message_id"],)
             ).fetchone()
-            # A settlement checks its month afresh, as an ordinary one does (X-18(a)).
-            self._check_charge(db, updated, at, (updated["month"], None))
-            return _hold(updated)
+            if parent is None:
+                raise chat.Missing("Hold not found.")
+            if step["state"] != "unknown" or parent["state"] != "unknown":
+                raise ValueError("Only an unknown step hold can be settled by the Admin.")
+            if usd > Decimal(step["reserved_usd"]):
+                raise ValueError("The settlement exceeds the step reservation.")
+            if step["observed_usd"] is not None and usd < Decimal(step["observed_usd"]):
+                raise ValueError("The settlement is below the charges seen.")
+            db.execute(
+                """INSERT INTO step_admin_settlements
+                       (step_hold_id, settlement_usd_exact, actor_id, reason, settled_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (step_hold_id, money_text(usd.copy_abs()), actor_id, reason, at),
+            )
+            db.execute(
+                "UPDATE step_holds SET state = 'settled', updated_at = ? WHERE id = ?",
+                (at, step_hold_id),
+            )
+            return self._settle_resolved_steps(db, parent, at)
+
+    def _settle_resolved_steps(self, db: sqlite3.Connection, parent: sqlite3.Row, at: str) -> Hold:
+        message_id, hold_id = parent["message_id"], parent["id"]
+        unresolved = db.execute(
+            """SELECT 1 FROM step_holds WHERE message_id = ?
+               AND state IN ('reserved', 'dispatched', 'unknown') LIMIT 1""",
+            (message_id,),
+        ).fetchone()
+        if unresolved is not None:
+            return _hold(parent)
+        amount = max(
+            _step_settlement_total(db, message_id),
+            _admin_floor(db, hold_id) or Decimal(0),
+            _charge_amount(db, hold_id, late=False),
+        )
+        return self._settle_admin_parent(db, hold_id, amount, at)
+
+    def _settle_admin_parent(
+        self, db: sqlite3.Connection, hold_id: int, amount: Decimal, at: str
+    ) -> Hold:
+        updated: sqlite3.Row = db.execute(
+            """UPDATE holds SET state = 'settled', settled_usd = ?,
+                   first_settled_at = coalesce(first_settled_at, ?)
+               WHERE id = ? RETURNING *""",
+            (money_text(amount), at, hold_id),
+        ).fetchone()
+        # A settlement checks its month afresh, as an ordinary one does (X-18(a)).
+        self._check_charge(db, updated, at, (updated["month"], None))
+        return _hold(updated)
 
     def open_stops(self, db: sqlite3.Connection, account_id: int | None = None) -> tuple[Stop, ...]:
         rows = db.execute(
@@ -1034,7 +1189,8 @@ class Spend:
             analyst, answer = chat.refuse_turn(db, current, text=text, cause=TOO_LONG, now=now)
             return Refused(analyst, answer, 413, TOO_LONG)
 
-        month = month_of(now)
+        at = utc_text(now)
+        month = at[:7]
         cause = self._budget_refusal(db, current.owner_id, month, amount)
         if cause is not None:
             analyst, answer = chat.refuse_turn(db, current, text=text, cause=cause, now=now)
@@ -1056,7 +1212,7 @@ class Spend:
                     (json.dumps(list(checked_flags)), analyst.id),
                 )
                 analyst = replace(analyst, flags=checked_flags)
-            hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
+            hold = _insert_hold(db, current, answer.id, settings, (at, context_tokens, amount))
             return Sent(analyst, replace(answer, hold_id=hold.id), hold)
 
     def reserve_summary(
@@ -1092,7 +1248,8 @@ class Spend:
 
         settings = self.settings(db)
         amount = holds.hold(current.model, settings.cap, settings.allowance, call=self._call)
-        month = month_of(now)
+        at = utc_text(now)
+        month = at[:7]
         cause = self._budget_refusal(db, current.owner_id, month, amount)
         if cause is not None:
             return SummaryRefused(cause)
@@ -1108,7 +1265,7 @@ class Spend:
                 now=now,
                 context_bytes_delta=turn_bytes,
             )
-            hold = _insert_hold(db, current, answer.id, settings, (month, context_tokens, amount))
+            hold = _insert_hold(db, current, answer.id, settings, (at, context_tokens, amount))
             return Summary(prompt, replace(answer, hold_id=hold.id), hold)
 
     def finish(  # noqa: PLR0913 - signature fixed by plan Task 17
