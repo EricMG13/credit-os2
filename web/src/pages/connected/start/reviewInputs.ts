@@ -5,6 +5,9 @@ import {
   ATTACHMENTS,
   choiceLabel,
   CONTEXT_DETAILS,
+  DEAL_STAGE,
+  DEAL_STAGES,
+  isDealStage,
   ISSUER_DETAILS,
   ISSUER_LIST_BOXES,
   ISSUER_TEXT_BOXES,
@@ -13,6 +16,7 @@ import {
   LOANS_TITLE,
   SECTOR_L1,
   SECTOR_L2,
+  type DealStage,
 } from "./plain";
 import { sponsorNames } from "./sector";
 import { CONTEXT_ROW_KINDS, ROW_SPECS, text, type Row, type RowField, type RowKind } from "./rows";
@@ -146,18 +150,25 @@ export function issuerDetails({ identity }: Context): InputGroup {
   };
 }
 
-/** The Context details sections; a new issue's boxes only for a new issue, or when filled. */
+/** Facilities stay required until the analyst states a pre-launch or marketed stage. */
+export function requiresDealTerms(runType: string | undefined, stage?: DealStage) {
+  return runType === "primary" && stage !== "pre_launch" && stage !== "marketed";
+}
+
+/** The stated stage and context rows, with new-issue fields shown when relevant or filled. */
 export function contextDetails(context: Context): InputGroup {
-  const primary = context.run.run_type === "primary";
+  const { run } = context;
+  const primary = run.run_type === "primary";
+  const stage = "deal_stage" in run && isDealStage(run.deal_stage) ? run.deal_stage : undefined;
   return {
     title: CONTEXT_DETAILS,
-    facts: [],
+    facts: stage ? [[DEAL_STAGE, DEAL_STAGES[stage]]] : [],
     groups: CONTEXT_ROW_KINDS.map((kind) =>
       rowSection(
         kind,
         context[kind],
         (item, row) => primary || !item.primaryOnly || !isBlank(row[item.key]),
-        context.run.pathway,
+        run.pathway,
       ),
     ),
   };
