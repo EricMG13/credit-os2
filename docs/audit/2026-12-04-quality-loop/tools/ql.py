@@ -493,7 +493,7 @@ class Module:
         """Whether dispatch matches this prefix and then strips it to read the path tail."""
         if (name := self.constant(node)) is None:
             return False
-        operations = set()
+        operations: set[str] = set()
         for use in self.uses(name):
             call = self.parents[use]
             if (

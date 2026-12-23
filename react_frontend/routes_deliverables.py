@@ -294,6 +294,10 @@ def _reports_reply(layout: Layout, path: str) -> http_base.Reply:
 
 
 def _source_reply(layout: Layout, url: SplitResult) -> http_base.Reply:
+    return _source_get_reply(layout, url)
+
+
+def _source_get_reply(layout: Layout, url: SplitResult) -> http_base.Reply:
     match = sources.ADDRESS.fullmatch(url.path)
     if match is None:
         raise http_base.refuse(404, "source unavailable")

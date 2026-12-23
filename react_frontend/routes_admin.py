@@ -88,7 +88,9 @@ def _sanitized_activity_js(reply: http_base.Reply) -> http_base.Reply:
     """Serve /activity.js with cost keys stripped, failing closed on non-standard payloads."""
     body = _strip_activity_js_payload(reply.body) if isinstance(reply.body, bytes) else None
     if body is None:
-        logging.getLogger("react_frontend").warning("non-standard activity.js sanitized fail-closed")
+        logging.getLogger("react_frontend").warning(
+            "non-standard activity.js sanitized fail-closed"
+        )
         body = b'window.RUN_ACTIVITY={"runs":[]};\n'
     return http_base.Reply(reply.status, body, reply.headers)
 

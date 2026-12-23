@@ -31,6 +31,7 @@ from deploy_workflow.run_start import service
                 "_report_request",
                 "_reports_reply",
                 "_scope_query",
+                "_source_reply",
                 "_strip_snapshot_costs",
                 "_visible_publication",
                 "_visible_scope",
@@ -82,6 +83,11 @@ def test_domain_dispatch_imports_and_reexports(domain: str, entry_points: tuple[
 def test_moved_http_routes_keep_get_anchors() -> None:
     rows, problems = ql.anchors(ql.Repo(REPO))
     assert problems == []
+    anchors = {row["anchor"] for row in rows}
+    source_path = "/connected/sources/([^/]+)/([0-9a-f]{64})/([^/]+)"
+    assert f"http:GET {source_path}" in anchors
+    assert f"http:ANY {source_path}" not in anchors
+
     for domain, paths in {
         "admin": ("/auth/me",),
         "coverage": ("/connected/library", "/connected/library/evidence"),
