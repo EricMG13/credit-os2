@@ -1530,8 +1530,12 @@ def test_m2_stage_live_sources_mirrors_cpos_launch_ignore_rules(
     assert seen_converted == ["valid.pdf"]
 
 
+@pytest.mark.parametrize(
+    "settled_usd",
+    [pytest.param("22.00", id="three-dollars-left"), pytest.param("24.50", id="fifty-cents-left")],
+)
 def test_m3_live_trial_cap_insufficient_for_hold_halts_cleanly_on_arm2_plus(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settled_usd: str
 ) -> None:
     ctx_path, sources, _ = _setup_live_gate_env(tmp_path, monkeypatch)
     ruling = tmp_path / "ruling_sol.md"
@@ -1547,18 +1551,17 @@ def test_m3_live_trial_cap_insufficient_for_hold_halts_cleanly_on_arm2_plus(
         ),
     )
 
-    def spend_22(manifest: Path, directory: Path, **_kwargs: Any) -> Path:
+    def record_spend(manifest: Path, directory: Path, **_kwargs: Any) -> Path:
         live_dir = directory / "live"
         live_dir.mkdir(parents=True, exist_ok=True)
         (live_dir / "calls.jsonl").write_text(
-            json.dumps({"settled_usd": "22.00", "cost_status": "billed"}) + "\n",
+            json.dumps({"settled_usd": settled_usd, "cost_status": "billed"}) + "\n",
             encoding="utf-8",
         )
         return manifest
 
-    # Arm 1 spends $22.00 of $25.00 trial_cap -> remaining $3.00 < sol-medium single-call hold
     out_dir = tmp_path / "out_hold_halt"
-    with patch.object(cpos, "run_live_handoffs", side_effect=spend_22):
+    with patch.object(cpos, "run_live_handoffs", side_effect=record_spend):
         rc = ocr_benchmark.main(
             [
                 "live",

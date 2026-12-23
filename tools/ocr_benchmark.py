@@ -979,7 +979,11 @@ def run_live_benchmark(opts: LiveOptions) -> dict[str, Any]:
                 prior=opts.prior,
             )
         except LaunchRefused as exc:
-            if trial_cap is not None and completed_arms and "call holds up to USD" in str(exc):
+            if (
+                trial_cap is not None
+                and completed_arms
+                and (arm_cap < 1 or "call holds up to USD" in str(exc))
+            ):
                 halted_reason = "trial_cap_insufficient_for_hold"
                 break
             raise
