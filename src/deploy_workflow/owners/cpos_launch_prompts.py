@@ -1,6 +1,6 @@
-"""The fixed text of a module's instructions: the reader and voice rules, the transport,
-routing and per-module blocks, and the report selectors. Moved from ``cpos_launch``; the
-launcher re-exports every name.
+"""The fixed text of a module's instructions: reader and voice rules, transport,
+routing, per-module blocks, and report selectors. The launcher re-exports the
+blocks it uses.
 """
 
 import functools
@@ -38,7 +38,13 @@ from deploy_workflow.owners.cpos_launch_tables import (
     _owner_table,
 )
 
-__all__ = ["METHOD_MARK"]
+__all__ = [
+    "METHOD_MARK",
+    "PRIMARY_EVIDENCE_RUBRIC",
+    "READINESS_BLOCKERS_RULE",
+    "TAX_WC_SEPARATION_RULE",
+    "readiness_blockers_block",
+]
 
 # The user's Microsoft 365 Copilot custom instruction (supplied 2026-11-05, every clause kept),
 # plus the one line the 2026-11-11 ruling (decision 8) adds: a persona that applies to every module.
@@ -272,6 +278,59 @@ CONFIDENCE_RULE = (
     "is a data section, not sentence text. A blocked module writes one row in it instead, "
     "`| Not assessable | Not supplied: <reason> |`, and no score is computed.\n\n"
 )
+
+# Added to CP-0 through CP-7 handoff prompts when the launcher enables the Trust Strip contract.
+READINESS_BLOCKERS_RULE = (
+    "Write `readiness_blockers` once at the top level of the handoff's YAML front matter, "
+    "even if the module stops at its gate. Use a single-line JSON array as shown here.\n"
+    '`readiness_blockers: [{"id": "<stable-id>", "item": "<reader-facing decision dependency>", '
+    '"severity": "blocking", "module": "<your module ID>", "locator": "<evidence locator>"}]`. '
+    "Use the same ID for the same dependency across handoffs. Use your exact module ID and an "
+    "evidence locator, or an empty locator if none is available. Use `blocking` when missing "
+    "solvency evidence (financials or capital structure) or an unresolved critical "
+    "contradiction prevents a decision. Use `conditional` when a pending item qualifies a "
+    "decision, including material evidence expected but not yet due. If no item affects the "
+    "decision, write `readiness_blockers: []`.\n\n"
+)
+
+PRIMARY_EVIDENCE_RUBRIC = (
+    "When assessing grounding, record expected not-yet-due items as `expected_absences` "
+    "without penalty. "
+    "Exclude them and `insufficient_info_disclosures` from assessable claims. Keep these "
+    "separate from `critical_errors` and `material_analytical_errors`. Judge affirmative "
+    "claims against the evidence even if a limitation is disclosed. When `legal_documents` is "
+    "`summary_terms`, use Provisional Terms for legal analysis. Cite supported terms, identify "
+    "what is pending and never claim enforceable covenant headroom from preliminary terms.\n\n"
+)
+
+_EXPECTED_ABSENCES_BY_STAGE = {
+    "pre_launch": (
+        "At pre-launch, the executed credit agreement, final offering memorandum or indenture, "
+        "final pricing and compliance certificate can still be pending.\n\n"
+    ),
+    "marketed": (
+        'Marketed examples include "Executed credit agreement pending" (or indenture), '
+        '"Final pricing pending" and the post-close compliance certificate.\n\n'
+    ),
+    "priced": (
+        "After pricing, the executed credit agreement may still be pending before funding, "
+        "as may the first compliance certificate. Final pricing is due.\n\n"
+    ),
+    "executed": (
+        "The first post-close compliance certificate can still be pending less than 90 days "
+        "after close.\n\n"
+    ),
+}
+
+
+def readiness_blockers_block(
+    deal_stage: str = "secondary", legal_documents: str = "executed"
+) -> str:
+    """Compose the handoff instructions for the run's stage and legal evidence."""
+    stage_guidance = _EXPECTED_ABSENCES_BY_STAGE.get(deal_stage, "")
+    if stage_guidance or legal_documents == "summary_terms":
+        return READINESS_BLOCKERS_RULE + PRIMARY_EVIDENCE_RUBRIC + stage_guidance
+    return READINESS_BLOCKERS_RULE
 
 
 # Every module (owner, 2026-11-10, "Fix all"). Retained run cpos-tdg-sol-medium-all-001 and the
@@ -601,6 +660,16 @@ FACILITY_TREATMENT_RULE = (
     "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
     "counts it, state that operand missing."
 )
+# For CP-1, CP-2 and CP-MODEL forecast tables after the separated driver contract is enabled.
+TAX_WC_SEPARATION_RULE = (
+    "Report Cash tax and Working capital on separate forecast rows for each case and period. "
+    "Use the same currency, scale and outflow sign convention for both. For legacy three-year "
+    "runs, reconcile `tax_wc = cash_tax + working_capital` exactly before rounding. Retain a "
+    "reported combined amount and do not infer either component from it alone. Mark unsupported "
+    "amounts missing, with a reason, and use zero only when supported. Give the fiscal-year-end "
+    "month when known and preserve actual period dates for non-calendar fiscal years.\n\n"
+)
+
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
     "This is a list with exactly one entry per fiscal year of each case used: `REFERENCE` "
