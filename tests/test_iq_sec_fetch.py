@@ -7,17 +7,26 @@ import json
 import os
 import sqlite3
 import stat
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 from iq_1b_fixtures import add_session, iq_db, sid
 from public_filings_fixtures import CONTACT, Pace, Reply, Sec, ok, set_contact
 
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import outbound, sec_fetch
+from deploy_workflow.iq import (
+    chat_schema,
+    notes_schema,
+    outbound,
+    outbound_policy,
+    sdk_config,
+    sec_fetch,
+    thesis,
+)
 from deploy_workflow.public_origin import Origin
 from deploy_workflow.run_start import public_sources, submissions
 from deploy_workflow.signal import fetch
@@ -89,7 +98,7 @@ def case(tmp_path, offline):
     desk = public_sources.Desk(tmp_path, wiring)
     db_path = tmp_path / "iq.db"
     with iq_db(db_path) as db:
-        session_id = add_session(db, sid(1), label="private")
+        session_id = add_session(db, sid(1), label="public")
         db.commit()
         into = sec_fetch.Into(
             db,
@@ -112,7 +121,7 @@ def test_1b_2_every_request_is_built_from_the_ask(case):
             "Accept-Encoding": "identity",
             "Connection": "close",
         }
-    assert case.into.db.execute("SELECT label FROM sessions").fetchone()[0] == "private"
+    assert case.into.db.execute("SELECT label FROM sessions").fetchone()[0] == "public"
 
 
 def test_1b_2_a_document_the_index_does_not_list_is_never_requested(case):
@@ -131,8 +140,8 @@ def test_1b_2_a_free_text_argument_is_refused_before_any_request(case):
             case.call(arguments, key=key)
     rows = case.into.db.execute("SELECT call_key, label, outcome FROM outbound_log ORDER BY id")
     assert [tuple(row) for row in rows] == [
-        ("note", "private", "free_text"),
-        ("path", "private", "bad_ask"),
+        ("note", "public", "free_text"),
+        ("path", "public", "bad_ask"),
     ]
     assert case.sec.requests == []
 
@@ -165,8 +174,8 @@ def test_the_default_connector_is_signals_pinned_one(case, monkeypatch):
     assert case.sec.requests == []
 
 
-def test_1b_2_the_fetch_is_not_a_model_tool():
-    assert "sec_fetch" not in outbound.HOST_TOOLS
+def test_1b_2_the_host_tool_handler_stays_isolated():
+    assert "sec_fetch" in outbound.HOST_TOOLS
     root = Path(__file__).resolve().parents[1]
     folders = (root / "src/deploy_workflow/iq", root / "react_frontend")
     for folder in folders:
@@ -181,23 +190,119 @@ def test_1b_2_the_fetch_is_not_a_model_tool():
                     assert '"sec_fetch"' not in source and "'sec_fetch'" not in source, path
 
 
-@pytest.mark.parametrize("label", ["public", "private"])
-def test_1b_3_the_row_is_committed_before_the_first_request(case, label):
-    case.into.db.execute("UPDATE sessions SET label = ? WHERE id = ?", (label, sid(1)))
-    case.into.db.commit()
-
+def test_1b_3_the_row_is_committed_before_the_first_request(case):
     def connect_with_audit(target):
         with closing(sqlite3.connect(case.db_path)) as db:
             row = db.execute(
                 "SELECT session_id, label, tool, query, outcome, shown FROM outbound_log"
             ).fetchone()
-            assert row == (sid(1), label, "sec_fetch", AUDIT_ASK, "allowed", NOTICE)
+            assert row == (sid(1), "public", "sec_fetch", AUDIT_ASK, "allowed", NOTICE)
             assert db.execute("SELECT sentence FROM outbound_notice").fetchone() == (NOTICE,)
         return case.sec(target)
 
     case.desk.wiring = replace(case.desk.wiring, connect=connect_with_audit)
     case.call()
     assert case.sec.paths() == [LIST[1], INDEX[1], DOCUMENT[1]]
+
+
+def test_a_private_session_cannot_fetch(case: Case) -> None:
+    db = case.into.db
+    with db:
+        db.execute("UPDATE sessions SET label = 'private' WHERE id = ?", (sid(1),))
+
+    with pytest.raises(outbound.OutboundRefused, match="^private_session$"):
+        case.call()
+    assert case.sec.requests == []
+
+
+def test_sdk_reads_policy_and_audits_in_one_immediate_transaction(
+    case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = case.into.db
+    statements: list[str] = []
+    monkeypatch.setattr(sdk_config.install, "connect", lambda _path: nullcontext(db))
+
+    def policy_for(conn: sqlite3.Connection, session_id: str) -> outbound.Policy:
+        assert conn is db and session_id == sid(1) and conn.in_transaction
+        statements.append("policy")
+        return case.into.policy
+
+    deps = sdk_config.HookDeps(case.db_path, frozenset({"sec_fetch"}), policy_for, lambda: NOW)
+    call = {"toolName": "sec_fetch", "toolArgs": ASK | {"note": "extra text"}}
+    db.set_trace_callback(statements.append)
+    try:
+        assert sdk_config.pre_tool_guard(deps, sid(1), 7, call) == {"permissionDecision": "deny"}
+    finally:
+        db.set_trace_callback(None)
+
+    boundaries = {"BEGIN", "BEGIN IMMEDIATE", "policy", "ROLLBACK", "COMMIT"}
+    assert [sql for sql in statements if sql in boundaries] == [
+        "BEGIN IMMEDIATE",
+        "policy",
+        "COMMIT",
+    ]
+    after_policy = statements[statements.index("policy") + 1 : statements.index("COMMIT")]
+    assert any(sql.startswith("INSERT INTO outbound_log ") for sql in after_policy)
+    assert db.execute("SELECT outcome FROM outbound_log").fetchone()[0] == "free_text"
+
+
+@pytest.mark.parametrize(
+    ("status", "before", "after"),
+    [
+        (None, "file_scan_unreadable", None),
+        ("partial_ocr", "file_scan_partial_ocr", None),
+        ("marker_hit", "mnpi_marker_hit", "mnpi_marker_hit"),
+    ],
+)
+def test_note_lock_after_replacing_an_attachment(
+    case: Case, status: str | None, before: str, after: str | None
+) -> None:
+    db = case.into.db
+    stamp = NOW.isoformat()
+    with db:
+        db.execute(next(sql for sql in chat_schema.DDL if sql.startswith("CREATE TABLE files")))
+        db.execute(thesis.DDL[0])
+        for sql in notes_schema.DDL:
+            db.execute(sql)
+        db.execute(
+            "INSERT INTO ideas VALUES (1, 1, 'Example', '[]', 'draft', 1, ?, ?)", (stamp, stamp)
+        )
+        db.execute(
+            "INSERT INTO research_notes "
+            "(idea_id, note_kind, mnpi_label, owner_id, status, created_at, updated_at) "
+            "VALUES (1, 'note', 'public', 1, 'draft', ?, ?)",
+            (stamp, stamp),
+        )
+        add_session(db, sid(2))
+        db.execute("UPDATE sessions SET idea_id = 1")
+        db.execute(
+            "INSERT INTO files VALUES (1, ?, 'scan.pdf', ?, 1, 'public', NULL, 'attached')",
+            (sid(2), SHA),
+        )
+        if status is not None:
+            markers = '["CONFIDENTIAL"]' if status == "marker_hit" else "[]"
+            db.execute(
+                "INSERT INTO note_file_scans VALUES (1, 1, ?, ?, NULL, NULL, ?)",
+                (status, markers, stamp),
+            )
+
+    assert outbound_policy.policy_for(db, sid(1)).deny_reason == before
+    with db:
+        db.execute("UPDATE files SET state = 'replaced' WHERE id = 1")
+        db.execute(
+            "INSERT INTO files VALUES (2, ?, 'replacement.pdf', ?, 1, 'public', 1, 'attached')",
+            (sid(2), SHA),
+        )
+        db.execute(
+            "INSERT INTO note_file_scans VALUES (2, 1, 'clean', '[]', NULL, NULL, ?)", (stamp,)
+        )
+
+    assert outbound_policy.policy_for(db, sid(1)).deny_reason == after
+
+
+def test_a_policy_denial_reason_must_be_text() -> None:
+    with pytest.raises((TypeError, ValueError), match="deny_reason"):
+        outbound.Policy(outbound.Guard(), None, deny_reason=cast(str, 1))
 
 
 @pytest.mark.parametrize("failure", ["resolver", "timeout", "media", "contact"])

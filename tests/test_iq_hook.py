@@ -10,11 +10,11 @@ from dataclasses import replace
 import pytest
 from iq_1b_fixtures import add_session, iq_db, sid
 from test_iq_authorise import NOW, POLICY, UNENCODABLE, _nested_list, _notices, _notify, _rows
-from test_iq_outbound import MALFORMED, MCP, SEARCH, UNKNOWN
+from test_iq_outbound import MALFORMED, MCP, SEARCH, SEC, UNKNOWN
 
 from deploy_workflow.iq.outbound import Call, Guard, Policy, Turn, hook_decision
 
-REGISTERED = frozenset({"web_search", "mcp_tools", "mcp_call", "find_issuer"})
+REGISTERED = frozenset({"web_search", "sec_fetch", "mcp_tools", "mcp_call", "find_issuer"})
 
 
 @pytest.fixture
@@ -203,7 +203,8 @@ def test_hook_decision(store):
     assert _hook(db, search, "private", session=2) == "deny"
     leak = replace(search, arguments={"query": "desk@example.test"})
     assert _hook(db, leak, "leak") == "deny"
-    assert _hook(db, Call("sec_fetch", {}, REGISTERED), "sec") == "deny"
+    assert _hook(db, Call("sec_fetch", SEC, REGISTERED), "sec-private", session=2) == "deny"
+    assert _hook(db, Call("sec_fetch", {}, REGISTERED), "sec-malformed") == "deny"
     unregistered = replace(search, registered=frozenset())
     assert _hook(db, unregistered, "unknown") == "deny"
     assert _hook(db, unregistered, "unknown") == "deny"
@@ -213,7 +214,8 @@ def test_hook_decision(store):
     assert [(row["call_key"], row["tool_name"], row["outcome"]) for row in _rows(db)] == [
         ("private", "web_search", "private_session"),
         ("leak", "web_search", "leak:blocked_email_address"),
-        ("sec", "sec_fetch", "unknown_tool"),
+        ("sec-private", "sec_fetch", "private_session"),
+        ("sec-malformed", "sec_fetch", "bad_ask"),
         ("unknown", "web_search", "unknown_tool"),
         ("malformed", "web_search", "bad_ask"),
         ("invalid-inbound", "find_issuer", "bad_ask"),

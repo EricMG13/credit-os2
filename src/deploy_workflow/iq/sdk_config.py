@@ -32,7 +32,7 @@ FORBIDDEN_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 _LOG = logging.getLogger(__name__)
-PolicyFor = Callable[[sqlite3.Connection, str], outbound.Policy]
+PolicyFor = outbound.PolicyFor
 
 
 @dataclass(frozen=True)
@@ -130,15 +130,6 @@ def _extract_call(data: object) -> tuple[str, object, bool] | None:
     return tool_name, data.get("toolArgs"), "toolArgs" in data
 
 
-def _read_policy(db: sqlite3.Connection, policy_for: PolicyFor, session_id: str) -> outbound.Policy:
-    db.execute("BEGIN")
-    try:
-        return policy_for(db, session_id)
-    finally:
-        if db.in_transaction:
-            db.execute("ROLLBACK")
-
-
 def _has_outbound_log(db: sqlite3.Connection) -> bool:
     row = db.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'outbound_log'"
@@ -154,14 +145,7 @@ def _decide_in_db(
     *,
     has_args: bool,
 ) -> dict[str, str] | None:
-    if deps.policy_for is not None:
-        policy = _read_policy(db, deps.policy_for, turn.session_id)
-    elif _has_outbound_log(db):
-        # Safe for non-HOST_TOOLS (HOST_TOOLS fail closed above): inbound tools return None
-        # from outbound.query_of and never evaluate Guard egress rules; malformed inbound args
-        # still write to outbound_log and outbound_notice.
-        policy = outbound.Policy(outbound.Guard(), None)
-    else:
+    if deps.policy_for is None and not _has_outbound_log(db):
         # Transitional 1a-only compatibility branch for pre-1b-9a-3 chat-v1 callers (such as
         # test_iq_runner_handler.py) where outbound_log is not installed and hook_policy_for is
         # None. HOST_TOOLS still fail closed above via ValueError("hook_policy_for_required").
@@ -169,7 +153,11 @@ def _decide_in_db(
             type(call.arguments) is dict and outbound.json_value(call.arguments)
         )
         return None if valid else _deny()
-    decision = outbound.hook_decision(db, turn, call, now=deps.clock(), policy=policy)
+    # Without a resolver only inbound tools reach here. Malformed calls still need an audit row.
+    policy = outbound.Policy(outbound.Guard(), None) if deps.policy_for is None else None
+    decision = outbound.hook_decision(
+        db, turn, call, now=deps.clock(), policy=policy, policy_for=deps.policy_for
+    )
     return None if decision == "allow" else _deny()
 
 

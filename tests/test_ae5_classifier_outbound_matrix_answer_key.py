@@ -448,7 +448,6 @@ def test_p2_11_consent_elevates_every_sibling_in_one_transaction(
     assert _labels(deps, other) == {"public"}
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-11")
 def test_p2_11_calculate_table_joins_the_sandbox_and_witness_gates_stay_off() -> None:
     assert signal_carry.SG3_WITNESSED is False
     assert not any(gates.enabled(part) for part in ("fork", "web_search", "outside_mcp"))

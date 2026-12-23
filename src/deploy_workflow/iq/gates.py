@@ -11,7 +11,7 @@ ON: Final[frozenset[str]] = frozenset()
 PART_TOOLS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "fork": frozenset(),
-        "sandbox": frozenset({"run_code"}),
+        "sandbox": frozenset({"run_code", "calculate_table"}),
         "web_search": frozenset({"web_search"}),
         "outside_mcp": frozenset({"mcp_tools", "mcp_call"}),
     }
@@ -28,6 +28,11 @@ def enabled(part: str) -> bool:
     if type(part) is not str or part not in PARTS:
         raise KeyError("unknown IQ part")
     return part in ON
+
+
+def is_capability_active(part: str, admin_toggle: bool | None) -> bool:
+    """A capability requires both a reviewed witness and an enabled Admin toggle."""
+    return enabled(part) and admin_toggle is True
 
 
 def require(part: str) -> None:

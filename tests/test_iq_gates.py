@@ -9,6 +9,7 @@ def test_nothing_is_on():
     assert gates.PARTS == ("fork", "sandbox", "web_search", "outside_mcp")
     assert gates.ON == frozenset()
     assert isinstance(gates.ON, frozenset)
+    assert gates.PART_TOOLS["sandbox"] == frozenset({"run_code", "calculate_table"})
     for part in gates.PARTS:
         assert gates.enabled(part) is False
         with pytest.raises(gates.Off) as refused:
@@ -16,7 +17,14 @@ def test_nothing_is_on():
         assert refused.value.part == part
     with pytest.raises(KeyError):
         gates.enabled("x")
-    for name in ("web_search", "run_code", "mcp_tools", "mcp_call", *signal_carry.WITHHELD_TOOLS):
+    for name in (
+        "web_search",
+        "run_code",
+        "calculate_table",
+        "mcp_tools",
+        "mcp_call",
+        *signal_carry.WITHHELD_TOOLS,
+    ):
         assert gates.registrable(name) is False
     assert gates.registrable("find_issuer") is True
 
