@@ -1,8 +1,10 @@
 import { ArrowRight, ChevronDown, ClockRewind } from "@untitledui/icons";
 import { useId, useState, type ReactNode } from "react";
+import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { StatusBadge } from "@/components/status/StatusBadge";
+import { LegacyArchiveBadge, TrustStrip } from "@/components/TrustStrip";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../api";
 import {
@@ -13,6 +15,7 @@ import {
   evidenceToken,
   publishedRunForFolder,
   readerText,
+  trustStripOf,
   type OutputEntry,
 } from "../../publishedReport";
 import { moduleBottomLines, moduleState, type ReportView } from "../../reportView";
@@ -362,6 +365,83 @@ function SpecialistCall({
   );
 }
 
+type TrancheProposals = NonNullable<RowProps["run"]["tranche_proposals"]>;
+
+const runEvidence = (
+  <PublishedSource href="#evidence" name="the run">
+    Open run evidence
+  </PublishedSource>
+);
+
+function TrancheCalls({ proposals }: { proposals: TrancheProposals }) {
+  const badge = "bg-surface-subtle text-caption text-text-small-strong";
+  return (
+    <div className="grid gap-2 border-t border-border-hairline pt-3">
+      <Head trace={runEvidence}>Tranche proposals</Head>
+      <ul
+        aria-label="Tranche proposals"
+        className="divide-y divide-border-hairline text-small tabular-nums"
+      >
+        {proposals.map((proposal) => {
+          const { credit_score: score, mandate_adjusted_call: adjusted, valuation } = proposal;
+          const indicative = proposal.indicative_badge ?? valuation.indicative_badge;
+          const provisionalScore = score.status === "Provisional";
+          const scoreValue = score.composite_score ? ` · ${score.composite_score}` : "";
+          const provisionalLabel = provisionalScore
+            ? `Provisional credit score${scoreValue}`
+            : "Provisional";
+          return (
+            <li key={proposal.instrument_id} className="grid min-w-0 gap-2 py-2">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="min-w-0 font-medium wrap-break-word text-text-primary">
+                  {proposal.instrument_id}
+                </span>
+                {provisionalScore || proposal.provisional ? (
+                  <Badge size="sm" className={badge}>
+                    {provisionalLabel}
+                  </Badge>
+                ) : null}
+                {indicative ? (
+                  <Badge size="sm" className={badge}>
+                    {indicative}
+                  </Badge>
+                ) : null}
+              </div>
+              <dl className="flex flex-wrap gap-x-6 gap-y-1 text-text-small-strong">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <dt>{adjusted ? "Uncapped call" : "Proposed call"}</dt>
+                  <dd className="font-medium text-text-primary">{proposal.uncapped_call}</dd>
+                </div>
+                {adjusted ? (
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    <dt>Mandate-adjusted call</dt>
+                    <dd className="font-medium text-text-primary">{adjusted}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              {proposal.mandate_cap_reason ? (
+                <p className="text-caption text-text-small-strong">
+                  Mandate cap: {proposal.mandate_cap_reason}
+                </p>
+              ) : null}
+              {valuation.withheld_reason ? (
+                <p className="text-caption text-text-small-strong">
+                  Valuation withheld: {valuation.withheld_reason}
+                </p>
+              ) : null}
+              {score.missing_core_factors?.length ? (
+                <p className="text-caption text-text-small-strong">
+                  Unscored core factors: {score.missing_core_factors.join(", ")}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 type CallRowProps = RowProps & { retainedPreview?: boolean };
 
 function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps) {
@@ -373,10 +453,15 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
   const [first, ...rest] = blocks;
   const key = publishedRunForFolder(snapshot.workspace.runs, run.folder)?.[0];
   const specialist = key === undefined ? null : reportSpecialistOverview(view, run, key);
+  const trancheCalls =
+    run.publicationVerified && !run.actionTreatment?.["CP-3"] && run.tranche_proposals?.length ? (
+      <TrancheCalls proposals={run.tranche_proposals} />
+    ) : null;
   if (specialist)
     return (
       <Tile span={8} label="The call" className="gap-7 self-start">
         <SpecialistCall run={run} specialist={specialist} />
+        {trancheCalls}
         <RunFacts run={run} view={view} />
       </Tile>
     );
@@ -388,6 +473,7 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
           A verified credit view is unavailable for this run. Each module's findings are under
           Modules.
         </GapNote>
+        {trancheCalls}
         <Decisions run={run} decisions={decisions} />
         <RunFacts run={run} view={view} />
       </Tile>
@@ -428,6 +514,7 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
           </div>
           <Continuation run={run} entry={lead} rest={rest} of={heading.toLowerCase()} />
         </div>
+        {trancheCalls}
         <Decisions run={run} decisions={decisions} />
       </div>
       <RunFacts run={run} view={view} />
@@ -492,6 +579,15 @@ const scoreOf = (entry: OutputEntry | undefined) => {
 };
 
 function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
+  const trustStrip = trustStripOf(run);
+  if ("evidence" in trustStrip)
+    return (
+      <Tile span={12} label="Trust strip" className="gap-2">
+        <Head trace={runEvidence}>Trust strip</Head>
+        <TrustStrip key={run.folder} data={trustStrip} />
+      </Tile>
+    );
+
   const lead = view.lead;
   const score = scoreOf(lead);
   if (!lead || !score)
@@ -499,6 +595,7 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
       <Tile span={12} label="Confidence">
         <Head>Confidence</Head>
         <GapNote>No confidence score was recorded for this credit view.</GapNote>
+        <LegacyArchiveBadge />
       </Tile>
     );
   const selection = lead.output.module === "CP-3" ? undefined : entryOf(view, "CP-3");
@@ -521,7 +618,7 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
         >
           Confidence
         </Head>
-        <ConfidenceGauge value={score.value} band={score.band} />
+        <ConfidenceGauge value={score.value} band={score.band} legacy={trustStrip.legacy} />
         <p className="text-caption text-text-small-strong">
           {moduleName(lead.output.module, run.pathway)}
         </p>

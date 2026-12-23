@@ -378,6 +378,91 @@ export type PublishedModule = {
   compactionLine?: string;
 };
 
+type ReadinessBlocker = {
+  id: string;
+  item: string;
+  severity: "blocking" | "conditional";
+  module: string;
+  locator: string;
+};
+
+/** The version 1 TrustStripDto wire shape. Band decisions belong to the host. */
+export type TrustStripData = {
+  schema_version: "1";
+  legacy_archive?: boolean;
+  legacy?: boolean;
+  evidence: {
+    deal_stage: "pre_launch" | "marketed" | "priced" | "executed" | "secondary";
+    band: "Full" | "Working" | "Preliminary" | "Sparse";
+    core_present: number;
+    core_due: number;
+    supp_present: number;
+    supp_due: number;
+    solvency_core_ok: boolean;
+    not_yet_due?: readonly string[];
+    missing_due?: readonly string[];
+  };
+  grounding: {
+    band: "Strong" | "Moderate" | "Weak" | "Unusable" | "Not Assessed";
+    assessable: number;
+    verified_assessable: number;
+    critical_errors: number;
+    material_errors: number;
+    minor_errors: number;
+    expected_absences?: number;
+    insufficient_info_disclosures?: number;
+  };
+  readiness: {
+    band: "Ready" | "Conditional" | "Not Decidable";
+    blocking_count: number;
+    conditional_count: number;
+    blockers: readonly ReadinessBlocker[];
+  };
+};
+
+type ValuationBand = "Very Cheap" | "Cheap" | "Fair" | "Rich" | "Very Rich" | "Withheld";
+
+/** CohortProposalDto. Decimal values cross the wire as exact strings. */
+type TrancheProposal = {
+  instrument_id: string;
+  uncapped_call: string;
+  mandate_adjusted_call?: string | null;
+  mandate_cap_reason?: string | null;
+  action_bias?:
+    | "Overweight"
+    | "Modest OW"
+    | "Marketweight"
+    | "Modest UW"
+    | "Underweight"
+    | "Avoid"
+    | "Buy"
+    | "Hold"
+    | "Sell"
+    | "Unclassified";
+  provisional?: boolean;
+  indicative_badge?: string | null;
+  valuation: {
+    instrument_id: string;
+    valuation_band: ValuationBand;
+    wide_band?: ValuationBand | null;
+    spread_diff_bps?: string | null;
+    wide_diff_bps?: string | null;
+    indicative_badge?: string | null;
+    withheld_reason?: string | null;
+    peer_issuer_count?: number;
+  };
+  credit_score: {
+    status: "Full" | "Provisional" | "Not Scored";
+    composite_score: string | null;
+    scored_count: number;
+    total_factors?: number;
+    liquidity_scored: boolean;
+    maturity_scored: boolean;
+    missing_core_factors?: readonly string[];
+    risk_floor_applied?: boolean;
+  };
+};
+
 export type PublishedRun = {
   history?: {
     modules: string[];
@@ -394,6 +479,8 @@ export type PublishedRun = {
   forecastReplay?: ForecastReplay;
   /** Why the run withheld its forward model, as its completion record states it. */
   forecastWithheld?: string;
+  trust_strip?: TrustStripData | null;
+  tranche_proposals?: readonly TrancheProposal[] | null;
   scope?: string;
   actionTreatment?: Partial<Record<"CP-6" | "CP-3", ActionTreatment>>;
   folder: string;
@@ -440,6 +527,12 @@ export type PublishedRun = {
     };
   };
 };
+
+/** A historical score cannot establish any of the three axes. Keep it on the legacy path. */
+export function trustStripOf(run: Pick<PublishedRun, "trust_strip">) {
+  return run.trust_strip ?? { legacy: true as const };
+}
+
 type Metric = {
   basis?: string;
   value?: number | string | null;
