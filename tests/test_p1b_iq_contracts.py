@@ -198,7 +198,7 @@ def test_claim_v2_policy_is_unapproved_and_has_a_draft_digest() -> None:
     draft = claims_policy.SHIPPED_V2
     assert isinstance(draft, claims_policy.PolicyV2)
     assert draft.version == claims.CLAIM_DIGEST_VERSION_V2 == "2"
-    assert not draft.operations and draft.approved is False
+    assert set(draft.operations) == {"ratio", "difference"} and draft.approved is False
     assert draft.allow_prose_figures is True
     assert draft.unchecked_prose_label == "Analyst prose — unchecked"
-    assert draft.policy_digest == "929e8245878ac43ac7869bd1b54f1ae77a657367488719bdc225533259db79e1"
+    assert draft.policy_digest == "e173ff4a21c596d4d5d66eac8d9e3483cba69b7193d3f8e946ce0f3a6d134b48"

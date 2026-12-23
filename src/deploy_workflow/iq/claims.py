@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Final, Literal, Protocol
 
@@ -15,6 +15,8 @@ OperandRole = Literal["value", "numerator", "denominator", "minuend", "subtrahen
 PillKind = Literal["Cited", "Derived", "Analyst"]
 
 CLAIM_DIGEST_VERSION_V2: Final = "2"
+CLAIM_PRECISION: Final = 38
+RATIO_UNIT: Final = "multiple of the earlier value"
 ZERO_DENOMINATOR: Final = "zero_denominator"
 CURRENCY_MISMATCH: Final = "currency_mismatch"
 PERIOD_KIND_MISMATCH: Final = "period_kind_mismatch"
@@ -23,6 +25,27 @@ MNPI_BREACH: Final = "mnpi_breach"
 
 _EDGE_PUNCTUATION = ".,;:!?()[]\"'"
 _NUMBER = re.compile(r"-?[0-9]{1,15}(\.[0-9]{1,12})?")
+_V2_NUMBER = re.compile(r"-?[0-9]{1,38}(?:\.[0-9]{1,38})?")
+_V2_DISPLAY = re.compile(
+    r"(?P<sign>-?)(?P<currency>[$€£]|USD|EUR|GBP)? *"
+    r"(?P<number>-?(?:[0-9]{1,38}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,12})(?:\.[0-9]{1,38})?)"
+    r" *(?P<suffix>bn|bps|[mkx%])?",
+    re.IGNORECASE | re.ASCII,
+)
+_CURRENCY_CODES = {"$": "usd", "€": "eur", "£": "gbp", "usd": "usd", "eur": "eur", "gbp": "gbp"}
+_SCALE_EXPONENTS = {
+    "units": 0,
+    "k": 3,
+    "thousand": 3,
+    "thousands": 3,
+    "m": 6,
+    "million": 6,
+    "millions": 6,
+    "bn": 9,
+    "billion": 9,
+    "billions": 9,
+}
+_V2_ROUNDING = decimal.Context(prec=CLAIM_PRECISION, rounding=decimal.ROUND_HALF_EVEN)
 _OUTPUT_RULE_FAILURES = frozenset(
     (
         "operand_count",
@@ -30,7 +53,11 @@ _OUTPUT_RULE_FAILURES = frozenset(
         "operands_not_one_metric",
         "operands_not_one_unit",
         "operand_periods",
+        "operand_roles",
         "period_unordered",
+        ZERO_DENOMINATOR,
+        CURRENCY_MISMATCH,
+        PERIOD_KIND_MISMATCH,
     )
 )
 
@@ -94,6 +121,7 @@ class Derived:
     period_kind: PeriodKind | None = None
     run_folder: str | None = None
     display_text: str | None = None
+    operand_roles: tuple[OperandRole, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -133,6 +161,7 @@ class Output:
 class Operation:
     compute: Callable[[Sequence[Decimal]], Decimal]
     output_rule: Callable[[Sequence[Operand]], Output | str] | None
+    operand_roles: tuple[OperandRole, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -183,11 +212,14 @@ class Refused:
     inventory: tuple[Evaluated, ...]
 
 
-def _source_failure(claim: Sourced, pinned: PinnedRun | None, resolver: RowResolver) -> str | None:
-    if pinned is None:
+def _resolve_source(
+    claim: Sourced, pins: Collection[PinnedRun], resolver: RowResolver
+) -> SourceRow | str:
+    if not pins:
         return "no_pinned_run"
-    identity = (pinned.run_id, pinned.digest)
-    if (claim.run.run_id, claim.run.digest) != identity:
+    identity = (claim.run.run_id, claim.run.digest)
+    pinned = next((run for run in pins if (run.run_id, run.digest) == identity), None)
+    if pinned is None:
         return "not_pinned_run"
     row = resolver.row(pinned, claim.address)
     if row is None:
@@ -199,11 +231,93 @@ def _source_failure(claim: Sourced, pinned: PinnedRun | None, resolver: RowResol
         (row.metric, claim.metric, "metric_mismatch"),
         (row.period, claim.period, "period_mismatch"),
         (row.unit, claim.unit, "unit_mismatch"),
-        (row.value, claim.value, "value_mismatch"),
     ):
         if actual != expected:
             return reason
-    return None
+    return row
+
+
+def _v2_decimal(value: str) -> Decimal | None:
+    if _V2_NUMBER.fullmatch(value) is None:
+        return None
+    number = Decimal(value)
+    return number if len(number.as_tuple().digits) <= CLAIM_PRECISION else None
+
+
+def _display_shift(prefix: str, suffix: str, unit: str, currency: str | None) -> int | None:
+    unit = unit.lower()
+    if not prefix and not suffix:
+        return 0
+    if suffix in ("x", "%", "bps"):
+        expected = "x" if unit == RATIO_UNIT else unit
+        return 0 if not prefix and suffix == expected else None
+
+    first, _, scale = unit.partition(" ")
+    if first in _CURRENCY_CODES:
+        unit_currency = _CURRENCY_CODES[first]
+        if currency is not None and currency.lower() != unit_currency:
+            return None
+        currency = unit_currency
+        scale = scale or "units"
+    else:
+        scale = unit
+    exponent = _SCALE_EXPONENTS.get(scale)
+    if exponent is None or (prefix and _CURRENCY_CODES[prefix] != (currency or "").lower()):
+        return None
+    # A currency prefix without a scale denotes base currency units.
+    return exponent - (_SCALE_EXPONENTS[suffix] if suffix else 0)
+
+
+def _display_matches(text: str, value: Decimal, unit: str, currency: str | None) -> bool:
+    match = _V2_DISPLAY.fullmatch(text)
+    if match is None or (match["sign"] and match["number"].startswith("-")):
+        return False
+    number_text = match["sign"] + match["number"].replace(",", "")
+    displayed = _v2_decimal(number_text)
+    prefix = (match["currency"] or "").lower()
+    suffix = (match["suffix"] or "").lower()
+    shift = _display_shift(prefix, suffix, unit, currency)
+    if displayed is None or shift is None:
+        return False
+    places = len(number_text.partition(".")[2])
+    with decimal.localcontext(_V2_ROUNDING):
+        try:
+            if shift:
+                value = value.scaleb(shift)
+            if places < 2:
+                return displayed == value
+            return displayed == value.quantize(displayed)
+        except decimal.InvalidOperation:
+            return False
+
+
+def _cited_v2_failure(claim: Sourced, row: SourceRow) -> str | None:
+    value = _v2_decimal(row.value)
+    if value is None or _v2_decimal(claim.value) != value:
+        return PROVENANCE_MISMATCH
+    if (claim.currency, claim.period_kind, claim.run_folder) != (
+        row.currency,
+        row.period_kind,
+        row.run_folder,
+    ):
+        return PROVENANCE_MISMATCH
+    text = claim.display_text
+    if text is None:
+        return None
+    if row.display_text is not None and text != row.display_text:
+        return PROVENANCE_MISMATCH
+    return None if _display_matches(text, value, row.unit, row.currency) else PROVENANCE_MISMATCH
+
+
+def _source_failure(claim: Sourced, sheet: Sheet, resolver: RowResolver, *, v2: bool) -> str | None:
+    main_pin = (sheet.pinned,) if sheet.pinned is not None else ()
+    pins = main_pin + sheet.pinned_runs if v2 else main_pin
+    row = _resolve_source(claim, pins, resolver)
+    if isinstance(row, str):
+        return row
+    if v2:
+        return _cited_v2_failure(claim, row)
+    return None if row.value == claim.value else "value_mismatch"
 
 
 def _dependency_order(graph: Mapping[str, tuple[str, ...]]) -> list[str]:
@@ -260,7 +374,7 @@ def _operand_reference_failure(
     return None
 
 
-def _as_operand(claim: Claim) -> Operand | None:
+def _as_operand(claim: Claim, *, role: OperandRole = "value", v2: bool = False) -> Operand | None:
     periods: tuple[str, ...]
     if isinstance(claim, Sourced):
         value, periods = claim.value, (claim.period,)
@@ -268,9 +382,37 @@ def _as_operand(claim: Claim) -> Operand | None:
         value, periods = claim.result, claim.periods
     else:
         raise TypeError("An unchecked claim cannot be an operand")
-    if _NUMBER.fullmatch(value) is None:
+    if not v2:
+        if _NUMBER.fullmatch(value) is None:
+            return None
+        return Operand(claim.issuer, claim.metric, periods, claim.unit, Decimal(value))
+    number = _v2_decimal(value)
+    if number is None:
         return None
-    return Operand(claim.issuer, claim.metric, periods, claim.unit, Decimal(value))
+    return Operand(
+        claim.issuer,
+        claim.metric,
+        periods,
+        claim.unit,
+        number,
+        currency=claim.currency,
+        period_kind=claim.period_kind,
+        run_folder=claim.run_folder,
+        display_text=claim.display_text,
+        role=role,
+    )
+
+
+def order_operands(
+    operands: Sequence[Operand], roles: tuple[OperandRole, ...]
+) -> tuple[Operand, ...] | str:
+    """Use positional order unless the claim supplies a complete set of operand roles."""
+    if all(operand.role == "value" for operand in operands):
+        return tuple(operands)
+    by_role = {operand.role: operand for operand in operands}
+    if len(operands) != len(roles) or by_role.keys() != set(roles):
+        return "operand_roles"
+    return tuple(by_role[role] for role in roles)
 
 
 def _output_failure(claim: Derived, output: Output | str) -> str | None:
@@ -346,12 +488,113 @@ def _recompute(
         return _comparison_failure(compute, [item.value for item in checked], claim.result, context)
 
 
-def _derived_failure(
+def _v2_operands(
     claim: Derived,
-    operations: Mapping[str, Operation],
-    inventory: Mapping[str, Evaluated],
-    claim_ids: Collection[str],
-    cycles: set[str],
+    operands: Sequence[Evaluated],
+    computed: Mapping[str, Operand],
+    expected_roles: tuple[OperandRole, ...],
+) -> tuple[Operand, ...] | str:
+    if any(item.status == "unresolved" for item in operands):
+        return "operand_unresolved"
+    if any(item.status == "accepted" for item in operands):
+        return "operand_not_checked"
+    default: OperandRole = "value"
+    roles = claim.operand_roles or (default,) * len(operands)
+    if len(roles) != len(operands):
+        return "operand_roles"
+    checked = []
+    for item, role in zip(operands, roles, strict=True):
+        cached = computed.get(item.claim.id)
+        operand = (
+            replace(cached, role=role) if cached else _as_operand(item.claim, role=role, v2=True)
+        )
+        if operand is None:
+            return "not_numeric"
+        checked.append(operand)
+    return order_operands(checked, expected_roles)
+
+
+def _v2_result_matches(claim: Derived, computed: Decimal, currency: str | None) -> bool:
+    written = _v2_decimal(claim.result)
+    if written is None or not computed.is_finite():
+        return False
+    # A ratio may be recorded at its displayed precision. Downstream operands still use
+    # the recomputed 38-digit value. A difference must retain its exact result.
+    text = claim.display_text
+    if text is not None and not _display_matches(text, computed, claim.unit, currency):
+        return False
+    if written == computed:
+        return True
+    return (
+        claim.operation == "ratio"
+        and len(claim.result.partition(".")[2]) >= 2
+        and _display_matches(claim.result, computed, claim.unit, currency)
+    )
+
+
+def _v2_result_operand(
+    claim: Derived, checked: tuple[Operand, ...], computed: Decimal
+) -> Operand | str:
+    first = checked[0]
+    folder = first.run_folder
+    if any(item.run_folder != folder for item in checked):
+        folder = None
+    for asserted, verified in (
+        (claim.currency, first.currency),
+        (claim.period_kind, first.period_kind),
+        (claim.run_folder, folder),
+    ):
+        if asserted is not None and asserted != verified:
+            return PROVENANCE_MISMATCH
+    return Operand(
+        claim.issuer,
+        claim.metric,
+        claim.periods,
+        claim.unit,
+        computed,
+        currency=first.currency,
+        period_kind=first.period_kind,
+        run_folder=folder,
+        display_text=claim.display_text,
+    )
+
+
+def _recompute_v2(
+    claim: Derived,
+    operands: Sequence[Evaluated],
+    operation: Operation,
+    output_rule: Callable[[Sequence[Operand]], Output | str],
+    computed: dict[str, Operand],
+) -> str | None:
+    checked = _v2_operands(claim, operands, computed, operation.operand_roles)
+    if isinstance(checked, str):
+        return checked
+    reason = _output_failure(claim, output_rule(checked))
+    if reason is not None:
+        return reason
+    try:
+        value = operation.compute(tuple(item.value for item in checked))
+    except (decimal.DecimalException, ZeroDivisionError):
+        return "not_computable"
+    operand = _v2_result_operand(claim, checked, value)
+    if isinstance(operand, str):
+        return operand
+    if not _v2_result_matches(claim, value, operand.currency):
+        return PROVENANCE_MISMATCH
+    computed[claim.id] = operand
+    return None
+
+
+@dataclass
+class _Inventory:
+    items: dict[str, Evaluated]
+    claim_ids: Collection[str]
+    cycles: set[str]
+    computed: dict[str, Operand] | None
+
+
+def _derived_failure(
+    claim: Derived, operations: Mapping[str, Operation], inventory: _Inventory
 ) -> str | None:
     operation = operations.get(claim.operation)
     if operation is None:
@@ -359,10 +602,12 @@ def _derived_failure(
     output_rule = operation.output_rule
     if output_rule is None:
         return "no_output_rule"
-    reason = _operand_reference_failure(claim, claim_ids, cycles)
+    reason = _operand_reference_failure(claim, inventory.claim_ids, inventory.cycles)
     if reason is not None:
         return reason
-    operands = tuple(inventory[operand] for operand in claim.operands)
+    operands = tuple(inventory.items[operand] for operand in claim.operands)
+    if inventory.computed is not None:
+        return _recompute_v2(claim, operands, operation, output_rule, inventory.computed)
     return _recompute(claim, operands, operation.compute, output_rule)
 
 
@@ -370,6 +615,24 @@ def evaluate(
     sheet: Sheet, policy: Policy, signer_id: int, resolver: RowResolver
 ) -> tuple[Evaluated, ...]:
     """Evaluate dependencies first and return claims in sheet order."""
+    return _evaluate(sheet, policy.operations, signer_id, resolver, v2=False)
+
+
+def evaluate_v2(
+    sheet: Sheet, operations: Mapping[str, Operation], signer_id: int, resolver: RowResolver
+) -> tuple[Evaluated, ...]:
+    """Evaluate v2 claims against their pinned sources and registered operations."""
+    return _evaluate(sheet, operations, signer_id, resolver, v2=True)
+
+
+def _evaluate(
+    sheet: Sheet,
+    operations: Mapping[str, Operation],
+    signer_id: int,
+    resolver: RowResolver,
+    *,
+    v2: bool,
+) -> tuple[Evaluated, ...]:
     claim_ids = {claim.id for claim in sheet.claims}
     derived = {claim.id: claim for claim in sheet.claims if isinstance(claim, Derived)}
     # Failed operations and missing operands do not remove a claim's other edges.
@@ -380,10 +643,10 @@ def evaluate(
     order = _dependency_order(graph)
     cycles = _cycle_members(graph, order)
 
-    inventory: dict[str, Evaluated] = {}
+    inventory = _Inventory({}, claim_ids, cycles, {} if v2 else None)
     for claim in sheet.claims:
         if isinstance(claim, Sourced):
-            reason = _source_failure(claim, sheet.pinned, resolver)
+            reason = _source_failure(claim, sheet, resolver, v2=v2)
             item = Evaluated(claim, "sourced" if reason is None else "unresolved", reason)
         elif isinstance(claim, Accepted):
             if (
@@ -398,14 +661,14 @@ def evaluate(
             continue
         else:
             raise TypeError("Unsupported claim type")
-        inventory[claim.id] = item
+        inventory.items[claim.id] = item
 
     for node in order:
         derived_claim = derived[node]
-        reason = _derived_failure(derived_claim, policy.operations, inventory, claim_ids, cycles)
+        reason = _derived_failure(derived_claim, operations, inventory)
         status: Status = "recomputed" if reason is None else "unresolved"
-        inventory[node] = Evaluated(derived_claim, status, reason)
-    return tuple(inventory[claim.id] for claim in sheet.claims)
+        inventory.items[node] = Evaluated(derived_claim, status, reason)
+    return tuple(inventory.items[claim.id] for claim in sheet.claims)
 
 
 def _word_quantities(token: str, offset: int, words: set[str]) -> Iterator[Quantity]:
@@ -478,24 +741,62 @@ def _canonical_json(body: dict[str, object]) -> str:
     return json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def content_digest(sheet: Sheet, inventory: Sequence[Evaluated]) -> str:
-    """Hash the versioned canonical JSON of an inventory for this exact sheet."""
+def _inventory_body(
+    sheet: Sheet,
+    inventory: Sequence[Evaluated],
+    claim_body: Callable[[Claim], dict[str, object]],
+) -> list[dict[str, object]]:
     items = tuple(inventory)
     if tuple(item.claim for item in items) != sheet.claims or any(
         item.claim is not claim
-        and _canonical_json(_claim_body(item.claim)) != _canonical_json(_claim_body(claim))
+        and _canonical_json(claim_body(item.claim)) != _canonical_json(claim_body(claim))
         for item, claim in zip(items, sheet.claims, strict=True)
     ):
         raise ValueError("Inventory does not match the sheet")
+    return [
+        {**claim_body(item.claim), "status": item.status, "reason": item.reason} for item in items
+    ]
+
+
+def content_digest(sheet: Sheet, inventory: Sequence[Evaluated]) -> str:
+    """Hash the versioned canonical JSON of an inventory for this exact sheet."""
     body: dict[str, object] = {
         "v": 1,
         "pinned": None if sheet.pinned is None else _run_body(sheet.pinned),
         "wording": sheet.wording,
         "judgement": sheet.judgement,
-        "inventory": [
-            {**_claim_body(item.claim), "status": item.status, "reason": item.reason}
-            for item in items
-        ],
+        "inventory": _inventory_body(sheet, inventory, _claim_body),
+    }
+    return hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
+
+
+def _claim_body_v2(claim: Claim) -> dict[str, object]:
+    body = _claim_body(claim)
+    if isinstance(claim, Sourced | Derived):
+        body.update(
+            currency=claim.currency,
+            period_kind=claim.period_kind,
+            run_folder=claim.run_folder,
+            display_text=claim.display_text,
+        )
+    if isinstance(claim, Derived):
+        body["operand_roles"] = claim.operand_roles
+    return body
+
+
+def content_digest_v2(
+    sheet: Sheet, inventory: Sequence[Evaluated], *, policy_digest: str, signer_id: int
+) -> str:
+    """Bind the verified sheet to its source pins, policy and signer."""
+    body: dict[str, object] = {
+        "v": CLAIM_DIGEST_VERSION_V2,
+        "policy": policy_digest,
+        "signer": signer_id,
+        "pinned": None if sheet.pinned is None else _run_body(sheet.pinned),
+        "pinned_runs": [_run_body(run) for run in sheet.pinned_runs],
+        "wording": sheet.wording,
+        "judgement": sheet.judgement,
+        "inventory": _inventory_body(sheet, inventory, _claim_body_v2),
     }
     return hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
 
