@@ -1,14 +1,18 @@
-"""Draft quantity words for OD-2 and operations and output rules for OD-3.
+"""Legacy draft claims policy and the version 2 policy contract.
 
 No owner has approved the list or the operations and their output rules.
 """
 
+import hashlib
+import json
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from types import MappingProxyType
+from typing import Final, Literal
 
-from deploy_workflow.iq.claims import Operand, Operation, Output, Policy
+from deploy_workflow.iq.claims import CLAIM_DIGEST_VERSION_V2, Operand, Operation, Output, Policy
 
 RATIO_UNIT = "multiple of the earlier value"
 _FISCAL_YEAR = re.compile(r"FY[0-9]{4}")
@@ -126,3 +130,36 @@ DRAFT_OPERATIONS: Mapping[str, Operation] = MappingProxyType(
     }
 )
 SHIPPED = Policy(DRAFT_OPERATIONS, DRAFT_QUANTITY_WORDS, approved=False)
+
+
+@dataclass(frozen=True)
+class PolicyV2:
+    version: Literal["2"]
+    operations: Mapping[str, Operation]
+    allow_prose_figures: Literal[True]
+    unchecked_prose_label: Literal["Analyst prose — unchecked"]
+    policy_digest: str
+    approved: bool = False
+
+
+# V2 operation implementations and signed approval belong to P2-14a.
+_V2_OPERATIONS: Mapping[str, Operation] = MappingProxyType({})
+_UNCHECKED_PROSE_LABEL: Final = "Analyst prose — unchecked"
+_V2_POLICY_JSON = json.dumps(
+    {
+        "version": CLAIM_DIGEST_VERSION_V2,
+        "operations": sorted(_V2_OPERATIONS),
+        "allow_prose_figures": True,
+        "unchecked_prose_label": _UNCHECKED_PROSE_LABEL,
+    },
+    sort_keys=True,
+    separators=(",", ":"),
+)
+SHIPPED_V2 = PolicyV2(
+    version=CLAIM_DIGEST_VERSION_V2,
+    operations=_V2_OPERATIONS,
+    allow_prose_figures=True,
+    unchecked_prose_label=_UNCHECKED_PROSE_LABEL,
+    policy_digest=hashlib.sha256(_V2_POLICY_JSON.encode("utf-8")).hexdigest(),
+    approved=False,
+)

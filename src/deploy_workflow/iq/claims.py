@@ -7,9 +7,20 @@ import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 Status = Literal["sourced", "recomputed", "accepted", "unresolved"]
+PeriodKind = Literal["FY", "LTM", "Q", "YTD", "MRQ"]
+OperandRole = Literal["value", "numerator", "denominator", "minuend", "subtrahend"]
+PillKind = Literal["Cited", "Derived", "Analyst"]
+
+CLAIM_DIGEST_VERSION_V2: Final = "2"
+ZERO_DENOMINATOR: Final = "zero_denominator"
+CURRENCY_MISMATCH: Final = "currency_mismatch"
+PERIOD_KIND_MISMATCH: Final = "period_kind_mismatch"
+PROVENANCE_MISMATCH: Final = "provenance_mismatch"
+MNPI_BREACH: Final = "mnpi_breach"
+
 _EDGE_PUNCTUATION = ".,;:!?()[]\"'"
 _NUMBER = re.compile(r"-?[0-9]{1,15}(\.[0-9]{1,12})?")
 _OUTPUT_RULE_FAILURES = frozenset(
@@ -43,6 +54,10 @@ class SourceRow:
     period: str
     unit: str
     value: str
+    currency: str | None = None
+    period_kind: PeriodKind | None = None
+    run_folder: str | None = None
+    display_text: str | None = None
 
 
 class RowResolver(Protocol):
@@ -59,6 +74,10 @@ class Sourced:
     period: str
     unit: str
     value: str
+    currency: str | None = None
+    period_kind: PeriodKind | None = None
+    run_folder: str | None = None
+    display_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +90,10 @@ class Derived:
     periods: tuple[str, ...]
     unit: str
     result: str
+    currency: str | None = None
+    period_kind: PeriodKind | None = None
+    run_folder: str | None = None
+    display_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +113,11 @@ class Operand:
     periods: tuple[str, ...]
     unit: str
     value: Decimal
+    currency: str | None = None
+    period_kind: PeriodKind | None = None
+    run_folder: str | None = None
+    display_text: str | None = None
+    role: OperandRole = "value"
 
 
 @dataclass(frozen=True)
@@ -98,6 +126,7 @@ class Output:
     metric: str
     periods: tuple[str, ...]
     unit: str
+    issuers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -126,6 +155,7 @@ class Sheet:
     wording: tuple[str, ...]
     claims: tuple[Claim, ...]
     judgement: str
+    pinned_runs: tuple[PinnedRun, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.wording, tuple):
