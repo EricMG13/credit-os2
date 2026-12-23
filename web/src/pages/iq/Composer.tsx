@@ -1,4 +1,4 @@
-import { File05 } from "@untitledui/icons";
+import { Check, File05, Lock01 } from "@untitledui/icons";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, SyntheticEvent } from "react";
 import { Label, TextArea, TextField } from "react-aria-components";
@@ -6,15 +6,33 @@ import { Button } from "@/components/base/buttons/button";
 import { AttachPopover } from "./AttachPopover";
 import { activeTrigger } from "./CommandMenus";
 import { QueueTray } from "./QueueTray";
-import type { ComposerProps, QueueTrayProps } from "./workbenchTypes";
+import type { ComposerProps as WorkbenchComposerProps, QueueTrayProps } from "./workbenchTypes";
 
 export type { MenuAction } from "./workbenchTypes";
 
 type DockProps = { attachment?: Parameters<typeof AttachPopover>[0]; queueTray?: QueueTrayProps };
+type ExtendedComposerProps = WorkbenchComposerProps & {
+  cosEnabled?: boolean;
+  onCosToggle?: (enabled: boolean) => void;
+  webEnabled?: boolean;
+  onWebToggle?: (enabled: boolean) => void;
+  webLocked?: boolean;
+  webLockReason?: string | null;
+  queuedCount?: number;
+};
+
 const SPACE = /\s/;
+const WORKFLOW_WORDS = /\b(?:stage|idea|issuer|publish|view[- ]first|plan|evidence|chain|draft)\b/i;
 const BOX_CLS =
   "max-h-48 min-h-12 w-full resize-none overflow-y-auto [field-sizing:content] px-1 py-2 " +
   "text-body text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] focus:outline-none";
+const STATUS_CLS = "rounded-full bg-surface-subtle px-2 py-1 text-small text-text-small-strong";
+
+function lockMessage(reason?: string | null) {
+  const message = reason?.trim();
+  if (!message) return "Private — web locked";
+  return WORKFLOW_WORDS.test(message) ? "Web search locked" : message;
+}
 
 export function Composer({
   running,
@@ -38,7 +56,14 @@ export function Composer({
   onModeChange,
   attachment,
   queueTray,
-}: ComposerProps & DockProps) {
+  cosEnabled,
+  onCosToggle,
+  webEnabled,
+  onWebToggle,
+  webLocked = false,
+  webLockReason,
+  queuedCount = 0,
+}: ExtendedComposerProps & DockProps) {
   const [draft, setDraft] = useState("");
   const composingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -47,8 +72,19 @@ export function Composer({
   const attachRef = useRef<HTMLDivElement>(null);
   const queueHintId = useId();
   const noticeId = useId();
+  const webLockId = useId();
   const text = value ?? draft;
   const busy = running || stopping;
+  const showSearchOptions =
+    cosEnabled !== undefined ||
+    webEnabled !== undefined ||
+    Boolean(onCosToggle || onWebToggle) ||
+    webLocked;
+  const creditOsOn = cosEnabled ?? true;
+  const effectiveWeb = !webLocked && (webEnabled ?? false);
+  const lockReason = webLocked ? lockMessage(webLockReason) : null;
+  const hasQueued = queuedCount > 0;
+  const showOptionsRow = showSearchOptions || hasQueued;
 
   useLayoutEffect(() => {
     const caret = selectionRef.current;
@@ -99,7 +135,7 @@ export function Composer({
     attachment?.onClose();
     if (!restoreFocus) return;
     const trigger = attachTriggerRef.current;
-    (trigger?.disabled === false ? trigger : textareaRef.current)?.focus();
+    (trigger && !trigger.disabled ? trigger : textareaRef.current)?.focus();
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -191,6 +227,60 @@ export function Composer({
           An answer is running. Stop it to send another.
         </p>
       )}
+      {showOptionsRow && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border-hairline pt-2">
+          {showSearchOptions && (
+            <div role="group" aria-label="Search options" className="flex flex-wrap gap-1">
+              <Button
+                type="button"
+                size="sm"
+                color={creditOsOn ? "action-subtle" : "tertiary"}
+                className="min-h-8 min-w-8"
+                aria-pressed={creditOsOn}
+                isDisabled={disabled || !onCosToggle}
+                iconTrailing={creditOsOn ? Check : undefined}
+                onPress={() => {
+                  onCosToggle?.(!creditOsOn);
+                }}
+              >
+                Credit OS
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                color={effectiveWeb ? "action-subtle" : "tertiary"}
+                className="min-h-8 min-w-8"
+                aria-pressed={effectiveWeb}
+                aria-describedby={webLocked ? webLockId : undefined}
+                isDisabled={disabled || webLocked || !onWebToggle}
+                iconTrailing={effectiveWeb ? Check : undefined}
+                onPress={() => {
+                  if (!webLocked) onWebToggle?.(!effectiveWeb);
+                }}
+              >
+                Web search
+              </Button>
+            </div>
+          )}
+          {lockReason && (
+            <span
+              id={webLockId}
+              role="status"
+              title={lockReason}
+              className="inline-flex items-center gap-1 text-small text-text-small-strong"
+            >
+              <Lock01 aria-hidden="true" className="size-4 shrink-0" />
+              {lockReason}
+            </span>
+          )}
+          {!creditOsOn && effectiveWeb && <span className={STATUS_CLS}>General chat mode</span>}
+          {hasQueued && (
+            <span role="status" className={`${STATUS_CLS} tabular-nums`}>
+              {queuedCount} queued
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1">
         {(["/", "@"] as const).map((trigger) => (
           <Button
@@ -223,7 +313,7 @@ export function Composer({
         )}
         {pickedSkillCount > 0 && mode && onModeChange && (
           <select
-            aria-label="Chain mode"
+            aria-label={showSearchOptions ? "Skill mode" : "Chain mode"}
             className="min-h-8 rounded-lg border border-border-control
               bg-surface-card px-2 text-small"
             value={mode}
