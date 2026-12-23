@@ -1,7 +1,14 @@
-import { lazy, type ComponentType } from "react";
+import { createContext, lazy, type ComponentType } from "react";
 import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
 import { watchSessionEnd } from "./api";
+import { adminApi } from "./api/adminApi";
+import { deliverablesApi } from "./api/deliverablesApi";
+import { iqEvidenceApi } from "./api/iqEvidenceApi";
+import { notesApi } from "./api/notesApi";
 import { COVERAGE_META_ADDRESS, prepareCoverageMonitor } from "./workbench/workbenchApi";
+
+const connectedDomainApi = { adminApi, deliverablesApi, notesApi, iqEvidenceApi } as const;
+export const DomainApis = createContext(connectedDomainApi);
 
 type PageFile<P> = { default: ComponentType<P> };
 
@@ -76,11 +83,14 @@ function reportFolder(path: string) {
 
 const RUN = /^\/run\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})\/?$/;
 const IQ_SESSION = /^\/iq\/s\/([0-9a-f]{32})\/?$/;
+const ADMIN = /^\/admin(?:\/([^/]+))?\/?$/;
+const ADMIN_TABS = ["overview", "spend", "analytics", "users", "data", "maintenance"] as const;
+type AdminTab = (typeof ADMIN_TABS)[number];
 
 export type Route =
   | { kind: "workspace" | "settings" | "help"; signal: boolean }
   | { kind: "landing" }
-  | { kind: "admin" }
+  | { kind: "admin"; tab?: AdminTab }
   | { kind: "library" }
   | { kind: "coverage" }
   | { kind: "run-list" }
@@ -99,7 +109,11 @@ export function routeOf(path: string, signal: boolean, signedIn = false): Route 
   if (signedIn && (path === "/workspace" || path === "/workspace/"))
     return { kind: "workspace", signal };
   if (path === "/landing" || path === "/landing/") return { kind: "landing" };
-  if (path === "/admin" || path === "/admin/") return { kind: "admin" };
+  const admin = ADMIN.exec(path);
+  if (admin) {
+    const tab = ADMIN_TABS.find((candidate) => candidate === (admin[1] ?? "overview"));
+    if (tab) return { kind: "admin", tab };
+  }
   if (path === "/settings" || path === "/settings/") return { kind: "settings", signal };
   if (path === "/help" || path === "/help/") return { kind: "help", signal };
   if (path === "/" || path === "/index.html") return { kind: "library" };
