@@ -330,6 +330,7 @@ def _extract_with_pypdf(
 
     _check_rss(memory_limit_bytes)
     try:
+        # Avoid deploy_vii.pdf_text.pypdf_reader_context to preserve parent lazy-import isolation.
         with pypdf.apply_configuration(disable_legacy_handling=True):
             reader = pypdf.PdfReader(str(in_path), strict=False)
         _check_rss(memory_limit_bytes)

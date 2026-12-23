@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
-import os
 import shutil
 import subprocess
 import sys
@@ -1543,51 +1542,51 @@ def test_real_ocr_reads_an_image_page_that_has_a_footer(tmp_path: Path) -> None:
 
 
 def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    jbig2dec = bin_dir / "jbig2dec"
-    jbig2dec.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    jbig2dec.chmod(0o755)
-
     pdf_path = tmp_path / "sample.pdf"
     pdf_path.write_bytes(_make_pdf([_text_stream("Revenue 100")]))
     out_json = tmp_path / "extract.json"
     repo_root = Path(__file__).resolve().parents[1]
 
     script = textwrap.dedent("""\
+        import importlib
         import io
         import json
         import logging
-        import os
+        import shutil
         import sys
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
 
-        bin_dir, pdf_arg, root_arg, out_arg = sys.argv[1:5]
-        orig_path = os.environ.get("PATH", "")
-        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{orig_path}"
+        pdf_arg, root_arg, out_arg = sys.argv[1:4]
+        shutil.which = (
+            lambda cmd, *_a, **_kw: "/fake/bin/jbig2dec" if cmd == "jbig2dec" else None
+        )
         import pypdf._configuration
 
-        os.environ["PATH"] = orig_path
+        shutil.which = lambda *_a, **_kw: None
         import pypdf
         import pypdf.errors
         import pypdf.filters
 
+        importlib.reload(pypdf.filters)
         raw = Path(pdf_arg).read_bytes()
-        try:
-            pypdf.PdfReader(io.BytesIO(raw))
-        except pypdf.errors.DeprecationError as exc:
-            assert "JBIG2DEC_BINARY" in str(exc), str(exc)
-        else:
-            raise AssertionError("expected DeprecationError for JBIG2DEC_BINARY")
+
+        def _assert_bare_reader_raises_legacy() -> None:
+            try:
+                pypdf.PdfReader(io.BytesIO(raw))
+            except pypdf.errors.DeprecationError as exc:
+                assert "JBIG2DEC_BINARY" in str(exc), str(exc)
+            else:
+                raise AssertionError("expected DeprecationError for JBIG2DEC_BINARY")
+
+        _assert_bare_reader_raises_legacy()
 
         sys.path.insert(0, str(Path(root_arg) / "src"))
-        sys.path.insert(0, str(Path(root_arg) / "tools"))
-        import ocr_benchmark
-        import ocr_benchmark_converters
+        sys.path.insert(0, str(Path(root_arg)))
         from deploy_vii import pdf_text, preparation, second_reading
         from deploy_workflow.model import handoff
         from deploy_workflow.research import pdf_extract
+        from tools import ocr_benchmark, ocr_benchmark_converters
 
         records: list[logging.LogRecord] = []
 
@@ -1618,13 +1617,13 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         assert bench_res.error is None and "Revenue 100" in bench_res.pages[0]
         p1 = ocr_benchmark.verify_priority1_pdf(Path(pdf_arg))
         assert p1["byte_mismatches"] == 0
+        _assert_bare_reader_raises_legacy()
     """)
     proc = subprocess.run(
-        [sys.executable, "-c", script, str(bin_dir), str(pdf_path), str(repo_root), str(out_json)],
+        [sys.executable, "-c", script, str(pdf_path), str(repo_root), str(out_json)],
         capture_output=True,
         text=True,
         timeout=30,
         check=False,
-        env={**os.environ, "PATH": os.environ.get("PATH", "")},
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
