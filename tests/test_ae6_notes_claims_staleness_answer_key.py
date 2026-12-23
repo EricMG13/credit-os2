@@ -438,7 +438,6 @@ def test_withdrawn_note_leaves_search_before_the_reconciler_runs(world: _World) 
     assert hits() == []
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14c")
 def test_permitted_spread_move_suggests_review_without_a_paid_run(
     world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -460,13 +459,11 @@ def test_permitted_spread_move_suggests_review_without_a_paid_run(
     assert _status(world, note_id) == "published"
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14c")
 def test_ai_withheld_vendor_email_creates_no_staleness_event(tmp_path: Path) -> None:
     assert _scan_deltas(tmp_path / "permitted", ai_permitted=True, after_bps=385) == [45.0]
     assert _scan_deltas(tmp_path / "withheld", ai_permitted=False, after_bps=385) == []
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14c")
 def test_spread_move_must_exceed_25_bps(tmp_path: Path) -> None:
     assert _scan_deltas(tmp_path / "above", ai_permitted=True, after_bps=366) == [26.0]
     assert _scan_deltas(tmp_path / "at-threshold", ai_permitted=True, after_bps=365) == []

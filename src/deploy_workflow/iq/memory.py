@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import sqlite3
@@ -16,6 +17,8 @@ from deploy_workflow.iq import signal_carry, workbench_schema
 from deploy_workflow.iq.outbound import Label, is_session_id
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Holder
+from deploy_workflow.storage_core.fts import sanitize_fts5_query
+from deploy_workflow.storage_core.publications import DealEntitlementDto, can_read_private
 
 MAX_TEXT = 2000
 _MAX_LOAD_BYTES = 8192
@@ -451,3 +454,125 @@ def load(db: sqlite3.Connection, owner_id: int, session: Holder, *, now: datetim
         for row in visible.rows:
             signal_carry.copy(db, Holder("memory", row.id), session, now=now)
         return visible
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalPreferences:
+    """Store presentation choices from a closed vocabulary."""
+
+    formatting: Literal["default", "bullets", "prose"] = "default"
+    verbosity: Literal["concise", "standard", "detailed"] = "standard"
+
+    def __post_init__(self) -> None:
+        if type(self.formatting) is not str or self.formatting not in (
+            "default",
+            "bullets",
+            "prose",
+        ):
+            raise ValueError("Invalid personal formatting preference")
+        if type(self.verbosity) is not str or self.verbosity not in (
+            "concise",
+            "standard",
+            "detailed",
+        ):
+            raise ValueError("Invalid personal verbosity preference")
+
+
+@dataclass(frozen=True, slots=True)
+class RecallHit:
+    idea_id: int
+    issuer_id: str
+    title: str
+    body: str
+
+
+def _read_entitlements(
+    host_db: sqlite3.Connection, encoded_issuers: str, actor_id: int
+) -> dict[str, DealEntitlementDto]:
+    rows = host_db.execute(
+        """SELECT issuer_id, user_id, clearance, granted_by, updated_at
+           FROM deal_entitlements
+           WHERE user_id = ? AND issuer_id IN (SELECT value FROM json_each(?))""",
+        (actor_id, encoded_issuers),
+    )
+    return {row[0]: DealEntitlementDto(*row) for row in rows}
+
+
+def _can_recall(
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
+    note_id: int | str,
+    issuer_id: str,
+    actor_id: int,
+) -> bool:
+    live = iq_db.execute(
+        """SELECT note.mnpi_label, note.owner_id, v.issuers
+           FROM research_notes note
+           JOIN thesis_versions v ON v.id = (
+               SELECT id FROM thesis_versions WHERE idea_id = note.idea_id ORDER BY n DESC LIMIT 1
+           )
+           WHERE note.idea_id = :id AND CAST(note.idea_id AS TEXT) = CAST(:id AS TEXT)
+             AND note.status = 'published'""",
+        {"id": note_id},
+    ).fetchone()
+    if live is None:
+        return False
+    label, owner_id, encoded_issuers = live
+    issuers = json.loads(encoded_issuers)
+    if not isinstance(issuers, list) or issuer_id not in issuers:
+        return False
+    if can_read_private(
+        mnpi_label=label,
+        issuer_id=issuer_id,
+        owner_id=owner_id,
+        actor_id=actor_id,
+        entitlement=None,
+    ):
+        return True
+    # A whole Note can include private information about every issuer in its current edition.
+    grants = _read_entitlements(host_db, encoded_issuers, actor_id)
+    return all(
+        isinstance(key, str)
+        and can_read_private(
+            mnpi_label=label,
+            issuer_id=key,
+            owner_id=owner_id,
+            actor_id=actor_id,
+            entitlement=grants.get(key),
+        )
+        for key in issuers
+    )
+
+
+def institutional_recall(
+    iq_db: sqlite3.Connection, host_db: sqlite3.Connection, query: str, *, actor_id: int
+) -> tuple[RecallHit, ...]:
+    """Search the FTS projection and check the current Note and deal permissions for each hit.
+
+    Raise ValueError for an active transaction or if sanitize_fts5_query rejects a query
+    containing NUL or exceeding 512 characters.
+    """
+    try:
+        if iq_db.in_transaction or host_db.in_transaction:
+            raise ValueError("IQ institutional recall requires idle IQ and host connections")
+        match = sanitize_fts5_query(query)
+        if not match or not _sqlite_int(actor_id) or actor_id < 1:
+            return ()
+        # Finish the search cursor so entitlement reads use current state, outside its snapshot.
+        rows = host_db.execute(
+            """SELECT note_id, issuer_id, title, body
+               FROM fts_notes WHERE fts_notes MATCH ? ORDER BY rank, rowid""",
+            (match,),
+        ).fetchall()
+        hits: list[RecallHit] = []
+        for row in rows:
+            try:
+                note_id, issuer_id, title, body = row
+                if _can_recall(iq_db, host_db, note_id, issuer_id, actor_id):
+                    hits.append(RecallHit(int(note_id), issuer_id, title, body))
+            except (TypeError, ValueError, LookupError) as error:
+                _LOGGER.warning("Skipping malformed IQ recall candidate: %s", type(error).__name__)
+    except sqlite3.Error as error:
+        error_frames(_LOGGER, "IQ institutional recall", error)
+        return ()
+    return tuple(hits)
