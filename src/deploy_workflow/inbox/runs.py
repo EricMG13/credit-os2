@@ -164,6 +164,8 @@ _WORKER_ENV_KEYS = frozenset(
         "TMP",
         "TERM",
         "TZ",
+        "USERNAME",
+        "SYSTEMDRIVE",
         "SYSTEMROOT",
         "COMSPEC",
         "PATHEXT",
@@ -179,17 +181,23 @@ _WORKER_ENV_KEYS = frozenset(
         "SSL_CERT_DIR",
         "REQUESTS_CA_BUNDLE",
         "CURL_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
         "http_proxy",
         "https_proxy",
         "no_proxy",
-        "USER_AGENT",
         "GITHUB_TOKEN",
         "GH_TOKEN",
         "CREDIT_OS_PARALLEL_MODULES",
         "CREDIT_OS_BASE_URL",
+        "CREDIT_OS_SECTOR_RV_REFRESH_CMD",
+        "DEPLOY_WORKFLOW_SEC_USER_AGENT",
+        "TAVILY_API_KEY",
+        "CREDIT_OS_SEARCH_API_KEY",
+        "CREDIT_OS_SEARCH_PROVIDER",
+        "CREDIT_OS_TAVILY_SEARCH_DEPTH",
         "CREDIT_OS_TEAMS_LINK",  # teams.LINK_VARIABLE
     }
 )
@@ -213,20 +221,23 @@ def _worker_value_allowed(value: str, private_paths: tuple[str, ...]) -> bool:
     )
 
 
-def child_environment(*host_only_dirs: Path) -> dict[str, str]:
+def child_environment(
+    *host_only_dirs: Path, extra_keys: frozenset[str] = frozenset()
+) -> dict[str, str]:
     """Pass only launcher settings without host-only paths, with source imports and UTF-8."""
     configured = (Path(value) for key in _HOST_ENV_KEYS if (value := os.environ.get(key)))
     private_paths = tuple(
         {
             _path_text(str(path))
             for folder in (*host_only_dirs, *configured)
-            for path in (folder, folder.absolute(), folder.resolve())
+            for path in (folder.absolute(), folder.resolve())
         }
     )
+    allowed_keys = _WORKER_ENV_KEYS | extra_keys
     env = {
         key: value
         for key, value in os.environ.items()
-        if (key in _WORKER_ENV_KEYS or key.startswith(_WORKER_ENV_PREFIXES))
+        if (key in allowed_keys or key.startswith(_WORKER_ENV_PREFIXES))
         and _worker_value_allowed(value, private_paths)
     }
     if _worker_value_allowed(str(_SRC), private_paths):
@@ -546,7 +557,7 @@ def command(
     return argv
 
 
-def start(
+def start(  # noqa: PLR0913 - host-only dirs passed for AE-8 isolation
     layout: Layout,
     record: Record,
     argv: Sequence[str],

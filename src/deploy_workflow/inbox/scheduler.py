@@ -77,7 +77,15 @@ _SID = re.compile(r"[0-9a-f]{32}")
 _CHANGED = "the submitted documents changed before the run could start"
 # Ceiling on submissions waiting for a slot: their files sit outside the uploads store limit.
 MAX_QUEUED = 30
-_PROJECTION_ERRORS = (OSError, ValueError, sqlite3.Error, StoreError, RecursionError)
+_PROJECTION_ERRORS = (
+    OSError,
+    ValueError,
+    sqlite3.Error,
+    StoreError,
+    RecursionError,
+    LookupError,
+    TypeError,
+)
 
 
 @dataclass(frozen=True)

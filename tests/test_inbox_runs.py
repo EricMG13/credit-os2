@@ -13,8 +13,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from inbox_fixtures import pass_launcher_plans
 
-from deploy_workflow.inbox import runs as runs_module
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.runs import (
     Record,
@@ -44,12 +44,7 @@ def layout() -> Iterator[Layout]:
 
 @pytest.fixture
 def _fixture_launcher_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    def add_fixture_values(*host_only_dirs: Path) -> dict[str, str]:
-        return child_environment(*host_only_dirs) | {
-            key: os.environ[key] for key in ("FAKE_PLAN", "REAL_SHAPE_HOLD") if key in os.environ
-        }
-
-    monkeypatch.setattr(runs_module, "child_environment", add_fixture_values)
+    pass_launcher_plans(monkeypatch)
 
 
 @pytest.fixture

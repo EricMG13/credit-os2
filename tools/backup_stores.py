@@ -166,10 +166,8 @@ def _backup_copy(source: Path, target: Path, mode: str, busy_seconds: float) -> 
 
 def _edition_name(name: str) -> str:
     if (
-        not name.endswith(".html")
+        not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.html", name)
         or ".." in name
-        or "/" in name
-        or "\\" in name
         or ntpath.isreserved(name)
     ):
         raise StoreError("Invalid edition filename in the backup.")

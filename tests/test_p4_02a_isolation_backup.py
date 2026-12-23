@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 from test_ae8_storage_isolation_backup_answer_key import (
     _SEAL,
-    _Zones,
     _make_nine,
     _publish_run,
     _rows,
+    _Zones,
     _zones,
 )
 
@@ -40,14 +40,26 @@ def test_child_environment_filters_keys_and_values(
         "COPILOT_CLI_PATH": "/safe/copilot",
         "CREDIT_OS_PARALLEL_MODULES": "2",
         "CREDIT_OS_BASE_URL": "https://desk.example",
+        "CREDIT_OS_SECTOR_RV_REFRESH_CMD": "/safe/refresh --loans",
+        "DEPLOY_WORKFLOW_SEC_USER_AGENT": "Credit Desk analyst@example.invalid",
+        "TAVILY_API_KEY": "example",
+        "CREDIT_OS_SEARCH_API_KEY": "example",
+        "CREDIT_OS_SEARCH_PROVIDER": "tavily",
+        "CREDIT_OS_TAVILY_SEARCH_DEPTH": "advanced",
+        "NODE_EXTRA_CA_CERTS": "/safe/ca.pem",
+        "USERNAME": "Analyst",
+        "SYSTEMDRIVE": "C:",
         "CREDIT_OS_TEAMS_LINK": "https://desk.example",
         "AZURE_CATALOG": f"{shared.as_uri()}/shared_catalog.db?mode=ro",
     }
     forbidden = {
         "CREDIT_OS_ACCOUNTS_DIR": str(accounts),
         "CREDIT_OS_HOST_PRIVATE_DIR": str(private),
+        "CREDIT_OS_PROOF_HANDOFFS": "/safe/handoffs",
+        "CREDIT_OS_PROOF_HANDOFF_OVERLAY": str(private / "overlay.json"),
         "FAKE_PLAN": "{}",
         "AE8_DISALLOWED": "arbitrary",
+        "USER_AGENT": "legacy",
         "PYTHONPATH": os.pathsep.join(["/safe", str(accounts / "modules")]),
         "SSL_CERT_FILE": f"{private.as_uri()}/cert.pem",
         "GEMINI_CONFIG": "C:\\profiles\\IQ.DB",
@@ -61,14 +73,41 @@ def test_child_environment_filters_keys_and_values(
     assert forbidden.keys() & env.keys() == {"PYTHONPATH"}
     assert env["PYTHONPATH"] == str(Path(runs.__file__).resolve().parents[2])
     assert env["PYTHONUTF8"] == "1"
+    proof_env = runs.child_environment(
+        extra_keys=frozenset({"CREDIT_OS_PROOF_HANDOFFS", "CREDIT_OS_PROOF_HANDOFF_OVERLAY"})
+    )
+    assert proof_env == env | {"CREDIT_OS_PROOF_HANDOFFS": "/safe/handoffs"}
 
 
 def test_child_environment_filters_programmatic_host_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     configured = tmp_path / "host-only"
-    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(configured / "ca.pem"))
-    assert "REQUESTS_CA_BUNDLE" not in runs.child_environment(configured)
+    keys = {
+        "REQUESTS_CA_BUNDLE",
+        "CREDIT_OS_SECTOR_RV_REFRESH_CMD",
+        "DEPLOY_WORKFLOW_SEC_USER_AGENT",
+        "TAVILY_API_KEY",
+        "NODE_EXTRA_CA_CERTS",
+    }
+    for key in keys:
+        monkeypatch.setenv(key, str(configured / "setting"))
+    assert not keys & runs.child_environment(configured).keys()
+
+
+@pytest.mark.parametrize("folder", [".", "data"])
+def test_relative_host_dir_preserves_unrelated_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    tmp_path = tmp_path.resolve()
+    monkeypatch.chdir(tmp_path)
+    executable_path = str(tmp_path.parent / "bin.data")
+    monkeypatch.setenv("PATH", executable_path)
+    monkeypatch.setenv("CREDIT_OS_HOST_PRIVATE_DIR", folder)
+    monkeypatch.setenv("NODE_EXTRA_CA_CERTS", str(tmp_path / folder / "ca.pem"))
+    env = runs.child_environment()
+    assert env["PATH"] == executable_path
+    assert "NODE_EXTRA_CA_CERTS" not in env
 
 
 @pytest.fixture
@@ -118,10 +157,24 @@ def _ended_run(zones: _Zones, case_kind: str) -> Library:
 
 
 @pytest.mark.parametrize(
-    "mode", ["public", "private", "unconfigured", "bad_seal", "bad_handoff", "metric_error"]
+    ("mode", "metric_error"),
+    [
+        ("public", None),
+        ("private", None),
+        ("unconfigured", None),
+        ("bad_seal", None),
+        ("bad_handoff", None),
+        ("metric_error", StoreError),
+        ("metric_error", KeyError),
+        ("metric_error", TypeError),
+    ],
 )
 def test_reap_projects_only_verified_runs(
-    zones: _Zones, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, mode: str
+    zones: _Zones,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    mode: str,
+    metric_error: type[Exception] | None,
 ) -> None:
     library = _ended_run(zones, "private" if mode == "private" else "public")
     if mode == "bad_seal":
@@ -131,9 +184,10 @@ def test_reap_projects_only_verified_runs(
         (zones.run_dir() / "deliveries/edition/CP-1.md").write_text("changed", encoding="utf-8")
 
     def invalid_metric(*_args: object, **_kwargs: object) -> None:
-        raise StoreError("metric storage unavailable")
+        assert metric_error is not None
+        raise metric_error("metric storage unavailable")
 
-    if mode == "metric_error":
+    if metric_error is not None:
         monkeypatch.setattr(scheduler.analytics_proj, "record_metric_event", invalid_metric)
     record = runs.Record(
         "run-1",
@@ -210,7 +264,9 @@ def test_editions_round_trip_and_legacy_restore(zones: _Zones) -> None:
     assert not (legacy.private_dir / "editions").exists()
 
 
-@pytest.mark.parametrize("tamper", ["bytes", "size", "traversal", "windows_separator"])
+@pytest.mark.parametrize(
+    "tamper", ["bytes", "size", "../edition.html", "sub\\edition.html", "a:stream.html", ".html"]
+)
 def test_restore_refuses_altered_editions_before_installation(zones: _Zones, tamper: str) -> None:
     edition = zones.private_dir / "editions" / "edition.html"
     edition.parent.mkdir(mode=0o700)
@@ -224,13 +280,12 @@ def test_restore_refuses_altered_editions_before_installation(zones: _Zones, tam
     elif tamper == "size":
         entry["bytes"] += 1
     else:
-        entry["file"] = (
-            "editions/../edition.html" if tamper == "traversal" else "editions/sub\\edition.html"
-        )
+        entry["file"] = f"editions/{tamper}"
     (destination / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     drill = _zones(root / "drill")
-    with pytest.raises(StoreError):
+    error = None if tamper in {"bytes", "size"} else "Invalid edition filename"
+    with pytest.raises(StoreError, match=error):
         backup_stores.restore(destination, drill.files())
     assert not any(path.exists() for path in drill.files().values())
     assert not (drill.private_dir / "editions").exists()
