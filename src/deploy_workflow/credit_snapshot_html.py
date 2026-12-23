@@ -25,6 +25,17 @@ STANDALONE_CSP = (
     "img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 )
 _NONCE = re.compile(r"[A-Za-z0-9+/_-]{22,}={0,2}")
+_AUTOSAVE_PATH = re.compile(r"/(?!/)[A-Za-z0-9._~/-]+")
+_REVISION_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_CSRF_HEADER = re.compile(r"X-[A-Za-z0-9-]+")
+_OVERRIDE_HEADERS = {
+    "x-http-method",
+    "x-http-method-override",
+    "x-method-override",
+    "x-original-url",
+    "x-rewrite-url",
+}
+_RUN_DIGEST = re.compile(r"[0-9a-f]{64}")
 _ANALYST_STATE_KEYS = {
     "schema",
     "thesis",
@@ -308,6 +319,48 @@ class _RenderPolicy(TypedDict, total=False):
     nonce: str | None
 
 
+def _autosave_revision_id(value: object) -> str:
+    if type(value) is int and 0 < value < 2**53:
+        return str(value)
+    if isinstance(value, str) and _REVISION_ID.fullmatch(value):
+        return value
+    raise ValueError("invalid Snapshot autosave revision ID")
+
+
+def _autosave_json(config: Mapping[str, object]) -> str:
+    """Mirror the browser's config contract and expose only the fields it consumes."""
+    keys = ("endpoint", "csrfHeader", "csrfToken", "revisionId", "version", "runDigest")
+    wire = {key: config.get(key) for key in keys}
+    endpoint, header, token, revision, version, digest = wire.values()
+    revision_id = _autosave_revision_id(revision)
+    if (
+        not isinstance(endpoint, str)
+        or not _AUTOSAVE_PATH.fullmatch(endpoint)
+        or ".." in endpoint
+        or "." in endpoint.split("/")
+        or not endpoint.endswith(f"/{revision_id}")
+    ):
+        raise ValueError("invalid Snapshot autosave endpoint")
+    if (
+        not isinstance(header, str)
+        or not _CSRF_HEADER.fullmatch(header)
+        or header.casefold() in _OVERRIDE_HEADERS
+        or not isinstance(token, str)
+        or not token.strip()
+        or not token.isprintable()
+        or not token.isascii()
+    ):
+        raise ValueError("invalid Snapshot autosave CSRF header or token")
+    if (
+        type(version) is not int
+        or not 1 <= version < 2**53
+        or not isinstance(digest, str)
+        or not _RUN_DIGEST.fullmatch(digest)
+    ):
+        raise ValueError("invalid Snapshot autosave version or digest")
+    return safe_json_for_script(wire)
+
+
 def _page_policy(
     mode: Literal["standalone", "connected"] = "standalone", nonce: str | None = None
 ) -> tuple[str, str]:
@@ -326,6 +379,8 @@ def render_html(
     assets_dir: Path | None = None,
     public_dir: Path | None = None,
     publication: SnapshotPublication | None = None,
+    connected_config: Mapping[str, object] | None = None,
+    initial_analyst_state: Mapping[str, object] | None = None,
     **policy_options: Unpack[_RenderPolicy],
 ) -> str:
     """The whole page. Raises `FileNotFoundError` for a missing asset, `ValueError` for an
@@ -334,6 +389,14 @@ def render_html(
     policy, nonce_attribute = _page_policy(**policy_options)
     if publication is not None and nonce_attribute:
         raise ValueError("publication metadata is for a portable credit snapshot")
+    connected = ""
+    if connected_config is not None:
+        if not nonce_attribute:
+            raise ValueError("Snapshot autosave requires connected mode and a nonce")
+        connected = (
+            f'<script id="credit-snapshot-connected" type="application/json"{nonce_attribute}>'
+            f"{_autosave_json(connected_config)}</script>"
+        )
     if assets_dir is None:
         assets_dir = runtime_asset_dir("web/dist/snapshot-assets", root=default_project_root())
     if public_dir is None:
@@ -343,7 +406,10 @@ def render_html(
     css = _bundle_css(_safe_asset(assets_dir, "snapshot.css"))
     favicon = _favicon(_safe_asset(public_dir, "symbol.svg"))
     chrome = ""
-    state: dict[str, Any] = {}
+    state = dict(initial_analyst_state) if initial_analyst_state is not None else {}
+    if not nonce_attribute and initial_analyst_state is not None:
+        allowed = _ANALYST_STATE_KEYS | {"initialMode"}
+        state = _portable_value({key: value for key, value in state.items() if key in allowed})
     if publication is not None:
         css += _PUBLICATION_CSS
         # Copy only the portable analyst fields. Session and route plumbing belongs to the shell.
@@ -374,6 +440,7 @@ def render_html(
         f"{safe_json_for_script(payload)}</script>"
         '<script id="credit-snapshot-analyst" type="application/json">'
         f"{safe_json_for_script(state, sort_keys=True)}</script>"
+        f"{connected}"
         f"<script{nonce_attribute}>{script}</script></body></html>\n"
     )
 
