@@ -252,35 +252,40 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
     hasIq && !readOnly && issuerId !== undefined
       ? scene?.snapshot.channels.issuers?.find(({ id }) => id === issuerId)
       : undefined;
+  const snapshot = (
+    <CrossFade stateKey="snapshot" className={issuer ? "min-h-0 flex-1" : "h-full"}>
+      {source === null ? null : (
+        <SignalActionsContext value={actions}>
+          <SignalAsOfContext value={asOf}>
+            <SignalLogosContext value={logos}>
+              <CompanionsProvider readOnly={readOnly}>
+                <SourceContext value={source}>
+                  {place.matched.route.render(place.matched.params)}
+                </SourceContext>
+              </CompanionsProvider>
+            </SignalLogosContext>
+          </SignalAsOfContext>
+        </SignalActionsContext>
+      )}
+    </CrossFade>
+  );
   return (
     <SignalLibraryProvider route={route}>
       {/* The page skeleton has no sidebar, so remove it as the Signal frame enters. */}
       {source === null && <Loading />}
-      <div className={issuer ? "flex h-full flex-col" : "contents"}>
-        {issuer ? (
+      {issuer ? (
+        <div className="flex h-full flex-col">
           <div className="flex shrink-0 justify-end border-b border-secondary px-4 sm:px-8">
             <AskInResearchNotes
               issuer={issuer.name}
               prompt={`Which recent Signal updates should I review for ${issuer.name}?`}
             />
           </div>
-        ) : null}
-        <CrossFade stateKey="snapshot" className={issuer ? "min-h-0 flex-1" : "h-full"}>
-          {source === null ? null : (
-            <SignalActionsContext value={actions}>
-              <SignalAsOfContext value={asOf}>
-                <SignalLogosContext value={logos}>
-                  <CompanionsProvider readOnly={readOnly}>
-                    <SourceContext value={source}>
-                      {place.matched.route.render(place.matched.params)}
-                    </SourceContext>
-                  </CompanionsProvider>
-                </SignalLogosContext>
-              </SignalAsOfContext>
-            </SignalActionsContext>
-          )}
-        </CrossFade>
-      </div>
+          {snapshot}
+        </div>
+      ) : (
+        snapshot
+      )}
     </SignalLibraryProvider>
   );
 }

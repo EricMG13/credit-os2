@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { OutputEntry, PublishedRun, Snapshot } from "../pages/connected/publishedReport";
 import { Modules } from "../pages/connected/report/Modules";
 import type { ReportView } from "../pages/connected/reportView";
@@ -7,7 +7,7 @@ import { CoverageWorkbench } from "../pages/connected/workbench/CoverageWorkbenc
 import { COVERAGE_META_ADDRESS } from "../pages/connected/workbench/workbenchApi";
 import type { QuerySpec } from "../pages/connected/workbench/workbenchTypes";
 import { SignalLive } from "../pages/signal/live/SignalLive";
-import { format2With, go, serve } from "../pages/signal/live/test-helpers";
+import signalSnapshot from "../pages/signal/live/snapshot.format2.sample.json";
 import { CleanShell, useHasIq } from "./CleanShell";
 
 const ASK = "Ask in Research Notes";
@@ -101,42 +101,51 @@ function envelope(data: object) {
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/signal#/signal/main/issuer/1");
-  const service = serve(format2With());
   const issuerRow = { key: "north-coast", name: COVERAGE_ISSUER };
   const peers = Array.from({ length: 15 }, (_, index) => ({
     key: `peer-${String(index + 1)}`,
     name: `Coverage peer ${String(index + 1)}`,
   }));
   const allRows = [...peers, issuerRow];
-  service.replies.set(`GET ${COVERAGE_META_ADDRESS}`, () =>
-    envelope({
-      totalCount: allRows.length,
-      rvLoaded: false,
-      taxonomy: { l1: [], l2: [], l3: [], subGroup: [], deskGroup: [] },
-      instrumentCurrencies: [],
-      runSectors: ["Industrials"],
-      runStates: [],
-      portfolios: [],
-      recReferences: [],
-      watchlists: [],
-      periods: [],
-    }),
-  );
-  service.replies.set("POST /connected/coverage/query", (init) => {
-    if (typeof init?.body !== "string") throw new Error("Expected JSON query body");
-    const { scope } = JSON.parse(init.body) as QuerySpec;
-    const rows = scope?.kind === "sector" ? [issuerRow] : allRows;
-    return envelope({
-      rows,
-      totalCount: rows.length,
-      excludedCounts: { unverified: 0, preview: 0, missing: 0 },
-    });
+  const meta = {
+    totalCount: allRows.length,
+    rvLoaded: false,
+    taxonomy: { l1: [], l2: [], l3: [], subGroup: [], deskGroup: [] },
+    instrumentCurrencies: [],
+    runSectors: ["Industrials"],
+    runStates: [],
+    portfolios: [],
+    recReferences: [],
+    watchlists: [],
+    periods: [],
+  };
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    if (path === COVERAGE_META_ADDRESS) return Promise.resolve(envelope(meta));
+    if (path === "/connected/coverage/query" && init?.method === "POST") {
+      if (typeof init.body !== "string") throw new Error("Expected JSON query body");
+      const { scope } = JSON.parse(init.body) as QuerySpec;
+      const rows = scope?.kind === "sector" ? [issuerRow] : allRows;
+      return Promise.resolve(
+        envelope({
+          rows,
+          totalCount: rows.length,
+          excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+        }),
+      );
+    }
+    if (path.startsWith("/signal/api/snapshot?")) {
+      return Promise.resolve(Response.json(signalSnapshot));
+    }
+    if (path === "/connected/library") return Promise.resolve(Response.json(snapshot));
+    if (path === "/connected/signal-linked") return Promise.resolve(Response.json({ linked: [] }));
+    return Promise.resolve(Response.json({}));
   });
 });
 
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", "/");
+  vi.unstubAllGlobals();
 });
 
 it.each(["outside the shell", "omitted", "disabled"] as const)(
@@ -212,7 +221,8 @@ it("writes issuer and prompt context in native links when Research Notes is enab
     .map((link) => hrefOf(link).searchParams.get("prompt"));
   expect(prompts).toContain(`Summarize the key findings in Legal & covenants for ${ISSUER}.`);
 
-  await go("#/signal/main/issuer/unknown");
+  window.history.replaceState(null, "", "/signal#/signal/main/issuer/unknown");
+  fireEvent(window, new HashChangeEvent("hashchange"));
   await screen.findByRole("heading", { name: "No such issuer" });
   expect(screen.getAllByRole("link", { name: ASK })).toHaveLength(2);
 });
