@@ -107,14 +107,14 @@ def test_publication_refuses_bad_claim_or_mnpi(stores: routes.NoteStores, code: 
 
 def test_evidence_and_coverage_precedence(tmp_path: Path, stores: routes.NoteStores) -> None:
     layout, run, key = Layout(tmp_path / "shared"), "retained", "id:acme"
-    query = dict(
-        scope="instrument",
-        event_id="pricing",
-        event_date="2026-12-21",
-        period="FY26",
-        instrument="TL B",
-        terms_version="2",
-    )
+    query = {
+        "scope": "instrument",
+        "event_id": "pricing",
+        "event_date": "2026-12-21",
+        "period": "FY26",
+        "instrument": "TL B",
+        "terms_version": "2",
+    }
     metadata = {"run": query | {"instruments": ["TL B"]}}
     seed = iq_seed._Run(run, "acme", "Acme", "2026-12-23")
     write = iq_seed._write(seed, key, "Acme", ({}, metadata), latest=True)
