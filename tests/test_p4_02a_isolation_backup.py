@@ -137,12 +137,12 @@ def _ended_run(zones: _Zones, case_kind: str) -> Library:
     delivered.mkdir(parents=True)
     (delivered / "delivery.json").write_text(json.dumps(_SEAL), encoding="utf-8")
     handoff = (
-        "### Chart data: leverage\n\n"
-        "| Period | Total debt / EBITDA | Net debt / EBITDA | "
-        "Reporting unit | Basis and limitation |\n"
-        "| --- | --- | --- | --- | --- |\n"
-        "| FY2025 | 5.20 | Not supplied | x | Annual figures |\n"
-    ).encode()
+        b"### Chart data: leverage\n\n"
+        b"| Period | Total debt / EBITDA | Net debt / EBITDA | "
+        b"Reporting unit | Basis and limitation |\n"
+        b"| --- | --- | --- | --- | --- |\n"
+        b"| FY2025 | 5.20 | Not supplied | x | Annual figures |\n"
+    )
     (delivered / "CP-1.md").write_bytes(handoff)
     return Library(
         runs=[{"id": "run-1"}],
