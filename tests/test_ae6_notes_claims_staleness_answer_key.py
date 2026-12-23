@@ -382,7 +382,6 @@ def test_derived_cross_issuer_pill_is_recomputed(result: str, blocked: bool) -> 
     assert isinstance(_verdict(sheet), claims.Refused) is blocked
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14b")
 def test_publish_commits_v1_to_both_stores(world: _World) -> None:
     notes = _planned("notes")
     note_id = _seed_idea(world)
@@ -397,7 +396,6 @@ def test_publish_commits_v1_to_both_stores(world: _World) -> None:
     assert (published_id, datetime.fromisoformat(published_at)) == (note_id, _NOW)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14b")
 def test_publish_refuses_a_blocked_verdict_and_writes_nothing(world: _World) -> None:
     notes = _planned("notes")
     note_id = _seed_idea(world)
@@ -409,7 +407,6 @@ def test_publish_refuses_a_blocked_verdict_and_writes_nothing(world: _World) -> 
     assert (_status(world, note_id), _receipts(world)) == ("draft", [])
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14b")
 def test_published_v1_refuses_another_version(world: _World) -> None:
     note_id = _seed_published(world)
     with pytest.raises(thesis.InvalidTransition), _write(world.iq):
@@ -417,7 +414,6 @@ def test_published_v1_refuses_another_version(world: _World) -> None:
     assert [version.text for version in thesis.versions(world.iq, note_id)] == [_TEXT]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14b")
 def test_editing_a_published_note_starts_a_linked_draft(world: _World) -> None:
     v1, v2 = _seed_published(world), _seed_idea(world, "Refinancing risk has risen.")
     draft = _planned("notes").create(world.iq, v2, actor_id=_ANALYST, supersedes_id=v1, now=_NOW)
@@ -426,7 +422,6 @@ def test_editing_a_published_note_starts_a_linked_draft(world: _World) -> None:
     assert [version.text for version in thesis.versions(world.iq, v1)] == [_TEXT]
 
 
-@pytest.mark.xfail(strict=True, reason="AE-6 awaits P2-14b")
 def test_withdrawn_note_leaves_search_before_the_reconciler_runs(world: _World) -> None:
     notes = _planned("notes")
     note_id = _seed_published(world)

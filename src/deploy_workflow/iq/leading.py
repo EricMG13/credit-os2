@@ -67,6 +67,15 @@ def _direction(row: RecommendationRow) -> Direction:
 
 def leading(rows: Iterable[RecommendationRow]) -> Leading | None:
     """Return the latest eligible recommendation and ordered comparisons from one topic."""
+    return leading_for_coverage(rows, coverage_owner_id=None)
+
+
+def leading_for_coverage(
+    rows: Iterable[RecommendationRow], *, coverage_owner_id: int | None
+) -> Leading | None:
+    """Prefer the designated owner's latest eligible recommendation on the topic."""
+    if coverage_owner_id is not None and type(coverage_owner_id) is not int:
+        raise TypeError("coverage_owner_id must be an integer or None")
     candidates = [
         row
         for row in rows
@@ -81,7 +90,12 @@ def leading(rows: Iterable[RecommendationRow]) -> Leading | None:
         raise ValueError(f"Recommendation rows span topics: {row_ids}")
 
     ordered = sorted(candidates, key=lambda row: (_instant(row), row.id), reverse=True)
-    leader = ordered[0]
+    leader_index = 0
+    if coverage_owner_id is not None:
+        leader_index = next(
+            (index for index, row in enumerate(ordered) if row.author_id == coverage_owner_id), 0
+        )
+    leader = ordered.pop(leader_index)
     leader_direction = _direction(leader)
-    followers = tuple(Follower(row, _direction(row) == leader_direction) for row in ordered[1:])
+    followers = tuple(Follower(row, _direction(row) == leader_direction) for row in ordered)
     return Leading(leader, followers)

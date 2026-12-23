@@ -241,17 +241,19 @@ def test_invalid_transitions(db, draft):
         assert rows(db) == before
 
 
-def test_a_published_idea_takes_a_version_a_title_and_topics(db, draft):
+def test_a_published_idea_refuses_a_version_and_still_takes_a_title_and_topics(db, draft):
     with write(db):
         writes(db, draft.id, rev=1)["version"]()
         writes(db, draft.id, rev=2)["publish"]()
-        updated, version = writes(db, draft.id, rev=3)["version"]()
-        renamed = writes(db, draft.id, rev=4)["title"]()
-        retargeted = writes(db, draft.id, rev=5)["topics"]()
-    assert version.n == 2
-    assert (updated.state, updated.rev) == ("published", 4)
-    assert (renamed.state, renamed.rev, renamed.title) == ("published", 5, "Example P outlook")
-    assert (retargeted.state, retargeted.rev, retargeted.topic_ids) == ("published", 6, (8, 5))
+    before = rows(db)
+    with pytest.raises(thesis.InvalidTransition), write(db):
+        writes(db, draft.id, rev=3)["version"]()
+    assert rows(db) == before
+    with write(db):
+        renamed = writes(db, draft.id, rev=3)["title"]()
+        retargeted = writes(db, draft.id, rev=4)["topics"]()
+    assert (renamed.state, renamed.rev, renamed.title) == ("published", 4, "Example P outlook")
+    assert (retargeted.state, retargeted.rev, retargeted.topic_ids) == ("published", 5, (8, 5))
     assert thesis.idea(db, draft.id) == retargeted
 
 
