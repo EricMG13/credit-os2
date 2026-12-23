@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AnalystState } from "../types";
 import {
+  analystSignature,
   buildFinalizedHtml,
   downloadFinalizedHtml,
   isIsoDate,
+  publishedAnalystBaseline,
   safeJsonForScriptTag,
   sanitizeSlug,
 } from "./saveFinalizedHtml";
@@ -124,6 +126,52 @@ describe("buildFinalizedHtml", () => {
     }
     expect(saved[1]).toBe(saved[0]);
     expect(saved[2]).toBe(saved[0]);
+  });
+
+  it("strips the connected shell across three portable saves while retaining the edition", () => {
+    const policy =
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+      "font-src data:; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
+    const published = { ...state, thesis: "Published thesis" };
+    const analystTag = '<script id="credit-snapshot-analyst" type="application/json">';
+    const edition =
+      '<header class="snapshot-edition" nonce="sample-nonce">v2, Pat Analyst, 2026-12-01</header>';
+    let html = PRISTINE.replace(
+      "<head>",
+      '<head><meta http-equiv="Content-Security-Policy" content="connect-src \'self\'">' +
+        '<style nonce="sample-nonce">body { margin: 0 }</style>',
+    )
+      .replace("<body>", `<body>${edition}`)
+      .replace(`${analystTag}{}`, `${analystTag}${safeJsonForScriptTag(published)}`)
+      .replace(
+        "</body>",
+        '<script id="credit-snapshot-connected" type="application/json" nonce="sample-nonce">' +
+          '{"csrfToken":"sample-csrf"}</script>' +
+          '<script nonce="sample-nonce">void 0;</script></body>',
+      );
+    let edits = state;
+    const saved: string[] = [];
+    for (let round = 0; round < 3; round++) {
+      html = buildFinalizedHtml(html, edits);
+      saved.push(html);
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      expect(doc.getElementById("credit-snapshot-connected")).toBeNull();
+      expect(doc.querySelectorAll("[nonce]")).toHaveLength(0);
+      expect(
+        doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content"),
+      ).toBe(policy);
+      expect(doc.querySelectorAll("script")).toHaveLength(3);
+      expect(doc.querySelector(".snapshot-edition")?.textContent).toBe(
+        "v2, Pat Analyst, 2026-12-01",
+      );
+      expect(html).not.toContain("sample-csrf");
+      expect(html).not.toContain("Published thesis");
+      expect(scriptText(html, "credit-snapshot-data")).toBe(DATA);
+      edits = JSON.parse(scriptText(html, "credit-snapshot-analyst")) as AnalystState;
+      expect(publishedAnalystBaseline(doc, edits, "")).toBe(analystSignature(published, ""));
+      expect(publishedAnalystBaseline(doc, edits, "")).not.toBe(analystSignature(edits, ""));
+    }
+    expect(saved).toEqual([saved[0], saved[0], saved[0]]);
   });
 
   it.each(["credit-snapshot-data", "credit-snapshot-analyst", "root"])(
