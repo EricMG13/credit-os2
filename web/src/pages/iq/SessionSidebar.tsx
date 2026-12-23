@@ -196,19 +196,27 @@ function SidebarNotes({
       <div
         role="group"
         aria-label="Research note filters"
-        className="grid grid-cols-3 gap-1 rounded-ds-md border border-border-hairline bg-surface-subtle p-1"
+        className={
+          "grid grid-cols-3 gap-1 rounded-ds-md border border-border-hairline " +
+          "bg-surface-subtle p-1"
+        }
       >
         {NOTE_FILTERS.map(({ status, label }) => (
           <button
             key={status}
             type="button"
             aria-pressed={status === filter}
-            className={`flex min-h-8 min-w-8 flex-col items-center justify-center rounded-ds-sm border border-transparent px-1 text-caption font-medium text-text-small-strong hover:bg-surface-card aria-pressed:border-border-hairline aria-pressed:bg-surface-card ${NOTE_FOCUS}`}
+            className={
+              "flex min-h-8 min-w-8 flex-col items-center justify-center rounded-ds-sm " +
+              "border border-transparent px-1 text-caption font-medium text-text-small-strong " +
+              "hover:bg-surface-card aria-pressed:border-border-hairline " +
+              `aria-pressed:bg-surface-card ${NOTE_FOCUS}`
+            }
             onClick={() => {
               setFilter(status);
             }}
           >
-            <span>{label}</span>
+            <span>{label}</span>{" "}
             <span className="tabular-nums">{groups[status].length}</span>
           </button>
         ))}
@@ -221,18 +229,25 @@ function SidebarNotes({
                 type="button"
                 aria-current={note.id === activeNoteId ? true : undefined}
                 disabled={!onSelectNote}
-                className={`flex min-h-8 w-full items-center gap-2 rounded-ds-sm p-2 text-start text-small text-text-small-strong enabled:hover:bg-surface-subtle aria-[current=true]:bg-surface-selected ${NOTE_FOCUS}`}
+                className={
+                  "flex min-h-8 w-full items-center gap-2 rounded-ds-sm p-2 text-start " +
+                  "text-small text-text-small-strong enabled:hover:bg-surface-subtle " +
+                  `aria-[current=true]:bg-surface-selected ${NOTE_FOCUS}`
+                }
                 onClick={() => {
                   onSelectNote?.(note.id);
                 }}
               >
-                <span className="min-w-0 flex-1 wrap-anywhere">{note.title}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">{note.title}</span>{" "}
                 {note.stale && (
                   <span
                     title={note.staleSummary}
-                    className="shrink-0 rounded-ds-xs bg-pastel-amber-fill px-1 text-caption text-pastel-amber-ink"
+                    className={
+                      "shrink-0 rounded-ds-xs bg-pastel-amber-fill px-1 text-caption " +
+                      "text-pastel-amber-ink"
+                    }
                   >
-                    Review suggested
+                    Review suggested{" "}
                     {note.staleSummary && <span className="sr-only">{note.staleSummary}</span>}
                   </span>
                 )}
@@ -309,7 +324,11 @@ export function SessionSidebar(p: SessionSidebarProps) {
       />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
         {p.notes && p.notes.length > 0 && (
-          <SidebarNotes notes={p.notes} activeNoteId={p.activeNoteId} onSelectNote={p.onSelectNote} />
+          <SidebarNotes
+            notes={p.notes}
+            activeNoteId={p.activeNoteId}
+            onSelectNote={p.onSelectNote}
+          />
         )}
         {error && <p role="alert">Could not load chats.</p>}
         {!error && value && visible.length === 0 && (
