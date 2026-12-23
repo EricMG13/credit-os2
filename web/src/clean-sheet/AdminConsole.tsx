@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { Skeleton } from "@/components/gap/Skeleton";
 import {
   drawnModules,
@@ -8,6 +9,7 @@ import {
   type RunAccess,
 } from "../pages/connected/api";
 import { readAccount } from "../pages/connected/account";
+import { retryableLazy, TabLoadBoundary } from "../pages/connected/retryableLazy";
 import { useResource } from "../pages/connected/useResource";
 import { TextLink } from "../pages/run/TextLink";
 import { CleanErrorState, InlineLimitation } from "./Limitations";
@@ -23,6 +25,17 @@ type Shortcut = {
   href: string;
   visible: boolean;
 };
+
+type AdminConsoleProps = { mode: Mode; readOnly: boolean; signIn: boolean; signal: boolean };
+
+const ADMIN_TABS = [
+  ["overview", "Overview", retryableLazy(() => import("../pages/admin/tabs/OverviewHealthTab"))],
+  ["spend", "Spend", retryableLazy(() => import("../pages/admin/tabs/SpendControlsTab"))],
+  ["analytics", "Analytics", retryableLazy(() => import("../pages/admin/tabs/AnalyticsTab"))],
+  ["users", "Users", retryableLazy(() => import("../pages/admin/tabs/UsersGovernanceTab"))],
+  ["data", "Data", retryableLazy(() => import("../pages/admin/tabs/DataSourcesTab"))],
+  ["maintenance", "Maintenance", retryableLazy(() => import("../pages/admin/tabs/MaintenanceTab"))],
+] as const;
 
 function runtimeModeLabel(mode: Mode, readOnly: boolean): string {
   if (readOnly) return "Read-only preview";
@@ -97,17 +110,7 @@ function isModelMap(value: unknown): value is Record<string, string[]> {
  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
  * runtime metadata, configured pathways, model configuration, and session permissions.
  */
-export function AdminConsole({
-  mode,
-  readOnly,
-  signIn,
-  signal,
-}: {
-  mode: Mode;
-  readOnly: boolean;
-  signIn: boolean;
-  signal: boolean;
-}) {
+export function AdminConsole({ mode, readOnly, signIn, signal }: AdminConsoleProps) {
   const [context, setContext] = useState<RuntimeContext>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -165,17 +168,8 @@ export function AdminConsole({
   ];
   const visibleShortcuts = shortcuts.filter((item) => item.visible);
 
-  return (
+  const overview = (
     <div className="cs-ops-page">
-      <header className="cs-ops-header">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">Admin console</h1>
-          <p className="reading-copy text-small text-text-small-strong">
-            Review run access, configured pathways, and model routing.
-          </p>
-        </div>
-      </header>
-
       {readOnly && (
         <InlineLimitation tone="warning" label="Read-only preview">
           This preview serves static reports without a writable run-start engine. Run submission is
@@ -315,6 +309,43 @@ export function AdminConsole({
           )}
         </div>
       </div>
+    </div>
+  );
+
+  return (
+    <div className="cs-ops-page">
+      <header className="cs-ops-header">
+        <div className="flex flex-col gap-1.5">
+          <h1 className="cs-heading font-display text-h1 text-[var(--cs-ink)]">Admin console</h1>
+          <p className="reading-copy text-small text-text-small-strong">
+            Review run access, configured pathways, and model routing.
+          </p>
+        </div>
+      </header>
+      <Tabs defaultSelectedKey="overview" className="min-w-0 gap-4">
+        <TabList aria-label="Admin sections" className="overflow-x-auto p-1">
+          {ADMIN_TABS.map(([id, label]) => (
+            <Tab key={id} id={id} className="min-h-8 px-3">
+              {label}
+            </Tab>
+          ))}
+        </TabList>
+        {ADMIN_TABS.map(([id, label, { Loaded, reset }]) => (
+          <TabPanel key={id} id={id}>
+            <TabLoadBoundary onRetry={reset}>
+              <Suspense
+                fallback={
+                  <div role="status" aria-label={`Loading ${label.toLowerCase()}`}>
+                    <Skeleton lines={3} />
+                  </div>
+                }
+              >
+                <Loaded>{id === "overview" ? overview : undefined}</Loaded>
+              </Suspense>
+            </TabLoadBoundary>
+          </TabPanel>
+        ))}
+      </Tabs>
     </div>
   );
 }
