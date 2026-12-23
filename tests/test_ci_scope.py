@@ -763,3 +763,77 @@ def test_the_runner_override_is_an_allowlist_that_excludes_fork_code() -> None:
     assert expected in runs_on_values
     for text in _strings_without_allowed_runs_on(doc, expected):
         assert "ci_runner" not in text.lower(), text
+
+
+WORKFLOWS_DIR = ROOT / ".github/workflows"
+FAST_TESTS_WORKFLOW = WORKFLOWS_DIR / "fast-tests.yml"
+
+
+def _assert_job_permissions(
+    workflow_name: str,
+    job_name: object,
+    job: dict[object, object],
+) -> None:
+    if "permissions" not in job:
+        return
+    job_perms = job["permissions"]
+    context = (workflow_name, job_name, job_perms)
+    assert isinstance(job_perms, dict), context
+    assert all(value == "read" for value in job_perms.values()), context
+    assert workflow_name not in {"checks.yml", "weekly-tests.yml"}, context
+    if workflow_name == "fast-tests.yml":
+        assert job_name == "preflight", context
+        assert job_perms == {"contents": "read", "pull-requests": "read"}, context
+
+
+def _assert_job_checkouts(workflow_name: str, job_name: object, job: dict[object, object]) -> None:
+    steps = job.get("steps")
+    if steps is None:
+        return
+    assert isinstance(steps, list), (workflow_name, job_name, steps)
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if not str(step.get("uses", "")).startswith("actions/checkout"):
+            continue
+        step_with = step.get("with")
+        context = (workflow_name, job_name, step)
+        assert isinstance(step_with, dict), context
+        assert step_with.get("persist-credentials") is False, context
+
+
+def test_workflows_declare_least_privilege_permissions_and_no_persisted_credentials() -> None:
+    workflow_paths = sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
+    assert workflow_paths
+    workflow_names = {path.name for path in workflow_paths}
+    assert {"checks.yml", "weekly-tests.yml", "fast-tests.yml"} <= workflow_names
+    for path in workflow_paths:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert isinstance(doc, dict), path.name
+        assert _trigger_names(doc.get("on", doc.get(True))), path.name
+        assert doc.get("permissions") == {"contents": "read"}, (path.name, doc.get("permissions"))
+        jobs = doc.get("jobs")
+        assert isinstance(jobs, dict) and jobs, path.name
+        for job_name, job in jobs.items():
+            assert isinstance(job, dict), (path.name, job_name)
+            _assert_job_permissions(path.name, job_name, job)
+            _assert_job_checkouts(path.name, job_name, job)
+
+
+def test_fast_tests_runner_override_is_restricted_to_workflow_dispatch() -> None:
+    expected = (
+        "${{ github.event_name == 'workflow_dispatch' && vars.FAST_TESTS_RUNNER "
+        "|| 'ubuntu-latest' }}"
+    )
+    doc = yaml.safe_load(FAST_TESTS_WORKFLOW.read_text(encoding="utf-8"))
+    assert isinstance(doc, dict)
+    assert _trigger_names(doc.get("on", doc.get(True))) == {"workflow_dispatch"}
+    jobs = doc.get("jobs")
+    assert isinstance(jobs, dict)
+    for name, job in jobs.items():
+        assert isinstance(job, dict), name
+    assert jobs["preflight"]["runs-on"] == "ubuntu-latest"
+    assert jobs["fast-tests"]["runs-on"] == "ubuntu-latest"
+    assert jobs["shard"]["runs-on"] == expected
+    for text in _strings_without_allowed_runs_on(doc, expected):
+        assert "fast_tests_runner" not in text.lower(), text
