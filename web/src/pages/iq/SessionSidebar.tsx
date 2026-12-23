@@ -216,8 +216,7 @@ function SidebarNotes({
               setFilter(status);
             }}
           >
-            <span>{label}</span>{" "}
-            <span className="tabular-nums">{groups[status].length}</span>
+            <span>{label}</span> <span className="tabular-nums">{groups[status].length}</span>
           </button>
         ))}
       </div>
