@@ -47,7 +47,7 @@ def test_create_get_list_and_draft_permissions(stores: routes.NoteStores) -> Non
         _create(stores, _OTHER)
     assert (refusal.value.status, refusal.value.body) == (403, {"error": "forbidden"})
     status, private = _create(stores, mnpi_label="private")
-    assert (status, private["mnpi_label"]) == (201, "private")
+    assert (status, private["mnpi_label"], private["issuer_id"]) == (201, "private", "acme")
     assert routes.handle_note_get(_OWNER, 1, stores=stores) == (200, private)
     listing = routes.handle_notes_list_get
     assert listing(_OTHER, stores=stores, issuer_id="acme") == (200, {"notes": []})
@@ -71,6 +71,9 @@ def test_note_read_audience(stores: routes.NoteStores, actor: Account, private: 
 def test_patch_publish_and_admin_withdraw(stores: routes.NoteStores) -> None:
     _create(stores)
     patch, publish = routes.handle_note_patch, routes.handle_note_publish_post
+    with pytest.raises(http_base.Reply) as refusal:
+        patch(_OTHER, 2, stores=stores, payload={"rev": 1})
+    assert (refusal.value.status, refusal.value.body) == (403, {"error": "forbidden"})
     status, private = patch(_OWNER, 1, stores=stores, payload={"rev": 1, "mnpi_label": "private"})
     assert (status, private["rev"], private["mnpi_label"]) == (200, 2, "private")
     with pytest.raises(http_base.Reply) as refusal:

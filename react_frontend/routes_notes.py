@@ -36,9 +36,8 @@ from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import DelivRevisionDto, MnpiLabel, ResearchNoteDto
 
-from . import admission
+from . import admission, iq_1b, iq_chat, iq_chat_v2, iq_tools_s2
 from . import iq as iq_routes
-from . import iq_1b, iq_chat, iq_chat_v2, iq_tools_s2
 
 if TYPE_CHECKING:
     from . import _AppRoutes, _SignalReplies
@@ -105,10 +104,11 @@ class _Edition(NamedTuple):
     version: thesis.ThesisVersion
 
     def dto(self) -> dict[str, object]:
-        note = self.note
+        note, issuers = self.note, self.version.issuers
         key = note.snapshot_revision_id
         return {
             "id": note.idea_id,
+            "issuer_id": _issuer_id(issuers[0]) if len(issuers) == 1 else None,
             "rev": self.idea.rev,
             "status": note.status,
             "title": self.idea.title,
@@ -339,6 +339,7 @@ def handle_note_patch(
     principal: Account | None, note_id: int, *, stores: NoteStores, payload: Mapping[str, object]
 ) -> Result:
     actor = _actor(principal)
+    _require_grant(actor, stores.host)
     now = iq_routes._now()
     with write_transaction(stores.iq):
         edition = _read_edition(stores.iq, _id(note_id))
@@ -610,13 +611,16 @@ def _note_request(
         raise refuse(403, "forbidden")
     if not isinstance(routes.iq, iq_routes.Deps):
         raise refuse(409, "iq_unavailable")
-    host = configured or routes.iq.accounts
+    if configured is None:
+        raise refuse(503, "notes_unavailable")
     ro = handler.command == "GET"
     root = handler._layout.root
     try:
         with (
             install.connect(routes.iq.accounts / iq_store.FILE, "ro" if ro else "rw") as iq,
-            closing(entitlements.open_host_private(host, shared_root=root, read_only=ro)) as db,
+            closing(
+                entitlements.open_host_private(configured, shared_root=root, read_only=ro)
+            ) as db,
         ):
             if ro:
                 iq.execute("BEGIN")
