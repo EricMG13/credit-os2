@@ -45,11 +45,13 @@ _INT = r"^-?\d+$"
 _LINE_BREAKS = ("\u0085", "\u2028", "\u2029")
 
 RunType = Literal["primary", "secondary", "research", "earnings"]
+EffectiveDealStage = Literal["pre_launch", "marketed", "priced", "executed", "secondary"]
+DealStage = Literal["", EffectiveDealStage]
 CaseKind = Literal["public", "private", "synthetic"]
 PeerSource = Literal["cp_dr_public", "user_list", "user_comps", "none"]
 Basis = Literal["auto", "public_comps", "precedents", "blend", "issuer_trading", "user_multiple"]
 EbitdaBasis = Literal["LTM", "NTM"]
-LegalDocuments = Literal["executed", "draft", "none"]
+LegalDocuments = Literal["executed", "draft", "summary_terms", "none"]
 IssueClassification = Literal["", "investment_grade", "high_yield"]
 QuoteKind = Literal["observed", "indicative_talk"]
 RatingScope = Literal["issuer", "facility"]
@@ -87,18 +89,26 @@ class RunSettings(Contract):
     # omits it, and a file without the field reads back as "", so an explicit "" and an absent
     # field are one value and round-trip to a file without the field (O7b-2 S1 review).
     cutoff: str = ""
+    deal_stage: DealStage = ""
 
     @model_serializer(mode="wrap")
-    def _omit_absent_cutoff(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """A file that never set ``cutoff`` dumps without it, so the context files and goldens
-        written before the field existed round-trip unchanged (O7b-2 Q12). An explicit ``""``
-        is omitted too; it is the same value as an absent field."""
+    def _omit_unsupplied_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Omit empty optional fields so older contexts keep their serialized shape."""
         dumped: dict[str, Any] = handler(self)
         if self.cutoff == "":
             dumped.pop("cutoff", None)
         if self.reporting_currency == "":
             dumped.pop("reporting_currency", None)
+        if self.deal_stage == "":
+            dumped.pop("deal_stage", None)
         return dumped
+
+
+def effective_deal_stage(run: RunSettings) -> EffectiveDealStage:
+    """Resolve the stage for a run, using its run type if the stage was omitted."""
+    if run.deal_stage != "":
+        return run.deal_stage
+    return "marketed" if run.run_type == "primary" else "secondary"
 
 
 class LoanId(Contract):
@@ -659,7 +669,12 @@ class _Rules:
 
     def deal_section(self) -> None:
         deals = self.ctx.deal_terms
-        if self.ctx.run.run_type == "primary" and not deals:
+        run = self.ctx.run
+        if (
+            run.run_type == "primary"
+            and not deals
+            and effective_deal_stage(run) not in {"pre_launch", "marketed"}
+        ):
             self.bad("deal_terms", "add at least one facility row.")
         self.too_many("deal_terms", len(deals), _MAX_DEAL)
         for i, d in enumerate(deals):

@@ -505,7 +505,6 @@ def test_mandate_cap_keeps_the_uncapped_call_beside_the_adjusted_one() -> None:
 # --- P2-04a: primary context on summary terms ----------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-04a")
 def test_marketed_summary_terms_validate_without_a_full_facility_register() -> None:
     context = load_context(json.dumps(_primary_context()).encode()).model_dump()
     assert context["run"]["deal_stage"] == "marketed"
