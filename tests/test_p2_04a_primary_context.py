@@ -99,8 +99,10 @@ def _pack(tmp_path: Path, legal_documents: LegalDocuments) -> PreparedPack:
             "summary_terms",
             "terms",
             [
-                "Summary terms authority needs a context that declares "
-                "summary terms legal documents: terms"
+                (
+                    "Summary terms authority needs a context that declares "
+                    "summary terms legal documents: terms"
+                ),
             ],
         ),
         (
