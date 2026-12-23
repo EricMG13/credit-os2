@@ -71,7 +71,7 @@ function exactAmount(value: unknown) {
 function openingRevenue(input: Record<string, unknown> | undefined, currency: string) {
   const { base, scale, currency: stated } = input ?? {};
   if (stated != null && stated !== currency) return null;
-  if (scale != null && scale !== 1 && scale !== 1000) return null;
+  if (scale !== 1 && scale !== 1000) return null;
   const raw = exactAmount(record(record(base).revenue).amount);
   const amount = parseBigDecimal(raw);
   if (amount === null || amount.coef <= 0n) return null;

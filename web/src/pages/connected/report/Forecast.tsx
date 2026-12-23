@@ -271,11 +271,15 @@ function forecastSources(
       !selection.inputPath &&
       !selection.inputPaths &&
       !selection.writtenRowId
-    )
+    ) {
+      const unitSource = word(input.value.currency)
+        ? "the matched inputs"
+        : "the same run's Financial foundation";
       context.details.push({
         label: "Model reporting unit",
-        value: `${units} from ${word(input.value.currency) ? "the matched inputs" : "the same run's Financial foundation"}`,
+        value: `${units} from ${unitSource}`,
       });
+    }
     return (
       <PublishedSource
         name={name}
@@ -558,7 +562,7 @@ function ModelTiles({
   source: ForecastSource;
   reportPage?: { model: Model; select: ReactNode };
   units: string;
-  /** The page's selected period kind when it offers several; the Sources and uses year is FY only. */
+  /** Selected period kind when several are offered. Sources and uses remains FY-only. */
   periodKind?: PeriodKind;
 }) {
   const { group, caseName, selectedCase, caseMode } = reading;
@@ -654,7 +658,10 @@ function ModelTiles({
       <div
         id={reportPage ? "forecast-model" : undefined}
         tabIndex={reportPage ? -1 : undefined}
-        className="grid min-w-0 scroll-mt-4 gap-4 focus:outline-2 focus:outline-offset-2 focus:outline-focus"
+        className={
+          "grid min-w-0 scroll-mt-4 gap-4 " +
+          "focus:outline-2 focus:outline-offset-2 focus:outline-focus"
+        }
       >
         {missing ? (
           <MissingValue
@@ -754,7 +761,12 @@ function ModelTiles({
         />
       )}
       {statement}
-      <div className="grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12 lg:grid-rows-[auto_auto_auto_1fr]">
+      <div
+        className={
+          "grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12 " +
+          "lg:grid-rows-[auto_auto_auto_1fr]"
+        }
+      >
         {leverageCard}
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-4 lg:row-span-4">
           {whatBreaks}
@@ -1008,6 +1020,8 @@ const SANDBOX_DRIVERS = {
   capexPctRevenuePp: "Capex (% of sales, pp)",
   taxWcPp: "Tax & working capital (pp)",
 } satisfies Record<SandboxDriver, string>;
+const SANDBOX_TABLE =
+  "w-full table-fixed text-small wrap-anywhere text-text-small-strong tabular-nums";
 
 function SandboxDriverInput({
   driver,
@@ -1039,7 +1053,10 @@ function SandboxDriverInput({
         disabled={disabled}
         aria-invalid={draft?.invalid || undefined}
         aria-describedby={draft?.invalid ? `${id}-error` : undefined}
-        className={`${field} min-h-8 py-1 text-small text-text-small-strong tabular-nums disabled:text-text-disabled max-[480px]:min-h-11`}
+        className={
+          `${field} min-h-8 py-1 text-small text-text-small-strong tabular-nums ` +
+          "disabled:text-text-disabled max-[480px]:min-h-11"
+        }
         onChange={(event) => {
           const target = event.currentTarget;
           const valid = target.validity.valid;
@@ -1051,7 +1068,7 @@ function SandboxDriverInput({
         }}
       />
       {draft?.invalid && (
-        <p id={`${id}-error`} className="text-small text-text-small-strong">
+        <p id={`${id}-error`} className="text-small text-error-primary">
           Use {min} to {max} in steps of {step}.
         </p>
       )}
@@ -1100,7 +1117,7 @@ function SandboxPanel({
             </p>
           )}
           <div className="min-w-0">
-            <table className="w-full table-fixed text-small wrap-anywhere text-text-small-strong tabular-nums">
+            <table className={SANDBOX_TABLE}>
               <caption className="sr-only">Base case forecast comparison</caption>
               <thead className="border-b border-border-hairline">
                 <tr>
@@ -1116,7 +1133,7 @@ function SandboxPanel({
                   <th scope="col" className="px-2 py-2 text-right font-medium">
                     Analyst sandbox
                   </th>
-                  <th scope="col" className="w-10">
+                  <th scope="col" className="w-12 px-1">
                     <span className="sr-only">Trace</span>
                   </th>
                 </tr>
@@ -1143,7 +1160,7 @@ function SandboxPanel({
                       <td className="px-2 py-1">{periodLabel(period)}</td>
                       <td className="px-2 py-1 text-right">{baseline}</td>
                       <td className="px-2 py-1 text-right">{adjusted}</td>
-                      <td className="px-2 py-1">{trace}</td>
+                      <td className="w-12 px-1 py-1">{trace}</td>
                     </tr>
                   );
                 })}

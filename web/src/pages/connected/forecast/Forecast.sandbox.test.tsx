@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { FORECAST_INPUTS, type PublishedRun } from "../publishedReport";
 import { Forecast } from "../report/Forecast";
 import { entry } from "../report/fixtures/chartEntry";
@@ -13,27 +13,24 @@ const CAPEX = "Capex (% of sales, pp)";
 const TAX = "Tax & working capital (pp)";
 const CASH_PROXY = "Cash proxy (not issuer free cash flow)";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
-function forecastView(scale = 1): ReportView {
+function forecastView(scale?: number | string | null): ReportView {
   const handoff = entry("CP-2G", "Forward credit model");
   const assumptions = {
     currency: "USD",
     scale,
     base: { revenue: { amount: scale === 1000 ? "100000" : "100" } },
   };
+  const text = "```json\n" + JSON.stringify(assumptions) + "\n```";
   handoff.sections.push({
     heading: FORECAST_INPUTS,
     level: 2,
     line: 36,
-    blocks: [
-      {
-        type: "text",
-        line: 38,
-        end: 40,
-        text: "```json\n" + JSON.stringify(assumptions) + "\n```",
-      },
-    ],
+    blocks: [{ type: "text", line: 38, end: 40, text }],
   });
   // A 10% published growth rate takes opening revenue from 100 to 110 to 121.
   // EBITDA = 20% of sales, interest = 5, combined tax/WC and capex = 10% each.
@@ -61,6 +58,7 @@ function forecastView(scale = 1): ReportView {
     rows,
   };
   return {
+    folder: run.folder,
     catalogue: undefined,
     lead: undefined,
     entries: [handoff],
@@ -143,7 +141,7 @@ it("keeps the published baseline and preserves sandbox edits until a reset is co
 });
 
 it("moves cash proxy with margin, capex and combined tax/WC overrides", () => {
-  render(<Forecast run={run} view={forecastView()} />);
+  render(<Forecast run={run} view={forecastView(1)} />);
   choose(SANDBOX);
   change("EBITDA margin (pp)", "10");
   change(CAPEX, "5");
@@ -158,8 +156,29 @@ it("moves cash proxy with margin, capex and combined tax/WC overrides", () => {
   expect(comparisonFigures("Cash proxy")).toEqual(["-5", "0.5"]);
 });
 
+it.each([undefined, null, 0, 2, "1000"])("disables revenue growth with scale %s", (scale) => {
+  render(<Forecast run={run} view={forecastView(scale)} />);
+  choose(SANDBOX);
+  expect(screen.getByRole("spinbutton", { name: REVENUE })).toBeDisabled();
+  expect(screen.getByRole("spinbutton", { name: CAPEX })).toBeEnabled();
+  expect(comparisonFigures("Revenue")).toEqual(["110", "110"]);
+});
+
+it("opens Credit Snapshot for a verified publication from the matching run", () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  render(<Forecast run={{ ...run, publicationVerified: true }} view={forecastView(1)} />);
+  choose(SANDBOX);
+  change(CAPEX, "5");
+
+  const save = screen.getByRole("button", { name: "Save to Research Note / Snapshot" });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  const url = "/connected/deliverables/current/credit-snapshot.html";
+  expect(open).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noopener,noreferrer");
+});
+
 it("starts locked on a different run and omits controls in previews or without a model", () => {
-  const view = forecastView();
+  const view = forecastView(1);
   const { rerender } = render(<Forecast run={run} view={view} />);
   choose(SANDBOX);
   change(CAPEX, "5");
