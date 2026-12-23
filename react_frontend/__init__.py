@@ -143,6 +143,8 @@ from .routes_deliverables import _report_response as _report_response
 from .routes_deliverables import _reports_reply as _reports_reply
 from .routes_deliverables import _run_publication as _run_publication
 from .routes_deliverables import _scope_query as _scope_query
+from .routes_deliverables import _snapshot_get as _snapshot_get
+from .routes_deliverables import _snapshot_post as _snapshot_post
 from .routes_deliverables import _source_reply as _source_reply
 from .routes_deliverables import _strip_snapshot_costs as _strip_snapshot_costs
 from .routes_deliverables import _valid_report_folder as _valid_report_folder
@@ -492,6 +494,7 @@ class _AppRoutes(NamedTuple):
     iq_chat: iq_chat.Deps | iq_routes.Off | None = None
     iq_1b: iq_1b.Deps | iq_routes.Off | None = None
     iq_chat_v2: iq_chat_v2.Deps | iq_routes.Off | None = None
+    host_private_dir: Path | None = None
 
 
 _PAGE_HEADERS = {
@@ -557,6 +560,7 @@ def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
+    _snapshot_get(handler, url, routes)
     if path == routes_admin.SPEND_PATH:
         chats = routes.iq_chat.store if isinstance(routes.iq_chat, iq_chat.Deps) else None
         signal_root = routes.signal.loop.root if routes.signal is not None else None
@@ -695,6 +699,7 @@ def _handler(
 
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
+            _snapshot_post(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -1227,6 +1232,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     environ: Mapping[str, str] | None = None,
     sign_in: bool = False,
     accounts_dir: Path | None = None,
+    host_private_dir: Path | None = None,
     local_user: str | None = None,
     iq_client_factory: iq_runtime.ClientFactory = iq_runtime.real_client,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
@@ -1311,6 +1317,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 iq_chat_deps,
                 iq_1b_deps,
                 iq_chat_deps,
+                host_private_dir=host_private_dir,
             ),
             read_only=read_only,
         )

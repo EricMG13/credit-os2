@@ -100,6 +100,11 @@ def test_moved_http_routes_keep_get_anchors() -> None:
             "http:GET /connected/reports",
             "http:GET /connected/report/",
             "http:GET /connected/report/{var}",
+            "http:GET /connected/deliverables/snapshot",
+            "http:POST /connected/deliverables/snapshot",
+            "http:GET /connected/deliverables/snapshot/([A-Za-z0-9_-]{1,128})",
+            "http:POST /connected/deliverables/snapshot/([A-Za-z0-9_-]{1,128})",
+            "http:POST /connected/deliverables/snapshot/([A-Za-z0-9_-]{1,128})/publish",
         },
     }
     for domain, expected in expected_anchors.items():

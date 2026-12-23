@@ -2,26 +2,314 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import logging
 import os
 import re
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import SplitResult, parse_qs, unquote
 
-from deploy_workflow import http_base
+from deploy_vii.live.schema import payload_document
+from deploy_workflow import credit_snapshot, credit_snapshot_html, http_base, library_index
+from deploy_workflow.accounts import entitlements, store
+from deploy_workflow.accounts.cost_visibility import WORKING_ROUTE_SPEND_KEYS
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import service
+from deploy_workflow.storage_core.protocols import StoreError
+from deploy_workflow.storage_core.publications import DelivRevisionDto
 
-from . import admission, artifacts, coverage, deliverables, market, portfolio, sources
+from . import admission, artifacts, auth_gate, coverage, deliverables, market, portfolio, sources
 from .library_cards import delivered_with_gaps_modules, lead_summary, not_assessable_modules
+
+if TYPE_CHECKING:
+    from . import _AppRoutes, _SignalReplies
 
 REPORT_FOLDER = re.compile(r"[\w. -]+")
 REPORT_PREFIX = "/connected/report/"
+SNAPSHOT_INDEX = "/connected/deliverables/snapshot"
+SNAPSHOT_REVISION = re.compile(r"/connected/deliverables/snapshot/([A-Za-z0-9_-]{1,128})")
+SNAPSHOT_PUBLISH = re.compile(r"/connected/deliverables/snapshot/([A-Za-z0-9_-]{1,128})/publish")
+_ANALYST_KEY_NAMES = (
+    "schema thesis analystName reviewDate portfolios inputs "
+    "evMultiple equityValue assumptions manualOverrides checkpoints"
+)
+_ANALYST_STATE_KEYS = _ANALYST_KEY_NAMES.split()
+_NON_PORTABLE_NAMES = (
+    "connectedconfig connected_config csrftoken csrf_token x-csrf-token "
+    "sessiontoken session_token session-token credit_os_session "
+    "__host-credit_os_session nonce"
+)
+_NON_PORTABLE_KEYS = WORKING_ROUTE_SPEND_KEYS | frozenset(_NON_PORTABLE_NAMES.split())
+_LOG = logging.getLogger(__name__)
+
+
+def _connected(value: object) -> bool:
+    return isinstance(value, str) and "/connected/" in value
+
+
+def _portable_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _portable_value(item)
+            for key, item in value.items()
+            if not (isinstance(key, str) and key.casefold() in _NON_PORTABLE_KEYS)
+            and not _connected(key)
+            and not _connected(item)
+        }
+    if isinstance(value, (list, tuple)):
+        return [_portable_value(item) for item in value if not _connected(item)]
+    return value
+
+
+def _snapshot_identity(handler: _SignalReplies) -> tuple[int, str]:
+    token = auth_gate.session_token(
+        handler.headers.get_all("Cookie") or [], name=auth_gate.session_cookie_name(handler)
+    )
+    if handler.account is None or handler.auth_routes is None or token is None:
+        raise http_base.refuse(401, "sign in first")
+    csrf = hmac.digest(token.encode("ascii"), b"credit-os:snapshot:csrf:v1", "sha256").hex()
+    return handler.account.id, csrf
+
+
+def _require_snapshot_csrf(handler: _SignalReplies, expected: str) -> None:
+    # serve_request has already required a single Origin matching the validated Host for POST.
+    tokens = handler.headers.get_all("X-CSRF-Token") or []
+    if (
+        handler.headers.get_all("Sec-Fetch-Site") != ["same-origin"]
+        or len(tokens) != 1
+        or not tokens[0].isascii()
+        or not hmac.compare_digest(tokens[0], expected)
+    ):
+        raise http_base.refuse(403, "forbidden")
+
+
+@contextmanager
+def _snapshot_db(
+    handler: _SignalReplies, routes: _AppRoutes, *, read_only: bool
+) -> Iterator[sqlite3.Connection]:
+    configured = handler._service.scheduler.settings.host_private_dir
+    folder = routes.host_private_dir or configured or handler.accounts
+    if folder is None:
+        raise http_base.refuse(503, "snapshot_store_unavailable")
+    try:
+        with closing(
+            entitlements.open_host_private(
+                folder, shared_root=handler._layout.root, read_only=read_only
+            )
+        ) as db:
+            yield db
+    except entitlements.VersionConflict:
+        raise http_base.refuse(409, "version_conflict") from None
+    except (sqlite3.ProgrammingError, sqlite3.InterfaceError):
+        raise
+    except (StoreError, sqlite3.DatabaseError, OSError) as error:
+        _LOG.warning("Snapshot store unavailable (%s)", type(error).__name__)
+        raise http_base.refuse(503, "snapshot_store_unavailable") from None
+
+
+def _authorized_revision(
+    db: sqlite3.Connection, revision_id: str, actor: int, *, write: bool = False
+) -> DelivRevisionDto:
+    revision = entitlements.get_revision(db, revision_id)
+    check = entitlements.can_write_private if write else entitlements.can_read_private
+    if revision is None or revision.state == "withdrawn" or not check(db, revision, actor):
+        raise http_base.refuse(403, "forbidden")
+    return revision
+
+
+def _revision_payload(revision: DelivRevisionDto) -> dict[str, object]:
+    # SQLite and the publication DTO use text keys; the connected client uses safe integers.
+    key = revision.id or ""
+    wire_id = int(key) if key.isascii() and key.isdecimal() and len(key) <= 16 else 0
+    return {
+        "id": wire_id if 0 < wire_id < 2**53 and str(wire_id) == key else key,
+        "version": revision.version,
+        "state": revision.state,
+        "run_digest": revision.run_digest,
+        "analyst_state": json.loads(revision.analyst_state_json),
+        "html_sha256": revision.html_sha256,
+    }
+
+
+def _snapshot_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    match = SNAPSHOT_REVISION.fullmatch(url.path)
+    if match is None and url.path != SNAPSHOT_INDEX:
+        return
+    actor, token = _snapshot_identity(handler)
+    headers = {"X-CSRF-Token": token, "Cache-Control": "no-store"}
+    if match is None:
+        raise http_base.Reply(200, {}, headers)
+    with _snapshot_db(handler, routes, read_only=True) as db, db:
+        db.execute("BEGIN")
+        revision = _authorized_revision(db, match[1], actor)
+    raise http_base.Reply(200, _revision_payload(revision), headers)
+
+
+def _snapshot_body(handler: _SignalReplies) -> dict[str, Any]:
+    raw = handler.sized_body(256 * 1024)
+    try:
+        body = payload_document(raw.decode("utf-8"), exact=False)
+    except UnicodeDecodeError:
+        body = None
+    if body is None:
+        raise http_base.refuse(400, "invalid_snapshot")
+    return body
+
+
+def _snapshot_base_version(body: Mapping[str, object]) -> int:
+    base_version = body.get("base_version")
+    if type(base_version) is not int or not 0 <= base_version < 2**63 - 1:
+        raise http_base.refuse(400, "invalid_base_version")
+    return base_version
+
+
+def _snapshot_state(state: object) -> str:
+    if not isinstance(state, dict):
+        raise http_base.refuse(400, "invalid_analyst_state")
+    overrides = state.get("manualOverrides")
+    if overrides is not None and not isinstance(overrides, dict):
+        raise http_base.refuse(400, "bad_request")
+    try:
+        return credit_snapshot_html.safe_json_for_script(state)
+    except ValueError:
+        raise http_base.refuse(400, "invalid_analyst_state") from None
+
+
+def _new_snapshot(layout: Layout, actor: int, body: Mapping[str, object]) -> DelivRevisionDto:
+    folder, digest = body.get("run_folder"), body.get("run_digest")
+    if not isinstance(folder, str) or not _valid_report_folder(folder):
+        raise http_base.refuse(400, "invalid_run_folder")
+    if not isinstance(digest, str) or re.fullmatch("[0-9a-f]{64}", digest) is None:
+        raise http_base.refuse(400, "invalid_run_digest")
+    if admission.run_owner_lookup(layout)(folder) != actor:
+        raise http_base.refuse(403, "forbidden")
+    _admitted_scope(layout, folder)
+    path = layout.runs / folder
+    if not deliverables._plain_folder(path):
+        raise http_base.refuse(409, "stale_run")
+    try:
+        completion = library_index.report_completion(path)
+        if completion.get("delivery_sha256") != digest:
+            raise http_base.refuse(409, "stale_run")
+        manifest = library_index.verified_delivery(path, completion)["manifest"]
+        run = manifest.get("run")
+        if not isinstance(run, dict):
+            raise http_base.refuse(409, "stale_run")
+        identity = library_index.run_identity(run)
+    except (library_index.Refused, OSError):
+        raise http_base.refuse(409, "stale_run") from None
+    if identity["run_id"] != folder:
+        raise http_base.refuse(409, "stale_run")
+    return DelivRevisionDto(
+        id=None,
+        issuer_id=identity["issuer_id"],
+        run_folder=folder,
+        run_digest=digest,
+        owner_id=actor,
+        mnpi_label="private",  # The revision API does not establish that a run is public.
+        entitlement_scope="deal",
+        state="draft",
+        base_version=0,
+        version=1,
+        supersedes_id=None,
+        analyst_state_json="{}",
+        html_sha256="",
+        created_at=datetime.now(UTC).isoformat(),
+    )
+
+
+def portable_snapshot_bytes(layout: Layout, revision: DelivRevisionDto, assets_dir: Path) -> bytes:
+    """Render the offline edition bytes whose hash publication records."""
+    folder = revision.run_folder
+    if not _valid_report_folder(folder):
+        raise http_base.refuse(409, "stale_run")
+    _admitted_scope(layout, folder)
+    path = layout.runs / folder
+    if not deliverables._plain_folder(path):
+        raise http_base.refuse(409, "stale_run")
+    try:
+        if library_index.report_completion(path).get("delivery_sha256") != revision.run_digest:
+            raise http_base.refuse(409, "stale_run")
+        run = credit_snapshot.load_run(path, deliverables._stores(layout, folder))
+        if library_index.report_completion(path).get("delivery_sha256") != revision.run_digest:
+            raise http_base.refuse(409, "stale_run")
+    except (library_index.Refused, OSError):
+        raise http_base.refuse(409, "stale_run") from None
+    try:
+        baseline = deliverables._cached_report(run, assets_dir=assets_dir)
+    except library_index.Refused:
+        raise http_base.refuse(409, "stale_run") from None
+    analyst = json.loads(revision.analyst_state_json)
+    portable = _portable_value({key: analyst[key] for key in _ANALYST_STATE_KEYS if key in analyst})
+    portable |= {"schema": "credit-snapshot-analyst/1", "initialMode": "reader"}
+    state = credit_snapshot_html.safe_json_for_script(portable)
+    marker = b'<script id="credit-snapshot-analyst" type="application/json">'
+    if baseline.count(marker + b"{}</script>") != 1:
+        raise RuntimeError("the standalone renderer did not provide one empty analyst state")
+    return baseline.replace(marker + b"{}", marker + state.encode("utf-8"), 1)
+
+
+def _require_snapshot_publisher(db: sqlite3.Connection, actor: int) -> None:
+    if not entitlements.has_feature(db, actor, "deliverables_publish"):
+        raise http_base.refuse(403, "forbidden")
+
+
+def _change_snapshot(
+    handler: _SignalReplies, routes: _AppRoutes, revision_id: str, actor: int, *, publish: bool
+) -> DelivRevisionDto:
+    with _snapshot_db(handler, routes, read_only=True) as db, db:
+        db.execute("BEGIN")
+        revision = _authorized_revision(db, revision_id, actor, write=True)
+        if publish:
+            _require_snapshot_publisher(db, actor)
+    body = _snapshot_body(handler)
+    with _snapshot_db(handler, routes, read_only=False) as db, store.write_transaction(db):
+        live = _authorized_revision(db, revision_id, actor, write=True)
+        if publish:
+            _require_snapshot_publisher(db, actor)
+        base = _snapshot_base_version(body)
+        if live != revision:
+            raise entitlements.VersionConflict("the revision changed")
+        if not publish:
+            analyst = _snapshot_state(body.get("analyst_state"))
+            return entitlements.save_draft(db, live, base_version=base, analyst_state_json=analyst)
+        entitlements.current_draft(db, live, base)
+
+    # Rendering can wait on shared assets. Recheck the draft and grants when freezing the edition.
+    data = portable_snapshot_bytes(handler._layout, live, routes.dist / "snapshot-assets")
+    digest = hashlib.sha256(data).hexdigest()
+    with _snapshot_db(handler, routes, read_only=False) as db, store.write_transaction(db):
+        current = _authorized_revision(db, revision_id, actor, write=True)
+        _require_snapshot_publisher(db, actor)
+        if current != live:
+            raise entitlements.VersionConflict("the revision changed")
+        return entitlements.publish(db, current, base_version=base, html_sha256=digest)
+
+
+def _snapshot_post(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    publish = SNAPSHOT_PUBLISH.fullmatch(url.path)
+    match = publish or SNAPSHOT_REVISION.fullmatch(url.path)
+    if match is None and url.path != SNAPSHOT_INDEX:
+        return
+    actor, token = _snapshot_identity(handler)
+    _require_snapshot_csrf(handler, token)
+    if routes.preview:
+        raise http_base.refuse(405, "read-only retained preview")
+    if match is None:
+        draft = _new_snapshot(handler._layout, actor, _snapshot_body(handler))
+        with _snapshot_db(handler, routes, read_only=False) as db, store.write_transaction(db):
+            revision = entitlements.save_draft(db, draft, base_version=0, analyst_state_json="{}")
+    else:
+        revision = _change_snapshot(handler, routes, match[1], actor, publish=publish is not None)
+    raise http_base.Reply(200 if publish else 201, _revision_payload(revision))
 
 
 def _valid_report_folder(folder: str) -> bool:

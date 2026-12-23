@@ -535,7 +535,6 @@ def test_the_seeded_run_is_served_and_its_own_capex_is_45(world: _World) -> None
 # --- Sealed: P2-14b, the revision API -------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-4 awaits P2-14b")
 def test_a_stale_tab_cannot_overwrite_the_saved_override(world: _World) -> None:
     tab_a, tab_b = world.client("owner"), world.client("owner")
     opened = tab_a.load(world.private.id)
@@ -556,7 +555,6 @@ def test_a_stale_tab_cannot_overwrite_the_saved_override(world: _World) -> None:
     assert world.revisions() == kept
 
 
-@pytest.mark.xfail(strict=True, reason="AE-4 awaits P2-14b")
 def test_an_analyst_without_a_grant_here_is_forbidden(world: _World) -> None:
     writer, reader, outsider = (world.client(who) for who in ("writer", "reader", "outsider"))
     assert reader.load(world.private.id)["version"] == 1
@@ -576,7 +574,6 @@ def test_an_analyst_without_a_grant_here_is_forbidden(world: _World) -> None:
     assert writer.write(world.path, _edit(60))["version"] == 2
 
 
-@pytest.mark.xfail(strict=True, reason="AE-4 awaits P2-14b")
 def test_publishing_freezes_edition_two_for_the_coverage_owner(world: _World) -> None:
     author = world.client("owner")
     edition = world.publish_override(author)
@@ -603,7 +600,6 @@ def test_publishing_freezes_edition_two_for_the_coverage_owner(world: _World) ->
         assert world.revisions() == frozen
 
 
-@pytest.mark.xfail(strict=True, reason="AE-4 awaits P2-14b")
 def test_writes_need_this_sessions_token_and_a_same_origin_request(world: _World) -> None:
     author, writer = world.client("owner"), world.client("writer")
     author.load(world.private.id)
