@@ -41,7 +41,7 @@ it("opens the live console on Overview and loads each Admin section on selection
   expect(panel).toHaveClass("hidden");
   const hideUsd = await within(controlsPanel).findByRole("checkbox", { name: "Hide USD" });
   expect(hideUsd).toBeChecked();
-  expect(hideUsd).toBeDisabled();
+  expect(hideUsd).toBeEnabled();
   expect(within(controlsPanel).queryByRole("table")).toBeNull();
 
   for (const [name, heading] of [
