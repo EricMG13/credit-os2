@@ -48,7 +48,7 @@ _FILES_UNAVAILABLE = "Attached files cannot be read right now."
 _UTF8_TEXT_SUFFIXES = frozenset(
     {".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".log"}
 )
-_SUPPORTED_SUFFIXES = _UTF8_TEXT_SUFFIXES | frozenset({".docx", ".pptx", ".html", ".htm"})
+_SUPPORTED_SUFFIXES = _UTF8_TEXT_SUFFIXES | frozenset({".docx", ".pptx", ".html", ".htm", ".xlsx"})
 _IO_FILE_ERRORS = (files.DamagedFile, EOFError, OSError, UnicodeDecodeError, ValueError)
 _PARSE_FILE_ERRORS = (RecursionError, RuntimeError, SyntaxError, zipfile.BadZipFile, zlib.error)
 _UNREADABLE_FILE = _IO_FILE_ERRORS + _PARSE_FILE_ERRORS
@@ -647,6 +647,8 @@ def _my_watchlists_run(
 
 
 def _extract_attached_text(suffix: str, raw: bytes) -> str:
+    if suffix == ".xlsx":
+        return files.extract_workbook_text(raw)
     if suffix == ".docx":
         return docx_text.docx_text(raw)
     if suffix == ".pptx":

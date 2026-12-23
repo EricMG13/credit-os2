@@ -294,7 +294,6 @@ def test_c7_an_unclean_scan_locks_its_own_note_only(status: ScanStatus, reason: 
     assert "mark" not in {item.name for item in fields(NoteFileScanDto)}
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-12")
 def test_p2_12_a_marker_pdf_is_a_marker_hit_at_attach(deps: iq_chat.Deps) -> None:
     session = _note_session(deps, NOTE)
     stored = _attach(deps.tools, session, "memo.pdf", _pdf("CONFIDENTIAL MNPI"))
@@ -307,7 +306,6 @@ def test_p2_12_a_marker_pdf_is_a_marker_hit_at_attach(deps: iq_chat.Deps) -> Non
     assert find_spec("deploy_workflow.iq.file_classifier") is not None
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-12")
 def test_p2_12_a_scanned_pdf_locks_only_its_own_note(deps: iq_chat.Deps) -> None:
     scanned, other = _note_session(deps, NOTE), _note_session(deps, OTHER_NOTE)
     stored = _attach(deps.tools, scanned, "scan.pdf", _scanned_pdf(), mark="public")
@@ -319,7 +317,6 @@ def test_p2_12_a_scanned_pdf_locks_only_its_own_note(deps: iq_chat.Deps) -> None
     assert is_note_web_locked(_scans(deps, OTHER_NOTE)) == (False, None)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-12")
 def test_p2_12_a_workbook_is_read_from_its_stored_cache(deps: iq_chat.Deps) -> None:
     text = _read(deps, _ebitda_book(CACHED))
     assert "120.0" in text and "2026-09-30" in text
@@ -330,7 +327,6 @@ def test_p2_12_a_workbook_is_read_from_its_stored_cache(deps: iq_chat.Deps) -> N
     assert "120.0" not in uncached and "67.5" not in uncached
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-12")
 def test_p2_12_a_dropped_rv_book_loses_its_four_desk_columns(deps: iq_chat.Deps) -> None:
     text = _read(deps, _rv_book())
     # The run-text rule (C10) may name what it left out on its own "Not shown here" line.
@@ -340,7 +336,6 @@ def test_p2_12_a_dropped_rv_book_loses_its_four_desk_columns(deps: iq_chat.Deps)
         assert column not in drawn and str(value) not in drawn
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-12")
 @pytest.mark.parametrize(
     ("operation", "rows", "exponent", "expected"),
     [
@@ -363,7 +358,6 @@ def test_p2_12_calculate_table_returns_decimals(
     assert abs(result - Decimal(expected)) < Decimal("1e-20")
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-12")
 def test_p2_12_calculate_table_holds_its_caps_without_exec_or_threads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
