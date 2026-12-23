@@ -283,10 +283,13 @@ def _row_issues(text: str, inputs: cpos_forecast.ForecastInputs, cases: Cases) -
 def rows_issues(
     task: HandoffTask, text: str, inputs: cpos_forecast.ForecastInputs
 ) -> tuple[str, ...]:
-    """Acceptance under the rows contract marker: the block's schema and `rate_increase_base`,
-    then every Base and Downside row of T2H.4 to T2H.6 against the forecast the block defines.
-    Unreadable rows and mismatches share a repair issue. Blocked modules are exempt and
-    analyst overpayment remains a documented fail-open logged at WARNING."""
+    """Check T2H.4 to T2H.6 against the forecast calculated from the inputs block.
+
+    Calculation uses the same schema as publication, including month-aligned fiscal years and
+    reconciliation of separate cash tax and working capital drivers. Unreadable rows and
+    mismatches share a repair issue. Blocked modules are exempt and analyst overpayment
+    remains a documented fail-open logged at WARNING.
+    """
     if method_scripts.blocked(text):
         return ()
     try:

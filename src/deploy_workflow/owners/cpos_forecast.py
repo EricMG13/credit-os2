@@ -140,16 +140,18 @@ class CaseDrivers(Contract):
     interest_rate: cp2g.FractionDriver | None = None
     dividends: cp2g.AmountDriver | None = None
     debt_repayment: cp2g.AmountDriver | None = None
+    cash_tax_pct_revenue: cp2g.GrowthDriver | None = None
+    working_capital_pct_revenue: cp2g.GrowthDriver | None = None
 
     @model_validator(mode="after")
     def names_a_driver(self) -> "CaseDrivers":
-        if all(getattr(self, name) is None for name in cp2g.DRIVERS):
+        if all(driver is None for _, driver in self):
             raise ValueError("a case names at least one driver; write null for no case")
         return self
 
     def over(self, base: cp2g.BaseDrivers) -> cp2g.BaseDrivers:
-        changed = {n: getattr(self, n) for n in cp2g.DRIVERS if getattr(self, n) is not None}
-        return base.model_copy(update=changed)
+        changed = {name: driver for name, driver in self if driver is not None}
+        return base.model_copy(update=changed).validate_tax_wc_reconciliation()
 
 
 class Span(Contract):
@@ -262,6 +264,29 @@ class ForecastInputs(Contract):
             raise ValueError("facility names must be unique")
         if self.currency is not None and self.scale is None:
             raise ValueError("`currency` is stated with `scale`: state both or neither")
+        return self
+
+    @model_validator(mode="after")
+    def forecast_terms(self) -> "ForecastInputs":
+        from deploy_workflow.owners.cpos_periods import _TWELVE_MONTHS
+
+        for span in self.years:
+            start, end = date.fromisoformat(span.start), date.fromisoformat(span.end)
+            if (end - start).days + 1 not in _TWELVE_MONTHS:
+                raise ValueError(
+                    f"FY{span.year} must span a 12-month or 52/53-week fiscal year, "
+                    f"but dates are {start} to {end}"
+                )
+        for field, case in (
+            ("upside_drivers", self.upside_drivers),
+            ("downside_drivers", self.downside_drivers),
+        ):
+            if case is None:
+                continue
+            try:
+                case.over(self.base_drivers)
+            except ValueError as error:
+                raise ValueError(f"{field}: {error}") from error
         return self
 
     @model_validator(mode="after")
@@ -1650,13 +1675,15 @@ _NET_OF_CASH = ("net_debt", "net_leverage", "liquidity")
 def _published(year: cp2g.Year) -> dict[str, dict[str, str | None]]:
     """A forecast year's cells as published. Negative closing cash is an unfunded gap, not cash:
     netting it against debt or adding undrawn facilities to it states figures the module calls
-    not calculable, so those three are published missing. The computed year is not changed."""
+    not calculable, so those three are published missing. Unstated split lines are omitted so
+    earlier forecasts retain their exact bytes."""
     cash = year.closing_cash.amount
     gap = cash is not None and cash < 0
     return {
         f.name: _cell(cp2g.Val(None, NEGATIVE_CASH) if gap and f.name in _NET_OF_CASH else value)
         for f in fields(cp2g.Year)
         for value in (getattr(year, f.name),)
+        if value is not None
     }
 
 
