@@ -410,7 +410,7 @@ def build_library_extension(
 
 def _analysis_rows(value: object) -> list[object]:
     if not isinstance(value, list):
-        raise ValueError("Structured analysis rows must be an array")
+        raise TypeError("Structured analysis rows must be an array")
     return value
 
 
@@ -985,11 +985,10 @@ def _published_items(
     folders: dict[str, str] = {}
     issuer_names: dict[str, str] = {}
     for record in records.values():
-        if folder := record.get("folder"):
-            if issuer := record.get("issuerKey"):
-                folders[folder] = issuer
-                if name := record.get("issuerName") or record.get("issuer"):
-                    issuer_names[issuer.removeprefix("id:")] = name
+        if (folder := record.get("folder")) and (issuer := record.get("issuerKey")):
+            folders[folder] = issuer
+            if name := record.get("issuerName") or record.get("issuer"):
+                issuer_names[issuer.removeprefix("id:")] = name
     try:
         with (
             closing(

@@ -165,9 +165,7 @@ def test_published_shelf_checks_live_private_authority(tmp_path: Path, stores: _
             entitlements.grant_entitlement(
                 stores.host, DealEntitlementDto(issuer, 8, "private_read", 7, ae4.STAMP)
             )
-            entitlements.set_coverage_owner(
-                stores.host, CoverageOwnerDto(issuer, 7, 7, ae4.STAMP)
-            )
+            entitlements.set_coverage_owner(stores.host, CoverageOwnerDto(issuer, 7, 7, ae4.STAMP))
         for revision in (ae4.DRAFT, ae4.EDITION):
             edition = replace(revision, run_folder="P2")
             ae4._insert(stores.host, "deliv_revisions", edition.to_dict())
