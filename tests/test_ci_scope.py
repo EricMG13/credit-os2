@@ -766,7 +766,6 @@ def test_the_runner_override_is_an_allowlist_that_excludes_fork_code() -> None:
 
 
 WORKFLOWS_DIR = ROOT / ".github/workflows"
-FAST_TESTS_WORKFLOW = WORKFLOWS_DIR / "fast-tests.yml"
 
 
 class _UniqueKeySafeLoader(yaml.SafeLoader):
@@ -796,9 +795,7 @@ def _load_workflow_yaml(path: Path) -> dict[object, object]:
 
 
 def _workflow_triggers(doc: dict[object, object], label: str = "workflow") -> object:
-    on_keys = [
-        key for key in doc if key is True or (isinstance(key, str) and key.lower() == "on")
-    ]
+    on_keys = [key for key in doc if key is True or (isinstance(key, str) and key.lower() == "on")]
     assert len(on_keys) == 1, (label, on_keys)
     assert on_keys[0] in ("on", True), (label, on_keys[0])
     return doc[on_keys[0]]
