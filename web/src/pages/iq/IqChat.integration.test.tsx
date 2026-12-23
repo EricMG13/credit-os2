@@ -9,22 +9,12 @@ const sessionPath = `/connected/iq/sessions/${H.TEST_SID}`;
 const messagePath = `${sessionPath}/messages`;
 const notePath = "/connected/iq/notes/17";
 const answer = "Liquidity is adequate.";
-const publicDraft = {
-  id: 17,
-  rev: 1,
-  status: "draft",
-  title: "Liquidity review",
-  text: "Original draft.",
-  mnpi_label: "public",
-};
-const dimensions = {
-  scope: "verified",
-  event_id: "not_supplied",
-  event_date: "not_supplied",
-  period: "mismatch",
-  instrument: "not_supplied",
-  terms_version: "not_applicable",
-} as const;
+const draftContent = { title: "Liquidity review", text: "Original draft.", mnpi_label: "public" };
+const publicDraft = { id: 17, rev: 1, status: "draft", ...draftContent };
+const absent = "not_supplied";
+const omitted = { event_id: absent, event_date: absent, instrument: absent } as const;
+const checks = { scope: "verified", period: "mismatch", terms_version: "not_applicable" } as const;
+const dimensions = { ...omitted, ...checks };
 
 H.installIqTestCleanup();
 afterEach(() => {
@@ -78,22 +68,12 @@ it.each([
 });
 
 it("renders retained provenance and evidence breakdowns and focuses Sources", async () => {
-  const message = H.makeMessage({
-    body: answer,
-    provenance: [{ id: "claim-1", kind: "Cited" }],
-    hasUncheckedProse: true,
-  });
-  const tool = {
-    id: 3,
-    messageId: 2,
-    seqKey: "2:1",
-    toolName: "run_figures",
-    phase: "end",
-    outcome: "ok",
-    at: "2026-12-23T00:00:00Z",
-    evidenceBreakdown: { dimensions },
-  } as const;
-  openChat({ messages: [message], toolEvents: [tool] });
+  const provenance = [{ id: "claim-1", kind: "Cited" }] as const;
+  const message = H.makeMessage({ body: answer, provenance, hasUncheckedProse: true });
+  const tool = { id: 3, messageId: 2, seqKey: "2:1", toolName: "run_figures" };
+  const completion = { phase: "end", outcome: "ok", at: "2026-12-23T00:00:00Z" } as const;
+  const toolEvents = [{ ...tool, ...completion, evidenceBreakdown: { dimensions } }];
+  openChat({ messages: [message], toolEvents });
   expect(await screen.findByText("Analyst prose — unchecked")).toBeVisible();
   fireEvent.click(button("Used 1 tool"));
   const evidence = screen.getByRole("region", { name: "Evidence breakdown" });
@@ -103,12 +83,8 @@ it("renders retained provenance and evidence breakdowns and focuses Sources", as
 });
 
 it.each(["public", "private"] as const)("handles a %s selection for a draft", async (label) => {
-  openChat({
-    label,
-    ideaId: 17,
-    messages: [H.makeMessage({ body: answer })],
-    staleness: { deltaBps: "45", summary: "Spread widened from 340 to 385 bps." },
-  });
+  const staleness = { deltaBps: "45", summary: "Spread widened from 340 to 385 bps." };
+  openChat({ label, ideaId: 17, messages: [H.makeMessage({ body: answer })], staleness });
   const add = await screen.findByRole("button", { name: "Add to note" });
   expect(calls(notePath)).toHaveLength(0);
   expect(calls("/connected/iq/notes")).toHaveLength(0);
