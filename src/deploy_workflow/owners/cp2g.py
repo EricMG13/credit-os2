@@ -19,14 +19,23 @@ submit, probe and view, the step validator, the exact `read_inputs` view and the
 
 import hashlib
 import json
+from calendar import monthrange
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, fields, replace
+from dataclasses import MISSING, dataclass, fields, replace
+from datetime import date, timedelta
 from decimal import Decimal, Inexact, localcontext
 from fractions import Fraction
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
 from deploy_vii import prose
 from deploy_vii.business_context import (
@@ -80,6 +89,7 @@ from deploy_workflow.owners.period_basis import (
     DEFAULT_BASIS,
     PeriodBasis,
     PeriodRefused,
+    add_months,
     run_basis,
 )
 
@@ -92,36 +102,55 @@ _EXACT.traps[Inexact] = True
 
 FY = DEFAULT_BASIS.year_labels
 NOT_CALCULABLE = "Not calculable"
+_DAY = timedelta(days=1)
+
+
+def quantize_4dp(value: Decimal) -> Decimal:
+    """Round the exact input directly to four decimal places in the forecast context."""
+    with localcontext(_RATIO):
+        return value.quantize(Decimal("0.0001"))
+
+
+def _fy_boundaries(basis: PeriodBasis) -> tuple[date, date, date, date]:
+    start = basis.ltm_end + _DAY
+    return start, add_months(start, 12), add_months(start, 24), add_months(start, 36)
 
 
 def fy_periods(basis: PeriodBasis) -> tuple[str, str, str]:
-    """The three forecast fiscal years as calendar-year periods, `FY2027: 2027-01-01 to ...`."""
-    a, b, c = basis.years
+    """The three forecast fiscal years with inclusive dates."""
+    a, b, c, d = _fy_boundaries(basis)
+    first, second, third = basis.year_labels
     return (
-        f"FY{a}: {a}-01-01 to {a}-12-31",
-        f"FY{b}: {b}-01-01 to {b}-12-31",
-        f"FY{c}: {c}-01-01 to {c}-12-31",
+        f"{first}: {a} to {b - _DAY}",
+        f"{second}: {b} to {c - _DAY}",
+        f"{third}: {c} to {d - _DAY}",
+    )
+
+
+def is_month_aligned_year(start: date, end: date) -> bool:
+    """Whether the inclusive span contains exactly twelve whole calendar months."""
+    return (
+        start.day == 1
+        and (end - start).days >= 364
+        and add_months(end.replace(day=1), -11) == start
+        and end.day == monthrange(end.year, end.month)[1]
     )
 
 
 def require_calendar(basis: PeriodBasis) -> None:
-    """Ruling P8T5-R1: the forecast windows are calendar years, so a base year that does not run
-    1 January to 31 December (July-June, April-March, 52/53 weeks) is refused until an owner rule
-    and a pinned key give its forecast windows."""
-    if (basis.ltm_start.month, basis.ltm_start.day) != (1, 1) or (
-        basis.ltm_end.month,
-        basis.ltm_end.day,
-    ) != (12, 31):
+    """Require a month-aligned fiscal year before deriving forecast windows."""
+    if not is_month_aligned_year(basis.ltm_start, basis.ltm_end):
         raise PeriodRefused(
-            "forecast years need a calendar fiscal year (1 January to 31 December), but CP-1 "
+            "forecast years need a month-aligned 12-month fiscal year, but CP-1 "
             f"T4.14 dates the base year {basis.ltm_start} to {basis.ltm_end}"
         )
 
 
 def fy_span_period(basis: PeriodBasis) -> str:
     """The span of the three forecast years, `FY2027-FY2029: 2027-01-01 to 2029-12-31`."""
-    labels, years = basis.year_labels, basis.years
-    return f"{labels[0]}-{labels[-1]}: {years[0]}-01-01 to {years[-1]}-12-31"
+    start, _, _, after = _fy_boundaries(basis)
+    first, _, last = basis.year_labels
+    return f"{first}-{last}: {start} to {after - _DAY}"
 
 
 # --- the submission schema (lease "Submission schema"; every field required) -----------------
@@ -160,6 +189,24 @@ class AmountDriver(Contract):
     limitation: str | None
 
 
+def _check_tax_wc_shares(
+    combined: Sequence[str | Decimal],
+    cash_tax: Sequence[str | Decimal] | None,
+    working_capital: Sequence[str | Decimal] | None,
+) -> None:
+    if cash_tax is None or working_capital is None:
+        return
+    with localcontext(_EXACT):
+        if any(
+            Decimal(tax) + Decimal(wc) != Decimal(total)
+            for total, tax, wc in zip(combined, cash_tax, working_capital, strict=True)
+        ):
+            raise ValueError(
+                "cash_tax_pct_revenue and working_capital_pct_revenue must sum exactly to "
+                "tax_wc_pct_revenue in every forecast year"
+            )
+
+
 class BaseDrivers(Contract):
     revenue_growth: GrowthDriver
     ebitda_margin: FractionDriver
@@ -168,6 +215,31 @@ class BaseDrivers(Contract):
     interest_rate: FractionDriver
     dividends: AmountDriver
     debt_repayment: AmountDriver
+    cash_tax_pct_revenue: GrowthDriver | None = None
+    working_capital_pct_revenue: GrowthDriver | None = None
+
+    @model_validator(mode="after")
+    def reconciled_tax_wc(self) -> "BaseDrivers":
+        return self.validate_tax_wc_reconciliation()
+
+    def validate_tax_wc_reconciliation(self) -> Self:
+        cash_tax = self.cash_tax_pct_revenue
+        working_capital = self.working_capital_pct_revenue
+        _check_tax_wc_shares(
+            self.tax_wc_pct_revenue.values,
+            None if cash_tax is None else cash_tax.values,
+            None if working_capital is None else working_capital.values,
+        )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unsupplied_tax_wc(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        dumped: dict[str, Any] = handler(self)
+        if self.cash_tax_pct_revenue is None:
+            dumped.pop("cash_tax_pct_revenue", None)
+        if self.working_capital_pct_revenue is None:
+            dumped.pop("working_capital_pct_revenue", None)
+        return dumped
 
 
 class Downside(Contract):
@@ -444,6 +516,11 @@ class Operands:
 Triple = tuple[Decimal, Decimal, Decimal]
 
 
+def _driver_values(driver: GrowthDriver | FractionDriver | AmountDriver) -> Triple:
+    a, b, c = driver.values
+    return Decimal(a), Decimal(b), Decimal(c)
+
+
 @dataclass(frozen=True)
 class Drivers:
     """The analyst's base-case driver values per forecast year (the three fiscal years after the base)."""
@@ -455,14 +532,19 @@ class Drivers:
     interest_rate: Triple
     dividends: Triple
     debt_repayment: Triple
+    cash_tax_pct_revenue: Triple | None = None
+    working_capital_pct_revenue: Triple | None = None
 
     @classmethod
     def from_submission(cls, base: BaseDrivers) -> "Drivers":
-        def triple(name: str) -> Triple:
-            a, b, c = _driver(base, name).values
-            return Decimal(a), Decimal(b), Decimal(c)
-
-        return cls(**{name: triple(name) for name in DRIVERS})
+        values = {name: _driver_values(_driver(base, name)) for name in DRIVERS}
+        for name, driver in (
+            ("cash_tax_pct_revenue", base.cash_tax_pct_revenue),
+            ("working_capital_pct_revenue", base.working_capital_pct_revenue),
+        ):
+            if driver is not None:
+                values[name] = _driver_values(driver)
+        return cls(**values)
 
 
 @dataclass(frozen=True)
@@ -487,11 +569,20 @@ class Year:
     net_leverage: Val
     coverage: Val
     fcf_to_debt: Val
+    cash_tax: Val | None = None
+    working_capital: Val | None = None
 
 
 @dataclass(frozen=True)
 class CaseForecast:
     years: tuple[Year, Year, Year]
+
+
+def _optional_revenue_share(revenue: Val, shares: Triple | None, t: int) -> Val | None:
+    if shares is None:
+        return None
+    share = shares[t]
+    return _apply(lambda amount: amount * share, revenue)
 
 
 def _year(
@@ -545,6 +636,8 @@ def _year(
         net_leverage=_ratio(net_debt, ebitda, NC_EBITDA),
         coverage=_ratio(ebitda, interest, NC_INTEREST),
         fcf_to_debt=_ratio(fcf, closing_debt, NC_DEBT),
+        cash_tax=_optional_revenue_share(rev, drivers.cash_tax_pct_revenue, t),
+        working_capital=_optional_revenue_share(rev, drivers.working_capital_pct_revenue, t),
     )
 
 
@@ -572,6 +665,11 @@ def forecast(
     opening = (operands.revenue, operands.debt, operands.cash, operands.undrawn)
     years: list[Year] = []
     with _exact_digits("the base case forecast" if shock is None else "the downside case forecast"):
+        _check_tax_wc_shares(
+            drivers.tax_wc_pct_revenue,
+            drivers.cash_tax_pct_revenue,
+            drivers.working_capital_pct_revenue,
+        )
         for t in range(3):
             if undrawn_removed is not None:
                 gone = undrawn_removed[t]
@@ -1362,9 +1460,9 @@ def _shock_reason(scenario: Cp2aScenario) -> str | None:
 
 
 def _not_calculated(reason: str) -> CaseForecast:
-    """A case that cannot be forecast: every value of every year missing with `reason`."""
+    """A case that cannot be forecast: every required value missing with `reason`."""
     gap = Val(None, reason)
-    year = Year(**{f.name: gap for f in fields(Year)})
+    year = Year(**{f.name: gap for f in fields(Year) if f.default is MISSING})
     return CaseForecast(years=(year, year, year))
 
 
@@ -2933,7 +3031,7 @@ def _required_status(upstream: Upstream, input_id: str) -> InputStatus:
 def _basis_of(pack: PreparedPack, upstream: Upstream) -> PeriodBasis:
     """The run's period and currency basis: the pack's context read against the bound CP-1 head's
     T4.14 register (`run_basis`); a pack without a context gives the default basis. A context
-    or register the basis refuses, or a base year that is not a calendar year, raises
+    or register the basis refuses, or a base year outside the month-aligned contract, raises
     `ContextRefused` or `PeriodRefused`."""
     basis = run_basis(context_facts(pack), upstream.cp1)
     require_calendar(basis)

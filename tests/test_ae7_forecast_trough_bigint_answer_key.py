@@ -264,7 +264,6 @@ SEPARATE_SHARES: dict[str, Any] = {  # 3% tax paid less a 1% working-capital rel
 }
 
 
-@pytest.mark.xfail(strict=True, reason="AE-7 awaits P2-06b")
 @pytest.mark.parametrize(
     ("written", "rounded"),
     [
@@ -284,7 +283,6 @@ def test_four_places_are_one_half_even_rounding_at_38_digits(written: str, round
     assert str(actual) == rounded
 
 
-@pytest.mark.xfail(strict=True, reason="AE-7 awaits P2-06b")
 def test_july_june_fiscal_year_is_accepted_and_dated() -> None:
     guard = getattr(cp2g, "require_calendar", None)  # P2-06b may relax the refusal or remove it
     if guard is not None:
@@ -297,7 +295,6 @@ def test_july_june_fiscal_year_is_accepted_and_dated() -> None:
     assert cp2g.fy_span_period(JULY_JUNE) == "FY2027-FY2029: 2026-07-01 to 2029-06-30"
 
 
-@pytest.mark.xfail(strict=True, reason="AE-7 awaits P2-06b")
 def test_separate_tax_and_working_capital_sum_to_the_legacy_line() -> None:
     drivers = replace(COMBINED_DRIVERS, **SEPARATE_SHARES)
     years = cp2g.forecast(operands=OPERANDS, drivers=drivers, shock=None).years
