@@ -42,7 +42,14 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.iq import chat as iq_chat_model
 from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
-from deploy_workflow.iq import install, schema_1b, workbench_schema, workflows_schema
+from deploy_workflow.iq import (
+    install,
+    notes_schema,
+    schema_1b,
+    step_holds_schema,
+    workbench_schema,
+    workflows_schema,
+)
 from deploy_workflow.iq import queue_schema as iq_queue_schema
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
@@ -1066,6 +1073,8 @@ def _open_iq(
         install.ensure(accounts, iq_thesis.FAMILY)
         install.ensure(accounts, workflows_schema.FAMILY)
         install.ensure(accounts, workbench_schema.FAMILY)
+        install.ensure(accounts, step_holds_schema.FAMILY)
+        install.ensure(accounts, notes_schema.FAMILY)
         return iq_routes.Deps(store, layout, accounts, desk), chat_store
     except iq_store.StoreRefused as error:
         logging.getLogger(__name__).error("IQ store refused: %s", error)

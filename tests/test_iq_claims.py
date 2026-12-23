@@ -164,13 +164,20 @@ def test_f7_net_leverage_is_sourced():
 
 
 def test_f8_free_text_has_no_field():
-    assert [field.name for field in fields(Sheet)] == ["pinned", "wording", "claims", "judgement"]
+    assert [field.name for field in fields(Sheet)] == [
+        "pinned",
+        "wording",
+        "claims",
+        "judgement",
+        "pinned_runs",
+    ]
     types = {field.name: field.type for field in fields(Sheet)}
     assert {name for name, annotation in types.items() if annotation in (str, tuple[str, ...])} == {
         "wording",
         "judgement",
     }
     assert types["pinned"] == PinnedRun | None
+    assert types["pinned_runs"] == tuple[PinnedRun, ...]
     wording = _sheet(C1, wording=("Leverage doubled",))
     _check(wording, reasons=(("quantity_outside_claim", "doubled"),))
     judgement = _sheet(C1, judgement="Leverage doubled")

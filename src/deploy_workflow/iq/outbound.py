@@ -7,7 +7,7 @@ import math
 import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from secrets import token_hex
 from typing import Literal, TypeGuard
@@ -88,8 +88,11 @@ Notify = Callable[[sqlite3.Connection, Turn, str], None]
 
 @dataclass(frozen=True)
 class Policy:
+    """Host policy for outbound calls. A denial reason is a host-owned code."""
+
     guard: Guard
     notify: Notify | None
+    deny_reason: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -338,7 +341,17 @@ def _check_mcp_strings(text: str, guard: Guard) -> None:
             raise OutboundRefused("bad_ask")
 
 
-def check(label: Label, query: Query, guard: Guard) -> None:
+def _allowed_guard(guard: Guard | Policy) -> Guard:
+    if isinstance(guard, Policy):
+        if guard.deny_reason:
+            raise OutboundRefused(guard.deny_reason)
+        return guard.guard
+    return guard
+
+
+def check(label: Label, query: Query, guard: Guard | Policy) -> None:
+    """Validate the query with a guard or a full outbound policy."""
+    guard = _allowed_guard(guard)
     if query.tool not in TOOLS:
         long_name = not _text(query.name) or len(query.name) > MAX_NAME_CHARS
         raise OutboundRefused("bad_ask" if long_name else "unknown_tool")
@@ -435,9 +448,11 @@ def _notice_details(
     *,
     write_on_allow: bool,
 ) -> tuple[str, str, str] | None:
+    # Policy-denied arguments must stay out of the outbound log and notice.
+    guard = _allowed_guard(context.policy)
     if context.malformed_inbound:
         return "bad_ask", "malformed", _MALFORMED
-    outcome = _outcome(db, label, query, context.policy.guard)
+    outcome = _outcome(db, label, query, guard)
     if outcome == "allowed" and not write_on_allow:
         return None
     return outcome, notice_kind(query), shown(query)
@@ -504,7 +519,15 @@ def _authorise(
 def hook_decision(
     db: sqlite3.Connection, turn: Turn, call: Call, *, now: datetime, policy: Policy
 ) -> Literal["allow", "deny"]:
-    """Fail closed even on unexpected errors, which the SDK would treat as no answer."""
+    """Return the SDK hook decision."""
+    decision, _ = hook_decision_detail(db, turn, call, now=now, policy=policy)
+    return decision
+
+
+def hook_decision_detail(
+    db: sqlite3.Connection, turn: Turn, call: Call, *, now: datetime, policy: Policy
+) -> tuple[Literal["allow", "deny"], str | None]:
+    """Report a decision and its refusal code. Unexpected errors fail closed."""
     try:
         name = call.tool_name
         arguments = call.arguments
@@ -518,13 +541,13 @@ def hook_decision(
         if query is None:
             if type(arguments) is dict and json_value(arguments):
                 _check_replay(db, turn.call_key)
-                return "allow"
+                return "allow", None
             query = unknown_query(name, arguments)
             malformed_inbound = True
         context = _DecisionContext(now, policy, malformed_inbound=malformed_inbound)
         _authorise(db, turn, query, context, write_on_allow=False)
-    except OutboundRefused:
-        return "deny"
+    except OutboundRefused as error:
+        return "deny", error.code
     except BaseException as error:  # noqa: BLE001 -- fail closed: PD-8, error is deny
         try:
             safelog.error_frames(_LOG, "hook_decision", error)
@@ -532,5 +555,5 @@ def hook_decision(
             # PD-8 fails closed: the SDK treats a raising hook as no answer,
             # and a failure to log cannot itself be logged.
             pass
-        return "deny"
-    return "allow"
+        return "deny", "not_recorded"
+    return "allow", None
