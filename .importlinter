@@ -25,7 +25,7 @@ forbidden_modules =
 ; host), so no layer boundary runs between them.
 ; exhaustive: every direct child of deploy_workflow must be listed, so a new module fails here until
 ; it is placed. owners is split across layers; its children are listed by name, and the next contract
-; makes the list exhaustive for them. Parenthesized Layer 5 entries apply when their modules land.
+; makes the list exhaustive for them.
 name = deploy_workflow: services, orchestration, delivery, analytical, engine
 type = layers
 containers =

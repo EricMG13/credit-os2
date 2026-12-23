@@ -29,6 +29,7 @@ from deploy_workflow.valuation_engine import (
     ReadinessAxisDto,
     ReadinessBlocker,
     TrustStripDto,
+    ValuationBand,
     ValuationResultDto,
 )
 
@@ -134,18 +135,32 @@ def test_instrument_and_cohort_round_trip(instrument: InstrumentDto) -> None:
     assert PeerCohortDto.from_dict(cohort_wire) == cohort
 
 
-def test_proposal_round_trip() -> None:
+@pytest.mark.parametrize("wide_band", [None, "Cheap"])
+def test_valuation_result_round_trip(wide_band: ValuationBand | None) -> None:
+    valuation = ValuationResultDto("loan-a", "Fair", wide_band=wide_band)
+    wire = _json_object(valuation.to_dict())
+    assert wire["wide_band"] == wide_band
+    assert ValuationResultDto.from_dict(wire) == valuation
+
+
+def test_valuation_result_wire_requires_json_object() -> None:
+    with pytest.raises(TypeError, match="ValuationResultDto must be a JSON object"):
+        ValuationResultDto.from_dict([])
+
+
+@pytest.mark.parametrize("wide_band", [None, "Cheap"])
+def test_proposal_round_trip(wide_band: ValuationBand | None) -> None:
     proposal = CohortProposalDto(
         instrument_id="loan-a",
-        uncapped_call="Hold to Buy",
+        uncapped_call="Hold to Buy" if wide_band else "Hold",
         mandate_adjusted_call="Hold",
         mandate_cap_reason="Issuer limit",
         valuation=ValuationResultDto(
             "loan-a",
             "Fair",
-            wide_band="Cheap",
+            wide_band=wide_band,
             spread_diff_bps=Decimal("0.00"),
-            wide_diff_bps=Decimal("43.333333333333333333333333333333333333"),
+            wide_diff_bps=Decimal("43.333333333333333333333333333333333333") if wide_band else None,
             indicative_badge="Indicative (Talk)",
             peer_issuer_count=5,
         ),

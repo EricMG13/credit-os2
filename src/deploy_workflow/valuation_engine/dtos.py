@@ -8,7 +8,7 @@ from datetime import date
 from decimal import Decimal, DecimalException, Inexact, InvalidOperation, localcontext
 from functools import cache
 from types import UnionType
-from typing import Final, Literal, Self, get_args, get_origin, get_type_hints
+from typing import Final, Literal, Self, Union, get_args, get_origin, get_type_hints
 
 from deploy_vii.model._cells import CONTEXT
 
@@ -48,12 +48,7 @@ class _Dto:
         for name, annotation in _field_types(type(self)).items():
             value: object = getattr(self, name)
             _validate(value, annotation, name)
-            if (
-                annotation is str
-                and name != "locator"
-                and isinstance(value, str)
-                and not value.strip()
-            ):
+            if annotation is str and name != "locator" and type(value) is str and not value.strip():
                 raise ValueError(f"{name} must be non-blank")
 
     def to_dict(self) -> dict[str, object]:
@@ -64,7 +59,7 @@ class _Dto:
     def from_dict(cls, data: object) -> Self:
         """Decode JSON data, applying declared defaults for absent optional keys."""
         if not isinstance(data, Mapping):
-            raise ValueError(f"{cls.__name__} must be a JSON object")
+            raise TypeError(f"{cls.__name__} must be a JSON object")
         annotations = _field_types(cls)
         required = {
             field.name
@@ -86,7 +81,7 @@ def _field_types(dto: type[_Dto]) -> dict[str, object]:
 
 def _validate(value: object, annotation: object, name: str) -> None:
     origin = get_origin(annotation)
-    if origin is UnionType:  # The contracts use unions only for T | None.
+    if origin in (Union, UnionType):  # The contracts use unions only for T | None.
         if value is not None:
             _validate(value, get_args(annotation)[0], name)
     elif origin is tuple:
@@ -106,7 +101,7 @@ def _validate_scalar(value: object, annotation: object, name: str) -> None:
             raise ValueError(f"{name} must be one of {choices}")
     elif type(value) is not annotation:
         raise ValueError(f"{name} must have type {annotation}")
-    elif isinstance(value, Decimal) and not value.is_finite():
+    elif type(value) is Decimal and not value.is_finite():
         raise ValueError(f"{name} must be finite")
     elif type(value) is int and value < 0:
         raise ValueError(f"{name} must be non-negative")
@@ -124,24 +119,24 @@ def _encode(value: object) -> object:
 
 def _decode(value: object, annotation: object, name: str) -> object:
     origin = get_origin(annotation)
-    if origin is UnionType and value is not None:
+    if origin in (Union, UnionType) and value is not None:
         return _decode(value, get_args(annotation)[0], name)
     if origin is tuple:
-        if not isinstance(value, list):
-            raise ValueError(f"{name} must be a JSON array")
-        item_type = get_args(annotation)[0]
-        return tuple(
-            _decode(item, item_type, f"{name}[{index}]") for index, item in enumerate(value)
-        )
+        if isinstance(value, list):
+            item_type = get_args(annotation)[0]
+            return tuple(
+                _decode(item, item_type, f"{name}[{index}]") for index, item in enumerate(value)
+            )
+        raise ValueError(f"{name} must be a JSON array")
     if isinstance(annotation, type) and issubclass(annotation, _Dto):
         return annotation.from_dict(value)
     if annotation is Decimal:
-        if not isinstance(value, str):
-            raise ValueError(f"{name} must be a decimal string")
-        try:
-            return Decimal(value, context=CONTEXT.copy())
-        except InvalidOperation as exc:
-            raise ValueError(f"{name} must be a decimal string") from exc
+        if isinstance(value, str):
+            try:
+                return Decimal(value, context=CONTEXT.copy())
+            except InvalidOperation as exc:
+                raise ValueError(f"{name} must be a decimal string") from exc
+        raise ValueError(f"{name} must be a decimal string")
     return value
 
 
