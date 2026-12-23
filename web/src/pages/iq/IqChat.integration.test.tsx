@@ -9,6 +9,14 @@ const sessionPath = `/connected/iq/sessions/${H.TEST_SID}`;
 const messagePath = `${sessionPath}/messages`;
 const notePath = "/connected/iq/notes/17";
 const answer = "Liquidity is adequate.";
+const publicDraft = {
+  id: 17,
+  rev: 1,
+  status: "draft",
+  title: "Liquidity review",
+  text: "Original draft.",
+  mnpi_label: "public",
+};
 const dimensions = {
   scope: "verified",
   event_id: "not_supplied",
@@ -23,16 +31,18 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-function openChat(session: Partial<SessionReply>, note?: unknown) {
+function openChat(session?: Partial<SessionReply>) {
   H.mockFetch((input, init) => {
     const path = H.urlOf(input);
+    if (path === "/connected/iq/sessions" && init?.method === "POST")
+      return H.jsonReply(H.makeSession(), 201);
     if (path === sessionPath) return H.jsonReply(H.makeSession(session));
     if (path === messagePath && init?.method === "POST")
       return H.jsonReply({ rev: 2, messageId: 4, lastSeq: 2 }, 202);
-    if (path === notePath && note !== undefined) return H.jsonReply(note);
+    if (path === notePath) return H.jsonReply(publicDraft);
     return H.pendingResponse();
   });
-  render(<IqChat sessionId={H.TEST_SID} />);
+  return render(<IqChat sessionId={session ? H.TEST_SID : undefined} />);
 }
 
 const calls = (path: string) =>
@@ -92,19 +102,12 @@ it("renders retained provenance and evidence breakdowns and focuses Sources", as
   expect(screen.getByRole("tab", { name: "Sources", selected: true })).toHaveFocus();
 });
 
-it("loads the linked note on first visit and appends to its unsaved draft", async () => {
-  const session = {
+it.each(["public", "private"] as const)("handles a %s selection for a draft", async (label) => {
+  openChat({
+    label,
     ideaId: 17,
     messages: [H.makeMessage({ body: answer })],
     staleness: { deltaBps: "45", summary: "Spread widened from 340 to 385 bps." },
-  };
-  openChat(session, {
-    id: 17,
-    rev: 1,
-    status: "draft",
-    title: "Liquidity review",
-    text: "Original draft.",
-    mnpi_label: "public",
   });
   const add = await screen.findByRole("button", { name: "Add to note" });
   expect(calls(notePath)).toHaveLength(0);
@@ -117,17 +120,34 @@ it("loads the linked note on first visit and appends to its unsaved draft", asyn
   expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
   fireEvent.click(add);
   expect(screen.getByRole("textbox", { name: "Note text" })).toBe(draft);
-  await waitFor(() => expect(draft).toHaveValue(`Unsaved edit.\n\n${answer}`));
+  if (label === "private") {
+    const message = "The selection could not be added to this draft.";
+    expect(screen.getByText(message)).toHaveAttribute("role", "alert");
+  }
+  expect(draft).toHaveValue(label === "private" ? "Unsaved edit." : `Unsaved edit.\n\n${answer}`);
   expect(button("Save draft")).toBeEnabled();
   expect(calls(notePath)).toHaveLength(1);
 });
 
-it("opens the requested note directly", async () => {
+it("keeps a directly opened draft through the first chat message", async () => {
   window.history.replaceState(null, "", "/iq?note=17");
-  H.mockFetch(H.pendingResponse);
-  render(<IqChat />);
+  const { rerender } = openChat();
+  await waitFor(() => {
+    expect(calls(notePath)).toHaveLength(1);
+  });
+  const draft = await screen.findByRole("textbox", { name: "Note text" });
+  fireEvent.change(draft, { target: { value: "Unsaved edit." } });
+  fireEvent.click(button("Show Ask beside note"));
+  const question = screen.getByRole("textbox", { name: "Question" });
+  fireEvent.change(question, { target: { value: "What changed?" } });
+  fireEvent.click(button("Send"));
+  await waitFor(() => {
+    expect(window.location.pathname).toBe(`/iq/s/${H.TEST_SID}`);
+  });
+  rerender(<IqChat sessionId={H.TEST_SID} />);
   expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
-  await waitFor(() => expect(calls(notePath)).toHaveLength(1));
+  expect(screen.getByRole("textbox", { name: "Note text" })).toBe(draft);
+  expect(draft).toHaveValue("Unsaved edit.");
 });
 
 it("prefills a contextual question without submitting or looking up the issuer", () => {

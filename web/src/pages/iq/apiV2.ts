@@ -109,7 +109,7 @@ const post = <T>(p: string, b: unknown): Promise<T> =>
   call(p, { method: "POST", headers: hdr, body: JSON.stringify(b) });
 export function checkEvidence(s: string, query: EvidenceQuery): Promise<EvidenceReply> {
   const { issuerKey, ...dimensions } = query;
-  return Object.values(dimensions).some((value) => value !== undefined)
+  return Object.values<string | undefined>(dimensions).some((value) => value !== undefined)
     ? iqEvidenceApi.check(query)
     : post<EvidenceReply>(u(s, "evidence-check"), { issuerKey });
 }

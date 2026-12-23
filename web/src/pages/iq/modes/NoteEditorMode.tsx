@@ -107,19 +107,17 @@ function NoteEdition({
   const canPublish = editable || edition.status === "in_review";
   const mnpiLabel = note.mnpi_label === "private" ? "private" : edition.mnpi_label;
   const promotionAllowed =
-    editable &&
-    pending === null &&
-    !(pendingPromotion?.label === "private" && mnpiLabel !== "private");
-  if (pendingPromotion && pendingPromotion !== handledPromotion && promotionAllowed) {
+    editable && !(pendingPromotion?.label === "private" && mnpiLabel !== "private");
+  if (pendingPromotion && pendingPromotion !== handledPromotion && pending === null) {
     setHandledPromotion(pendingPromotion);
-    setText(`${text ? `${text}\n\n` : ""}${pendingPromotion.text}`);
+    setError(promotionAllowed ? null : "The selection could not be added to this draft.");
+    if (promotionAllowed) setText(`${text ? `${text}\n\n` : ""}${pendingPromotion.text}`);
   }
   useEffect(() => {
-    if (pendingPromotion && promotionAllowed) {
-      onPromotionApplied?.(pendingPromotion);
-      textareaRef.current?.focus();
-    }
-  }, [onPromotionApplied, pendingPromotion, promotionAllowed]);
+    if (!pendingPromotion || handledPromotion !== pendingPromotion) return;
+    onPromotionApplied?.(pendingPromotion);
+    if (promotionAllowed) textareaRef.current?.focus();
+  }, [handledPromotion, onPromotionApplied, pendingPromotion, promotionAllowed]);
   const changed = text !== edition.text || mnpiLabel !== edition.mnpi_label;
   const hasProseFigures = uncheckedProse || /\p{Decimal_Number}/u.test(text);
   const currentClaims = edition.id === note.id && edition.rev === note.rev ? claims : undefined;

@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
 } from "react";
 import { useReducedMotionConfig } from "motion/react";
 import type { Key } from "react-aria-components";
@@ -43,7 +44,8 @@ import { InspectorPane } from "./InspectorPane";
 import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
-import type { Promotion } from "./modes/NoteEditorMode";
+import type CompareMatrixMode from "./modes/CompareMatrixMode";
+import type { default as NoteEditorMode, Promotion } from "./modes/NoteEditorMode";
 import type { ClaimCheck } from "./PrePublishInspector";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
@@ -75,8 +77,12 @@ import {
 } from "./refusals";
 
 const AskModeChunk = retryableLazy(() => import("./modes/AskMode"));
-const NoteModeChunk = retryableLazy(() => import("./modes/NoteEditorMode"));
-const CompareModeChunk = retryableLazy(() => import("./modes/CompareMatrixMode"));
+const NoteModeChunk = retryableLazy<NonNullable<ComponentProps<typeof NoteEditorMode>>>(() =>
+  import("./modes/NoteEditorMode"),
+);
+const CompareModeChunk = retryableLazy<NonNullable<ComponentProps<typeof CompareMatrixMode>>>(() =>
+  import("./modes/CompareMatrixMode"),
+);
 const PublishedModeChunk = retryableLazy(() => import("./modes/PublishedMode"));
 const NOTE_MODES = [
   ["note", "Note", NoteModeChunk],
@@ -407,12 +413,12 @@ export function IqChat({
   const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
   if (prevSessionId !== sessionId) {
-    const nextNoteId = sessionId === undefined ? initialNoteId() : null;
-    const nextMode = nextNoteId === null ? "ask" : "note";
     setPrevSessionId(sessionId);
-    setQueryNoteId(nextNoteId);
-    setNoteMode(nextMode);
     if (!sessionId || sessionId !== justCreatedId) {
+      const nextNoteId = sessionId === undefined ? initialNoteId() : null;
+      const nextMode = nextNoteId === null ? "ask" : "note";
+      setQueryNoteId(nextNoteId);
+      setNoteMode(nextMode);
       setVisitedModes(new Set([nextMode]));
       setPromotion(null);
       setCosChoice(undefined);
@@ -496,7 +502,7 @@ export function IqChat({
     }
   }
 
-  const noteId = session?.ideaId ?? (sessionId === undefined ? queryNoteId : null);
+  const noteId = session?.ideaId ?? queryNoteId;
   const requestedNoteId = !readOnly && visitedModes.has("note") ? noteId : null;
   const noteResource = useResource(
     useCallback(
@@ -507,7 +513,7 @@ export function IqChat({
   );
   const note = noteResource.value ?? undefined;
   const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
-  const confirmedWebLock = Boolean(session?.webLocked || isPrivate);
+  const confirmedWebLock = (session?.webLocked ?? false) || isPrivate;
   const webLocked = confirmedWebLock || attachmentRefresh;
   const reason = session?.webLockReason?.trim() || (isPrivate ? "private_session" : "");
   const fallback = !reason || /^\w+_\w+$/.test(reason) ? "Web search locked" : reason;
@@ -1892,23 +1898,19 @@ export function IqChat({
               >
                 {id === "note" && (
                   <>
-                    {note ? (
-                      <NoteModeChunk.Loaded
-                        key={note.id}
-                        note={note}
-                        issuerId={note.issuer_id ?? undefined}
-                        claims={note.claims}
-                        mnpiBlocked={Boolean(note.mnpiBlocked || publicNoteWebLocked)}
-                        mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
-                        uncheckedProse={note.hasUncheckedProse}
-                        pendingPromotion={promotion}
-                        onPromotionApplied={clearPromotion}
-                        staleness={session?.staleness ?? note.staleness ?? undefined}
-                        onAssessImpact={assessImpact}
-                      />
-                    ) : (
-                      <NoteModeChunk.Loaded />
-                    )}
+                    <NoteModeChunk.Loaded
+                      key={note?.id}
+                      note={note}
+                      issuerId={note?.issuer_id ?? undefined}
+                      claims={note?.claims}
+                      mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}
+                      mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
+                      uncheckedProse={note?.hasUncheckedProse}
+                      pendingPromotion={promotion}
+                      onPromotionApplied={clearPromotion}
+                      staleness={session?.staleness ?? note?.staleness ?? undefined}
+                      onAssessImpact={assessImpact}
+                    />
                     {noteResource.error && (
                       <button type="button" className={PANE_CONTROL} onClick={noteResource.retry}>
                         Could not load note. Retry
