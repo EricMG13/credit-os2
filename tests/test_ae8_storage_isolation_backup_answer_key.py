@@ -438,7 +438,6 @@ def test_launch_arguments_name_no_host_only_store(tmp_path: Path) -> None:
 # Sealed keys: each fails until its named step lands.
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-16")
 def test_publisher_keeps_each_fact_in_its_trust_zone(tmp_path: Path) -> None:
     publisher = _module(_PUBLISHER)
     zones = _make_nine(tmp_path)
@@ -460,7 +459,6 @@ def test_publisher_keeps_each_fact_in_its_trust_zone(tmp_path: Path) -> None:
     assert [path for path in shared_files if b"98765.4321" in path.read_bytes()] == []
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-16")
 def test_publisher_refuses_unsealed_and_altered_runs(tmp_path: Path) -> None:
     publisher = _module(_PUBLISHER)
     zones = _make_nine(tmp_path)
@@ -475,7 +473,6 @@ def test_publisher_refuses_unsealed_and_altered_runs(tmp_path: Path) -> None:
     assert _rows(files["host_private.db"], "SELECT * FROM private_lib_facts") == []
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-16")
 def test_reads_hide_revoked_rows_before_the_reconciler_runs(tmp_path: Path) -> None:
     publisher = _module(_PUBLISHER)
     files = _crashed(tmp_path).files()
@@ -489,7 +486,6 @@ def test_reads_hide_revoked_rows_before_the_reconciler_runs(tmp_path: Path) -> N
     assert list(publisher.read_signal(files, "covenant")) == []  # no authority, no rows
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-16")
 def test_reconciler_purges_stale_projections_and_repeats_safely(tmp_path: Path) -> None:
     reconciler = _module(_RECONCILER)
     files = _crashed(tmp_path).files()
@@ -528,7 +524,6 @@ def test_backup_and_isolated_restore_keep_every_store(tmp_path: Path) -> None:
     assert {name: _digests(path) for name, path in files.items()} == live
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-10 and P2-16")
 def test_restore_reconciles_revocations_before_it_returns(tmp_path: Path) -> None:
     tool = _module(_BACKUP)
     files, drill_zones = _crashed(tmp_path / "live").files(), _zones(tmp_path / "drill")
