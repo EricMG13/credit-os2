@@ -2,37 +2,54 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
-from dataclasses import asdict, replace
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, cast
+from pathlib import Path
+from typing import Any, TypedDict, Unpack, cast
 from urllib.parse import SplitResult, parse_qs, quote
+from uuid import uuid4
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
+    calc_table,
     chains,
     chat,
     evidence,
     files,
     forks,
+    gates,
     holds,
     inputs,
+    install,
+    outbound,
+    outbound_policy,
+    runner,
+    sec_fetch,
     spend,
     topic_keys,
     view_first,
+    web_search,
 )
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
+from deploy_workflow.research import weblookup
+from deploy_workflow.run_start import public_sources
+from deploy_workflow.storage_core import host_private
+from deploy_workflow.storage_core.protocols import StoreError
 
-from . import admission, iq, iq_chat, iq_tools, iq_tools_s2, iq_topics
+from . import admission, iq, iq_chat, iq_evidence_tools, iq_tools, iq_tools_s2, iq_topics
 
 _STATIC = frozenset({"/skills", "/topics"})
 _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
@@ -42,6 +59,234 @@ _ATTACH_RX = re.compile(r"/sessions/([^/]+)/run-drafts/([^/]+)/attach")
 _DRAFT_GET_RX = re.compile(r"/run-drafts/([^/]+)")
 _r, _e, _j = http_base.Reply, iq_chat._error, iq_chat._parse_json_object
 Deps = iq_chat.Deps
+_LOG = logging.getLogger(__name__)
+_WEB_PART = "web_search"
+_SANDBOX_PART = "sandbox"
+_SEC_TOOL = "sec_fetch"
+_UNAVAILABLE = chat.Labelled("This tool is unavailable for this turn.", "public")
+
+
+@dataclass(frozen=True)
+class _ActiveToolTurn:
+    message_id: int
+    cos_enabled: bool
+    web_enabled: bool
+
+
+def _active_tool_turn(db: sqlite3.Connection, ctx: runner.ToolContext) -> _ActiveToolTurn | None:
+    row = db.execute(
+        """SELECT answer.id, options.value
+           FROM messages AS answer
+           JOIN sessions AS s ON s.id = answer.session_id
+           LEFT JOIN meta AS options ON options.key = 'chat_turn_tools:' || answer.id
+           WHERE s.id = ? AND s.owner_id = ? AND answer.role = 'assistant'
+                AND answer.state IN ('sending', 'streaming') AND answer.stop_requested = 0""",
+        (ctx.session_id, ctx.account_id),
+    ).fetchone()
+    if row is None:
+        return None
+    if row[1] is None:
+        return _ActiveToolTurn(row[0], cos_enabled=True, web_enabled=False)
+    options = json.loads(row[1])
+    match options:
+        case [bool() as cos, bool() as web]:
+            return _ActiveToolTurn(row[0], cos, web)
+        case _:
+            raise ValueError("Invalid persisted IQ turn tool settings.")
+
+
+@dataclass(frozen=True)
+class _CosTool(runner.Tool):
+    requires_cos: bool = field(default=True, init=False)
+
+
+def _cos_tool(tool: runner.Tool, iq_db_path: Path | None) -> runner.Tool:
+    def run(args: Mapping[str, Any], ctx: runner.ToolContext) -> chat.Labelled:
+        if iq_db_path is None:
+            return _UNAVAILABLE
+        with install.connect(iq_db_path, "ro") as db:
+            turn = _active_tool_turn(db, ctx)
+        if turn is None or not turn.cos_enabled:
+            return _UNAVAILABLE
+        return tool.run(args, ctx)
+
+    return _CosTool(tool.name, tool.description, tool.parameters, tool.inbound, run)
+
+
+def _capability_enabled(part: str, layout: Layout, folder: Path | None) -> bool:
+    if not gates.enabled(part) or folder is None:
+        return False
+    try:
+        with closing(
+            host_private.open_host_private(folder, shared_root=layout.root, read_only=True)
+        ) as db:
+            row = db.execute(
+                "SELECT value_json FROM adm_settings WHERE key = ?", (f"iq.capability.{part}",)
+            ).fetchone()
+        return row is not None and json.loads(row[0]) is True
+    except (StoreError, OSError, sqlite3.Error, ValueError, TypeError, RecursionError) as error:
+        _LOG.warning("IQ capability setting unreadable for %s (%s).", part, type(error).__name__)
+        return False
+
+
+def _calculation_tool(layout: Layout, settings: Path | None) -> runner.Tool:
+    decimal_input = {"anyOf": [{"type": "integer"}, {"type": "string", "maxLength": 128}]}
+    schema = iq_tools._obj_schema(
+        {
+            "operation": {"type": "string", "enum": list(calc_table._SHAPES)},
+            "rows": {
+                "type": "array",
+                "maxItems": calc_table.MAX_ROWS,
+                "items": {
+                    "type": "array",
+                    "maxItems": calc_table.MAX_COLS,
+                    "items": decimal_input,
+                },
+            },
+            "cagr_exponent": decimal_input,
+        },
+        "operation",
+        "rows",
+    )
+
+    def run(args: Mapping[str, Any], _ctx: runner.ToolContext) -> chat.Labelled:
+        if not _capability_enabled(_SANDBOX_PART, layout, settings):
+            return _UNAVAILABLE
+        operation, rows = args.get("operation"), args.get("rows")
+        if not isinstance(operation, str) or not isinstance(rows, list):
+            return chat.Labelled("Invalid calculation arguments.", "public")
+        try:
+            result = calc_table.calculate_table(
+                operation, rows, cagr_exponent=args.get("cagr_exponent")
+            )
+        except ValueError:
+            return chat.Labelled("Invalid or undefined calculation.", "public")
+        return chat.Labelled(json.dumps({"value": str(result)}), "public")
+
+    return runner.Tool(
+        "calculate_table", "Calculate a registered Decimal operation.", schema, True, run
+    )
+
+
+@dataclass(frozen=True)
+class _OutboundTools:
+    layout: Layout
+    settings: Path
+    iq_db_path: Path
+    sec_desk: public_sources.Desk
+
+    def _consent(self, db: sqlite3.Connection, ctx: runner.ToolContext) -> _ActiveToolTurn:
+        if not _capability_enabled(_WEB_PART, self.layout, self.settings):
+            raise outbound.OutboundRefused("capability_disabled")
+        current = _active_tool_turn(db, ctx)
+        if current is None or not current.web_enabled:
+            raise outbound.OutboundRefused("web_disabled")
+        reason = iq_chat.web_lock_reason(db, ctx.session_id)
+        if reason is not None:
+            raise outbound.OutboundRefused(reason)
+        return current
+
+    def _notify(self, ctx: runner.ToolContext) -> outbound.Notify:
+        def record(db: sqlite3.Connection, turn: outbound.Turn, sentence: str) -> None:
+            # Recheck live consent and the active turn in the same transaction as the audit.
+            if self._consent(db, ctx).message_id != turn.message_id:
+                raise outbound.OutboundRefused("stale_turn")
+            db.execute(
+                """INSERT INTO outbound_notice (outbound_log_id, session_id, sentence, at)
+                   SELECT id, session_id, ?, at FROM outbound_log WHERE call_key = ?""",
+                (sentence, turn.call_key),
+            )
+
+        return record
+
+    def _run(self, args: Mapping[str, Any], ctx: runner.ToolContext, name: str) -> chat.Labelled:
+        now = iq_chat._now()
+        with install.connect(self.iq_db_path) as db:
+            try:
+                current = self._consent(db, ctx)
+                turn = outbound.Turn(ctx.session_id, current.message_id, uuid4().hex)
+                policy = replace(
+                    outbound_policy.policy_for(db, ctx.session_id), notify=self._notify(ctx)
+                )
+                arguments = dict(args)
+                if name == _WEB_PART:
+                    search = web_search.Search(
+                        web_search.engine(weblookup.Runtime(), now.date()), policy
+                    )
+                    result = web_search.handle(search, db, turn, arguments, now=now)
+                    return chat.Labelled(result.text, result.label)
+                folder = self.iq_db_path.parent / "sec_filings" / turn.session_id
+                into = sec_fetch.Into(db, folder, turn, policy)
+                filing = sec_fetch.handle(self.sec_desk, into, arguments, now=now)
+            except (
+                outbound.OutboundRefused,
+                web_search.SearchRefused,
+                sec_fetch.SecRefused,
+                sec_fetch.NameTaken,
+            ):
+                return _UNAVAILABLE
+        return chat.Labelled(json.dumps({"filing": filing.origin.as_json()}), filing.label)
+
+    def tools(self) -> tuple[runner.Tool, ...]:
+        web_schema = iq_tools._obj_schema(
+            {"query": {"type": "string", "maxLength": outbound.MAX_SEARCH_CHARS}}, "query"
+        )
+        sec_fields = {
+            "cik": {"type": "string", "pattern": "^[0-9]{1,10}$"},
+            "accession": {"type": "string", "pattern": "^[0-9]{10}-[0-9]{2}-[0-9]{6}$"},
+            "document": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$"},
+        }
+        return (
+            runner.Tool(
+                _WEB_PART,
+                "Search public web sources.",
+                web_schema,
+                False,
+                lambda args, ctx: self._run(args, ctx, _WEB_PART),
+            ),
+            runner.Tool(
+                _SEC_TOOL,
+                "Fetch an exact public SEC filing document.",
+                iq_tools._obj_schema(sec_fields, *sec_fields),
+                False,
+                lambda args, ctx: self._run(args, ctx, _SEC_TOOL),
+            ),
+        )
+
+
+class _ToolDatabase(TypedDict, total=False):
+    iq_db_path: Path | None
+
+
+def build_p4_extra_tools(
+    *,
+    layout: Layout,
+    open_library_ro: Callable[[Layout], sqlite3.Connection],
+    admitted_filter: Callable[[Layout], admission.AdmissionFilter],
+    shared_catalog_dir: Path | None,
+    host_private_dir: Path | None,
+    **database: Unpack[_ToolDatabase],
+) -> tuple[runner.Tool, ...]:
+    """Build COS evidence tools and the independently gated sandbox and outbound tools."""
+    iq_db_path = database.pop("iq_db_path", None)
+    if database:
+        raise TypeError("Unexpected extra tool database option.")
+    deps = iq_evidence_tools.EvidenceToolDeps(
+        layout, open_library_ro, admitted_filter, shared_catalog_dir, host_private_dir
+    )
+    tools = [_cos_tool(tool, iq_db_path) for tool in iq_evidence_tools.build_registry(deps).tools()]
+    if _capability_enabled(_SANDBOX_PART, layout, host_private_dir):
+        tools.append(_calculation_tool(layout, host_private_dir))
+    if (
+        iq_db_path is not None
+        and host_private_dir is not None
+        and _capability_enabled(_WEB_PART, layout, host_private_dir)
+    ):
+        outbound_tools = _OutboundTools(
+            layout, host_private_dir, iq_db_path, public_sources.Desk(layout.root)
+        )
+        tools.extend(outbound_tools.tools())
+    return tuple(tools)
 
 
 def _is_draft_path(sub: str) -> bool:

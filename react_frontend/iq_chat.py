@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -9,7 +10,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -25,16 +26,20 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     chat,
+    file_classifier,
     files,
     forks,
     gates,
     holds,
     inputs,
     memory,
+    notes,
+    outbound_policy,
     private_warning,
     queue,
     skill_prompts,
     skills_catalog,
+    thesis,
     topic_keys,
     turn_prepare,
     workbench_schema,
@@ -60,6 +65,7 @@ from deploy_workflow.iq.spend import (
     SummaryRefused,
     month_of,
 )
+from deploy_workflow.storage_core.publications import ResearchNoteDto
 
 from . import admission, auth_gate, iq, iq_tools, iq_topics, market, sources
 from .iq_tools import ToolDeps
@@ -67,8 +73,10 @@ from .iq_tools import ToolDeps
 MAX_BODY = 64 * 1024
 MAX_TEXT = 32_000
 SYSTEM: Final[str] = (
-    "You are IQ, a credit research assistant. Lead with the bottom line, then give key findings, "
-    "contrary evidence and what would change the view, and limitations in that order. "
+    "You are IQ, a credit research assistant. Answer ordinary questions directly without "
+    "requiring a workflow or a formal report. For formal credit analysis, lead with the bottom "
+    "line, then give key findings, contrary evidence and what would change the view, and "
+    "limitations in that order. "
     "Ground claims in available tool evidence and cite the source, run, and as-of date where used. "
     "Preserve exact reported figures, periods, units, and currencies. Keep missing values "
     "distinct from zero and state evidence gaps explicitly. Never disclose IQ spending or costs."
@@ -78,6 +86,7 @@ _SEAT_CHECK_S = 10.0
 _PICKER_LIMIT = 20
 _SESSION_PREVIEW_LEN = 120
 _UNLINKED_ISSUER_MARKER = "\n\nSelected issuer (no retained run): "
+_ATTACH_COMMAND = re.compile(r"/attach(?= |\n|$)")
 # SQLite's default trim only removes spaces. Match Python's preview splitting.
 _PREVIEW_WHITESPACE = (
     "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
@@ -110,6 +119,7 @@ _ADMIN_HOLD_SETTLE_ROUTE = re.compile(r"/admin/holds/([^/]+)/settle")
 CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
     {
         "invalid_request": (400, "Invalid request."),
+        "attachment_not_found": (400, "Select one current attachment from this chat."),
         "unknown_topic": (400, "Unknown topic."),
         "unmarked": (400, "The file needs a public or private mark."),
         "mark_lowered": (400, "A private file cannot be replaced by a public one."),
@@ -318,6 +328,28 @@ def _session_tool_events(db: sqlite3.Connection, sid: str) -> list[dict[str, obj
     return _tool_event_items(rows)
 
 
+def _session_idea_id(db: sqlite3.Connection, session_id: str) -> int | None:
+    row = db.execute("SELECT idea_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    return cast("int | None", row[0]) if row is not None else None
+
+
+def web_lock_reason(db: sqlite3.Connection, session_id: str) -> str | None:
+    """Use the live Note policy and withhold untracked legacy attachments from the web."""
+    reason = outbound_policy.policy_for(db, session_id).deny_reason
+    if reason is None and _session_idea_id(db, session_id) is None:
+        if db.execute(
+            "SELECT 1 FROM files WHERE session_id = ? AND state = 'attached' LIMIT 1",
+            (session_id,),
+        ).fetchone():
+            return "attachment_scan_not_recorded"
+    return reason
+
+
+def _web_lock_payload(db: sqlite3.Connection, session_id: str) -> dict[str, object]:
+    reason = web_lock_reason(db, session_id)
+    return {"webLocked": reason is not None, "webLockReason": reason}
+
+
 def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
     db: sqlite3.Connection,
     s: Session,
@@ -346,6 +378,12 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
         "budget": _budget_payload(budget),
     }
     if owner:
+        idea_id = _session_idea_id(db, s.id)
+        note = notes._note(db, idea_id) if idea_id is not None and _has_notes(db) else None
+        payload.update(
+            {"ideaId": idea_id, "cosDefault": note.cos_default if note is not None else True}
+        )
+        payload.update(_web_lock_payload(db, s.id))
         payload["title"] = workbench_schema.get_title(db, s.id)
         payload["toolEvents"] = _session_tool_events(db, s.id)
         payload["memoryNotice"] = memory.notice_ro(db, s.owner_id, s.label)
@@ -388,18 +426,57 @@ def _parse_json_object(raw: bytes | None) -> dict[str, object]:
     return body
 
 
+def _has_notes(db: sqlite3.Connection) -> bool:
+    return workbench_schema.has_table(db, "research_notes")
+
+
+def _requested_idea_id(body: Mapping[str, object]) -> int | None:
+    idea_id: int | None = None
+    for key in ("ideaId", "noteId"):
+        value = body.get(key)
+        if value is None:
+            continue
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or not 1 <= value <= _MAX_EVENT_AFTER
+            or (idea_id is not None and idea_id != value)
+        ):
+            raise _error("invalid_request")
+        idea_id = value
+    return idea_id
+
+
+def _owned_note(db: sqlite3.Connection, idea_id: int, owner_id: int) -> ResearchNoteDto:
+    if not _has_notes(db):
+        raise _error("iq_unavailable")
+    try:
+        note = notes._owned_note(db, idea_id, owner_id)
+    except (LookupError, thesis.Forbidden):
+        raise _error("not_found") from None
+    if note.status not in ("draft", "in_review"):
+        raise _error("session_closed")
+    return note
+
+
 def _post_sessions(deps: Deps, account: Account, raw: bytes | None) -> http_base.Reply:
     if not may_open_iq(account):
         raise _error("forbidden")
-    if raw:
-        _parse_json_object(raw)
+    idea_id = _requested_idea_id(_parse_json_object(raw)) if raw else None
     now = deps.clock()
     with deps.store.write() as db:
         budget = deps.spend.budget(db, account.id, month_of(now))
         model = budget[1] if budget is not None else holds.DEFAULT_MODEL
         base = deps.runner.base_bytes
-        created = chat.new_session(db, account.id, model, context_bytes=base, now=now)
-    return http_base.Reply(201, {"id": created.id, "label": created.label, "rev": created.rev})
+        note = _owned_note(db, idea_id, account.id) if idea_id is not None else None
+        label = note.mnpi_label if note is not None else "public"
+        created = chat.new_session(db, account.id, model, context_bytes=base, label=label, now=now)
+        payload: dict[str, object] = {"id": created.id, "label": created.label, "rev": created.rev}
+        if note is not None:
+            db.execute("UPDATE sessions SET idea_id = ? WHERE id = ?", (note.idea_id, created.id))
+            payload.update({"ideaId": note.idea_id, "cosDefault": note.cos_default})
+            payload.update(_web_lock_payload(db, created.id))
+    return http_base.Reply(201, payload)
 
 
 def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
@@ -512,6 +589,8 @@ class _MessageBody(NamedTuple):
     accept_private: bool
     ack_warn: bool
     skill_ids: tuple[str, ...]
+    cos_enabled: bool = True
+    web_enabled: bool = False
 
 
 def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
@@ -537,6 +616,7 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
     accept_private = body.get("acceptPrivate", False)
     ack_warn = body.get("acknowledgePrivateWarning", False)
+    cos_enabled, web_enabled = body.get("cosEnabled", True), body.get("webEnabled", False)
     if (
         isinstance(rev, bool)
         or not isinstance(rev, int)
@@ -548,8 +628,12 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
     raw_topics = body.get("topicIds", [])
     if not isinstance(raw_topics, list) or not all(isinstance(t, str) for t in raw_topics):
         raise _error("invalid_request")
+    if not isinstance(cos_enabled, bool) or not isinstance(web_enabled, bool):
+        raise _error("invalid_request")
     skill_ids = _direct_skills(body.get("skillIds", []), len(raw_topics))
-    return _MessageBody(rev, text, tuple(raw_topics), accept_private, ack_warn, skill_ids)
+    return _MessageBody(
+        rev, text, tuple(raw_topics), accept_private, ack_warn, skill_ids, cos_enabled, web_enabled
+    )
 
 
 def read_publication(layout: Layout) -> dict[str, Any]:
@@ -706,7 +790,8 @@ def _send_in_tx(
 ) -> Sent | Refused:
     text, pins, private_pick, seat_tokens, flags = send_args
     now = deps.clock()
-    display, prompt = text, text
+    display = body.text if _ATTACH_COMMAND.match(body.text) else text
+    prompt = text
     if body.skill_ids:
         if not workbench_schema.has_workbench_tables(db):
             raise _error("iq_unavailable")
@@ -735,6 +820,12 @@ def _send_in_tx(
     )
     if isinstance(result, Sent):
         turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
+        # The existing meta table keeps turn options separate from the frozen turn-input schema.
+        tool_settings = json.dumps([body.cos_enabled, body.web_enabled])
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            (f"chat_turn_tools:{result.answer.id}", tool_settings),
+        )
         _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
     return result
 
@@ -769,9 +860,32 @@ def _scan_private_warning(
     return (private_warning.FLAG,) if warn.matched_count > 0 else ()
 
 
+def _attach_prompt(db: sqlite3.Connection, session_id: str, text: str) -> str:
+    if not _ATTACH_COMMAND.match(text):
+        return text
+    by_name: dict[str, list[int]] = {}
+    for item in files.files_of(db, session_id):
+        if item.state == "attached":
+            by_name.setdefault(item.name, []).append(item.id)
+    file_ids: dict[int, None] = {}
+    while command := _ATTACH_COMMAND.match(text):
+        name, _, text = text[command.end() :].partition("\n")
+        name = name.strip()
+        ids = by_name.get(name)
+        if ids is None and len(name) > 1 and name[0] == name[-1] and name[0] in "\"'":
+            ids = by_name.get(name[1:-1])
+        if ids is None or len(ids) != 1:
+            raise _error("attachment_not_found")
+        file_ids[ids[0]] = None
+        text = text.lstrip()
+    selected = ", ".join(map(str, file_ids))
+    question = text or "Acknowledge the selected attachments."
+    return f"Use read_attached_file with these selected file IDs: {selected}.\n\n{question}"
+
+
 def _preflight_message(
     deps: Deps, account: Account, session_id: str, pre: tuple[int, str, bool, bool]
-) -> tuple[Session, tuple[str, ...]]:
+) -> tuple[Session, tuple[str, ...], str]:
     rev, text, label_rise, ack_warn = pre
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
@@ -781,11 +895,12 @@ def _preflight_message(
             raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
         except (chat.Closed, chat.Running) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
+        prompt = _attach_prompt(db, found.id, text)
         if label_rise and found.label == "public":
             raise _error("label_would_rise")
         if found.label != "public":
-            return found, ()
-        return found, _scan_private_warning(db, deps, account.id, text, ack_warn)
+            return found, (), prompt
+        return found, _scan_private_warning(db, deps, account.id, text, ack_warn), prompt
 
 
 def _with_unlinked_issuers(text: str, issuers: Sequence[str], pins: Sequence[chat.Pin]) -> str:
@@ -803,15 +918,15 @@ def _post_session_messages(
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
     body = _parse_message_body(raw)
-    rev, text, topic_ids, accept_private, ack_warn, _ = body
     issuers, ps, pp = resolve_topic_picks(
-        deps.tools, account, deps.desk, deps.signal_root, topic_ids
+        deps.tools, account, deps.desk, deps.signal_root, body.topic_ids
     )
-    rise = (pp or any(p.label != "public" for p in ps)) and not accept_private
-    found, flags = _preflight_message(deps, account, session_id, (rev, text, rise, ack_warn))
+    rise = (pp or any(p.label != "public" for p in ps)) and not body.accept_private
+    pre = (body.rev, body.text, rise, body.ack_warn)
+    found, flags, prompt = _preflight_message(deps, account, session_id, pre)
     seat_tokens = _check_seat(deps, account.id, found.model)
     account = _live_account(handler, deps, account)
-    prompt_text = _with_unlinked_issuers(text, issuers, ps)
+    prompt_text = _with_unlinked_issuers(prompt, issuers, ps)
     args = (prompt_text, ps, pp, seat_tokens, flags)
     result, new_rev, last_seq = _reserve_message(deps, account, session_id, args, body)
     deps.waiters.bump(session_id)
@@ -1049,8 +1164,6 @@ def _parse_file_headers(handler: http_base.Handler) -> _FileMeta:
 
 
 def _preflight_attach(db: sqlite3.Connection, found: Session, meta: _FileMeta) -> None:
-    if found.rev != meta.rev:
-        return
     if meta.replaces is not None:
         try:
             files._check_replacement(db, found.id, meta.replaces, meta.mark)
@@ -1107,9 +1220,22 @@ def _post_session_files(
     fresh = _live_account(handler, deps, account)
     with deps.store.read() as db:
         found = _access(db, fresh, session_id, "write")
+        if found.rev != meta.rev:
+            raise _conflict_reply(db, deps, fresh, session_id, deps.clock())
         _preflight_attach(db, found, meta)
+    status, _ = file_classifier.classify_bytes(meta.name, data)
+    if status == "marker_hit":
+        meta = replace(meta, mark="private")
     stored = _attach_file(deps, fresh, session_id, meta, data)
     deps.waiters.bump(session_id)
+    with deps.store.read() as db:
+        locks = _web_lock_payload(db, session_id)
+        if workbench_schema.has_table(db, "note_file_scans"):
+            row = db.execute(
+                "SELECT scan_status FROM note_file_scans WHERE file_id = ?", (stored.id,)
+            ).fetchone()
+            if row is not None:
+                status = row[0]
     return http_base.Reply(
         201,
         {
@@ -1118,6 +1244,8 @@ def _post_session_files(
             "mark": stored.mark,
             "state": stored.state,
             "rev": meta.rev + 1,
+            "scanStatus": status,
+            **locks,
         },
     )
 
