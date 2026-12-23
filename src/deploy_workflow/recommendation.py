@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Context, Decimal, Inexact
 from fractions import Fraction
 from math import floor
@@ -30,6 +30,13 @@ from deploy_workflow.reference_portfolios import (
     issuer_weight,
     limits,
     rows,
+)
+from deploy_workflow.valuation_engine import (
+    CohortProposalDto,
+    CreditScoreSummaryDto,
+    ScoreStatus,
+    ValuationBand,
+    ValuationResultDto,
 )
 
 MIN_SCORED = 12
@@ -803,3 +810,84 @@ def instrument_proposal(
         return InstrumentProposal(instrument.name, "blank", None, valued, valued.reason)
     reason = f"{RECOMMENDATION_NAMES[cell - 1]}: Credit Score {credit.score}, {valued.reason}"
     return InstrumentProposal(instrument.name, "proposed", cell, valued, reason)
+
+
+_MIN_PROVISIONAL_SCORED = 8
+_COHORT_COLUMNS: dict[ValuationBand, int] = {
+    "Very Cheap": 0,
+    "Cheap": 1,
+    "Fair": 2,
+    "Rich": 3,
+    "Very Rich": 4,
+}
+_COHORT_CALLS = ("Buy", "Buy", "Hold", "Sell", "Avoid")
+
+
+def credit_score_summary(scorecard: Scorecard) -> CreditScoreSummaryDto:
+    """Summarize the scored CP-2 factors for cohort proposals under Revision 3."""
+    levels = _checked_levels(scorecard)
+    present = [level for level in levels.values() if level is not None]
+    scored_count = len(present)
+    liquidity = levels["Liquidity"]
+    maturity = levels["Maturity profile"]
+    missing_core = tuple(name for name in FLOOR_FACTORS if levels[name] is None)
+
+    status: ScoreStatus = "Not Scored"
+    composite: Decimal | None = None
+    floored = False
+    if scored_count >= _MIN_PROVISIONAL_SCORED:
+        status = "Full" if scored_count >= MIN_SCORED and not missing_core else "Provisional"
+        mean = Fraction(sum(present), scored_count)
+        floored = mean < FLOOR_LEVEL and any(level == 5 for level in (liquidity, maturity))
+        composite = Decimal(f"{FLOOR_LEVEL}.00" if floored else mean_hundredths(mean))
+
+    return CreditScoreSummaryDto(
+        status=status,
+        scored_count=scored_count,
+        total_factors=len(FACTORS),
+        composite_score=composite,
+        liquidity_scored=liquidity is not None,
+        maturity_scored=maturity is not None,
+        missing_core_factors=missing_core,
+        risk_floor_applied=floored,
+    )
+
+
+def cohort_instrument_proposal(
+    summary: CreditScoreSummaryDto, valuation: ValuationResultDto
+) -> CohortProposalDto:
+    """Apply the approved 5x5 table to each available endpoint in tight-to-wide order."""
+    composite = summary.composite_score
+    bands = (valuation.valuation_band, valuation.wide_band)
+    call = "Withheld"
+    if summary.status != "Not Scored" and composite is not None and "Withheld" not in bands:
+        if not 1 <= composite <= len(TABLE):
+            raise ValueError(f"Credit Score must be 1 to {len(TABLE)}, not {composite}.")
+        # With at most 17 scored factors, displaying the mean at 2dp preserves its integer rounding.
+        score = floor(Fraction(composite) + Fraction(1, 2))
+        table_row = TABLE[score - 1]
+        columns = (_COHORT_COLUMNS[band] for band in bands if band is not None)
+        calls = (_COHORT_CALLS[table_row[column] - 1] for column in columns)
+        call = " to ".join(dict.fromkeys(calls))
+
+    return CohortProposalDto(
+        instrument_id=valuation.instrument_id,
+        uncapped_call=call,
+        valuation=valuation,
+        credit_score=summary,
+        provisional=summary.status == "Provisional",
+        indicative_badge=valuation.indicative_badge,
+    )
+
+
+def apply_mandate_cap(
+    proposal: CohortProposalDto, readings: Sequence[LimitReading]
+) -> CohortProposalDto:
+    """Record an explicit Hold cap for a Buy endpoint when a mandate limit is breached."""
+    if "Buy" not in proposal.uncapped_call:
+        return proposal
+    reasons = [reading.reason for reading in readings if reading.outcome == "breached"]
+    if not reasons:
+        return proposal
+    cap_reason = " ".join(reason for reason in reasons if reason.strip())
+    return replace(proposal, mandate_adjusted_call="Hold", mandate_cap_reason=cap_reason)

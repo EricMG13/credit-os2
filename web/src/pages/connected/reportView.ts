@@ -470,17 +470,42 @@ function maturityTotal(entry: OutputEntry, date: string, run?: string): MetricBi
     : [];
 }
 
+// Canonical cohort labels and historical report aliases, mirrored in iq/direction.py.
+const ACTION_BIASES = new Map([
+  ["overweight", "Overweight"],
+  ["add/increase", "Overweight"],
+  ["add exposure", "Overweight"],
+  ["strong ow", "Overweight"],
+  ["modest ow", "Modest OW"],
+  ["marketweight", "Marketweight"],
+  ["mw", "Marketweight"],
+  ["starter position", "Marketweight"],
+  ["core hold", "Marketweight"],
+  ["neutral", "Marketweight"],
+  ["modest uw", "Modest UW"],
+  ["underweight", "Underweight"],
+  ["reduce/trim", "Underweight"],
+  ["exit", "Underweight"],
+  ["strong uw", "Underweight"],
+  ["avoid", "Avoid"],
+  ["buy", "Buy"],
+  ["hold", "Hold"],
+  ["sell", "Sell"],
+]);
+
 export function actionBias(entry: OutputEntry) {
   if (entry.output.module !== "CP-6") return undefined;
   for (const section of entry.sections) {
     if (section.heading !== "Decision") continue;
     for (const block of section.blocks) {
       if (block.type !== "text") continue;
-      const match =
-        /^Final Action Bias: (Watchlist|Avoid|Starter Position|Requires More Work|Add Exposure)\./i.exec(
-          readParagraph(block.text).body,
-        );
-      if (match) return match[1];
+      const body = readParagraph(block.text).body;
+      const raw = /^Final Action Bias:(.*)/i.exec(body)?.[1];
+      if (raw === undefined) continue;
+      // Use the same value boundaries as the published CP-6 call reader in markdown_delivery.py.
+      const [value = ""] = raw.split(/\.(?=\s|$)|[,;:—–(]|\s-(?=\s|$)/, 1);
+      const label = value.trim().toLowerCase().replace(/\s+/g, " ").replace(/ *\/ */g, "/");
+      return ACTION_BIASES.get(label) ?? "Unclassified";
     }
   }
   return undefined;
