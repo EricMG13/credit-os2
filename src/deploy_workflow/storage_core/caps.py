@@ -1,7 +1,6 @@
 """Resolve new-run caps and enforce the separate ceiling on admitted runs."""
 
 import json
-import os
 import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
@@ -11,13 +10,8 @@ from types import MappingProxyType
 from typing import cast
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
-from deploy_workflow.storage_core import (
-    _check_database_paths,
-    _checked_local_folder,
-    _open_sqlite,
-    host_private,
-)
-from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
+from deploy_workflow.storage_core import host_private
+from deploy_workflow.storage_core.protocols import StoreError
 
 # Owner rulings, independent of the launcher defaults in deploy_vii.contracts.
 RULED_CAPS_USD: Mapping[str, int] = MappingProxyType(
@@ -41,36 +35,11 @@ class CapResolutionError(StoreError):
     """A new run cannot be priced from the configured host settings."""
 
 
-def _open_settings(folder: Path, shared_root: Path | None) -> sqlite3.Connection:
-    """Apply the C4 private-store checks before opening the existing store read-only."""
-    if os.name == "nt" and not folder.is_absolute():
-        raise TrustZoneViolation("The host storage folder must be an absolute Windows path.")
-    folder = _checked_local_folder(folder)
-    if os.name == "nt":
-        host_private._check_windows_folder(folder)
-    if shared_root is not None:
-        shared = shared_root.resolve()
-        if host_private._is_inside(folder, shared) or host_private._is_inside(shared, folder):
-            raise TrustZoneViolation("The host storage folder must be outside the shared root.")
-    path = folder / host_private.HOST_PRIVATE_FILE
-    _check_database_paths(path)
-    if os.name == "posix":
-        host_private._check_owner_only(folder.lstat(), "The host storage folder must be private.")
-        host_private._check_no_acl(folder)
-        host_private._check_owner_only(path.lstat(), "The host database must be private.")
-        host_private._check_no_acl(path)
-    return _open_sqlite(
-        path,
-        (host_private.HOST_PRIVATE_SCHEMA_VERSION, host_private._DDL),
-        host_private._TABLES,
-        triggers=host_private._TRIGGERS,
-        read_only=True,
-    )
-
-
 def _read_setting(pathway: str, folder: Path, shared_root: Path | None) -> Decimal | None:
     try:
-        with closing(_open_settings(folder, shared_root)) as db:
+        with closing(
+            host_private.open_host_private(folder, shared_root=shared_root, read_only=True)
+        ) as db:
             row = db.execute(
                 "SELECT value_json FROM adm_settings WHERE key = ?", (f"cap_usd.{pathway}",)
             ).fetchone()
@@ -81,22 +50,27 @@ def _read_setting(pathway: str, folder: Path, shared_root: Path | None) -> Decim
     try:
         raw = json.loads(row[0], parse_int=Decimal, parse_float=Decimal)
         if not isinstance(raw, (str, Decimal)):
-            raise ValueError("the cap setting must be a USD amount")
+            raise TypeError("the cap setting must be a USD amount")
         return Decimal(raw)
     except (TypeError, ValueError, InvalidOperation) as error:
         raise CapResolutionError("The configured run cap is not a USD amount.") from error
 
 
 def new_run_cap(
-    pathway: str, *, host_private_dir: Path | None = None, shared_root: Path | None = None
+    pathway: str,
+    *,
+    host_private_dir: Path | None = None,
+    shared_root: Path | None = None,
+    fallback_caps: Mapping[str, Decimal] | None = None,
 ) -> Decimal:
-    """Resolve a cap at intake. An unavailable configured store refuses new runs."""
+    """Resolve a cap at intake. The fallback table is only for hosts without a configured store."""
     ceiling = Decimal(RULED_CAPS_USD[pathway])
     default = PATHWAY_CAP_USD[cast(PathwayId, pathway)]
     if host_private_dir is None:
-        return default
-    setting = _read_setting(pathway, host_private_dir, shared_root)
-    cap = min(default, ceiling) if setting is None else setting
+        cap = default if fallback_caps is None else fallback_caps[pathway]
+    else:
+        setting = _read_setting(pathway, host_private_dir, shared_root)
+        cap = min(default, ceiling) if setting is None else setting
     if not cap.is_finite() or not 1 <= cap <= ceiling:
         raise CapResolutionError("The configured run cap is outside its ruled bounds.")
     return cap

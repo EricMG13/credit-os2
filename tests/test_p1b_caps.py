@@ -7,11 +7,14 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from test_cpos_launch import context_file, issuer_folder
 from test_run_start_scheduler import answers_for, upload
 
 from deploy_workflow.inbox import runs, startup
+from deploy_workflow.inbox import scheduler as scheduler_module
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.owners.cpos_launch import LaunchRefused, run_cap
+from deploy_workflow.owners.cpos_launch import LaunchCostRefused, LaunchRefused, prepare, run_cap
+from deploy_workflow.run_start import submissions
 from deploy_workflow.run_start.submissions import CapChanged, custom_cap_ok
 from deploy_workflow.storage_core.caps import (
     RULED_CAPS_USD,
@@ -21,6 +24,7 @@ from deploy_workflow.storage_core.caps import (
     new_run_caps_map,
 )
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
+from deploy_workflow.storage_core.protocols import StoreError
 
 LITE = "lite_credit_assessment"
 
@@ -76,6 +80,57 @@ def test_invalid_settings_refuse_new_runs(private_dir: Path, setting: str) -> No
 def test_admitted_caps_require_a_finite_amount_at_least_one(pin: Decimal) -> None:
     with pytest.raises(ValueError):
         admitted_run_ceiling(pin, LITE)
+
+
+def test_sub_dollar_caps_are_launch_cost_refusals(tmp_path: Path) -> None:
+    with pytest.raises(LaunchCostRefused, match="--cap.*at least USD 1"):
+        run_cap(LITE, Decimal("0.01"))
+    out = tmp_path / "run"
+    with pytest.raises(LaunchCostRefused, match="--cap.*at least USD 1"):
+        prepare(
+            context_file(tmp_path, LITE),
+            issuer_folder(tmp_path),
+            out,
+            config="sol-medium",
+            cap="0.01",
+            modules=("CP-0", "CP-1"),
+        )
+    assert not out.exists()
+
+
+def test_read_only_open_refuses_missing_private_database(private_dir: Path) -> None:
+    path = private_dir / HOST_PRIVATE_FILE
+    path.unlink()
+    with pytest.raises(StoreError):
+        open_host_private(private_dir, read_only=True)
+    assert not path.exists()
+
+
+def test_fallback_caps_apply_only_without_a_host_store(private_dir: Path) -> None:
+    fallback = {LITE: Decimal(18)}
+    assert new_run_cap(LITE, fallback_caps=fallback) == Decimal(18)
+    assert new_run_cap(LITE, host_private_dir=private_dir, fallback_caps=fallback) == Decimal(20)
+    _set_cap(private_dir, "21")
+    with pytest.raises(CapResolutionError, match="ruled bounds"):
+        new_run_cap(LITE, host_private_dir=private_dir, fallback_caps=fallback)
+
+
+def test_offline_summary_and_submit_use_the_local_cap_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    changed = {**submissions.PATHWAY_CAP_USD, "credit_snapshot": Decimal(25)}
+    monkeypatch.setattr(scheduler_module, "PATHWAY_CAP_USD", changed)
+    monkeypatch.setattr(submissions, "PATHWAY_CAP_USD", changed)
+    scheduler = Scheduler(Settings(tmp_path, copilot_models=None, publish_on_start=False))
+    try:
+        sid = upload(tmp_path)
+        answers = answers_for(modules=["CP-0", "CP-1"])
+        issued = scheduler.issue_summary(sid, answers)
+        assert issued["error"] == "", issued["error"]
+        assert issued["cap"] == "25"
+        assert scheduler.submit(sid, answers, issued["digest"]).cap == "25"
+    finally:
+        scheduler.close()
 
 
 @pytest.mark.parametrize("damage", ["missing", "corrupt", "missing_table", "unreadable"])

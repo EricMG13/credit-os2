@@ -8,7 +8,7 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import TypedDict, Unpack
 
 from deploy_vii import registry
-from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, Run
+from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId, Run
 from deploy_vii.registry import HybridMode
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cpos_custom
@@ -21,7 +21,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP5_LAYER_HYBRID_BLOCK,
     TRANSPORT_RULES,
 )
-from deploy_workflow.storage_core.caps import admitted_run_ceiling
+from deploy_workflow.storage_core.caps import RULED_CAPS_USD, admitted_run_ceiling
 
 __all__ = ["audited_estimate", "planned", "with_audits"]
 
@@ -88,6 +88,11 @@ class _EstimateOptions(TypedDict, total=False):
     mode: HybridMode
 
 
+def _audit_cap(pathway: PathwayId) -> Decimal:
+    cap = PATHWAY_CAP_USD[pathway]
+    return admitted_run_ceiling(cap, pathway) if pathway in RULED_CAPS_USD else cap
+
+
 def audited_estimate(
     estimate: cpos_custom.Estimate | None,
     ordered: Sequence[str],
@@ -114,7 +119,7 @@ def audited_estimate(
     figures = (rates.high if aid in elevated else rates.medium for aid, _ in audits)
     extra = sum((cost.quantize(cpos_custom.CENT, ROUND_HALF_UP) for cost in figures), Decimal(0))
     total = base.total + extra
-    cap = admitted_run_ceiling(PATHWAY_CAP_USD[run.pathway], run.pathway)
+    cap = _audit_cap(run.pathway)
     if total + base.hold > cap:
         raise refuse(
             f"CP-5 hybrid: the modules and {len(audits)} audits are estimated at USD {total} and "

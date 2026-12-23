@@ -28,8 +28,9 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, cast
 
+from deploy_vii.contracts import PATHWAY_CAP_USD
 from deploy_workflow.accounts.analyst_names import (
     ANALYST_NAME_RULE,
     SUBMITTER_AT_MOST,
@@ -384,6 +385,7 @@ class Scheduler:
             pathway,
             host_private_dir=self.settings.host_private_dir,
             shared_root=self.layout.root,
+            fallback_caps=cast("Mapping[str, Decimal]", PATHWAY_CAP_USD),
         )
 
     def issue_summary(

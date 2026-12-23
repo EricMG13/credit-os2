@@ -1964,6 +1964,13 @@ def _custom_estimate(
     return cpos_custom.estimate(completion, compared=compared, high=high, hold=hold)
 
 
+def _launch_cap_ceiling(pathway: PathwayId, asked: Decimal) -> Decimal:
+    try:
+        return admitted_run_ceiling(asked, pathway)
+    except ValueError as error:
+        raise LaunchCostRefused(f"--cap must be at least USD 1 and finite (got {asked})") from error
+
+
 def _provider_cap(
     pathway: PathwayId, cap: Decimal | str | None, estimate: cpos_custom.Estimate | None
 ) -> Decimal:
@@ -1981,11 +1988,9 @@ def _provider_cap(
                 f"--cap {cap}: this custom selection's cap is USD {pinned}; "
                 "review the summary again"
             )
-    ceiling = admitted_run_ceiling(pinned, pathway)
+    ceiling = _launch_cap_ceiling(pathway, pinned)
     if pinned > ceiling:
-        raise LaunchCostRefused(
-            f"--cap {pinned}: above the {pathway} cap of USD {ceiling}"
-        )
+        raise LaunchCostRefused(f"--cap {pinned}: above the {pathway} cap of USD {ceiling}")
     return pinned
 
 
@@ -4169,7 +4174,7 @@ def run_cap(pathway: PathwayId, asked: Decimal | None) -> Decimal | None:
     if asked is None:
         default = new_run_cap(pathway)
         return None if pathway == "custom" else default
-    ceiling = admitted_run_ceiling(asked, pathway)
+    ceiling = _launch_cap_ceiling(pathway, asked)
     if asked > ceiling:
         ruling = {"credit_screening": CREDIT_SCREENING_CAP_RULING, "custom": CUSTOM_CAP_RULING}.get(
             pathway, LAYER_1_RULING

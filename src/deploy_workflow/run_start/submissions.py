@@ -1732,6 +1732,11 @@ def _host_search_fields(
     return {"copilot_search": disclosure, "host_search": host_search}
 
 
+def _check_custom_summary_cap(prepared: Prepared, limit: Decimal) -> None:
+    if prepared.plan.run.pathway == CUSTOM and prepared.plan.provider_cap_usd > limit:
+        raise Refused("This custom selection exceeds the configured run limit.")
+
+
 def _summarise(
     layout: Layout, sid: str, answers: object, *, host_private_dir: Path | None = None
 ) -> dict[str, Any]:
@@ -1749,7 +1754,10 @@ def _summarise(
                 run = load_context(context_bytes(answers))
                 refuse_deactivated(run.run.pathway)
                 new_cap = new_run_cap(
-                    run.run.pathway, host_private_dir=host_private_dir, shared_root=layout.root
+                    run.run.pathway,
+                    host_private_dir=host_private_dir,
+                    shared_root=layout.root,
+                    fallback_caps=cast("Mapping[str, Decimal]", PATHWAY_CAP_USD),
                 )
                 custom = run.run.pathway == CUSTOM
                 cap = None if custom else new_cap
@@ -1793,8 +1801,7 @@ def _summarise(
                     after = folder_digest(files, answers, file_manifest=after_manifest, cap=cap)
                     if before != after or before_manifest != after_manifest:
                         return {"error": _CHANGED}
-                    if custom and prepared.plan.provider_cap_usd > new_cap:
-                        raise Refused("This custom selection exceeds the configured run limit.")
+                    _check_custom_summary_cap(prepared, new_cap)
                     preset_modules = (
                         tuple(m for m in prepared.ordered if m != "CP-8")
                         + (("CP-MODEL",) if "CP-MODEL" in prepared.selected_modules else ())
