@@ -1,4 +1,4 @@
-"""Public Layer 5 contracts for trust, valuation, and forecasts."""
+"""Public Layer 5 contracts and cohort valuation."""
 
 from .dtos import (
     SCHEMA_VERSION,
@@ -29,6 +29,7 @@ from .dtos import (
     ValuationBand,
     ValuationResultDto,
 )
+from .engine import build_peer_cohort, value_instrument
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -58,4 +59,6 @@ __all__ = [
     "TrustStripDto",
     "ValuationBand",
     "ValuationResultDto",
+    "build_peer_cohort",
+    "value_instrument",
 ]
