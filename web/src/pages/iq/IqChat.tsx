@@ -84,6 +84,14 @@ const NOTE_MODES = [
 ] as const;
 const ASK_PANEL = "flex min-h-0 min-w-0 flex-1";
 const PANE_CONTROL = "cs-util-btn min-h-8 text-text-small-strong";
+const WEB_LOCK_MESSAGES = new Map([
+  ["private_session", "Web search is locked in private chats"],
+  ["mnpi_marker_hit", "An attachment was flagged as confidential"],
+  ["file_scan_partial_ocr", "An attachment could only be scanned in part"],
+  ["file_scan_unreadable", "An attachment could not be scanned"],
+  ["attachment_scan_not_recorded", "No scan is recorded for an attachment"],
+  ["policy_unreadable", "Could not check web search permissions"],
+]);
 
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type ChatMessage = SessionReply["messages"][number];
@@ -211,8 +219,8 @@ function initialQuestion() {
 }
 
 function compareText({ rows, median, metric }: CompareResult) {
-  const figures = rows.map(({ issuer, display, flag }) =>
-    `- ${issuer}: ${display}${flag ? ` (${flag})` : ""}`,
+  const figures = rows.map(
+    ({ issuer, display, flag }) => `- ${issuer}: ${display}${flag ? ` (${flag})` : ""}`,
   );
   return [metric, ...figures, median === null ? null : `Cohort median: ${median}`]
     .filter(Boolean)
@@ -222,20 +230,20 @@ function compareText({ rows, median, metric }: CompareResult) {
 function ResearchNoteEditor({
   note,
   promotion,
-  webLocked,
+  publicPublishBlock,
   staleness,
   onAssessImpact,
 }: {
   note: ResearchNote;
   promotion: Promotion | null;
-  webLocked: boolean;
+  publicPublishBlock?: string;
   staleness?: Staleness | null;
   onAssessImpact: () => void;
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const applied = useRef<Promotion | null>(null);
   const [promotionError, setPromotionError] = useState("");
-  const mnpiBlocked = Boolean(note.mnpiBlocked || (webLocked && note.mnpi_label === "public"));
+  const mnpiDetail = note.mnpi_label === "public" ? publicPublishBlock : undefined;
   useEffect(() => {
     if (!promotion || applied.current === promotion) return;
     const timer = window.setTimeout(() => {
@@ -271,7 +279,8 @@ function ResearchNoteEditor({
         note={note}
         issuerId={note.issuer_id}
         claims={note.claims}
-        mnpiBlocked={mnpiBlocked}
+        mnpiBlocked={Boolean(note.mnpiBlocked || mnpiDetail)}
+        mnpiDetail={mnpiDetail}
         uncheckedProse={note.hasUncheckedProse}
         staleness={staleness ?? note.staleness ?? undefined}
         onAssessImpact={onAssessImpact}
@@ -510,11 +519,8 @@ export function IqChat({
     setSyncedValue(loaded);
     if (loaded.ok) {
       const incoming = loaded.session;
-      const isFresh = session === null || session.id !== incoming.id || incoming.rev >= session.rev;
-      if (isFresh) {
-        setSession((prev) =>
-          prev !== null && prev.id === incoming.id && incoming.rev < prev.rev ? prev : incoming,
-        );
+      if (session === null || session.id !== incoming.id || incoming.rev >= session.rev) {
+        setSession(incoming);
         setDeltas((prev) => prev.filter((item) => item.seq > incoming.lastSeq));
         const lastToolId = incoming.toolEvents?.at(-1)?.id ?? 0;
         setLiveTools((prev) => prev.filter(({ id }) => id > lastToolId));
@@ -547,12 +553,16 @@ export function IqChat({
     ),
   );
   const note = noteResource.value ?? undefined;
-  const webLocked =
-    attachmentRefresh ||
-    Boolean(session?.webLocked || session?.label === "private" || note?.mnpi_label === "private");
+  const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
+  const confirmedWebLock = Boolean(session?.webLocked || isPrivate);
+  const webLocked = confirmedWebLock || attachmentRefresh;
+  const reason = session?.webLockReason?.trim() || (isPrivate ? "private_session" : "");
+  const fallback = !reason || /^\w+_\w+$/.test(reason) ? "Web search locked" : reason;
+  const webLockReason = WEB_LOCK_MESSAGES.get(reason) ?? fallback;
   const cosEnabled = cosChoice ?? session?.cosDefault ?? true;
   const webEnabled = webChoice && !webLocked;
-  if (webLocked && webChoice) setWebChoice(false);
+  const customSearch = !cosEnabled || webEnabled;
+  if (confirmedWebLock && webChoice) setWebChoice(false);
   const showPublished = visitedModes.has("published");
   const publishedResource = useResource(
     useCallback(
@@ -1644,13 +1654,18 @@ export function IqChat({
   const composerDisabled = locked || sending;
   const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
-  const canQueue = session?.capabilities?.queue;
+  const canQueue = session?.capabilities?.queue && !customSearch;
   const dock = (
     <section
       aria-label="Composer"
       className="relative mx-auto grid w-full max-w-3xl shrink-0 gap-2 px-4 py-3"
     >
       <div className="grid gap-2">
+        {running && session?.capabilities?.queue && customSearch && (
+          <p role="status" className="text-small text-text-small-strong">
+            Custom search settings can’t be queued. Send after the current turn finishes.
+          </p>
+        )}
         <Composer
           running={running}
           stopping={stopping}
@@ -1679,7 +1694,7 @@ export function IqChat({
           webEnabled={webEnabled}
           onWebToggle={setWebChoice}
           webLocked={webLocked}
-          webLockReason={session?.webLockReason ?? null}
+          webLockReason={confirmedWebLock ? webLockReason : "Checking attachment scans"}
           queuedCount={queue?.items.length ?? 0}
           onOpenAttach={() => {
             if (!attachBlocked) setAttachment((file) => file ?? true);
@@ -1791,7 +1806,8 @@ export function IqChat({
         ref={inspectorFrame}
         role="presentation"
         hidden={tab === null}
-        className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card [&>aside]:h-full [&>aside]:w-full ${dockInspector}`}
+        className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card
+          [&>aside]:h-full [&>aside]:w-full ${dockInspector}`}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.stopPropagation();
@@ -1874,6 +1890,7 @@ export function IqChat({
                 data-inert={undefined}
                 className={`${ASK_PANEL} col-start-2 row-start-1 border-s border-border-hairline`}
                 role="region"
+                aria-labelledby={undefined}
                 aria-label="Ask alongside note"
               />
             ) : (
@@ -1925,7 +1942,7 @@ export function IqChat({
                         key={note.id}
                         note={note}
                         promotion={promotion}
-                        webLocked={webLocked}
+                        publicPublishBlock={confirmedWebLock ? webLockReason : undefined}
                         staleness={session?.staleness}
                         onAssessImpact={assessImpact}
                       />

@@ -128,7 +128,8 @@ function MessageSources({
             {href ? (
               <a
                 href={href}
-                className="inline-flex min-h-8 min-w-8 items-center wrap-anywhere font-medium text-text-link underline"
+                className="inline-flex min-h-8 min-w-8 items-center wrap-anywhere
+                  font-medium text-text-link underline"
                 onClick={(event) => {
                   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                   if (!onNavigate) return;

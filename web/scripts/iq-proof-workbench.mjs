@@ -136,7 +136,7 @@ async function fresh(page) {
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   await openIq(page);
-  await side.waitFor({ state: "hidden" });
+  await side.waitFor();
   await checkInspectorTabs(page);
   await checkThemeContrast(page, "/iq#wb-1-narrow");
   await noOverflow(page);
