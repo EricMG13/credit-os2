@@ -233,7 +233,7 @@ def test_forecast_round_trip_preserves_zero_availability(period: ForecastPeriodD
     reported = replace(period, revolver_available=Decimal("0.0000"))
     wire = _json_object(reported.to_dict())
     assert wire["revolver_available"] == "0.0000"
-    assert ForecastPeriodDto.from_dict(wire).revolver_available == Decimal("0")
+    assert ForecastPeriodDto.from_dict(wire).revolver_available == Decimal(0)
 
 
 @pytest.mark.parametrize("bad", [Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity"), 3.5])
@@ -274,11 +274,9 @@ def test_instrument_refuses_invalid_enum_and_blank_issuer(instrument: Instrument
 
 def test_instrument_and_price_talk_reject_nonpositive_tenor(instrument: InstrumentDto) -> None:
     with pytest.raises(ValueError, match="tenor_years"):
-        replace(instrument, tenor_years=Decimal("0"))
+        replace(instrument, tenor_years=Decimal(0))
     with pytest.raises(ValueError, match="tenor_years"):
-        PrimaryTalkRangeDto(
-            Decimal("325"), Decimal("350"), Decimal("99.5"), Decimal("99"), Decimal("-1")
-        )
+        PrimaryTalkRangeDto(Decimal(325), Decimal(350), Decimal("99.5"), Decimal(99), Decimal(-1))
     assert replace(instrument, tenor_years=None).tenor_years is None
 
 

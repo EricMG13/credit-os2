@@ -6,13 +6,13 @@ from collections.abc import Callable, Mapping
 from dataclasses import MISSING, dataclass, fields
 from datetime import date
 from decimal import Decimal, DecimalException, Inexact, InvalidOperation, localcontext
-from functools import cache
 from types import UnionType
 from typing import Final, Literal, Self, Union, get_args, get_origin, get_type_hints
 
 from deploy_vii.model._cells import CONTEXT
 
 SCHEMA_VERSION: Final = "1"
+_FIELD_TYPES: dict[type[_Dto], dict[str, object]] = {}
 
 DealStage = Literal["pre_launch", "marketed", "priced", "executed", "secondary"]
 LegalDocumentsKind = Literal["executed", "draft", "summary_terms", "none"]
@@ -73,10 +73,11 @@ class _Dto:
         return constructor(**values)
 
 
-@cache
 def _field_types(dto: type[_Dto]) -> dict[str, object]:
-    hints = get_type_hints(dto)
-    return {field.name: hints[field.name] for field in fields(dto)}
+    if dto not in _FIELD_TYPES:
+        hints = get_type_hints(dto)
+        _FIELD_TYPES[dto] = {field.name: hints[field.name] for field in fields(dto)}
+    return _FIELD_TYPES[dto]
 
 
 def _validate(value: object, annotation: object, name: str) -> None:
