@@ -7,7 +7,7 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
-from typing import TypedDict, Unpack
+from typing import NamedTuple, TypedDict, Unpack
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chat, memory, skill_prompts, workbench_schema
@@ -40,6 +40,25 @@ class TurnPrompt:
     model_prompt: str
     skill_ids: tuple[str, ...] = ()
     chain_step_ref: str | None = None
+    cos_enabled: bool = True
+    web_enabled: bool = True
+
+
+class TurnTools(NamedTuple):
+    cos_enabled: bool = True
+    web_enabled: bool = True
+
+
+def turn_tools(db: sqlite3.Connection, message_id: int) -> TurnTools:
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (f"chat_turn_tools:{message_id}",)
+    ).fetchone()
+    if row is None:
+        return TurnTools()
+    cos, web = json.loads(row[0])
+    if type(cos) is not bool or type(web) is not bool:
+        raise ValueError("Invalid persisted IQ turn tool settings.")
+    return TurnTools(cos, web)
 
 
 @dataclass(frozen=True)
@@ -134,9 +153,19 @@ def commit_prepared_in_tx(
     now: datetime,
 ) -> None:
     """Write the immutable input and advance the baseline in the admission transaction."""
+    prompt = prepared.prompt
+    tools = TurnTools(prompt.cos_enabled, prompt.web_enabled)
+    if type(tools.cos_enabled) is not bool or type(tools.web_enabled) is not bool:
+        raise TypeError("IQ turn tool settings must be booleans.")
+    if tools != TurnTools():
+        # Store overrides beside the frozen turn-input schema, including on legacy stores.
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            (f"chat_turn_tools:{answer_message_id}", json.dumps(tools)),
+        )
     if not workbench_schema.has_workbench_tables(db):
         return
-    at, prompt = utc_text(now), prepared.prompt
+    at = utc_text(now)
     db.execute(
         """INSERT INTO turn_inputs
            (message_id, skill_ids, chain_step_ref, memory_revs, model_prompt, input_bytes,
