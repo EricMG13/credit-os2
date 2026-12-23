@@ -400,21 +400,91 @@ def test_ambient_decimal_context_changes_nothing():
         test_values_at_the_length_limit()
 
 
+def _policy_imports(nodes: list[ast.AST], module: str) -> set[str]:
+    package = "deploy_workflow.iq"
+    qualified = f"{package}.{module}"
+    names = {f"{qualified}.Policy"}
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            names.update(
+                f"{alias.asname or alias.name}.Policy"
+                for alias in node.names
+                if alias.name == qualified
+            )
+        elif isinstance(node, ast.ImportFrom):
+            source = node.module
+            if node.level and source is not None and (source == "iq" or source.startswith("iq.")):
+                source = f"deploy_workflow.{source}"
+            if source in (package, None):
+                names.update(
+                    f"{alias.asname or alias.name}.Policy"
+                    for alias in node.names
+                    if alias.name == module
+                )
+            elif source in (qualified, module):
+                names.update(
+                    alias.asname or alias.name for alias in node.names if alias.name == "Policy"
+                )
+    return names
+
+
+def _assert_unapproved_policies(source: str | bytes, path: Path) -> None:
+    nodes = list(ast.walk(ast.parse(source, filename=str(path))))
+    claims = _policy_imports(nodes, "claims") | _policy_imports(nodes, "claims_policy")
+    outbound = _policy_imports(nodes, "outbound")
+    policy_names = claims | outbound
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "id", getattr(node.func, "attr", None))
+        approved = [kw.value for kw in node.keywords if kw.arg == "approved"]
+        if name == "replace":
+            assert not approved, path
+        if name != "Policy" and name not in policy_names:
+            continue
+        target = ast.unparse(node.func)
+        assert all(kw.arg is not None for kw in node.keywords), path
+        assert not any(isinstance(arg, ast.Starred) for arg in node.args), path
+        values = approved + list(node.args[2:3])
+        if target in outbound and target not in claims and not values:
+            continue
+        assert len(values) == 1, path
+        assert isinstance(values[0], ast.Constant) and values[0].value is False, path
+
+
 def test_no_call_under_src_builds_an_approved_policy():
     for path in SRC.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_bytes())):
-            if not isinstance(node, ast.Call):
-                continue
-            name = getattr(node.func, "id", getattr(node.func, "attr", None))
-            approved = [kw.value for kw in node.keywords if kw.arg == "approved"]
-            if name == "replace":
-                assert not approved, path
-            if name == "Policy":
-                assert all(kw.arg is not None for kw in node.keywords), path
-                assert not any(isinstance(arg, ast.Starred) for arg in node.args), path
-                values = approved + list(node.args[2:3])
-                assert len(values) == 1, path
-                assert isinstance(values[0], ast.Constant) and values[0].value is False, path
+        _assert_unapproved_policies(path.read_bytes(), path)
+
+
+@pytest.mark.parametrize("package", ["deploy_workflow.iq", "..iq"])
+@pytest.mark.parametrize("claims_module", ["claims", "claims_policy"])
+def test_policy_guard_checks_claims_in_a_module_that_uses_outbound_policy(
+    package: str, claims_module: str
+) -> None:
+    path = Path("mixed_policies.py")
+    source = f"""\
+from {package} import claims_policy, outbound
+from {package}.{claims_module} import Policy as ClaimsPolicy
+from {package}.outbound import Policy as OutboundPolicy
+
+outbound.Policy(guard, notify)
+OutboundPolicy(guard, notify)
+ClaimsPolicy(operations, words, approved=False)
+"""
+    _assert_unapproved_policies(source, path)
+    for call in (
+        "outbound.Policy(guard, notify, approved=True)",
+        "OutboundPolicy(guard, notify, approved=True)",
+        "ClaimsPolicy(operations, words)",
+        "ClaimsPolicy(operations, words, approved=True)",
+        "claims_policy.Policy(operations, words, True)",
+        "claims_policy.Policy(*args, approved=False)",
+        "claims_policy.Policy(operations, words, **kwargs)",
+        "replace(policy, approved=True)",
+    ):
+        with pytest.raises(AssertionError, match=path.stem):
+            _assert_unapproved_policies(source + call, path)
 
 
 PA = replace(P1, id="pA", operands=("pB",))
