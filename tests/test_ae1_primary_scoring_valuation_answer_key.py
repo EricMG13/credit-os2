@@ -393,7 +393,6 @@ def test_undecidable_axes_outrank_conditional_blockers(
 # --- P2-02: peer cohort and valuation ------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-02")
 def test_loan_cohort_takes_the_largest_tranche_of_each_peer_issuer() -> None:
     cohort = _planned("build_peer_cohort")(_loan_subject(), _loan_universe())
     picked = sorted((peer.issuer_id, peer.spread_bps) for peer in cohort.representatives)
@@ -407,7 +406,6 @@ def test_loan_cohort_takes_the_largest_tranche_of_each_peer_issuer() -> None:
     assert (cohort.median_spread_bps, cohort.peer_issuer_count) == (Decimal(340), 5)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-02")
 def test_loan_talk_is_valued_on_its_exact_three_year_discount_margin() -> None:
     result = _planned("value_instrument")(_loan_subject(), _loan_cohort(), _loan_talk())
     tight, wide = result.spread_diff_bps, result.wide_diff_bps
@@ -419,7 +417,6 @@ def test_loan_talk_is_valued_on_its_exact_three_year_discount_margin() -> None:
     assert (result.indicative_badge, result.peer_issuer_count) == ("Indicative (Talk)", 5)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-02")
 def test_bond_talk_is_valued_on_direct_oas_against_four_peers() -> None:
     subject = _bond_subject()
     cohort = _planned("build_peer_cohort")(subject, _peers(subject, BOND_SPREADS))
@@ -430,7 +427,6 @@ def test_bond_talk_is_valued_on_direct_oas_against_four_peers() -> None:
     assert (result.indicative_badge, result.peer_issuer_count) == ("Indicative (n=4, Talk)", 4)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-02")
 @pytest.mark.parametrize("tenor", [Decimal(0), Decimal(-1)])
 def test_nonpositive_tenor_is_withheld(tenor: Decimal) -> None:
     subject, talk = _loan_subject(), _loan_talk()
@@ -442,7 +438,6 @@ def test_nonpositive_tenor_is_withheld(tenor: Decimal) -> None:
     assert (result.spread_diff_bps, result.wide_diff_bps) == (None, None)
 
 
-@pytest.mark.xfail(strict=True, reason="AE-1 awaits P2-02")
 def test_oas_peers_are_refused_for_a_discount_margin_subject() -> None:
     value_instrument = _planned("value_instrument")
     cohort = _loan_cohort()

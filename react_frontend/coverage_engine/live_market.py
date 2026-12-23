@@ -446,7 +446,9 @@ def _price(values: Row) -> Decimal | None:
 _LOAN_TYPE_TABS = (rv_book.TAB_KIND_LEGACY_ISSUER, rv_book.TAB_KIND_LOANS)
 
 
-def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
+def _recommendation_instrument(
+    leg: Row, *, allow_direct_bond_spread: bool = True
+) -> recommendation.Instrument | None:
     values = leg["rv"]
     asset = str(values.get("Asset Class") or "").strip().casefold()
     loan_type, loan_name = values.get("Loan Type"), values.get("Loan Name")
@@ -457,8 +459,14 @@ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
         return None
     kind: portfolios.AssetType = "loan" if asset == "loan" else "bond"
-    # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
-    level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
+    level = None
+    if kind == "loan":
+        # The workbook reader has established a basis for the loan's Mid 3Y DM.
+        level = query_engine._number(leg.get("_recommendationLevelBp"))
+    elif allow_direct_bond_spread:
+        level = query_engine._number(values.get("oas"))
+        if level is None:
+            level = query_engine._number(values.get("z_spread"))
     borrower = values.get("Borrower Name")
     names = (loan_name, loan_type, borrower)
     name = next((value for value in names if profiles.has_display_name(value)), leg["key"])
@@ -480,8 +488,11 @@ def _standing_proposals(
     digest = coverage_portfolios.portfolio_content_sha256(portfolio)
     as_of = portfolio.as_of.isoformat() if portfolio.as_of else None
     for row in rows:
+        # Legacy portfolios carry generic bond spreads without OAS or Z-spread provenance.
         instruments = [
-            item for leg in row["tranches"] if (item := _recommendation_instrument(leg)) is not None
+            item
+            for leg in row["tranches"]
+            if (item := _recommendation_instrument(leg, allow_direct_bond_spread=False)) is not None
         ]
         result = profiles.evaluate_portfolio_recommendation(
             scorecard=scorecards[row["key"]],

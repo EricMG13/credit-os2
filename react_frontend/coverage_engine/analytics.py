@@ -9,6 +9,14 @@ from typing import Any, Literal
 
 from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.rv_dimensions import finite, tranche_order
+from deploy_workflow.valuation_engine import (
+    InstrumentDto,
+    PeerCohortDto,
+    PrimaryTalkRangeDto,
+    ValuationResultDto,
+    build_peer_cohort,
+    value_instrument,
+)
 
 type CohortKey = tuple[str | None, ...]
 type Series = dict[str, list[Decimal | None]]
@@ -267,6 +275,16 @@ def _grain(p: BenchmarkTranche) -> tuple[str | None, ...] | None:
 
 def _fraction_trace(value: Fraction) -> FractionTrace | None:
     return _fraction_parts(value) if value != _decimal(value) else None
+
+
+def cohort_valuation(
+    subject: InstrumentDto,
+    universe: Sequence[InstrumentDto],
+    talk: PrimaryTalkRangeDto | None = None,
+) -> tuple[PeerCohortDto, ValuationResultDto]:
+    """Return a per-tranche valuation with its issuer-balanced reference cohort."""
+    cohort = build_peer_cohort(subject, universe)
+    return cohort, value_instrument(subject, cohort, talk)
 
 
 def dynamic_benchmark(
