@@ -2014,7 +2014,11 @@ class Driver:
         argv: list[str],
         streams: tuple[BinaryIO, BinaryIO],
         env: dict[str, str],
+        # Optional cwd for callers whose CLI cannot set its own working directory.
+        **process_paths: Path | None,
     ) -> Iterator[Callable[[bytes], int]]:
+        if extra := set(process_paths) - {"cwd"}:
+            raise TypeError(f"unexpected kwargs: {sorted(extra)}")
         stdout, stderr = streams
         with self._lock:
             self._check_interrupted()
@@ -2026,6 +2030,7 @@ class Driver:
                 stdout=stdout,
                 stderr=stderr,
                 env=env,
+                cwd=process_paths.get("cwd"),
                 start_new_session=True,  # its own group, so a kill reaches its descendants
             )
             self._children.add(child)
