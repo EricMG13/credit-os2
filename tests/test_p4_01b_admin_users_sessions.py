@@ -47,7 +47,8 @@ def host_path(private_root: Path) -> Path:
 
 
 def _audit_snapshots(db: sqlite3.Connection) -> list[tuple[str, str]]:
-    return db.execute("SELECT before_json, after_json FROM adm_audit_log ORDER BY id").fetchall()
+    rows = db.execute("SELECT before_json, after_json FROM adm_audit_log ORDER BY id")
+    return [(str(before), str(after)) for before, after in rows]
 
 
 def test_session_operations_require_a_key_even_with_no_sessions(private_root: Path) -> None:
@@ -143,7 +144,10 @@ def test_coverage_owner_sets_and_clears_with_audited_before_check(host_path: Pat
     post = partial(routes.handle_coverage_owners_post, _PRINCIPAL, host_private_db_path=host_path)
     owner = {"issuer_id": _ISSUER, "owner_user_id": 2}
     assert get() == (200, {"coverage_owners": []})
-    assert post(payload={**owner, "reason": _REASON, "before": None}) == (200, {"ok": True})
+    assign = {**owner, "reason": _REASON, "before": None}
+    for issuer_id in ("id:", "id:   "):
+        assert post(payload={**assign, "issuer_id": issuer_id})[0] == 400
+    assert post(payload={**assign, "issuer_id": f"id:{_ISSUER}"}) == (200, {"ok": True})
     assert get() == (200, {"coverage_owners": [owner]})
     clear = {**owner, "owner_user_id": None, "reason": _REASON}
     assert post(payload={**clear, "before": None})[0] == 409
@@ -170,7 +174,10 @@ def test_deal_entitlement_checks_before_then_revokes_private_access(
     key = {"issuer_id": _ISSUER, "user_id": 2}
     grant = {**key, "clearance": "private", "reason": _REASON}
     assert get() == (200, {"deal_entitlements": []})
-    assert post(payload={**grant, "before": None}) == (200, {"ok": True})
+    pending = {**grant, "before": None}
+    for issuer_id in ("id:", "id:   "):
+        assert post(payload={**pending, "issuer_id": issuer_id})[0] == 400
+    assert post(payload={**pending, "issuer_id": f"id:{_ISSUER}"}) == (200, {"ok": True})
     assert get() == (200, {"deal_entitlements": [{**key, "clearance": "private_read"}]})
     upgrade = {**grant, "clearance": "private_write"}
     assert post(payload={**upgrade, "before": "public"})[0] == 409

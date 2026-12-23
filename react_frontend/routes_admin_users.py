@@ -176,7 +176,7 @@ def handle_coverage_owners_post(
     if actor is None:
         return 403, {"error": "forbidden"}
     try:
-        issuer = _text(payload.get("issuer_id"))
+        issuer = _text(_text(payload.get("issuer_id")).removeprefix("id:"))
         user_id = _optional_user_id(payload["owner_user_id"])
         reason = _text(payload.get("reason"))
         before = _optional_user_id(payload.get("before"))
@@ -219,7 +219,7 @@ def handle_deal_entitlements_post(
     if actor is None:
         return 403, {"error": "forbidden"}
     try:
-        issuer = _text(payload.get("issuer_id"))
+        issuer = _text(_text(payload.get("issuer_id")).removeprefix("id:"))
         user_id = _user_id(payload.get("user_id"))
         clearance = _clearance(payload["clearance"])
         reason = _text(payload.get("reason"))
