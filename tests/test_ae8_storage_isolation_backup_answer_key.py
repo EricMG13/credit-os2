@@ -501,7 +501,6 @@ def test_reconciler_purges_stale_projections_and_repeats_safely(tmp_path: Path) 
     assert [_digests(files[name]) for name in authorities] == before
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-10")
 def test_backup_and_isolated_restore_keep_every_store(tmp_path: Path) -> None:
     tool = _module(_BACKUP)
     files, destination = _crashed(tmp_path / "live").files(), tmp_path / "backup"
@@ -542,7 +541,6 @@ def test_restore_reconciles_revocations_before_it_returns(tmp_path: Path) -> Non
     assert _projected(files) == _STALE  # the drill never reaches the live stores
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-10")
 def test_restore_checks_logical_content_not_file_bytes(tmp_path: Path) -> None:
     tool = _module(_BACKUP)
     destination = tmp_path / "backup"
@@ -559,7 +557,6 @@ def test_restore_checks_logical_content_not_file_bytes(tmp_path: Path) -> None:
     assert [path for path in altered.values() if path.exists()] == []
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-10")
 def test_backup_refuses_a_busy_store_and_a_shared_destination(tmp_path: Path) -> None:
     tool = _module(_BACKUP)
     zones = _make_nine(tmp_path)
@@ -577,7 +574,6 @@ def test_backup_refuses_a_busy_store_and_a_shared_destination(tmp_path: Path) ->
         assert not shared.exists()
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P2-10")
 def test_backup_is_one_cut_across_a_live_writer(tmp_path: Path) -> None:
     tool = _module(_BACKUP)
     files, destination = _make_nine(tmp_path).files(), tmp_path / "backup"
