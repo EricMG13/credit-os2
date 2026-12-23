@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
-import type { ToolEventReply as RetainedToolEvent } from "../connected/api/iqEvidenceApi";
+import type { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 import type { CompareResult, ProvenancePill, Staleness } from "./workbenchTypes";
 
-export type ToolEventReply = RetainedToolEvent & {
+type ToolEventsReply = Awaited<ReturnType<typeof iqEvidenceApi.listToolEvents>>;
+
+export type ToolEventReply = ToolEventsReply["toolEvents"][number] & {
   evidenceBreakdown?: EvidenceBreakdown;
   comparison?: CompareResult;
 };

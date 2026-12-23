@@ -1845,6 +1845,7 @@ export function IqChat({
         <TabPanel
           id="ask"
           shouldForceMount={split || visitedModes.has("ask")}
+          hidden={!split && noteMode !== "ask"}
           className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
           render={(props) =>
             split ? (
@@ -1869,6 +1870,7 @@ export function IqChat({
             key={id}
             id={id}
             shouldForceMount={visitedModes.has(id)}
+            hidden={noteMode !== id}
             className={({ isInert }) =>
               isInert ? "hidden" : "col-start-1 row-start-1 min-h-0 min-w-0 flex-1 overflow-y-auto"
             }

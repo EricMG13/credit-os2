@@ -1,9 +1,9 @@
 import { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
-import type { EvidenceReply as LegacyEvidenceReply } from "../connected/api/iqEvidenceApi";
 import { call, callStatus } from "./api";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 
 type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0];
+type LegacyEvidenceReply = Awaited<ReturnType<typeof iqEvidenceApi.checkSession>>;
 export type EvidenceReply = LegacyEvidenceReply & { dimensions?: EvidenceBreakdown["dimensions"] };
 
 export type SkillItem = {
