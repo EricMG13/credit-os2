@@ -13,6 +13,7 @@ from deploy_workflow import (
     cp2_scorecard,
     credit_snapshot_html,
     method_scripts,
+    method_scripts_completeness,
     method_specs,
     update_library,
 )
@@ -162,6 +163,17 @@ def test_registered_calculator_loads_from_bundle(
     assert loaded.script.__file__ == str(bundled / name)
     assert loaded.tables.__file__ == str(bundled / f"{ARCHIVE}/scripts/cp_tables.py")
     assert loaded.sha256 == hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+
+
+def test_cp2e_completeness_contract_reads_verified_bytes() -> None:
+    contract = method_scripts_completeness.contract("CP-2E")
+    assert isinstance(contract, dict)
+    assert "T2F.1" in contract["registers"]
+
+    path = method_scripts_completeness.skill("CP-2E")
+    assert path is not None
+    raw = method_scripts._verified(method_scripts.ROOT, path, method_scripts.registered())
+    assert isinstance(raw, bytes)
 
 
 def test_iq_method_digest_matches_checkout_from_bundle_only(bundled_root: Path) -> None:

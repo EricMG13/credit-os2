@@ -121,7 +121,7 @@ def read_manifest(manifest: Path) -> dict[str, str]:
     return {entry["archive_path"]: entry["sha256"] for entry in data["files"]}
 
 
-def _verified(root: Path, path: str, hashes: dict[str, str]) -> tuple[Path, bytes]:
+def _verified_source(root: Path, path: str, hashes: dict[str, str]) -> tuple[Path, bytes]:
     if path not in hashes:
         raise ScriptRefused(f"{path} is not registered in {MANIFEST}")
     source = runtime_asset_path(path, root=root)
@@ -129,6 +129,10 @@ def _verified(root: Path, path: str, hashes: dict[str, str]) -> tuple[Path, byte
     if _sha(raw) != hashes[path]:
         raise ScriptRefused(f"{path}: its bytes are not the registered ones ({hashes[path][:12]})")
     return source, raw
+
+
+def _verified(root: Path, path: str, hashes: dict[str, str]) -> bytes:
+    return _verified_source(root, path, hashes)[1]
 
 
 @contextmanager
@@ -163,8 +167,8 @@ def load(path: str, root: Path | None = None) -> Loaded:
     the shared modules it imports by name; refuse any file whose bytes are not registered."""
     root = ROOT if root is None else root
     hashes = registered(root)
-    shared = {name: _verified(root, f"{SHARED}{name}.py", hashes) for name in SHARED_MODULES}
-    source, own = _verified(root, path, hashes)
+    shared = {name: _verified_source(root, f"{SHARED}{name}.py", hashes) for name in SHARED_MODULES}
+    source, own = _verified_source(root, path, hashes)
     name = f"_method_script_{Path(path).stem}"
     with _LOCK, _isolated((*SHARED_MODULES, name)):
         modules = {n: _execute(n, *verified) for n, verified in shared.items()}
