@@ -330,7 +330,9 @@ def _extract_with_pypdf(
 
     _check_rss(memory_limit_bytes)
     try:
-        reader = pypdf.PdfReader(str(in_path), strict=False)
+        # Avoid deploy_vii.pdf_text.pypdf_reader_context to preserve parent lazy-import isolation.
+        with pypdf.apply_configuration(disable_legacy_handling=True):
+            reader = pypdf.PdfReader(str(in_path), strict=False)
         _check_rss(memory_limit_bytes)
         if reader.is_encrypted:
             return _write_error(out_path, "pdf_unreadable: encrypted PDF is not supported")
