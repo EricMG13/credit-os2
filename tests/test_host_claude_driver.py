@@ -182,6 +182,17 @@ def test_event_scanner_fails_closed(
         assert report.truncated_outputs
 
 
+@pytest.mark.parametrize(("module_retry", "truncated_retry"), [(False, False), (True, False), (False, True)])
+def test_prompt_explains_supported_bundle_paths(
+    module_retry: bool, truncated_retry: bool
+) -> None:
+    prompt = claude._prompt(module_retry, truncated_retry).decode()
+
+    assert "exact relative paths" in prompt
+    assert "braces or brackets" in prompt
+    assert "commas" in prompt
+
+
 def test_glob_resolves_from_tool_path(tmp_path: Path) -> None:
     bundle = tmp_path.resolve() / "bundle"
     (bundle / "sub").mkdir(parents=True)
