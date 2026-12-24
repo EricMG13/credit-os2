@@ -92,7 +92,7 @@ _FACILITY_LABEL = re.compile(
     rf"(?:(?P<rank>{'|'.join(_FACILITY_RANKS)})(?: |$))?"
     r"(?:(?P<loan>loan|term loan(?: [a-z](?: ?[0-9]{1,2})?)?|revolver|revolving credit facility)"
     r"|(?P<bond>bond|secured notes)|(?P<notes>notes)|facility|tranche|debt)?"
-    r"(?: due [0-9]{4})?"
+    r"(?: (?:due )?[0-9]{4})?"
 )
 _BLOOMBERG_LOAN_ID = re.compile(r"(BL[0-9]+)(?: CORP)?")
 
@@ -296,12 +296,18 @@ def _peer_instruments(market: ValuationMarket, context: RunContext) -> list[Inst
         for loan in loans
         if (key := loan.figi.strip()).isascii() and FIGI.fullmatch(key.upper())
     }
-    # The market's instrument key may be the RV Book's FIGI or bare Bloomberg loan code.
-    subject_keys = subject_figis | {
+    subject_bloomberg_ids = {
         match[1]
         for loan in loans
         if (match := _BLOOMBERG_LOAN_ID.fullmatch(loan.bloomberg_id.strip().upper())) is not None
     }
+    # Coverage's durable tranche keys prefix the RV Book identifiers with figi: or bbg:.
+    subject_keys = (
+        subject_figis
+        | subject_bloomberg_ids
+        | {f"FIGI:{figi}" for figi in subject_figis}
+        | {f"BBG:{code}" for code in subject_bloomberg_ids}
+    )
     return [
         row.instrument()
         for row in market.peers
