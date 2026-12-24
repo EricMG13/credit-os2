@@ -392,7 +392,9 @@ class _Ocr:
             self.had_failure = True
             reason = _ocr_failure(error, self.settings)
             if self.settings is not None:
-                LOGGER.warning("%s", reason)
+                LOGGER.warning(
+                    "OCR failed for %s: %s", locator, reason.removeprefix("OCR failed: ")
+                )
             else:
                 LOGGER.warning("OCR failed for %s: %s: %s", locator, type(error).__name__, error)
             return None, reason

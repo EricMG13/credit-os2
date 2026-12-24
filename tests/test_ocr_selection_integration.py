@@ -4,6 +4,7 @@ import hashlib
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import BinaryIO, Literal
 from unittest.mock import patch
 
 import pytest
@@ -158,7 +159,7 @@ def test_late_failure_names_tool(
         found = second_reading.record(pack, lambda _sha: raw, Limits(workers=1), settings=settings)
         assert found["sources"][0]["not_read"] == _unread(reason)
         if settings is not None:
-            assert reason in caplog.messages
+            assert f"OCR failed for page:2: {error.__name__} in {tool}" in caplog.messages
             assert str(install.settings.tessdata_dir) not in caplog.text
 
 
@@ -195,6 +196,28 @@ def test_readiness_time_counts_against_the_second_reading_pack(install: _Install
     assert entry["pages"] == []
     assert entry["not_read"] == _unread("time limit reached")
     assert len(install.calls) == 4
+
+    ticks = iter((0.0, 10.0))
+    timeout = subprocess.TimeoutExpired("tesseract", 30)
+    with patch.object(preparation, "_run_tesseract", side_effect=timeout):
+        found = second_reading.record(
+            pack, lambda _sha: raw, limits, ticks.__next__, settings=settings
+        )
+    assert found["sources"][0]["pages"] == []
+    assert found["sources"][0]["not_read"] == _unread("OCR unavailable: tesseract timed out")
+
+
+def test_sample_image_access_denied(install: _Install) -> None:
+    open_path = Path.open
+
+    def open_file(path: Path, mode: Literal["rb", "wb"]) -> BinaryIO:
+        if path.suffix == ".png" and mode == "rb":
+            raise PermissionError("image denied")
+        return open_path(path, mode)
+
+    with patch.object(Path, "open", autospec=True, side_effect=open_file):
+        result = check_ocr(install.settings)
+    assert (result.state, result.component) == ("denied", None)
 
 
 @pytest.mark.parametrize("step", ["open", "enter", "write", "exit"])

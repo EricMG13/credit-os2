@@ -101,9 +101,14 @@ def _check_sample(
         )
         if not image.is_file():
             raise ValueError("rendered image missing")
-        with image.open("rb") as rendered:
-            if rendered.read(8) != b"\x89PNG\r\n\x1a\n":
-                raise ValueError("invalid rendered image")
+        try:
+            with image.open("rb") as rendered:
+                signature = rendered.read(8)
+        except OSError as error:
+            failed_component = component if isinstance(error, FileNotFoundError) else None
+            return _probe_failure(error, failed_component)
+        if signature != b"\x89PNG\r\n\x1a\n":
+            raise ValueError("invalid rendered image")
         component = "tesseract"
         result = preparation._run_tesseract(
             [str(tesseract), str(image), "stdout", "--tessdata-dir", str(tessdata), "-l", language]

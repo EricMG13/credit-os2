@@ -240,10 +240,6 @@ def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str,
         return entry
     locators = [f"page:{n}" for n in range(1, len(dpis) + 1)]
     unread = entry["not_read"]
-    if context.settings is not None and clock() >= deadline:
-        LOGGER.warning("Second reading skipped %s: time limit reached", source.source_id)
-        unread.extend({"locator": loc, "reason": "time limit reached"} for loc in locators)
-        return entry
     if context.readiness is not None:
         reason = None if context.readiness.ready else limitation(context.readiness)
     else:
@@ -252,6 +248,10 @@ def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str,
     if reason is not None:
         LOGGER.warning("Second reading skipped %s: OCR unavailable", source.source_id)
         unread.extend({"locator": loc, "reason": reason} for loc in locators)
+        return entry
+    if context.settings is not None and clock() >= deadline:
+        LOGGER.warning("Second reading skipped %s: time limit reached", source.source_id)
+        unread.extend({"locator": loc, "reason": "time limit reached"} for loc in locators)
         return entry
     unread.extend(
         {"locator": loc, "reason": "page limit reached"} for loc in locators[limits.pages :]
