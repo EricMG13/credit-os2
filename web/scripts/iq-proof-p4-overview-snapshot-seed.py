@@ -204,11 +204,12 @@ def _seed_iq(accounts: Path, run: inputs.RunRef, owner_id: int, now: datetime) -
         db.execute(
             """INSERT INTO inputs (topic_id, kind, author_id, text, grade, run_id, run_as_of,
                                    run_digest, run_case_kind, label, state, committed_at, rev)
-               SELECT id, 'recommendation', ?, ?, 'Buy', ?, ?, ?, ?, 'public', 'published', ?, 1
+               SELECT id, 'recommendation', ?, ?, 'Modest OW', ?, ?, ?, ?,
+                      'public', 'published', ?, 1
                FROM topics WHERE key = ?""",
             (
                 owner_id,
-                "The balance sheet supports the desk's Buy view.",
+                "The balance sheet supports the desk's Modest OW view.",
                 run.folder,
                 run.as_of,
                 run.digest,

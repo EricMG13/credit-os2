@@ -253,10 +253,12 @@ async function verifyPrint(page) {
   await snapshotChrome(page).waitFor();
   await page.emulateMedia({ media: "print" });
   await snapshotChrome(page).waitFor({ state: "hidden" });
-  const [body, wrapper] = await page.locator("#root > :has(main)").evaluate((element) => [
-    getComputedStyle(document.body).backgroundColor,
-    getComputedStyle(element).backgroundColor,
-  ]);
+  const [body, wrapper] = await page
+    .locator("#root > :has(main)")
+    .evaluate((element) => [
+      getComputedStyle(document.body).backgroundColor,
+      getComputedStyle(element).backgroundColor,
+    ]);
   await page.emulateMedia({ media: "screen" });
   assert.equal(body, "rgb(255, 255, 255)", "The printed body must use white paper");
   assert.match(wrapper, /^rgb\((250, 250, 250|255, 255, 255)\)$/u, "Print wrapper must be light");
