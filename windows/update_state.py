@@ -22,6 +22,10 @@ _UNKNOWN = "State could not be classified. Ask the maintainer to inspect it befo
 _UNKNOWN_DB = "Unknown database or unsupported SQLite sidecar. Ask the maintainer before updating."
 _META = "SELECT value FROM meta WHERE key = 'schema_version'"
 _USER_VERSION = "PRAGMA user_version"
+_STATE_TEMP = re.compile(
+    r"\..+\.(?:json|pid)\.[a-z0-9_]{8}\.tmp|"
+    rf"\.resume-{submissions._RUN_ID.pattern}-(?:local|a[1-9][0-9]*)\.tmp-[0-9a-f]{{32}}"
+)
 _RESUME_ISSUED = re.compile(r"\.resume-(.+)-(?:local|a[1-9][0-9]*)\.issued")
 _SIDECARS = ("", "-wal", "-shm")
 _SQLITE_ENDINGS = tuple(
@@ -66,6 +70,9 @@ def watcher_guard(workspace: Path) -> AbstractContextManager[None]:
 
 
 def _load_record(layout: Layout, path: Path) -> runs.Record | None:
+    if path.name.startswith("summary-") and path.is_dir():
+        directory(path)
+        return None
     _require_regular(path.lstat())
     if path.suffix != ".json" or path.name.startswith("."):
         return None
@@ -80,6 +87,8 @@ def _load_record(layout: Layout, path: Path) -> runs.Record | None:
 
 
 def _check_side_record(path: Path, ids: set[str]) -> None:
+    if _STATE_TEMP.fullmatch(path.name) or (path.name.startswith("summary-") and path.is_dir()):
+        return
     if path.suffix == ".json" and not path.name.startswith("."):
         return
     if path.suffix == ".pid" and path.stem in ids and int(path.read_text(encoding="ascii")) > 0:
@@ -100,8 +109,8 @@ def _check_staging(layout: Layout, ids: set[str]) -> None:
     for folder in (layout.runs, layout.drops, reference / "runs"):
         for entry in _entries(folder):
             unrecorded_drop = folder == layout.drops and entry.name not in ids
-            if unrecorded_drop or entry.name.startswith(".stage-"):
-                raise StateRefused(_BUSY)
+            if unrecorded_drop and not entry.name.startswith(".stage-"):
+                raise StateRefused(_UNKNOWN)
     for upload in _entries(layout.uploads):
         if _present(directory(upload) / "sealed"):
             raise StateRefused(_BUSY)
@@ -168,7 +177,9 @@ def _settings_directory(settings: dict[str, object], key: str) -> Path:
     value = settings.get(key)
     if not isinstance(value, str) or not Path(value).is_absolute():
         raise StateRefused("State settings are incomplete. Restore the installation settings.")
-    return directory(Path(value))
+    path = Path(value)
+    directory(path if key != "accounts_directory" or _present(path) else path.parent)
+    return path
 
 
 def copy_state(target: Path, settings: dict[str, object]) -> dict[str, object]:
@@ -181,13 +192,8 @@ def copy_state(target: Path, settings: dict[str, object]) -> dict[str, object]:
     if accounts.is_relative_to(workspace):
         raise StateRefused("The accounts folder is inside the workspace. Check the settings.")
     layout = Layout(workspace)
-    omitted = {
-        layout.runs,
-        layout.drops,
-        layout.uploads,
-        layout.engine / "watcher.lock",
-        layout.engine / "reference_portfolios/runs",
-    }
+    omitted = {layout.runs, layout.drops, layout.uploads, layout.engine / "watcher.lock"}
+    omitted.add(layout.engine / "reference_portfolios/runs")
     specs = _specs(workspace, accounts)
     inventories = (
         (workspace, target / "w", _inventory(workspace, specs, omitted)),

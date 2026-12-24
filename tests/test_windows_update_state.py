@@ -76,14 +76,17 @@ def test_staged_resume_without_new_record_refuses_update(layout: Layout) -> None
     (layout.runs / record.id / "requests").mkdir(parents=True)
     check_work(layout.root)
 
-    # Model interruption after publishing the new drop and before saving its record.
     new_id = "20261221-120000-02"
     drop = layout.drops / new_id
-    shutil.copytree(source, drop)
+    stage = layout.drops / f".stage-{new_id}-{'a' * 32}"
+    shutil.copytree(source, stage)
+    (layout.runs / stage.name).mkdir()
+    check_work(layout.root)
+    stage.rename(drop)
     (layout.runs / new_id / "requests").mkdir(parents=True)
     assert (drop / "context.json").read_bytes() == context
     assert runs.load_all(layout) == [record]
-    with pytest.raises(ValueError, match=_BUSY):
+    with pytest.raises(ValueError, match="Ask the maintainer to inspect it"):
         check_work(layout.root)
     submissions.cleanup_staged_resume(layout, new_id)
     check_work(layout.root)
@@ -91,6 +94,11 @@ def test_staged_resume_without_new_record_refuses_update(layout: Layout) -> None
 
 def test_unreadable_record_refuses_update(layout: Layout) -> None:
     record = _save(layout, "finished")
+    for suffix in ("json", "pid"):
+        (layout.state / f".{record.id}.{suffix}.abc123_x.tmp").touch()
+    (layout.state / f".resume-{record.id}-a1.tmp-{'a' * 32}").touch()
+    (layout.state / "summary-abc123_x").mkdir()
+    check_work(layout.root)
     (layout.state / f"{record.id}.json").write_bytes(b"\xff")
     with pytest.raises(ValueError, match="Ask the maintainer to inspect it"):
         check_work(layout.root)
@@ -110,8 +118,9 @@ def copy_locations(layout: Layout) -> tuple[Path, dict[str, object]]:
     }
 
 
+@pytest.mark.parametrize("accounts_exist", [True, False])
 def test_idle_history_is_unchanged_and_copy_omits_workflow_files(
-    layout: Layout, copy_locations: tuple[Path, dict[str, object]]
+    layout: Layout, copy_locations: tuple[Path, dict[str, object]], accounts_exist: bool
 ) -> None:
     record = _save(layout, "finished")
     filing.issuer_folder(layout, record.issuer_id, record.issuer_name)
@@ -127,6 +136,8 @@ def test_idle_history_is_unchanged_and_copy_omits_workflow_files(
     watcher.write_bytes(b"watcher\n")
     before = _files(layout.root)
     target, settings = copy_locations
+    if not accounts_exist:
+        Path(str(settings["accounts_directory"])).rmdir()
     with locked(watcher, "Watcher already locked"):
         with (
             pytest.raises(LeaseRefused, match="A workflow service still holds the workspace"),
