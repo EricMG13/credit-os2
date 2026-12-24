@@ -4936,4 +4936,12 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
 
 
 if __name__ == "__main__":
+    if (digest := os.environ.get("CREDIT_OS_INSTALL_LEASE_PAIR")) is not None:
+        from windows.ownership import LeaseRefused, hold_writer
+
+        try:
+            hold_writer(Path(__file__).resolve().parents[3], digest)
+        except LeaseRefused as error:
+            print(error, file=sys.stderr)
+            sys.exit(2)
     sys.exit(main())

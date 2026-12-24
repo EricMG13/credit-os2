@@ -28,7 +28,7 @@ from deploy_workflow.inbox import runs
 from react_frontend import __main__ as frontend_main
 from react_frontend import windows_entry
 from tools.windows_runtime import derive_requirements
-from windows import bootstrap
+from windows import bootstrap, ownership
 
 if sys.platform == "win32":
     import _winapi
@@ -215,16 +215,21 @@ def test_copilot_preflight_handoff(
     preflight: bool | None,
     available: bool | str,
 ) -> None:
+    def assert_lease(*_args: object, **_kwargs: object) -> None:
+        with pytest.raises(ownership.LeaseRefused, match="still open"):
+            ownership.prove_idle(installation)
+
     config = {"settings": bootstrap._read_settings(installation), "pair": _pair(DIGEST)}
     launch = cast(windows_entry._Launch, config)
     settings = launch["settings"]
     if preflight is not None:
         settings["copilot_preflight"] = preflight
     models = {"gpt": frozenset({"fast"})} if available else {}
-    query, serve = Mock(return_value=models), Mock()
+    query, serve = Mock(return_value=models), Mock(side_effect=assert_lease)
     monkeypatch.setattr(frontend_main, "_seat_models", query)
     monkeypatch.setattr(react_frontend, "serve", serve)
     monkeypatch.setattr(os, "environ", {})
+    monkeypatch.setattr(ownership, "_held", {})
     release = installation / RELEASE
     settings["workspace_root"] = str(release)
     if isinstance(available, str):
@@ -238,7 +243,19 @@ def test_copilot_preflight_handoff(
         query.assert_not_called()
         serve.assert_not_called()
         return
-    windows_entry._serve(release, launch)
+    marker = installation / "active-pair.json"
+    try:
+        if preflight is None:
+            _write_json(marker, {**launch["pair"], "release_folder": "other release"})
+            with pytest.raises(windows_entry.StartRefused, match="selected release changed"):
+                windows_entry._serve(release, launch)
+            serve.assert_not_called()
+        _write_json(marker, launch["pair"])
+        windows_entry._serve(release, launch)
+    finally:
+        for fd in ownership._held.values():
+            os.close(fd)
+        ownership._held.clear()
     assert query.call_count == int(preflight is True)
     notice = "Copilot could not be verified. Offline review is available without Submit.\n"
     assert capsys.readouterr().out == (notice if preflight and not available else "")
