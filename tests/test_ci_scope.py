@@ -902,7 +902,13 @@ def test_workflows_declare_least_privilege_permissions_and_no_persisted_credenti
 
 def _check_fast_tests_workflow(path: Path, expected: str) -> None:
     doc = _load_workflow_yaml(path)
-    assert _trigger_names(_workflow_triggers(doc, path.name)) == {"workflow_dispatch"}
+    triggers = _workflow_triggers(doc, path.name)
+    assert _trigger_names(triggers) == {"workflow_dispatch"}
+    assert isinstance(triggers, dict), path.name
+    hosted = triggers["workflow_dispatch"]["inputs"]["hosted"]
+    assert hosted["type"] == "boolean", hosted
+    assert hosted["default"] is False, hosted
+    assert hosted.get("required", False) is False, hosted
     doc_lower = _lower_workflow_keys(doc, path.name)
     jobs = doc_lower.get("jobs")
     assert isinstance(jobs, dict) and jobs
@@ -924,7 +930,7 @@ def _check_fast_tests_workflow(path: Path, expected: str) -> None:
 
 def test_fast_tests_runner_override_is_restricted_to_workflow_dispatch() -> None:
     expected = (
-        "${{ github.event_name == 'workflow_dispatch' && vars.FAST_TESTS_RUNNER "
+        "${{ github.event_name == 'workflow_dispatch' && !inputs.hosted && vars.FAST_TESTS_RUNNER "
         "|| 'ubuntu-latest' }}"
     )
     for path in _workflow_paths():
