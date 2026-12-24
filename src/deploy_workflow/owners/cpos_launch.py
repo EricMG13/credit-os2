@@ -70,7 +70,12 @@ from deploy_workflow.changes import (
     workspace_of,
 )
 from deploy_workflow.changes_check import cp8_issues
-from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
+from deploy_workflow.context import (
+    CONTEXT_SOURCE_ID,
+    RunContext,
+    effective_deal_stage,
+    load_context,
+)
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
 from deploy_workflow.credit_os import library_store
@@ -199,6 +204,7 @@ from deploy_workflow.owners.cpos import (
     WEB_SEARCH_GRANT,
     HandoffPlan,
     HandoffTask,
+    _readiness_review,
     _replace_view,
     _require_live_route,
     effective_hybrid_mode,
@@ -304,6 +310,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     _selector,
     cp2_scorecard_block,
     cp2a_pinned_block,
+    readiness_blockers_block,
     scoped_cp2_scorecard_block,
     voice_rules,
 )
@@ -1637,6 +1644,13 @@ def _instructions(
         + (APPENDIX_HEADING_NOTE if _APPENDIX in methods else "")
         + voice_rules(run.pathway)
         + READER_METADATA_RULES
+        + (
+            readiness_blockers_block(
+                effective_deal_stage(context.run), context.attachments.legal_documents
+            )
+            if module not in NOT_ANALYTICAL and context.run.run_type in {"primary", "secondary"}
+            else ""
+        )
         + coverage_instructions(module, phases)
         + split_cell_instructions(module, phases)
         + (RATE_GRID_RULE if module == "CP-2E" else "")
@@ -3333,6 +3347,7 @@ def checker(layout: MarkdownLayout) -> Check:
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
         text = raw.decode("utf-8")
         issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
+        _, readiness_issues = _readiness_review(task.module_id, text)
         if task.run.as_of.isoformat() not in text:
             issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
         for name, handoff in task.handoffs.items():
@@ -3351,6 +3366,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *_ocr_citation_issues(task, text),
             *calc_issues(text),
             *_front_matter_score_issues(text),
+            *readiness_issues,
         ]
         if task.module_id == "CP-L10":
             issues += _key_figure_issues(task, text)

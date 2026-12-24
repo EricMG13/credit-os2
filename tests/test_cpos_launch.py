@@ -5140,9 +5140,8 @@ def test_only_the_first_three_pages_of_each_source_reach_the_guess(tmp_path, mon
     assert seen["short.md"] == ["Notes mature in 2030."]
 
 
-# Review of PR 45, finding 2: legal documents `none` now tells CP-4 its source gate. That paragraph
-# is the only byte the declarations change here: Covenant & Refinancing has no block CP-4 shares
-# with a later owner, so its routing does not move.
+# Secondary prompts each carry the readiness blockers rule. Once it is removed, the CP-4 source
+# gate for legal documents `none` is the only byte difference from the research prompts.
 def test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate(tmp_path):
     def instructions(legal: str, run_type: str) -> dict[str, bytes]:
         out = tmp_path / legal / run_type
@@ -5160,6 +5159,9 @@ def test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate(tmp_pa
     executed, none = instructions("executed", "research"), instructions("none", "secondary")
     gate = f"{cpos_launch._SOURCE_GATE}\n\n".encode()
     assert gate not in executed["CP-4"] and none["CP-4"].count(gate) == 1
+    rule = cpos_launch.readiness_blockers_block("secondary", "none").encode()
+    assert all(text.count(rule) == 1 for text in none.values())
+    none = {m: text.replace(rule, b"") for m, text in none.items()}
     assert {**none, "CP-4": none["CP-4"].replace(gate, b"")} == executed
 
 
