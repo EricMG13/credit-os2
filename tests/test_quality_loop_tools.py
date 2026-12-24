@@ -163,6 +163,80 @@ def test_anchor_source_floors_and_exclusions(
         assert needle in printed
 
 
+LINK_FILE = "react_frontend/link.py"
+LINK_PATH = "/connected/report/example"
+LINK_ANCHOR = f"http:ANY {LINK_PATH}"
+STALE_LINK = f"exclusion matches no unlisted link: {LINK_FILE}: {LINK_ANCHOR}"
+
+
+@pytest.mark.parametrize(
+    ("file", "copies", "expected"),
+    [
+        (LINK_FILE, 1, []),
+        (LINK_FILE, 0, [STALE_LINK]),
+        (LINK_FILE, 2, [f"unlisted route source {LINK_FILE}:2: {LINK_PATH}"]),
+        (
+            "react_frontend/moved.py",
+            1,
+            [f"unlisted route source react_frontend/moved.py:1: {LINK_PATH}", STALE_LINK],
+        ),
+    ],
+    ids=["exact", "stale", "duplicate-literal", "wrong-file"],
+)
+def test_scoped_anchor_exclusions_match_one_literal_in_one_file(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], file: str, copies: int, expected: list[str]
+) -> None:
+    repo.put(file, f'LINK = "{LINK_PATH}"\n' * copies)
+    repo.config(
+        "anchor-exclusions",
+        [{"file": LINK_FILE, "anchor": LINK_ANCHOR, "reason": "link builder"}],
+    )
+    assert repo.run("anchors") == (1 if expected else 0)
+    assert capsys.readouterr().out.splitlines()[1:-1] == expected
+
+
+def test_scoped_anchor_exclusion_cannot_remove_a_registered_anchor(
+    repo: Fixture, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.put(LINK_FILE, f'PATH = "{LINK_PATH}"\n')
+    repo.config("anchor-sources", [{"kind": "http", "file": f} for f in (SERVER, LINK_FILE)])
+    repo.config(
+        "anchor-exclusions",
+        [{"file": LINK_FILE, "anchor": LINK_ANCHOR, "reason": "link builder"}],
+    )
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1
+    assert STALE_LINK in capsys.readouterr().out
+    assert {row["anchor"] for row in json.loads(out.read_text())} == {COVERAGE, LINK_ANCHOR}
+
+
+@pytest.mark.parametrize(
+    ("exclusions", "message"),
+    [
+        ({}, "anchor-exclusions must be a list"),
+        ([None], "anchor-exclusions:1: expected an object"),
+        ([{"anchor": [COVERAGE], "reason": "x"}], "anchor must be a non-empty string"),
+        ([{"anchor": COVERAGE, "file": [], "reason": "x"}], "file must be a non-empty string"),
+        ([{"anchor": COVERAGE, "files": SERVER, "reason": "x"}], "unknown fields: files"),
+        ([{"anchor": COVERAGE}], f"exclusion needs a reason: {COVERAGE}"),
+        ([{"anchor": COVERAGE, "reason": " "}], f"exclusion needs a reason: {COVERAGE}"),
+        ([{"anchor": COVERAGE, "reason": True}], f"exclusion needs a reason: {COVERAGE}"),
+    ],
+)
+def test_invalid_anchor_exclusion_does_not_remove_an_anchor(
+    repo: Fixture,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exclusions: object,
+    message: str,
+) -> None:
+    repo.config("anchor-exclusions", exclusions)
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1
+    assert message in capsys.readouterr().out
+    assert [row["anchor"] for row in json.loads(out.read_text())] == [COVERAGE]
+
+
 def test_every_anchor_kind(repo: Fixture, tmp_path: Path) -> None:
     files = {
         "react_frontend/api.py": 'import re\nR = (Route("POST", re.compile(f"/api/x/{ID}")),)\n'
