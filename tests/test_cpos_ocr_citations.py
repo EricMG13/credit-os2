@@ -32,7 +32,6 @@ ISSUE = (
 )
 
 
-
 def unmarked(*excerpts: str) -> str:
     """The extended form's tail, written from the excerpts the answer key names."""
     return " Unmarked here: " + "; ".join(f'"{excerpt}"' for excerpt in excerpts) + "."
@@ -433,18 +432,20 @@ def test_a_retained_run_rebuilds_its_second_request_byte_for_byte(
     text = answer(context, list(prepared.plan.layout.routes))
     sha = hashlib.sha256(pdf).hexdigest()
     text = text.replace("## Sources\n\n", f"## Sources\n\n- annual.pdf {sha}\n", 1)
-    raw = text.replace("Basis: annual.txt, page 2", "Basis: annual.pdf, page 1").encode()
+    unmarked_raw = text.replace("Basis: annual.txt, page 2", "Basis: annual.pdf, page 1").encode()
+    marked_raw = unmarked_raw.replace(b"annual.pdf, page 1", b"annual.pdf, page 1; read by OCR")
+    assert marked_raw != unmarked_raw
     _mock_ocr(monkeypatch, CHART_OCR)
     run = tmp_path / "hand"
     run.mkdir()
     real = cpos_launch.checker(prepared.layout)
 
     def first_run(current, response: bytes) -> tuple[str, ...]:
-        """The checker as a run saved before this change: its issue is the literal `saved`."""
-        return (saved,) if current.attempt == 1 else ()
+        """The checker as a run saved before this change: attempt one's issue is `saved`."""
+        return (saved,) if current.attempt == 1 else real(current, response)
 
-    def execute(_task) -> bytes:
-        return raw
+    def execute(current) -> bytes:
+        return unmarked_raw if current.attempt == 1 else marked_raw
 
     cpos._handoff(task, run, execute, first_run, 2)
     (folder,) = (run / "requests" / "CP-2").iterdir()
@@ -454,5 +455,6 @@ def test_a_retained_run_rebuilds_its_second_request_byte_for_byte(
     def refuse(_task) -> bytes:
         pytest.fail("every attempt is retained: nothing is asked again")
 
-    cpos._handoff(task, run, refuse, real, 2)
+    got = cpos._handoff(task, run, refuse, real, 2)
+    assert got == (marked_raw, f"requests/CP-2/{folder.name}/2.response.md")
     assert (folder / "2.request.json").read_bytes() == second

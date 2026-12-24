@@ -223,6 +223,23 @@ def test_glob_refuses_other_braces_brackets_and_parents(
         claude._scan_events(events, bundle, host.Telemetry())
 
 
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+def test_glob_refuses_a_brace_group_above_the_bundle(tmp_path: Path, tool: str) -> None:
+    """A folder above the bundle must not be rewritten into one that exists."""
+    bundle = tmp_path.resolve() / "x" / "bundle"
+    bundle.mkdir(parents=True)
+    events = _glob_stream(bundle, tool, f"{tmp_path.resolve()}/{{x,y}}/bundle/*.md")
+    with pytest.raises(host.OutsideBundle, match="outside the bundle"):
+        claude._scan_events(events, bundle, host.Telemetry())
+
+
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+def test_glob_accepts_plain_braces_beneath_the_bundle(tmp_path: Path, tool: str) -> None:
+    bundle = tmp_path.resolve()
+    events = _glob_stream(bundle, tool, f"{bundle}/*.{{md,json}}")
+    assert claude._scan_events(events, bundle, host.Telemetry()) == ANSWER
+
+
 def test_module_retry_prompt_asks_for_the_answer_as_the_message() -> None:
     prompt = claude._prompt(True, False).decode()
 
@@ -246,16 +263,9 @@ def _second_attempt(run: Path) -> host.Request:
     return host.Request("CP-1", 2, folder / "2.response.md", [], feedback, {}, item)
 
 
-def test_claude_second_attempt_request_asks_for_the_message_only(tmp_path: Path) -> None:
-    run = tmp_path.resolve() / "run"
-    request = _second_attempt(run)
-    bundle = tmp_path.resolve() / "bundle"
-    bundle.mkdir()
-
-    host._build_bundle(request, set(), bundle, message_only=True)
-
+def _message_only_request() -> str:
     digest = _sha(ANSWER.encode())
-    assert (bundle / "REQUEST.md").read_text(encoding="utf-8") == (
+    return (
         "Answer needed: CP-1, attempt 2\n"
         f"Previous answer: 1.response.md sha256 {digest} at\n"
         '  "input-1/1.response.md"\n'
@@ -266,6 +276,41 @@ def test_claude_second_attempt_request_asks_for_the_message_only(tmp_path: Path)
         "Feedback:\n"
         "- Page 2 of deal.pdf: mark the citation as read by OCR.\n"
     )
+
+
+@pytest.mark.parametrize("message", [ANSWER, "Done."])
+def test_claude_driver_second_attempt_asks_for_and_takes_the_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    folder = tmp_path.resolve()
+    request = _second_attempt(folder / "run")
+    logs = folder / "logs"
+    logs.mkdir(mode=0o700)
+    seen: list[str] = []
+
+    def spawn(argv: Sequence[str], *, cwd: Path, stdout: BinaryIO, **kwargs: object) -> Mock:
+        if list(argv) == ["claude", "auth", "status", "--json"]:
+            stdout.write(json.dumps(SUBSCRIPTION).encode())
+        else:
+            seen.append((cwd / "REQUEST.md").read_text(encoding="utf-8"))
+            trace = _jsonl(_init(cwd), _result(result=message))
+            stdout.write(trace.encode())
+        stdout.flush()
+        child = MagicMock(returncode=0)
+        child.poll.return_value = 0
+        return child
+
+    monkeypatch.setattr(host.subprocess, "Popen", Mock(side_effect=spawn))
+    driver = claude.ClaudeDriver(host.CodexRoute(MODEL, "medium", "default", 60), logs, set())
+
+    if message == "Done.":
+        with pytest.raises(ValueError, match="acknowledged"):
+            driver.call(request, retry=False)
+        assert not request.answer.exists()
+    else:
+        driver.call(request, retry=False)
+        assert request.answer.read_bytes() == ANSWER.encode()
+    assert seen == [_message_only_request()]
 
 
 def test_codex_second_attempt_request_is_unchanged(tmp_path: Path) -> None:
