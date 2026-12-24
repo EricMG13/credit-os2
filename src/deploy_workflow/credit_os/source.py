@@ -35,6 +35,7 @@ MONTHS = (
 )
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _PROJECTION_AUTHORITY = frozenset({"document_coverage", "grounding_review", "grounding_claims"})
+_FRONT_FIELD = re.compile(r"^([\w-]+):")
 
 
 def valid_date(text: str) -> bool:
@@ -327,10 +328,7 @@ def _leading_front_matter(
     if close is None:
         return None, 0
     # Keep line positions while excluding the raw assessment operands from the report view.
-    front_lines = [
-        "" if line.split(":", 1)[0].strip() in _PROJECTION_AUTHORITY else line
-        for line in raw_lines[first + 1 : close]
-    ]
+    front_lines = _public_front_matter(raw_lines[first + 1 : close])
     section: dict[str, Any] = {
         "heading": "Front matter",
         "level": 2,
@@ -349,6 +347,18 @@ def _leading_front_matter(
             }
         )
     return section, close + 1
+
+
+def _public_front_matter(lines: list[str]) -> list[str]:
+    visible = []
+    private = False
+    for line in lines:
+        if field := _FRONT_FIELD.match(line):
+            private = field[1] in _PROJECTION_AUTHORITY
+        elif line.split(":", 1)[0].strip() in _PROJECTION_AUTHORITY:
+            private = True
+        visible.append("" if private else line)
+    return visible
 
 
 def parse_source(text: str) -> list[dict[str, Any]]:

@@ -21,6 +21,7 @@ from deploy_workflow.intel.news_pack import is_news_pack_reserved
 from deploy_workflow.model.handoff import _PART_ERRORS, pages_with_status
 
 _LOG = logging.getLogger(__name__)
+ANALYSIS_APPLICABLE = "_analysis_applicable"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _OWNER_HOLD = {
     "blocked": "The owner marked this output blocked.",
@@ -109,7 +110,7 @@ class _Sources(Mapping[str, bytes]):
         if path.startswith("source-text/"):
             if path != relative or key in self.text_pins:
                 return None
-            return _converted_source(self.folder, key, _read_pin(self.folder, original))
+            return _converted_source(key, _read_pin(self.folder, original))
         raw = _read_input(self.folder, original.get("sha256"))
         if raw is None:
             return None
@@ -151,8 +152,8 @@ def _issuer_source(
     )
 
 
-def _converted_source(folder: Path, key: str, raw: bytes | None) -> bytes | None:
-    """The accepted conversion's header pins its original by hash. Use only a run-local copy."""
+def _converted_source(key: str, raw: bytes | None) -> bytes | None:
+    """For a converter output named directly by the request, use its verified source text."""
     text = _source_pages(raw)
     if text is None or not key.endswith(".jsonl"):
         return None
@@ -161,9 +162,7 @@ def _converted_source(folder: Path, key: str, raw: bytes | None) -> bytes | None
         rb"(?:Visible text|Text) of " + name + rb", sha256 ([0-9a-f]{64})\.",
         text.split(b"\n", 1)[0],
     )
-    if match is None or _read_input(folder, match[1].decode()) is None:
-        return None
-    return text
+    return text if match is not None else None
 
 
 def _source_pages(raw: bytes | None) -> bytes | None:
@@ -274,8 +273,12 @@ def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dic
 def _cp3_held(raw: bytes | None) -> bool:
     if raw is None:
         return False
-    text = raw.decode("utf-8")
-    if method_scripts.blocked(text):
+    try:
+        text = raw.decode("utf-8-sig")
+        if method_scripts.blocked(text):
+            return True
+        parsed = report_fields(parse_source(text), None)
+    except ValueError:
+        _LOG.warning("Run projection withheld for an unreadable CP-3 handoff")
         return True
-    parsed = report_fields(parse_source(text), None)
     return owner_hold(parsed["state"]["declared"]) is not None

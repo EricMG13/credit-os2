@@ -336,7 +336,7 @@ def _attach_analysis(
     directory: Path, store: dict[str, Any], run: dict[str, Any], delivered: dict[str, Any]
 ) -> None:
     try:
-        analysis = credit_snapshot.delivery_analysis(directory, delivered)
+        analysis = credit_snapshot.delivery_analysis(directory, delivered, mark_applicable=True)
     except (OSError, Refused):
         store.setdefault("issues", []).append(
             f"{directory.name}: analysis projection inputs changed before publication"

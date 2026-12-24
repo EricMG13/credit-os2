@@ -376,6 +376,7 @@ def _visible_scope(
         record.update(_report_metadata(workspace, record, key))
         record.pop("trust_inputs", None)
         record.pop("valuation_inputs", None)
+        record.pop(library.ANALYSIS_APPLICABLE, None)
         if not record["publicationVerified"]:
             record.pop("actionTreatment", None)
     if not show_costs:

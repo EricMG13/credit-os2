@@ -25,6 +25,7 @@ from urllib.parse import quote
 from zipimport import zipimporter
 
 from deploy_workflow import confidence, credit_snapshot, http_base, library_index, recommendation
+from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE
 from deploy_workflow.accounts import entitlements, store
 from deploy_workflow.accounts.store import PROFILE_TYPES
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -79,7 +80,7 @@ _RUN_FIELDS = (
     "issuerTerms",
     "forecastWithheld",
 )
-_PRIVATE_META = {"record", "hasCovenants"}
+_PRIVATE_META = {"record", "hasCovenants", ANALYSIS_APPLICABLE}
 _PROJECTED_ANALYSIS = ("trust_strip", "tranche_proposals")
 _MAX_CACHE_ENTRIES = 2048
 _CACHE_LOCK = threading.Lock()
@@ -465,7 +466,9 @@ def run_analysis_fields(record: Mapping[str, Any]) -> dict[str, object]:
 
 
 def has_projected_analysis(record: Mapping[str, Any]) -> bool:
-    return any(field in record for field in _PROJECTED_ANALYSIS)
+    return record.get(ANALYSIS_APPLICABLE) is True or any(
+        field in record for field in _PROJECTED_ANALYSIS
+    )
 
 
 def _stored_analysis_delivery(row: Mapping[str, Any]) -> Mapping[str, object] | None:
@@ -493,15 +496,13 @@ def refresh_run_analysis(root: Path, record: dict[str, Any], row: Mapping[str, A
     stored = _stored_analysis_delivery(row)
     if stored is None:
         return  # A legacy publication or fixture has no receipt-bound analysis.
-    fields = [field for field in _PROJECTED_ANALYSIS if field in record]
     for field in (*_PROJECTED_ANALYSIS, "trust_inputs", "valuation_inputs"):
         record.pop(field, None)
     if record.get("publicationVerified") is not True:
         return
     try:
         folder = _plain_analysis_run(root, row["folder"])
-        fresh = credit_snapshot.published_delivery_analysis(folder, stored)
-        record.update({field: fresh[field] for field in fields if field in fresh})
+        record.update(credit_snapshot.published_delivery_analysis(folder, stored))
     except (OSError, library_index.Refused, RecursionError) as error:
         _LOG.warning("Library: verified run analysis withheld (%s)", type(error).__name__)
 
@@ -520,6 +521,8 @@ def _card_metadata(ws: dict[str, Any], record: dict[str, Any], key: str) -> dict
     }
     if (secured := run_secured_leverage(ws, record, key)) is not None:
         meta["securedLeverage"] = secured
+    if record.get(ANALYSIS_APPLICABLE) is True:
+        meta[ANALYSIS_APPLICABLE] = True
     return meta
 
 

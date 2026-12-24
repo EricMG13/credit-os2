@@ -59,7 +59,7 @@ from deploy_workflow import library_index as li
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow import sector_rv_refresh as srv
-from deploy_workflow.analysis_projection import SealedInputs, project_analysis
+from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, SealedInputs, project_analysis
 from deploy_workflow.cp2_scorecard import (
     ASSESSMENTS,
     FACTORS,
@@ -2979,6 +2979,7 @@ def delivery_analysis(
     delivered: Mapping[str, object],
     *,
     completion: Mapping[str, object] | None = None,
+    mark_applicable: bool = False,
 ) -> dict[str, object]:
     """Read the same display fields when the verified run is published to the Library."""
     if completion is None:
@@ -2993,12 +2994,18 @@ def delivery_analysis(
         return {}
     identity = li.run_identity(run)
     workflow = _trusted_workflow(folder, completion, identity)
+    if isinstance(workflow, str):
+        return {}
+    market = mark_applicable and workflow.get("valuation_market") is not None
     sources = _workflow_sources(workflow)
     context = _context(folder, sources, identity)
-    if isinstance(workflow, str) or not isinstance(context, RunContext):
-        return {}
+    if not isinstance(context, RunContext):
+        return {ANALYSIS_APPLICABLE: True} if market else {}
     inputs = SealedInputs(folder, workflow, delivered, context)
-    return project_analysis(inputs, inputs.handoffs())
+    analysis = project_analysis(inputs, inputs.handoffs())
+    if mark_applicable and (analysis or market):
+        analysis[ANALYSIS_APPLICABLE] = True
+    return analysis
 
 
 def published_delivery_analysis(folder: Path, stored: Mapping[str, object]) -> dict[str, object]:
