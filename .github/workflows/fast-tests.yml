@@ -110,6 +110,7 @@ jobs:
               tests=(
                 tests/test_run11_production_projection.py
                 tests/test_projection_market.py tests/test_projection_trust.py
+                tests/test_projection_authority_scope.py
                 tests/test_ae1_primary_scoring_valuation_answer_key.py
                 tests/test_confidence.py tests/test_library_index.py
                 tests/test_library_db_routes.py tests/test_credit_snapshot_payload.py
@@ -122,6 +123,8 @@ jobs:
                 tests/test_pdf_source_text_and_driver.py
                 tests/test_qa_driver_retry.py
                 tests/test_cpos_launch_host.py
+                tests/test_run_fault_resume.py::test_end_to_end_resume_skips_accepted_modules_and_admits_library
+                tests/test_run_fault_resume.py::test_service_http_resume_preview_validation_and_idempotency
               )
               ;;
             *) exit 2 ;;
@@ -140,7 +143,7 @@ jobs:
           npm run typecheck
           npx --no-install prettier --check src/components/{TrustStrip,TrancheProposalRows}.tsx \
             src/pages/connected/publishedReport.ts src/pages/connected/report/overview/CallRow.tsx \
-            src/snapshot/{SnapshotApp.tsx,types.ts} scripts/iq-proof-p4-overview-snapshot.mjs
+            src/snapshot/{SnapshotApp.tsx,types.ts,snapshot.css} scripts/iq-proof-p4-overview-snapshot.mjs
           npx --no-install vitest run src/components/TrustStrip.test.tsx \
             src/pages/connected/report/overview/confidenceTile.answerKey.test.tsx \
             src/pages/connected/report/overview/DeskViewHero.test.tsx \
