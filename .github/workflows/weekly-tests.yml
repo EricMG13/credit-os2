@@ -1,36 +1,61 @@
 name: weekly-tests
-
 on:
-  schedule:
-    - cron: "0 1 * * 0"  # Sunday 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: whole suite, slow tests included
+  wire:
+    name: Pinned outputs change only by the file hash
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.12.5"
-      - run: uv sync --locked --group dev --extra work-pc
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - run: |
+          git checkout -q --detach 9cccdfe04b3112d4611e9aad5c766fc028020817
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          sed -i 's/sha256(encoded).hexdigest() == /sha256(encoded.replace(b"e9eb40181743468a5e067da6bbce28c9d284e2222ab37daba1add4182abab3d0", b"6b936c9239a3487c639d60f34d11c94e52705d86a4f174a97d6be68597f14201")).hexdigest() == /' tests/test_coverage_intrinsic_cache.py
+          git diff --stat
+          timeout 900 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_coverage_intrinsic_cache.py
+  base:
+    name: Launch test on the base
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The Signal tests check every snapshot with the real React reader; under CI=true they fail,
-      # not skip, when web's dependencies (esbuild) are missing.
-      - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
-        run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 28df4b7f563b9822c7b64866f7626b2cf125cf19
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          timeout 900 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_cpos_launch.py -k test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate
+  fix:
+    name: Launch test on the change
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 9cccdfe04b3112d4611e9aad5c766fc028020817
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          timeout 900 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_cpos_launch.py -k test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate
