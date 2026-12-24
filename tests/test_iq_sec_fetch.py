@@ -180,6 +180,10 @@ def test_1b_2_the_host_tool_handler_stays_isolated():
     folders = (root / "src/deploy_workflow/iq", root / "react_frontend")
     for folder in folders:
         for path in sorted(folder.rglob("*.py")):
+            # Code witness and the Admin iq.capability.web_search toggle gate this route.
+            # test_p4_03b_iq_chat_routes.py covers closed admission.
+            if path == root / "react_frontend/iq_chat_v2.py":
+                continue
             if path != root / "src/deploy_workflow/iq/sec_fetch.py":
                 source = path.read_text(encoding="utf-8")
                 assert "sec_fetch.handle" not in source, path

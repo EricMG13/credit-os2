@@ -96,7 +96,7 @@ def test_prepared_context_ceiling(
     owner = case.sessions["admin"][0].id
     with store.write() as db:
         base = chat.session(db, sid).context_bytes
-        prior = 142 + (base - 443 if old_tools else 0)
+        prior = 142 + (base - len(iq_chat.SYSTEM.encode("utf-8")) if old_tools else 0)
         legacy = chat.new_session(db, owner, _MODEL, context_bytes=prior, now=NOW)
         _, prior_answer = chat.add_turn(
             db, legacy, text="é" * 179, pins=(), raise_private=False, now=NOW

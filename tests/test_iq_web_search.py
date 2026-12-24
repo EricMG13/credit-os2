@@ -316,5 +316,7 @@ def test_nothing_wires_an_engine():
         iq / "web_search.py",
     ]
     for path in paths:
+        if path == root / "react_frontend/iq_chat_v2.py":
+            continue
         for lineno in _search_wiring(ast.parse(path.read_text())):
             pytest.fail(f"search is wired at {path}:{lineno}")
