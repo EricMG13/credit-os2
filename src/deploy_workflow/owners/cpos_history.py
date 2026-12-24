@@ -269,7 +269,7 @@ def _handoff_attempt_authority(
         raise SignalAuthorityRevoked(f"signal_authority_manifest_invalid: {mod_id}")
     resp_path = (folder / resp_rel).resolve()
     try:
-        rel_dir = resp_path.parent.relative_to(folder.resolve())
+        rel_dir = resp_path.parent.relative_to(folder.resolve()).as_posix()
     except ValueError as exc:
         raise SignalAuthorityRevoked(f"signal_authority_manifest_invalid: {mod_id}") from exc
     attempt = resp_path.name.removesuffix(".response.md")

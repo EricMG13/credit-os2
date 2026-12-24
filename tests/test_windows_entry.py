@@ -1,13 +1,13 @@
 """Read-only startup regressions using installations and workspaces with spaces."""
 
-from __future__ import annotations
-
+import errno
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import time
 import tomllib
 from codecs import BOM_UTF8
 from collections.abc import Iterator
@@ -16,7 +16,7 @@ from functools import partial
 from pathlib import Path
 from subprocess import CompletedProcess as Process
 from typing import cast
-from unittest.mock import MagicMock, Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -30,12 +30,16 @@ from react_frontend import windows_entry
 from tools.windows_runtime import derive_requirements
 from windows import bootstrap
 
+if sys.platform == "win32":
+    import _winapi
+
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = Path("releases/selected release")
 RUNTIME = Path("src/deploy_vii/runtime")
 REVISION = "a" * 40
 CORE = "pydantic_core/_pydantic_core.cp313-win_amd64.pyd"
 DIGEST = "b" * 64
+BUSY = "Credit OS may already be open. Use the open window, or close it and start again."
 _run = partial(subprocess.run, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
 
 
@@ -94,20 +98,66 @@ def _refused(home: Path, capability: str, result: Process[str] | None = None) ->
     return result
 
 
-@pytest.mark.parametrize("check", ["encoding", "exit"])
-def test_cmd_uses_explicit_isolated_interpreter(installation: Path, check: str) -> None:
-    command = (installation / "Start Credit OS.cmd").read_text(encoding="utf-8")
-    if check == "encoding":
-        assert command.index("chcp 65001 >nul") < command.index('< "%~dp0python-path.txt"')
-        return
-    if sys.platform == "win32":
-        cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
-        env = dict(os.environ, TEMP=str(installation), ERRORLEVEL="0")
-        result = _run([str(cmd), "/d", "/c", "Start Credit OS.cmd"], cwd=installation, env=env)
-        _refused(installation, "active pair", result)
+def test_installed_command_source() -> None:
+    cmd = (ROOT / "windows/Start Credit OS.cmd").read_bytes()
+    assert cmd.endswith(b"\r\n") and cmd.count(b"\r\n") == cmd.count(b"\n") == cmd.count(b"\r")
+    assert b"powershell" not in cmd.lower()
+
+
+def test_unexpected_entry_exception(installation: Path) -> None:
+    entry = installation / RELEASE / "react_frontend/windows_entry.py"
+    result = _run([sys.executable, "-I", "-B", str(entry)], input="{}", stdin=None)
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "Traceback (" in result.stderr and "KeyError: 'pair'" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires cmd.exe and NTFS")
+@pytest.mark.parametrize("case", ["utf-8", "utf-8-sig", "held", "missing"])
+def test_installed_command(installation: Path, case: str) -> None:
+    cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+    env = dict(os.environ, TEMP=str(installation), ERRORLEVEL="0")
+    path_file, log = (installation / name for name in ("python-path.txt", "credit-os-start.log"))
+    interpreter = Path(sys.executable)
+    holder = None
+    try:
+        if case.startswith("utf-"):
+            junction = installation / "café"
+            _winapi.CreateJunction(sys.prefix, str(junction))
+            interpreter = junction / interpreter.relative_to(sys.prefix)
+            path_file.write_text(f"{interpreter}\n", encoding=case)
+        elif case == "held":
+            hold = r'(echo held>&2&echo ready>ready&pause >nul) 2>"%TEMP%\credit-os-start.log"'
+            holder = subprocess.Popen(
+                f'"{cmd}" /d /q /s /c "{hold}"', cwd=installation, env=env, stdin=subprocess.PIPE
+            )
+            deadline = time.monotonic() + 5
+            while not (installation / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert (installation / "ready").exists() and holder.poll() is None
+        else:
+            path_file.unlink()
+        reason = {"held": BUSY, "missing": "managed interpreter"}.get(case)
+        command = f'"{cmd}" /d /s /c ""Start Credit OS.cmd""'
+        result = _run(command, cwd=installation, env=env)
+        _refused(installation, reason or "active pair", result)
+        assert str(interpreter) not in result.stdout and result.stderr == ""
+    finally:
+        if holder is not None:
+            holder.kill()
+            assert holder.stdin is not None
+            holder.stdin.close()
+            holder.wait(timeout=5)
+    logged = log.read_bytes()
+    if case == "held":
+        assert logged == b"held\r\n"
+    elif case.startswith("utf-"):
         assert "credit-os-start.log" in result.stdout
-    launch = '"!interpreter!" -I -B "!bootstrap!"'
-    assert f'{launch} 2>"!log!"\nif errorlevel' in command
+        assert b"StartRefused:" in logged and b"FileNotFoundError:" in logged
+    else:
+        assert logged == (
+            b"The managed interpreter is missing or invalid. "
+            b"Restore the interpreter configuration.\r\n"
+        )
 
 
 @pytest.mark.parametrize(
@@ -156,29 +206,35 @@ def test_invalid_configuration_refuses(
 
 @pytest.mark.parametrize(
     ("preflight", "available"),
-    [(None, False), (False, True), (True, True), (True, False), (True, None)],
+    [(None, False), (False, True), (True, True), (True, False), (True, "env"), (True, "folder")],
 )
 def test_copilot_preflight_handoff(
     installation: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     preflight: bool | None,
-    available: bool | None,
+    available: bool | str,
 ) -> None:
-    launch = cast(windows_entry._Settings, bootstrap._read_settings(installation))
+    config = {"settings": bootstrap._read_settings(installation), "pair": _pair(DIGEST)}
+    launch = cast(windows_entry._Launch, config)
+    settings = launch["settings"]
     if preflight is not None:
-        launch["copilot_preflight"] = preflight
+        settings["copilot_preflight"] = preflight
     models = {"gpt": frozenset({"fast"})} if available else {}
     query, serve = Mock(return_value=models), Mock()
     monkeypatch.setattr(frontend_main, "_seat_models", query)
     monkeypatch.setattr(react_frontend, "serve", serve)
     monkeypatch.setattr(os, "environ", {})
-    monkeypatch.setattr(socket, "socket", MagicMock())
     release = installation / RELEASE
-    if available is None:
-        monkeypatch.setenv("CREDIT_OS_ENTRA_TENANT", "retired")
-        with pytest.raises(windows_entry.StartRefused, match="configured service"):
+    settings["workspace_root"] = str(release)
+    if isinstance(available, str):
+        if available == "env":
+            monkeypatch.setenv("CREDIT_OS_ENTRA_TENANT", "retired")
+        else:
+            settings["accounts_directory"] = str(release / "accounts")
+        with pytest.raises(windows_entry.StartRefused, match="configured service") as exc:
             windows_entry._serve(release, launch)
+        assert ("inside the shared folder" in str(exc.value.__cause__)) == (available == "folder")
         query.assert_not_called()
         serve.assert_not_called()
         return
@@ -187,24 +243,33 @@ def test_copilot_preflight_handoff(
     notice = "Copilot could not be verified. Offline review is available without Submit.\n"
     assert capsys.readouterr().out == (notice if preflight and not available else "")
     serve.assert_called_once_with(
-        installation / "workspace",
+        release,
         web=release / "web/dist",
         port=8765,
         copilot_models=models if preflight else {},
         accounts_dir=installation / "accounts",
         sign_in=True,
         offline_start=not preflight,
+        listener=ANY,
     )
 
 
-def test_occupied_port(installation: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os, "environ", {})
-    settings = cast(windows_entry._Settings, bootstrap._read_settings(installation))
-    match = r"^Credit OS may already be open\. Use the open window, or close it and start again\.$"
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        settings["port"] = listener.getsockname()[1]
-        with pytest.raises(windows_entry.StartRefused, match=match):
-            windows_entry._serve(installation / RELEASE, settings)
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_occupied_port(host: str) -> None:
+    with (
+        socket.create_server((host, 0)) as listener,
+        pytest.raises(windows_entry.StartRefused) as exc,
+    ):
+        windows_entry._listen(listener.getsockname()[1])
+    assert str(exc.value) == BUSY
+
+
+def test_reserved_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = PermissionError(errno.EACCES, "reserved")
+    monkeypatch.setattr(socket.socket, "bind", Mock(side_effect=error))
+    with pytest.raises(windows_entry.StartRefused, match="configured port is not available") as exc:
+        windows_entry._listen(8765)
+    assert exc.value.__cause__ is error
 
 
 @pytest.mark.parametrize("change", ["revision", "manifest", "requirement", "schema", "interpreter"])
@@ -232,6 +297,7 @@ def test_candidate_refusals(installation: Path, change: str) -> None:
     elif change == "schema":
         project.write_text(original.replace("accounts = 4", "accounts = 5"), encoding="utf-8")
     result = _refused(installation, capability)
+    assert "StartRefused:" in result.stderr and capability in result.stderr
     if change in {"requirement", "schema"}:
         assert "Traceback (" in result.stderr and "RuntimeContractError:" in result.stderr
 

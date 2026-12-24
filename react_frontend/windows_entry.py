@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
 import sys
 import traceback
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
@@ -115,67 +117,87 @@ def set_child_environment(root: Path, ocr: dict[str, str]) -> None:
             os.environ.pop(name, None)
 
 
-def _require_free_port(port: int) -> None:
+def _listen(port: int) -> socket.socket:
     try:
+        # Winsock can otherwise let loopback share an existing wildcard listener's port.
         with socket.socket() as probe:
-            probe.bind(("127.0.0.1", port))
+            probe.bind(("", port))
+        with ExitStack() as sockets:
+            listener = sockets.enter_context(socket.socket())
+            if sys.platform == "win32":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+            sockets.pop_all()
+            return listener
     except OSError as error:
-        busy = "Credit OS may already be open. Use the open window, or close it and start again."
-        raise StartRefused(busy) from error
+        if error.errno in (errno.EADDRINUSE, 10048):  # WSAEADDRINUSE
+            raise StartRefused(
+                "Credit OS may already be open. Use the open window, or close it and start again."
+            ) from error
+        raise StartRefused(
+            "The configured port is not available. Ask the installation maintainer to check it."
+        ) from error
 
 
-def _serve(root: Path, settings: _Settings) -> None:
+def _serve(root: Path, launch: _Launch) -> None:
     from sqlite3 import Error as SqliteError
 
-    from react_frontend import _server_settings, serve
-    from react_frontend.__main__ import _seat_models
-
-    accounts_dir = Path(settings["accounts_directory"])
+    settings = launch["settings"]
     port = settings.get("port", 8765)
-    copilot_preflight = settings.get("copilot_preflight", False)
-    _require_free_port(port)
-    set_child_environment(root, settings.get("ocr", {}))
+    listener = _listen(port)
     try:
-        _server_settings(os.environ, accounts_dir, None, sign_in=True)
-        models = _seat_models() if copilot_preflight else {}
-        if copilot_preflight and not models:
+        set_child_environment(root, settings.get("ocr", {}))
+        from react_frontend import _check_accounts_folder, _server_settings, serve
+        from react_frontend.__main__ import _seat_models
+
+        workspace = Path(settings["workspace_root"])
+        accounts = Path(settings["accounts_directory"])
+        folder, _ = _server_settings(os.environ, accounts, None, sign_in=True)
+        _check_accounts_folder(workspace, folder)
+        preflight = settings.get("copilot_preflight", False)
+        models = _seat_models() if preflight else {}
+        if preflight and not models:
             notice = "Copilot could not be verified. Offline review is available without Submit."
             print(notice, flush=True)
         serve(
-            Path(settings["workspace_root"]),
+            workspace,
             web=root / "web/dist",
             port=port,
             copilot_models=models,
-            accounts_dir=accounts_dir,
+            accounts_dir=accounts,
             sign_in=True,
-            offline_start=not copilot_preflight,
+            offline_start=not preflight,
+            listener=listener,
         )
     except (OSError, ValueError, SqliteError) as error:
         raise StartRefused(
             "The application could not open its configured service. "
             "Ask the installation maintainer to check the service settings."
         ) from error
+    finally:
+        listener.close()
 
 
 def main() -> int:
-    if not (sys.flags.isolated and sys.dont_write_bytecode):
-        print("Python isolation is required. Start Credit OS from the installed command.")
-        return 2
-    root = Path(__file__).resolve().parents[1]
-    sys.path[:0] = [str(root / "src"), str(root)]
     try:
-        launch = cast(_Launch, json.load(sys.stdin.buffer))
-    except (OSError, ValueError, RecursionError):
-        print("The launch request is unreadable. Start Credit OS from the installed command.")
-        return 2
-    try:
+        if not (sys.flags.isolated and sys.dont_write_bytecode):
+            raise StartRefused(
+                "Python isolation is required. Start Credit OS from the installed command."
+            )
+        root = Path(__file__).resolve().parents[1]
+        sys.path[:0] = [str(root / "src"), str(root)]
+        try:
+            launch = cast(_Launch, json.load(sys.stdin.buffer))
+        except (OSError, ValueError, RecursionError) as error:
+            reason = "The launch request is unreadable. Start Credit OS from the installed command."
+            raise StartRefused(reason) from error
         require_runtime(_read_runtime(root, launch), root)
         require_ui(root)
-        _serve(root, launch["settings"])
+        _serve(root, launch)
     except StartRefused as error:
-        print(error)
-        if error.__cause__ is not None:
-            traceback.print_exception(error.__cause__, file=sys.stderr)
+        print(error, flush=True)
+        traceback.print_exception(error, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 0

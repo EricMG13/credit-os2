@@ -25,10 +25,12 @@ def workspace() -> Iterator[Path]:
 
 
 def _tree(root: Path) -> dict[Path, bytes | None]:
-    return {
-        path.relative_to(root): path.read_bytes() if path.is_file() else None
-        for path in root.rglob("*")
-    }
+    lock = Path("_engine/watcher.lock")
+    tree: dict[Path, bytes | None] = {}
+    for path in root.rglob("*"):
+        name = path.relative_to(root)
+        tree[name] = path.read_bytes() if name != lock and path.is_file() else None
+    return tree
 
 
 def test_northbridge_review_and_offline_submit_refusal(workspace: Path) -> None:

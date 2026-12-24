@@ -8,12 +8,14 @@ import json
 import logging
 import os
 import re
+import socket
 import sqlite3
 import sys
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
@@ -1203,6 +1205,25 @@ class Server(service._Server):
     accounts: Path | None = None
     unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
 
+    def __init__(
+        self,
+        address: tuple[str, int],
+        handler: type[BaseHTTPRequestHandler],
+        listener: socket.socket | None = None,
+    ) -> None:
+        self._listener = listener
+        super().__init__(address, handler)
+
+    def server_bind(self) -> None:
+        if self._listener is None:
+            super().server_bind()
+            return
+        self.socket.close()
+        self.socket = self._listener
+        self.server_address = self.socket.getsockname()
+        host, self.server_port = self.server_address[:2]
+        self.server_name = socket.getfqdn(str(host))
+
 
 def _is_inside(folder: Path, root: Path) -> bool:
     """Whether ``folder`` is ``root`` or under it by file identity (a case variant or an alias of
@@ -1230,8 +1251,8 @@ def _same_file(path: Path, root: Path) -> bool:
         return False
 
 
-def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
-    """Resolve and open the selected account store, preserving its startup refusals."""
+def _check_accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
+    """Resolve the selected account folder and check its location without opening a store."""
     if accounts_dir is None:
         return None
     if not accounts_dir.is_absolute():  # before resolving: the store's own refusal, first
@@ -1245,7 +1266,14 @@ def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
         or _is_inside(folder, root)
     ):
         raise ValueError("the account store's folder must not be inside the shared folder")
-    account_store.open_db(folder).close()
+    return folder
+
+
+def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
+    """Resolve and open the selected account store, preserving its startup refusals."""
+    folder = _check_accounts_folder(root, accounts_dir)
+    if folder is not None:
+        account_store.open_db(folder).close()
     return folder
 
 
@@ -1574,6 +1602,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     accounts_dir: Path | None = None,
     local_user: str | None = None,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
+    listener: socket.socket | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
 
@@ -1649,7 +1678,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         handler.accounts = accounts
         handler.local_user_id = local_account.id if local_account is not None else None
         handler.auth_routes = auth
-        with Server(("127.0.0.1", port), handler) as server:
+        with Server(("127.0.0.1", port), handler, listener) as server:
             _apply_https_origin(server, https_origin)
             server.scheduler, server.signal, server.accounts = scheduler, hosted, accounts
             server.standing = standing_portfolios.Desk(
@@ -1699,6 +1728,7 @@ def serve(  # noqa: PLR0913 - match the server options
     accounts_dir: Path | None = None,
     local_user: str | None = None,
     offline_start: bool = False,
+    listener: socket.socket | None = None,
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
     its loop (started once the server is bound, stopped and joined on the way out). OSError
@@ -1732,6 +1762,7 @@ def serve(  # noqa: PLR0913 - match the server options
             accounts_dir=accounts_dir,
             local_user=local_user,
             _front_build=front_build,
+            listener=listener,
         ) as server,
         signal_host.running(None if offline_start else server.signal),
     ):

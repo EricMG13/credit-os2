@@ -1,17 +1,7 @@
 """Stable, standard-library entry installed beside the installation settings.
 
-The updater publishes active-pair.json after verification and compatibility checks.
-Its UTF-8 JSON object has exactly these unique members:
-- version: integer ACTIVE_PAIR_VERSION.
-- release_folder: a directory name under releases, using ASCII letters, digits, spaces,
-  underscores, hyphens and dots. It starts with a letter or digit and ends without a space or dot.
-- source_revision: full Git revision, 40 lowercase hexadecimal characters.
-- archive_sha256: verified release archive digest, 64 lowercase hexadecimal characters.
-- runtime_identity: S1 canonical runtime manifest identity, 64 lowercase hex characters.
-- interpreter: absolute path to the managed interpreter in python-path.txt.
+The updater verifies compatibility before publishing the external UTF-8 active-pair.json marker.
 """
-
-from __future__ import annotations
 
 import json
 import os
@@ -132,32 +122,27 @@ def _entry(home: Path, folder: str) -> Path:
 
 
 def main() -> int:
-    if not (sys.flags.isolated and sys.dont_write_bytecode):
-        print("Python isolation is required. Start Credit OS from the installed command.")
-        return 2
     try:
+        if not (sys.flags.isolated and sys.dont_write_bytecode):
+            message = "Python isolation is required. Start Credit OS from the installed command."
+            raise StartRefused(message)
         home = Path(__file__).resolve().parent
         settings = _read_settings(home)
         marker = read_pair(home)
         interpreter = _interpreter(home, marker)
         entry = _entry(home, cast(str, marker["release_folder"]))
-        result = subprocess.run(
+        return subprocess.run(
             [str(interpreter), "-I", "-B", str(entry)],
             input=json.dumps({"settings": settings, "pair": marker}).encode("ascii"),
             cwd=entry.parents[1],
             check=False,
-        )
+        ).returncode
     except StartRefused as error:
-        print(error)
-        if error.__cause__ is not None:
-            traceback.print_exception(error.__cause__, file=sys.stderr)
-        return 2
-    except OSError:
-        print("The release entry could not start. Ask the maintainer to check the managed Python.")
+        print(error, flush=True)
+        traceback.print_exception(error, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 0
-    return result.returncode
 
 
 if __name__ == "__main__":
