@@ -1,0 +1,223 @@
+"""Dated, issuer-bound market input for deterministic delivery valuation."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Mapping
+from datetime import date
+from decimal import Decimal
+from typing import Annotated, Literal, NoReturn, Self
+
+from pydantic import BeforeValidator, Field, StringConstraints, ValidationError, model_validator
+
+from deploy_vii.context import RunContext, effective_deal_stage
+from deploy_vii.contracts import Contract
+from deploy_workflow.cp2_scorecard import ScorecardError, parse_scorecard
+from deploy_workflow.prose_checks import ISO_4217
+from deploy_workflow.recommendation import cohort_instrument_proposal, credit_score_summary
+from deploy_workflow.valuation_engine import (
+    AssetClass,
+    CohortProposalDto,
+    InstrumentDto,
+    PrimaryTalkRangeDto,
+    RatingBucket,
+    SpreadMeasure,
+    ValuationResultDto,
+    build_peer_cohort,
+    value_instrument,
+)
+
+VALUATION_MARKET_FILENAME = "valuation-market.json"
+_MAX_BYTES = 1 << 20
+_PLAIN_DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+_MEASURES = {"loan": {"loan_margin", "discount_margin"}, "bond": {"oas", "z_spread"}}
+_LOG = logging.getLogger(__name__)
+
+
+def _decimal(value: object) -> Decimal:
+    if not isinstance(value, str) or len(value) > 40 or not _PLAIN_DECIMAL.fullmatch(value):
+        raise ValueError("expected a plain decimal string")
+    number = Decimal(value)
+    if len(number.as_tuple().digits) > 38:
+        raise ValueError("more than 38 decimal digits")
+    return number
+
+
+def _observation_date(value: object) -> date:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise ValueError("expected an observation date in YYYY-MM-DD form")
+    return date.fromisoformat(value)
+
+
+_Amount = Annotated[Decimal, BeforeValidator(_decimal)]
+_Positive = Annotated[_Amount, Field(gt=0)]
+_IssuerId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=128)]
+_InstrumentId = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$", max_length=128)
+]
+_Seniority = Literal["first_lien", "second_lien", "senior_secured", "senior_unsecured"]
+_TenorBand = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]?y$")]
+
+
+class _Talk(Contract):
+    tight_spread_bps: _Amount
+    wide_spread_bps: _Amount
+    price_high: _Positive
+    price_low: _Positive
+    tenor_years: _Positive
+
+    @model_validator(mode="after")
+    def ordered_endpoints(self) -> Self:
+        if self.tight_spread_bps > self.wide_spread_bps or self.price_low > self.price_high:
+            raise ValueError("price talk endpoints are out of order")
+        return self
+
+
+class _Tranche(Contract):
+    issuer_id: _IssuerId
+    instrument_id: _InstrumentId
+    currency: str
+    rating_bucket: RatingBucket
+    seniority_bucket: _Seniority
+    asset_class: AssetClass
+    spread_measure: SpreadMeasure
+    tenor_band: _TenorBand
+    spread_bps: _Amount | None = None
+    price: _Positive | None = None
+    tenor_years: _Positive | None = None
+    outstanding_face_usd: _Positive | None = None
+    isin: _InstrumentId | None = None
+    figi: _InstrumentId | None = None
+
+    @model_validator(mode="after")
+    def comparable_dimensions(self) -> Self:
+        if self.currency not in ISO_4217 or self.spread_measure not in _MEASURES[self.asset_class]:
+            raise ValueError("invalid currency or asset-class spread measure")
+        return self
+
+    def instrument(self) -> InstrumentDto:
+        # Contract parsing has already converted the wire's exact strings to Decimals.
+        return InstrumentDto(**self.model_dump(exclude={"primary_talk"}))
+
+
+class _Subject(_Tranche):
+    primary_talk: _Talk | None = None
+
+    @model_validator(mode="after")
+    def talk_basis(self) -> Self:
+        talk = self.primary_talk
+        if talk is not None and (
+            talk.tenor_years != self.tenor_years or self.spread_measure == "loan_margin"
+        ):
+            raise ValueError("price talk must match the tranche tenor and use DM or a bond measure")
+        return self
+
+
+class ValuationMarket(Contract):
+    """One explicitly sourced observation date applies to every row in the extract."""
+
+    schema_version: Literal["valuation-market/1"] = Field(alias="schema")
+    issuer_id: _IssuerId
+    observation_date: Annotated[date, BeforeValidator(_observation_date)]
+    source: str = Field(min_length=1, max_length=240)
+    subjects: list[_Subject] = Field(min_length=1, max_length=50)
+    peers: list[_Tranche] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def identity_and_provenance(self) -> Self:
+        if not self.source.isprintable() or self.source.strip() != self.source:
+            raise ValueError("expected explicit, single-line observation provenance")
+        if any(row.issuer_id != self.issuer_id for row in self.subjects) or any(
+            row.issuer_id == self.issuer_id for row in self.peers
+        ):
+            raise ValueError("subject and peer issuer identities overlap or do not match")
+        ids = [row.instrument_id for row in (*self.subjects, *self.peers)]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate instrument ID")
+        return self
+
+
+def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return fields
+
+
+def _invalid_constant(_: str) -> NoReturn:
+    raise ValueError("non-finite JSON constant")
+
+
+def load_valuation_market(raw: bytes, context: RunContext) -> ValuationMarket:
+    """Read the selected extract using the verified issuer and the run's earliest date ceiling."""
+    if len(raw) > _MAX_BYTES:
+        raise ValueError("valuation-market.json exceeds 1 MiB")
+    try:
+        data: object = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_unique_keys, parse_constant=_invalid_constant
+        )
+    except (ValueError, RecursionError) as error:
+        raise ValueError("valuation-market.json is not strict UTF-8 JSON") from error
+    try:
+        market = ValuationMarket.model_validate(data)
+    except ValidationError as error:
+        raise ValueError("valuation-market.json does not match valuation-market/1") from error
+    if market.issuer_id != context.identity.issuer_id:
+        raise ValueError("valuation-market.json belongs to a different issuer")
+    cutoff = context.run.cutoff or context.run.as_of
+    ceiling = min(date.fromisoformat(context.run.as_of), date.fromisoformat(cutoff))
+    if market.observation_date > ceiling:
+        raise ValueError("valuation-market.json is later than the run as-of date or cutoff")
+    return market
+
+
+def _value_subject(
+    row: _Subject, peers: list[InstrumentDto], *, on_talk: bool
+) -> ValuationResultDto:
+    if row.tenor_years is None:
+        return ValuationResultDto(row.instrument_id, "Withheld", withheld_reason="Missing Tenor")
+    subject = row.instrument()
+    raw_talk = row.primary_talk if on_talk else None
+    talk = PrimaryTalkRangeDto(**raw_talk.model_dump()) if raw_talk is not None else None
+    return value_instrument(subject, build_peer_cohort(subject, peers), talk)
+
+
+def valuation_projection(
+    context: RunContext, handoffs: Mapping[str, bytes], market_raw: bytes | None
+) -> list[CohortProposalDto] | None:
+    """Use sealed inputs after the caller applies the CP-3 instrument hold, if any."""
+    cp2 = handoffs.get("CP-2")
+    if market_raw is None or cp2 is None:
+        return None
+    try:
+        market = load_valuation_market(market_raw, context)
+    except ValueError as error:
+        # A malformed authority withholds the projection while other delivery remains valid.
+        _LOG.warning("Valuation projection withheld for %s: %s", context.identity.issuer_id, error)
+        return None
+    try:
+        scorecard = parse_scorecard(cp2.decode("utf-8"))
+    except (ScorecardError, UnicodeDecodeError):
+        _LOG.warning(
+            "Valuation projection withheld for %s: invalid CP-2 scorecard",
+            context.identity.issuer_id,
+        )
+        return None
+    if scorecard is None:
+        return None
+    credit = credit_score_summary(scorecard)
+    peers = [
+        row.instrument()
+        for row in market.peers
+        if row.tenor_years is not None and row.outstanding_face_usd is not None
+    ]
+    on_talk = context.run.run_type == "primary" and effective_deal_stage(context.run) in {
+        "pre_launch",
+        "marketed",
+    }
+    return [
+        cohort_instrument_proposal(credit, _value_subject(row, peers, on_talk=on_talk))
+        for row in market.subjects
+    ]

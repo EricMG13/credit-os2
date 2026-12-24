@@ -2269,6 +2269,7 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
         and prepared.plan.prior == old_plan.prior
         and prepared.plan.prior_runs == old_plan.prior_runs
         and prepared.plan.overflow_count == old_plan.overflow_count
+        and prepared.plan.valuation_market == old_plan.valuation_market
         and {k: v.sha256 for k, v in prepared.plan.sources.items()}
         == {k: v.sha256 for k, v in old_plan.sources.items()}
         and {k: v.sha256 for k, v in prepared.plan.instructions.items()}

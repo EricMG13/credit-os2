@@ -363,6 +363,7 @@ from deploy_workflow.portfolio_workbook import check as portfolio_check
 from deploy_workflow.portfolio_workbook import instructions as portfolio_instructions
 from deploy_workflow.portfolio_workbook import readiness_lines as portfolio_lines
 from deploy_workflow.pptx_text import pptx_slides
+from deploy_workflow.projection_market import VALUATION_MARKET_FILENAME, load_valuation_market
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -402,7 +403,7 @@ from deploy_workflow.storage_core.caps import (
     admitted_run_ceiling,
     new_run_cap,
 )
-from deploy_workflow.workflow import _put
+from deploy_workflow.workflow import _put, _put_inside
 
 log = logging.getLogger(__name__)
 # Names moved to the cpos_launch_* modules that callers and tests still import from here. Patch
@@ -784,8 +785,7 @@ def _has_readable_text(pages: Sequence[str]) -> bool:
 
 
 def _folder_entries(folder: Path) -> list[Path]:
-    """Everything under ``folder`` in name order. Refuses, naming each, any entry whose resolved
-    path leaves the resolved ``folder``, whether or not the launcher would read it."""
+    """Issuer document candidates in name order, after checking all entries for outward links."""
     root = Path(os.path.realpath(folder))
     entries = sorted(folder.rglob("*"))
     if outside := [
@@ -797,7 +797,14 @@ def _folder_entries(folder: Path) -> list[Path]:
             f"--sources: {', '.join(outside)}: a link leads outside the sources folder; remove "
             "the link, or put a copy of what it points to in the folder"
         )
-    return entries
+    market = folder / VALUATION_MARKET_FILENAME
+    market_exists = market.is_file()
+    return [
+        path
+        for path in entries
+        if path.name.casefold() != VALUATION_MARKET_FILENAME
+        and not (market_exists and path.is_file() and path.samefile(market))
+    ]
 
 
 def _refuse_news_pack_alias(path: Path, canonical_pack: Path) -> None:
@@ -965,6 +972,36 @@ def _issuer_files(
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
+
+
+def _valuation_market_pin(
+    folder: Path,
+    directory: Path,
+    settings: RunContext,
+    held: HandoffPlan | None,
+    converted: dict[str, bytes],
+) -> HandoffInput | None:
+    name = VALUATION_MARKET_FILENAME
+    expected = held.valuation_market if held is not None else None
+    # Directory entries preserve the exact spelling even on case-insensitive filesystems.
+    if not any(entry.name == name for entry in folder.iterdir()):
+        if expected is not None:
+            raise LaunchRefused(f"--sources: {name} is missing from this run's source folder")
+        return None
+    try:
+        raw = read_inside(folder, name)
+        digest = _sha(raw)
+        pin = HandoffInput(path=f"inputs/{digest}", sha256=digest)
+        if held is not None:
+            if pin != expected:
+                raise ValueError(f"{name} changed since this run started; choose a new --out")
+            read_pinned(directory, pin.path, pin.sha256)
+        else:
+            load_valuation_market(raw, settings)
+            converted[pin.path] = raw
+    except (OSError, ValueError) as error:
+        raise LaunchRefused(f"--sources: cannot pin {name}: {error}") from error
+    return pin
 
 
 def _source_text_pins(
@@ -2484,13 +2521,17 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     earlier: Mapping[str, bytes],
     staged_rv: Mapping[str, bytes],
     texts: Mapping[str, bytes],
+    valuation_market: HandoffInput | None,
     held: HandoffPlan | None,
     sector_rv: srv.SectorRvCheck,
     pdf_text: set[str],
 ) -> None:
+    market_path = valuation_market.path if valuation_market is not None else None
     for relative, content in (*converted.items(), *earlier.items(), *staged_rv.items()):
         if relative in pdf_text:
             _put_source_text(directory, relative, content, restore_pinned=held is not None)
+        elif relative == market_path:
+            _put_inside(directory, relative, content)
         else:
             _put(directory / relative, content)
     for module, text in texts.items():
@@ -2775,6 +2816,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         unpinned_pdfs=unpinned_pdfs,
         pinned_pdfs=pinned_pdfs or {},
     )
+    valuation_market = _valuation_market_pin(folder, directory, settings, held, converted)
     if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
         _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
@@ -2940,6 +2982,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     request = HandoffPlan(
         run=run,
         source_text_pins=_source_text_pins(pinned, converted, held),
+        valuation_market=valuation_market,
         sources={
             **own_sources,
             **{
@@ -3027,6 +3070,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         earlier=earlier,
         staged_rv=staged_rv,
         texts=texts,
+        valuation_market=valuation_market,
         held=held,
         sector_rv=sector_rv,
         pdf_text={pin.path for pin in request.source_text_pins.values()},
