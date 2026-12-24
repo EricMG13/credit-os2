@@ -220,6 +220,8 @@ def handle_deal_entitlements_post(
         return 403, {"error": "forbidden"}
     try:
         issuer = _text(_text(payload.get("issuer_id")).removeprefix("id:"))
+        if issuer.startswith("id:"):
+            raise ValueError("invalid issuer_id")
         user_id = _user_id(payload.get("user_id"))
         clearance = _clearance(payload["clearance"])
         reason = _text(payload.get("reason"))

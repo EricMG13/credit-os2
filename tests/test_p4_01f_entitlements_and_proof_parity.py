@@ -10,6 +10,7 @@ import pytest
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import Account, write_transaction
+from deploy_workflow.http_base import Reply
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import notes, runtime
 from deploy_workflow.iq.inputs import RunRef
@@ -128,6 +129,12 @@ def test_bare_grant_takes_precedence_for_snapshot_access(stores: note_cases._Sto
     )
     _grant(stores.host, "id:acme", "owner")
     assert entitlements.can_write_private(stores.host, revision, _READER.id)
+    padded = replace(revision, issuer_id=" id: acme ")
+    assert entitlements.can_read_private(stores.host, padded, _READER.id)
+    assert entitlements.can_write_private(stores.host, padded, _READER.id)
+    malformed = replace(revision, issuer_id="id:id:acme")
+    assert not entitlements.can_read_private(stores.host, malformed, _READER.id)
+    assert not entitlements.can_write_private(stores.host, malformed, _READER.id)
     _grant(stores.host, "acme", "private_read")
     grant = entitlements.get_entitlement_for_issuer(stores.host, "id:acme", _READER.id)
     assert grant == DealEntitlementDto("acme", _READER.id, "private_read", _ADMIN.id, _AT)
@@ -136,6 +143,60 @@ def test_bare_grant_takes_precedence_for_snapshot_access(stores: note_cases._Sto
     _grant(stores.host, "id:", "owner")
     for issuer_id in ("", "id:", "id:   "):
         assert entitlements.get_entitlement_for_issuer(stores.host, issuer_id, _READER.id) is None
+
+
+def test_double_prefixed_issuer_denies_private_note(stores: note_cases._Stores) -> None:
+    issuer = "id:id:acme"
+    issuers = ("acme", issuer)
+    note_id = note_cases._new_draft(stores.iq, label="private", issuers=issuers)
+    note_cases._publish(stores, note_id)
+    _grant(stores.host, "acme", "private_read")
+    _grant(stores.host, "id:acme", "owner")
+
+    note_stores = routes_notes.NoteStores(stores.iq, stores.host)
+    with pytest.raises(Reply) as denied:
+        routes_notes.handle_note_get(_READER, note_id, stores=note_stores)
+    assert (denied.value.status, denied.value.body) == (403, {"error": "forbidden"})
+    assert routes_notes.handle_notes_list_get(_READER, stores=note_stores) == (200, {"notes": []})
+    assert entitlements.get_entitlement_for_issuer(stores.host, issuer, _READER.id) is None
+    edition = routes_notes._read_edition(stores.iq, note_id)
+    assert not notes._can_read(stores.host, edition.note, edition.version, _READER.id)
+    assert not library._may_read_edition(stores.host, "private", issuers, _OWNER.id, _READER.id)
+
+
+def test_double_prefixed_issuer_denies_private_evidence(
+    tmp_path: Path, stores: note_cases._Stores
+) -> None:
+    _grant(stores.host, "acme", "private_read")
+    _grant(stores.host, "id:acme", "owner")
+    issuer = "id:id:acme"
+    ref = RunRef("private-run", issuer, "Acme", None, None, "a" * 64, None, "private")
+    layout = Layout(tmp_path / "shared")
+    host = tmp_path / "host"
+    # Library issuer keys add a prefix to the stored ID.
+    assert routes_notes._evidence_ref((ref,), f"id:{issuer}", _READER.id, layout, host) is None
+
+
+def test_admin_rejects_double_prefix_without_writing(
+    tmp_path: Path, stores: note_cases._Stores
+) -> None:
+    _grant(stores.host, "acme", "private_read")
+    _grant(stores.host, "id:acme", "owner")
+    select = "SELECT * FROM deal_entitlements ORDER BY issuer_id"
+    before = stores.host.execute(select).fetchall()
+    assert routes_admin_users.handle_deal_entitlements_post(
+        Principal(_ADMIN, "account"),
+        host_private_db_path=tmp_path / "host" / HOST_PRIVATE_FILE,
+        payload={
+            "issuer_id": "id:id:acme",
+            "user_id": _READER.id,
+            "clearance": "private_write",
+            "before": "owner",
+            "reason": "Change access",
+        },
+    ) == (400, {"error": "invalid deal entitlement"})
+    assert stores.host.execute(select).fetchall() == before
+    assert entitlements.list_adm_audit_log(stores.host) == []
 
 
 def test_revoke_audits_both_entitlement_clearances(
