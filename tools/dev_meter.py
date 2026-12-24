@@ -27,7 +27,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-from tools.dev_ledger import attempt_settlement_block, charged_by_owner, event
+from tools.dev_ledger import charged_by_owner, event, remote_termination_block
 
 
 @dataclass(frozen=True)
@@ -264,7 +264,7 @@ def settle_attempt(db: sqlite3.Connection, run: str, attempt: str) -> int:
     """
     db.execute("BEGIN IMMEDIATE")
     try:
-        blocked = attempt_settlement_block(db, run, attempt)
+        blocked = remote_termination_block(db, run, attempt)
         if blocked is not None:
             raise ValueError(blocked)
         open_requests = db.execute(

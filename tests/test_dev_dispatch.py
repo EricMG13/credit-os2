@@ -7,13 +7,16 @@ import subprocess
 import sys
 import tempfile
 import time
+from argparse import Namespace
 from pathlib import Path
+from threading import Timer
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
 from tests.fixtures.dev_route.snap import held_reader, snap
+from tools import dev_codespace, dev_dispatch, dev_ledger, dev_meter
 from tools.dev_dispatch import CodexRequest, rpc_read, run_codex
 
 ROUTE_FIXTURES = Path(__file__).parent / "fixtures" / "dev_route"
@@ -3052,90 +3055,111 @@ def test_gemini_review_that_moves_head_fails(gemini_case, monkeypatch, capsys, t
     assert (payload["route_verified"], payload["observed_model"]) == (False, None)
 
 
-def _claude_dispatch_case(gemini_case, tmp_path, scenario, **scope):
-    route = {"model": "claude-opus-5-5", "effort": "high"}
-    case = gemini_case(
-        route, policy_routes=[dict(route, client="claude")], client="claude", **scope
-    )
+def _claude_dispatch_case(gemini_case, tmp_path, scenario, *, effort="high", **scope):
+    route = {"model": "claude-opus-5-5", "effort": effort}
+    approved = [{**route, "client": "claude"}]
+    case = gemini_case(route, policy_routes=approved, client="claude", **scope)
     marker = tmp_path / "received-prompt"
     cli = tmp_path / "bin" / "claude"
     cli.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "from pathlib import Path\n"
-        f"scenario = {scenario!r}\n"
-        "assert not {'ANTHROPIC_API_KEY', 'GITHUB_TOKEN'}.intersection(os.environ)\n"
-        "model = 'claude-opus-5-5'\n"
-        "if scenario == 'primary': assert 'CLAUDE_CONFIG_DIR' not in os.environ\n"
-        "profile = Path(os.environ.get('CLAUDE_CONFIG_DIR', '.claude')).name\n"
-        "if scenario.startswith('alternate-'): assert profile == '.claude-' + scenario[-1]\n"
-        "email = profile + '@example.test'\n"
-        "account = dict(apiProvider='firstParty', subscriptionType='max', email=email)\n"
-        "def send(data):\n"
-        "    print(json.dumps(data), flush=True)\n"
-        "if sys.argv[1:] == ['auth', 'status', '--json']:\n"
-        "    send(dict(account, loggedIn=True, authMethod='claude.ai',"
-        " apiKeySource='ANTHROPIC_API_KEY' if scenario == 'auth-key' else 'none'))\n"
-        "    raise SystemExit(0)\n"
-        "if scenario == 'exit-early': raise SystemExit(2)\n"
-        "send(dict(type='system', subtype='ui_invalidate'))\n"
-        "for expected, payload in [\n"
-        "    ('initialize', dict(fast_mode_state='on' if scenario == 'fast' else 'off',"
-        " current_permission_mode='dontAsk', account=dict(account,"
-        " email='other@example.test' if scenario == 'wrong-account' else email))),\n"
-        "    ('get_settings', dict(applied=dict(model=model, effort='high',"
-        " apiProvider='firstParty', ultracode=False), effective=dict(disableAllHooks=True,"
-        " autoContinueAtUsageLimit=False, fastMode=False, autoMemoryEnabled=False))),\n"
-        "    ('get_usage', dict(rate_limits_available=True,"
-        " rate_limits=dict(extra_usage=dict(is_enabled=scenario == 'credits')))),\n"
-        "]:\n"
-        "    request = json.loads(sys.stdin.readline())\n"
-        "    assert request['request']['subtype'] == expected\n"
-        "    if expected == 'get_settings' and scenario == 'missing-effort':\n"
-        "        del payload['applied']['effort']\n"
-        "    if expected == 'get_usage' and scenario == 'unknown-credits':\n"
-        "        payload['rate_limits'] = None\n"
-        "    if expected == 'get_usage' and scenario == 'low-quota':\n"
-        "        payload['rate_limits']['model_scoped'] = "
-        "[dict(utilization=0)] * 32 + [dict(utilization=95)]\n"
-        "    if expected == 'get_usage' and scenario == 'bad-utilization':\n"
-        "        payload['rate_limits']['five_hour'] = dict(utilization='95')\n"
-        "    send(dict(type='control_response', response=dict(subtype='success',"
-        " request_id=request['request_id'], response=payload)))\n"
-        "user = json.loads(sys.stdin.readline())\n"
-        f"Path({str(marker)!r}).write_text(user['message']['content'])\n"
-        "init = dict(type='system', subtype='init', model=model,"
-        " apiKeySource='none', tools=[], mcp_servers=[], fast_mode_state='off', session_id='s')\n"
-        "send(init)\n"
-        "if scenario == 'init-before': send(dict(init, session_id='other'))\n"
-        "if scenario != 'missing-assistant':\n"
-        "    send(dict(type='assistant', session_id='s',"
-        " message=dict(model='claude-opus-5-6' if 'reroute' in scenario else model,"
-        " content=[dict(type='text', text='Wrong review' if scenario == 'contradictory'"
-        " else 'Independent review')])))\n"
-        "send(dict(type='result', subtype='success', is_error=False, fast_mode_state='off',"
-        " result='Independent review', session_id='s',"
-        " modelUsage=[model] if scenario == 'bad-usage' else {model: {}},"
-        " usage=dict(input_tokens=1, speed='fast' if scenario == 'fast-turn' else 'standard',"
-        " service_tier='standard')))\n"
-        "if scenario == 'init-after': send(dict(init, tools=['Bash']))\n"
-        "if 'overage' in scenario:\n"
-        "    send(dict(type='rate_limit_event', rate_limit_info=dict(isUsingOverage=True)))\n"
+        f"#!{sys.executable}\nscenario = {scenario!r}\nmarker = {str(marker)!r}\n"
+        r"""
+import json, os, sys
+from pathlib import Path
+assert not {'ANTHROPIC_API_KEY', 'GITHUB_TOKEN'}.intersection(os.environ)
+profile = Path(os.environ.get('CLAUDE_CONFIG_DIR', '.claude')).name
+if scenario == 'primary': assert 'CLAUDE_CONFIG_DIR' not in os.environ
+if scenario.startswith('alternate-'): assert profile == '.claude-' + scenario[-1]
+account = dict(apiProvider='firstParty', subscriptionType='max', email=profile + '@example.test')
+print('private CLI stderr', file=sys.stderr)
+def send(data, end='\n'):
+    print(json.dumps(data), flush=True, end=end)
+if sys.argv[1:] == ['auth', 'status', '--json']:
+    Path(marker).with_name('auth-started').touch()
+    source = 'ANTHROPIC_API_KEY' if scenario == 'auth-key' else 'none'
+    send(dict(account, loggedIn=True, authMethod='claude.ai', apiKeySource=source))
+    raise SystemExit(0)
+if scenario == 'exit-early': raise SystemExit(2)
+Path(marker).with_name('review-started').touch()
+model = 'claude-opus-5-5'
+assert sys.argv[-4:] == ['--model', model, '--effort', 'high']
+send(dict(type='system', subtype='ui_invalidate'))
+if scenario == 'wrong-account': account['email'] = 'other@example.test'
+applied = dict(model=model, effort='high', apiProvider='firstParty', ultracode=False)
+if scenario == 'missing-effort': del applied['effort']
+effective = dict(disableAllHooks=True, autoContinueAtUsageLimit=False, fastMode=False,
+                 autoMemoryEnabled=False)
+limits = dict(extra_usage=dict(is_enabled=scenario == 'credits'))
+if scenario == 'low-quota':
+    limits['model_scoped'] = [{'utilization': 0}] * 32 + [{'utilization': 95}]
+if scenario == 'bad-utilization': limits['five_hour'] = {'utilization': '95'}
+def reply(name, **payload):
+    request = json.loads(sys.stdin.readline())
+    assert request['request']['subtype'] == name
+    send(dict(type='control_response', response=dict(
+        subtype='success', request_id=request['request_id'], response=payload)))
+reply('initialize', fast_mode_state='on' if scenario == 'fast' else 'off',
+      current_permission_mode='dontAsk', account=account)
+reply('get_settings', applied=applied, effective=effective)
+reply('get_usage', rate_limits_available=True,
+      rate_limits=None if scenario == 'unknown-credits' else limits)
+Path(marker).write_text(json.loads(sys.stdin.readline())['message']['content'])
+init = dict(type='system', subtype='init', model=model, apiKeySource='none', tools=[],
+            mcp_servers=[], fast_mode_state='off', session_id='s')
+send(dict(type='system', subtype='diagnostic', text='private CLI diagnostic'))
+send(init)
+if scenario == 'init-before': send(dict(init, session_id='other'))
+review = 'Independent review'
+if scenario != 'missing-assistant':
+    content = [dict(type='text', text='Wrong review' if scenario == 'contradictory' else review),
+               dict(type='tool_use' if scenario == 'tool-use' else 'thinking')]
+    send(dict(type='assistant', session_id='s', message=dict(content=content,
+              model='claude-opus-5-6' if 'reroute' in scenario else model)))
+send(dict(type='result', subtype='success', is_error=False, fast_mode_state='off', result=review,
+          session_id='s', modelUsage=[model] if scenario == 'bad-usage' else {model: {}},
+          usage=dict(input_tokens=1, speed='fast' if scenario == 'fast-turn' else 'standard',
+                     service_tier='standard')))
+if scenario == 'init-after': send(dict(init, tools=['Bash']))
+if 'overage' in scenario:
+    send(dict(type='rate_limit_event', rate_limit_info=dict(isUsingOverage=True)),
+         end='' if 'final' in scenario else '\n')
+if scenario == 'truncated': print('{"type":"rate_limit_event",', end='', flush=True)
+"""
     )
     cli.chmod(0o755)
     return case, marker
 
 
-@pytest.mark.parametrize("slot", "primary alternate-b redirected checkout denied".split())
-def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path, slot):
-    policy = {} if slot in ("primary", "denied") else {"claude_account_slots": ["alternate-b"]}
-    case, marker = _claude_dispatch_case(gemini_case, tmp_path, slot, **policy)
-    home = tmp_path / ("worker" if slot == "checkout" else "private-home")
+_CLAUDE_REVIEWS = ("primary", "alternate-b", "alternate-c")
+_CLAUDE_ACCOUNT_REFUSALS = ("redirected", "checkout", "denied", "bad-effort")
+_CLAUDE_AUTH_REFUSALS = ("missing-effort", "fast", "wrong-account", "auth-key", "exit-early")
+_CLAUDE_QUOTA_REFUSALS = ("credits", "unknown-credits", "low-quota", "bad-utilization")
+_CLAUDE_TRANSCRIPT_REFUSALS = (
+    ("reroute", "fast-turn", "missing-assistant", "contradictory", "bad-usage")
+    + ("init-before", "init-after", "tool-use")
+)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    _CLAUDE_REVIEWS
+    + _CLAUDE_ACCOUNT_REFUSALS
+    + _CLAUDE_AUTH_REFUSALS
+    + _CLAUDE_QUOTA_REFUSALS
+    + _CLAUDE_TRANSCRIPT_REFUSALS,
+)
+def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path, scenario):
+    alternate = scenario if scenario == "alternate-c" else "alternate-b"
+    allowed = ("alternate-b", "alternate-c", "checkout", "redirected")
+    policy = {"claude_account_slots": [alternate]} if scenario in allowed else {}
+    effort = "high --tools Bash" if scenario == "bad-effort" else "high"
+    case, marker = _claude_dispatch_case(gemini_case, tmp_path, scenario, effort=effort, **policy)
+    home = tmp_path / ("worker" if scenario == "checkout" else "private-home")
     home.mkdir(exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
-    if slot != "primary":
-        profile = home / ".claude-b"
-        if slot == "redirected":
+    if policy or scenario == "denied":
+        profile = home / f".claude-{alternate[-1]}"
+        if scenario == "redirected":
             profile.symlink_to(tmp_path, target_is_directory=True)
         else:
             profile.mkdir()
@@ -3143,79 +3167,81 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-not-a-credential")
     monkeypatch.setenv("GITHUB_TOKEN", "fixture-not-a-credential")
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
-    if slot not in ("primary", "alternate-b"):
+    if scenario in _CLAUDE_ACCOUNT_REFUSALS:
         assert_gemini_refused(case, rc, err, "Claude")
+        assert not (tmp_path / "auth-started").exists()
         return
-    assert rc == 0, err
-    assert "approved fixture" in marker.read_text()
+    assert rc == (0 if scenario in _CLAUDE_REVIEWS else 125), err
     output = json.loads(case.stdout)
+    if scenario not in _CLAUDE_REVIEWS:
+        assert marker.exists() is (scenario in _CLAUDE_TRANSCRIPT_REFUSALS)
+        assert output["final_text"] == "" and output["observed_service_tier"] is None
+        if scenario == "fast-turn":
+            usage = {"speed": "fast", "service_tier": "standard", "input_tokens": 1}
+            assert output["usage"] == usage
+        assert worker_payload(case)[1] == "settled"
+        return
+    assert "approved fixture" in marker.read_text()
     assert output["observed_model"] == "claude-opus-5-5"
-    assert output["observed_effort"] == "high"
-    assert output["observed_service_tier"] == "default"
+    assert (output["observed_effort"], output["observed_service_tier"]) == ("high", "default")
     assert output["final_text"] == "Independent review"
     assert output["usage"]["speed"] == "standard"
     observed, state = worker_payload(case)
     assert (observed["observed_effort"], state) == ("high", "settled")
     with closing_db(case.db) as db:
         evidence = db.execute("SELECT result FROM events WHERE id='route:a1'").fetchone()[0]
-    assert json.loads(evidence)["account_slot"] == slot
-    assert all(part not in evidence + case.stdout for part in ("private-home", "example.test"))
+    assert json.loads(evidence)["account_slot"] == scenario
+    private = ("private-home", "example.test", "private CLI", "approved fixture")
+    assert all(part not in evidence + case.stdout + err for part in private)
 
 
 @pytest.mark.parametrize(
     "scenario",
-    (
-        "missing-effort fast credits unknown-credits low-quota wrong-account auth-key exit-early "
-        "bad-utilization reroute fast-turn missing-assistant contradictory bad-usage "
-        "init-before init-after"
-    ).split(),
+    ("auth-timeout", "unconfirmed", "auto-reaped")
+    + ("late-overage", "reroute-overage", "final-overage", "reroute-final-overage", "truncated"),
 )
-def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_path, scenario):
-    case, marker = _claude_dispatch_case(gemini_case, tmp_path, scenario)
-    rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
-    assert rc == 125, err
-    after_prompt = (
-        "reroute fast-turn missing-assistant contradictory bad-usage init-before init-after"
-    ).split()
-    assert marker.exists() is (scenario in after_prompt)
-    output = json.loads(case.stdout)
-    assert output["final_text"] == "" and output["observed_service_tier"] is None
-    if scenario == "fast-turn":
-        assert output["usage"] == {"speed": "fast", "service_tier": "standard", "input_tokens": 1}
-    assert worker_payload(case)[1] == "settled"
-
-
-@pytest.mark.parametrize("scenario", "unconfirmed auto-reaped late-overage reroute-overage".split())
 def test_claude_settlement_holds(gemini_case, monkeypatch, capsys, tmp_path, scenario):
-    from argparse import Namespace
-
-    from tools import dev_dispatch, dev_ledger, dev_meter
-
-    case, _ = _claude_dispatch_case(gemini_case, tmp_path, scenario)
-    cleanup = dev_dispatch._kill_group
+    case, marker = _claude_dispatch_case(gemini_case, tmp_path, scenario)
+    cleanup, wait = dev_codespace._reap_ssh_child, dev_dispatch._wait_unreaped
+    auth_timeout = scenario == "auth-timeout"
 
     def report_unconfirmed(process):
+        if (process.args[1] == "auth") != auth_timeout:
+            return cleanup(process)
         assert scenario != "auto-reaped", "cannot signal a reaped process group"
         cleanup(process)
-        raise OSError("synthetic unconfirmed exit")
+        raise OSError("private CLI cleanup error")
 
     def reap_first(process, timeout):
-        process.wait(timeout=timeout)
-        raise ChildProcessError("synthetic previously reaped child")
+        wait(process, timeout)
+        if auth_timeout:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        if process.args[1] != "auth":
+            process.wait(timeout=timeout)
+            raise ChildProcessError("synthetic previously reaped child")
 
-    billing = "overage" in scenario
-    if scenario == "auto-reaped":
+    billing = "overage" in scenario or scenario == "truncated"
+    if scenario == "auto-reaped" or auth_timeout:
         monkeypatch.setattr(dev_dispatch, "_wait_unreaped", reap_first)
     if not billing:
-        monkeypatch.setattr(dev_dispatch, "_kill_group", report_unconfirmed)
+        monkeypatch.setattr(dev_codespace, "_reap_ssh_child", report_unconfirmed)
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     if billing:
         assert rc == 125 and json.loads(case.stdout)["final_text"] == "", err
     else:
         assert rc == 2 and "attempt remains active" in err and case.stdout == ""
+    assert marker.exists() is not auth_timeout
+    assert marker.with_name("review-started").exists() is not auth_timeout
     reason = "reconcil" if billing else "confirmed"
     with closing_db(case.db) as db:
         db.row_factory = sqlite3.Row
+        kind = "subscription-overage" if billing else "worker-cleanup-unconfirmed"
+        if scenario == "truncated":
+            kind = "subscription-billing-unconfirmed"
+        (record,) = db.execute("SELECT result FROM events WHERE kind=?", (kind,)).fetchall()
+        if not billing:
+            assert json.loads(record[0])["phase"] == ("auth" if auth_timeout else "review")
+        assert all(part not in err + record[0] for part in ("private CLI", "approved fixture"))
         assert dev_ledger.unreconciled_overrun(db) is billing
         actual = 3 if billing else 0
         args = Namespace(run="run", id="a1", actual=actual, reason="charge and exit verified")
@@ -3230,6 +3256,10 @@ def test_claude_settlement_holds(gemini_case, monkeypatch, capsys, tmp_path, sce
             assert blocked == 2 and dev_ledger.OVERRUN_REFUSAL in error
         args.confirm_local_exit = not billing
         dev_ledger.reconcile_run(db, args)
+        with pytest.raises((ValueError, sqlite3.IntegrityError)), db:
+            dev_ledger.reconcile_run(db, args)
+        receipt = db.execute("SELECT actual, reason FROM reconciliations").fetchone()
+        assert tuple(receipt) == (actual, args.reason)
         row = db.execute("SELECT state, settled FROM attempts").fetchone()
         assert tuple(row) == ("settled", actual)
         assert not dev_ledger.unreconciled_overrun(db)
@@ -3237,10 +3267,6 @@ def test_claude_settlement_holds(gemini_case, monkeypatch, capsys, tmp_path, sce
 
 @pytest.mark.parametrize("phase", [1, 2, 3], ids=["before-prompt", "before-result", "write-lock"])
 def test_claude_current_authority(gemini_case, monkeypatch, capsys, tmp_path, phase):
-    from threading import Timer
-
-    from tools import dev_dispatch
-
     case, marker = _claude_dispatch_case(gemini_case, tmp_path, "success")
     check, clock = dev_dispatch._recheck_claude_candidate, time.monotonic
     finish = dev_dispatch.finish_dispatch
