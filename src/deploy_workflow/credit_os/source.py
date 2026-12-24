@@ -34,6 +34,7 @@ MONTHS = (
     "December",
 )
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+_PROJECTION_AUTHORITY = frozenset({"document_coverage", "grounding_review", "grounding_claims"})
 
 
 def valid_date(text: str) -> bool:
@@ -325,22 +326,26 @@ def _leading_front_matter(
     close = next((n for n in range(first + 1, len(raw_lines)) if raw_lines[n] == "---"), None)
     if close is None:
         return None, 0
-    # YAML front matter: kept whole as the leading section, never dropped.
+    # Keep line positions while excluding the raw assessment operands from the report view.
+    front_lines = [
+        "" if line.split(":", 1)[0].strip() in _PROJECTION_AUTHORITY else line
+        for line in raw_lines[first + 1 : close]
+    ]
     section: dict[str, Any] = {
         "heading": "Front matter",
         "level": 2,
         "line": first + 1,
         "blocks": [],
     }
-    if any(line.strip() for line in raw_lines[first + 1 : close]):
-        start = next(n for n in range(first + 1, close) if raw_lines[n].strip())
-        end = max(n for n in range(first + 1, close) if raw_lines[n].strip()) + 1
+    visible = [n for n, line in enumerate(front_lines) if line.strip()]
+    if visible:
+        start, end = visible[0], visible[-1] + 1
         section["blocks"].append(
             {
                 "type": "text",
-                "line": start + 1,
-                "end": end,
-                "text": "\n".join(raw_lines[start:end]),
+                "line": first + start + 2,
+                "end": first + end + 1,
+                "text": "\n".join(front_lines[start:end]),
             }
         )
     return section, close + 1

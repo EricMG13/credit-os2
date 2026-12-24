@@ -1752,14 +1752,25 @@ def _held_manifest(directory: Path) -> HandoffPlan | None:
         return None
 
 
-def _trust_authority_requested(
-    directory: Path, held: HandoffPlan | None, module: str, field: str
-) -> bool:
-    """Add the authority to fresh requests, and preserve the staged choice on resume."""
-    if held is None:
-        return True
-    pin = held.instructions.get(module)
-    return pin is not None and f"`{field}`".encode() in read_pinned(directory, pin.path, pin.sha256)
+_TRUST_PROMPTS = {"CP-0": "document_coverage", "CP-5": "grounding_review"}
+
+
+def retained_trust_prompts(directory: Path, plan: HandoffPlan) -> tuple[str, ...]:
+    """Keep the authority scope of an already prepared run."""
+    return tuple(
+        module
+        for module, field in _TRUST_PROMPTS.items()
+        if (pin := plan.instructions.get(module)) is not None
+        and f"`{field}`".encode() in read_pinned(directory, pin.path, pin.sha256)
+    )
+
+
+def _active_trust_prompts(
+    directory: Path, held: HandoffPlan | None, resume_trust: tuple[str, ...] | None
+) -> tuple[str, ...]:
+    if resume_trust is not None:
+        return resume_trust
+    return retained_trust_prompts(directory, held) if held is not None else tuple(_TRUST_PROMPTS)
 
 
 def _identity_agrees(directory: Path, held: HandoffPlan) -> bool:
@@ -2276,6 +2287,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     register_scope_path: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    resume_trust: tuple[str, ...] | None = None,
     unpinned_pdfs: Collection[str] = (),
     pinned_pdfs: Mapping[str, str] | None = None,
 ) -> Prepared:
@@ -2376,6 +2388,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             signal_root=signal_root,
             host_writer=host_writer,
             resume_hybrid=resume_hybrid,
+            resume_trust=resume_trust,
             unpinned_pdfs=frozenset(unpinned_pdfs),
             pinned_pdfs=pinned_pdfs,
             _write_stack=write_stack,
@@ -2706,6 +2719,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     signal_root: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    resume_trust: tuple[str, ...] | None = None,
     unpinned_pdfs: frozenset[str] = frozenset(),
     pinned_pdfs: Mapping[str, str] | None = None,
     _write_stack: contextlib.ExitStack | None = None,
@@ -2859,7 +2873,11 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
     )
-    trust_prompts = bool(texts) and settings.run.run_type in {"primary", "secondary"}
+    trust_prompts = (
+        _active_trust_prompts(directory, held, resume_trust)
+        if texts and settings.run.run_type in {"primary", "secondary"}
+        else ()
+    )
     for module, block, wanted in (
         ("CP-2G", FORECAST_BLOCK, forecast),
         ("CP-1", PERIOD_TABLE_BLOCK, forecast),
@@ -2870,16 +2888,14 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         (
             "CP-0",
             document_coverage_block(effective_deal_stage(settings.run)),
-            trust_prompts
-            and _trust_authority_requested(directory, held, "CP-0", "document_coverage"),
+            "CP-0" in trust_prompts,
         ),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
         ("CP-5", scope_note, True),
         (
             "CP-5",
             GROUNDING_REVIEW_BLOCK,
-            trust_prompts
-            and _trust_authority_requested(directory, held, "CP-5", "grounding_review"),
+            "CP-5" in trust_prompts,
         ),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins

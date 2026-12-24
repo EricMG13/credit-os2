@@ -53,7 +53,8 @@ export function TrustStrip({
   const detailId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const { blockers, band } = readiness;
-  const more = Math.max(0, blockers.length - 3);
+  const shown = evidenceView === "Sources" ? blockers.length : 3;
+  const more = Math.max(0, blockers.length - shown);
   const readinessClass = cx(pill, tones[band]);
   const readinessLabel = `Readiness · ${band}`;
   const evidenceBand = evidence?.band ?? "Not Assessed";
@@ -115,7 +116,7 @@ export function TrustStrip({
               {blockers
                 .slice()
                 .sort(blockingFirst)
-                .slice(0, 3)
+                .slice(0, shown)
                 .map(({ id, item, severity }) => (
                   <li key={id} className="wrap-break-word">
                     <span className="font-medium">

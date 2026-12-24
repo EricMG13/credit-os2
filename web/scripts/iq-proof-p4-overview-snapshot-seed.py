@@ -25,7 +25,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import inputs, install
 from deploy_workflow.iq import store as iq_store
-from deploy_workflow.owners.cpos_launch_prompts import GROUNDING_REVIEW_BLOCK
+from deploy_workflow.owners.cpos_launch_prompts import GROUNDING_REVIEW_BLOCK, document_coverage_block
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import (
     CoverageOwnerDto,
@@ -89,8 +89,7 @@ def _grounding_review() -> dict[str, object]:
             ("| Revenue | 1,234.5 | 1,180.0 |", REVENUE),
             (
                 "| Revenues, net | 1,100.0 | 1,050.0 |",
-                "FY2025 net revenues were GBP 1,100.0 million, "
-                "against GBP 1,050.0 million in FY2024.",
+                "FY2025 net revenues were GBP 1,100.0 million, against GBP 1,050.0 million in FY2024.",
             ),
             (
                 "| Closing Cash | 174.3 | 150.0 |",
@@ -189,7 +188,9 @@ def _provisional_scorecard(answer: str) -> str:
             return f"| {factor} | 3 | {basis} |"
         return f"| {factor} | Not scored | Not yet due: supporting evidence unavailable. |"
 
-    levels = re.sub(r"^\| ([^|]+?) \| (?:[1-5]|Not scored) \| (.+?) \|$", revise, table, flags=re.M)
+    levels = re.sub(
+        r"^\| ([^|]+?) \| (?:[1-5]|Not scored) \| (.+?) \|$", revise, table, flags=re.MULTILINE
+    )
     return f"{before}{start}{levels}{end}{after}"
 
 
@@ -356,7 +357,10 @@ def _pin_requests(
     instructions = workflow["instructions"]
     for module, answer in handoffs.items():
         method = method_specs.method_text(module, identity["pathway"], reduced=True)
-        prelude = GROUNDING_REVIEW_BLOCK if module == "CP-5" else ""
+        prelude = {
+            "CP-0": document_coverage_block("marketed"),
+            "CP-5": GROUNDING_REVIEW_BLOCK,
+        }.get(module, "")
         sent = f"{prelude}{method_specs.METHOD_MARK}{method}\n"
         request_inputs = {
             "run": identity,
