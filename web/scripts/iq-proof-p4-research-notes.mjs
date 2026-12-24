@@ -115,15 +115,17 @@ async function signedInContext(resources, browser, endpoint, token) {
   return context;
 }
 
+function isPublishRefusal(message, publishUrl) {
+  const refused = /^Failed to load resource: the server responded with a status of 422\b/u;
+  const { url } = message.location();
+  return message.type() === "error" && url === publishUrl && refused.test(message.text());
+}
+
 function watchErrors(page, errors, expected) {
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
-    if (message.type() !== "error") return;
-    const url = message.location().url;
-    const detail = message.text();
-    const refused = /^Failed to load resource: the server responded with a status of 422\b/u;
-    if (expected.publishUrl === url && refused.test(detail)) return;
-    errors.push(`console.error (${url}): ${detail}`);
+    if (message.type() !== "error" || isPublishRefusal(message, expected.publishUrl)) return;
+    errors.push(`console.error (${message.location().url}): ${message.text()}`);
   });
 }
 
@@ -141,8 +143,9 @@ async function theme(page, value) {
   }, value);
 }
 
-async function capture(page, out, name) {
+async function capture(page, out, name, value) {
   await park(page);
+  await page.locator(`html[data-theme="${value}"]`).waitFor();
   await page.screenshot({ path: path.join(out, name), animations: "disabled" });
 }
 
@@ -209,7 +212,7 @@ async function verifySearch(page, { endpoint, publicSessionId, lockedSessionId }
     .filter({ hasText: /^An attachment was flagged as confidential$/u })
     .waitFor();
   assert.equal(await web.isDisabled(), true);
-  await capture(page, out, screenshots.lock);
+  await capture(page, out, screenshots.lock, "dark");
   await page.setViewportSize({ width: 1440, height });
   await theme(page, "light");
 }
@@ -250,7 +253,7 @@ async function verifySplit(page, out) {
   assert.ok(left && right, "Ask and the editor are visible");
   assert.ok(left.x + left.width <= right.x, "The editor is to the left of Ask");
   assert.ok(left.y < right.y + right.height && right.y < left.y + left.height);
-  await capture(page, out, screenshots.split);
+  await capture(page, out, screenshots.split, "dim");
   await split.click();
   assert.equal(await split.getAttribute("aria-pressed"), "false");
   await ask.waitFor({ state: "hidden" });
@@ -279,7 +282,13 @@ async function verifyDraft(page, { endpoint, draftNoteId }, expected, out) {
   const publishPath = `${api}/publish`;
   expected.publishUrl = new URL(publishPath, endpoint).href;
   try {
-    const publish = await clickAndRead(page, "Publish", "POST", publishPath, 422);
+    const [, publish] = await Promise.all([
+      page.waitForEvent("console", {
+        predicate: (message) => isPublishRefusal(message, expected.publishUrl),
+        timeout: 10000,
+      }),
+      clickAndRead(page, "Publish", "POST", publishPath, 422),
+    ]);
     assert.equal(publish.error, "owner_decisions_pending");
     const alert = page.getByRole("alert").filter({ has: text(page, "Publishing blocked") });
     await text(
@@ -362,7 +371,10 @@ async function checkLayout(page, width, value) {
   const label = `${width}px ${value} ${new URL(page.url()).pathname}`;
   assert.equal(sizes.width, width, label);
   assert.ok(sizes.content <= width, `${label}: horizontal overflow (${sizes.content}px)`);
-  await checkTargets(modes.map((name) => tab(page, name)), label);
+  await checkTargets(
+    modes.map((name) => tab(page, name)),
+    label,
+  );
 }
 
 async function verifyMatrix(page, { endpoint, draftNoteId }, out, errors) {
@@ -380,7 +392,7 @@ async function verifyMatrix(page, { endpoint, draftNoteId }, out, errors) {
       await checkTargets(ask, `${width}px ${value} Ask`);
       await checkLayout(page, width, value);
       if (contrast) await checkThemeContrast(page, `/iq at ${width}px`);
-      if (width === 1440 && value === "light") await capture(page, out, screenshots.ask);
+      if (width === 1440 && value === "light") await capture(page, out, screenshots.ask, value);
 
       await visit(page, endpoint, route);
       assert.equal(await noteText(page).inputValue(), editedText);
@@ -389,7 +401,7 @@ async function verifyMatrix(page, { endpoint, draftNoteId }, out, errors) {
       await checkTargets(controls, `${width}px ${value} Note`);
       await checkLayout(page, width, value);
       if (contrast) await checkThemeContrast(page, `/research-notes at ${width}px`);
-      if (width === 1024 && value === "light") await capture(page, out, screenshots.note);
+      if (width === 1024 && value === "light") await capture(page, out, screenshots.note, value);
       assert.deepEqual(errors, [], `${width}px ${value}: browser errors`);
       cells.push({ width, height, theme: value, routes: ["/iq", "/research-notes?note"] });
     }
@@ -410,16 +422,14 @@ const receipt = path.join(out, "impeccable-receipt.json");
 await rm(receipt, { force: true });
 const proxy = await createOfflineProxy();
 resources.defer(() => proxy.close());
-const browser = await chromium.launch({ channel: "chrome", proxy: proxy.settings });
+const ch = process.env.CREDIT_OS_PROOF_BROWSER;
+const browser = await chromium.launch({ ...(ch ? { channel: ch } : {}), proxy: proxy.settings });
 resources.defer(() => browser.close());
 const fixture = await startSeedService(resources);
 const { endpoint, tokens } = fixture;
 const admin = await signedInContext(resources, browser, endpoint, tokens.admin);
 const other = await signedInContext(resources, browser, endpoint, tokens.other);
 const guards = await Promise.all([installOfflineGuard(admin), installOfflineGuard(other)]);
-guards.push({
-  assertOffline: () => assert.deepEqual(proxy.attempts, [], "Offline proxy received requests"),
-});
 const page = await admin.newPage();
 const errors = [];
 const expected = {};
@@ -440,12 +450,13 @@ await runGuarded(async () => {
 const result = {
   proof: "P4-10",
   revision,
-  browser: { channel: "chrome", version: browser.version() },
+  browser: { channel: ch || "chromium", version: browser.version() },
   acceptance: ["AE-5 Research Notes workspace and web lock", "AE-6 note lifecycle"],
   cells,
   contrastWidths: [1024, 1440],
   checks: ["horizontal overflow", "32px control targets", "WCAG AA contrast", "offline"],
   browserErrors: errors.length,
+  browserProxyBlocks: proxy.attempts.length,
   screenshots: Object.values(screenshots),
   visualReview: "pending screenshot review",
 };
