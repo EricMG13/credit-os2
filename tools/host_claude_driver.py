@@ -130,24 +130,14 @@ def _tool_text(content: object) -> str:
     return "\n".join(texts)
 
 
-class _ReportedTruncation(host.TruncatedOutput):
-    @override
-    def cover(self, output: bytes) -> None:
-        """Provider-side omissions have no bytes to match against a reread."""
-
-
-def _audit_result(
-    output: str, bundle: Path, result: host.Telemetry, *, notice: str = "", watch: bool = False
-) -> None:
+def _audit_result(output: str, bundle: Path, result: host.Telemetry, *, notice: str = "") -> None:
     for token in host._output_path_pattern(bundle).findall(output):
         if host._outside_output_path(token, bundle):
             raise host.OutsideBundle(f"Claude tool result names a path outside the bundle: {token}")
     if match := TRUNCATION_NOTICE.search(output):
         notice = match[0]
     if notice:
-        result.truncated_outputs.append(_ReportedTruncation.from_output(notice.encode()))
-    elif watch:
-        host._watch_output(output.encode(), result.truncated_outputs)
+        result.truncated_outputs.append(host.TruncatedOutput.from_output(notice.encode()))
 
 
 def _audit_tool_metadata(value: object, bundle: Path, result: host.Telemetry) -> None:
@@ -191,7 +181,7 @@ def _audit_message(
         elif role == "user" and kind == "tool_result":
             notice = "tool marked its result truncated" if block.get("is_truncated") else ""
             output = _tool_text(block.get("content"))
-            _audit_result(output, bundle, result, notice=notice, watch=True)
+            _audit_result(output, bundle, result, notice=notice)
         elif role == "user" and kind == "text" and isinstance(body := block.get("text"), str):
             _audit_result(body, bundle, result)
         elif kind not in ("text", "thinking", "redacted_thinking"):
@@ -305,8 +295,7 @@ def _scan_events(
         raise ValueError(f"Claude {reason}")
     if result.truncated_outputs and not retry:
         first = result.truncated_outputs[0]
-        detail = first.data.decode() if isinstance(first, _ReportedTruncation) else "missing bytes"
-        raise host.TruncatedRead(f"Claude tool output truncation: {detail}")
+        raise host.TruncatedRead(f"Claude tool output truncation: {first.data.decode()}")
     return answer
 
 
