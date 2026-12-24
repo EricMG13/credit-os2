@@ -12,7 +12,7 @@ from test_cpdr_open_fetch_pdf import _build_synthetic_pdf
 from test_cpos_launch_host import asked_of, canned, host_argv, launch, printed
 from test_cpos_launch_host import offline as host_offline
 
-from deploy_workflow import credit_snapshot, library_index
+from deploy_workflow import credit_snapshot, library_index, update_library
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_contract import parse_readiness_blockers
 from deploy_workflow.inbox.layout import Layout
@@ -157,3 +157,19 @@ def test_missing_pinned_source_withdraws_evidence_from_warm_library_and_report(
                 (item["id"], item["severity"]) for item in trust["readiness"]["blockers"]
             }
         path.write_bytes(raw)
+
+    # The run has no market extract. The run context alone controls this Trust Strip.
+    assert workflow.get("valuation_market") is None
+    context_pin = workflow["sources"]["context"]
+    context_path = run_dir / context_pin["path"]
+    context_raw = context_path.read_bytes()
+    expected, _, _ = visible_trust()
+    context_path.unlink()
+    update_library.update_library(layout.engine, rebuild=True)
+    _, report = _visible_scope(layout, run_dir.name)
+    assert report is not None
+    (run,) = report["workspace"]["runs"].values()
+    assert "trust_strip" not in run
+
+    context_path.write_bytes(context_raw)
+    assert list(visible_trust()) == [expected, expected, expected]

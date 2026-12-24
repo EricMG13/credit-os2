@@ -9,7 +9,7 @@ from test_cpos_cash_bridge_record import workspace
 
 from deploy_workflow import credit_snapshot, library_index, update_library
 from deploy_workflow.analysis_projection import _converted_source, _cp3_held
-from deploy_workflow.credit_os.source import parse_source
+from deploy_workflow.credit_os.source import parse_source, structured
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.owners.cpos_launch import Prepared, prepare, retained_trust_prompts
 from react_frontend.routes_deliverables import _visible_scope
@@ -44,6 +44,38 @@ def test_invalid_multiline_authority_is_removed_with_its_continuation() -> None:
     assert front["blocks"][0]["text"] == "committee_status: Draft only"
     assert front["blocks"][0]["line"] == 5
     assert findings["line"] == 7
+
+
+def test_unstructured_handoff_keeps_visible_lines_and_redacts_authority() -> None:
+    raw = (
+        "---\n"
+        "document_coverage: {\n"
+        '  "excerpt": "private issuer text"\n'
+        "}\n"
+        "committee_status: Draft only\n"
+        'grounding_review: {"claim":"private QA inventory"}\n'
+        "---\n"
+        "This summary precedes the first heading.\n"
+        "## Findings\n"
+        "Terms are pending.\n"
+    ).encode()
+    (section,), error = structured(raw, strict=False)
+    assert error == "Body before first heading"
+    assert section["heading"] == "Unstructured handoff"
+    (block,) = section["blocks"]
+    assert block["line"] == 1 and block["end"] == 11
+    assert block["text"].splitlines() == [
+        "---",
+        "",
+        "",
+        "",
+        "committee_status: Draft only",
+        "",
+        "---",
+        "This summary precedes the first heading.",
+        "## Findings",
+        "Terms are pending.",
+    ]
 
 
 def test_fresh_resume_preview_preserves_pre_projection_instruction_pins(tmp_path: Path) -> None:
