@@ -6,10 +6,12 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from itertools import groupby
 
 from deploy_vii.context import CONTEXT_SOURCE_ID, RunContext, effective_deal_stage
 from deploy_vii.registry import audited, is_audit_id
+from deploy_workflow import prose_checks
 from deploy_workflow.confidence import (
     evidence_axis,
     grounding_axis,
@@ -75,6 +77,7 @@ _CAPITAL = (
     rf"facilit(?:y|ies)|senior (?:secured |unsecured )?notes)\b\s*"
     rf"(?::|\||of\b|was\b|were\b)?\s*{_AMOUNT}\b|\b(?:no outstanding debt|debt[- ]free)\b"
 )
+_MONEY_CLAIM = re.compile(rf"(?:{_FINANCIALS}|{_CAPITAL})", re.IGNORECASE)
 _RATING = r"\b(?:rating agency|credit rating|rating (?:report|action)|credit opinion|presale)\b"
 _RV = r"\b(?:rv book|relative value|peer (?:spreads?|comparables)|sector comparables)\b"
 _INTERIM = r"\b(?:quarterly|interim|form 10-q|(?:three|six|nine) months ended)\b"
@@ -130,15 +133,23 @@ _DOCUMENT_CUES: Mapping[DealStage, tuple[str, ...]] = {
     ),
 }
 _NEGATIVE = re.compile(
-    r"\b(?:un(?:audited|signed|executed)|no (?:executed|signed|audited|price talk)|"
-    r"not (?:yet )?(?:audited|signed|executed|available|"
-    r"provided|supplied|received|due)|pending|to be (?:supplied|provided|executed|signed))\b",
+    r"\b(?:no(?!\.\s*\d)|not|never|neither|without|absen(?:t|ce)|lack(?:s|ing)?|"
+    r"missing|pending|unavailable|"
+    r"unknown|omitted|none|n[/.]a|tbd|await(?:ed|ing)|un(?:audited|signed|executed)|"
+    r"(?:was|were|is|are|has|have)n['’]t|to follow)\b",
+    re.IGNORECASE,
+)
+_HYPOTHETICAL = re.compile(
+    r"\b(?:if|unless|could|would|might|may|hypothetical(?:ly)?|counterfactual|"
+    r"illustrative|proposed|expected|assuming|for example|(?:to|will|should) be "
+    r"(?:supplied|provided|executed|signed|published|issued|prepared))\b",
     re.IGNORECASE,
 )
 _SPECULATIVE = re.compile(
-    r"\b(?:could|would|forecast|projections?|hypothetical|illustrative|proposed|expected)\b",
+    r"\b(?:forecasts?|projections?|assumptions?|estimates?)\b",
     re.IGNORECASE,
 )
+_ZERO_DEBT = re.compile(r"\bno outstanding debt\b", re.IGNORECASE)
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -189,26 +200,30 @@ def _quote(value: object) -> str:
     return value
 
 
-def _source_excerpt(
-    row: Mapping[str, object], sources: Mapping[str, bytes], *, whole_statement: bool = False
-) -> str:
+def _source_excerpt(row: Mapping[str, object], sources: Mapping[str, bytes]) -> tuple[str, bytes]:
     source = row["source"]
     quote = _quote(row["excerpt"])
-    if not isinstance(source, str) or source == CONTEXT_SOURCE_ID or source not in sources:
+    if not isinstance(source, str) or source == CONTEXT_SOURCE_ID:
         raise ValueError("Unknown issuer source")
-    raw = quote.encode("utf-8")
-    source_text = sources[source]
-    matches = _whole_statement(raw, source_text) if whole_statement else raw in source_text
-    if not matches:
-        raise ValueError("Excerpt does not match the issuer source")
-    return quote
+    if (source_text := sources.get(source)) is None:
+        raise ValueError("Unknown issuer source")
+    return quote, source_text
 
 
 def _whole_statement(quote: bytes, source: bytes) -> bool:
     """Keep adjacent qualifications with the source line or sentence the model quotes."""
-    start = rb"(?:^|(?<=[.!?]))[ \t]*"
-    end = rb"(?:[ \t]*\r?$|(?<=[.!?])[ \t])"
+    start = rb"(?:^|(?<=\f)|(?<=[.!?])[ \t]+)[ \t]*"
+    end = rb"(?:[ \t]*(?=\r?$|\f)|(?<=[.!?])[ \t])"
     return re.search(start + re.escape(quote) + end, source, re.MULTILINE) is not None
+
+
+def _affirmative(statement: str, cue: str) -> bool:
+    text = _ZERO_DEBT.sub("", statement) if cue == _CAPITAL else statement
+    return (
+        _NEGATIVE.search(text) is None
+        and _HYPOTHETICAL.search(prose_checks.DATE.sub("", text)) is None
+        and (cue not in {_FINANCIALS, _CAPITAL} or _SPECULATIVE.search(text) is None)
+    )
 
 
 def _two_audited_years(audit_scope: str) -> bool:
@@ -223,14 +238,14 @@ def _document_present(
 ) -> bool:
     if row is None:
         return False  # A completed CP-0 checklist explicitly confirms absence from the bundle.
-    quote = _source_excerpt(_object(row, ("source", "excerpt")), sources, whole_statement=True)
+    quote, source = _source_excerpt(_object(row, ("source", "excerpt")), sources)
     flat = " ".join(quote.split())
-    if _NEGATIVE.search(flat) or not (match := re.search(cue, flat, re.IGNORECASE)):
+    if not _whole_statement(quote.encode(), source) or not _affirmative(flat, cue):
+        raise ValueError("Excerpt does not establish an affirmative source fact")
+    if not (match := re.search(cue, flat, re.IGNORECASE)):
         raise ValueError("Excerpt does not support the stated document fact")
     if minimum_audited_years and not _two_audited_years(flat[match.start() :]):
         raise ValueError("Excerpt does not establish at least two audited fiscal years")
-    if cue in {_FINANCIALS, _CAPITAL} and _SPECULATIVE.search(flat):
-        raise ValueError("Excerpt is insufficient for a reported solvency fact")
     return True
 
 
@@ -270,20 +285,212 @@ def _score_evidence(
     )
 
 
-_CLAIM_SECTION = re.compile(r"^## (?:Findings|Calculations|Gaps)\s*$", re.MULTILINE)
-_NEXT_SECTION = re.compile(r"^## ", re.MULTILINE)
+_CLAIM_SECTIONS = frozenset({"Findings", "Calculations", "Gaps"})
+_LIST = re.compile(r"(?:[-*+]|\d+[.)])\s+")
+_TABLE_DIVIDER = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
+_SOURCE_DIVIDER = re.compile(rb"^" + _TABLE_DIVIDER.pattern.encode() + rb"\r?$", re.M)
+_ABSENCE = re.compile(
+    r"(?:no ([\w /-]+) (?:was|were) (?:supplied|provided|reported|available)|"
+    r"([\w /-]+) (?:is|are|was|were) (?:still )?(?:pending|unknown|unavailable|missing|"
+    r"not (?:yet )?(?:due|available|supplied|provided|reported|disclosed|recorded)))"
+    r"[.!]?",
+    re.IGNORECASE,
+)
+_COMPOUND_GAP = re.compile(
+    r"\b(?:and|or|but|is|are|was|were|has|have|had|can|will|did|does|rose|fell)\b",
+    re.IGNORECASE,
+)
+_UNASSESSED_ROW = re.compile(
+    r"\|\s*([\w /-]+)\s*\|\s*Not (?:scored|assessed)\s*\|\s*([^|]+?)\s*\|", re.IGNORECASE
+)
+_EXECUTED_DOCUMENT = r"executed (?:credit agreement|indenture)"
+_FINAL_OFFERING = r"final (?:offering memorandum|om|indenture)"
+_COMPLIANCE_CERT = r"compliance cert(?:ificate)?"
+_FUTURE_DOCUMENTS: Mapping[DealStage, str] = {
+    "pre_launch": rf"{_EXECUTED_DOCUMENT}|{_FINAL_OFFERING}|final pricing|{_COMPLIANCE_CERT}",
+    "marketed": rf"{_EXECUTED_DOCUMENT}|final pricing|(?:post-close )?{_COMPLIANCE_CERT}",
+    "priced": rf"{_EXECUTED_DOCUMENT}|first (?:post-close )?{_COMPLIANCE_CERT}",
+    "executed": rf"first post-close {_COMPLIANCE_CERT}",
+    "secondary": r"(?!)",
+}
 
 
-def _claim_sections(text: str) -> tuple[str, ...]:
-    return tuple(
-        _NEXT_SECTION.split(text[heading.end() :], maxsplit=1)[0]
-        for heading in _CLAIM_SECTION.finditer(text)
+def _authored_lines(text: str) -> list[str]:
+    lines = prose_checks._physical_lines(text.lstrip("\ufeff").lstrip())
+    if lines and lines[0].rstrip() == "---":
+        end = next((n for n, line in enumerate(lines[1:], 1) if line.rstrip() == "---"), None)
+        if end is None:
+            raise ValueError("Unclosed handoff front matter")
+        return lines[end + 1 :]
+    return lines
+
+
+def _claim_lines(text: str) -> Iterator[str]:
+    """Read the authored scope, with headings as boundaries and no prompt or source index."""
+    in_scope = found_findings = False
+    for line in prose_checks._visible(list(enumerate(_authored_lines(text), 1))):
+        value = line.text.strip()
+        if line.skipped:
+            if in_scope:
+                raise ValueError("Fenced content in the grounding inventory scope")
+            continue
+        if heading := prose_checks.HEADING.fullmatch(value):
+            level, title = heading.groups()
+            if len(level) <= 2:
+                in_scope = level == "##" and title in _CLAIM_SECTIONS
+                found_findings |= level == "##" and title == "Findings"
+            yield ""
+        elif in_scope and (value or not line.raw.strip()):
+            yield value
+    if not found_findings:
+        raise ValueError("No authored Findings section to audit")
+
+
+def _block_kind(line: str) -> str:
+    return "table" if line.startswith("|") else "text" if line else ""
+
+
+def _prose_units(lines: Iterator[str]) -> Iterator[str]:
+    paragraph: list[str] = []
+    for line in lines:
+        if (marker := _LIST.match(line)) is not None:
+            if paragraph:
+                yield _paragraph_unit(paragraph)
+            paragraph = [line[marker.end() :]]
+        else:
+            paragraph.append(line)
+    if paragraph:
+        yield _paragraph_unit(paragraph)
+
+
+def _paragraph_unit(lines: list[str]) -> str:
+    if len(lines) > 1 and lines[-1].startswith(prose_checks.BASIS):
+        lines = lines[:-1]
+    return "\n".join(lines)
+
+
+def _claim_units(text: str) -> Iterator[tuple[str, str | None]]:
+    for kind, lines in groupby(_claim_lines(text), key=_block_kind):
+        if kind == "text":
+            yield from ((unit, None) for unit in _prose_units(lines))
+        elif kind == "table":
+            yield from _table_units(lines)
+
+
+def _table_units(lines: Iterator[str]) -> Iterator[tuple[str, str]]:
+    header, divider = next(lines), next(lines, "")
+    width = len(prose_checks._cells(header))
+    if _TABLE_DIVIDER.fullmatch(divider) is None or len(prose_checks._cells(divider)) != width:
+        raise ValueError("Unresolved table in the grounding inventory scope")
+    for row in lines:
+        if _TABLE_DIVIDER.fullmatch(row) is not None or len(prose_checks._cells(row)) != width:
+            raise ValueError("Unresolved table row in the grounding inventory scope")
+        yield row, header
+
+
+def _claim_inventory(text: str) -> dict[str, str | None]:
+    inventory: dict[str, str | None] = {}
+    for claim, header in _claim_units(text):
+        if claim in inventory:
+            raise ValueError("An authored claim has more than one location")
+        inventory[claim] = header
+    return inventory
+
+
+def _table_support(claim: str, header: str, source: bytes) -> bool:
+    """Bind the complete source row to the same columns, including their units and periods."""
+    table_start = re.escape(header.encode()) + rb"\r?\n" + _TABLE_DIVIDER.pattern.encode()
+    pattern = rb"(?:^|(?<=\f))" + table_start + rb"\r?\n((?:\|[^\r\n\f]*\r?\n)*?)"
+    matches = re.finditer(pattern + re.escape(claim.encode()) + rb"(?=\r?$|\f)", source, re.M)
+    return any(_SOURCE_DIVIDER.search(match[1]) is None for match in matches)
+
+
+def _verified_claim(
+    claim: str, header: str | None, row: Mapping[str, object], sources: Mapping[str, bytes]
+) -> bool:
+    excerpt, source = _source_excerpt(row, sources)
+    if claim != excerpt:
+        return False
+    if header is not None:
+        return _table_amounts_have_units(claim, header) and _table_support(claim, header, source)
+    # A line ending mid-quantity may continue with digits or units on the next source line.
+    return (
+        not claim[-1].isdigit()
+        and _prose_amounts_have_units(claim)
+        and _whole_statement(excerpt.encode(), source)
     )
 
 
-def _claim_counts(claims: list[object], text: str, sources: Mapping[str, bytes]) -> Counter[str]:
+def _prose_amounts_have_units(claim: str) -> bool:
+    for match in _MONEY_CLAIM.finditer(claim):
+        # Read beyond the cue so a currency or unit following the amount stays attached.
+        figures = prose_checks._figures_with_spans(claim[match.start() :], passage=True)
+        width = match.end() - match.start()
+        if any(offset < width and not (figure.unit or figure.ccy) for figure, offset, _ in figures):
+            return False
+    return True
+
+
+def _table_amounts_have_units(claim: str, header: str) -> bool:
+    if _MONEY_CLAIM.match(claim.lstrip("| ")) is None:
+        return True
+    columns = prose_checks._cells(header)
+    cells = prose_checks._cells(claim)
+    unit_columns = [n for n, column in enumerate(columns) if prose_checks._is_unit_header(column)]
+    override, _, unit, currency = prose_checks._row_unit_override(claim, unit_columns)
+    dimensions = [
+        unit or currency
+        if override
+        else prose_checks._declared_unit(column) or prose_checks._declared_ccy(column, bare=True)
+        for column in columns[1:]
+    ]
+    return all(
+        figure["u1"] or figure["u2"] or dimension
+        for column, cell, dimension in zip(columns[1:], cells[1:], dimensions, strict=True)
+        if not prose_checks._is_non_value_header(column)
+        and (figure := prose_checks.NUMBER.fullmatch(cell)) is not None
+    )
+
+
+def _valid_exclusion(claim: str, verdict: str, stage: DealStage) -> bool:
+    if verdict not in {"expected_absence", "insufficient_info"}:
+        return True
+    if verdict == "insufficient_info" and (row := _UNASSESSED_ROW.fullmatch(claim)):
+        if _COMPOUND_GAP.search(row[1]):
+            return False
+        claim = row[2]
+    match = _ABSENCE.fullmatch(claim)
+    if match is None or _COMPOUND_GAP.search(match[1] or match[2]):
+        return False
+    return (
+        verdict == "insufficient_info"
+        or re.fullmatch(
+            rf"(?:the )?(?:{_FUTURE_DOCUMENTS[stage]})", match[1] or match[2], re.IGNORECASE
+        )
+        is not None
+    )
+
+
+def _count_verdicts(rows: Mapping[str, Mapping[str, object]]) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    disclosures: set[str] = set()
+    for claim, row in rows.items():
+        verdict = str(row["verdict"])
+        if verdict == "insufficient_info":
+            # An unassessed register can repeat one disclosure across several physical rows.
+            gap = _UNASSESSED_ROW.fullmatch(claim)
+            disclosures.add(gap[2] if gap else claim)
+        else:
+            counts[verdict] += 1
+    counts["insufficient_info"] = len(disclosures)
+    return counts
+
+
+def _claim_counts(
+    claims: list[object], text: str, sources: Mapping[str, bytes], stage: DealStage
+) -> Counter[str]:
     by_claim: dict[str, Mapping[str, object]] = {}
-    sections = _claim_sections(text)
+    inventory = _claim_inventory(text)
     for item in claims:
         if not isinstance(item, dict):
             raise TypeError("Invalid claim row")
@@ -293,13 +500,17 @@ def _claim_counts(claims: list[object], text: str, sources: Mapping[str, bytes])
         keys = ("claim", "verdict")
         row = _object(item, (*keys, "source", "excerpt") if verdict == "verified" else keys)
         claim = _quote(row["claim"])
-        if len(claim) < 12 or not any(claim in section for section in sections):
-            raise ValueError("Claim does not match the reviewed handoff")
-        if verdict == "verified":
-            _source_excerpt(row, sources)
+        if claim not in inventory:
+            raise ValueError("Claim does not match a complete authored unit")
+        if verdict == "verified" and not _verified_claim(claim, inventory[claim], row, sources):
+            raise ValueError("Source does not bind the complete verified claim")
+        if not _valid_exclusion(claim, verdict, stage):
+            raise ValueError("Claim is not an applicable standalone disclosure")
         if by_claim.setdefault(claim, row) != row:
             raise ValueError("Conflicting reviews of the same claim")
-    return Counter(str(row["verdict"]) for row in by_claim.values())
+    if by_claim.keys() != inventory.keys():
+        raise ValueError("The claim inventory does not cover the authored scope")
+    return _count_verdicts(by_claim)
 
 
 def _module_claims(value: object) -> list[object]:
@@ -321,7 +532,10 @@ def _score_claims(counts: Counter[str]) -> GroundingAxisDto:
 
 
 def _groundings(
-    handoffs: Mapping[str, str], sources: Mapping[str, bytes], qa_modules: Collection[str]
+    handoffs: Mapping[str, str],
+    sources: Mapping[str, bytes],
+    qa_modules: Collection[str],
+    stage: DealStage,
 ) -> tuple[GroundingAxisDto, ...]:
     reviewed = audited(tuple(handoffs))
     if (
@@ -338,7 +552,7 @@ def _groundings(
     if sum(map(len, claims.values())) > MAX_REVIEW_CLAIMS:
         raise ValueError("The claim inventory exceeds the wire limit")
     return tuple(
-        _score_claims(_claim_counts(rows, handoffs[module], sources))
+        _score_claims(_claim_counts(rows, handoffs[module], sources, stage))
         for module, rows in claims.items()
     )
 
@@ -391,13 +605,14 @@ def trust_projection(
         return None
     analytical = _analytical_handoffs(handoffs)
     blockers, arrays = _blockers(analytical)
+    stage = effective_deal_stage(context.run)
     try:
-        evidence = _evidence(effective_deal_stage(context.run), analytical.get("CP-0", ""), sources)
+        evidence = _evidence(stage, analytical.get("CP-0", ""), sources)
     except (TypeError, ValueError, RecursionError):
         _LOG.warning("Trust Strip withheld invalid CP-0 document coverage")
         evidence = None
     try:
-        groundings = _groundings(analytical, sources, qa_modules)
+        groundings = _groundings(analytical, sources, qa_modules, stage)
     except (TypeError, ValueError, RecursionError):
         _LOG.warning("Trust Strip withheld invalid or incomplete CP-5 grounding review")
         groundings = ()

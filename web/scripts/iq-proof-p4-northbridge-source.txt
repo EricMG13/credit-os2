@@ -6,13 +6,31 @@ Summary of Principal Terms: both tranches have five-year tenors.
 Price talk: the first-lien loan is S+325–350 at 99.0–99.5 and the senior unsecured bond is OAS 410–435 bps.
 
 FY2025 revenue was GBP 1,234.5 million, against GBP 1,180.0 million in FY2024.
-FY2025 net revenues were GBP 1,100.0 million, against GBP 1,050.0 million in FY2024.
-FY2025 closing cash was GBP 174.3 million, against GBP 150.0 million in FY2024.
 FY2025 total debt was GBP 1,450.0 million, against GBP 1,380.0 million in FY2024.
-The sponsor's economic interest is 62.4%.
-FY2025 order backlog was GBP 640.0 million.
-Cash interest paid in FY2025 was GBP 61.2 million.
-The peer note lists Alder Valves plc as a direct peer for leverage and margin.
-The plant closure incurred GBP 20.0 million of restructuring costs in FY2025.
-FY2025 reported EBITDA was 5.1x cash interest paid.
-The sector note lists Dune Hydraulics Ltd as a candidate peer.
+
+FY2025 income statement excerpt
+
+| Line item | FY2025 | FY2024 | Unit | Basis | Source |
+|---|---|---|---|---|---|
+| Revenue | 1,234.5 | 1,180.0 | GBP millions | Reported | iq-proof-p4-northbridge-source.txt |
+
+FY2025 balance sheet excerpt
+
+| Line item | FY2025 | FY2024 | Unit | Basis | Source |
+|---|---|---|---|---|---|
+| Total Debt | 1,450.0 | 1,380.0 | GBP millions | Reported | iq-proof-p4-northbridge-source.txt |
+
+Supplied independent credit assessment excerpt
+
+Northbridge's credit risk is satisfactory under the supplied credit rubric.
+
+| Factor | Level | Basis |
+|---|---|---|
+| Scale | 3 | FY2025 adjusted EBITDA was GBP 351.2 million. |
+| Barriers to entry | 3 | Technical qualifications protect the installed aftermarket base. |
+| Leverage | 3 | FY2025 net leverage was 4.08x. |
+| Free cash flow | 3 | Operating cash flow covered capital spending in FY2025. |
+| Liquidity | 3 | Cash and the undrawn revolving facility cover near-term debt service. |
+| Maturity profile | 3 | The first material contractual maturity is in FY2027. |
+| Interest cover | 3 | FY2025 reported EBITDA was 5.1x cash interest paid. |
+| Financial policy | 3 | The sponsor targets a balance between reinvestment and distributions. |

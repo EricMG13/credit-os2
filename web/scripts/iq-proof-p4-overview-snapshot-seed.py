@@ -19,7 +19,13 @@ from types import FrameType
 from typing import Any
 
 from deploy_vii.registry import audited
-from deploy_workflow import handoff_contract, library_index, method_specs, update_library
+from deploy_workflow import (
+    cp2_scorecard,
+    handoff_contract,
+    library_index,
+    method_specs,
+    update_library,
+)
 from deploy_workflow.accounts import entitlements, invites, sessions, store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
@@ -51,9 +57,46 @@ DEBT = "FY2025 total debt was GBP 1,450.0 million, against GBP 1,380.0 million i
 FINAL_PRICING = "Final pricing is pending."
 AGREEMENT = "Executed credit agreement is pending."
 ALLOCATIONS = "Allocation sizes were not supplied."
-COVENANTS = "Covenant definitions were not supplied."
 LOAN, BOND = "1L Loan", "Sr Unsecured Bond"
 FACILITY_LABELS = {"1l-loan": LOAN, "unsecured-bond": BOND}
+FINANCIAL_HEADER = "| Line item | FY2025 | FY2024 | Unit | Basis | Source |"
+REVENUE_ROW = f"| Revenue | 1,234.5 | 1,180.0 | GBP millions | Reported | {SOURCE.name} |"
+DEBT_ROW = f"| Total Debt | 1,450.0 | 1,380.0 | GBP millions | Reported | {SOURCE.name} |"
+SCORE_HEADER = "| Factor | Level | Basis |"
+CREDIT_VIEW = "Northbridge's credit risk is satisfactory under the supplied credit rubric."
+MISSING_ASSESSMENTS = "The supplementary credit assessment pack was not supplied."
+SCORE_BASES = {
+    "Scale": "FY2025 adjusted EBITDA was GBP 351.2 million.",
+    "Market position": "Market share is stable across the core product categories.",
+    "Barriers to entry": "Technical qualifications protect the installed aftermarket base.",
+    "Leverage": "FY2025 net leverage was 4.08x.",
+    "Free cash flow": "Operating cash flow covered capital spending in FY2025.",
+    "Liquidity": "Cash and the undrawn revolving facility cover near-term debt service.",
+    "Maturity profile": "The first material contractual maturity is in FY2027.",
+    "Interest cover": "FY2025 reported EBITDA was 5.1x cash interest paid.",
+    "Financial policy": "The sponsor targets a balance between reinvestment and distributions.",
+}
+UNVERIFIED_FACTOR = "Market position"
+
+
+def _table(header: str, *rows: str) -> str:
+    divider = "|" + "---|" * (header.count("|") - 1)
+    return "\n".join((header, divider, *rows))
+
+
+def _score_rows() -> list[str]:
+    return [
+        f"| {name} | 3 | {SCORE_BASES[name]} |"
+        if name in SCORE_BASES
+        else f"| {name} | Not scored | {MISSING_ASSESSMENTS} |"
+        for name in cp2_scorecard.FACTORS
+    ]
+
+
+def _assessment_rows() -> list[str]:
+    return [
+        f"| {name} | Not assessed | {MISSING_ASSESSMENTS} |" for name in cp2_scorecard.ASSESSMENTS
+    ]
 
 
 def _interrupt(_signum: int, _frame: FrameType | None) -> None:
@@ -83,80 +126,38 @@ def _document_coverage() -> dict[str, object]:
 
 
 def _grounding_review() -> dict[str, object]:
-    # Independent CP-5 inventory. Each pair names a handoff claim and its source excerpt.
+    # Retained synthetic CP-5 decisions over this fixture's complete authored scope.
+    # The credit rubric source independently omits the market-position row.
+    score_reviews = []
+    for name, row in zip(cp2_scorecard.FACTORS, _score_rows(), strict=True):
+        if name == UNVERIFIED_FACTOR:
+            score_reviews.append({"claim": row, "verdict": "unverified"})
+        elif name in SCORE_BASES:
+            score_reviews.append({"claim": row, "verdict": "verified", **_citation(row)})
+        else:
+            score_reviews.append({"claim": row, "verdict": "insufficient_info"})
+    score_reviews.extend(
+        {"claim": row, "verdict": "insufficient_info"} for row in _assessment_rows()
+    )
     verified = {
-        "CP-0": [(OFFERING, OFFERING), (AUDIT, AUDIT)],
-        "CP-1": [
-            ("| Revenue | 1,234.5 | 1,180.0 |", REVENUE),
-            (
-                "| Revenues, net | 1,100.0 | 1,050.0 |",
-                "FY2025 net revenues were GBP 1,100.0 million, against GBP 1,050.0 million in FY2024.",
-            ),
-            (
-                "| Closing Cash | 174.3 | 150.0 |",
-                "FY2025 closing cash was GBP 174.3 million, against GBP 150.0 million in FY2024.",
-            ),
-            ("| Total Debt | 1,450.0 | 1,380.0 |", DEBT),
-        ],
-        "CP-1A": [
-            ("| Majority | 62.4% |", "The sponsor's economic interest is 62.4%."),
-            (
-                "| Order backlog | GBP 640.0m | FY2025 |",
-                "FY2025 order backlog was GBP 640.0 million.",
-            ),
-        ],
-        "CP-1B": [
-            (
-                "Cash interest paid was 61.2 in FY2025",
-                "Cash interest paid in FY2025 was GBP 61.2 million.",
-            )
-        ],
-        "CP-1C": [
-            (
-                "| Alder Valves plc | Direct |",
-                "The peer note lists Alder Valves plc as a direct peer for leverage and margin.",
-            )
-        ],
-        "CP-1D": [
-            (
-                "| AB1 | RESTRUCTURING   COSTS | 20.0 | FY2025 |",
-                "The plant closure incurred GBP 20.0 million of restructuring costs in FY2025.",
-            )
-        ],
-        "CP-2": [
-            (
-                "EBITDA to cash interest of 5.1x",
-                "FY2025 reported EBITDA was 5.1x cash interest paid.",
-            )
-        ],
-        "CP-3": [(TALK, TALK)],
-        "CP-4": [(TERMS, TERMS)],
-        "CP-DR": [
-            (
-                "| p1 | Dune Hydraulics Ltd |",
-                "The sector note lists Dune Hydraulics Ltd as a candidate peer.",
-            )
-        ],
+        "CP-0": (OFFERING, AUDIT),
+        "CP-1": (REVENUE_ROW, DEBT_ROW),
+        "CP-2": (CREDIT_VIEW,),
+        "CP-3": (TALK,),
+        "CP-4": (TERMS,),
     }
     claims = {
-        module: [
-            {"claim": claim, "verdict": "verified", **_citation(excerpt)} for claim, excerpt in rows
-        ]
+        module: [{"claim": row, "verdict": "verified", **_citation(row)} for row in rows]
         for module, rows in verified.items()
     }
-    claims["CP-1"].append(
-        {"claim": "| EBITDA (Adjusted) | 351.2 | 330.0 |", "verdict": "unverified"}
-    )
-    for module, pending, insufficient in (
-        ("CP-3", FINAL_PRICING, ALLOCATIONS),
-        ("CP-4", AGREEMENT, COVENANTS),
-    ):
-        claims[module].extend(
-            (
-                {"claim": pending, "verdict": "expected_absence"},
-                {"claim": insufficient, "verdict": "insufficient_info"},
-            )
+    claims["CP-2"].extend(score_reviews)
+    claims["CP-3"].extend(
+        (
+            {"claim": FINAL_PRICING, "verdict": "expected_absence"},
+            {"claim": ALLOCATIONS, "verdict": "insufficient_info"},
         )
+    )
+    claims["CP-4"].append({"claim": AGREEMENT, "verdict": "expected_absence"})
     return {
         "version": 1,
         "modules": {module: {"complete": True, "claims": rows} for module, rows in claims.items()},
@@ -169,45 +170,37 @@ def _handoff(body: str, *, blockers: tuple[dict[str, str], ...] = (), **fields: 
     return f"---\n{lines}\n---\n{body}"
 
 
-def _pending_handoff(finding: str, pending: str, insufficient: str, blocker: dict[str, str]) -> str:
+def _pending_handoff(finding: str, gaps: tuple[str, ...], blocker: dict[str, str]) -> str:
+    gap_text = "\n\n".join(gaps)
     return _handoff(
-        f"## Findings\n{finding}\n\n## Gaps\n{pending}\n\n{insufficient}\n\n"
-        f"## Sources\n- {SOURCE.name}\n",
+        f"## Findings\n{finding}\n\n## Gaps\n{gap_text}\n\n## Sources\n- {SOURCE.name}\n",
         blockers=(blocker,),
     )
 
 
-def _provisional_scorecard(answer: str) -> str:
-    before, start, rest = answer.partition("### T2.13 - Credit scorecard\n")
-    table, end, after = rest.partition("### T2.14 - Credit assessment\n")
-    if not start or not end:
-        raise ValueError("The synthetic CP-2 scorecard registers are missing")
-
-    def revise(row: re.Match[str]) -> str:
-        factor, basis = row.groups()
-        if factor in ae1.SCORED:
-            return f"| {factor} | 3 | {basis} |"
-        return f"| {factor} | Not scored | Not yet due: supporting evidence unavailable. |"
-
-    levels = re.sub(
-        r"^\| ([^|]+?) \| (?:[1-5]|Not scored) \| (.+?) \|$", revise, table, flags=re.MULTILINE
-    )
-    return f"{before}{start}{levels}{end}{after}"
-
-
-def _proof_handoffs(original: dict[str, Path]) -> dict[str, str]:
-    handoffs = {module: path.read_text(encoding="utf-8") for module, path in original.items()}
-    handoffs["CP-2"] = _provisional_scorecard(handoffs["CP-2"])
+def _proof_handoffs() -> dict[str, str]:
+    """Author the closed AE-1 scope with 16 assessable units for this publication proof."""
+    income = _table(FINANCIAL_HEADER, REVENUE_ROW)
+    balance = _table(FINANCIAL_HEADER, DEBT_ROW)
+    scorecard = _table(SCORE_HEADER, *_score_rows())
+    assessment = _table("| Assessment | View | Basis |", *_assessment_rows())
     return {
         "CP-0": _handoff(
             f"## Findings\n{OFFERING}\n\n{AUDIT}\n\n## Sources\n- {SOURCE.name}\n",
             document_coverage=_document_coverage(),
         ),
-        **{module: _handoff(body) for module, body in handoffs.items()},
+        "CP-1": _handoff(
+            f"## Findings\n### T4.4 Income statement\n{income}\n\n"
+            f"### T4.6 Balance sheet\n{balance}\n\n## Sources\n- {SOURCE.name}\n"
+        ),
+        "CP-2": _handoff(
+            f"## Findings\n### Bottom line\n{CREDIT_VIEW}\n\n"
+            f"### T2.13 - Credit scorecard\n{scorecard}\n\n"
+            f"### T2.14 - Credit assessment\n{assessment}\n\n## Sources\n- {SOURCE.name}\n"
+        ),
         "CP-3": _pending_handoff(
             TALK,
-            FINAL_PRICING,
-            ALLOCATIONS,
+            (FINAL_PRICING, ALLOCATIONS),
             {
                 "id": "final-pricing",
                 "item": "Final pricing pending",
@@ -218,8 +211,7 @@ def _proof_handoffs(original: dict[str, Path]) -> dict[str, str]:
         ),
         "CP-4": _pending_handoff(
             f"### Provisional Terms\n{TERMS}",
-            AGREEMENT,
-            COVENANTS,
+            (AGREEMENT,),
             {
                 "id": "executed-agreement",
                 "item": "Executed credit agreement pending",
@@ -429,7 +421,7 @@ def _publish_run(root: Path) -> inputs.RunRef:
     cases = import_module("credit_snapshot_case")
     engine = Layout(root).engine
     case = cases.CASES["full"]
-    handoffs = _proof_handoffs(case.handoffs)
+    handoffs = _proof_handoffs()
     folder = fixtures.make_run(
         engine,
         case.run_id,

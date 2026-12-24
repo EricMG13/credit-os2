@@ -109,7 +109,7 @@ def handoffs(*, full: bool = False) -> dict[str, bytes]:
         ),
         "CP-3": handoff(readiness_blockers=[] if full else [PENDING_PRICING]),
         "CP-4": handoff(
-            "\n".join((*CLAIMS, *EXPECTED, *INSUFFICIENT)),
+            "\n\n".join((*CLAIMS, *EXPECTED, *INSUFFICIENT)),
             readiness_blockers=[] if full else [PENDING_AGREEMENT, PENDING_AGREEMENT],
         ),
         "CP-5": handoff(
@@ -170,6 +170,11 @@ def test_archive_and_current_unavailable_are_distinct(marketed: RunContext) -> N
         ("solvency_financials", "Projections assume revenue of USD 115 million."),
         ("solvency_capital_structure", "A discussion of the capital structure will follow."),
         ("core_4", "Minimum liquidity covenant is USD 50 million."),
+        ("core_3", "No summary of principal terms was supplied."),
+        ("core_3", "The term sheet is missing from the package."),
+        ("core_4", "If price talk appears, the lender will review it."),
+        ("supporting_1", "The management financial projections would be supplied after launch."),
+        ("supporting_2", "Rating agency presale: None."),
     ],
 )
 def test_matching_but_unsupported_excerpt_withholds_evidence(
@@ -198,6 +203,135 @@ def test_qualifiers_cannot_be_clipped_from_source_excerpts(marketed: RunContext)
     assert strip is not None and strip.evidence is None
 
 
+def test_no_deal_summary_is_not_positive_prelaunch_coverage(marketed: RunContext) -> None:
+    run = marketed.run.model_copy(update={"deal_stage": "pre_launch"})
+    context = marketed.model_copy(update={"run": run})
+    teaser = "Investor presentation for Northbridge."
+    denial = "No deal summary was supplied."
+    management = "Management overview for Northbridge."
+    facts = {
+        "core_1": citation(teaser),
+        "core_2": citation(denial),
+        "supporting_1": citation(SUPPORTING[2]),
+        "supporting_2": citation(management),
+        "solvency_financials": citation(FINANCIALS),
+        "solvency_capital_structure": citation(CAPITAL),
+    }
+    sources = source_text(teaser, denial, management, supporting=True)
+    answers = handoffs(full=True)
+    for summary in (citation(denial), None):
+        answers["CP-0"] = handoff(
+            readiness_blockers=[],
+            document_coverage={"version": 1, "facts": {**facts, "core_2": summary}},
+        )
+        strip = trust_projection(context, answers, sources, AUDITED)
+        assert strip is not None and strip.grounding.band == "Strong"
+        if summary is not None:
+            assert strip.evidence is None and strip.readiness.band == "Not Decidable"
+        else:
+            assert strip.evidence is not None and strip.evidence.band == "Preliminary"
+
+
+@pytest.mark.parametrize(
+    ("authored", "claim", "excerpt", "issuer_text"),
+    [
+        (
+            "Revenue was USD 120 million.",
+            "Revenue was USD 12",
+            "Revenue was USD 12",
+            "Revenue was USD 12 million.",
+        ),
+        (
+            "Revenue was USD 120 million.",
+            "Revenue was USD 120 million.",
+            "Revenue was USD 120",
+            "Revenue was USD 120 million.",
+        ),
+        (
+            "Revenue was USD 120 million.",
+            "Revenue was USD 120 million.",
+            "Revenue was USD 120.",
+            "Revenue was USD 120.",
+        ),
+        ("Revenue was 120.", "Revenue was 120.", "Revenue was 120.", "Revenue was 120."),
+        (
+            "Revenue was USD 120 million.",
+            "Revenue was USD 120 million.",
+            "EBITDA was USD 120 million.",
+            "EBITDA was USD 120 million.",
+        ),
+    ],
+)
+def test_inexact_claim_or_evidence_withholds_grounding(
+    marketed: RunContext, authored: str, claim: str, excerpt: str, issuer_text: str
+) -> None:
+    answers = handoffs(full=True)
+    qa = review()
+    qa["CP-4"]["claims"] = [{"claim": claim, "verdict": "verified", **citation(excerpt)}]
+    answers["CP-4"] = handoff(authored, readiness_blockers=[])
+    answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    strip = trust_projection(marketed, answers, source_text(issuer_text, supporting=True), AUDITED)
+    assert strip is not None and strip.evidence is not None and strip.evidence.band == "Full"
+    assert strip.grounding.band == "Not Assessed"
+    assert strip.readiness.band == "Not Decidable"
+
+
+@pytest.mark.parametrize(
+    ("authored_unit", "source_heading", "complete", "band"),
+    [
+        (" (USD millions)", "| Line | FY2025 (USD millions) |", True, "Strong"),
+        (" (USD millions)", "| Line | FY2025 (USD millions) |", False, "Not Assessed"),
+        (" (USD millions)", "| Line | FY2025 |", True, "Not Assessed"),
+        (" (USD millions)", "| Line | FY2024 (USD millions) |", True, "Not Assessed"),
+        ("", "| Line | FY2025 |", True, "Not Assessed"),
+    ],
+)
+def test_grounding_binds_the_physical_row_and_its_column_context(
+    marketed: RunContext, authored_unit: str, source_heading: str, complete: bool, band: str
+) -> None:
+    row = "| Revenue | 120 |"
+    header = f"| Line | FY2025{authored_unit} |\n|---|---|"
+    recorded = f"{source_heading}\n|---|---|\n{row}"
+    answers = handoffs(full=True)
+    answers["CP-4"] = handoff(f"{header}\n{row}", readiness_blockers=[])
+    qa = review()
+    claim = row if complete else "| Revenue | 12"
+    qa["CP-4"]["claims"] = [{"claim": claim, "verdict": "verified", **citation(claim)}]
+    answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    strip = trust_projection(marketed, answers, source_text(recorded, supporting=True), AUDITED)
+    assert strip is not None and strip.grounding.band == band
+
+
+def test_grounding_does_not_clip_a_wrapped_unit(marketed: RunContext) -> None:
+    claim = "Revenue was USD 120"
+    answers = handoffs(full=True)
+    answers["CP-4"] = handoff(claim, readiness_blockers=[])
+    qa = review()
+    qa["CP-4"]["claims"] = [{"claim": claim, "verdict": "verified", **citation(claim)}]
+    answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    sources = source_text(f"{claim}\nmillion.", supporting=True)
+    strip = trust_projection(marketed, answers, sources, AUDITED)
+    assert strip is not None and strip.grounding.band == "Not Assessed"
+
+
+@pytest.mark.parametrize("verdict", [None, "expected_absence", "insufficient_info"])
+def test_incomplete_or_falsely_excluded_unit_withholds_grounding(
+    marketed: RunContext, verdict: str | None
+) -> None:
+    answers = handoffs(full=True)
+    qa = review()
+    claims = qa["CP-4"]["claims"]
+    assert isinstance(claims, list)
+    if verdict is None:
+        claims.pop(15)
+    else:
+        claims[15] = {"claim": CLAIMS[-1], "verdict": verdict}
+    answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    strip = trust_projection(marketed, answers, source_text(supporting=True), AUDITED)
+    assert strip is not None and strip.grounding.band == "Not Assessed"
+    assert strip.readiness.band == "Not Decidable"
+
+
 def test_confirmed_absence_yields_sparse_where_missing_facts_yield_null(
     marketed: RunContext,
 ) -> None:
@@ -219,6 +353,28 @@ def test_confirmed_absence_yields_sparse_where_missing_facts_yield_null(
     )
     strip = trust_projection(marketed, answers, sources, ())
     assert strip is not None and strip.evidence is None
+
+
+def test_repeated_register_disclosure_counts_once_after_all_rows_are_reviewed(
+    marketed: RunContext,
+) -> None:
+    answers = handoffs(full=True)
+    gap = "The supporting assessment pack was not supplied."
+    rows = [f"| {name} | Not scored | {gap} |" for name in ("Rating trend", "Market share")]
+    table = "\n".join(("| Factor | Level | Basis |", "|---|---|---|", *rows))
+    answers["CP-4"] = answers["CP-4"].rstrip() + f"\n\n{table}\n".encode()
+    qa = review()
+    claims = qa["CP-4"]["claims"]
+    assert isinstance(claims, list)
+    claims.extend({"claim": row, "verdict": "insufficient_info"} for row in rows)
+    answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    strip = trust_projection(marketed, answers, source_text(supporting=True), AUDITED)
+    assert strip is not None and strip.grounding.band == "Strong"
+    assert strip.grounding.insufficient_info_disclosures == 3
+    claims.pop()
+    answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    strip = trust_projection(marketed, answers, source_text(supporting=True), AUDITED)
+    assert strip is not None and strip.grounding.band == "Not Assessed"
 
 
 @pytest.mark.parametrize("bad_part", ["request", "partial", "quote", "source", "conflict"])
