@@ -599,7 +599,6 @@ def test_backup_is_one_cut_across_a_live_writer(tmp_path: Path) -> None:
     assert ticks[0] - ticks[-1] <= 1
 
 
-@pytest.mark.xfail(strict=True, reason="AE-8 awaits P4-02")
 def test_launched_environment_names_no_host_only_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -3,7 +3,9 @@
 import argparse
 import os
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 from proof import DUMMY_KEY, launcher_command
 
@@ -18,6 +20,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.root.exists() and (not args.root.is_dir() or any(args.root.iterdir())):
         parser.error("the synthetic proof requires an empty, separate run root")
 
+    from deploy_workflow.inbox import runs
     from react_frontend import serve
 
     # The child validates the Copilot launch flags, then replaces complete with a canned reply.
@@ -31,14 +34,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     ):
         os.environ.pop(key, None)
 
+    proof_keys = frozenset(key for key in os.environ if key.startswith("CREDIT_OS_PROOF_"))
+    proof_environment = partial(runs.child_environment, extra_keys=proof_keys)
     try:
-        serve(
-            args.root,
-            web=args.web,
-            port=args.port,
-            launcher=launcher_command(),
-            synthetic=True,
-        )
+        with patch.object(runs, "child_environment", proof_environment):
+            serve(
+                args.root,
+                web=args.web,
+                port=args.port,
+                launcher=launcher_command(),
+                synthetic=True,
+            )
     except (OSError, ValueError) as error:
         parser.exit(2, f"{error}\n")
 

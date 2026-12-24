@@ -18,26 +18,29 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import IO, Any, cast
+from typing import IO, Any, Literal, cast
 
 from deploy_vii.contracts import PATHWAY_CAP_USD
+from deploy_workflow import library_index
 from deploy_workflow.accounts.analyst_names import (
     ANALYST_NAME_RULE,
     SUBMITTER_AT_MOST,
     is_analyst_name,
 )
 from deploy_workflow.context import load_context
-from deploy_workflow.credit_os_catalogue import summary_fields
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.credit_os_catalogue import handoff_metrics, summary_fields
 from deploy_workflow.inbox import activity, filing, layout, runs, startup
 from deploy_workflow.inbox.runs import Record
 from deploy_workflow.inbox.startup import StartupRefused
@@ -47,7 +50,11 @@ from deploy_workflow.model import run_lock
 from deploy_workflow.owners import cpos_custom, cpos_launch
 from deploy_workflow.run_start import public_sources, reference_portfolio, submissions
 from deploy_workflow.run_start.submissions import Answers
+from deploy_workflow.storage_core import analytics_proj, fact_publisher
 from deploy_workflow.storage_core.caps import new_run_cap
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
+from deploy_workflow.storage_core.protocols import StoreError
+from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE
 
 __all__ = ["MAX_QUEUED", "Scheduler", "Settings", "StartupRefused"]
 
@@ -70,6 +77,15 @@ _SID = re.compile(r"[0-9a-f]{32}")
 _CHANGED = "the submitted documents changed before the run could start"
 # Ceiling on submissions waiting for a slot: their files sit outside the uploads store limit.
 MAX_QUEUED = 30
+_PROJECTION_ERRORS = (
+    OSError,
+    ValueError,
+    sqlite3.Error,
+    StoreError,
+    RecursionError,
+    LookupError,
+    TypeError,
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +107,8 @@ class Settings:
     submission_blocker: Callable[[Path, Answers, str], str] | None = None
     publish_on_start: bool = True
     host_private_dir: Path | None = None
+    shared_catalog_dir: Path | None = None
+    accounts_dir: Path | None = None
 
 
 def _local_now() -> datetime:
@@ -114,6 +132,42 @@ def _lead(library: Any, run_id: str) -> str:
         return str(summary_fields(run)[0])
     except (StopIteration, LookupError, TypeError):
         return ""  # fail-open, display only: the card goes out without the line
+
+
+def _sealed_catalogue_facts(
+    run_dir: Path, delivery: Mapping[str, Any], row: Mapping[str, Any]
+) -> list[fact_publisher.LibFact]:
+    """Project the same exact CP-1 cells the Library already cites."""
+    digest = delivery["files"].get("CP-1.md")
+    if digest is None:
+        return []
+    path = f"{delivery['folder']}/CP-1.md"
+    text = library_index.read_pinned(run_dir, path, digest).decode("utf-8", errors="replace")
+    sources: dict[str, Any] = {}
+    issues: list[str] = []
+    metrics = handoff_metrics(run_dir.name, {"path": path, "sha256": digest}, text, sources, issues)
+    label: Literal["public", "private"] = "public" if row["case_kind"] == "public" else "private"
+    issuer = row["issuer_id"] or row["issuer_key"]
+    return [
+        fact_publisher.LibFact(
+            issuer_id=issuer,
+            module="CP-1",
+            metric_key=key,
+            period=metric["period"],
+            value_exact=metric["value"].replace(",", ""),
+            unit=metric["unit"],
+            currency=_fact_currency(metric["unit"]),
+            source_locator=f"{path}#L{sources[metric['source']]['line']}",
+            mnpi_label=label,
+        )
+        for key, metric in metrics.items()
+    ]
+
+
+def _fact_currency(unit: str) -> str | None:
+    if unit == "US$m":
+        return "USD"
+    return unit[:-1] if re.fullmatch(r"[A-Z]{3}m", unit) else None
 
 
 def _unreadable_note(count: int) -> str:
@@ -969,10 +1023,67 @@ class Scheduler:
             with self._guard(f"run {record.id}"):
                 decided = self._decide(record, code, library)
                 self._put(decided)
-                if self._teams is not None and decided.status == "finished":
-                    self._leads[record.id] = _lead(library, record.id)
+                if decided.status == "finished":
+                    self._project_completed_run(decided, library)
+                    if self._teams is not None:
+                        self._leads[record.id] = _lead(library, record.id)
                 self._children.pop(record.id, None)
                 self._stopped.pop(record.id, None)
+
+    def _project_completed_run(self, record: Record, library: library_index.Library) -> None:
+        """Run optional host projections after committing completion to the run record."""
+        private, shared = self.settings.host_private_dir, self.settings.shared_catalog_dir
+        if private is None or shared is None:
+            return
+        delivery = library.deliveries.get(record.id)
+        if delivery is None or not isinstance(digest := delivery.get("manifest_sha256"), str):
+            return
+        try:
+            library_dir = self.layout.engine / "library"
+            with closing(library_store.open_db(library_dir, read_only=True)) as db:
+                row = library_store.get_run_row(db, record.id)
+            if row is None or row["publication_verified"] != 1 or row["manifest_sha256"] != digest:
+                raise StoreError("Run has no matching verified Library publication.")
+            files = {
+                HOST_PRIVATE_FILE: private / HOST_PRIVATE_FILE,
+                SHARED_CATALOG_FILE: shared / SHARED_CATALOG_FILE,
+                "library.db": library_store.db_path(library_dir),
+                "signal.db": self.layout.root / "signal" / "signal.db",
+            }
+            run_dir = self.layout.runs / record.id
+            facts = _sealed_catalogue_facts(run_dir, delivery, row)
+            fact_publisher.publish_run_facts(files, run_dir, digest, facts)
+        except _PROJECTION_ERRORS as error:
+            self._logger.warning(
+                "run %s: fact projection failed (%s)", record.id, type(error).__name__
+            )
+            return
+
+        try:
+            self._record_run_metric(private, record)
+        except _PROJECTION_ERRORS as error:
+            self._logger.warning(
+                "run %s: metrics projection failed (%s)", record.id, type(error).__name__
+            )
+
+    def _record_run_metric(self, private: Path, record: Record) -> None:
+        duration = None
+        if record.started_at:
+            elapsed = datetime.strptime(record.ended_at, _TIME) - datetime.strptime(
+                record.started_at, _TIME
+            )
+            if elapsed >= timedelta(0):
+                duration = elapsed // timedelta(milliseconds=1)
+        with closing(open_host_private(private, shared_root=self.layout.root)) as db, db:
+            analytics_proj.record_metric_event(
+                db,
+                event_kind="run",
+                issuer_id=record.issuer_id or None,
+                pathway=record.pathway,
+                duration_ms=duration,
+                status=record.status,
+                recorded_at=record.ended_at,
+            )
 
     def _decide(self, record: Record, code: int | None, library: Any) -> Record:
         if record.id in self._stopped:  # its process was stopped because its record failed to save
@@ -1136,11 +1247,17 @@ class Scheduler:
             return False
         running = replace(record, status="running", started_at=self._utc(self.now()), pid=0)
         self._put(running)  # first: whatever happens next, this run is counted and never repeated
+        private_dirs = tuple(
+            folder
+            for folder in (self.settings.accounts_dir, self.settings.host_private_dir)
+            if folder is not None
+        )
         try:
             child = runs.start(
                 self.layout,
                 running,
                 command,
+                *private_dirs,
                 legacy_signal_origins=(
                     approved_resume.legacy_signal_origins if approved_resume else None
                 ),
