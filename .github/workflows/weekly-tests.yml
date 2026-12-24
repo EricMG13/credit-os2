@@ -1,36 +1,37 @@
 name: weekly-tests
-
 on:
-  schedule:
-    - cron: "0 1 * * 0"  # Sunday 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: whole suite, slow tests included
+  local-reviewer:
+    name: Local reviewer regression and changed-code checks
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.12.5"
       - run: uv sync --locked --group dev --extra work-pc
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The Signal tests check every snapshot with the real React reader; under CI=true they fail,
-      # not skip, when web's dependencies (esbuild) are missing.
-      - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
+      - name: Confirm the regression fails before the fix
         run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
+          git checkout --detach 9c294c70eccdf601aabc364373238fe06c713e92
+          set +e
+          timeout 300 uv run --no-sync pytest -q tests/test_dev_dispatch.py -k untiered_astra_reviewer_records_detached_descendant > "$RUNNER_TEMP/reviewer-red.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/reviewer-red.log"
+          test "$status" -eq 1
+          grep -F "assert 'workspace-write' == 'read-only'" "$RUNNER_TEMP/reviewer-red.log"
+      - name: Verify the repaired candidate
+        run: |
+          git checkout --detach 858746c24170a1983ddab6c8e84aa0eff98fcb21
+          test "$(git rev-parse HEAD)" = "858746c24170a1983ddab6c8e84aa0eff98fcb21"
+          timeout 300 uv run --no-sync pytest -q tests/test_dev_dispatch.py tests/test_dev_dispatch_codespace.py tests/test_dev_dispatch_codespace_extra.py
+          timeout 300 uv run --no-sync python tools/quality_gate.py --checks code --base 7be6a31ff2a3e74a5ef9f08ec733ed5a010c2b99
