@@ -127,16 +127,20 @@ def test_archive_refuses_changed_release(
         verify_archive(archive, hashlib.sha256(archive.read_bytes()).hexdigest(), release[2])
 
 
-def test_member_inflation_is_bounded(tmp_path: Path, request: pytest.FixtureRequest) -> None:
-    archive = tmp_path / "oversized.zip"
+@pytest.mark.parametrize("flags", [0, 1], ids=["oversized", "encrypted"])
+def test_invalid_zip_members_are_refused(
+    tmp_path: Path, request: pytest.FixtureRequest, flags: int
+) -> None:
+    archive = tmp_path / "invalid.zip"
     with ZipFile(archive, "w", ZIP_DEFLATED) as zipped:
-        zipped.writestr("asset", b"x" + b"\0" * (16 * 1024 * 1024))
+        zipped.writestr("asset", b"x" if flags else b"x" + b"\0" * (16 * 1024 * 1024))
         entry = zipped.getinfo("asset")
+        entry.flag_bits = flags
         entry.file_size = 1
         entry.CRC = crc32(b"x")
     tracemalloc.start()
     request.addfinalizer(tracemalloc.stop)
-    with pytest.raises(ValueError, match="release ZIP"):
+    with pytest.raises(ValueError, match="invalid release ZIP" if flags else "release ZIP"):
         verify_archive(archive, hashlib.sha256(archive.read_bytes()).hexdigest(), "0" * 40)
     assert tracemalloc.get_traced_memory()[1] < 8 * 1024 * 1024
 
@@ -168,7 +172,9 @@ def test_staging_root_junction_is_refused(tmp_path: Path, monkeypatch: pytest.Mo
         verify_staged(tmp_path, receipt)
 
 
-@pytest.mark.parametrize("case", ("changed", "missing", "extra", "empty", "hardlink", "unreadable"))
+@pytest.mark.parametrize(
+    "case", ("changed", "missing", "extra", "empty", "hardlink", "symlink", "unreadable")
+)
 def test_staged_inventory_refuses_changed_and_unexpected_files(
     release: tuple[Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -190,6 +196,11 @@ def test_staged_inventory_refuses_changed_and_unexpected_files(
         (root / "empty").mkdir()
     elif case == "hardlink":
         os.link(asset, tmp_path / "hardlink")
+    elif case == "symlink":
+        target = root / "web/dist/connected-assets/app.js"
+        assert target.read_bytes() == asset.read_bytes()
+        asset.unlink()
+        asset.symlink_to(target)
     else:
         scandir = os.scandir
 
@@ -199,7 +210,11 @@ def test_staged_inventory_refuses_changed_and_unexpected_files(
             return scandir(path)
 
         monkeypatch.setattr(os, "scandir", deny_folder)
-    messages = {"changed": "differs", "unreadable": "cannot read staged release"}
+    messages = {
+        "changed": "differs",
+        "symlink": "staging contains a link",
+        "unreadable": "cannot read staged release",
+    }
     with pytest.raises(ValueError, match=messages.get(case)):
         verify_staged(root, receipt)
 

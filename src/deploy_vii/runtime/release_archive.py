@@ -30,7 +30,13 @@ SHIPPED_SCRIPTS = {
     "windows/Start Credit OS.cmd",
 }
 EXECUTABLE_SUFFIX = re.compile(
-    r"\.(?:bat|cmd|com|cpl|hta|jse|lnk|msi|pif|ps1|psm1|reg|scr|url|vbe|vbs|wsf)\Z"
+    r"\.(?:bat|cmd|com|cpl|hta|jse|lnk|msi|pif|ps1|psm1|reg|scr|url|vbe|vbs|wsf|"
+    r"wsh|msc|msp|scf|appref-ms)\Z"
+)
+SQLITE_SUFFIXES = tuple(
+    f"{extension}{sidecar}"
+    for extension in (".db", ".sqlite", ".sqlite3")
+    for sidecar in ("", "-wal", "-shm")
 )
 
 # Mirrors is_credential_file in tests/test_repo_rules.py (not imported from tests/).
@@ -68,34 +74,16 @@ def _is_unsafe_archive_path(
 ) -> bool:
     if is_symlink or not name:
         return True
-    raw = name[:-1] if is_dir and name.endswith("/") else name
-    parts = raw.split("/")
+    separator = "/"
+    raw = name[:-1] if is_dir and name.endswith(separator) else name
+    parts = raw.split(separator)
     if any(_is_unsafe_segment(part) for part in parts):
         return True
     parts_low = tuple(part.casefold() for part in parts)
     dirs = parts_low if is_dir else parts_low[:-1]
     bad_dir = bool(CREDENTIAL_DIRS.intersection(dirs))
     bad_ext = parts_low[-1].endswith(
-        (
-            ".rtf",
-            ".db",
-            ".sqlite",
-            ".sqlite3",
-            ".db-journal",
-            ".db-wal",
-            ".db-shm",
-            ".sqlite-journal",
-            ".sqlite-wal",
-            ".sqlite-shm",
-            ".sqlite3-journal",
-            ".sqlite3-wal",
-            ".sqlite3-shm",
-            ".pyc",
-            ".exe",
-            ".dll",
-            ".pyd",
-            *CREDENTIAL_SUFFIXES,
-        )
+        ("-journal", ".rtf", ".pyc", ".exe", ".dll", ".pyd", *SQLITE_SUFFIXES, *CREDENTIAL_SUFFIXES)
     )
     bad_name = _is_credential_name(parts_low[-1])
     bad_dist = reject_web_dist and parts_low[:2] == ("web", "dist")
@@ -308,7 +296,7 @@ def verify_archive(archive: Path, expected_sha256: str, expected_revision: str) 
                 raise ValueError("release contains a directory or non-regular entry")
             _safe_names([e.filename for e in entries])
             files = {e.filename: _read_member(zipped, e) for e in entries}
-    except (BadZipFile, zlib.error) as error:
+    except (BadZipFile, RuntimeError, zlib.error) as error:
         raise ValueError("invalid release ZIP") from error
     if RELEASE_MANIFEST not in files:
         raise ValueError("missing release manifest")
