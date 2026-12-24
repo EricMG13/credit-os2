@@ -310,6 +310,7 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
         if "forecastWithheld" in record:
             run["forecastWithheld"] = record["forecastWithheld"]
         delivered = library.deliveries.get(folder)
+        receipt_verified = False
         if delivered is not None and (digest := delivered["delivery_sha256"]):
             try:
                 receipt = read_pinned(
@@ -320,13 +321,14 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
                     f"{folder}: delivery receipt changed before the snapshot"
                 )
             else:
+                receipt_verified = True
                 if isinstance(scope := json.loads(receipt).get("scope"), str) and scope:
                     run["scope"] = scope
         if delivered is not None and (
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
         ):
             run["actionTreatment"] = holds
-        if delivered is not None and run.get("publicationVerified") is True:
+        if delivered is not None and receipt_verified and run.get("publicationVerified") is True:
             _attach_analysis(workspace / "runs" / folder, store, run, delivered)
 
 

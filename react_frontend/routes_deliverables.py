@@ -360,7 +360,7 @@ def _visible_scope(
     *,
     show_costs: bool = False,
 ) -> tuple[bytes, dict[str, Any] | None]:
-    admitted = _admitted_scope(layout, folder)
+    admitted = _admitted_scope(layout, folder, refresh_analysis=True)
     if admitted is None:
         return b"null", None
     visible = sources.enrich(admitted, layout.runs)
@@ -412,7 +412,11 @@ def _legacy_scope(
 
 
 def _admitted_scope(
-    layout: Layout, folder: str | None, *, state: admission.AdmissionFilter | None = None
+    layout: Layout,
+    folder: str | None,
+    *,
+    state: admission.AdmissionFilter | None = None,
+    refresh_analysis: bool = False,
 ) -> dict[str, Any] | None:
     library_dir = _library_db_dir(layout)
     if library_dir is not None:
@@ -425,6 +429,8 @@ def _admitted_scope(
                 if folder is None
                 else sources.db_scoped(db, flt, folder)
             )
+            if refresh_analysis and admitted is not None:
+                _refresh_report_analysis(layout, db, admitted["workspace"]["runs"])
     else:
         admitted = _legacy_scope(layout, state=state)
         if folder is not None and admitted is not None:
@@ -432,6 +438,17 @@ def _admitted_scope(
     if folder is not None and admitted is None:
         raise http_base.refuse(404, "unknown report")
     return admitted
+
+
+def _refresh_report_analysis(
+    layout: Layout, db: sqlite3.Connection, records: Mapping[str, dict[str, Any]]
+) -> None:
+    for key, record in records.items():
+        if not library.has_projected_analysis(record):
+            continue
+        row = library_store.get_run_row(db, record["folder"])
+        if row is not None and row["run_key"] == key:
+            library.refresh_run_analysis(layout.runs, record, row)
 
 
 def _run_publication(

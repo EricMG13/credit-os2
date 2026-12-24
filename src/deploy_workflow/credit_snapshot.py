@@ -2974,9 +2974,15 @@ def _run_analysis(
     return project_analysis(SealedInputs(folder, workflow, delivered, context), handoffs)
 
 
-def delivery_analysis(folder: Path, delivered: Mapping[str, object]) -> dict[str, object]:
+def delivery_analysis(
+    folder: Path,
+    delivered: Mapping[str, object],
+    *,
+    completion: Mapping[str, object] | None = None,
+) -> dict[str, object]:
     """Read the same display fields when the verified run is published to the Library."""
-    completion = li.report_completion(folder)
+    if completion is None:
+        completion = li.report_completion(folder)
     receipt = delivered.get("delivery_sha256")
     if not receipt or completion.get("delivery_sha256") != receipt:
         return {}
@@ -2993,6 +2999,21 @@ def delivery_analysis(folder: Path, delivered: Mapping[str, object]) -> dict[str
         return {}
     inputs = SealedInputs(folder, workflow, delivered, context)
     return project_analysis(inputs, inputs.handoffs())
+
+
+def published_delivery_analysis(folder: Path, stored: Mapping[str, object]) -> dict[str, object]:
+    """Recompute working analysis for the exact receipt and inputs the Library published."""
+    completion = li.report_completion(folder)
+    if (
+        completion.get("delivery_sha256") != stored["delivery_sha256"]
+        or completion.get("delivery_manifest_sha256") != stored.get("manifest_sha256")
+        or completion.get("workflow_sha256") != stored.get("workflow_sha256")
+    ):
+        raise li.Refused("the analysis delivery no longer matches the published run")
+    delivered = li.verified_delivery(folder, completion)
+    if delivered["folder"] != stored.get("folder"):
+        raise li.Refused("the published analysis receipt is no longer in its recorded folder")
+    return delivery_analysis(folder, delivered, completion=completion)
 
 
 def _context(

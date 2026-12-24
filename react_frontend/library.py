@@ -17,14 +17,14 @@ from contextlib import closing
 from dataclasses import dataclass
 from itertools import batched
 from pathlib import Path
-from stat import S_ISREG
+from stat import S_ISDIR, S_ISREG
 from time import monotonic
 from types import ModuleType
 from typing import Any
 from urllib.parse import quote
 from zipimport import zipimporter
 
-from deploy_workflow import confidence, http_base, recommendation
+from deploy_workflow import confidence, credit_snapshot, http_base, library_index, recommendation
 from deploy_workflow.accounts import entitlements, store
 from deploy_workflow.accounts.store import PROFILE_TYPES
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -80,6 +80,7 @@ _RUN_FIELDS = (
     "forecastWithheld",
 )
 _PRIVATE_META = {"record", "hasCovenants"}
+_PROJECTED_ANALYSIS = ("trust_strip", "tranche_proposals")
 _MAX_CACHE_ENTRIES = 2048
 _CACHE_LOCK = threading.Lock()
 type _RowKey = tuple[bytes, str, bytes, bytes]
@@ -463,6 +464,48 @@ def run_analysis_fields(record: Mapping[str, Any]) -> dict[str, object]:
     return result
 
 
+def has_projected_analysis(record: Mapping[str, Any]) -> bool:
+    return any(field in record for field in _PROJECTED_ANALYSIS)
+
+
+def _stored_analysis_delivery(row: Mapping[str, Any]) -> Mapping[str, object] | None:
+    summary = json.loads(row["run_summary_json"])
+    publisher = summary.get("_publisher")
+    delivery = publisher.get("delivery") if isinstance(publisher, dict) else None
+    if isinstance(delivery, dict) and isinstance(delivery.get("delivery_sha256"), str):
+        return delivery
+    return None
+
+
+def _plain_analysis_run(root: Path, folder: str) -> Path:
+    if not folder or folder.startswith(".") or any(char in folder for char in "/\\:\0"):
+        raise library_index.Refused("invalid published run folder")
+    path = root / folder
+    for directory in (root, path):
+        info = directory.lstat()
+        if not S_ISDIR(info.st_mode) or admission._is_link(info):
+            raise library_index.Refused("the published run is not in a plain directory")
+    return path
+
+
+def refresh_run_analysis(root: Path, record: dict[str, Any], row: Mapping[str, Any]) -> None:
+    """Replace receipt-bound display fields after cache lookup, using the admitted row's seal."""
+    stored = _stored_analysis_delivery(row)
+    if stored is None:
+        return  # A legacy publication or fixture has no receipt-bound analysis.
+    fields = [field for field in _PROJECTED_ANALYSIS if field in record]
+    for field in (*_PROJECTED_ANALYSIS, "trust_inputs", "valuation_inputs"):
+        record.pop(field, None)
+    if record.get("publicationVerified") is not True:
+        return
+    try:
+        folder = _plain_analysis_run(root, row["folder"])
+        fresh = credit_snapshot.published_delivery_analysis(folder, stored)
+        record.update({field: fresh[field] for field in fields if field in fresh})
+    except (OSError, library_index.Refused, RecursionError) as error:
+        _LOG.warning("Library: verified run analysis withheld (%s)", type(error).__name__)
+
+
 def _card_metadata(ws: dict[str, Any], record: dict[str, Any], key: str) -> dict[str, Any]:
     verified = record.get("publicationVerified") is True
     meta = {
@@ -809,6 +852,11 @@ def _sqlite_library(
             )
     if cache_batch is not None:
         _persist_and_cache(cache_batch)
+    # A cache hit is evidence about the publication row, not current source availability.
+    for row in rows:
+        card = run_meta[row["run_key"]]
+        if has_projected_analysis(card):
+            refresh_run_analysis(layout.runs, card, row)
     models = [
         model
         for model in json.loads(meta["models_json"]) or ()
