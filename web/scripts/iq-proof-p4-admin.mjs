@@ -307,7 +307,10 @@ async function workingRoutes(page, { endpoint, folder }, role) {
     const keys = route === activityDetail ? activityDetailForbiddenKeys : forbiddenKeys;
     cleanJson(json, `${role} ${route}`, keys);
     if (route === "/connected/activity") {
-      assert.ok(json.ended.some(({ id }) => id === "p4-admin-lite"), "Seeded run in activity");
+      assert.ok(
+        json.ended.some(({ id }) => id === "p4-admin-lite"),
+        "Seeded run in activity",
+      );
     }
   }
   await goto(page, endpoint, `/report/${folder}#overview`);
