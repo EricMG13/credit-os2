@@ -1102,14 +1102,11 @@ def metered_settlement_block(
 
 
 def _claude_exit_pending(db: sqlite3.Connection, run: str, attempt: str) -> bool:
-    pending = db.execute(
-        """SELECT 1 FROM events r WHERE r.run=? AND r.id=? AND r.kind='route-resolved'
-           AND json_extract(CASE WHEN json_valid(r.result) THEN r.result END,'$.client')='claude'
-           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run=r.run
-                           AND e.id=? AND e.kind='worker-result')""",
-        (run, f"route:{attempt}", f"observed:{attempt}"),
-    ).fetchone()
-    return pending is not None
+    sql = """SELECT 1 FROM events r WHERE r.run=? AND r.id=? AND r.kind='route-resolved'
+             AND json_extract(CASE WHEN json_valid(r.result) THEN r.result END,'$.client')='claude'
+             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run=r.run
+                             AND e.id=? AND e.kind='worker-result')"""
+    return db.execute(sql, (run, f"route:{attempt}", f"observed:{attempt}")).fetchone() is not None
 
 
 def _parse_event_dict(raw: object) -> dict[str, Any] | None:

@@ -2166,10 +2166,12 @@ def _claude_env(config_dir: Path) -> dict[str, str]:
         env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     env.update(
         CLAUDE_CODE_DISABLE_FAST_MODE="1",
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
         CLAUDE_CODE_DISABLE_FILE_MENTIONS="1",
         CLAUDE_CODE_MAX_OUTPUT_TOKENS="16384",
         DISABLE_AUTOUPDATER="1",
+        DISABLE_ERROR_REPORTING="1",
+        DISABLE_FEEDBACK_COMMAND="1",
+        DISABLE_TELEMETRY="1",
         XLOOP_CHILD="1",
     )
     return env

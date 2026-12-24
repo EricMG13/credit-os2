@@ -3067,6 +3067,7 @@ def _claude_dispatch_case(gemini_case, tmp_path, scenario, *, effort="high", **s
 import json, os, sys
 from pathlib import Path
 assert not {'ANTHROPIC_API_KEY', 'GITHUB_TOKEN'}.intersection(os.environ)
+assert 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' not in os.environ
 profile = Path(os.environ.get('CLAUDE_CONFIG_DIR', '.claude')).name
 if scenario == 'primary': assert 'CLAUDE_CONFIG_DIR' not in os.environ
 if scenario.startswith('alternate-'): assert profile == '.claude-' + scenario[-1]
