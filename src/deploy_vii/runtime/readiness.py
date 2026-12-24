@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import logging
 import platform
 import re
 import struct
@@ -36,9 +37,15 @@ from .manifest import (
     read_manifest,
 )
 
+LOGGER = logging.getLogger(__name__)
+
 _SDK = "github-copilot-sdk"
 _CORE = "pydantic-core"
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+!-]{0,63}")
+_TOP_LEVEL_RECORD = re.compile(r"([^/.]+)(?:\.py|/__init__\.py|\.[^/]+\.pyd)")
+_OPTIONAL_CAPABILITY_ISSUES = frozenset(
+    {"missing", "native_file_missing", "native_file_unreadable", "import_failed"}
+)
 type PackageIssue = Literal[
     "missing",
     "ambiguous",
@@ -47,6 +54,7 @@ type PackageIssue = Literal[
     "metadata_error",
     "native_file_missing",
     "native_file_unreadable",
+    "native_file_outside_release",
     "native_hash_mismatch",
     "import_failed",
     "import_identity_mismatch",
@@ -110,9 +118,9 @@ class _Installed:
 
     def relative(self, module: ModuleType) -> str | None:
         filename = _module_file(module)
-        if filename is None:
+        if filename is None or not filename.is_relative_to(self.root):
             return None
-        return filename.relative_to(self.root, walk_up=True).as_posix().lower()
+        return filename.relative_to(self.root).as_posix().lower()
 
 
 def _module_file(module: ModuleType) -> Path | None:
@@ -129,10 +137,10 @@ def _native_issue(package: LockedPackage, installed: _Installed) -> PackageIssue
     for name, expected in package.native_files.items():
         if name.lower() not in installed.records:
             return "native_file_missing"
-        file = installed.root / name
         try:
-            if not file.resolve(strict=True).is_relative_to(installed.root):
-                return "native_file_unreadable"
+            file = (installed.root / name).resolve(strict=True)
+            if not file.is_relative_to(installed.root):
+                return "native_file_outside_release"
             with file.open("rb") as source:
                 if hashlib.file_digest(source, "sha256").hexdigest() != expected:
                     return "native_hash_mismatch"
@@ -191,13 +199,29 @@ def _package_inventory(
     return reports, installed
 
 
+def _expected_owners(
+    reports: dict[str, PackageReadiness], installed: dict[str, _Installed]
+) -> dict[str, str]:
+    expected = {
+        match[1]: name
+        for name, dist in installed.items()
+        for record in dist.records
+        if (match := _TOP_LEVEL_RECORD.fullmatch(record)) is not None
+    }
+    for name, module in PROBES.items():
+        if name in reports:
+            expected[module.partition(".")[0]] = name
+            expected[module] = name
+    return expected
+
+
 def _loaded(
     reports: dict[str, PackageReadiness], installed: dict[str, _Installed]
 ) -> dict[str, PackageReadiness]:
     owners = {(dist.root, path): name for name, dist in installed.items() for path in dist.records}
     loaded: defaultdict[str, set[str]] = defaultdict(set)
     roots = {dist.root for dist in installed.values()}
-    probe_roots = {module.split(".")[0]: name for name, module in PROBES.items()}
+    expected_owners = _expected_owners(reports, installed)
     foreign: set[str] = set()
     for module_name, module in sys.modules.copy().items():
         if not isinstance(module, ModuleType):
@@ -210,12 +234,11 @@ def _loaded(
                 if owner is not None:
                     loaded[owner]
                     break
-        expected = probe_roots.get(module_name.split(".")[0])
-        is_probe = module_name in PROBES.values() or module_name in probe_roots
-        if is_probe and expected in reports and owner != expected:
+        expected = expected_owners.get(module_name.lower())
+        if expected is not None and owner != expected:
             foreign.add(expected)
             loaded[expected]
-        name = expected if expected in reports else owner
+        name = expected or owner
         if (
             name is not None
             and "." not in module_name
@@ -265,7 +288,8 @@ def _probe_identity(
         actual = _version(getattr(module, "__version__", None))
         if actual is not None and actual != package.version:
             return "import_identity_mismatch"
-    except (ImportError, OSError, AttributeError, RuntimeError, ValueError, SyntaxError):
+    except Exception:
+        LOGGER.exception("Could not probe runtime module %s", module_name)
         return "import_failed"
     return None
 
@@ -273,7 +297,8 @@ def _probe_identity(
 def _sqlite_supports_fts5() -> bool:
     try:
         import sqlite3
-    except (ImportError, OSError):
+    except Exception:
+        LOGGER.exception("Could not import sqlite3 for the FTS5 probe")
         return False
     try:
         with closing(sqlite3.connect(":memory:")) as db:
@@ -284,7 +309,9 @@ def _sqlite_supports_fts5() -> bool:
 
 
 def _package_ready(report: PackageReadiness) -> bool:
-    return report.issue is None or (report.issue == "missing" and not report.required)
+    return report.issue is None or (
+        not report.required and report.issue in _OPTIONAL_CAPABILITY_ISSUES
+    )
 
 
 def preflight(
@@ -304,19 +331,19 @@ def preflight(
     fts5 = _sqlite_supports_fts5() if ready else None
     offline_ready, sdk_verified = bool(fts5), False
     for name in PROBES:
-        if not offline_ready or name not in installed:
+        if not offline_ready or name not in installed or reports[name].issue is not None:
             continue
         issue = _probe_identity(name, installed[name], manifest.packages[name])
-        reports[name] = replace(reports[name], issue=issue)
+        report = replace(reports[name], issue=issue)
+        reports[name] = report
         if name == _SDK:
             sdk_verified = issue is None
         else:
-            offline_ready = issue is None
+            offline_ready = _package_ready(report)
     reports = _loaded(reports, installed)
     offline_ready = offline_ready and all(
-        report.issue != "import_identity_mismatch"
+        _package_ready(report) or (name == _SDK and report.issue == "import_failed")
         for name, report in reports.items()
-        if name != _SDK
     )
     sdk_verified = sdk_verified and reports[_SDK].issue is None
     return RuntimeReadiness(
