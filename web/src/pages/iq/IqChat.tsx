@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
 } from "react";
 import { useReducedMotionConfig } from "motion/react";
 import type { Key } from "react-aria-components";
@@ -15,6 +16,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { notesApi } from "../connected/api/notesApi";
 import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
 import { useWide } from "../signal/parts/useWide";
 import { useResource } from "../connected/useResource";
@@ -37,13 +39,23 @@ import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
 import { CommandMenus, type PickedSkill, type PickedTopic } from "./CommandMenus";
 import { Composer, type MenuAction } from "./Composer";
+import { EvidenceBreakdownCard, type EvidenceBreakdown } from "./EvidenceBreakdownCard";
 import { InspectorPane } from "./InspectorPane";
 import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
+import type CompareMatrixMode from "./modes/CompareMatrixMode";
+import type { default as NoteEditorMode, Promotion } from "./modes/NoteEditorMode";
+import type { ClaimCheck } from "./PrePublishInspector";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
-import type { InspectorTab, MessageRetryPayload } from "./workbenchTypes";
+import type {
+  CompareResult,
+  InspectorTab,
+  MessageRetryPayload,
+  ProvenancePill,
+  Staleness,
+} from "./workbenchTypes";
 import { WorkflowCards, type WorkflowAction } from "./WorkflowCards";
 import {
   IQ_OFF_TITLE,
@@ -65,15 +77,39 @@ import {
 } from "./refusals";
 
 const AskModeChunk = retryableLazy(() => import("./modes/AskMode"));
+const NoteModeChunk = retryableLazy<NonNullable<ComponentProps<typeof NoteEditorMode>>>(
+  () => import("./modes/NoteEditorMode"),
+);
+const CompareModeChunk = retryableLazy<NonNullable<ComponentProps<typeof CompareMatrixMode>>>(
+  () => import("./modes/CompareMatrixMode"),
+);
+const PublishedModeChunk = retryableLazy(() => import("./modes/PublishedMode"));
 const NOTE_MODES = [
-  ["note", "Note", retryableLazy(() => import("./modes/NoteEditorMode"))],
-  ["compare", "Compare", retryableLazy(() => import("./modes/CompareMatrixMode"))],
-  ["published", "Published", retryableLazy(() => import("./modes/PublishedMode"))],
+  ["note", "Note", NoteModeChunk],
+  ["compare", "Compare", CompareModeChunk],
+  ["published", "Published", PublishedModeChunk],
 ] as const;
+const ASK_PANEL = "flex min-h-0 min-w-0 flex-1";
+const PANE_CONTROL = "cs-util-btn min-h-8 text-text-small-strong";
+const WEB_LOCK_MESSAGES = new Map([
+  ["private_session", "Web search is locked in private chats"],
+  ["mnpi_marker_hit", "An attachment was flagged as confidential"],
+  ["file_scan_partial_ocr", "An attachment could only be scanned in part"],
+  ["file_scan_unreadable", "An attachment could not be scanned"],
+  ["attachment_scan_not_recorded", "No scan is recorded for an attachment"],
+  ["policy_unreadable", "Could not check web search permissions"],
+]);
 
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type ChatMessage = SessionReply["messages"][number];
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
+type SearchOptions = { cosEnabled: boolean; webEnabled: boolean };
+type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
+  claims?: readonly ClaimCheck[];
+  hasUncheckedProse?: boolean;
+  mnpiBlocked?: boolean;
+  staleness?: Staleness | null;
+};
 type PendingPrivate = {
   sessionId: string;
   rev: number;
@@ -81,9 +117,10 @@ type PendingPrivate = {
   picks: MessageRetryPayload;
   clearComposer: boolean;
   created: boolean;
+  search: SearchOptions;
   warn?: { matchedCount: number; scanIncomplete: boolean };
 };
-type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null };
+type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null; focus?: boolean };
 type BoundEv = { topicsKey: string; reply: V2.EvidenceReply };
 type PlanContext = { skillsKey: string; rerunPrompt?: string };
 type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply } & PlanContext;
@@ -134,8 +171,9 @@ const upsert = <T extends { id: string }>(
   id: string,
   v: T,
 ) => ({ id, items: p?.id === id ? [...p.items.filter((x) => x.id !== v.id), v] : [v] });
-type SessionLoad =
-  { ok: true; id: string; session: SessionReply } | { ok: false; id: string; failure: Failure };
+type ReloadRequest = { id: string; nonce: number };
+type SessionLoad = ReloadRequest &
+  ({ ok: true; session: SessionReply } | { ok: false; failure: Failure });
 
 const EMPTY_BUDGET: SessionReply["budget"] = {
   percent: null,
@@ -177,6 +215,27 @@ function sessionFromCreated(created: CreatedSession): SessionReply {
     budget: EMPTY_BUDGET,
     adminReads: [],
   };
+}
+
+function initialQuestion() {
+  const query = new URLSearchParams(window.location.search);
+  const issuer = query.get("issuer")?.trim();
+  return query.get("prompt") ?? (issuer ? `Ask about ${issuer}` : "");
+}
+
+function initialNoteId() {
+  const value = new URLSearchParams(window.location.search).get("note");
+  const id = value && /^\d+$/.test(value) ? Number(value) : 0;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function compareText({ rows, median, metric }: CompareResult) {
+  const figures = rows.map(
+    ({ issuer, display, flag }) => `- ${issuer}: ${display}${flag ? ` (${flag})` : ""}`,
+  );
+  return [metric, ...figures, median === null ? null : `Cohort median: ${median}`]
+    .filter(Boolean)
+    .join("\n");
 }
 
 function stoppedRemedyText(remedy: "clear" | "raise" | null): string {
@@ -262,13 +321,14 @@ export function IqChat({
   navigate?: (path: string) => void;
 }) {
   const [sidebar, setSidebar] = useState<boolean>();
-  const wide = useWide("(min-width: 1360px)");
-  const sidebarOpen = sidebar ?? wide;
+  const wideRail = useWide("(min-width: 1280px)");
+  const wideCanvas = useWide("(min-width: 1440px)");
   const [inspector, setInspector] = useState<InspectorChoice>();
   const [activity, setActivity] = useState<string | null>(null);
   const inspectorId = useId();
   const sidebarId = useId();
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
+  const inspectorFrame = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const prefersReduced = useReducedMotionConfig();
   const [attachment, setAttachment] = useState<File | true | null>(null);
@@ -292,8 +352,23 @@ export function IqChat({
     };
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
-  const [noteMode, setNoteMode] = useState<Key>("ask");
+  const [queryNoteId, setQueryNoteId] = useState(() =>
+    sessionId === undefined ? initialNoteId() : null,
+  );
+  const initialMode = queryNoteId === null ? "ask" : "note";
+  const [noteMode, setNoteMode] = useState<Key>(initialMode);
+  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const split = wideCanvas && splitEnabled && noteMode === "note";
+  const sidebarOpen = sidebar ?? (wideRail && !split);
   const [session, setSession] = useState<SessionReply | null>(null);
+  const [cosChoice, setCosChoice] = useState<boolean>();
+  const [webChoice, setWebChoice] = useState(false);
+  const [attachmentRefresh, setAttachmentRefresh] = useState(false);
+  const [promotion, setPromotion] = useState<Promotion | null>(null);
+  const clearPromotion = useCallback((applied: Promotion) => {
+    setPromotion((current) => (current === applied ? null : current));
+  }, []);
   const [syncedValue, setSyncedValue] = useState<SessionLoad | null>(null);
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
   const [sending, setSending] = useState(false);
@@ -302,7 +377,8 @@ export function IqChat({
   const [summarisingState, setSummarisingState] = useState(false);
   const [continueRefused, setContinueRefused] = useState(false);
   const [openingNotice, setOpeningNotice] = useState<OpeningKind | null>(null);
-  const [composerText, setComposerText] = useState("");
+  const [prefill, setPrefill] = useState(initialQuestion);
+  const [composerText, setComposerText] = useState(prefill);
   const composerTextRef = useRef(composerText);
   const [pickedTopics, setPickedTopics] = useState<readonly PickedTopic[]>([]);
   const topicNames = useMemo(() => {
@@ -331,15 +407,23 @@ export function IqChat({
   const [adminReadNeeded, setAdminReadNeeded] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [reloadReq, setReloadReq] = useState<{ id: string; nonce: number } | null>(() =>
+  const [reloadReq, setReloadReq] = useState<ReloadRequest | null>(() =>
     sessionId ? { id: sessionId, nonce: 0 } : null,
   );
   const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
-    setNoteMode("ask");
     if (!sessionId || sessionId !== justCreatedId) {
+      const nextNoteId = sessionId === undefined ? initialNoteId() : null;
+      const nextMode = nextNoteId === null ? "ask" : "note";
+      setQueryNoteId(nextNoteId);
+      setNoteMode(nextMode);
+      setVisitedModes(new Set([nextMode]));
+      setPromotion(null);
+      setCosChoice(undefined);
+      setWebChoice(false);
+      setAttachmentRefresh(false);
       setJustCreatedId(null);
       setSession(null);
       setSyncedValue(null);
@@ -356,7 +440,9 @@ export function IqChat({
       setSummarisingState(false);
       setContinueRefused(false);
       setOpeningNotice(null);
-      setComposerText("");
+      const question = initialQuestion();
+      setPrefill(question);
+      setComposerText(question);
       setPickedTopics([]);
       setPickedSkills([]);
       setPendingPrivate(null);
@@ -369,31 +455,38 @@ export function IqChat({
     }
   }
 
-  const loadSession = useCallback(async (): Promise<SessionLoad | null> => {
-    if (!reloadReq) return null;
-    try {
-      return { ok: true, id: reloadReq.id, session: await getSession(reloadReq.id) };
-    } catch (error: unknown) {
-      if (isFailure(error)) return { ok: false, id: reloadReq.id, failure: error };
-      console.warn("IQ session reload failed", error);
-      const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
-      return { ok: false, id: reloadReq.id, failure: fallback };
-    }
-  }, [reloadReq]);
+  const loadSession = useCallback(
+    async (signal: AbortSignal): Promise<SessionLoad | null> => {
+      if (!reloadReq) return null;
+      try {
+        return { ...reloadReq, ok: true, session: await getSession(reloadReq.id, signal) };
+      } catch (error: unknown) {
+        if (signal.aborted) return null;
+        if (isFailure(error)) return { ...reloadReq, ok: false, failure: error };
+        console.warn("IQ session reload failed", error);
+        const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
+        return { ...reloadReq, ok: false, failure: fallback };
+      }
+    },
+    [reloadReq],
+  );
   const resource = useResource(loadSession, { keepPreviousValue: true });
   const loaded = resource.value;
-  if (reloadReq !== null && loaded && loaded.id === reloadReq.id && loaded !== syncedValue) {
+  if (
+    reloadReq !== null &&
+    loaded?.id === reloadReq.id &&
+    loaded.nonce === reloadReq.nonce &&
+    loaded !== syncedValue
+  ) {
     setSyncedValue(loaded);
     if (loaded.ok) {
       const incoming = loaded.session;
-      const isFresh = session === null || session.id !== incoming.id || incoming.rev >= session.rev;
-      if (isFresh) {
-        setSession((prev) =>
-          prev !== null && prev.id === incoming.id && incoming.rev < prev.rev ? prev : incoming,
-        );
+      if (session === null || session.id !== incoming.id || incoming.rev >= session.rev) {
+        setSession(incoming);
         setDeltas((prev) => prev.filter((item) => item.seq > incoming.lastSeq));
         const lastToolId = incoming.toolEvents?.at(-1)?.id ?? 0;
         setLiveTools((prev) => prev.filter(({ id }) => id > lastToolId));
+        setAttachmentRefresh(false);
         if (!incoming.messages.some((msg) => msg.draft)) setStopping(false);
         if (!incoming.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
           setSummarisingState(false);
@@ -412,17 +505,69 @@ export function IqChat({
     }
   }
 
+  const noteId = session?.ideaId ?? queryNoteId;
+  const requestedNoteId = !readOnly && visitedModes.has("note") ? noteId : null;
+  const noteResource = useResource(
+    useCallback(
+      (signal: AbortSignal): Promise<ResearchNote | null> =>
+        requestedNoteId === null ? Promise.resolve(null) : notesApi.get(requestedNoteId, signal),
+      [requestedNoteId],
+    ),
+  );
+  const note = noteResource.value ?? undefined;
+  const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
+  const confirmedWebLock = (session?.webLocked ?? false) || isPrivate;
+  const webLocked = confirmedWebLock || attachmentRefresh;
+  const reason = session?.webLockReason?.trim() || (isPrivate ? "private_session" : "");
+  const fallback = !reason || /^\w+_\w+$/.test(reason) ? "Web search locked" : reason;
+  const webLockReason = WEB_LOCK_MESSAGES.get(reason) ?? fallback;
+  const scanLockReason = attachmentRefresh ? "Checking attachment scans" : null;
+  const publicNoteWebLocked = note?.mnpi_label === "public" && confirmedWebLock;
+  const cosEnabled = cosChoice ?? session?.cosDefault ?? true;
+  const webEnabled = webChoice && !webLocked;
+  const customSearch = !cosEnabled || webEnabled;
+  if (confirmedWebLock && webChoice) setWebChoice(false);
+  const showPublished = visitedModes.has("published");
+  const publishedResource = useResource(
+    useCallback(
+      (signal: AbortSignal) =>
+        showPublished ? notesApi.list(undefined, signal) : Promise.resolve(null),
+      [showPublished],
+    ),
+  );
+  const publishedNotes = publishedResource.value?.notes.filter(
+    (item) => item.status === "published",
+  );
+  useLayoutEffect(() => {
+    if (inspector?.focus) {
+      inspectorFrame.current
+        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.focus();
+    }
+  }, [inspector]);
+
   const savedTools = session?.toolEvents;
-  const toolEventsByMessageId = useMemo(() => {
-    const groups = new Map<number, ToolEventReply[]>();
+  const { toolEventsByMessageId, evidenceBreakdowns, latestComparison } = useMemo(() => {
+    const toolEventsByMessageId = new Map<number, ToolEventReply[]>();
+    const breakdowns = new Map<string, EvidenceBreakdown>();
+    let latestComparison: ToolEventReply | undefined;
     const events = new Map([...(savedTools ?? []), ...liveTools].map((event) => [event.id, event]));
     for (const event of events.values()) {
-      const group = groups.get(event.messageId);
+      const group = toolEventsByMessageId.get(event.messageId);
       if (group) group.push(event);
-      else groups.set(event.messageId, [event]);
+      else toolEventsByMessageId.set(event.messageId, [event]);
+      if (event.phase === "end" && event.outcome === "ok") {
+        if (event.evidenceBreakdown) breakdowns.set(event.seqKey, event.evidenceBreakdown);
+        if (event.toolName === "compare_figures" && event.comparison) latestComparison = event;
+      }
     }
-    return groups;
+    return {
+      toolEventsByMessageId,
+      evidenceBreakdowns: Object.fromEntries(breakdowns),
+      latestComparison,
+    };
   }, [savedTools, liveTools]);
+  const comparison = latestComparison?.comparison;
   const activeId = session?.id ?? sessionId;
   const skillsKey = selectionKey(pickedSkills.map((s) => s.id));
   const activePlan =
@@ -506,6 +651,18 @@ export function IqChat({
     [session, deltas],
   );
   const messageCount = renderedMessages.length;
+  const { provenanceByMessage, hasUncheckedProseByMessage } = useMemo(() => {
+    const provenance = new Map<string, readonly ProvenancePill[]>();
+    const unchecked = new Map<string, boolean>();
+    for (const message of renderedMessages) {
+      if (message.provenance?.length) provenance.set(String(message.id), message.provenance);
+      if (message.hasUncheckedProse) unchecked.set(String(message.id), true);
+    }
+    return {
+      provenanceByMessage: Object.fromEntries(provenance),
+      hasUncheckedProseByMessage: Object.fromEntries(unchecked),
+    };
+  }, [renderedMessages]);
   useEffect(() => {
     const el = scrollEndRef.current;
     const hasContent = messageCount || notice || pendingPrivate || wf.priv || canContinue;
@@ -710,6 +867,8 @@ export function IqChat({
         rev,
         text,
         ...sendPicks(picks),
+        cosEnabled,
+        webEnabled,
       });
       if (epochRef.current !== token) return;
       applySentTurn(nextId, text, sent, {
@@ -738,6 +897,7 @@ export function IqChat({
             picks,
             clearComposer,
             created: created !== null,
+            search: { cosEnabled, webEnabled },
             warn: isWarn ? { matchedCount, scanIncomplete } : undefined,
           });
           if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
@@ -783,6 +943,8 @@ export function IqChat({
         rev: current.rev,
         text: current.text,
         ...sendPicks(current.picks),
+        cosEnabled: current.search.cosEnabled,
+        webEnabled: isWarn && current.search.webEnabled && !webLocked,
         ...(isWarn ? { acknowledgePrivateWarning: true } : { acceptPrivate: true }),
       });
       if (epochRef.current !== token) return;
@@ -1116,6 +1278,7 @@ export function IqChat({
   function handleFileUploaded(
     r: SessionReply["files"][number] & { rev: number; replaces?: number },
   ) {
+    setAttachmentRefresh(true);
     setSession((prev) => {
       if (!prev) return prev;
       const files = prev.files.map((row) =>
@@ -1250,6 +1413,30 @@ export function IqChat({
   function selectInspector(tab: InspectorTab | null = null) {
     setInspector({ basis: autoTab, tab });
   }
+  function selectMode(mode: Key) {
+    setNoteMode(mode);
+    setVisitedModes((previous) => (previous.has(mode) ? previous : new Set([...previous, mode])));
+  }
+  function focusSources() {
+    if (noteMode !== "ask" && !split) selectMode("ask");
+    setInspector({ basis: autoTab, tab: "sources", focus: true });
+  }
+  const canPromote = !readOnly && noteId !== null;
+  function promoteToNote(text: string) {
+    if (!canPromote || !session) return;
+    setPromotion({ text, label: session.label });
+    selectMode("note");
+  }
+  function assessImpact() {
+    const update = session?.staleness ?? note?.staleness;
+    if (!update) return;
+    setComposerText((text) =>
+      [text, `Assess how this update affects the note’s conclusions: ${update.summary}`]
+        .filter(Boolean)
+        .join("\n\n"),
+    );
+    selectMode("ask");
+  }
   function submit(text: string) {
     const [skill] = pickedSkills;
     const single = pickedSkills.length === 1;
@@ -1267,7 +1454,7 @@ export function IqChat({
       <button
         type="button"
         ref={chats ? undefined : inspectorTrigger}
-        className="cs-util-btn"
+        className={PANE_CONTROL}
         aria-controls={chats ? sidebarId : inspectorId}
         aria-expanded={chats ? sidebarOpen : tab !== null}
         onClick={() => {
@@ -1312,7 +1499,7 @@ export function IqChat({
         <div role="status" aria-label="Loading chat">
           <Skeleton lines={3} />
         </div>
-      ) : !session ? (
+      ) : !session && prefill ? null : !session ? (
         <TabLoadBoundary
           onRetry={() => {
             AskModeChunk.reset();
@@ -1335,9 +1522,20 @@ export function IqChat({
           messages={renderedMessages}
           busy={running || stopping || continuing || summarising || wf.busy}
           toolEventsByMessageId={toolEventsByMessageId}
+          evidenceBreakdowns={evidenceBreakdowns}
+          provenanceByMessage={provenanceByMessage}
+          hasUncheckedProseByMessage={hasUncheckedProseByMessage}
           capabilities={session.capabilities}
           onNavigate={navigate}
           onFork={forkFrom}
+          onPillClick={focusSources}
+          onPromoteToNote={
+            canPromote
+              ? (_id, text) => {
+                  promoteToNote(text);
+                }
+              : undefined
+          }
           onRetry={(prompt, meta) => {
             void sendTurn(prompt, meta ?? {}, false);
           }}
@@ -1399,9 +1597,10 @@ export function IqChat({
   const attachProps = {
     sessionId: session?.id,
     rev: session?.rev,
-    droppedFile: attachment === true ? null : attachment,
+    droppedFile: typeof attachment === "boolean" ? null : attachment,
     onEnsureSession: ensureProvisionalSession,
     onAttached: (id: string) => {
+      setAttachmentRefresh(true);
       setReloadReq((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
       if (id !== session?.id) {
         setJustCreatedId(id);
@@ -1419,13 +1618,18 @@ export function IqChat({
   const composerDisabled = locked || sending;
   const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
-  const canQueue = session?.capabilities?.queue;
+  const canQueue = session?.capabilities?.queue && !customSearch;
   const dock = (
     <section
       aria-label="Composer"
       className="relative mx-auto grid w-full max-w-3xl shrink-0 gap-2 px-4 py-3"
     >
       <div className="grid gap-2">
+        {running && session?.capabilities?.queue && customSearch && (
+          <p role="status" className="text-small text-text-small-strong">
+            Custom search settings can’t be queued. Send after the current turn finishes.
+          </p>
+        )}
         <Composer
           running={running}
           stopping={stopping}
@@ -1449,6 +1653,13 @@ export function IqChat({
           pickedSkillCount={pickedSkills.length}
           mode={tab === "activity" && ready ? undefined : wf.mode}
           onModeChange={changeMode}
+          cosEnabled={cosEnabled}
+          onCosToggle={setCosChoice}
+          webEnabled={webEnabled}
+          onWebToggle={setWebChoice}
+          webLocked={webLocked}
+          webLockReason={confirmedWebLock ? webLockReason : scanLockReason}
+          queuedCount={queue?.items.length ?? 0}
           onOpenAttach={() => {
             if (!attachBlocked) setAttachment((file) => file ?? true);
           }}
@@ -1465,7 +1676,13 @@ export function IqChat({
           cursorPos={cursorPos}
           pickedTopics={pickedTopics}
           pickedSkills={pickedSkills}
-          disabled={!!attachment || stopping || composerDisabled || (running && !canQueue)}
+          disabled={
+            !!attachment ||
+            stopping ||
+            composerDisabled ||
+            (running && !canQueue) ||
+            (Boolean(prefill) && cursorPos === undefined)
+          }
           actionRef={menuActionRef}
           onMenuStateChange={setMenuState}
           onPick={handlePick}
@@ -1519,19 +1736,27 @@ export function IqChat({
       )}
     </>
   );
+  const railLayout = split ? "" : "min-[1280px]:static";
+  const dockInspector = split ? "" : "min-[1360px]:static min-[1360px]:w-[min(340px,40%)]";
+  const workflowEvidence = wf.ev?.reply;
   const ask = (
-    <div className="flex min-w-0 flex-1">
-      <SessionSidebar
-        id={sidebarId}
-        open={sidebarOpen}
-        activeId={activeId}
-        session={session}
-        onRenamed={renameChat}
-        onNavigate={navigate}
-        onClose={() => {
-          setSidebar(false);
-        }}
-      />
+    <div className="relative flex min-w-0 flex-1">
+      <div
+        className={`absolute inset-y-0 start-0 z-20 bg-surface-card [&>nav]:h-full ${railLayout}`}
+        hidden={!sidebarOpen}
+      >
+        <SessionSidebar
+          id={sidebarId}
+          open={sidebarOpen}
+          activeId={activeId}
+          session={session}
+          onRenamed={renameChat}
+          onNavigate={navigate}
+          onClose={() => {
+            setSidebar(false);
+          }}
+        />
+      </div>
       <div className="flex min-w-0 flex-1 flex-col bg-[var(--cs-surface)]">
         {header}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
@@ -1541,18 +1766,44 @@ export function IqChat({
         </div>
         {(!sessionPending || sessionId === justCreatedId) && dock}
       </div>
-      <InspectorPane
-        id={inspectorId}
-        tab={tab}
-        setTab={selectInspector}
-        session={session?.adminReads.length ? { ...session, adminReads: [] } : session}
-        onActivity={setActivity}
-        workflow={renderWorkflow()}
-        files={files}
-        onNavigate={navigate}
-        onClose={selectInspector}
-        returnFocusRef={inspectorTrigger}
-      />
+      <div
+        ref={inspectorFrame}
+        role="presentation"
+        hidden={tab === null}
+        className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card
+          [&>aside]:h-full [&>aside]:w-full ${dockInspector}`}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.stopPropagation();
+          selectInspector();
+          inspectorTrigger.current?.focus();
+        }}
+      >
+        <InspectorPane
+          id={inspectorId}
+          tab={tab}
+          setTab={selectInspector}
+          session={session?.adminReads.length ? { ...session, adminReads: [] } : session}
+          onActivity={setActivity}
+          workflow={
+            <>
+              {renderWorkflow()}
+              {workflowEvidence?.dimensions && (
+                <EvidenceBreakdownCard
+                  breakdown={{
+                    dimensions: workflowEvidence.dimensions,
+                    gaps: workflowEvidence.gaps,
+                  }}
+                />
+              )}
+            </>
+          }
+          files={files}
+          onNavigate={navigate}
+          onClose={selectInspector}
+          returnFocusRef={inspectorTrigger}
+        />
+      </div>
       {session && (
         <SessionPoller
           session={session}
@@ -1571,7 +1822,7 @@ export function IqChat({
   return (
     <Tabs
       selectedKey={noteMode}
-      onSelectionChange={setNoteMode}
+      onSelectionChange={selectMode}
       className="h-[calc(100dvh-var(--cs-topbar-h))] min-h-96 bg-surface-card"
     >
       <TabList aria-label="Research Notes modes" className="shrink-0 overflow-x-auto px-4 pt-1">
@@ -1584,32 +1835,151 @@ export function IqChat({
           </Tab>
         ))}
       </TabList>
-      <TabPanel
-        id="ask"
-        shouldForceMount
-        className={({ isInert }) => (isInert ? "hidden" : "flex min-h-0 flex-1")}
+      <div
+        className={
+          split
+            ? "grid min-h-0 flex-1 grid-cols-[minmax(0,55fr)_minmax(0,45fr)] grid-rows-1"
+            : ASK_PANEL
+        }
       >
-        {ask}
-      </TabPanel>
-      {NOTE_MODES.map(([id, label, chunk]) => (
-        <TabPanel key={id} id={id} className="min-h-0 flex-1 overflow-y-auto">
-          <TabLoadBoundary
-            onRetry={() => {
-              chunk.reset();
-            }}
-          >
-            <Suspense
-              fallback={
-                <div role="status" aria-label={`Loading ${label.toLowerCase()}`} className="p-4">
-                  <Skeleton lines={3} />
-                </div>
-              }
-            >
-              <chunk.Loaded />
-            </Suspense>
-          </TabLoadBoundary>
+        <TabPanel
+          id="ask"
+          shouldForceMount={split || visitedModes.has("ask")}
+          hidden={!split && noteMode !== "ask"}
+          className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
+          render={(props) =>
+            split ? (
+              <div
+                {...props}
+                inert={false}
+                data-inert={undefined}
+                className={`${ASK_PANEL} col-start-2 row-start-1 border-s border-border-hairline`}
+                role="region"
+                aria-labelledby={undefined}
+                aria-label="Ask alongside note"
+              />
+            ) : (
+              <div {...props} />
+            )
+          }
+        >
+          {ask}
         </TabPanel>
-      ))}
+        {NOTE_MODES.map(([id, label, chunk]) => (
+          <TabPanel
+            key={id}
+            id={id}
+            shouldForceMount={visitedModes.has(id)}
+            hidden={noteMode !== id}
+            className={({ isInert }) =>
+              isInert ? "hidden" : "col-start-1 row-start-1 min-h-0 min-w-0 flex-1 overflow-y-auto"
+            }
+          >
+            {id === "note" && (
+              <div className="hidden justify-end px-5 pt-3 min-[1440px]:flex">
+                <button
+                  type="button"
+                  className={PANE_CONTROL}
+                  aria-pressed={splitEnabled}
+                  onClick={() => {
+                    setSplitEnabled(!splitEnabled);
+                  }}
+                >
+                  Show Ask beside note
+                </button>
+              </div>
+            )}
+            <TabLoadBoundary
+              onRetry={() => {
+                chunk.reset();
+              }}
+            >
+              <Suspense
+                fallback={
+                  <div role="status" aria-label={`Loading ${label.toLowerCase()}`} className="p-4">
+                    <Skeleton lines={3} />
+                  </div>
+                }
+              >
+                {id === "note" && (
+                  <>
+                    <NoteModeChunk.Loaded
+                      key={note?.id}
+                      note={note}
+                      issuerId={note?.issuer_id ?? undefined}
+                      claims={note?.claims}
+                      mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}
+                      mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
+                      uncheckedProse={note?.hasUncheckedProse}
+                      pendingPromotion={promotion}
+                      onPromotionApplied={clearPromotion}
+                      staleness={session?.staleness ?? note?.staleness ?? undefined}
+                      onAssessImpact={assessImpact}
+                    />
+                    {noteResource.error && (
+                      <button type="button" className={PANE_CONTROL} onClick={noteResource.retry}>
+                        Could not load note. Retry
+                      </button>
+                    )}
+                  </>
+                )}
+                {id === "compare" && (
+                  <CompareModeChunk.Loaded
+                    matrix={comparison}
+                    metric={comparison?.metric}
+                    onSelectCell={
+                      session?.messages.some(
+                        (message) =>
+                          message.id === latestComparison?.messageId && message.cites.length,
+                      )
+                        ? focusSources
+                        : undefined
+                    }
+                    onPromoteMatrix={
+                      comparison && canPromote
+                        ? () => {
+                            promoteToNote(compareText(comparison));
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+                {id === "published" &&
+                  (publishedNotes ? (
+                    <section aria-label="Published notes" className="grid gap-3 p-5">
+                      <h1 className="cs-heading font-display text-h4">Published notes</h1>
+                      {publishedNotes.length ? (
+                        <ul>
+                          {publishedNotes.map((item) => (
+                            <li key={item.id}>
+                              <details>
+                                <summary className="min-h-8 cursor-pointer py-1">
+                                  {item.title}
+                                </summary>
+                                <p className="max-w-[74ch] whitespace-pre-wrap wrap-anywhere">
+                                  {item.text}
+                                </p>
+                              </details>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-small text-text-small-strong">No published notes</p>
+                      )}
+                    </section>
+                  ) : (
+                    <PublishedModeChunk.Loaded />
+                  ))}
+                {id === "published" && publishedResource.error && (
+                  <button type="button" className={PANE_CONTROL} onClick={publishedResource.retry}>
+                    Could not load published notes. Retry
+                  </button>
+                )}
+              </Suspense>
+            </TabLoadBoundary>
+          </TabPanel>
+        ))}
+      </div>
     </Tabs>
   );
 }

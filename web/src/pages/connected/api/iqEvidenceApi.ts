@@ -1,7 +1,7 @@
 import { postJson, request } from "../api";
 
 type EvidenceOutcome = "use_run" | "use_run_with_gap" | "use_files" | "draft_run";
-export type EvidenceReply = {
+type EvidenceReply = {
   outcome: EvidenceOutcome;
   label: string;
   offers: readonly EvidenceOutcome[];
@@ -9,7 +9,7 @@ export type EvidenceReply = {
   runFolder: string | null;
 };
 
-export type ToolEventReply = {
+type ToolEventReply = {
   id: number;
   messageId: number;
   seqKey: string;

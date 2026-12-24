@@ -1,7 +1,10 @@
+import { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
 import { call, callStatus } from "./api";
-import type { EvidenceReply } from "../connected/api/iqEvidenceApi";
+import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 
-export type { EvidenceReply } from "../connected/api/iqEvidenceApi";
+type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0];
+type LegacyEvidenceReply = Awaited<ReturnType<typeof iqEvidenceApi.checkSession>>;
+export type EvidenceReply = LegacyEvidenceReply & { dimensions?: EvidenceBreakdown["dimensions"] };
 
 export type SkillItem = {
   id: string;
@@ -104,8 +107,12 @@ const u = (id: string, sub: string) => `/connected/iq/sessions/${encodeURICompon
 const hdr = { "Content-Type": "application/json" };
 const post = <T>(p: string, b: unknown): Promise<T> =>
   call(p, { method: "POST", headers: hdr, body: JSON.stringify(b) });
-export const checkEvidence = (s: string, b: { issuerKey: string }) =>
-  post<EvidenceReply>(u(s, "evidence-check"), b);
+export function checkEvidence(s: string, query: EvidenceQuery): Promise<EvidenceReply> {
+  const { issuerKey, ...dimensions } = query;
+  return Object.values<string | undefined>(dimensions).some((value) => value !== undefined)
+    ? iqEvidenceApi.check(query)
+    : post<EvidenceReply>(u(s, "evidence-check"), { issuerKey });
+}
 type VfReq = { point: ViewFirstPoint; text: string; chainId?: string; thesisVersionId?: number };
 export const recordViewFirst = (s: string, b: VfReq) =>
   post<{ id: number; point: ViewFirstPoint }>(u(s, "view-first"), b);

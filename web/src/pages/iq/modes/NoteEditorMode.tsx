@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { RequestError } from "../../connected/api";
 import { notesApi } from "../../connected/api/notesApi";
@@ -10,6 +10,7 @@ type Note = Pick<
   Awaited<ReturnType<typeof notesApi.get>>,
   "id" | "rev" | "status" | "title" | "text" | "mnpi_label"
 >;
+export type Promotion = { text: string; label: Note["mnpi_label"] };
 
 function confirmsEdition(received: Note, status: Note["status"], mnpiLabel: Note["mnpi_label"]) {
   return (
@@ -31,6 +32,8 @@ type Props = {
   mnpiBlocked?: boolean;
   mnpiDetail?: string;
   uncheckedProse?: boolean;
+  pendingPromotion?: Promotion | null;
+  onPromotionApplied?: (applied: Promotion) => void;
   staleness?: { deltaBps: string; summary: string };
   onAssessImpact?: (noteId: number) => void;
 };
@@ -85,20 +88,36 @@ function NoteEdition({
   mnpiBlocked,
   mnpiDetail,
   uncheckedProse,
+  pendingPromotion,
+  onPromotionApplied,
   staleness,
   onAssessImpact,
 }: Props & { note: Note }) {
   const [edition, setEdition] = useState<Note & { publishedAnalystOverride?: boolean }>(note);
   const [text, setText] = useState(note.text);
+  const [handledPromotion, setHandledPromotion] = useState<Promotion | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<PublishRefusal | null>(null);
   const inFlight = useRef(false);
   const publishLabel = useRef<Note["mnpi_label"] | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textId = useId();
   const editable = edition.status === "draft";
   const canPublish = editable || edition.status === "in_review";
   const mnpiLabel = note.mnpi_label === "private" ? "private" : edition.mnpi_label;
+  const promotionAllowed =
+    editable && !(pendingPromotion?.label === "private" && mnpiLabel !== "private");
+  if (pendingPromotion && pendingPromotion !== handledPromotion && pending === null) {
+    setHandledPromotion(pendingPromotion);
+    setError(promotionAllowed ? null : "The selection could not be added to this draft.");
+    if (promotionAllowed) setText(`${text ? `${text}\n\n` : ""}${pendingPromotion.text}`);
+  }
+  useEffect(() => {
+    if (!pendingPromotion || handledPromotion !== pendingPromotion) return;
+    onPromotionApplied?.(pendingPromotion);
+    if (promotionAllowed) textareaRef.current?.focus();
+  }, [handledPromotion, onPromotionApplied, pendingPromotion, promotionAllowed]);
   const changed = text !== edition.text || mnpiLabel !== edition.mnpi_label;
   const hasProseFigures = uncheckedProse || /\p{Decimal_Number}/u.test(text);
   const currentClaims = edition.id === note.id && edition.rev === note.rev ? claims : undefined;
@@ -241,6 +260,7 @@ function NoteEdition({
             Note text
           </label>
           <textarea
+            ref={textareaRef}
             id={textId}
             name="text"
             rows={8}

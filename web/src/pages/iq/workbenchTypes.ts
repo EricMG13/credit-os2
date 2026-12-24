@@ -8,13 +8,27 @@ import type {
   ToolEventReply,
 } from "./api";
 import type { ChainMode, SkillItem } from "./apiV2";
+import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 import type { ForkRequest, IqLabel } from "./iq1bApi";
+import type { ClaimCheck } from "./PrePublishInspector";
 
 export type ViewMode = "owner" | "admin-audit";
 export type InspectorTab = "activity" | "context" | "sources";
 export type QueuedItem = QueuedItemReply;
 export type QueueState = QueueStateReply;
 export type WorkbenchCapabilities = SessionCapabilitiesReply;
+export type ProvenancePill = Readonly<Pick<ClaimCheck, "id" | "kind">>;
+export type Staleness = { deltaBps: string; summary: string };
+export type CompareResult = {
+  metric?: string;
+  rows: readonly {
+    issuer: string;
+    value: string | null;
+    display: string;
+    flag: "Definition mismatch" | null;
+  }[];
+  median: string | null;
+};
 export type MessageRetryPayload = {
   topicIds?: string[];
   skillIds?: string[];
@@ -39,6 +53,7 @@ export interface MessageListProps {
   busy?: boolean;
   viewMode?: ViewMode;
   toolEventsByMessageId?: ReadonlyMap<number, readonly ToolEventReply[]>;
+  evidenceBreakdowns?: Readonly<Record<string, EvidenceBreakdown>>;
   capabilities?: WorkbenchCapabilities;
   onRetry?: (prompt: string, meta?: MessageRetryPayload) => void;
   onFork?: (req: ForkRequest) => void;

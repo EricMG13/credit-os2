@@ -1,7 +1,13 @@
 import { useEffect, useRef } from "react";
-import type { ToolEventReply } from "../connected/api/iqEvidenceApi";
+import type { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
+import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
+import type { CompareResult, ProvenancePill, Staleness } from "./workbenchTypes";
 
-export type { ToolEventReply } from "../connected/api/iqEvidenceApi";
+type ToolEventsReply = Awaited<ReturnType<typeof iqEvidenceApi.listToolEvents>>;
+export type ToolEventReply = ToolEventsReply["toolEvents"][number] & {
+  evidenceBreakdown?: EvidenceBreakdown;
+  comparison?: CompareResult;
+};
 
 export type Failure = {
   status: number;
@@ -58,6 +64,11 @@ export type SessionReply = {
   queued?: QueueStateReply;
   capabilities?: SessionCapabilitiesReply;
   memoryNotice?: MemoryNoticeReply;
+  ideaId?: number | null;
+  cosDefault?: boolean;
+  webLocked?: boolean;
+  webLockReason?: string | null;
+  staleness?: Staleness | null;
 };
 export type MessageReply = {
   id: number;
@@ -74,6 +85,8 @@ export type MessageReply = {
   skillIds?: string[];
   isChainStep?: boolean;
   skillTopicId?: string | null;
+  provenance?: readonly ProvenancePill[];
+  hasUncheckedProse?: boolean;
 };
 export type BudgetReply = {
   percent: number | null;
@@ -174,8 +187,8 @@ export function createSession(): Promise<{ id: string; label: Label; rev: number
 export function listSessions(): Promise<{ sessions: SessionSummary[] }> {
   return call("/connected/iq/sessions");
 }
-export function getSession(id: string): Promise<SessionReply> {
-  return call(`/connected/iq/sessions/${encodeURIComponent(id)}`);
+export function getSession(id: string, signal?: AbortSignal): Promise<SessionReply> {
+  return call(`/connected/iq/sessions/${encodeURIComponent(id)}`, { signal });
 }
 export function readSession(id: string, reason: string): Promise<AuditReply> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}/read`, json("POST", { reason }));
@@ -185,16 +198,29 @@ export function renameSession(id: string, title: string): Promise<{ id: string; 
 }
 export function sendMessage(
   id: string,
-  message: {
+  {
+    cosEnabled,
+    webEnabled,
+    ...message
+  }: {
     rev: number;
     text: string;
     topicIds?: string[];
     skillIds?: string[];
     acceptPrivate?: boolean;
     acknowledgePrivateWarning?: boolean;
+    cosEnabled?: boolean;
+    webEnabled?: boolean;
   },
 ): Promise<{ rev: number; messageId: number; lastSeq: number }> {
-  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/messages`, json("POST", message));
+  return call(
+    `/connected/iq/sessions/${encodeURIComponent(id)}/messages`,
+    json("POST", {
+      ...message,
+      ...((cosEnabled ?? true) ? {} : { cosEnabled: false }),
+      ...(webEnabled ? { webEnabled } : {}),
+    }),
+  );
 }
 export function stopAnswer(id: string): Promise<{ stopped: boolean }> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}/stop`, json("POST"));
