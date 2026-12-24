@@ -17,6 +17,7 @@ from signal_app import local_user_dirs, served
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.cost_visibility import strip_working_route_spend
+from deploy_workflow.accounts.store import Account
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, install, step_holds_schema
@@ -140,7 +141,17 @@ def test_iq_unknown_exposure_reconciles_with_remaining_budget(
         )
         _seed_unknown_hold(db, now, ("8.50", "9.1256789012"))
     monkeypatch.setattr(routes_admin, "datetime", Mock(now=Mock(return_value=now)))
-    handler = Mock(account=Mock(profile_type="admin"), _layout=Layout(tmp_path))
+    account = Account(1, "test-admin", "Ada Lewis", "", "Ada", "Lewis", "admin", now, False)
+    handler = Mock(
+        account=account,
+        auth_routes=object(),
+        local_user_id=None,
+        background=False,
+        accounts=None,
+        _routes=None,
+        _layout=Layout(tmp_path),
+    )
+    handler._service.scheduler.settings.host_private_dir = None
 
     reply = routes_admin.spend_request(handler, chats, None)
 
