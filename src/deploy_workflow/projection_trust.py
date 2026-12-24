@@ -179,7 +179,7 @@ def _authority(text: str, field: str, payload_key: str) -> object:
     if type(versioned["version"]) is not int or versioned["version"] != 1:
         raise ValueError("Unsupported authority version")
     if not isinstance(versioned[payload_key], dict):
-        raise ValueError("Expected a keyed authority object")
+        raise TypeError("Expected a keyed authority object")
     return versioned[payload_key]
 
 
@@ -281,14 +281,12 @@ def _claim_sections(text: str) -> tuple[str, ...]:
     )
 
 
-def _claim_counts(
-    claims: list[object], text: str, sources: Mapping[str, bytes]
-) -> Counter[str]:
+def _claim_counts(claims: list[object], text: str, sources: Mapping[str, bytes]) -> Counter[str]:
     by_claim: dict[str, Mapping[str, object]] = {}
     sections = _claim_sections(text)
     for item in claims:
         if not isinstance(item, dict):
-            raise ValueError("Invalid claim row")
+            raise TypeError("Invalid claim row")
         verdict: object = item.get("verdict")
         if not isinstance(verdict, str) or verdict not in _VERDICTS:
             raise ValueError("Unknown claim verdict")
@@ -395,12 +393,12 @@ def trust_projection(
     blockers, arrays = _blockers(analytical)
     try:
         evidence = _evidence(effective_deal_stage(context.run), analytical.get("CP-0", ""), sources)
-    except (ValueError, RecursionError):
+    except (TypeError, ValueError, RecursionError):
         _LOG.warning("Trust Strip withheld invalid CP-0 document coverage")
         evidence = None
     try:
         groundings = _groundings(analytical, sources, qa_modules)
-    except (ValueError, RecursionError):
+    except (TypeError, ValueError, RecursionError):
         _LOG.warning("Trust Strip withheld invalid or incomplete CP-5 grounding review")
         groundings = ()
     if not arrays and evidence is None and not groundings:

@@ -350,7 +350,7 @@ def document_coverage_block(stage: DealStage) -> str:
     return (
         f"Trust Strip source coverage ({stage}): write `{DOCUMENT_COVERAGE_FIELD}` once in "
         "leading YAML front matter, as one JSON line. Use "
-        f'`{DOCUMENT_COVERAGE_FIELD}: '
+        f"`{DOCUMENT_COVERAGE_FIELD}: "
         '{"version":1,"facts":{"<checklist-id>":{"source":"<exact source ID>",'
         '"excerpt":"<verbatim supporting text>"},"<confirmed missing ID>":null}}`. '
         f"Required IDs are {ids}; `{financials}` = reported financial line item and amount; "
@@ -370,7 +370,7 @@ def document_coverage_block(stage: DealStage) -> str:
 GROUNDING_REVIEW_BLOCK = (
     f"Trust Strip QA: in addition to the ordinary CP-5 handoff, write `{GROUNDING_REVIEW_FIELD}` "
     "once in leading YAML front matter as one JSON line. Use "
-    f'`{GROUNDING_REVIEW_FIELD}: '
+    f"`{GROUNDING_REVIEW_FIELD}: "
     '{"version":1,"modules":{"<exact reviewed module ID>":{"complete":true,"claims":'
     '[{"claim":"<exact claim text>","verdict":"verified","source":"<exact source ID>",'
     '"excerpt":"<verbatim issuer support>"}]}}}`. Include each supplied analytical module '

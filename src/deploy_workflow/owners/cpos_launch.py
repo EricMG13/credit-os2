@@ -2870,14 +2870,16 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         (
             "CP-0",
             document_coverage_block(effective_deal_stage(settings.run)),
-            trust_prompts and _trust_authority_requested(directory, held, "CP-0", "document_coverage"),
+            trust_prompts
+            and _trust_authority_requested(directory, held, "CP-0", "document_coverage"),
         ),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
         ("CP-5", scope_note, True),
         (
             "CP-5",
             GROUNDING_REVIEW_BLOCK,
-            trust_prompts and _trust_authority_requested(directory, held, "CP-5", "grounding_review"),
+            trust_prompts
+            and _trust_authority_requested(directory, held, "CP-5", "grounding_review"),
         ),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins

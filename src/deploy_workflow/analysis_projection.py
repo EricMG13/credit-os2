@@ -87,9 +87,7 @@ def _source_pages(raw: bytes | None) -> bytes | None:
         return None
     try:
         rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
-        if any(
-            not isinstance(row, dict) or not isinstance(row.get("text"), str) for row in rows
-        ):
+        if any(not isinstance(row, dict) or not isinstance(row.get("text"), str) for row in rows):
             return None
         return "\f".join(row["text"] for row in rows).encode()
     except (ValueError, RecursionError):
