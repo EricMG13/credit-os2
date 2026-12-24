@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import sys
 import zlib
 from contextlib import closing, suppress
@@ -13,9 +14,10 @@ from datetime import UTC, datetime
 from importlib import import_module
 from itertools import combinations
 from pathlib import Path
+from types import FrameType
 from typing import cast
 
-from deploy_workflow import library_index, update_library
+from deploy_workflow import handoff_contract, library_index, method_specs, update_library
 from deploy_workflow.accounts import entitlements, invites, sessions, store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
@@ -29,9 +31,14 @@ from deploy_workflow.storage_core.publications import (
 )
 from deploy_workflow.valuation_engine import dtos
 from react_frontend import _is_inside, make_server
+from tests import library_fixtures as fixtures
 
 OWNER_NAME = "Example Owner"
 PEOPLE = {"admin": "Example Admin", "owner": OWNER_NAME, "other": "Other Analyst"}
+
+
+def _interrupt(_signum: int, _frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
 
 
 def _analysis_inputs() -> dict[str, object]:
@@ -120,12 +127,52 @@ def _patch_run(db_dir: Path, folder: str, seal: str) -> inputs.RunRef:
     return run
 
 
+def _reseal(run: Path, prefix: str, changes: dict[str, object]) -> str:
+    (old,) = run.glob(f"{prefix}-*.json")
+    record = library_index.json_object(old.read_bytes(), old.name)
+    raw = json.dumps({**record, **changes}).encode()
+    digest = fixtures.sha(raw)
+    old.unlink()
+    fixtures.put(run / f"{prefix}-{digest}.json", raw)
+    return digest
+
+
+def _pin_requests(run: Path, handoffs: dict[str, str]) -> dict[str, object]:
+    """Pin each synthetic handoff to the request and instructions the Library verifies."""
+    _, workflow, identity = library_index.workflow_run(run)
+    pins = {}
+    instructions = {}
+    for module, answer in handoffs.items():
+        method = method_specs.method_text(module, identity["pathway"], reduced=True)
+        sent = f"{method_specs.METHOD_MARK}{method}\n"
+        request_inputs = {"run": identity, "module_id": module, "instructions": sent}
+        prefix = f"requests/{module}/{handoff_contract.request_fingerprint(request_inputs)}/1"
+        path = f"{prefix}.response.md"
+        pins[module] = {"path": path, "sha256": fixtures.put(run / path, answer.encode())}
+        request = {**request_inputs, "attempt": 1, "feedback": []}
+        fixtures.put(run / f"{prefix}.request.json", json.dumps(request).encode())
+        relative = f"instructions/{module}.md"
+        digest = fixtures.put(run / relative, sent.encode())
+        instructions[module] = {"path": relative, "sha256": digest}
+    workflow["instructions"] = instructions
+    workflow_sha = fixtures.put(run / "workflow.json", json.dumps(workflow).encode())
+    return {
+        "delivery_manifest_sha256": _reseal(run, "delivery", {"handoffs": pins}),
+        "modules": {module: pin["path"] for module, pin in pins.items()},
+        "workflow_sha256": workflow_sha,
+    }
+
+
 def _publish_run(root: Path) -> inputs.RunRef:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
     cases = import_module("credit_snapshot_case")
     engine = Layout(root).engine
-    folder = cast(Path, cases.build_case(engine, cases.CASES["full"]).folder)
-    update_library.update_library(engine)
+    built = cases.build_case(engine, cases.CASES["full"])
+    folder = cast(Path, built.folder)
+    _reseal(folder, "completed", _pin_requests(folder, cast(dict[str, str], built.handoff_text)))
+    publication = update_library.update_library(engine)
+    if publication.excluded:
+        raise ValueError(f"Proof fixture publication excluded: {publication.excluded}")
     seal: object = library_index.report_completion(folder).get("delivery_sha256")
     if not isinstance(seal, str) or re.fullmatch(r"[0-9a-f]{64}", seal) is None:
         raise ValueError("The proof run has no delivery seal")
@@ -237,6 +284,7 @@ def main() -> None:
     if not 0 <= args.port <= 65535:
         parser.error("--port must be from 0 to 65535")
     _validate_dirs(parser, (root, accounts, host, catalog))
+    signal.signal(signal.SIGTERM, _interrupt)
     for key in tuple(os.environ):
         if key.endswith("_API_KEY") or key in {"COPILOT_USE_GH_LOGIN", "COPILOT_GITHUB_TOKEN"}:
             os.environ.pop(key)
@@ -264,9 +312,9 @@ def main() -> None:
         }
         print(json.dumps(data), flush=True)
         # HTTP only. No scheduler or Signal polling loop is needed for this journey.
-        with suppress(KeyboardInterrupt):
-            server.serve_forever()
+        server.serve_forever()
 
 
 if __name__ == "__main__":
-    main()
+    with suppress(KeyboardInterrupt):
+        main()

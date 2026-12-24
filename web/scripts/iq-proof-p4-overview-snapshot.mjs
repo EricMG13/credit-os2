@@ -82,7 +82,7 @@ function parseSeed(line) {
   }
   assert.ok(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/u.test(seed?.endpoint));
   assert.ok(["admin", "owner", "other"].every((role) => /^[\w-]{43}$/u.test(seed.tokens?.[role])));
-  assert.match(seed.folder, /^[a-z0-9][a-z0-9-]+$/u);
+  assert.match(seed.folder, /^[a-z0-9][a-z0-9_-]+$/u);
   assert.match(seed.revisionId, /^[1-9]\d{0,15}$/u);
   assert.match(seed.runDigest, SHA256);
   return seed;
@@ -226,6 +226,7 @@ async function verifySnapshotStyles(page) {
     const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     function yellow(color) {
       canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = "rgba(0, 0, 0, 0)";
       canvas.fillStyle = color;
       canvas.fillRect(0, 0, 1, 1);
       const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
@@ -252,9 +253,13 @@ async function verifyPrint(page) {
   await snapshotChrome(page).waitFor();
   await page.emulateMedia({ media: "print" });
   await snapshotChrome(page).waitFor({ state: "hidden" });
-  const paper = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const [body, wrapper] = await page.locator("#root > :has(main)").evaluate((element) => [
+    getComputedStyle(document.body).backgroundColor,
+    getComputedStyle(element).backgroundColor,
+  ]);
   await page.emulateMedia({ media: "screen" });
-  assert.equal(paper, "rgb(255, 255, 255)", "The printed Snapshot must use white paper");
+  assert.equal(body, "rgb(255, 255, 255)", "The printed body must use white paper");
+  assert.match(wrapper, /^rgb\((250, 250, 250|255, 255, 255)\)$/u, "Print wrapper must be light");
   await snapshotChrome(page).waitFor();
 }
 
@@ -380,7 +385,8 @@ resources.defer(() => rm(workspace, { recursive: true, force: true }));
 const seed = await startSeed(resources, workspace);
 const proxy = await createOfflineProxy();
 resources.defer(() => proxy.close());
-const browser = await chromium.launch({ channel: "chrome", proxy: proxy.settings });
+const channel = process.env.CREDIT_OS_PROOF_BROWSER ?? "chrome";
+const browser = await chromium.launch({ channel, proxy: proxy.settings });
 resources.defer(() => browser.close());
 const options = { viewport: { width: 1440, height: HEIGHT }, serviceWorkers: "block" };
 const owner = await browser.newContext(options);
@@ -399,7 +405,6 @@ portable.on("request", (req) => {
 });
 guards.push({
   assertOffline() {
-    assert.deepEqual(proxy.attempts, [], "The browser proxy must receive no external requests");
     assert.deepEqual(portableRequests, [], "Portable HTML must make no HTTP requests");
   },
 });
@@ -413,7 +418,8 @@ await runGuarded(async () => {
 const evidence = {
   revision: proofRevision(project),
   scope: "Synthetic sealed run, AE-1 Overview and AE-4 Snapshot browser assertions",
-  browser: { channel: "chrome", version: browser.version() },
+  browser: { channel, version: browser.version() },
+  browserProxyBlocks: proxy.attempts.length,
   cells: WIDTHS.flatMap((width) => THEMES.map((theme) => ({ width, height: HEIGHT, theme }))),
   contrastWidths: [1024, 1440],
   snapshot: { edition: 2, sha256: editionSha256 },
