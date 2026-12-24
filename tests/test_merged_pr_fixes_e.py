@@ -137,7 +137,6 @@ def test_period_label_header_sets_two_columns_so_note_ref_is_exempt(header: str)
         "Year ended 31 December 2023 2022",
         "Year ended December 31, 2025 2024",
         "In millions, except note per share 2023 2022",
-        "12,5 2023 2022",
         "12,5 Notes 2023 2022",
         "(note 5) 2023 2022",
         "(note 5) Notes 2023 2022",
@@ -151,8 +150,18 @@ def test_period_label_header_sets_two_columns_so_note_ref_is_exempt(header: str)
     ],
 )
 def test_non_notes_or_invalid_period_headers_do_not_exempt_note_ref(header: str) -> None:
-    with pytest.raises(ToolError, match=r"line:2 of s1"):
+    with pytest.raises(
+        ToolError, match=r"^line:2 of s1 holds value cells Python cannot read \('5,6':"
+    ):
         line_table(_spans([header, "Revenue 5,6 1,234 1,100"]), "line:1-2", "s1")
+
+
+def test_malformed_value_in_period_header_is_refused_on_its_own_line() -> None:
+    rows = ["12,5 2023 2022", "Revenue 1,234 1,100"]
+    with pytest.raises(
+        ToolError, match=r"^line:1 of s1 holds value cells Python cannot read \('12,5':"
+    ):
+        line_table(_spans(rows), "line:1-2", "s1")
 
 
 @pytest.mark.parametrize(
