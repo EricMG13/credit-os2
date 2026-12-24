@@ -13,7 +13,6 @@ if not "%interpreter:~0,2%"=="\\" goto configure
 :absolute
 if /i not "%interpreter:~-4%"==".exe" goto configure
 if not exist "%interpreter%" goto configure
-if exist "%interpreter%\" goto configure
 ver >nul
 ("%interpreter%" -I -B "%~dp0bootstrap.py" 2>"%log%" && exit /b 0) 2>nul
 if not errorlevel 3 if errorlevel 2 goto refused
