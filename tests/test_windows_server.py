@@ -1,8 +1,10 @@
 """Exercise Windows startup's server handoff with real sockets and folders."""
 
 import socket
+import threading
 from contextlib import contextmanager
 from http.client import HTTPResponse
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -10,7 +12,7 @@ import pytest
 from web_serving import short_root, write_web_folder
 
 from deploy_workflow.accounts import store as account_store
-from react_frontend import _check_accounts_folder, make_server
+from react_frontend import Server, _check_accounts_folder, make_server, serve, service
 
 
 def test_server_adopts_listener(tmp_path: Path) -> None:
@@ -18,6 +20,8 @@ def test_server_adopts_listener(tmp_path: Path) -> None:
     with contextmanager(short_root)() as root, socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = listener.getsockname()
+        with pytest.raises(ValueError, match="needs the account store"):
+            serve(root, sign_in=True, environ={}, listener=listener)
         with make_server(root, web=web, read_only=True, environ={}, listener=listener) as server:
             assert server.socket is listener
             assert server.server_address == address
@@ -37,6 +41,36 @@ def test_server_adopts_listener(tmp_path: Path) -> None:
         assert listener.fileno() == -1
         with socket.socket() as rebound:
             rebound.bind(address)
+
+
+@pytest.mark.parametrize(("host", "port"), [("0.0.0.0", 0), ("127.0.0.1", 1)])
+def test_server_refuses_mismatched_listener(host: str, port: int) -> None:
+    with socket.socket() as listener:
+        listener.bind((host, 0))
+        with pytest.raises(ValueError, match=r"^listener does not match the requested bind$"):
+            Server(("127.0.0.1", port), BaseHTTPRequestHandler, listener)
+        assert listener.fileno() == -1
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_offline_start_recovers_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool
+) -> None:
+    start = threading.Thread.start
+
+    def start_non_signal_thread(thread: threading.Thread) -> None:
+        assert thread.name != "signal-loop"
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start_non_signal_thread)
+    monkeypatch.setattr(service, "time", Mock(sleep=Mock(side_effect=KeyboardInterrupt)))
+    with contextmanager(short_root)() as root:
+        if blocked:
+            (root / "signal").touch()
+        match = "cannot open the store under" if blocked else None
+        with pytest.raises(OSError if blocked else KeyboardInterrupt, match=match):
+            serve(root, web=write_web_folder(tmp_path / "web"), environ={}, offline_start=True)
+        assert (root / "signal/signal.db").is_file() == (not blocked)
 
 
 def test_folder_check_opens_no_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
