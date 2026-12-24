@@ -213,7 +213,7 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
   });
 
   it.each(["admin", "analyst"] as const)(
-    "shows the IQ rail link for Admin only (profile=%s)",
+    "shows the Research Notes rail link for Admin only (profile=%s)",
     async (profile) => {
       let meCalls = 0;
       mockFetch((i) => {
@@ -230,10 +230,13 @@ describe("IqChat (1a-1, 1a-11, 1a-19, D1200, U-1)", () => {
       });
       const rail = within(screen.getByRole("navigation", { name: "Areas" }));
       if (profile === "admin") {
-        expect(await rail.findByRole("link", { name: "IQ" })).toHaveAttribute("href", "/iq");
+        expect(await rail.findByRole("link", { name: "Research Notes" })).toHaveAttribute(
+          "href",
+          "/iq",
+        );
       } else {
         await new Promise((resolve) => setTimeout(resolve, 30));
-        expect(rail.queryByRole("link", { name: "IQ" })).toBeNull();
+        expect(rail.queryByRole("link", { name: "Research Notes" })).toBeNull();
       }
     },
   );

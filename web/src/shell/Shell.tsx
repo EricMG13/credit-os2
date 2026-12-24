@@ -38,7 +38,7 @@ const COVERAGE = {
   icon: BarChartSquare02,
 } as const;
 const SIGNAL = { area: "signal", label: "Signal", href: "/signal", icon: Signal01 } as const;
-const IQ = { area: "iq", label: "IQ", href: "/iq", icon: MessageChatSquare } as const;
+const IQ = { area: "iq", label: "Research Notes", href: "/iq", icon: MessageChatSquare } as const;
 const [LIBRARY, ...AFTER_LIBRARY] = ITEMS;
 
 /**
