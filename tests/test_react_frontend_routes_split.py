@@ -87,6 +87,9 @@ def test_moved_http_routes_keep_get_anchors() -> None:
     source_path = "/connected/sources/([^/]+)/([0-9a-f]{64})/([^/]+)"
     assert f"http:GET {source_path}" in anchors
     assert f"http:ANY {source_path}" not in anchors
+    snapshot_path = r"/connected/deliverables/([^/]+)/credit-snapshot\.html"
+    assert {a for a in anchors if a.endswith(snapshot_path)} == {f"http:GET {snapshot_path}"}
+    assert not any(a.endswith("/credit-snapshot.html") for a in anchors if a.startswith("http:"))
 
     expected_anchors = {
         "admin": {

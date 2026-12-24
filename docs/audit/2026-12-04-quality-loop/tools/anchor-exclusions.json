@@ -11,6 +11,7 @@
  {"anchor": "http:POST /", "reason": "cookie Path attribute"},
  {"anchor": "http:PUT /", "reason": "separator appended to the saved screens prefix"},
  {"anchor": "http:ANY /connected/artifacts/{quote(folder, safe='')}/{digest}/{name}", "reason": "link builder; the route is the GRAPH pattern"},
+ {"file": "react_frontend/library.py", "anchor": "http:ANY /connected/deliverables/{quote(folder, safe='')}/credit-snapshot.html", "reason": "published edition link builder; GET serves the SNAPSHOT pattern in react_frontend/deliverables.py"},
  {"anchor": "http:GET /report/{urllib.parse.quote(run_id, safe='')}", "reason": "link builder; the route is the REPORT_PAGE pattern"},
  {"anchor": "http:DELETE /files", "reason": "suffix of a matched reference-portfolio route"},
  {"anchor": "http:POST /files", "reason": "suffix of a matched reference-portfolio route"},

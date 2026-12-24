@@ -634,13 +634,24 @@ def _http(repo: Repo, sources: list[Row]) -> list[Found]:
     return results
 
 
-def _unlisted(repo: Repo, listed: set[str]) -> list[str]:
+def _unlisted(repo: Repo, listed: set[str], exclusions: list[Row]) -> list[str]:
+    """Find route-like literals outside the registry, accounting for file-scoped links."""
+    links = {(entry["file"], entry["anchor"]) for entry in exclusions if "file" in entry}
     problems = []
     for name in repo.shipped():
-        if name.endswith(".py") and name not in listed:
-            for node, text in Module(repo, name).paths():
-                if text.startswith(ROUTE_PREFIXES):
-                    problems.append(f"unlisted route source {name}:{node.lineno}: {text}")
+        if not name.endswith(".py") or name in listed:
+            continue
+        for node, text in Module(repo, name).paths():
+            if not text.startswith(ROUTE_PREFIXES):
+                continue
+            link = (name, f"http:ANY {text}")
+            if link in links:
+                links.remove(link)
+            else:
+                problems.append(f"unlisted route source {name}:{node.lineno}: {text}")
+    problems.extend(
+        f"exclusion matches no unlisted link: {name}: {anchor}" for name, anchor in sorted(links)
+    )
     return problems
 
 
@@ -803,7 +814,8 @@ def anchors(repo: Repo) -> tuple[list[Row], list[str]]:
     pairs = list(zip(web, _http(repo, web)))
     pairs += [(s, EXTRACTORS[s["kind"]](repo, s)) for s in sources if s["kind"] != "http"]
     problems = [f"source yields no anchor: {label(s)}" for s, found in pairs if not found]
-    problems += _unlisted(repo, {s["file"] for s in web})
+    exclusions: list[Row] = repo.load("anchor-exclusions")
+    problems += _unlisted(repo, {s["file"] for s in web}, exclusions)
     rows: dict[str, Row] = {}
     for source, found in pairs:
         for anchor, name, line in sorted(found, key=lambda hit: hit[1:]):
@@ -812,10 +824,10 @@ def anchors(repo: Repo) -> tuple[list[Row], list[str]]:
             )
             if label(source) not in row["sources"]:
                 row["sources"].append(label(source))
-    for entry in repo.load("anchor-exclusions"):
+    for entry in exclusions:
         if not entry.get("reason"):
             problems.append(f"exclusion needs a reason: {entry.get('anchor')}")
-        if rows.pop(entry.get("anchor"), None) is None:
+        if "file" not in entry and rows.pop(entry.get("anchor"), None) is None:
             problems.append(f"exclusion matches no anchor: {entry.get('anchor')}")
     return [rows[anchor] for anchor in sorted(rows)], problems
 
