@@ -29,6 +29,7 @@ import pytest
 from account_fixtures import make_account
 from hypothesis import HealthCheck, Phase, given, settings
 from hypothesis import strategies as st
+from test_p4_01e_wiring import ADMIN_METHODS, ADMIN_PAGES, PAGES
 from web_serving import serving, short_root, write_web_folder
 
 import react_frontend
@@ -79,6 +80,7 @@ PAGES_303 = (
     "/settings",
     "/run/R1",
     "/report/x",
+    *PAGES,
     # the library's redirect paths, written out (not read from the gate): 303 without a session
     "/library",
     "/library/",
@@ -94,6 +96,9 @@ DATA_401 = (
     "/signal/api/status",
     "/assets/x.js",
     "/report/..",
+    "/connected/iq/notes",
+    "/connected/iq/notes/1",
+    "/connected/iq/evidence",
 )
 FIXED_ODD = (
     "/auth/../x",
@@ -247,6 +252,7 @@ def build_paths() -> list[str]:
     paths |= _generated() | set(FIXED_ODD)
     paths.update(path for _, path in OPEN_STATUSES)
     paths.update(PAGES_303, SIGNAL_PAGES, DATA_401)
+    paths.update(ADMIN_METHODS)
     paths.update(COVERAGE_PREFIX + endpoint for endpoint in COVERAGE_METHODS)
     return sorted(paths)
 
@@ -340,12 +346,21 @@ class Spies:
             return original_coverage(handler, *args, **kwargs)
 
         monkeypatch.setattr(react_frontend, "_coverage_v2_request", coverage_spy)
+        for name, label in (
+            ("_admin_api_request", "admin"),
+            ("_iq_1b_request", "iq"),
+            ("_iq_chat_any_request", "iq"),
+            ("_iq_request", "iq"),
+        ):
+            spy = self._wrap(label, getattr(react_frontend, name), other_only=True)
+            monkeypatch.setattr(react_frontend, name, spy)
 
-    def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
+    def _wrap(self, name: str, original: Callable[..., Any], *, other_only: bool = False) -> Any:
         calls = self.calls
 
         def spy(*args: Any, **kwargs: Any) -> Any:
-            calls.append(name)
+            if not other_only or args[0].command in OTHER_METHODS:
+                calls.append(name)
             return original(*args, **kwargs)
 
         return spy
@@ -435,6 +450,30 @@ def _coverage_own_answer(path: str) -> bool:
     return _own_path(path).startswith(COVERAGE_PREFIX)
 
 
+def _admin_own_answer(path: str) -> bool:
+    own = _own_path(path)
+    return own in {"/admin/api", "/auth/sessions", "/auth/sessions/revoke"} or own.startswith(
+        "/admin/api/"
+    )
+
+
+def _iq_reader_status(path: str) -> int:
+    suffix = path.removeprefix("/connected/iq")
+    if re.fullmatch(r"/notes(?:/[1-9][0-9]{0,15}(?:/(?:publish|withdraw))?)?", suffix):
+        return 503  # This fixture has no host-private store.
+    if re.match(r"/admin/mcp-servers(?:/|$)", suffix):
+        return 409
+    if re.match(r"/(?:memory|run-drafts)(?:/|$)", suffix) or re.fullmatch(
+        r"/sessions/[^/]+/(?:queries|drafts|fork|queue(?:/[^/]+)?)", suffix
+    ):
+        return 403
+    if suffix in {"/evidence", "/inputs", "/marks", "/unmatched"} or re.fullmatch(
+        r"/(?:inputs/[^/]+/withdraw|unmatched/[^/]+/assign)", suffix
+    ):
+        return 405
+    return 404
+
+
 def _assert_coverage_reader(
     path: str, method: str, status: int, calls: list[str], headers: dict[str, str]
 ) -> None:
@@ -463,15 +502,35 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
     row outside Signal's table."""
     if _watchlist_own_answer(path, method):
         return ["watchlists"], _watchlist_closed_status(path, method)
+    own = _own_path(path)
+    if _admin_own_answer(path):
+        if own.startswith("/admin/api/caps/"):
+            return ["admin"], 403 if method == "PUT" else 405
+        mounted = own in ADMIN_METHODS or re.fullmatch(
+            r"/admin/api/spend/iq-step-holds/[^/]+/settle", own
+        )
+        return ["admin"], 405 if mounted else 404
+    if own.startswith("/connected/iq/"):
+        return ["iq"], _iq_reader_status(own)
     return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
 
 
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
     """The status the key fixes for a named row, else None (the row is checked against the set)."""
-    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
+    own = _own_path(path)
+    if (
+        _coverage_own_answer(path)
+        or _watchlist_own_answer(path, method)
+        or _admin_own_answer(path)
+        or own.startswith("/connected/iq/")
+    ):
         return 401
     if method == "GET":
-        if path in PAGES_303:
+        if (
+            own in PAGES_303
+            or re.fullmatch(r"/(?:iq|research-notes)/s/[0-9a-f]{32}/?", own)
+            or own.removesuffix("/") in {"/iq", "/iq/admin", "/iq/memory", *ADMIN_PAGES}
+        ):
             return 303
         if path in SIGNAL_PAGES:
             return 303 if hosted else 401

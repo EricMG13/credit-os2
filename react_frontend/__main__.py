@@ -10,6 +10,7 @@ from pathlib import Path
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.turn import ModelSpec
+from deploy_workflow.storage_core.protocols import StoreError
 from react_frontend import _server_settings, serve
 
 _LOG = logging.getLogger(__name__)
@@ -48,6 +49,8 @@ def main() -> None:
         type=Path,
         help="folder holding accounts.db (must be outside --root)",
     )
+    parser.add_argument("--host-private-dir", type=Path, help="host-private store folder")
+    parser.add_argument("--shared-catalog-dir", type=Path, help="shared catalog store folder")
     args = parser.parse_args()
     try:
         environment = dict(os.environ)
@@ -59,9 +62,11 @@ def main() -> None:
             copilot_models=models,
             environ=environment,
             accounts_dir=args.accounts_dir,
+            host_private_dir=args.host_private_dir,
+            shared_catalog_dir=args.shared_catalog_dir,
             local_user=args.local_user,
         )
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, StoreError) as error:
         parser.exit(2, f"{error}\n")
     except KeyboardInterrupt:
         pass

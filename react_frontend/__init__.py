@@ -8,6 +8,8 @@ import json
 import logging
 import os
 import re
+import secrets
+import sqlite3
 import sys
 import threading
 from collections.abc import Iterator, Mapping
@@ -16,10 +18,10 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
-from urllib.parse import SplitResult, unquote, urlsplit
+from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.bics import BICS
-from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.contracts import PathwayId
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -49,6 +51,7 @@ from deploy_workflow.iq import holds as iq_holds
 from deploy_workflow.iq import (
     install,
     notes_schema,
+    outbound_policy,
     schema_1b,
     step_holds_schema,
     workbench_schema,
@@ -71,6 +74,10 @@ from deploy_workflow.run_start import (
 from deploy_workflow.run_start.submissions import DraftActor, RunActor
 from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
+from deploy_workflow.storage_core import _is_macos_system_link
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
+from deploy_workflow.storage_core.protocols import StoreError
+from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
 
 from . import (
     admission,
@@ -87,6 +94,8 @@ from . import (
     market_match,
     pathway_profile,
     routes_admin,
+    routes_admin_ops,
+    routes_admin_users,
     screens,
     signal_host,
     sources,
@@ -95,7 +104,7 @@ from . import deliverables as deliverables
 from . import iq as iq_routes
 from . import run_activity as run_activity
 from .coverage_engine import http_routes, live_builder, screens_v2_eval, watchlist_routes
-from .coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
+from .coverage_engine.authz import CoverageAuthorizer, Principal, ScreenAccessPolicy
 from .coverage_engine.live_builder import run_owner_lookup
 from .coverage_engine.service import CoverageService
 from .coverage_engine.signal_projection import SignalProjectionReader, projection_path
@@ -144,6 +153,7 @@ from .routes_deliverables import _reports_reply as _reports_reply
 from .routes_deliverables import _run_publication as _run_publication
 from .routes_deliverables import _scope_query as _scope_query
 from .routes_deliverables import _snapshot_get as _snapshot_get
+from .routes_deliverables import _snapshot_identity
 from .routes_deliverables import _snapshot_post as _snapshot_post
 from .routes_deliverables import _source_reply as _source_reply
 from .routes_deliverables import _strip_snapshot_costs as _strip_snapshot_costs
@@ -160,7 +170,8 @@ from .routes_notes import _iq_request as _iq_request
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
 RUN_PAGE = re.compile(rf"/run/{RUN_ID.pattern}/?")
-IQ_SESSION_PAGE = re.compile(r"/iq/s/[0-9a-f]{32}/?")
+IQ_SESSION_PAGE = re.compile(r"/(?:iq|research-notes)/s/[0-9a-f]{32}/?")
+ADMIN_PAGE = re.compile(r"/admin/(?:overview|spend|analytics|users|data|maintenance)/?")
 RUN_ACTIVITY = re.compile(rf"/connected/activity(?:/({RUN_ID.pattern}))?")
 REPORT_PAGE = re.compile(r"/report/([^/]+)/?")
 STATIC_FILES = {"/data.js", "/symbol.svg", "/THIRD-PARTY-NOTICES.md"}
@@ -277,7 +288,7 @@ def _static_cache(path: str, relative: str, *, sign_in: bool = False) -> str | N
     return "no-store" if sign_in else None
 
 
-_IQ_PAGES = frozenset({"/iq", "/iq/admin", "/iq/memory"})
+_IQ_PAGES = frozenset({"/iq", "/iq/admin", "/iq/memory", "/research-notes"})
 
 
 def _iq_page(path: str) -> bool:
@@ -290,6 +301,7 @@ def _app_page(path: str, *, signal: bool = False, sign_in: bool = False) -> bool
         path in {"/", "/index.html"}
         or path.removesuffix("/")
         in {"/start", "/runs", "/coverage", "/landing", "/admin", "/settings", "/help"}
+        or ADMIN_PAGE.fullmatch(path)
         or (sign_in and (path in {"/workspace", "/workspace/"} or _iq_page(path)))
         or (signal and path in signal_host.PAGE_PATHS)
         or RUN_PAGE.fullmatch(path)
@@ -306,7 +318,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
     layout: Layout,
     url: SplitResult,
     context: dict[str, Any],
-    caps: Mapping[PathwayId, str],
+    caps: Mapping[PathwayId, str] | None,
     run_access: dict[str, Any] | None = None,
     *,
     market_desk: market.Desk | None = None,
@@ -320,10 +332,11 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
         answer = {
             "copilot_models": {},
             **context,
-            "submission_caps_usd": caps,
             "pathway_profiles": pathway_profile.profiles(layout),
             "bics": {"l1": list(BICS), "l2ByL1": {k: list(v) for k, v in BICS.items()}},
         }
+        if caps is not None:
+            answer["submission_caps_usd"] = caps
         if not show_costs:
             answer = without_costs(answer)
         if run_access is not None:
@@ -371,6 +384,15 @@ def _form_template(*, synthetic: bool) -> dict[str, Any]:
     return template
 
 
+_ADMIN_API = "/admin/api"
+_AUTH_SESSIONS, _AUTH_REVOKE = "/auth/sessions", "/auth/sessions/revoke"
+_SESSION_API = {_AUTH_SESSIONS, _AUTH_REVOKE}
+
+
+def _account_api(path: str) -> bool:
+    return path == _ADMIN_API or path.startswith(_ADMIN_API + "/") or path in _SESSION_API
+
+
 class _SignalReplies(service.Handler):
     """The run start handler whose replies under ``/signal/api/`` carry Signal's headers where
     `hosted` is a host (``signal_host.reply_headers``)."""
@@ -382,22 +404,30 @@ class _SignalReplies(service.Handler):
     auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
     renewed: str | None = None  # the session token the gate extended in this request, if any
+    _routes: _AppRoutes | None = None
 
     def parse_request(self) -> bool:
         self.renewed = None  # one request's state: a kept-alive connection starts the next clean
         self.account = None
-        return super().parse_request()
+        parsed = super().parse_request()
+        routes = self._routes
+        admin = parsed and _account_api(self._safe_request_target(self.path))
+        if admin and routes is not None and not hasattr(self, f"do_{self.command}"):
+            self.serve_request(lambda url: _admin_api_request(self, url, routes))
+            return False
+        return parsed
 
     def draft_actor(self) -> DraftActor | None:
         preparer = _draft_preparer(self.accounts, self.account)
         return None if preparer is None else DraftActor(preparer.id)
 
+    def run_actor(self) -> RunActor | None:
+        return _run_actor(self.accounts, self.account)
+
     def check_origin(self) -> None:
         super().check_origin()
         path = self._safe_request_target(self.path)
-        if (path == routes_admin.SPEND_PATH or path.startswith(routes_admin.CAP_PREFIX)) and (
-            self.auth_routes is None or self.local_user_id is not None
-        ):
+        if _account_api(path) and (self.auth_routes is None or self.local_user_id is not None):
             raise http_base.refuse(403, "auth_required")
         if self.local_user_id is not None and self.accounts is not None:
             if getattr(self.server, "origin_scheme", "http") != "http" or not _is_loopback_peer(
@@ -484,7 +514,7 @@ class _AppRoutes(NamedTuple):
     dist: Path
     page: bytes
     context: dict[str, Any]
-    caps: Mapping[PathwayId, str]
+    caps: Mapping[PathwayId, str] | None
     signal: signal_host.SignalHost | None
     rv_configured: bool | None
     market_desk: market.Desk | None
@@ -499,6 +529,8 @@ class _AppRoutes(NamedTuple):
     iq_1b: iq_1b.Deps | iq_routes.Off | None = None
     iq_chat_v2: iq_chat_v2.Deps | iq_routes.Off | None = None
     host_private_dir: Path | None = None
+    shared_catalog_dir: Path | None = None
+    session_hmac_key: bytes = b""
 
 
 _PAGE_HEADERS = {
@@ -520,12 +552,270 @@ def _is_browser_address(path: str, accept: str) -> bool:
     )
 
 
+_ADMIN_OVERVIEW = "/admin/api/overview"
+_ADMIN_ANALYTICS = "/admin/api/analytics"
+_ADMIN_UNMATCHED = "/admin/api/data/unmatched"
+_ADMIN_APPROVE = "/admin/api/data/batch-approve-figi"
+_ADMIN_STATUS = "/admin/api/maintenance/status"
+_ADMIN_JOBS = "/admin/api/maintenance/jobs"
+_ADMIN_DOCTOR = "/admin/api/maintenance/doctor"
+_ADMIN_AUDIT = "/admin/api/users/audit-log"
+_ADMIN_MAINTENANCE = re.compile(
+    r"/admin/api/maintenance/(backup|integrity-check|restore-drill|wal-checkpoint|gc)"
+)
+_ADMIN_SETTLE = re.compile(r"/admin/api/spend/iq-step-holds/([^/]+)/settle")
+_ADMIN_GOVERNANCE = {
+    "/admin/api/users/feature-grants": (
+        routes_admin_users.handle_feature_grants_get,
+        routes_admin_users.handle_feature_grants_post,
+    ),
+    "/admin/api/users/coverage-owners": (
+        routes_admin_users.handle_coverage_owners_get,
+        routes_admin_users.handle_coverage_owners_post,
+    ),
+    "/admin/api/users/deal-entitlements": (
+        routes_admin_users.handle_deal_entitlements_get,
+        routes_admin_users.handle_deal_entitlements_post,
+    ),
+}
+_STORE_READS = {_ADMIN_ANALYTICS, _ADMIN_UNMATCHED}
+_ADMIN_READS = (
+    _STORE_READS
+    | {_ADMIN_OVERVIEW, _ADMIN_STATUS, _ADMIN_JOBS, _ADMIN_DOCTOR}
+    | {routes_admin.SPEND_PATH, _ADMIN_AUDIT, _AUTH_SESSIONS}
+)
+
+
+def _allow_method(handler: _SignalReplies, allow: str) -> None:
+    if handler.command not in allow.split(", "):
+        raise http_base.Reply(
+            405, {"error": "method_not_allowed"}, {"Allow": allow, "Cache-Control": "no-store"}
+        )
+
+
+def _admin_principal(handler: _SignalReplies) -> Principal:
+    if handler.auth_routes is None or handler.local_user_id is not None:
+        raise http_base.refuse(403, "auth_required")
+    background = getattr(handler, "background", False)
+    principal = Principal(handler.account, "account", background=background)
+    routes_admin_ops._require_admin(principal)
+    return principal
+
+
+def _iq_db_path(routes: _AppRoutes) -> Path | None:
+    return routes.iq.accounts / iq_store.FILE if isinstance(routes.iq, iq_routes.Deps) else None
+
+
+def _admin_zones(handler: _SignalReplies, routes: _AppRoutes) -> dict[str, Path | None]:
+    accounts = handler.accounts
+    private, catalog = routes.host_private_dir, routes.shared_catalog_dir
+    engine = handler._layout.engine
+    return {
+        "accounts.db": accounts / "accounts.db" if accounts is not None else None,
+        "watchlists.db": accounts / "watchlists.db" if accounts is not None else None,
+        "screens.db": accounts / "screens.db" if accounts is not None else None,
+        "iq.db": _iq_db_path(routes),
+        HOST_PRIVATE_FILE: private / HOST_PRIVATE_FILE if private is not None else None,
+        "library.db": engine / "library" / "library.db",
+        "market.sqlite": engine / "market.sqlite",
+        "signal.db": routes.signal.loop.root / "signal" / "signal.db" if routes.signal else None,
+        SHARED_CATALOG_FILE: catalog / SHARED_CATALOG_FILE if catalog is not None else None,
+    }
+
+
+def _admin_json_object(handler: _SignalReplies) -> dict[str, object]:
+    try:
+        raw = handler.sized_body(16 * 1024).decode("utf-8")
+        payload = json.loads(raw, parse_constant=_reject_json_constant)
+    except (ValueError, RecursionError):
+        raise http_base.refuse(400, "invalid_request") from None
+    if not isinstance(payload, dict):
+        raise http_base.refuse(400, "invalid_request")
+    return payload
+
+
+def _admin_reply(result: tuple[int, dict[str, object]]) -> http_base.Reply:
+    return http_base.Reply(result[0], result[1], {"Cache-Control": "no-store"})
+
+
+def _auth_sessions_request(
+    handler: _SignalReplies, routes: _AppRoutes, principal: Principal
+) -> None:
+    if handler.accounts is None or not routes.session_hmac_key:
+        raise http_base.refuse(503, "accounts_unavailable")
+    db = handler.accounts / "accounts.db"
+    key = routes.session_hmac_key
+    if handler.command == "GET":
+        result = routes_admin_users.handle_auth_sessions_get(
+            principal, accounts_db_path=db, hmac_key=key
+        )
+    else:
+        result = routes_admin_users.handle_auth_sessions_revoke_post(
+            principal, accounts_db_path=db, payload=_admin_json_object(handler), hmac_key=key
+        )
+    raise _admin_reply(result)
+
+
+def _admin_users_request(
+    handler: _SignalReplies, path: str, routes: _AppRoutes, principal: Principal
+) -> None:
+    if routes.host_private_dir is None:
+        raise http_base.refuse(503, "admin_settings_unavailable")
+    db = routes.host_private_dir / HOST_PRIVATE_FILE
+    if path == _ADMIN_AUDIT:
+        result = routes_admin_users.handle_audit_log_get(
+            principal, host_private_db_path=db, iq_db_path=_iq_db_path(routes)
+        )
+    else:
+        get, post = _ADMIN_GOVERNANCE[path]
+        result = (
+            get(principal, host_private_db_path=db)
+            if handler.command == "GET"
+            else post(principal, host_private_db_path=db, payload=_admin_json_object(handler))
+        )
+    raise _admin_reply(result)
+
+
+def _release_commit() -> str:
+    try:
+        commit = (PROJECT / "SOURCE-COMMIT.txt").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""  # A source checkout has no bundle release stamp.
+    except (OSError, UnicodeError):
+        logging.getLogger(__name__).warning("Could not read the release commit")
+        return ""
+    return commit if re.fullmatch(r"[0-9a-f]{40}", commit) else ""
+
+
+def _admin_store_probe(path: Path) -> bool:
+    return routes_admin_ops._run_sqlite_operation(path, "doctor") is True
+
+
+def _admin_store_request(
+    handler: _SignalReplies, url: SplitResult, routes: _AppRoutes, principal: Principal
+) -> None:
+    path, private, catalog = url.path, routes.host_private_dir, routes.shared_catalog_dir
+    if path == _ADMIN_ANALYTICS:
+        since = parse_qs(url.query, keep_blank_values=True).get("since", [])
+        if len(since) > 1:
+            raise http_base.refuse(400, "invalid_since")
+        if private is None:
+            raise http_base.refuse(503, "admin_settings_unavailable")
+        raise routes_admin_ops.handle_admin_analytics_get(
+            principal,
+            open_private=partial(
+                open_host_private, private, shared_root=handler._layout.root, read_only=True
+            ),
+            since=since[0] if since else None,
+        )
+    if catalog is None:
+        raise http_base.refuse(503, "shared_catalog_unavailable")
+    if path == _ADMIN_UNMATCHED:
+        raise routes_admin_ops.handle_admin_match_queue_get(
+            principal, open_catalog=partial(open_shared_catalog, catalog, read_only=True)
+        )
+    if private is None:
+        raise http_base.refuse(503, "admin_settings_unavailable")
+    raise routes_admin_ops.handle_admin_match_batch_approve_post(
+        principal,
+        handler.json_body,
+        open_catalog=partial(open_shared_catalog, catalog),
+        open_private=partial(open_host_private, private, shared_root=handler._layout.root),
+    )
+
+
+def _admin_maintenance_request(
+    handler: _SignalReplies, path: str, routes: _AppRoutes, principal: Principal
+) -> None:
+    private = routes.host_private_dir
+    zones = _admin_zones(handler, routes)
+    if path == _ADMIN_STATUS:
+        probes = {name: partial(_admin_store_probe, db) for name, db in zones.items() if db}
+        raise routes_admin_ops.handle_admin_maintenance_status_get(principal, store_probes=probes)
+    if path == _ADMIN_OVERVIEW:
+        result = routes_admin_ops.handle_admin_overview_get(
+            principal,
+            store_statuses=routes_admin_ops._maintenance_store_statuses(zones, "doctor"),
+            release_commit=_release_commit(),
+            release_profile="preview" if routes.preview else "live",
+        )
+    elif path == _ADMIN_JOBS:
+        result = routes_admin_ops.handle_admin_maintenance_jobs_get(
+            principal, host_private_dir=private
+        )
+    elif path == _ADMIN_DOCTOR:
+        result = routes_admin_ops.handle_admin_maintenance_doctor_get(principal, zones=zones)
+    else:
+        action = path.rsplit("/", 1)[-1]
+        backup_dir = private / "backups" if private is not None else None
+        result = routes_admin_ops.handle_admin_maintenance_action_post(
+            principal, action=action, zones=zones, backup_dir=backup_dir
+        )
+    raise _admin_reply(result)
+
+
+def _admin_allow(path: str) -> str:
+    if path in _ADMIN_READS:
+        return "GET"
+    if path in _ADMIN_GOVERNANCE:
+        return "GET, POST"
+    if path.startswith(routes_admin.CAP_PREFIX):
+        return "PUT"
+    if path in {_ADMIN_APPROVE, _AUTH_REVOKE} or _ADMIN_MAINTENANCE.fullmatch(path):
+        return "POST"
+    if _ADMIN_SETTLE.fullmatch(path):
+        return "POST"
+    raise http_base.refuse(404, "not found")
+
+
+def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    path = url.path
+    if not _account_api(path):
+        return
+    _allow_method(handler, _admin_allow(path))
+    principal = _admin_principal(handler)
+    if routes.preview and handler.command == "POST":
+        raise http_base.refuse(403, "forbidden")
+    if path == routes_admin.SPEND_PATH:
+        chats = routes.iq_chat.store if isinstance(routes.iq_chat, iq_chat.Deps) else None
+        signal_root = routes.signal.loop.root if routes.signal is not None else None
+        raise routes_admin.spend_request(
+            handler, chats, signal_root, host_private_dir=routes.host_private_dir
+        )
+    if path.startswith(routes_admin.CAP_PREFIX):
+        raise routes_admin.cap_request(
+            handler, url, read_only=routes.preview, host_private_dir=routes.host_private_dir
+        )
+    if settle := _ADMIN_SETTLE.fullmatch(path):
+        result = routes_admin.handle_admin_step_hold_settle_post(
+            principal,
+            iq_db_path=_iq_db_path(routes),
+            step_hold_id=settle[1],
+            payload=_admin_json_object(handler),
+        )
+        raise _admin_reply(result)
+    try:
+        if path in _SESSION_API:
+            _auth_sessions_request(handler, routes, principal)
+        elif path in _ADMIN_GOVERNANCE or path == _ADMIN_AUDIT:
+            _admin_users_request(handler, path, routes, principal)
+        elif path in _STORE_READS or path == _ADMIN_APPROVE:
+            _admin_store_request(handler, url, routes, principal)
+        else:
+            _admin_maintenance_request(handler, path, routes, principal)
+    except (StoreError, account_store.StoreError, sqlite3.Error, OSError) as error:
+        logging.getLogger(__name__).warning("Admin store unavailable (%s)", type(error).__name__)
+        raise http_base.refuse(503, "admin_store_unavailable") from None
+
+
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
     """Run the gate before the connected routes check the method."""
     path = urlsplit(handler.path).path
-    if watchlist_routes.is_watchlist_path(path):
+    if _account_api(path):
+        handler.serve_request(lambda url: _admin_api_request(handler, url, routes))
+    elif watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
     elif iq_1b.is_1b_path(path):
         handler.serve_request(lambda url: _iq_1b_request(handler, url, routes))
@@ -543,19 +833,7 @@ def _other_method(
 
 def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
     path = urlsplit(handler.path).path
-    if path.startswith(routes_admin.CAP_PREFIX):
-        handler.serve_request(
-            lambda url: routes_admin.cap_request(handler, url, read_only=routes.preview)
-        )
-    elif watchlist_routes.is_watchlist_path(path):
-        handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
-    elif iq_1b.is_1b_path(path):
-        handler.serve_request(lambda url: _iq_1b_request(handler, url, routes))
-    elif iq_chat_v2.is_v2_path(path):
-        handler.serve_request(lambda url: _iq_chat_v2_request(handler, url, routes))
-    elif iq_chat.is_chat_path(path):
-        handler.serve_request(lambda url: _iq_chat_request(handler, url, routes))
-    elif path.startswith(screens.PREFIX + "/"):
+    if path.startswith(screens.PREFIX + "/"):
         handler.serve_request(lambda url: _screens_request(handler, url, routes))
     else:
         _other_method(handler, routes.signal, routes)
@@ -565,10 +843,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _snapshot_get(handler, url, routes)
-    if path == routes_admin.SPEND_PATH:
-        chats = routes.iq_chat.store if isinstance(routes.iq_chat, iq_chat.Deps) else None
-        signal_root = routes.signal.loop.root if routes.signal is not None else None
-        raise routes_admin.spend_request(handler, chats, signal_root)
+    _admin_api_request(handler, url, routes)
     _watchlists_request(handler, url, routes)
     _iq_1b_request(handler, url, routes)
     _iq_chat_v2_request(handler, url, routes)
@@ -590,6 +865,11 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     signal_host.divert(routes.signal, handler, url)
     _auth_me(handler.accounts, url, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
+    account_id, csrf = (
+        _snapshot_identity(handler)
+        if handler.auth_routes is not None and handler.account is not None
+        else (None, None)
+    )
     reply = _connected_reply(
         handler._layout,
         url,
@@ -602,11 +882,12 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         snapshot_serving=deliverables.Serving(
             query=url.query,
             assets_dir=routes.dist / "snapshot-assets",
-            account_id=handler.account.id if handler.auth_routes and handler.account else None,
+            account_id=account_id,
             host_private_dir=(
                 routes.host_private_dir or handler._service.scheduler.settings.host_private_dir
             ),
             accounts_dir=handler.accounts,
+            csrf_token=csrf,
         ),
     )
     if reply is not None:
@@ -655,7 +936,9 @@ def _working_json_reply(reply: http_base.Reply, *, path: str = "") -> http_base.
 
 def _prepare_reply(handler: _SignalReplies, reply: http_base.Reply) -> http_base.Reply:
     path = handler._safe_request_target(handler.path)
-    if handler.command != "GET" or path != routes_admin.SPEND_PATH:
+    spend = handler.command == "GET" and path == routes_admin.SPEND_PATH
+    settlement = handler.command == "POST" and _ADMIN_SETTLE.fullmatch(path)
+    if not (spend or settlement):
         reply = _working_json_reply(reply, path=path)
     renewed, handler.renewed = handler.renewed, None  # taken once: an error reply never renews
     if renewed is not None and handler.accounts is not None and reply.status < 500:
@@ -673,9 +956,7 @@ def _handler(
 
     class Handler(_SignalReplies):
         hosted = signal
-
-        def run_actor(self) -> RunActor | None:
-            return _run_actor(self.accounts, self.account)
+        _routes = routes
 
         def may_see_costs(self) -> bool:
             return may_see_costs(self.accounts, self.account)
@@ -711,6 +992,7 @@ def _handler(
 
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
+            _admin_api_request(self, url, routes)
             _snapshot_post(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
@@ -729,6 +1011,7 @@ def _handler(
             super()._post(url)
 
         def _delete(self, url: SplitResult) -> None:
+            _admin_api_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -814,8 +1097,49 @@ def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
         or _is_inside(folder, root)
     ):
         raise ValueError("the account store's folder must not be inside the shared folder")
+    _reject_link(accounts_dir)
     account_store.open_db(folder).close()
     return folder
+
+
+def _folders_overlap(first: Path, second: Path) -> bool:
+    for canonicalize in (Path.absolute, Path.resolve):
+        left, right = canonicalize(first), canonicalize(second)
+        for child, parent in ((left, right), (right, left)):
+            if child.is_relative_to(parent) or (parent.exists() and _is_inside(child, parent)):
+                return True
+    return False
+
+
+def _reject_link(folder: Path) -> None:
+    absolute = folder.absolute()
+    if any(
+        (p.is_symlink() or p.is_junction()) and (p == absolute or not _is_macos_system_link(p))
+        for p in (absolute, *absolute.parents)
+    ):
+        raise ValueError("Store folders and their parents must not be links")
+
+
+def _configure_host_stores(
+    root: Path, private: Path | None, catalog: Path | None, accounts: Path | None, *, preview: bool
+) -> Path | None:
+    if private is not None and not root.exists():
+        raise ValueError("host_private_dir needs the shared folder to exist")
+    for folder in (private, catalog):
+        if folder is not None:
+            _reject_link(folder)
+    if private is not None and _folders_overlap(private, root):
+        raise ValueError("host_private_dir must be outside the shared folder")
+    if catalog is not None and any(
+        _folders_overlap(folder, catalog) for folder in (private, accounts) if folder is not None
+    ):
+        raise ValueError("shared_catalog_dir must be outside the private folders")
+    account_folder = None if preview else _accounts_folder(root, accounts)
+    if not preview and private is not None:
+        open_host_private(private, shared_root=root).close()
+    if not preview and catalog is not None:
+        open_shared_catalog(catalog).close()
+    return account_folder
 
 
 def _offline_resolve(host: str) -> Iterator[str]:
@@ -929,10 +1253,14 @@ def _ensure_local_account(accounts: Path, local_user: str) -> account_store.Acco
         db.close()
 
 
-def _connected_scheduler(
+def _connected_scheduler(  # noqa: PLR0913 - preserve the launcher arguments and add storage zones
     root: Path,
     launcher: tuple[str, ...] | None,
     copilot_models: Mapping[str, frozenset[str]] | None,
+    *,
+    host_private_dir: Path | None = None,
+    shared_catalog_dir: Path | None = None,
+    accounts_dir: Path | None = None,
 ) -> Scheduler:
     if launcher is not None:
         from proof import launcher_command
@@ -946,6 +1274,9 @@ def _connected_scheduler(
                 copilot_models=None,
                 submission_blocker=submission_blocker if launcher == launcher_command() else None,
                 publish_on_start=False,
+                host_private_dir=host_private_dir,
+                shared_catalog_dir=shared_catalog_dir,
+                accounts_dir=accounts_dir,
             )
         )
     return Scheduler(
@@ -954,6 +1285,9 @@ def _connected_scheduler(
             teams=teams.config_from_environment(teams.CONNECTED_PAGES),
             copilot_models=copilot_models or {},
             publish_on_start=False,
+            host_private_dir=host_private_dir,
+            shared_catalog_dir=shared_catalog_dir,
+            accounts_dir=accounts_dir,
         )
     )
 
@@ -1129,7 +1463,11 @@ def _bootstrap_library(layout: Layout, *, preview: bool) -> None:
 
 
 def _open_iq(
-    accounts: Path | None, layout: Layout, desk: market.Desk | None
+    accounts: Path | None,
+    layout: Layout,
+    desk: market.Desk | None,
+    *,
+    host_private_dir: Path | None = None,
 ) -> tuple[iq_routes.Deps | iq_routes.Off | None, ChatStore | None]:
     if accounts is None:
         return None, None
@@ -1144,7 +1482,8 @@ def _open_iq(
         install.ensure(accounts, workbench_schema.FAMILY)
         install.ensure(accounts, step_holds_schema.FAMILY)
         install.ensure(accounts, notes_schema.FAMILY)
-        return iq_routes.Deps(store, layout, accounts, desk), chat_store
+        deps = iq_routes.Deps(store, layout, accounts, desk, host_private_dir=host_private_dir)
+        return deps, chat_store
     except iq_store.StoreRefused as error:
         logging.getLogger(__name__).error("IQ store refused: %s", error)
         return iq_routes.Off(error.reason), None
@@ -1176,12 +1515,15 @@ def _iq_1b_deps(
     )
 
 
-def _iq_chat_deps(
+def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependencies
     resources: ExitStack,
     iq_deps: iq_routes.Deps | iq_routes.Off | None,
     chat_store: ChatStore | None,
     watchlists: WatchlistStore | None,
     runtime_cfg: tuple[iq_runtime.ClientFactory, Mapping[str, str], Path | None],
+    *,
+    host_private_dir: Path | None = None,
+    shared_catalog_dir: Path | None = None,
 ) -> iq_chat.Deps | iq_routes.Off | None:
     if not isinstance(iq_deps, iq_routes.Deps):
         return iq_deps
@@ -1209,9 +1551,23 @@ def _iq_chat_deps(
         waiters,
         system=iq_chat.SYSTEM,
         clock=iq_chat._now,
-        tools=(*iq_tools.tools(tool_deps), *iq_tools_s2.tools(s2_tool_deps)),
+        tools=(
+            *iq_tools.tools(tool_deps),
+            *iq_tools_s2.tools(s2_tool_deps),
+            *iq_chat_v2.build_p4_extra_tools(
+                layout=iq_deps.layout,
+                open_library_ro=admission.open_library_ro,
+                admitted_filter=admission.admitted_filter,
+                shared_catalog_dir=shared_catalog_dir,
+                host_private_dir=host_private_dir,
+                iq_db_path=iq_deps.accounts / iq_store.FILE,
+            ),
+        ),
         files=iq_deps.accounts,
+        hook_policy_for=outbound_policy.policy_for,
     )
+    if runner.hook_policy_for is None:
+        raise RuntimeError("IQ requires the outbound policy")
     runner.recover()
     iq_forks.fail_pending(chat_store, now=iq_chat._now())
     chat_deps = iq_chat.Deps(
@@ -1245,6 +1601,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     sign_in: bool = False,
     accounts_dir: Path | None = None,
     host_private_dir: Path | None = None,
+    shared_catalog_dir: Path | None = None,
     local_user: str | None = None,
     iq_client_factory: iq_runtime.ClientFactory = iq_runtime.real_client,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
@@ -1264,8 +1621,10 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     selected_accounts_dir, https_origin = _server_settings(
         environment, accounts_dir, local_user, preview=preview, sign_in=sign_in
     )
+    accounts = _configure_host_stores(
+        root, host_private_dir, shared_catalog_dir, selected_accounts_dir, preview=preview
+    )
     dist = (web or PROJECT / "web" / "dist").resolve()
-    accounts = _accounts_folder(root, selected_accounts_dir)
     local_account = (
         _ensure_local_account(accounts, local_user)
         if local_user is not None and accounts is not None
@@ -1276,7 +1635,14 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     if accounts is not None and local_account is None:
         front_page, assets = _front_build or (read_front_page(dist), front_assets(dist))
         auth = auth_routes.AuthRoutes(accounts, front_page, assets)
-    scheduler = _connected_scheduler(root, launcher, copilot_models)
+    scheduler = _connected_scheduler(
+        root,
+        launcher,
+        copilot_models,
+        host_private_dir=host_private_dir,
+        shared_catalog_dir=shared_catalog_dir,
+        accounts_dir=accounts,
+    )
     screen_db = (
         _screen_store(accounts, scheduler.layout, local_account, preview=preview)
         if accounts is not None
@@ -1287,9 +1653,22 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         market_desk, watchlist_store, cov_service, gate, signal_reader = _coverage_resources(
             resources, scheduler.layout, accounts, preview
         )
-        iq_deps, chat_store = _open_iq(accounts, scheduler.layout, market_desk)
+        if host_private_dir is None:
+            iq_deps, chat_store = _open_iq(accounts, scheduler.layout, market_desk)
+        else:
+            iq_deps, chat_store = _open_iq(
+                accounts, scheduler.layout, market_desk, host_private_dir=host_private_dir
+            )
         cfg = (iq_client_factory, environment, None if preview else scheduler.layout.root)
-        iq_chat_deps = _iq_chat_deps(resources, iq_deps, chat_store, watchlist_store, cfg)
+        iq_chat_deps = _iq_chat_deps(
+            resources,
+            iq_deps,
+            chat_store,
+            watchlist_store,
+            cfg,
+            host_private_dir=host_private_dir,
+            shared_catalog_dir=shared_catalog_dir,
+        )
         iq_1b_deps = _iq_1b_deps(iq_deps, iq_chat_deps)
         # A proof run and the read-only preview open no feed store and run no background loop.
         hosted = (
@@ -1315,7 +1694,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                     copilot_models=scheduler.model_choices,
                     iq_inputs=isinstance(iq_deps, iq_routes.Deps),
                 ),
-                {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()},
+                None,
                 hosted,
                 None if preview else sector_rv_refresh.is_refresh_configured(environment),
                 market_desk,
@@ -1330,6 +1709,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 iq_1b_deps,
                 iq_chat_deps,
                 host_private_dir=host_private_dir,
+                shared_catalog_dir=shared_catalog_dir,
+                session_hmac_key=secrets.token_bytes(32),
             ),
             read_only=read_only,
         )
@@ -1369,6 +1750,8 @@ def serve(  # noqa: PLR0913 - match the server options
     environ: Mapping[str, str] | None = None,
     sign_in: bool = False,
     accounts_dir: Path | None = None,
+    host_private_dir: Path | None = None,
+    shared_catalog_dir: Path | None = None,
     local_user: str | None = None,
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
@@ -1396,6 +1779,8 @@ def serve(  # noqa: PLR0913 - match the server options
             environ=environment,
             sign_in=sign_in,
             accounts_dir=accounts_dir,
+            host_private_dir=host_private_dir,
+            shared_catalog_dir=shared_catalog_dir,
             local_user=local_user,
             _front_build=front_build,
         ) as server,

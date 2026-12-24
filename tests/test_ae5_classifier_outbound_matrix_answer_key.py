@@ -384,7 +384,6 @@ def test_p2_12_calculate_table_holds_its_caps_without_exec_or_threads(
         calculate("exec", [[one]])
 
 
-@pytest.mark.xfail(strict=True, reason="AE-5 awaits P2-11")
 @pytest.mark.parametrize("lock", ["private_label", *LOCKS])
 def test_p2_11_sec_fetch_is_denied_alongside_web_search(
     deps: iq_chat.Deps, lock: Literal["private_label"] | ScanStatus
