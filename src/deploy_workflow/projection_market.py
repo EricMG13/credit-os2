@@ -80,6 +80,11 @@ _FIGI_PREFIX = DURABLE_TRANCHE_PREFIXES["figi"]
 _BBG_PREFIX = DURABLE_TRANCHE_PREFIXES["bloomberg_id"]
 
 
+def _bloomberg_loan_code(identifier: str) -> str | None:
+    match = _BLOOMBERG_LOAN_ID.fullmatch(" ".join(identifier.upper().split()))
+    return match[1] if match else None
+
+
 def _instrument_keys(instrument_id: str) -> set[tuple[str, str]]:
     """Read typed durable keys and the recognized bare security identifiers."""
     prefix, colon, value = instrument_id.strip().upper().partition(":")
@@ -87,10 +92,10 @@ def _instrument_keys(instrument_id: str) -> set[tuple[str, str]]:
         if prefix.casefold() == _FIGI_PREFIX and FIGI.fullmatch(value):
             return {(_FIGI_PREFIX, value)}
         if prefix.casefold() == _BBG_PREFIX and value:
-            return {(_BBG_PREFIX, value)}
+            return {(_BBG_PREFIX, _bloomberg_loan_code(value) or value)}
         return set()
-    if match := _BLOOMBERG_LOAN_ID.fullmatch(prefix):
-        return {(_BBG_PREFIX, match[1])}
+    if code := _bloomberg_loan_code(prefix):
+        return {(_BBG_PREFIX, code)}
     return {
         (kind, prefix)
         for kind, pattern in ((_FIGI_PREFIX, FIGI), ("isin", _ISIN))
@@ -301,9 +306,9 @@ def _peer_instruments(market: ValuationMarket, context: RunContext) -> list[Inst
         if (key := loan.figi.strip()).isascii() and FIGI.fullmatch(key.upper())
     )
     subject_keys.update(
-        (_BBG_PREFIX, match[1])
+        (_BBG_PREFIX, code)
         for loan in loans
-        if (match := _BLOOMBERG_LOAN_ID.fullmatch(loan.bloomberg_id.strip().upper())) is not None
+        if (code := _bloomberg_loan_code(loan.bloomberg_id)) is not None
     )
     return [
         row.instrument()

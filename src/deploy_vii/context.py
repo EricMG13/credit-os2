@@ -65,6 +65,7 @@ _MAX_PREC, _MAX_SCEN, _MAX_Q = 30, 4, 10
 _OPTIONAL_TERMS = ("coupon_pct", "margin_bps", "maturity")
 _LOAN_TERM = re.compile(r"\b(?:loans?|revolvers?|revolving credit facilit(?:y|ies))\b")
 _BOND_TERM = re.compile(r"\b(?:bonds?|(?:un)?secured notes)\b")
+_NOTES_TERM = re.compile(r"\bnotes\b")
 _DEAL_TERM_RANKS = {
     "first lien": "first_lien",
     "1st lien": "first_lien",
@@ -199,19 +200,17 @@ class DealTerm(Contract):
     def instrument_dimensions(self) -> tuple[Literal["loan", "bond"] | None, str | None]:
         """Read an explicit instrument class and rank from the approved deal terms."""
         label = re.sub(r"[-\u2010\u2011]", " ", self.instrument.casefold()).replace("sr.", "sr")
-        label = " ".join(label.split())
-        loan = _LOAN_TERM.search(label) is not None
-        bond = _BOND_TERM.search(label) is not None
-        if loan and bond:
-            return None, None
+        label = " ".join(label.split()) + " "
         rank = next(
-            (
-                rank
-                for head, rank in _DEAL_TERM_RANKS.items()
-                if (label + " ").startswith(head + " ")
-            ),
+            (rank for head, rank in _DEAL_TERM_RANKS.items() if label.startswith(head + " ")),
             None,
         )
+        loan = _LOAN_TERM.search(label) is not None
+        bond = _BOND_TERM.search(label) is not None or (
+            rank is not None and _NOTES_TERM.search(label) is not None
+        )
+        if loan and bond:
+            return None, None
         return ("loan" if loan else "bond" if bond else None), rank
 
     @model_serializer(mode="wrap")

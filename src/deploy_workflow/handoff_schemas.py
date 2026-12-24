@@ -1,4 +1,4 @@
-"""Pure-stdlib schema literals and regexes shared by launcher checks and library readers."""
+"""Pure-stdlib handoff grammars shared by launcher checks and library readers."""
 
 import re
 from collections.abc import Mapping, Sequence
