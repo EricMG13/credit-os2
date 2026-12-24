@@ -47,7 +47,7 @@ from deploy_vii.contracts import (
     PathwayId,
     Run,
 )
-from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, OCR_MISSING
+from deploy_vii.preparation import OCR_ADDED_MARK, OCR_MARK, has_ocr_unavailable_note
 from deploy_vii.registry import HybridMode, hybrid_order, is_audit_id, modules, plan
 from deploy_vii.report_view import _spec_of, pathways
 from deploy_workflow import (
@@ -706,7 +706,7 @@ def _read_pinned_source_text(directory: Path, rel_name: str, expected_sha: str) 
         if not isinstance(row, dict) or type(row.get("page")) is not int or row["page"] != number:
             return None
         body = row.get("text")
-        if not isinstance(body, str) or "OCR failed:" in body or OCR_MISSING in body:
+        if not isinstance(body, str) or "OCR failed:" in body or has_ocr_unavailable_note(body):
             return None
         pages.append(body)
     return pages if any(page.strip() for page in pages) else None

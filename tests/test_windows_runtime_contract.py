@@ -236,6 +236,18 @@ def test_loaded_non_probe_uses_its_own_records(
     )
 
 
+def test_loaded_optional_package_without_installation_is_mismatched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = ModuleType("pypdfium2")
+    module.__file__ = str(tmp_path / "foreign" / "pypdfium2" / "__init__.py")
+    monkeypatch.setattr(readiness, "sys", SimpleNamespace(modules={module.__name__: module}))
+    report = readiness.PackageReadiness(False, "5.15.2", issue="missing")
+    observed = readiness._loaded({module.__name__: report}, {})[module.__name__]
+    assert observed.issue == "import_identity_mismatch"
+    assert not readiness._package_ready(observed)
+
+
 @pytest.mark.parametrize("error_type", [SyntaxError, TypeError])
 def test_sqlite_import_error_refuses_fts5(
     monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]

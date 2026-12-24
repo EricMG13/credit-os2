@@ -257,7 +257,7 @@ def _loaded(
                 report,
                 load_state="loaded",
                 loaded_version=loaded_version,
-                issue=report.issue or ("import_identity_mismatch" if name in foreign else None),
+                issue="import_identity_mismatch" if name in foreign else report.issue,
             )
     return result
 
