@@ -4,15 +4,25 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import pathlib
 import shutil
 import stat
 import subprocess
+import sys
+import tomllib
+from collections.abc import Callable
+from dataclasses import replace
 from io import BytesIO
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 PROJECT = Path(__file__).resolve().parents[1]
+PurePosixPath = pathlib.PurePosixPath
+if not __package__:
+    sys.path.insert(0, str(PROJECT))
+    sys.path.insert(0, str(PROJECT / "src"))
 CP1_ANSWER_KEY = "tests/fixtures/cp1-instruction-pr/answer-key.json"
 SOURCE_PATHS = (
     ".python-version",
@@ -51,70 +61,23 @@ def git(project: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", "-C", str(project), *args])
 
 
-WINDOWS_ILLEGAL_CHARS = frozenset('<>:"|?*\\')
-WINDOWS_RESERVED_NAMES = frozenset(
-    {"con", "prn", "aux", "nul"}
-    | {f"com{i}" for i in range(1, 10)}
-    | {f"lpt{i}" for i in range(1, 10)}
-)
+def _load_archive_checks() -> tuple[Callable[..., bool], Callable[[set[str], str], None]]:
+    from deploy_vii.runtime.release_archive import _is_unsafe_archive_path, _record_archive_path
+
+    return _is_unsafe_archive_path, _record_archive_path
+
+
+_is_unsafe_archive_path, _record_archive_path = _load_archive_checks()
+
+
 RESERVED_BUNDLE_PATHS = frozenset(
-    {"source-commit.txt", "proof-artifacts/connected-build-manifest.json"}
+    {
+        "source-commit.txt",
+        "proof-artifacts/connected-build-manifest.json",
+        "release-manifest.json",
+        "runtime-manifest.json",
+    }
 )
-
-
-# Mirrors is_credential_file in tests/test_repo_rules.py (not imported from tests/).
-CREDENTIAL_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks")
-CREDENTIAL_DIRS = frozenset({"private", ".copilot-home"})
-CREDENTIAL_SSH_KEYS = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
-CREDENTIAL_NAMES = frozenset({".netrc", ".npmrc", ".pypirc", "credentials.json"})
-
-
-def _is_credential_name(low: str) -> bool:
-    if low in CREDENTIAL_NAMES:
-        return True
-    if any(low == prefix or low.startswith(f"{prefix}.") for prefix in CREDENTIAL_SSH_KEYS):
-        return True
-    return low.startswith("credentials.") and low.endswith(".json")
-
-
-def _is_unsafe_segment(part: str) -> bool:
-    if part in {"", ".", ".."}:
-        return True
-    if any(ch in WINDOWS_ILLEGAL_CHARS or ord(ch) < 32 for ch in part):
-        return True
-    if part.endswith((".", " ")):
-        return True
-    low = part.casefold()
-    if low in {".env", "node_modules", ".venv"}:
-        return True
-    if low.startswith(".env.") and low != ".env.example":
-        return True
-    return low.split(".", 1)[0] in WINDOWS_RESERVED_NAMES
-
-
-def _is_unsafe_archive_path(
-    name: str, *, is_symlink: bool, reject_web_dist: bool, is_dir: bool = False
-) -> bool:
-    if is_symlink or not name:
-        return True
-    raw = name[:-1] if is_dir and name.endswith("/") else name
-    parts = raw.split("/")
-    if any(_is_unsafe_segment(part) for part in parts):
-        return True
-    parts_low = tuple(part.casefold() for part in parts)
-    dirs = parts_low if is_dir else parts_low[:-1]
-    bad_dir = bool(CREDENTIAL_DIRS.intersection(dirs))
-    bad_ext = parts_low[-1].endswith((".rtf", *CREDENTIAL_SUFFIXES))
-    bad_name = _is_credential_name(parts_low[-1])
-    bad_dist = reject_web_dist and parts_low[:2] == ("web", "dist")
-    return bad_ext or bad_dist or bad_dir or bad_name
-
-
-def _record_archive_path(written: set[str], arcname: str) -> None:
-    folded = "/".join(part.rstrip(". ") for part in PurePosixPath(arcname).parts).casefold()
-    if folded in written:
-        raise ValueError(f"duplicate Windows archive path: {arcname}")
-    written.add(folded)
 
 
 def validate_source(source: ZipFile) -> None:
@@ -193,7 +156,9 @@ def write_bundle(source: ZipFile, workspace: Path, output: Path) -> None:
             dest.writestr(name, (workspace / name).read_bytes())
 
 
-def package(project: Path, revision: str, output: Path) -> str:
+def package(
+    project: Path, revision: str, output: Path, runtime_manifest: Path | None = None
+) -> str:
     commit = git(project, "rev-parse", "--verify", f"{revision}^{{commit}}").decode("ascii").strip()
     fixture_type = git(project, "ls-tree", "--format=%(objecttype)", commit, "--", CP1_ANSWER_KEY)
     paths: tuple[str, ...] = SOURCE_PATHS
@@ -213,25 +178,81 @@ def package(project: Path, revision: str, output: Path) -> str:
         build_web(root)
         pending = Path(staging) / output.name
         write_bundle(source, root, pending)
+        if runtime_manifest is not None:
+            add_release_metadata(pending, runtime_manifest, commit)
         with ZipFile(pending) as archive:
             bad = archive.testzip()
         if bad is not None:
             raise ValueError(f"corrupt package archive entry: {bad}")
         with pending.open("rb") as file:
             digest = hashlib.file_digest(file, "sha256").hexdigest()
+        if runtime_manifest is not None:
+            from deploy_vii.runtime.release_archive import verify_archive
+
+            verify_archive(pending, digest, commit)
         pending.replace(output)
     output.with_suffix(".zip.sha256").write_text(f"{digest}  {output.name}\n", encoding="ascii")
     return digest
+
+
+def add_release_metadata(archive: Path, runtime_manifest: Path, commit: str) -> None:
+    """Add the canonical S1 contract and an inventory of every other file."""
+    from deploy_vii.runtime.release_archive import (
+        RELEASE_MANIFEST,
+        RUNTIME_MANIFEST,
+        inventory,
+        runtime_identity,
+    )
+
+    runtime = runtime_manifest.read_bytes()
+    identity = runtime_identity(runtime)
+    with ZipFile(archive, "a", ZIP_DEFLATED) as bundle:
+        files = {entry.filename: bundle.read(entry) for entry in bundle.infolist()}
+        from deploy_vii.runtime.manifest import parse_manifest
+        from tools.windows_runtime import derive_requirements
+
+        actual = parse_manifest(runtime.decode("utf-8"))
+        planned = derive_requirements(
+            tomllib.loads(files["pyproject.toml"].decode("utf-8")),
+            tomllib.loads(files["uv.lock"].decode("utf-8")),
+        )
+        without_native = replace(
+            actual,
+            packages={
+                name: replace(package, native_files={}) for name, package in actual.packages.items()
+            },
+        )
+        if without_native != planned:
+            raise ValueError("runtime manifest does not match the selected source lock")
+        files[RUNTIME_MANIFEST] = runtime
+        document = {
+            "version": 1,
+            "source_revision": commit,
+            "runtime_identity": identity,
+            "files": {
+                name: {"size": size, "sha256": digest} for name, size, digest in inventory(files)
+            },
+        }
+        bundle.writestr(RUNTIME_MANIFEST, runtime)
+        bundle.writestr(
+            RELEASE_MANIFEST, json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
+        )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default="HEAD")
     parser.add_argument("--output", type=Path, default=PROJECT / "delivery/credit-os2-react.zip")
+    parser.add_argument(
+        "--runtime-manifest",
+        type=Path,
+        required=True,
+        help="canonical S1 manifest prepared for this revision",
+    )
     args = parser.parse_args()
     if args.output.suffix.lower() != ".zip":
         parser.error("--output must end in .zip")
-    digest = package(PROJECT, args.revision, args.output.resolve())
+    digest = package(PROJECT, args.revision, args.output.resolve(), args.runtime_manifest)
     print(f"{args.output.resolve()}\nSHA-256 {digest}")
 
 
