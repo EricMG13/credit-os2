@@ -4,6 +4,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { StatusBadge } from "@/components/status/StatusBadge";
+import { TrancheProposalRows } from "@/components/TrancheProposalRows";
 import { LegacyArchiveBadge, TrustStrip } from "@/components/TrustStrip";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../api";
@@ -383,70 +384,10 @@ export function TrancheCalls({
   const proposals = run.tranche_proposals;
   if (!run.publicationVerified || run.actionTreatment?.["CP-3"] || !proposals?.length) return null;
 
-  const badge = "bg-surface-subtle text-caption text-text-small-strong";
   return (
     <div className="grid gap-2 border-t border-border-hairline pt-3">
       <Head trace={runEvidence}>Tranche proposals</Head>
-      <ul
-        aria-label="Tranche proposals"
-        className="divide-y divide-border-hairline text-small tabular-nums"
-      >
-        {proposals.map((proposal) => {
-          const { credit_score: score, mandate_adjusted_call: adjusted, valuation } = proposal;
-          const indicative = proposal.indicative_badge ?? valuation.indicative_badge;
-          const provisionalScore = score.status === "Provisional";
-          const scoreValue = score.composite_score ? ` · ${score.composite_score}` : "";
-          const provisionalLabel = provisionalScore
-            ? `Provisional credit score${scoreValue}`
-            : "Provisional";
-          return (
-            <li key={proposal.instrument_id} className="grid min-w-0 gap-2 py-2">
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="min-w-0 font-medium wrap-break-word text-text-primary">
-                  {proposal.instrument_id}
-                </span>
-                {provisionalScore || proposal.provisional ? (
-                  <Badge size="sm" className={badge}>
-                    {provisionalLabel}
-                  </Badge>
-                ) : null}
-                {indicative ? (
-                  <Badge size="sm" className={badge}>
-                    {indicative}
-                  </Badge>
-                ) : null}
-              </div>
-              <dl className="flex flex-wrap gap-x-6 gap-y-1 text-text-small-strong">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <dt>{adjusted ? "Uncapped call" : "Proposed call"}</dt>
-                  <dd className="font-medium text-text-primary">{proposal.uncapped_call}</dd>
-                </div>
-                {adjusted ? (
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <dt>Mandate-adjusted call</dt>
-                    <dd className="font-medium text-text-primary">{adjusted}</dd>
-                  </div>
-                ) : null}
-              </dl>
-              {proposal.mandate_cap_reason ? (
-                <p className="text-caption text-text-small-strong">
-                  Mandate cap: {proposal.mandate_cap_reason}
-                </p>
-              ) : null}
-              {valuation.withheld_reason ? (
-                <p className="text-caption text-text-small-strong">
-                  Valuation withheld: {valuation.withheld_reason}
-                </p>
-              ) : null}
-              {score.missing_core_factors?.length ? (
-                <p className="text-caption text-text-small-strong">
-                  Unscored core factors: {score.missing_core_factors.join(", ")}
-                </p>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+      <TrancheProposalRows proposals={proposals} />
     </div>
   );
 }

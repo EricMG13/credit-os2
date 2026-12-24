@@ -103,10 +103,15 @@ class _Tranche(Contract):
 
 
 class _Subject(_Tranche):
+    instrument_id: Annotated[
+        str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._:/-]*$", max_length=128)
+    ]
     primary_talk: _Talk | None = None
 
     @model_validator(mode="after")
     def talk_basis(self) -> Self:
+        if self.instrument_id != self.instrument_id.rstrip():
+            raise ValueError("subject instrument ID must not end with whitespace")
         talk = self.primary_talk
         if talk is not None and (
             talk.tenor_years != self.tenor_years or self.spread_measure == "loan_margin"

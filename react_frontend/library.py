@@ -440,7 +440,9 @@ def run_analysis_fields(record: Mapping[str, Any]) -> dict[str, object]:
         return {}
     result: dict[str, object] = {}
     trust = record.get("trust_inputs")
-    if isinstance(trust, Mapping) and (
+    if isinstance(projected := record.get("trust_strip"), Mapping):
+        result["trust_strip"] = projected
+    elif isinstance(trust, Mapping) and (
         {"evidence", "module_groundings", "readiness_blockers"} <= trust.keys()
     ):
         try:
@@ -451,7 +453,9 @@ def run_analysis_fields(record: Mapping[str, Any]) -> dict[str, object]:
     if isinstance(treatment, Mapping) and treatment.get("CP-3") is not None:
         return result
     valuation = record.get("valuation_inputs")
-    if isinstance(valuation, Mapping) and {"credit_score", "valuations"} <= valuation.keys():
+    if isinstance(proposals := record.get("tranche_proposals"), list):
+        result["tranche_proposals"] = proposals
+    elif isinstance(valuation, Mapping) and {"credit_score", "valuations"} <= valuation.keys():
         try:
             result["tranche_proposals"] = _tranche_proposals(valuation)
         except (ValueError, TypeError) as error:

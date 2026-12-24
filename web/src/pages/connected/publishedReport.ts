@@ -401,7 +401,7 @@ export type TrustStripData = {
     solvency_core_ok: boolean;
     not_yet_due?: readonly string[];
     missing_due?: readonly string[];
-  };
+  } | null;
   grounding: {
     band: "Strong" | "Moderate" | "Weak" | "Unusable" | "Not Assessed";
     assessable: number;
@@ -423,7 +423,7 @@ export type TrustStripData = {
 type ValuationBand = "Very Cheap" | "Cheap" | "Fair" | "Rich" | "Very Rich" | "Withheld";
 
 /** CohortProposalDto. Decimal values cross the wire as exact strings. */
-type TrancheProposal = {
+export type TrancheProposal = {
   instrument_id: string;
   uncapped_call: string;
   mandate_adjusted_call?: string | null;

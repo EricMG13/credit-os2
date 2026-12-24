@@ -2,6 +2,8 @@
 // credit_snapshot_payload.build_payload (spec 5.2, schema credit-snapshot-html/1) and the analyst's
 // own state, saved beside it. A figure is the run's exact decimal text; missing is null, never zero.
 
+import type { TrancheProposal, TrustStripData } from "@/pages/connected/publishedReport";
+
 type Exact = string | null;
 
 type TraceState = "source" | "note" | "limitation" | "gap";
@@ -365,6 +367,8 @@ export interface SnapshotPayload {
   meta: SnapshotMeta;
   header: SnapshotHeader;
   recommendations: Recommendations;
+  trust_strip?: TrustStripData;
+  tranche_proposals?: readonly TrancheProposal[];
   kpis: Readonly<Record<KpiKey, KpiCard>>;
   narrative: Narrative;
   ebitdaBridge: EbitdaBridge;

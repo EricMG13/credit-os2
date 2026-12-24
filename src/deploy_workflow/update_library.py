@@ -42,7 +42,8 @@ import deploy_vii
 from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import is_audit_id, plan
-from deploy_workflow import library_index, method_specs, public_origin
+from deploy_workflow import credit_snapshot, library_index, method_specs, public_origin
+from deploy_workflow.analysis_projection import owner_hold
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import direction_verdict, page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
@@ -221,14 +222,6 @@ _COMMITTEE_HOLD = {
 }
 # The states whose reason the delivery wrote itself, naming the line or the value; shown as written.
 _WRITTEN_HOLD = frozenset({"no_posture", "unknown_posture"})
-_OWNER_HOLD = {
-    "blocked": "The owner marked this output blocked.",
-    "draft only": "The owner limited this output to draft use.",
-    "insufficient information": "The owner reported insufficient information for a decision.",
-    "prohibited": "The owner prohibited decision use of this output.",
-    "requires more work": "The owner recorded that more work is required for a decision.",
-    "restricted": "The owner restricted this output and field-specific clearance is unavailable.",
-}
 
 
 def committee_hold(directory: Path, delivered: dict[str, Any]) -> str | None:
@@ -288,8 +281,8 @@ def action_treatment(
             continue
         declared = output.get("state", {}).get("declared")
         reason = committee_hold(directory, delivered) if code == "CP-6" else None
-        if reason is None and isinstance(declared, str):
-            reason = _OWNER_HOLD.get(declared.strip().casefold())
+        if reason is None:
+            reason = owner_hold(declared)
         if reason is not None:
             result[code] = {
                 "output": output["id"],
@@ -333,6 +326,23 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
         ):
             run["actionTreatment"] = holds
+        if delivered is not None and run.get("publicationVerified") is True:
+            _attach_analysis(workspace / "runs" / folder, store, run, delivered)
+
+
+def _attach_analysis(
+    directory: Path, store: dict[str, Any], run: dict[str, Any], delivered: dict[str, Any]
+) -> None:
+    try:
+        analysis = credit_snapshot.delivery_analysis(directory, delivered)
+    except (OSError, Refused):
+        store.setdefault("issues", []).append(
+            f"{directory.name}: analysis projection inputs changed before publication"
+        )
+        return
+    if run.get("actionTreatment", {}).get("CP-3") is not None:
+        analysis.pop("tranche_proposals", None)
+    run.update(analysis)
 
 
 def _history_identity(row: object) -> tuple[Any, ...] | None:

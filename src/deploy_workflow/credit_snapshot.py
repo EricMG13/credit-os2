@@ -59,6 +59,7 @@ from deploy_workflow import library_index as li
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow import sector_rv_refresh as srv
+from deploy_workflow.analysis_projection import SealedInputs, project_analysis
 from deploy_workflow.cp2_scorecard import (
     ASSESSMENTS,
     FACTORS,
@@ -558,6 +559,7 @@ class SnapshotRun:
     execution: Mapping[str, str] = field(default_factory=dict)  # module -> how it was answered
     model_files: Mapping[str, bytes] = field(default_factory=dict)
     market_withheld: MarketGap | None = None
+    analysis: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -620,6 +622,7 @@ class Snapshot:
     credit_score: rec.CreditScore | None
     references: tuple[ReferenceView, ...]
     source_sha256: Mapping[str, str] = field(default_factory=dict)
+    analysis: Mapping[str, object] = field(default_factory=dict)
     model_files: Mapping[str, bytes] = field(default_factory=dict)
     model_handoffs: Mapping[str, bytes] = field(default_factory=dict)
     bridge_classifications: Mapping[str, _BridgeClassification] = field(default_factory=dict)
@@ -2844,6 +2847,7 @@ def gather(run: SnapshotRun) -> Snapshot:
         proposal_label=review.label,
         proposal_note=review.note,
         review=review,
+        analysis=run.analysis,
     )
 
 
@@ -2868,7 +2872,9 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         module: li.read_pinned(folder, pin["path"], pin["sha256"])
         for module, pin in delivered["handoffs"].items()
     }
-    sources = _trusted_sources(folder, completion, identity)
+    workflow = _trusted_workflow(folder, completion, identity)
+    sources = _workflow_sources(workflow)
+    context = _context(folder, sources, identity)
     market, withheld = _read_market(folder, sources)
     return SnapshotRun(
         issuer=identity["issuer_name"],
@@ -2876,10 +2882,11 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         pathway=identity["pathway"],
         run_id=identity["run_id"],
         handoffs=handoffs,
-        context=_context(folder, sources, identity),
+        context=context,
         references=_references(stores),
         market=market,
         market_withheld=withheld,
+        analysis=_run_analysis(folder, delivered, workflow, context, handoffs),
         execution=_execution(completion, folder),
         model_files={
             name: li.read_pinned(folder, f"{delivered['folder']}/{name}", delivered["files"][name])
@@ -2932,10 +2939,10 @@ def _refused(reason: str) -> ContextGap:
     return ContextGap(reason)
 
 
-def _trusted_sources(
+def _trusted_workflow(
     folder: Path, completion: Mapping[str, object], identity: Mapping[str, str]
 ) -> Mapping[str, object] | str:
-    """`workflow.json`'s `sources`, trusted only when the completion record's `workflow_sha256` is
+    """`workflow.json`, trusted only when the completion record's `workflow_sha256` is
     that file's hash: the reason (a sentence) when it is not. A workflow that names another run is
     refused, as `admit_run` refuses it."""
     raw = li.read_inside(folder, "workflow.json")
@@ -2943,8 +2950,49 @@ def _trusted_sources(
     li.same_identity(workflow.get("run"), identity, "workflow.json")
     if completion.get("workflow_sha256") != li.sha256(raw):
         return "the run's workflow record is not the one its completion record names"
+    return workflow
+
+
+def _workflow_sources(workflow: Mapping[str, object] | str) -> Mapping[str, object] | str:
+    if isinstance(workflow, str):
+        return workflow
     sources = workflow.get("sources")
     return sources if isinstance(sources, dict) else {}
+
+
+def _run_analysis(
+    folder: Path,
+    delivered: Mapping[str, object],
+    workflow: Mapping[str, object] | str,
+    context: RunContext | ContextGap | None,
+    handoffs: Mapping[str, bytes],
+) -> dict[str, object]:
+    if not delivered.get("delivery_sha256") or isinstance(workflow, str):
+        return {}
+    if not isinstance(context, RunContext):
+        return {}
+    return project_analysis(SealedInputs(folder, workflow, delivered, context), handoffs)
+
+
+def delivery_analysis(folder: Path, delivered: Mapping[str, object]) -> dict[str, object]:
+    """Read the same display fields when the verified run is published to the Library."""
+    completion = li.report_completion(folder)
+    receipt = delivered.get("delivery_sha256")
+    if not receipt or completion.get("delivery_sha256") != receipt:
+        return {}
+    if completion.get("delivery_manifest_sha256") != delivered.get("manifest_sha256"):
+        return {}
+    manifest = delivered.get("manifest")
+    if not isinstance(manifest, dict) or not isinstance(run := manifest.get("run"), dict):
+        return {}
+    identity = li.run_identity(run)
+    workflow = _trusted_workflow(folder, completion, identity)
+    sources = _workflow_sources(workflow)
+    context = _context(folder, sources, identity)
+    if isinstance(workflow, str) or not isinstance(context, RunContext):
+        return {}
+    inputs = SealedInputs(folder, workflow, delivered, context)
+    return project_analysis(inputs, inputs.handoffs())
 
 
 def _context(
