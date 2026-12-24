@@ -221,9 +221,11 @@ from deploy_workflow.owners.cpos_cp1_check import money_unit
 from deploy_workflow.owners.cpos_forecast_rows import share as _share
 from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule, has_carry_marker
 from deploy_workflow.owners.cpos_launch_forecast_check import (
+    CP2G_TAX_WC_CONTRACT,
     decline_issues,
     rows_issues,
     rows_marked,
+    tax_wc_issues,
     treatment_issues,
 )
 from deploy_workflow.owners.cpos_launch_host import (
@@ -3550,8 +3552,13 @@ def checker(layout: MarkdownLayout) -> Check:
             issues += parser_parity_issues(text, faults, issues)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
+        tax_wc_pin = f"\n\n{CP2G_TAX_WC_CONTRACT}.".encode()
         forecast = _forecast_issues(
-            task, text, require_lines=require_lines, prior=task.prior_issues
+            task,
+            text,
+            require_lines=require_lines,
+            require_tax_wc=tax_wc_pin in task.instructions.partition(METHOD_MARK.encode())[0],
+            prior=task.prior_issues,
         )
         return (*issues, *forecast)
 
@@ -3719,6 +3726,7 @@ def _forecast_issues(
     text: str,
     *,
     require_lines: bool = False,
+    require_tax_wc: bool = False,
     prior: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
@@ -3762,6 +3770,7 @@ def _forecast_issues(
             *_unstated_currency(inputs),
             *_shock_issues(task, inputs),
             *_downside_issues(task, text, inputs),
+            *(tax_wc_issues(inputs) if require_tax_wc else ()),
         )
     )
 

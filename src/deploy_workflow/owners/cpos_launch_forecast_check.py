@@ -42,6 +42,104 @@ def treatment_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) ->
     return (issue,)
 
 
+CP2G_TAX_WC_CONTRACT = "CP-2G separate cash tax and working capital contract v1"
+TAX_WC_REASON = "Cash tax and working capital not separated: "
+_SEPARATION = (
+    "give both `cash_tax_pct_revenue` and `working_capital_pct_revenue` in `base_drivers`, "
+    "adding up to `tax_wc_pct_revenue` in every year"
+)
+_SPLIT_OR_REASON = (
+    f"{_SEPARATION}; if CP-1 does not support the split, omit both everywhere and start one "
+    f"`scope_limits` line with `{TAX_WC_REASON}` and the reason"
+)
+
+
+def _case_issue(name: str, case: cpos_forecast.CaseDrivers, base_gives_both: bool) -> str | None:
+    given = [
+        key
+        for key in ("cash_tax_pct_revenue", "working_capital_pct_revenue", "tax_wc_pct_revenue")
+        if getattr(case, key) is not None
+    ]
+    if not base_gives_both:
+        gave = [key for key in given if key != "tax_wc_pct_revenue"]
+        if gave:
+            return (
+                f"Forecast inputs: `{name}` gives {' and '.join(f'`{k}`' for k in gave)}, but "
+                "`base_drivers` gives neither `cash_tax_pct_revenue` nor "
+                "`working_capital_pct_revenue`. Take it out of the case, or give both in "
+                "`base_drivers`."
+            )
+        return None
+    if len(given) in (1, 2):
+        return (
+            f"Forecast inputs: `{name}` gives only {' and '.join(f'`{k}`' for k in given)}. A case "
+            "that changes `cash_tax_pct_revenue`, `working_capital_pct_revenue` or "
+            "`tax_wc_pct_revenue` states all three, adding up in every year."
+        )
+    return None
+
+
+def _split_missing(inputs: cpos_forecast.ForecastInputs) -> str | None:
+    both = all(inputs.base[key].amount is not None for key in ("taxes", "wc"))
+    if both:
+        return (
+            "Forecast inputs: CP-1's cash taxes and working-capital movement are both stated in "
+            f"`base`, so the split is supported and no reason is accepted: {_SEPARATION}."
+        )
+    stated = any(
+        line.lstrip().startswith(TAX_WC_REASON) and line.lstrip()[len(TAX_WC_REASON) :].strip()
+        for line in inputs.scope_limits
+    )
+    if stated:
+        return None
+    return f"Forecast inputs: `base_drivers` gives only `tax_wc_pct_revenue`: {_SPLIT_OR_REASON}."
+
+
+def _written_issue(inputs: cpos_forecast.ForecastInputs) -> str | None:
+    if inputs.base["revenue"].amount is None:
+        return None
+    gaps = [
+        f"{entry.case} {entry.year}"
+        for entry in inputs.forecast_lines or ()
+        if any(entry.lines[key].amount is None for key in ("tax", "working_capital"))
+    ]
+    if not gaps:
+        return None
+    return (
+        f"Forecast inputs: `forecast_lines` leaves `tax` or `working_capital` null for "
+        f"{', '.join(gaps)}, though `base_drivers` gives `cash_tax_pct_revenue` and "
+        "`working_capital_pct_revenue` and base revenue is stated. State each as its driver "
+        "times the year's revenue, an outflow positive."
+    )
+
+
+def tax_wc_issues(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+    """The separate cash tax and working capital contract (D1620), for a run whose instructions
+    carry its pin (the caller decides that). A lone component is refused whatever `scope_limits`
+    says; with neither, the split must be unsupported by CP-1 and say why; a case changing any of
+    the three states all three; and with both given, each written year states both amounts
+    unless base revenue is missing."""
+    base = inputs.base_drivers
+    tax, wc = base.cash_tax_pct_revenue, base.working_capital_pct_revenue
+    cases = (
+        ("upside_drivers", inputs.upside_drivers),
+        ("downside_drivers", inputs.downside_drivers),
+    )
+    if (tax is None) != (wc is None):
+        only = "cash_tax_pct_revenue" if tax is not None else "working_capital_pct_revenue"
+        return (
+            f"Forecast inputs: `base_drivers` gives only `{only}`. Never give only one: "
+            f"{_SPLIT_OR_REASON}.",
+        )
+    if tax is None:
+        found = [_split_missing(inputs)]
+        found += [_case_issue(name, case, False) for name, case in cases if case is not None]
+    else:
+        found = [_case_issue(name, case, True) for name, case in cases if case is not None]
+        found.append(_written_issue(inputs))
+    return tuple(issue for issue in found if issue)
+
+
 # --- the forecast rows contract (D659, D-A4, D-A11, D-C5) -----------------------------------------
 
 CP2G_FORECAST_ROWS_CONTRACT = "CP-2G forecast rows contract v1"

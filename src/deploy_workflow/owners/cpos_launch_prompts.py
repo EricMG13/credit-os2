@@ -23,6 +23,7 @@ from deploy_workflow.owners.cpos_cp5_audit import MARKER
 from deploy_workflow.owners.cpos_launch_forecast_check import (
     CP2G_FACILITY_TREATMENT_CONTRACT,
     CP2G_FORECAST_ROWS_CONTRACT,
+    CP2G_TAX_WC_CONTRACT,
     FIRST_LINE_NONE,
     FIRST_LINE_SOME,
     FIRST_LINE_TOO_LOW,
@@ -729,7 +730,7 @@ FACILITY_TREATMENT_RULE = (
     "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
     "counts it, state that operand missing."
 )
-# For CP-1, CP-2 and CP-MODEL forecast tables after the separated driver contract is enabled.
+# The first paragraph of TAX_WC_RULE: CP-2G is sent it with the separate driver contract (D1620).
 TAX_WC_SEPARATION_RULE = (
     "Report Cash tax and Working capital on separate forecast rows for each case and period. "
     "Use the same currency, scale and outflow sign convention for both. For legacy three-year "
@@ -739,6 +740,22 @@ TAX_WC_SEPARATION_RULE = (
     "month when known and preserve actual period dates for non-calendar fiscal years.\n\n"
 )
 
+TAX_WC_RULE = (
+    f"\n\n{CP2G_TAX_WC_CONTRACT}. "
+    + TAX_WC_SEPARATION_RULE
+    + "`base_drivers` also takes `cash_tax_pct_revenue` and `working_capital_pct_revenue`, each "
+    "in the same form, range and sign as `tax_wc_pct_revenue`: positive is an outflow. Give both "
+    "when CP-1 prints cash taxes and the working-capital movement separately for the base twelve "
+    "months, in any of its tables, and anchor each to its own figure. In every year the two add "
+    "up exactly to `tax_wc_pct_revenue`: round the two first, then write their sum. Never give "
+    "only one. As the exception to stating only what differs, a case that changes any of the "
+    "three states all three. With both given, `tax` and `working_capital` in `forecast_lines` "
+    "each state that driver times the year's revenue, an outflow positive, rounded only past "
+    "twelve decimal places; where revenue is missing, state both as null with that reason. If "
+    "CP-1 does not support the split, omit both everywhere and start one `scope_limits` line "
+    "with `Cash tax and working capital not separated: ` and the reason; that is refused when "
+    "`base.taxes` and `base.wc` both have amounts. When declining to forecast, omit both."
+)
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
     "This is a list with exactly one entry per fiscal year of each case used: `REFERENCE` "
@@ -880,6 +897,7 @@ FORECAST_BLOCK = (
     + FORECAST_LINES_RULE
     + DOWNSIDE_COPY_RULE
     + FACILITY_TREATMENT_RULE
+    + TAX_WC_RULE
     + FORECAST_ROWS_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period

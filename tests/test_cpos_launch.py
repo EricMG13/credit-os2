@@ -60,7 +60,7 @@ from deploy_workflow.owners.cpos_launch import (
     refuse_deactivated,
     without_for,
 )
-from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
+from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE, TAX_WC_RULE
 from deploy_workflow.run_events import read_events
 from deploy_workflow.run_expectations import RULES, Item
 
@@ -1029,7 +1029,7 @@ def use_legacy_handoff_contracts(monkeypatch):
     monkeypatch.setattr(
         cpos_launch,
         "FORECAST_BLOCK",
-        cpos_launch.FORECAST_BLOCK.replace(FORECAST_LINES_RULE, "\n\n"),
+        cpos_launch.FORECAST_BLOCK.replace(FORECAST_LINES_RULE, "\n\n").replace(TAX_WC_RULE, ""),
     )
     layer1_pin = f"{cpos_launch.LAYER1_FORECAST_CHECK_PIN}. "
     legacy_layer1 = cpos_launch.LAYER1_FORECAST_BLOCK.removeprefix(layer1_pin)
@@ -2100,16 +2100,22 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 1,192,809; distressed_restructuring 1,229,964.
 # 2026-12-15 (QA root cause S6b, #662 on #661 and #676), measured on this merge: credit_snapshot
 # 1,707,073; covenant_refinancing 1,194,519; distressed_restructuring 1,231,674; Lite 741,171.
+# 2026-12-24 (D1620, CP-2G separate cash tax and working capital): TAX_WC_RULE adds 1,657 characters
+# to FORECAST_BLOCK (counted with len() on the string), so each pathway that sends CP-2G, and custom
+# (bounded by Deep's ceiling), rises by exactly 1,657 (arithmetic, not remeasured here):
+# credit_snapshot: 1,707,073 to 1,708,730; covenant_refinancing: 1,194,519 to 1,196,176;
+# distressed_restructuring: 1,231,674 to 1,233,331; deep_credit_assessment and custom:
+# 1,903,059 to 1,904,716.
 INSTRUCTION_BUDGET = {
     "credit_screening": 370_911,
-    "deep_credit_assessment": 1_903_059,
+    "deep_credit_assessment": 1_904_716,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_903_059,
+    "custom": 1_904_716,
     "lite_credit_assessment": 741_171,
-    "credit_snapshot": 1_707_073,
-    "covenant_refinancing": 1_194_519,
-    "distressed_restructuring": 1_231_674,
+    "credit_snapshot": 1_708_730,
+    "covenant_refinancing": 1_196_176,
+    "distressed_restructuring": 1_233_331,
     "earnings_update": 702_358,
     "portfolio_decision": 985_923,
     "relative_value": 1_132_887,
