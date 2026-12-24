@@ -24,6 +24,13 @@ from deploy_workflow.handoff_contract import (
     ReadinessBlockersAbsent,
     parse_readiness_blockers,
 )
+from deploy_workflow.handoff_schemas import (
+    FORECAST_SCHEMA_VERSION,
+    FORECAST_SCHEMA_VERSION_V2,
+    declines_forecast,
+    front_matter_span,
+    require_layer1_decline,
+)
 from deploy_workflow.valuation_engine.dtos import (
     DealStage,
     EvidenceAxisDto,
@@ -155,12 +162,7 @@ _SPECULATIVE = re.compile(
 _ZERO_DEBT = re.compile(r"\bno outstanding debt\b", re.IGNORECASE)
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 _SOURCE_PARAGRAPH_BREAK = re.compile(r"\f|(?:\r?\n[ \t]*){2,}|^[ \t]*\|[^\r\n\f]*", re.MULTILINE)
-_NEXT_SOURCE_LINE = re.compile(r"\r?\n[ \t]*([^\r\n\f]*)")
-_CONTINUATION = re.compile(
-    r"[,;:()\[\]—–]|"
-    r"(?:is|are|was|were|has|have|had|will|would|can|could|may|might|should|must)\b",
-    re.IGNORECASE,
-)
+_MONTH_YEAR = re.compile(rf"{prose_checks._MONTH}[ \t]+[0-9]{{4}}", re.IGNORECASE)
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -178,20 +180,18 @@ def _object(value: object, keys: Collection[str]) -> dict[str, object]:
 
 def _authority(text: str, field: str, payload_key: str) -> object:
     """Read a v1 JSON object only from closed, leading handoff front matter."""
-    lines = iter(text.lstrip("\ufeff").lstrip().split("\n"))
-    if next(lines, "").rstrip() != "---":
+    lines = prose_checks._physical_lines(text.lstrip("\ufeff"))
+    span = front_matter_span(lines)
+    if span is None or span[1] == len(lines):
         return None
+    start, end = span
     payload = None
-    for line in lines:
-        if line.rstrip() == "---":
-            break
+    for line in lines[start + 1 : end]:
         key, _, value = line.partition(":")
         if key.rstrip() == field:
             if payload is not None or len(line) > MAX_AUTHORITY_LINE:
                 raise ValueError("Duplicate or oversized authority line")
             payload = value
-    else:
-        return None
     if payload is None:
         return None
     versioned = _object(
@@ -221,40 +221,25 @@ def _source_excerpt(row: Mapping[str, object], sources: Mapping[str, bytes]) -> 
 
 
 def _whole_statement(quote: str, source: bytes) -> bool:
-    """Accept a complete sentence or a standalone source record such as a title or table row."""
+    """Require a complete statement or a source record with an explicit boundary."""
     text = source.decode("utf-8")
     if _whole_prose_statement(quote, text):
         return True
-    record = rf"(?:^|(?<=\f))[ \t]*{re.escape(quote)}[ \t]*(?=\r?$|\f)"
     structured = prose_checks.HEADING.fullmatch(quote) is not None or (
-        quote.startswith("|") and quote.endswith("|")
+        "\n" not in quote and quote.startswith("|") and quote.endswith("|")
     )
-    return any(
-        structured or _standalone_source_record(text, match)
-        for match in re.finditer(record, text, re.MULTILINE)
-    )
-
-
-def _standalone_source_record(text: str, match: re.Match[str]) -> bool:
-    # Extracted titles and records can be adjacent without an empty line. A predicate or
-    # lowercase continuation still belongs to the same statement across a physical wrap.
-    following = _NEXT_SOURCE_LINE.match(text, match.end())
-    if (
-        following
-        and (tail := following[1].lstrip())
-        and (tail[0].islower() or _CONTINUATION.match(tail) or _NEGATIVE.match(tail))
-    ):
-        return False
-    end = match.start() - 1
-    if end < 0 or text[end] != "\n":
-        return True
-    start = max(text.rfind("\n", 0, end), text.rfind("\f", 0, end)) + 1
-    lead = text[start:end].rstrip()
-    return not lead.endswith((",", ";")) and (
-        not lead
-        or lead.endswith((".", "!", "?"))
-        or not (_NEGATIVE.search(lead) or _HYPOTHETICAL.search(lead))
-    )
+    if structured:
+        records = prose_checks._physical_lines(text.replace("\f", "\n"))
+        return quote in (line.strip() for line in records)
+    # A complete title may share its paragraph with one separate month-and-year dateline.
+    for paragraph in _SOURCE_PARAGRAPH_BREAK.split(text):
+        paragraph = paragraph.strip()
+        if quote == paragraph:
+            return True
+        title, separator, dateline = paragraph.rpartition("\n")
+        if separator and title.rstrip() == quote and _MONTH_YEAR.fullmatch(dateline.strip()):
+            return True
+    return False
 
 
 def _whole_prose_statement(quote: str, source: str) -> bool:
@@ -340,8 +325,8 @@ def _score_evidence(
 
 _CLAIM_SECTIONS = frozenset({"Findings", "Calculations", "Gaps"})
 _FORECAST_VERSIONS = {
-    "CP-1": ("cpos-forecast-inputs/1",),
-    "CP-2G": ("cpos-forecast-inputs/1", "cpos-forecast-inputs/2"),
+    "CP-1": (FORECAST_SCHEMA_VERSION,),
+    "CP-2G": (FORECAST_SCHEMA_VERSION, FORECAST_SCHEMA_VERSION_V2),
 }
 _FORECAST_CONTAINERS = {"base": dict, "base_drivers": dict, "years": list, "scope_limits": list}
 _FORECAST_REQUIRED = {*_FORECAST_CONTAINERS, "schema_version", "downside_shock"}
@@ -353,26 +338,6 @@ _FORECAST_FIELDS = _FORECAST_REQUIRED | {
     "currency",
     "forecast_lines",
 }
-# The forecast owner lives above this layer. Keep its CP-1 decline shape in sync with
-# cpos_forecast._require_layer1_decline and compare against the owner's acceptance in tests.
-_LAYER1_DRIVERS = frozenset(
-    {
-        "revenue_growth",
-        "ebitda_margin",
-        "capex_pct_revenue",
-        "tax_wc_pct_revenue",
-        "interest_rate",
-        "dividends",
-        "debt_repayment",
-    }
-)
-_LAYER1_NULL_FIELDS = (
-    "downside_shock",
-    "upside_drivers",
-    "downside_drivers",
-    "facilities",
-    "forecast_lines",
-)
 _LIST = re.compile(r"(?:[-*+]|\d+[.)])\s+")
 _TABLE_DIVIDER = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 _SOURCE_DIVIDER = re.compile(rb"^" + _TABLE_DIVIDER.pattern.encode() + rb"\r?$", re.MULTILINE)
@@ -404,46 +369,29 @@ _FUTURE_DOCUMENTS: Mapping[DealStage, str] = {
 
 def _authored_lines(text: str) -> list[str]:
     lines = prose_checks._physical_lines(text.lstrip("\ufeff").lstrip())
-    if lines and lines[0].rstrip() == "---":
-        end = next((n for n, line in enumerate(lines[1:], 1) if line.rstrip() == "---"), None)
-        if end is None:
+    if (span := front_matter_span(lines)) is not None:
+        end = span[1]
+        if end == len(lines):
             raise ValueError("Unclosed handoff front matter")
         return lines[end + 1 :]
     return lines
 
 
 def _is_forecast_document(document: Mapping[str, object], source: str) -> bool:
-    if (
-        document.get("schema_version") not in _FORECAST_VERSIONS[source]
-        or not document.keys() <= _FORECAST_FIELDS
-    ):
+    if not document.keys() <= _FORECAST_FIELDS:
         return False
-    if source == "CP-1" and isinstance(drivers := document.get("base_drivers"), dict):
-        paths: list[object] = [
-            row.get("values") if isinstance(row, dict) else None for row in drivers.values()
-        ]
-        if not any(
-            isinstance(path, list) and any(value is not None for value in path) for path in paths
-        ):
-            return _is_layer1_decline(document, drivers.keys(), paths)
+    if source == "CP-1" and declines_forecast(document):
+        require_layer1_decline(document)
+        return (
+            document.get("schema_version", FORECAST_SCHEMA_VERSION) == FORECAST_SCHEMA_VERSION
+            and document.get("forecast_lines") is None
+            and (document.get("base") is None or isinstance(document["base"], dict))
+            and (document.get("years") is None or isinstance(document["years"], list))
+        )
+    if document.get("schema_version") not in _FORECAST_VERSIONS[source]:
+        return False
     return _FORECAST_REQUIRED <= document.keys() and all(
         isinstance(document[key], kind) for key, kind in _FORECAST_CONTAINERS.items()
-    )
-
-
-def _is_layer1_decline(
-    document: Mapping[str, object], driver_names: Collection[str], paths: list[object]
-) -> bool:
-    limits = document.get("scope_limits")
-    return (
-        driver_names == _LAYER1_DRIVERS
-        and all(path == [None, None, None] for path in paths)
-        and isinstance(limits, list)
-        and bool(limits)
-        and all(isinstance(limit, str) and limit.strip() for limit in limits)
-        and all(document.get(key) is None for key in _LAYER1_NULL_FIELDS)
-        and (document.get("base") is None or isinstance(document["base"], dict))
-        and (document.get("years") is None or isinstance(document["years"], list))
     )
 
 

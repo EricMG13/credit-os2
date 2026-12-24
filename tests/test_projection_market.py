@@ -229,6 +229,16 @@ def test_peer_aliases_cannot_count_the_same_security_twice(identifier: str, valu
     assert valuation_projection(context, _cp2(), json.dumps(market).encode()) is None
 
 
+def test_peer_figi_and_durable_key_share_one_identity() -> None:
+    context = load_context(json.dumps(_primary_context()).encode())
+    market = _market(context, context.run.as_of)
+    first, second = _two_bond_peers(market)
+    first["figi"] = "BBG000BLNNH6"
+    alias = second | {"instrument_id": "figi:bbg000blnnh6", "issuer_id": "alias-b"}
+    market["peers"] = [first, second, alias]
+    assert valuation_projection(context, _cp2(), json.dumps(market).encode()) is None
+
+
 def test_peer_with_a_mismatched_tenor_band_cannot_be_the_third_comparable() -> None:
     context = load_context(json.dumps(_primary_context()).encode())
     market = _market(context, context.run.as_of)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Never
 
 from deploy_vii.markdown_comments import open_comment_scan
+from deploy_workflow.handoff_schemas import front_matter_span
 
 HANDOFF_NAME = re.compile(r"CP-[A-Z0-9]+")
 MONTHS = (
@@ -317,19 +318,11 @@ def _next_block(lines: list[str], i: int, heading: str) -> tuple[dict[str, Any],
     return text_block(lines, i)
 
 
-def _front_matter_span(lines: list[str]) -> tuple[int, int] | None:
-    first = next((n for n, line in enumerate(lines) if line.strip()), None)
-    if first is None or lines[first] != "---":
-        return None
-    close = next((n for n in range(first + 1, len(lines)) if lines[n] == "---"), len(lines))
-    return first, close
-
-
 def _leading_front_matter(
     raw_lines: list[str],
 ) -> tuple[dict[str, Any] | None, int]:
     """Extract leading YAML front matter if closed, else `(None, 0)`."""
-    span = _front_matter_span(raw_lines)
+    span = front_matter_span(raw_lines)
     if span is None or span[1] == len(raw_lines):
         return None, 0
     first, close = span
@@ -504,7 +497,7 @@ def sections_of(text: str) -> list[dict[str, Any]]:
 def _public_unstructured(text: str) -> str:
     """Keep fallback body and locators without exposing private front matter."""
     lines = physical_lines(text)
-    span = _front_matter_span(lines)
+    span = front_matter_span(lines)
     if span is None:
         return text
     start, end = span

@@ -57,7 +57,7 @@ def marketed() -> RunContext:
 
 def source_text(*additional: str, supporting: bool = False) -> dict[str, bytes]:
     due = (*CORE, *SUPPORTING) if supporting else CORE
-    return {SOURCE: "\n".join((*due, FINANCIALS, CAPITAL, *CLAIMS[:15], *additional)).encode()}
+    return {SOURCE: "\n\n".join((*due, FINANCIALS, CAPITAL, *CLAIMS[:15], *additional)).encode()}
 
 
 def citation(excerpt: str) -> dict[str, str]:

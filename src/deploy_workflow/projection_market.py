@@ -15,6 +15,7 @@ from pydantic import BeforeValidator, Field, StringConstraints, ValidationError,
 from deploy_vii.context import DealTerm, RunContext, amount, effective_deal_stage
 from deploy_vii.contracts import Contract
 from deploy_vii.inputs.portfolio_export import FIGI
+from deploy_workflow.coverage_vocabulary import DURABLE_TRANCHE_PREFIXES
 from deploy_workflow.cp2_scorecard import ScorecardError, parse_scorecard
 from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.recommendation import cohort_instrument_proposal, credit_score_summary
@@ -73,28 +74,28 @@ _SubjectId = Annotated[
 _Seniority = Literal["first_lien", "second_lien", "senior_secured", "senior_unsecured"]
 _TenorBand = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]?y$")]
 
-# CP-3A instrument taxonomy and R15-26 seniority aliases. Match complete labels so
-# generic or mixed descriptions do not supply an asset class or rank.
-_FACILITY_RANKS = {
-    "first lien": "first_lien",
-    "1st lien": "first_lien",
-    "1l": "first_lien",
-    "second lien": "second_lien",
-    "2nd lien": "second_lien",
-    "2l": "second_lien",
-    "senior secured": "senior_secured",
-    "sr secured": "senior_secured",
-    "senior unsecured": "senior_unsecured",
-    "sr unsecured": "senior_unsecured",
-    "subordinated": "subordinated",
-}
-_FACILITY_LABEL = re.compile(
-    rf"(?:(?P<rank>{'|'.join(_FACILITY_RANKS)})(?: |$))?"
-    r"(?:(?P<loan>loan|term loan(?: [a-z](?: ?[0-9]{1,2})?)?|revolver|revolving credit facility)"
-    r"|(?P<bond>bond|secured notes)|(?P<notes>notes)|facility|tranche|debt)?"
-    r"(?: (?:due )?[0-9]{4})?"
-)
 _BLOOMBERG_LOAN_ID = re.compile(r"(BL[0-9]+)(?: CORP)?")
+_ISIN = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
+_FIGI_PREFIX = DURABLE_TRANCHE_PREFIXES["figi"]
+_BBG_PREFIX = DURABLE_TRANCHE_PREFIXES["bloomberg_id"]
+
+
+def _instrument_keys(instrument_id: str) -> set[tuple[str, str]]:
+    """Read typed durable keys and the recognized bare security identifiers."""
+    prefix, colon, value = instrument_id.strip().upper().partition(":")
+    if colon:
+        if prefix.casefold() == _FIGI_PREFIX and FIGI.fullmatch(value):
+            return {(_FIGI_PREFIX, value)}
+        if prefix.casefold() == _BBG_PREFIX and value:
+            return {(_BBG_PREFIX, value)}
+        return set()
+    if match := _BLOOMBERG_LOAN_ID.fullmatch(prefix):
+        return {(_BBG_PREFIX, match[1])}
+    return {
+        (kind, prefix)
+        for kind, pattern in ((_FIGI_PREFIX, FIGI), ("isin", _ISIN))
+        if pattern.fullmatch(prefix)
+    }
 
 
 class _Talk(Contract):
@@ -136,6 +137,13 @@ class _Tranche(Contract):
     def instrument(self) -> InstrumentDto:
         # Contract parsing has already converted the wire's exact strings to Decimals.
         return InstrumentDto(**self.model_dump(exclude={"primary_talk", "facility_id"}))
+
+    def security_keys(self) -> set[tuple[str, str]]:
+        return _instrument_keys(self.instrument_id) | {
+            (kind, value)
+            for kind, value in ((_FIGI_PREFIX, self.figi), ("isin", self.isin))
+            if value is not None
+        }
 
     def tenor_matches_band(self) -> bool:
         # The Ny wire supplies neither a rounding rule nor a maturity date for R15-9.
@@ -192,6 +200,12 @@ class ValuationMarket(Contract):
         ):
             if len(set(ids)) != len(ids):
                 raise ValueError(f"duplicate {field}")
+        seen: set[tuple[str, str]] = set()
+        for peer in self.peers:
+            keys = peer.security_keys()
+            if not seen.isdisjoint(keys):
+                raise ValueError("duplicate canonical peer identity")
+            seen.update(keys)
         return self
 
 
@@ -229,23 +243,12 @@ def load_valuation_market(raw: bytes, context: RunContext) -> ValuationMarket:
     return market
 
 
-def _facility_class_conflict(row: _Subject, instrument: str) -> bool:
-    label = re.sub(r"[-\u2010\u2011]", " ", instrument.casefold()).replace("sr.", "sr")
-    match = _FACILITY_LABEL.fullmatch(" ".join(label.split()))
-    if match is None:
-        return False
-    rank = match["rank"]
-    if rank is not None and _FACILITY_RANKS[rank] != row.seniority_bucket:
-        return True
-    if match["loan"] is not None:
-        return row.asset_class != "loan"
-    bond = match["bond"] is not None or (rank is not None and match["notes"] is not None)
-    return bond and row.asset_class != "bond"
-
-
 def _terms_conflict(row: _Subject, term: DealTerm) -> bool:
-    if _facility_class_conflict(row, term.instrument) or (
-        term.currency and term.currency != row.currency
+    asset_class, rank = term.instrument_dimensions()
+    if (
+        (asset_class is not None and asset_class != row.asset_class)
+        or (rank is not None and rank != row.seniority_bucket)
+        or (term.currency and term.currency != row.currency)
     ):
         return True
     tenor = amount(term.tenor_years)
@@ -291,28 +294,21 @@ def _value_subject(
 
 def _peer_instruments(market: ValuationMarket, context: RunContext) -> list[InstrumentDto]:
     loans = context.identity.loan_ids
-    subject_figis = {
-        key.upper()
+    subject_keys = {key for row in market.subjects for key in row.security_keys()}
+    subject_keys.update(
+        (_FIGI_PREFIX, key.upper())
         for loan in loans
         if (key := loan.figi.strip()).isascii() and FIGI.fullmatch(key.upper())
-    }
-    subject_bloomberg_ids = {
-        match[1]
+    )
+    subject_keys.update(
+        (_BBG_PREFIX, match[1])
         for loan in loans
         if (match := _BLOOMBERG_LOAN_ID.fullmatch(loan.bloomberg_id.strip().upper())) is not None
-    }
-    # Coverage's durable tranche keys prefix the RV Book identifiers with figi: or bbg:.
-    subject_keys = (
-        subject_figis
-        | subject_bloomberg_ids
-        | {f"FIGI:{figi}" for figi in subject_figis}
-        | {f"BBG:{code}" for code in subject_bloomberg_ids}
     )
     return [
         row.instrument()
         for row in market.peers
-        if row.figi not in subject_figis
-        and row.instrument_id.upper() not in subject_keys
+        if subject_keys.isdisjoint(row.security_keys())
         and row.tenor_matches_band()
         and row.outstanding_face_usd is not None
     ]

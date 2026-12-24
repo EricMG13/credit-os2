@@ -24,6 +24,12 @@ from deploy_vii.contracts import Contract
 from deploy_vii.live.schema import exact_json, json_object
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_vii.readiness import shape_issues
+from deploy_workflow.handoff_schemas import (
+    FORECAST_SCHEMA_VERSION,
+    FORECAST_SCHEMA_VERSION_V2,
+    declines_forecast,
+    require_layer1_decline,
+)
 from deploy_workflow.method_scripts import currency_of, register_table
 from deploy_workflow.owners import cp2g
 from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
@@ -39,8 +45,8 @@ from deploy_workflow.owners.cpos_forecast_rows import Block, Unit, withhold_prob
 from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
 
 HEADING = FORECAST_HEADING
-SCHEMA_VERSION = "cpos-forecast-inputs/1"
-SCHEMA_VERSION_V2 = "cpos-forecast-inputs/2"  # adds `downside_shock.rate_increase_base` (D-A4)
+SCHEMA_VERSION = FORECAST_SCHEMA_VERSION
+SCHEMA_VERSION_V2 = FORECAST_SCHEMA_VERSION_V2  # adds `downside_shock.rate_increase_base` (D-A4)
 _SHOCK_BASE_SLOT = "downside_shock rate_increase_base"
 FORECAST_LINES_PIN = "Forecast lines contract R07 v1"
 # The modules are named as the issuer library names them (`credit_os_chips.MODULE_NAMES`; a test
@@ -652,16 +658,7 @@ class _Layer1Declined(ValueError):
 
 def _declined(document: dict[str, object], source: str) -> None:
     """A block whose every driver has all-null values is the method declining to forecast."""
-    drivers = document.get("base_drivers")
-    if not isinstance(drivers, dict) or not drivers:
-        return
-    if not all(
-        isinstance(d, dict)
-        and isinstance(d.get("values"), list)
-        and bool(d["values"])
-        and all(v is None for v in d["values"])
-        for d in drivers.values()
-    ):
+    if not declines_forecast(document):
         return
     if document.get("forecast_lines") is not None:
         raise ValueError(f"{source}: omit `forecast_lines` when declining to forecast")
@@ -1991,37 +1988,12 @@ def require_layer1_scale(cp1: bytes) -> None:
         )
 
 
-def _require_layer1_decline(document: dict[str, object]) -> None:
-    drivers = document.get("base_drivers")
-    if (
-        not isinstance(drivers, dict)
-        or set(drivers) != set(cp2g.DRIVERS)
-        or not all(
-            isinstance(driver, dict) and driver.get("values") == [None, None, None]
-            for driver in drivers.values()
-        )
-    ):
-        raise ValueError("a layer-1 decline needs all seven drivers with three nulls each")
-    limits = document.get("scope_limits")
-    if (
-        not isinstance(limits, list)
-        or not limits
-        or not all(isinstance(limit, str) and limit.strip() for limit in limits)
-    ):
-        raise ValueError("a layer-1 decline needs at least one non-blank reason in scope_limits")
-    if any(
-        document.get(key) is not None
-        for key in ("downside_shock", "upside_drivers", "downside_drivers", "facilities")
-    ):
-        raise ValueError("a layer-1 decline leaves the shock, cases and facilities null")
-
-
 def require_layer1_acceptance(text: str) -> None:
     """Require publishable inputs or a complete, explained decline for fresh CP-1 handoffs."""
     try:
         parse(text, text, source="CP-1")
     except _Layer1Declined as error:
-        _require_layer1_decline(error.document)
+        require_layer1_decline(error.document)
     else:
         require_layer1_scale(text.encode("utf-8"))
 

@@ -15,6 +15,7 @@ from deploy_vii.inputs.portfolio_export import EXACT, Cell, read_date
 from deploy_workflow import http_base, recommendation, rv_book
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.cp2_scorecard import Scorecard
+from deploy_workflow.coverage_vocabulary import DURABLE_TRANCHE_PREFIXES
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, submissions
@@ -119,7 +120,7 @@ def _history_rows(db: sqlite3.Connection, rows: list[Row], day: date) -> Row:
     claims: dict[str, set[str]] = {}
     for row in rows:
         for leg in row.get("tranches", ()):
-            if leg.get("identity") in _IDENTITY_PREFIX:
+            if leg.get("identity") in DURABLE_TRANCHE_PREFIXES:
                 claims.setdefault(leg["key"], set()).add(row["key"])
     identities = {key: next(iter(owners)) for key, owners in claims.items() if len(owners) == 1}
     deltas = {}
@@ -230,7 +231,6 @@ def run_stores_for_folders(
             yield folder, store
 
 
-_IDENTITY_PREFIX = {rv_book.IDENTITY_FIGI: "figi", rv_book.IDENTITY_BLOOMBERG_ID: "bbg"}
 _INDEX_FIELDS = {
     "Index": "indexName",
     "Index ID": "indexId",
@@ -275,7 +275,7 @@ def tranche_keys(
     for ordinal, (row, identity) in enumerate(
         zip(rows, rv_book.assign_tranche_identities(rows), strict=True)
     ):
-        prefix = _IDENTITY_PREFIX.get(identity.kind)
+        prefix = DURABLE_TRANCHE_PREFIXES.get(identity.kind)
         if identity.key is None:
             key = f"{identity.kind}:{ordinal}"
         else:
@@ -375,7 +375,7 @@ def market_fields(
                 "day": (snap.book.workbook_as_of_date or snap.book.read_at.astimezone(UTC).date()),
                 "rated": representative["ratingRank"] is not None,
             }
-            if representative["identity"] in _IDENTITY_PREFIX:
+            if representative["identity"] in DURABLE_TRANCHE_PREFIXES:
                 fields[key]["_representativeTranche"] = representative["key"]
             fields[key]["tranches"] = legs
     return fields, len(match.unmatched_borrowers) if match else 0
