@@ -29,6 +29,26 @@ required-version = "==0.12.5"
 module-root = "src"
 module-name = ["deploy_workflow", "deploy_vii"]
 
+[tool.credit-os.windows-runtime]
+python = "3.13.17"
+platform = "win_amd64"
+abi = "cp313"
+bootstrap = 1
+active_pair = 1
+ocr_language = "eng"
+
+# Release compatibility identifiers. The updater also checks the actual state.
+[tool.credit-os.windows-runtime.data_schema]
+accounts = 4
+signal = 15
+market = 2
+library = 1
+reporting = 1
+run_records = 1
+workflow_layout = 1
+screens = 1
+coverage = 1
+
 [dependency-groups]
 dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16", "bandit==1.9.4", "pip-audit==2.10.1", "mutmut==3.10.0"]
 
