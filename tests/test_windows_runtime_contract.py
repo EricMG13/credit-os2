@@ -1,9 +1,21 @@
 """Regression checks for the Windows preparation contract."""
 
+import ast
+import builtins
 import copy
+import hashlib
+import sys
 import tomllib
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
+import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
+from deploy_vii.runtime import readiness
+from deploy_vii.runtime.manifest import LockedPackage
 from tools.windows_runtime import derive_requirements
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -199,3 +211,162 @@ def test_requirements_cli_writes_canonical_bytes(monkeypatch) -> None:
     assert result == 0
     assert b"\r" not in output.getvalue()
     assert output.getvalue() == windows_runtime._requirements(plan).encode("utf-8")
+
+
+@pytest.mark.parametrize("suffix", [".py", "/__init__.py", ".cp313-win_amd64.pyd"])
+@pytest.mark.parametrize("owned", [False, True])
+def test_loaded_non_probe_uses_its_own_records(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, suffix: str, owned: bool
+) -> None:
+    name = "fixture-distribution"
+    module = ModuleType("s1_non_probe")
+    root = tmp_path.resolve()
+    record = module.__name__ + suffix
+    module.__file__ = str(root / (record if owned else "foreign.py"))
+    vars(module)["__version__"] = "1.0"
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+    installed = readiness._Installed(root, frozenset({record}))
+    report = readiness.PackageReadiness(True, "1.0", installed_version="1.0")
+    observed = readiness._loaded({name: report}, {name: installed})[name]
+    assert (observed.load_state, observed.loaded_version, observed.issue) == (
+        "loaded",
+        "1.0",
+        None if owned else "import_identity_mismatch",
+    )
+
+
+@pytest.mark.parametrize("error_type", [SyntaxError, TypeError])
+def test_sqlite_import_error_refuses_fts5(
+    monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]
+) -> None:
+    original_import = builtins.__import__
+
+    def broken_import(name: str, *args: Any, **kwargs: Any) -> object:
+        if name == "sqlite3":
+            raise error_type("broken sqlite3")
+        return original_import(name, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(builtins, "__import__", broken_import)
+        supported = readiness._sqlite_supports_fts5()
+    assert supported is False
+
+
+@pytest.mark.parametrize("name", ["pydantic-core", "github-copilot-sdk"])
+@pytest.mark.parametrize("error_type", [TypeError, NameError, KeyError])
+def test_probe_import_error_is_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, error_type: type[Exception]
+) -> None:
+    def broken_import(_module: str) -> ModuleType:
+        raise error_type("broken probe")
+
+    monkeypatch.setattr(readiness, "import_module", broken_import)
+    installed = readiness._Installed(tmp_path, frozenset())
+    package = LockedPackage("1.0", "fixture-1.0-py3-none-any.whl", "0" * 64, True, {})
+    assert readiness._probe_identity(name, installed, package) == "import_failed"
+
+
+@pytest.mark.parametrize(
+    ("name", "inventory_issue", "probe_issue", "ready"),
+    [
+        ("pypdfium2", None, "import_failed", True),
+        ("pypdfium2", "native_file_missing", None, True),
+        ("pypdfium2", "native_file_unreadable", None, True),
+        ("pypdfium2", "native_file_outside_release", None, False),
+        ("pypdfium2", "native_hash_mismatch", None, False),
+        ("pypdfium2", None, "import_identity_mismatch", False),
+        ("pydantic-core", "native_file_unreadable", None, False),
+        ("pydantic-core", None, "import_failed", False),
+        ("github-copilot-sdk", None, "import_failed", True),
+    ],
+)
+def test_preflight_applies_capability_rule(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    inventory_issue: readiness.PackageIssue | None,
+    probe_issue: readiness.PackageIssue | None,
+    ready: bool,
+) -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    manifest = derive_requirements(project, lock)
+    reports = {
+        key: readiness.PackageReadiness(
+            package.required,
+            package.version,
+            package.version,
+            issue=inventory_issue if key == name else None,
+        )
+        for key, package in manifest.packages.items()
+    }
+    installed = {key: readiness._Installed(ROOT, frozenset()) for key in reports}
+    probes: list[str] = []
+
+    def probe(
+        key: str, _location: readiness._Installed, _package: LockedPackage
+    ) -> readiness.PackageIssue | None:
+        probes.append(key)
+        return probe_issue if key == name else None
+
+    monkeypatch.setattr(
+        readiness,
+        "sys",
+        SimpleNamespace(dont_write_bytecode=True, flags=SimpleNamespace(isolated=1), modules={}),
+    )
+    monkeypatch.setattr(readiness, "validate_release_manifest", lambda value, _root: value)
+    monkeypatch.setattr(readiness, "_interpreter_matches", lambda *_: True)
+    monkeypatch.setattr(readiness, "_package_inventory", lambda _: (reports, installed))
+    monkeypatch.setattr(readiness, "_sqlite_supports_fts5", lambda: True)
+    monkeypatch.setattr(readiness, "_probe_identity", probe)
+
+    report = readiness.preflight(manifest, release_root=ROOT)
+    assert report.offline_ready is ready
+    assert report.packages[name].issue == (inventory_issue or probe_issue)
+    assert (name in probes) is (inventory_issue is None)
+    assert ("github-copilot-sdk" in probes) is ready
+    assert report.sdk_import_verified is (ready and name != "github-copilot-sdk")
+
+
+def test_native_file_linked_outside_installation_is_refused(tmp_path: Path) -> None:
+    root = tmp_path.resolve() / "installed"
+    root.mkdir()
+    outside = root.parent / "outside.dll"
+    content = b"fixture native bytes"
+    outside.write_bytes(content)
+    (root / "pdfium.dll").symlink_to(outside)
+    package = LockedPackage(
+        "1.0",
+        "fixture-1.0-py3-none-any.whl",
+        "0" * 64,
+        False,
+        {"pdfium.dll": hashlib.sha256(content).hexdigest()},
+    )
+    installed = readiness._Installed(root, frozenset({"pdfium.dll"}))
+    assert readiness._native_issue(package, installed) == "native_file_outside_release"
+
+
+def test_windows_runtime_tool_imports_are_declared() -> None:
+    source = (ROOT / "tools/windows_runtime.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported = {
+        alias.name.partition(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    imported.update(
+        node.module.partition(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None
+    )
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    first_party = set(project["tool"]["uv"]["build-backend"]["module-name"])
+    third_party = imported - sys.stdlib_module_names - first_party
+    dev = project["dependency-groups"]["dev"]
+    declared = {
+        canonicalize_name(Requirement(spec).name)
+        for spec in [*project["project"]["dependencies"], *dev]
+    }
+    assert {canonicalize_name(name) for name in third_party} <= declared
+    assert "packaging==26.3" in dev
