@@ -2161,7 +2161,8 @@ def _claude_account_record(args: argparse.Namespace) -> dict[str, str]:
 
 def _claude_env(config_dir: Path | None) -> dict[str, str]:
     profile = {} if config_dir is None else {"CLAUDE_CONFIG_DIR": str(config_dir)}
-    return {key: os.environ[key] for key in _CLAUDE_ENV if key in os.environ} | profile | {
+    env = {key: os.environ[key] for key in _CLAUDE_ENV if key in os.environ}
+    return env | profile | {
         "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
@@ -2444,9 +2445,7 @@ def _claude_exchange(
     return _claude_result(stream, model, effort, admission)
 
 
-def _run_claude_process(
-    admission: _ClaudeAdmission, route: dict[str, Any]
-) -> dict[str, Any]:
+def _run_claude_process(admission: _ClaudeAdmission, route: dict[str, Any]) -> dict[str, Any]:
     context, deadline, evidence = admission.context, admission.deadline, admission.evidence
     env = _claude_env(context.args.claude_config_dir)
     with _outside_dir(context.cwd) as cwd:
@@ -2568,9 +2567,10 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             return finish_dispatch(
                 db, context, selected, outcome, settle=outcome.result["remote_terminated"]
             )
-        selected = admit_dispatch(db, context, policy, subscription=subscription)
         if args.client == "gemini":
+            selected = admit_dispatch(db, context, policy, subscription=subscription)
             return _run_admitted_gemini(db, context, selected)
+        selected = admit_dispatch(db, context, policy)
         if args.client == "claude":
             return _run_admitted_claude(db, context, selected)
         outcome = execute_dispatch(context, selected, remaining_seconds)
