@@ -1,6 +1,5 @@
 import { ArrowRight, ChevronDown, ClockRewind } from "@untitledui/icons";
 import { useId, useState, type ReactNode } from "react";
-import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { StatusBadge } from "@/components/status/StatusBadge";
