@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -69,6 +70,15 @@ def _precious(folder: Path) -> Path:
     return kept
 
 
+def _link_directory(target: Path, link: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 def _call(db: Any, g: ai_call.Guard, model: FakeModel | None = None) -> ai_call.Answer:
     prompt = ai_call.Prompt("s", "u", 10)
     return ai_call.call(db, model or HomeModel(), g, "stories", prompt)
@@ -114,9 +124,70 @@ def test_path_cleanup_keeps_neighbour_in_same_digest(tmp_path: Path, work: Path)
 
 
 @pytest.mark.usefixtures("without_folder_descriptors")
+def test_path_cleanup_removes_read_only_file(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = work / ai_call.HOMES / "digest" / "reservation"
+    kept = _precious(home)
+    kept.chmod(stat.S_IREAD)
+    unlink = os.unlink
+    denied = False
+
+    def unlink_once(path: str, *, dir_fd: int | None = None) -> None:
+        nonlocal denied
+        if Path(path).name == kept.name:
+            if not denied:
+                denied = True
+                raise PermissionError(path)
+            assert kept.stat().st_mode & stat.S_IWRITE
+        unlink(path, dir_fd=dir_fd)
+
+    if sys.platform != "win32":
+        monkeypatch.setattr(os, "unlink", unlink_once)
+    ai_call.remove_homes(ai_call.Guard({}, tmp_path, lambda: NOW, [home]))
+    assert not home.exists()
+    assert sys.platform == "win32" or denied
+
+
+@pytest.mark.usefixtures("without_folder_descriptors")
+def test_path_cleanup_removes_nested_link(tmp_path: Path, work: Path) -> None:
+    home = work / ai_call.HOMES / "digest" / "reservation"
+    link = home / "child" / "link-out"
+    link.parent.mkdir(parents=True)
+    kept = _precious(tmp_path / "target")
+    _link_directory(kept.parent, link)
+
+    ai_call.remove_homes(ai_call.Guard({}, tmp_path, lambda: NOW, [home]))
+
+    assert not home.exists()
+    assert kept.read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.usefixtures("without_folder_descriptors")
+def test_path_cleanup_keeps_neighbour_created_during_rmdir(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    home = work / ai_call.HOMES / "digest" / "reservation"
+    _precious(home)
+    neighbour = home.parent / "neighbour"
+    rmdir = Path.rmdir
+
+    def add_neighbour(path: Path) -> None:
+        if path == home.parent:
+            _precious(neighbour)
+        rmdir(path)
+
+    monkeypatch.setattr(Path, "rmdir", add_neighbour)
+    ai_call.remove_homes(ai_call.Guard({}, tmp_path, lambda: NOW, [home]))
+    assert not home.exists()
+    assert (neighbour / "precious.txt").read_text(encoding="utf-8") == "keep me"
+    assert "could not remove" not in caplog.text
+
+
+@pytest.mark.usefixtures("without_folder_descriptors")
 @pytest.mark.parametrize("level", ["base", "digest", "home"])
 def test_path_cleanup_leaves_directory_links_and_targets(
-    tmp_path: Path, work: Path, level: str
+    tmp_path: Path, work: Path, level: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base = work / ai_call.HOMES
     home = base / "digest" / "reservation"
@@ -124,15 +195,19 @@ def test_path_cleanup_leaves_directory_links_and_targets(
     target = tmp_path / "target"
     kept = _precious(target / home.relative_to(link))
     link.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        import _winapi
+    _link_directory(target, link)
+    rmtree = shutil.rmtree
+    calls: list[Path] = []
 
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        link.symlink_to(target, target_is_directory=True)
+    def record_rmtree(path: Path, **kwargs: Any) -> None:
+        calls.append(path)
+        rmtree(path, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", record_rmtree)
     ai_call.remove_homes(ai_call.Guard({}, tmp_path, lambda: NOW, [home]))
     assert link.is_symlink() or link.is_junction()
     assert kept.read_text(encoding="utf-8") == "keep me"
+    assert calls == []
 
 
 def test_a_normal_home_is_removed_with_its_empty_digest_folder_and_nothing_else(tmp_path, work, db):
