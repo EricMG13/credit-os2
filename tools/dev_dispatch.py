@@ -568,7 +568,7 @@ def _validate_thread(thread: dict[str, Any], request: CodexRequest) -> tuple[str
 def _sandbox_matches(sandbox: dict[str, Any], request: CodexRequest) -> bool:
     roots = sandbox.get("writableRoots", [])
     if request.sandbox_mode == "read-only":
-        return sandbox.get("type") == "readOnly" and (isinstance(request.cwd, Path) or roots == [])
+        return sandbox.get("type") == "readOnly" and roots == []
     if not isinstance(request.cwd, Path) and isinstance(roots, list):
         roots = [str(PurePosixPath(path)) if isinstance(path, str) else None for path in roots]
     return (
@@ -1736,7 +1736,7 @@ def _run_codex_guarded(
                 require_service_tier=bool(remote),
                 codex_home=context.codex_home,
                 sandbox_mode="read-only"
-                if remote and context.cohort.role == "reviewer"
+                if context.cohort.role == "reviewer"
                 else "workspace-write",
             ),
             tier_evidence=tier_evidence,
