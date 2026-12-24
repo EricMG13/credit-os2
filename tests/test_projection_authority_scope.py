@@ -48,17 +48,17 @@ def test_invalid_multiline_authority_is_removed_with_its_continuation() -> None:
 
 def test_unstructured_handoff_keeps_visible_lines_and_redacts_authority() -> None:
     raw = (
-        "---\n"
-        "document_coverage: {\n"
-        '  "excerpt": "private issuer text"\n'
-        "}\n"
-        "committee_status: Draft only\n"
-        'grounding_review: {"claim":"private QA inventory"}\n'
-        "---\n"
-        "This summary precedes the first heading.\n"
-        "## Findings\n"
-        "Terms are pending.\n"
-    ).encode()
+        b"---\n"
+        b"document_coverage: {\n"
+        b'  "excerpt": "private issuer text"\n'
+        b"}\n"
+        b"committee_status: Draft only\n"
+        b'grounding_review: {"claim":"private QA inventory"}\n'
+        b"---\n"
+        b"This summary precedes the first heading.\n"
+        b"## Findings\n"
+        b"Terms are pending.\n"
+    )
     (section,), error = structured(raw, strict=False)
     assert error == "Body before first heading"
     assert section["heading"] == "Unstructured handoff"

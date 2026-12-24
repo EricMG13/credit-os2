@@ -239,9 +239,12 @@ def _standalone_source_record(text: str, match: re.Match[str]) -> bool:
     # Extracted titles and records can be adjacent without an empty line. A predicate or
     # lowercase continuation still belongs to the same statement across a physical wrap.
     following = _NEXT_SOURCE_LINE.match(text, match.end())
-    if following and (tail := following[1].lstrip()):
-        if tail[0].islower() or _CONTINUATION.match(tail) or _NEGATIVE.match(tail):
-            return False
+    if (
+        following
+        and (tail := following[1].lstrip())
+        and (tail[0].islower() or _CONTINUATION.match(tail) or _NEGATIVE.match(tail))
+    ):
+        return False
     end = match.start() - 1
     if end < 0 or text[end] != "\n":
         return True
