@@ -141,6 +141,47 @@ def test_subject_conflicts_cannot_inherit_the_approved_tranches_call(
     assert bond.valuation.withheld_reason == reason
 
 
+@pytest.mark.parametrize(
+    ("instrument", "asset_class", "seniority", "expected_call"),
+    [
+        ("First-lien term loan", "bond", "senior_unsecured", "Withheld"),
+        ("Term Loan B", "bond", "senior_unsecured", "Withheld"),
+        ("First-lien term loan", "loan", "second_lien", "Withheld"),
+        ("Senior unsecured notes", "bond", "senior_secured", "Withheld"),
+        ("Senior unsecured notes", "loan", "senior_unsecured", "Withheld"),
+        ("1L Loan", "loan", "first_lien", "Hold"),
+        ("Sr Unsecured Bond", "bond", "senior_unsecured", "Hold"),
+        ("Note", "loan", "first_lien", "Hold"),
+        ("Loan or bond", "bond", "senior_unsecured", "Hold"),
+    ],
+)
+def test_approved_facility_class_and_seniority_apply_without_talk(
+    instrument: str, asset_class: str, seniority: str, expected_call: str
+) -> None:
+    raw = _primary_context()
+    raw["deal_terms"] = [raw["deal_terms"][0] | {"instrument": instrument}]
+    context = load_context(json.dumps(raw).encode())
+    market = _market(context, context.run.as_of)
+    subject = next(row for row in market["subjects"] if row["asset_class"] == asset_class)
+    subject.update(
+        facility_id="1l-loan",
+        seniority_bucket=seniority,
+        primary_talk=None,
+        spread_bps="410" if asset_class == "bond" else "340",
+    )
+    market["subjects"] = [subject]
+    for peer in market["peers"]:
+        if peer["asset_class"] == asset_class:
+            peer["seniority_bucket"] = seniority
+
+    proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
+    assert proposals is not None
+    (proposal,) = proposals
+    assert proposal.uncapped_call == expected_call
+    reason = "Conflicting Facility Terms" if expected_call == "Withheld" else None
+    assert proposal.valuation.withheld_reason == reason
+
+
 def test_exact_facility_id_allows_dated_market_terms_when_context_omits_them() -> None:
     raw = _primary_context()
     raw["deal_terms"][1].update(currency="", tenor_years="", talk_oid_low="", as_of="2026-10-28")
@@ -183,6 +224,43 @@ def test_peer_with_a_mismatched_tenor_band_cannot_be_the_third_comparable() -> N
     assert bond.uncapped_call == "Withheld"
     assert bond.valuation.withheld_reason == "Sparse Cohort"
     assert bond.valuation.peer_issuer_count == 2
+
+
+@pytest.mark.parametrize(
+    ("loan_id", "peer_ids", "expected_count"),
+    [
+        ({"figi": "BBG000BLNNH6"}, {"figi": " bbg000blnnh6 "}, 2),
+        ({"figi": " bbg000blnnh6 "}, {"instrument_id": "bbg000blnnh6"}, 2),
+        ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "BL4471234"}, 2),
+        ({"bloomberg_id": "BL4471234"}, {"instrument_id": "vendor:BL4471234"}, 3),
+        ({"bloomberg_id": "BBG000BLNNH6"}, {"figi": "BBG000BLNNH6"}, 3),
+        ({"figi": "vendor-id", "bloomberg_id": "vendor-id"}, {"instrument_id": "vendor-id"}, 3),
+    ],
+)
+def test_context_loan_identity_cannot_supply_the_third_comparable(
+    loan_id: dict[str, str], peer_ids: dict[str, str], expected_count: int
+) -> None:
+    raw = _primary_context()
+    raw["identity"]["loan_ids"] = [loan_id]
+    context = load_context(json.dumps(raw).encode())
+    market = _market(context, context.run.as_of)
+    genuine = [
+        row
+        for row in market["peers"]
+        if row["asset_class"] == "loan" and row["issuer_id"] in {"peer-1", "peer-2"}
+    ]
+    other = genuine[1] | {"issuer_id": "other", "instrument_id": "other-a"} | peer_ids
+    market["peers"] = [*genuine, other]
+
+    proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
+    assert proposals is not None
+    loan = proposals[0]
+    assert loan.valuation.peer_issuer_count == expected_count
+    if expected_count == 2:
+        assert loan.uncapped_call == "Withheld"
+        assert loan.valuation.withheld_reason == "Sparse Cohort"
+    else:
+        assert loan.uncapped_call == "Hold"
 
 
 def test_secondary_uses_the_direct_bond_quote_and_withholds_talk_only_loan() -> None:

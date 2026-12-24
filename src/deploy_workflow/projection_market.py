@@ -14,6 +14,7 @@ from pydantic import BeforeValidator, Field, StringConstraints, ValidationError,
 
 from deploy_vii.context import DealTerm, RunContext, amount, effective_deal_stage
 from deploy_vii.contracts import Contract
+from deploy_vii.inputs.portfolio_export import FIGI
 from deploy_workflow.cp2_scorecard import ScorecardError, parse_scorecard
 from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.recommendation import cohort_instrument_proposal, credit_score_summary
@@ -71,6 +72,29 @@ _SubjectId = Annotated[
 ]
 _Seniority = Literal["first_lien", "second_lien", "senior_secured", "senior_unsecured"]
 _TenorBand = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]?y$")]
+
+# CP-3A instrument taxonomy and R15-26 seniority aliases. Match complete labels so
+# generic or mixed descriptions do not supply an asset class or rank.
+_FACILITY_RANKS = {
+    "first lien": "first_lien",
+    "1st lien": "first_lien",
+    "1l": "first_lien",
+    "second lien": "second_lien",
+    "2nd lien": "second_lien",
+    "2l": "second_lien",
+    "senior secured": "senior_secured",
+    "sr secured": "senior_secured",
+    "senior unsecured": "senior_unsecured",
+    "sr unsecured": "senior_unsecured",
+    "subordinated": "subordinated",
+}
+_FACILITY_LABEL = re.compile(
+    rf"(?:(?P<rank>{'|'.join(_FACILITY_RANKS)})(?: |$))?"
+    r"(?:(?P<loan>loan|term loan(?: [a-z](?: ?[0-9]{1,2})?)?|revolver|revolving credit facility)"
+    r"|(?P<bond>bond|secured notes)|(?P<notes>notes)|facility|tranche|debt)?"
+    r"(?: due [0-9]{4})?"
+)
+_BLOOMBERG_LOAN_ID = re.compile(r"(BL[0-9]+)(?: CORP)?")
 
 
 class _Talk(Contract):
@@ -205,8 +229,24 @@ def load_valuation_market(raw: bytes, context: RunContext) -> ValuationMarket:
     return market
 
 
+def _facility_class_conflict(row: _Subject, instrument: str) -> bool:
+    label = re.sub(r"[-\u2010\u2011]", " ", instrument.casefold()).replace("sr.", "sr")
+    match = _FACILITY_LABEL.fullmatch(" ".join(label.split()))
+    if match is None:
+        return False
+    rank = match["rank"]
+    if rank is not None and _FACILITY_RANKS[rank] != row.seniority_bucket:
+        return True
+    if match["loan"] is not None:
+        return row.asset_class != "loan"
+    bond = match["bond"] is not None or (rank is not None and match["notes"] is not None)
+    return bond and row.asset_class != "bond"
+
+
 def _terms_conflict(row: _Subject, term: DealTerm) -> bool:
-    if term.currency and term.currency != row.currency:
+    if _facility_class_conflict(row, term.instrument) or (
+        term.currency and term.currency != row.currency
+    ):
         return True
     tenor = amount(term.tenor_years)
     if tenor is not None and row.tenor_years is not None and tenor != row.tenor_years:
@@ -249,6 +289,29 @@ def _value_subject(
     return value_instrument(subject, build_peer_cohort(subject, peers), talk)
 
 
+def _peer_instruments(market: ValuationMarket, context: RunContext) -> list[InstrumentDto]:
+    loans = context.identity.loan_ids
+    subject_figis = {
+        key.upper()
+        for loan in loans
+        if (key := loan.figi.strip()).isascii() and FIGI.fullmatch(key.upper())
+    }
+    # The market's instrument key may be the RV Book's FIGI or bare Bloomberg loan code.
+    subject_keys = subject_figis | {
+        match[1]
+        for loan in loans
+        if (match := _BLOOMBERG_LOAN_ID.fullmatch(loan.bloomberg_id.strip().upper())) is not None
+    }
+    return [
+        row.instrument()
+        for row in market.peers
+        if row.figi not in subject_figis
+        and row.instrument_id.upper() not in subject_keys
+        and row.tenor_matches_band()
+        and row.outstanding_face_usd is not None
+    ]
+
+
 def valuation_projection(
     context: RunContext, handoffs: Mapping[str, bytes], market_raw: bytes | None
 ) -> list[CohortProposalDto] | None:
@@ -273,11 +336,7 @@ def valuation_projection(
     if scorecard is None:
         return None
     credit = credit_score_summary(scorecard)
-    peers = [
-        row.instrument()
-        for row in market.peers
-        if row.tenor_matches_band() and row.outstanding_face_usd is not None
-    ]
+    peers = _peer_instruments(market, context)
     on_talk = context.run.run_type == "primary" and effective_deal_stage(context.run) in {
         "pre_launch",
         "marketed",
