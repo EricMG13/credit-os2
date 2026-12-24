@@ -32,6 +32,12 @@ ISSUE = (
 )
 
 
+
+def unmarked(*excerpts: str) -> str:
+    """The extended form's tail, written from the excerpts the answer key names."""
+    return " Unmarked here: " + "; ".join(f'"{excerpt}"' for excerpt in excerpts) + "."
+
+
 @pytest.fixture(autouse=True)
 def fresh_pages() -> None:
     """The checker reads pages through the handoff cache: each test reads them afresh."""
@@ -47,33 +53,37 @@ def task(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 
 @pytest.mark.parametrize(
-    "line",
+    ("line", "excerpt"),
     [
-        f"Net debt was 4,003.0.\nBasis: {NAME}, page 2.",
-        f"| Net debt | 4,003.0 | {NAME}, page 2 |",
-        f"Basis: {NAME}, pages 1-3.",
-        f"Basis: {NAME}, pages 1–2, 3.",
-        f"| Net debt | 4,003.0 | {NAME}, page 2, 2025 accounts |",  # a number after the page
-        f"| Net debt | 4,003.0 | {NAME} p. 2 |",  # the library's other page markers
-        f"| Net debt | 4,003.0 | {NAME}, pp. 1–3 |",
-        f"| Net debt | 4,003.0 | {NAME}, page: 2 |",
+        (f"Net debt was 4,003.0.\nBasis: {NAME}, page 2.", f"Basis: {NAME}, page 2"),
+        (f"| Net debt | 4,003.0 | {NAME}, page 2 |", f"{NAME}, page 2"),
+        (f"Basis: {NAME}, pages 1-3.", f"Basis: {NAME}, pages 1-3"),
+        (f"Basis: {NAME}, pages 1–2, 3.", f"Basis: {NAME}, pages 1–2, 3"),
+        # a number after the page
+        (f"| Net debt | 4,003.0 | {NAME}, page 2, 2025 accounts |", f"{NAME}, page 2, 2025"),
+        # the library's other page markers
+        (f"| Net debt | 4,003.0 | {NAME} p. 2 |", f"{NAME} p. 2"),
+        (f"| Net debt | 4,003.0 | {NAME}, pp. 1–3 |", f"{NAME}, pp. 1–3"),
+        (f"| Net debt | 4,003.0 | {NAME}, page: 2 |", f"{NAME}, page: 2"),
         # The marker counts only as its own item: these forms are no Basis item the library reads.
-        f"Basis: {NAME}, page 2 (read by OCR).",
-        f"Basis: {NAME}, page 2, read by OCR.",
-        f"Basis: {NAME}, page 2; Read by OCR.",
-        f"Basis: {NAME}, page 2 (not read by OCR).",
-        f"Basis: {NAME}, page 2 | read by OCR.",  # the library reads Basis items at `; ` only
-        f"Basis: {NAME}, page 2; read by OCR..",
+        (f"Basis: {NAME}, page 2 (read by OCR).", f"Basis: {NAME}, page 2"),
+        (f"Basis: {NAME}, page 2, read by OCR.", f"Basis: {NAME}, page 2"),
+        (f"Basis: {NAME}, page 2; Read by OCR.", f"Basis: {NAME}, page 2"),
+        (f"Basis: {NAME}, page 2 (not read by OCR).", f"Basis: {NAME}, page 2"),
+        # the library reads Basis items at `; ` only
+        (f"Basis: {NAME}, page 2 | read by OCR.", f"Basis: {NAME}, page 2"),
+        (f"Basis: {NAME}, page 2; read by OCR..", f"Basis: {NAME}, page 2"),
         # The library joins a file name's words by any whitespace.
-        "Basis: Annual  Report 2025.pdf, page 2.",
-        "Basis: Annual\u00a0Report 2025.pdf, page 2.",
-        f"| Net debt | 4,003.0 | {NAME} , page 2 |",  # `key_index` reads a space before the comma
+        ("Basis: Annual  Report 2025.pdf, page 2.", f"Basis: {NAME}, page 2"),
+        ("Basis: Annual\u00a0Report 2025.pdf, page 2.", f"Basis: {NAME}, page 2"),
+        # `key_index` reads a space before the comma
+        (f"| Net debt | 4,003.0 | {NAME} , page 2 |", f"{NAME} , page 2"),
     ],
 )
 def test_a_citation_of_an_ocr_page_without_the_marker_is_flagged(
-    task: SimpleNamespace, line: str
+    task: SimpleNamespace, line: str, excerpt: str
 ) -> None:
-    assert cpos_launch._ocr_citation_issues(task, line) == (ISSUE,)
+    assert cpos_launch._ocr_citation_issues(task, line) == (ISSUE + unmarked(excerpt),)
 
 
 @pytest.mark.parametrize(
@@ -99,7 +109,9 @@ def test_a_marked_citation_or_another_page_is_not_flagged(task: SimpleNamespace,
 
 def test_one_issue_per_page_however_often_it_is_cited(task: SimpleNamespace) -> None:
     text = f"Basis: {NAME}, page 2.\n\nBasis: {NAME}, page 2.\n"
-    assert cpos_launch._ocr_citation_issues(task, text) == (ISSUE,)
+    assert cpos_launch._ocr_citation_issues(task, text) == (
+        ISSUE + unmarked(f"Basis: {NAME}, page 2"),
+    )
 
 
 def test_without_ocr_nothing_is_flagged(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,7 +126,7 @@ def test_a_page_ocr_added_text_to_is_flagged(monkeypatch: pytest.MonkeyPatch) ->
     OCR's, so a citation of it must say so."""
     _mock_ocr(monkeypatch, CHART_OCR)
     task = SimpleNamespace(prior_issues=None, sources={NAME: _blank_image_pdf(1000, 700)})
-    issue = ISSUE.replace("page 2", "page 1")
+    issue = ISSUE.replace("page 2", "page 1") + unmarked(f"Basis: {NAME}, page 1")
     assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.") == (issue,)
 
 
@@ -169,24 +181,29 @@ def test_the_module_checker_returns_the_ocr_issues(
     assert seen == [raw.decode()]
 
 
+EXTENDED = ISSUE + unmarked(f"Basis: {NAME}, page 2")
+
+
 @pytest.mark.parametrize(
-    ("prior", "flagged"),
+    ("prior", "expected"),
     [
-        (None, True),  # judged for the first time
-        ((ISSUE,), True),  # sent back for it before: still owed
-        ((), False),  # accepted before: a recheck does not add the rule
-        (("Another issue.",), False),
+        (None, (EXTENDED,)),  # judged for the first time
+        ((ISSUE,), (ISSUE,)),  # sent back for it before in the short form: still owed, as saved
+        ((EXTENDED,), (EXTENDED,)),  # sent back in the extended form
+        ((), ()),  # accepted before: a recheck does not add the rule
+        (("Another issue.",), ()),
+        ((ISSUE + unmarked("Basis: Other.pdf, page 2"),), ()),  # other excerpts: not repeated
     ],
 )
 def test_a_recheck_repeats_the_rule_only_where_it_was_given(
-    task: SimpleNamespace, prior: tuple[str, ...] | None, flagged: bool
+    task: SimpleNamespace, prior: tuple[str, ...] | None, expected: tuple[str, ...]
 ) -> None:
     """An answer judged before OCR could reach its page (a run started without the tools, or an
     OCR timeout) never read OCR text: its recheck on Resume, directory reuse or a host relaunch
-    gives this rule only if the first judgement did (as `_unstated_scale`)."""
+    gives this rule only if the first judgement did (as `_unstated_scale`), in the form saved."""
     task.prior_issues = prior
     got = cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 2.")
-    assert got == ((ISSUE,) if flagged else ())
+    assert got == expected
 
 
 def test_an_answer_accepted_without_ocr_is_not_sent_back_on_resume(
@@ -254,12 +271,13 @@ def test_a_citation_of_a_page_past_the_ocr_cap_is_not_flagged(
 
 def test_marked_ocr_is_checked_per_table_cell(task: SimpleNamespace) -> None:
     """`read by OCR` in another cell on the same row must not excuse an unmarked citation cell."""
+    extended = ISSUE + unmarked(f"{NAME}, page 2")
     assert cpos_launch._ocr_citation_issues(
         task, f"| read by OCR | Net debt | 4,003.0 | {NAME}, page 2 |"
-    ) == (ISSUE,)
+    ) == (extended,)
     assert cpos_launch._ocr_citation_issues(
         task, f"| Net debt | 4,003.0 | {NAME}, page 2 | Other.pdf, page 1; read by OCR |"
-    ) == (ISSUE,)
+    ) == (extended,)
     assert (
         cpos_launch._ocr_citation_issues(
             task, f"| Net debt | 4,003.0 | {NAME}, page 2; read by OCR |"
@@ -276,65 +294,82 @@ def test_table_row_source_citations_of_ocr_pages_are_flagged(
     ocr_pdf = _make_pdf([b""])
     text_pdf = _make_pdf([_text_stream(FOOTER)])
     task = SimpleNamespace(prior_issues=None, sources={"a.pdf": ocr_pdf, "b.pdf": text_pdf})
-    issue = (
+    short = (
         "`a.pdf` page 1 was read by OCR, so its figures may be misread: check each figure taken "
         "from it against the original's arithmetic or another page, then add `; read by OCR` as "
         "its own item after the citation in the Basis line or Source cell, as in "
         "`a.pdf, page 1; read by OCR`."
     )
-    expected = (issue,)
-    assert (
-        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | page 1 |")
-        == expected
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(task, "| `a.pdf` | Net debt | 4,003.0 | page 1 |")
-        == expected
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(
-            task, "| a.pdf | Net debt | 4,003.0 | page 1; read by OCR |"
-        )
-        == ()
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | b.pdf, page 1 |")
-        == ()
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1 |")
-        == expected
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(
-            task, "| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1, page 2 |"
-        )
-        == expected
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Other.pdf: page 1 |")
-        == expected
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | b.pdf (page 1) |")
-        == expected
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(task, "| a.pdf | Net debt | 4,003.0 | Note 1.a page 1 |")
-        == expected
-    )
+
+    def flagged(text: str, excerpt: str) -> None:
+        assert cpos_launch._ocr_citation_issues(task, text) == (short + unmarked(excerpt),)
+
+    def clear(text: str) -> None:
+        assert cpos_launch._ocr_citation_issues(task, text) == ()
+
+    flagged("| a.pdf | Net debt | 4,003.0 | page 1 |", "page 1")
+    flagged("| `a.pdf` | Net debt | 4,003.0 | page 1 |", "page 1")
+    clear("| a.pdf | Net debt | 4,003.0 | page 1; read by OCR |")
+    clear("| a.pdf | Net debt | 4,003.0 | b.pdf, page 1 |")
+    flagged("| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1 |", "Other.pdf, page 1")
+    flagged("| a.pdf | Net debt | 4,003.0 | Other.pdf, page 1, page 2 |", "Other.pdf, page 1")
+    flagged("| a.pdf | Net debt | 4,003.0 | Other.pdf: page 1 |", "Other.pdf: page 1")
+    flagged("| a.pdf | Net debt | 4,003.0 | b.pdf (page 1) |", "b.pdf (page 1")
+    flagged("| a.pdf | Net debt | 4,003.0 | Note 1.a page 1 |", "Note 1.a page 1")
     table = (
         "| Metric | Value | source_id | Page |\n"
         "| --- | --- | --- | --- |\n"
         "| Net debt | 4,003.0 | a.pdf | page 1 |"
     )
-    assert cpos_launch._ocr_citation_issues(task, table) == expected
-    backtick_table = (
-        "| Metric | Value | source_id | Page |\n"
-        "| --- | --- | --- | --- |\n"
-        "| Net debt | 4,003.0 | `a.pdf` | page 1 |"
+    flagged(table, "page 1")
+    flagged(table.replace("| a.pdf |", "| `a.pdf` |"), "page 1")
+
+
+def test_a_prose_cell_of_a_pdf_row_is_named_while_another_row_is_marked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cell is judged alone, so its excerpt tells the writer which cell lacks the marker."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    task = SimpleNamespace(prior_issues=None, sources={"a.pdf": _make_pdf([b""])})
+    table = (
+        "| Metric | Note | Basis |\n"
+        "| --- | --- | --- |\n"
+        "| a.pdf | Net debt fell to 4,003.0 on page 1 | |\n"
+        "| a.pdf | Revenue 1,003.0 | a.pdf, page 1; read by OCR |"
     )
-    assert cpos_launch._ocr_citation_issues(task, backtick_table) == expected
+    (issue,) = cpos_launch._ocr_citation_issues(task, table)
+    assert issue.endswith(unmarked("Net debt fell to 4,003.0 on page 1"))
+
+
+def test_each_unmarked_citation_on_a_long_file_name_shows_its_own_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The last 80 characters end at the citation, so a long name does not hide its pages."""
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    name = "Long-" + "n" * 85 + ".pdf"
+    task = SimpleNamespace(prior_issues=None, sources={name: _make_pdf([b"", b""])})
+    text = f"Basis: {name}, page 1; {name}, page 2."
+    tail = "n" * 68 + ".pdf, page "
+    first, second = cpos_launch._ocr_citation_issues(task, text)
+    assert first.endswith(unmarked(tail + "1"))
+    assert second.endswith(unmarked(tail + "2"))
+    assert first.startswith(f"`{name}` page 1 was read by OCR")
+    assert second.startswith(f"`{name}` page 2 was read by OCR")
+
+
+def test_two_segments_on_one_page_give_both_excerpts(task: SimpleNamespace) -> None:
+    text = f"Basis: {NAME}, page 2.\n\n| Net debt | 4,003.0 | {NAME}, page 2 |\n"
+    assert cpos_launch._ocr_citation_issues(task, text) == (
+        ISSUE + unmarked(f"Basis: {NAME}, page 2", f"{NAME}, page 2"),
+    )
+
+
+def test_more_than_ten_excerpts_give_ten_and_the_count(task: SimpleNamespace) -> None:
+    text = "\n".join(f"Line {number}: Basis: {NAME}, page 2." for number in range(1, 13))
+    ten = "; ".join(f'"Line {number}: Basis: {NAME}, page 2"' for number in range(1, 11))
+    assert cpos_launch._ocr_citation_issues(task, text) == (
+        ISSUE + f" Unmarked here: {ten}; and 2 more.",
+    )
 
 
 def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
@@ -350,28 +385,74 @@ def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
     row_a = Resolved("a.pdf", None, "a.pdf")
 
     cases = [
-        ("a.pdf: page 1", {1}),
-        ("a.pdf (page 1)", {1}),
-        ("b.pdf (page 1)", {1}),
-        ("Revenue, page 3, page 1", {1}),
-        ("Other.pdf, page 1, page 2", {1, 2}),
-        ("Revenue, page 1", set()),
-        ("web-abcdef, page 1, page 2", set()),
-        ("b.pdf, page 1", set()),
+        ("a.pdf: page 1", {1: "a.pdf: page 1"}),
+        ("a.pdf (page 1)", {1: "a.pdf (page 1"}),
+        ("b.pdf (page 1)", {1: "b.pdf (page 1"}),
+        ("Revenue, page 3, page 1", {1: "Revenue, page 3, page 1"}),
+        ("Other.pdf, page 1, page 2", {1: "Other.pdf, page 1", 2: "Other.pdf, page 1, page 2"}),
+        ("Revenue, page 1", {}),
+        ("web-abcdef, page 1, page 2", {}),
+        ("b.pdf, page 1", {}),
     ]
-    for cell, expected_pages in cases:
+    for cell, excerpts in cases:
         drawn = {
             loc["page"]
             for _, loc in scan(cell, idx, row_key=row_a)
             if loc["kind"] == "issuer_page" and loc["source"] == "a.pdf"
         }
-        assert drawn == expected_pages
+        assert drawn == set(excerpts)
         issues = cpos_launch._ocr_citation_issues(task, f"| a.pdf | Net debt | 4,003.0 | {cell} |")
         expected_issues = tuple(
             f"`a.pdf` page {n} was read by OCR, so its figures may be misread: check each "
             "figure taken from it against the original's arithmetic or another page, then add "
             "`; read by OCR` as its own item after the citation in the Basis line or Source cell, "
-            f"as in `a.pdf, page {n}; read by OCR`."
+            f"as in `a.pdf, page {n}; read by OCR`." + unmarked(excerpts[n])
             for n in sorted(drawn)
         )
         assert issues == expected_issues
+
+
+PDF_SHORT = (
+    "`annual.pdf` page 1 was read by OCR, so its figures may be misread: check each figure "
+    "taken from it against the original's arithmetic or another page, then add `; read by OCR` "
+    "as its own item after the citation in the Basis line or Source cell, as in "
+    "`annual.pdf, page 1; read by OCR`."
+)
+PDF_EXTENDED = PDF_SHORT + unmarked("Basis: annual.pdf, page 1")
+
+
+@pytest.mark.parametrize("saved", [PDF_SHORT, PDF_EXTENDED], ids=["short", "extended"])
+def test_a_retained_run_rebuilds_its_second_request_byte_for_byte(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, saved: str
+) -> None:
+    """The second request carries the first review's feedback, and a resume compares the whole
+    request: the OCR issue is rebuilt in the form the first review saved, short or extended."""
+    prepared, task, context = good_task(tmp_path, "CP-2")
+    pdf = _blank_image_pdf(1000, 700)
+    task = dataclasses.replace(task, sources={**task.sources, "annual.pdf": pdf})
+    text = answer(context, list(prepared.plan.layout.routes))
+    sha = hashlib.sha256(pdf).hexdigest()
+    text = text.replace("## Sources\n\n", f"## Sources\n\n- annual.pdf {sha}\n", 1)
+    raw = text.replace("Basis: annual.txt, page 2", "Basis: annual.pdf, page 1").encode()
+    _mock_ocr(monkeypatch, CHART_OCR)
+    run = tmp_path / "hand"
+    run.mkdir()
+    real = cpos_launch.checker(prepared.layout)
+
+    def first_run(current, response: bytes) -> tuple[str, ...]:
+        """The checker as a run saved before this change: its issue is the literal `saved`."""
+        return (saved,) if current.attempt == 1 else ()
+
+    def execute(_task) -> bytes:
+        return raw
+
+    cpos._handoff(task, run, execute, first_run, 2)
+    (folder,) = (run / "requests" / "CP-2").iterdir()
+    second = (folder / "2.request.json").read_bytes()
+    assert json.loads(second)["feedback"][-1] == saved
+
+    def refuse(_task) -> bytes:
+        pytest.fail("every attempt is retained: nothing is asked again")
+
+    cpos._handoff(task, run, refuse, real, 2)
+    assert (folder / "2.request.json").read_bytes() == second

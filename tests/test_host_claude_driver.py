@@ -162,6 +162,7 @@ def test_event_scanner_accepts_thinking_token_telemetry(tmp_path: Path) -> None:
         (_result(stop_reason="max_tokens"), "truncated at the model limit"),
         (_result(usage={"input_tokens": True, "output_tokens": 9}), "invalid Claude token count"),
         ([], "event must be a JSON object"),
+        ({"type": "system", "subtype": "permission_denied"}, "unknown Claude event"),
     ],
 )
 def test_event_scanner_fails_closed(
@@ -180,6 +181,114 @@ def test_event_scanner_fails_closed(
         report = host.Telemetry()
         assert claude._scan_events(events, bundle, report, retry=True) == ANSWER
         assert report.truncated_outputs
+
+
+def _glob_stream(bundle: Path, tool: str, pattern: str) -> Path:
+    arguments = {"pattern": pattern} if tool == "Glob" else {"pattern": "report", "glob": pattern}
+    events = bundle / "events.jsonl"
+    events.write_text(_jsonl(_init(bundle), _tool(tool, **arguments), _result()), encoding="utf-8")
+    return events
+
+
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+@pytest.mark.parametrize("pattern", ["*.{md,json}", "{a,b}/*.md", "input-{1,2}/*.p0*.md"])
+def test_glob_accepts_plain_brace_alternatives(tmp_path: Path, tool: str, pattern: str) -> None:
+    bundle = tmp_path.resolve()
+    events = _glob_stream(bundle, tool, pattern)
+    assert claude._scan_events(events, bundle, host.Telemetry()) == ANSWER
+
+
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "{..,x}/*.md",
+        "{.,x}/*.md",
+        "{a/b,c}",
+        "{,md}",
+        "*.{md,tar.gz}",
+        "{a,{b,c}}",
+        "{a}",
+        "[ab]/*.md",
+        "{a,b}/../*.md",
+        "../*.md",
+    ],
+)
+def test_glob_refuses_other_braces_brackets_and_parents(
+    tmp_path: Path, tool: str, pattern: str
+) -> None:
+    bundle = tmp_path.resolve()
+    events = _glob_stream(bundle, tool, pattern)
+    with pytest.raises(host.OutsideBundle, match="outside the bundle"):
+        claude._scan_events(events, bundle, host.Telemetry())
+
+
+def test_module_retry_prompt_asks_for_the_answer_as_the_message() -> None:
+    prompt = claude._prompt(True, False).decode()
+
+    assert prompt.startswith(host.PROMPT)
+    assert (
+        "This is a correction. This host cannot write files or run scripts: return the "
+        "complete corrected Markdown as your final message, not `Done.`"
+    ) in prompt
+    assert ".tmp/answer.md" not in prompt
+    assert "Write the" not in prompt
+    assert "reply `Done.`" not in prompt
+
+
+def _second_attempt(run: Path) -> host.Request:
+    folder = run / "requests" / "CP-1" / ("a" * 64)
+    folder.mkdir(parents=True)
+    previous = folder / "1.response.md"
+    previous.write_bytes(ANSWER.encode())
+    item = host.BundleInput("Previous answer", previous, "1.response.md", _sha(ANSWER.encode()))
+    feedback = ["Feedback:", "- Page 2 of deal.pdf: mark the citation as read by OCR."]
+    return host.Request("CP-1", 2, folder / "2.response.md", [], feedback, {}, item)
+
+
+def test_claude_second_attempt_request_asks_for_the_message_only(tmp_path: Path) -> None:
+    run = tmp_path.resolve() / "run"
+    request = _second_attempt(run)
+    bundle = tmp_path.resolve() / "bundle"
+    bundle.mkdir()
+
+    host._build_bundle(request, set(), bundle, message_only=True)
+
+    digest = _sha(ANSWER.encode())
+    assert (bundle / "REQUEST.md").read_text(encoding="utf-8") == (
+        "Answer needed: CP-1, attempt 2\n"
+        f"Previous answer: 1.response.md sha256 {digest} at\n"
+        '  "input-1/1.response.md"\n'
+        "This is your previous answer. Read every page of it, one page at a time. "
+        "Correct every fault listed under Feedback. "
+        "Keep everything else exactly as it is. "
+        "Return the complete corrected answer, not a list of changes, as your final message.\n"
+        "Feedback:\n"
+        "- Page 2 of deal.pdf: mark the citation as read by OCR.\n"
+    )
+
+
+def test_codex_second_attempt_request_is_unchanged(tmp_path: Path) -> None:
+    run = tmp_path.resolve() / "run"
+    request = _second_attempt(run)
+    bundle = tmp_path.resolve() / "bundle"
+    bundle.mkdir()
+
+    host._build_bundle(request, set(), bundle)
+
+    digest = _sha(ANSWER.encode())
+    assert (bundle / "REQUEST.md").read_text(encoding="utf-8") == (
+        "Answer needed: CP-1, attempt 2\n"
+        f"Previous answer: 1.response.md sha256 {digest} at\n"
+        '  "input-1/1.response.md"\n'
+        "This is your previous answer. Read every page of it, one page at a time. "
+        "Correct every fault listed under Feedback by editing a copy with a script. "
+        "Keep everything else exactly as it is. "
+        "To return the complete corrected answer, not a list of changes, "
+        "write it to `.tmp/answer.md` in this bundle and reply `Done.`\n"
+        "Feedback:\n"
+        "- Page 2 of deal.pdf: mark the citation as read by OCR.\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -289,7 +398,7 @@ def test_drive_single_host_task(
                 "claude -p --output-format stream-json --verbose --no-session-persistence "
                 f"--model {MODEL} --effort medium --restricted --safe-mode --strict-mcp-config "
                 "--disable-slash-commands --no-chrome --permission-mode dontAsk "
-                "--permission-prompts none --tools Read,Glob,Grep,Write --add-dir"
+                "--permission-prompts none --tools Read,Glob,Grep --add-dir"
             )
             assert list(argv) == [*expected.split(), str(cwd)]
             model = "claude-sonnet-5-6" if allowed == "wrong model" else MODEL
