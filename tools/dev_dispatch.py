@@ -2131,6 +2131,9 @@ def _claude_argv(model: str, effort: str) -> list[str]:
         "",
         "--settings",
         json.dumps(_CLAUDE_SETTINGS),
+        "--system-prompt",
+        "Review the supplied materials. You have no file or command tools. "
+        "Use the supplied evidence and return the requested review as plain text.",
         "--model",
         model,
         "--effort",
@@ -2152,6 +2155,7 @@ def _claude_env(config_dir: Path | None) -> dict[str, str]:
         "CLAUDE_CODE_DISABLE_FAST_MODE": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1",
+        "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "16384",
         "DISABLE_AUTOUPDATER": "1",
         "XLOOP_CHILD": "1",
     }
