@@ -26,7 +26,7 @@ import {
 } from "../visuals/forecastWritten";
 import { isForecastPeriod } from "../visuals/scenarioPeriods";
 import { unitLabel, writtenUnit } from "../moneyUnits";
-import { amountUnit, recordedBase } from "./forecastDrivers";
+import { amountUnit, besideCombined, recordedBase } from "./forecastDrivers";
 import { items, record, stringsIn, word } from "../visuals/visualData";
 import type { PublishedTraceContext } from "./PublishedTrace";
 
@@ -453,6 +453,8 @@ const DRIVER_NAMES: Record<string, string> = {
   ebitda_margin: "EBITDA margin",
   capex_pct_revenue: "Capital expenditure as a share of revenue",
   tax_wc_pct_revenue: "Tax and working capital as a share of revenue",
+  cash_tax_pct_revenue: "Cash tax as a share of revenue",
+  working_capital_pct_revenue: "Working capital as a share of revenue",
   interest_rate: "Interest rate",
   dividends: "Dividends",
   debt_repayment: "Debt repayment",
@@ -496,14 +498,15 @@ export function RecordedForecastAssumptions({
 }) {
   const years = items(document.years).map((year) => record(year));
   const drivers = DRIVER_GROUPS.flatMap(([group, name]) =>
-    Object.entries(record(document[group]))
-      .filter(([, raw]) => raw !== null)
-      .map(([key, raw]) => ({
-        group,
-        name,
-        key,
-        driver: record(raw),
-      })),
+    besideCombined(
+      Object.entries(record(document[group])).filter(([, raw]) => raw !== null),
+      ([key]) => key,
+    ).map(([key, raw]) => ({
+      group,
+      name,
+      key,
+      driver: record(raw),
+    })),
   );
   const shock = record(document.downside_shock);
   const base = recordedBase(shock.rate_increase_base);

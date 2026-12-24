@@ -36,7 +36,9 @@ PRECISE_AMOUNT = "1234567890.012345678901234567890"
 # Captured from the approved base (728a28f3e) using these same publication bytes.
 # Re-pinned 2026-12-15 (#662 rewrote proof/handoffs/CP-2A.md and CP-2G.md): the only decoded change
 # against 8a4a3834a is the sha256 of trace operands 8 (CP-2A) and 9 (CP-2G), the new file hashes.
-LIVE_WIRE = "6f4e5216f1509e5288a5a14e717e2a6802b27880aa16c767d193523d3d03c692"
+# Re-pinned 2026-12-24 (D1620 rewrote proof/handoffs/CP-2G.md to give separate cash tax and working
+# capital drivers): the only change in each pinned output is that file's sha256.
+LIVE_WIRE = "45efcefeca0c77fa102753e416bb46eb3455ce60ea2d9a43aa19383e2ca3d6b6"
 
 
 class _JsonCache:
@@ -412,9 +414,9 @@ def test_persistent_hook_is_disabled_for_preview_and_readonly(published, preview
 @pytest.mark.parametrize(
     ("mode", "digest"),
     [
-        ("preview", "c5f2c125ed86744cfa3328c78535a91f97b6dccd5bef9818b7f18d3067bd08ac"),
-        ("model-excluded", "74bf3d22063be9e376b7a0126bb179d22d5e8e6664679e79daf809b306a6c8c5"),
-        ("withheld", "2c19bb0010ea7c6669faf099a820a2b1c40128f1a083d7f01167aa7cad939f3d"),
+        ("preview", "a5c33b06b7b62a24011c1c9e0320db7e0d94646a50364dfc757baca9dd354f90"),
+        ("model-excluded", "f1eb80a0f94688e66bee605dfd433bc8720aceaff6ea7816de0a43d16aaf71db"),
+        ("withheld", "5be5ce713030a9f8968433faf999953011610c7a7d82df8fbd6fb5d7143ca051"),
     ],
 )
 def test_dynamic_modes_match_approved_base(published, mode, digest):

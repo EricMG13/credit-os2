@@ -79,9 +79,19 @@ def _case_issue(name: str, case: cpos_forecast.CaseDrivers, base_gives_both: boo
     return None
 
 
+def _supported(inputs: cpos_forecast.ForecastInputs) -> bool:
+    """CP-1 supports the split when `base.taxes` and `base.wc` both state an amount and name the
+    cell it was read from; an amount that names no cell is not validated against CP-1."""
+    return all(
+        inputs.base[key].amount is not None
+        and inputs.base[key].row
+        and inputs.base[key].header
+        for key in ("taxes", "wc")
+    )
+
+
 def _split_missing(inputs: cpos_forecast.ForecastInputs) -> str | None:
-    both = all(inputs.base[key].amount is not None for key in ("taxes", "wc"))
-    if both:
+    if _supported(inputs):
         return (
             "Forecast inputs: CP-1's cash taxes and working-capital movement are both stated in "
             f"`base`, so the split is supported and no reason is accepted: {_SEPARATION}."
@@ -96,15 +106,21 @@ def _split_missing(inputs: cpos_forecast.ForecastInputs) -> str | None:
 
 
 def _written_issue(inputs: cpos_forecast.ForecastInputs) -> str | None:
-    if inputs.base["revenue"].amount is None:
-        return None
+    no_revenue = inputs.base["revenue"].amount is None
     gaps = [
         f"{entry.case} {entry.year}"
         for entry in inputs.forecast_lines or ()
-        if any(entry.lines[key].amount is None for key in ("tax", "working_capital"))
+        for amounts in [[entry.lines[key].amount for key in ("tax", "working_capital")]]
+        if any((amount is None) != no_revenue for amount in amounts)
     ]
     if not gaps:
         return None
+    if no_revenue:
+        return (
+            f"Forecast inputs: `forecast_lines` states an amount for `tax` or `working_capital` "
+            f"for {', '.join(gaps)}, but base revenue is missing. With `cash_tax_pct_revenue` "
+            "and `working_capital_pct_revenue` given, state both as null with that reason."
+        )
     return (
         f"Forecast inputs: `forecast_lines` leaves `tax` or `working_capital` null for "
         f"{', '.join(gaps)}, though `base_drivers` gives `cash_tax_pct_revenue` and "
@@ -127,9 +143,9 @@ def tax_wc_issues(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
     )
     if (tax is None) != (wc is None):
         only = "cash_tax_pct_revenue" if tax is not None else "working_capital_pct_revenue"
+        way = _SEPARATION if _supported(inputs) else _SPLIT_OR_REASON
         return (
-            f"Forecast inputs: `base_drivers` gives only `{only}`. Never give only one: "
-            f"{_SPLIT_OR_REASON}.",
+            (f"Forecast inputs: `base_drivers` gives only `{only}`. Never give only one: {way}."),
         )
     if tax is None:
         found = [_split_missing(inputs)]

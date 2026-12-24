@@ -3762,16 +3762,21 @@ def _forecast_issues(
             fix = "Correct the block; if you cannot, set every driver's values to "
             advice = f"{fix}[null, null, null] and say why in scope_limits."
         return (f"Forecast inputs: {stem}. {advice}",)
+    # The split issues are collected once and join whichever group applies, so a reported-year or
+    # unnamed-flow repair does not hide them for a paid attempt.
+    split = tax_wc_issues(inputs) if require_tax_wc else ()
     return (
-        _unnamed_flow_issues(inputs)
-        or _reported_year_issues(task, inputs)
-        or (
-            *_unstated_scale(task, inputs, prior),
-            *_unstated_currency(inputs),
-            *_shock_issues(task, inputs),
-            *_downside_issues(task, text, inputs),
-            *(tax_wc_issues(inputs) if require_tax_wc else ()),
-        )
+        *(
+            _unnamed_flow_issues(inputs)
+            or _reported_year_issues(task, inputs)
+            or (
+                *_unstated_scale(task, inputs, prior),
+                *_unstated_currency(inputs),
+                *_shock_issues(task, inputs),
+                *_downside_issues(task, text, inputs),
+            )
+        ),
+        *split,
     )
 
 
