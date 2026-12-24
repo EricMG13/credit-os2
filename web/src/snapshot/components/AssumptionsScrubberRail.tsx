@@ -431,7 +431,7 @@ export function AssumptionsScrubberRail({
                 <th
                   scope="rowgroup"
                   colSpan={2 + years.length}
-                  className="border-b border-border-hairline pt-2 pb-1 text-left"
+                  className="border-b border-border-hairline pt-2 pb-1 text-left font-medium"
                 >
                   <button
                     type="button"

@@ -38,7 +38,7 @@ function SandboxEdits({
           type="button"
           disabled={!onSaveToDeliverable}
           onClick={onSaveToDeliverable}
-          className={`${ACTION} enabled:text-action`}
+          className={`${ACTION} enabled:text-pastel-blue-ink`}
         >
           Save to Research Note / Snapshot
         </button>

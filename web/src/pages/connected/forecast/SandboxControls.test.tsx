@@ -89,6 +89,18 @@ it("requires confirmation to reset and keeps saving a separate action", () => {
   expect(sandbox).toHaveFocus();
 });
 
+it("uses theme-aware ink for the enabled sandbox save button", () => {
+  const onSaveToDeliverable = vi.fn();
+  render(<ForecastHarness onReset={vi.fn()} onSaveToDeliverable={onSaveToDeliverable} />);
+
+  fireEvent.click(screen.getByRole("button", { name: SANDBOX }));
+  const save = screen.getByRole("button", { name: SAVE });
+
+  expect(save).toBeEnabled();
+  expect(save).toHaveClass("enabled:text-pastel-blue-ink");
+  expect(save).not.toHaveClass("enabled:text-action");
+});
+
 it("adds Forecast mode controls only when the header receives them", () => {
   const header = {
     run: { folder: "north", issuer: "Northbridge", forecastWithheld: "Withheld" } as PublishedRun,
