@@ -300,6 +300,7 @@ class _Live:
     sent: bool = False
     lost: bool = False
     closed: bool = False
+    discard_deltas: bool = False
     needs_idle_abort: bool = False
     requests: int = 1
     step_holds: bool = False
@@ -1025,6 +1026,7 @@ class Runner:
 
     def _hooks(self, session_id: str, holder: list[IqSession | None]) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
+        loop_thread = threading.current_thread()
 
         def pre_tool(data: Any, context: Any) -> dict[str, str] | None:
             try:
@@ -1043,14 +1045,18 @@ class Runner:
                 _LOG.warning("IQ pre-tool hook failed (%s).", type(error).__name__)
                 return {"permissionDecision": "deny"}
 
-        def _breach() -> None:
-            target = self._latest_of(session_id)
+        def _breach(target: _Live | None) -> None:
             if target is not None:
-                self._early(target, _End("stopped", None))
+                target.discard_deltas = True
+                self._early(target, _End("stopped"))
 
         def on_breach() -> None:
+            target = self._latest_of(session_id)
+            if threading.current_thread() is loop_thread:
+                _breach(target)
+                return
             try:
-                loop.call_soon_threadsafe(_breach)
+                loop.call_soon_threadsafe(_breach, target)
             except RuntimeError:
                 if not loop.is_closed():
                     raise
@@ -1598,6 +1604,9 @@ class Runner:
             live.latch(live.death())
 
     def _delta(self, live: _Live, text: str) -> None:
+        # The hook can stop text immediately while the SDK abort is still pending.
+        if live.discard_deltas:
+            return
         live.parts.append(text)
         live.size += len(text)
         if live.size >= _FLUSH_CHARS:

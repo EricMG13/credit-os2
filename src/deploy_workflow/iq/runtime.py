@@ -577,11 +577,9 @@ class _HostedClient:
     def idle(self, now: float, idle_s: float) -> bool:
         if not self.starting.done() or self.calls:
             return False
+        # A waiter can resume before the finished user's callback removes it.
         if any(not task.done() for task in self.users):
             return False
-        # The acquirer's waiter can resume before our done callback runs.
-        if self.users:
-            self.last_used = now
         return self.last_used <= now - idle_s
 
     @contextmanager
@@ -651,11 +649,7 @@ class _HostedClient:
     def use(self, task: asyncio.Task[Any]) -> None:
         if task not in self.users:
             self.users.add(task)
-            task.add_done_callback(self._finished)
-
-    def _finished(self, task: asyncio.Task[Any]) -> None:
-        self.last_used = monotonic()
-        self.users.discard(task)
+            task.add_done_callback(self.users.discard)
 
 
 class Runtime:
@@ -788,6 +782,8 @@ class Runtime:
             if hosted.starting.cancelled() and not task.cancelling():
                 raise RuntimeDied("The IQ runtime closed during startup.") from None
             raise
+        finally:
+            hosted.last_used = monotonic()
         if hosted.retirement is not None:
             raise RuntimeDied("The IQ runtime closed during startup.")
         return hosted
