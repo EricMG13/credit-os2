@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tomllib
+from codecs import BOM_UTF8
+from collections.abc import Iterator
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess as Process
 from typing import cast
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -32,8 +35,8 @@ RELEASE = Path("releases/selected release")
 RUNTIME = Path("src/deploy_vii/runtime")
 REVISION = "a" * 40
 CORE = "pydantic_core/_pydantic_core.cp313-win_amd64.pyd"
-NATIVE_BYTES = b"File contents for a native inventory read test."
-DIGEST = hashlib.sha256(NATIVE_BYTES).hexdigest()
+DIGEST = "b" * 64
+_run = partial(subprocess.run, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -41,7 +44,7 @@ def _write_json(path: Path, value: object) -> None:
 
 
 @pytest.fixture
-def installation(tmp_path: Path) -> Path:
+def installation(tmp_path: Path) -> Iterator[Path]:
     home = tmp_path / "installed here"
     release = home / RELEASE
     shutil.copytree(ROOT / RUNTIME, release / RUNTIME, ignore=shutil.ignore_patterns("*.pyc"))
@@ -55,9 +58,10 @@ def installation(tmp_path: Path) -> Path:
         shutil.copyfile(ROOT / "windows" / name, home / name)
     (home / "python-path.txt").write_text(f"{sys.executable}\n", encoding="utf-8")
     paths = {"workspace_root": home / "workspace", "accounts_directory": home / "accounts"}
-    settings = {"version": 1, **{key: str(path) for key, path in paths.items()}}
-    _write_json(home / "settings.json", settings)
-    return home
+    _write_json(home / "settings.json", {"version": 1, **{key: str(p) for key, p in paths.items()}})
+    yield home
+    assert not (home / "workspace").exists()
+    assert not (home / "accounts").exists()
 
 
 def _runtime(release: Path) -> manifest.RuntimeManifest:
@@ -83,40 +87,27 @@ def _pair(identity: str) -> dict[str, object]:
     }
 
 
-def _run(argv: list[str], cwd: Path, env: dict[str, str] | None = None) -> CompletedProcess[str]:
-    return subprocess.run(
-        argv,
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+def _refused(home: Path, capability: str, result: Process[str] | None = None) -> Process[str]:
+    result = result or _run([sys.executable, "-I", "-B", str(home / "bootstrap.py")], cwd=home)
+    assert (result.returncode, capability in result.stdout) == (2, True), result
+    assert str(home) not in result.stdout and sys.executable not in result.stdout
+    return result
 
 
-def _refused(home: Path, capability: str, result: CompletedProcess[str] | None = None) -> None:
-    if result is None:
-        result = _run([sys.executable, "-I", "-B", str(home / "bootstrap.py")], cwd=home)
-    assert result.returncode == 2, result
-    assert capability in result.stdout
-    assert str(home) not in result.stdout + result.stderr
-    assert sys.executable not in result.stdout + result.stderr
-    assert not (home / "workspace").exists()
-    assert not (home / "accounts").exists()
-
-
-def test_cmd_uses_explicit_isolated_interpreter(installation: Path) -> None:
-    result: CompletedProcess[str] | None = None
+@pytest.mark.parametrize("check", ["encoding", "exit"])
+def test_cmd_uses_explicit_isolated_interpreter(installation: Path, check: str) -> None:
+    command = (installation / "Start Credit OS.cmd").read_text(encoding="utf-8")
+    if check == "encoding":
+        assert command.index("chcp 65001 >nul") < command.index('< "%~dp0python-path.txt"')
+        return
     if sys.platform == "win32":
         cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
-        result = _run([str(cmd), "/d", "/c", "Start Credit OS.cmd"], cwd=installation)
-    else:
-        command = (installation / "Start Credit OS.cmd").read_text(encoding="ascii")
-        assert '< "%~dp0python-path.txt"' in command
-        assert '"!interpreter!" -I -B "!bootstrap!"' in command
-    _refused(installation, "active pair", result)
+        env = dict(os.environ, TEMP=str(installation), ERRORLEVEL="0")
+        result = _run([str(cmd), "/d", "/c", "Start Credit OS.cmd"], cwd=installation, env=env)
+        _refused(installation, "active pair", result)
+        assert "credit-os-start.log" in result.stdout
+    launch = '"!interpreter!" -I -B "!bootstrap!"'
+    assert f'{launch} 2>"!log!"\nif errorlevel' in command
 
 
 @pytest.mark.parametrize(
@@ -130,6 +121,7 @@ def test_cmd_uses_explicit_isolated_interpreter(installation: Path) -> None:
         ("active-pair.json", {"archive_sha256": "bad digest"}, "active pair"),
         ("active-pair.json", {"unknown": ""}, "active pair"),
         ("active-pair.json", {"interpreter": "python.exe"}, "interpreter"),
+        ("active-pair.json", None, "active pair"),
         ("settings.json", None, "settings"),
         ("settings.json", '{"version":1,"version":1}', "settings"),
         ("settings.json", "{}", "settings version"),
@@ -146,40 +138,50 @@ def test_invalid_configuration_refuses(
 ) -> None:
     path = installation / filename
     if contents is None:
-        path.unlink()
+        path.unlink(missing_ok=True)
     elif isinstance(contents, str):
         path.write_text(contents, encoding="utf-8")
     elif filename == "active-pair.json":
-        (installation / "outside release").mkdir()
         marker = _pair(DIGEST) | contents
         if marker["version"] is None:
             del marker["version"]
         _write_json(path, marker)
     else:
         _write_json(path, bootstrap._read_settings(installation) | contents)
-    _refused(installation, capability)
+    result = _refused(installation, capability)
+    if contents is None:
+        assert "Traceback (most recent call last):" in result.stderr
+        assert "FileNotFoundError:" in result.stderr and filename in result.stderr
 
 
 @pytest.mark.parametrize(
-    ("preflight", "available"), [(None, False), (False, True), (True, True), (True, False)]
+    ("preflight", "available"),
+    [(None, False), (False, True), (True, True), (True, False), (True, None)],
 )
 def test_copilot_preflight_handoff(
     installation: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     preflight: bool | None,
-    available: bool,
+    available: bool | None,
 ) -> None:
-    if preflight is not None:
-        settings = bootstrap._read_settings(installation) | {"copilot_preflight": preflight}
-        _write_json(installation / "settings.json", settings)
     launch = cast(windows_entry._Settings, bootstrap._read_settings(installation))
+    if preflight is not None:
+        launch["copilot_preflight"] = preflight
     models = {"gpt": frozenset({"fast"})} if available else {}
     query, serve = Mock(return_value=models), Mock()
     monkeypatch.setattr(frontend_main, "_seat_models", query)
     monkeypatch.setattr(react_frontend, "serve", serve)
-    monkeypatch.setattr(windows_entry, "set_child_environment", Mock())
+    monkeypatch.setattr(os, "environ", {})
+    monkeypatch.setattr(socket, "socket", MagicMock())
     release = installation / RELEASE
+    if available is None:
+        monkeypatch.setenv("CREDIT_OS_ENTRA_TENANT", "retired")
+        with pytest.raises(windows_entry.StartRefused, match="configured service"):
+            windows_entry._serve(release, launch)
+        query.assert_not_called()
+        serve.assert_not_called()
+        return
     windows_entry._serve(release, launch)
     assert query.call_count == int(preflight is True)
     notice = "Copilot could not be verified. Offline review is available without Submit.\n"
@@ -195,6 +197,16 @@ def test_copilot_preflight_handoff(
     )
 
 
+def test_occupied_port(installation: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "environ", {})
+    settings = cast(windows_entry._Settings, bootstrap._read_settings(installation))
+    match = r"^Credit OS may already be open\. Use the open window, or close it and start again\.$"
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        settings["port"] = listener.getsockname()[1]
+        with pytest.raises(windows_entry.StartRefused, match=match):
+            windows_entry._serve(installation / RELEASE, settings)
+
+
 @pytest.mark.parametrize("change", ["revision", "manifest", "requirement", "schema", "interpreter"])
 def test_candidate_refusals(installation: Path, change: str) -> None:
     release = installation / RELEASE
@@ -205,37 +217,28 @@ def test_candidate_refusals(installation: Path, change: str) -> None:
         patch = "3.13.1" if sys.version_info[:3] == (3, 13, 0) else "3.13.0"
         project.write_text(original.replace('python = "3.13.17"', f'python = "{patch}"'))
         capability = "interpreter"
-    marker = _pair(_runtime(release).identity)
+    sha = _runtime(release).identity
+    _write_json(installation / "active-pair.json", _pair(DIGEST if change == "manifest" else sha))
     if change == "revision":
         (release / "SOURCE-COMMIT.txt").write_text("other revision\n", encoding="ascii")
         capability = "source revision"
+        for name in ("settings.json", "active-pair.json", "python-path.txt"):
+            path = installation / name
+            path.write_bytes(BOM_UTF8 + path.read_bytes())
     elif change == "manifest":
-        marker["runtime_identity"] = DIGEST
         capability = "manifest identity"
     elif change == "requirement":
         project.write_text(original.replace("pypdf==7.2.0", "pypdf==7.2.1"), encoding="utf-8")
     elif change == "schema":
         project.write_text(original.replace("accounts = 4", "accounts = 5"), encoding="utf-8")
-    _write_json(installation / "active-pair.json", marker)
-    _refused(installation, capability)
+    result = _refused(installation, capability)
+    if change in {"requirement", "schema"}:
+        assert "Traceback (" in result.stderr and "RuntimeContractError:" in result.stderr
 
 
-_NATIVE_HOOKS = """
-
-from pathlib import Path as _TestPath
-
-_discover = metadata.distributions
-metadata.distributions = lambda **kwargs: _discover(path=[{site!r}], **kwargs)
-_interpreter_matches = lambda *_: True
-_original_open = _TestPath.open
-
-def _open_native(path, *args, **kwargs):
-    if str(path) == {denied!r}:
-        raise PermissionError(path)
-    return _original_open(path, *args, **kwargs)
-
-_TestPath.open = _open_native
-"""
+def test_missing_compiled_ui_is_refused(installation: Path) -> None:
+    with pytest.raises(windows_entry.StartRefused, match="compiled UI"):
+        windows_entry.require_ui(installation / RELEASE)
 
 
 @pytest.mark.parametrize("issue", ["native_file_missing", "native_file_unreadable"])
@@ -243,32 +246,21 @@ def test_native_core_refuses(installation: Path, issue: str) -> None:
     release = installation / RELEASE
     runtime = _runtime(release)
     core = runtime.packages["pydantic-core"]
-    site = installation / "runtime site"
-    dist = site / f"pydantic_core-{core.version}.dist-info"
-    dist.mkdir(parents=True)
+    dist = installation / f"pydantic_core-{core.version}.dist-info"
+    dist.mkdir()
     tags = "-".join(core.wheel.removesuffix(".whl").rsplit("-", 3)[-3:])
-    metadata = f"Name: pydantic-core\nVersion: {core.version}\n"
-    (dist / "METADATA").write_text(metadata, encoding="ascii")
+    (dist / "METADATA").write_text(f"Name: pydantic-core\nVersion: {core.version}\n")
     (dist / "WHEEL").write_text(f"Tag: {tags}\n", encoding="ascii")
-    native = site / CORE
-    native.parent.mkdir()
-    (native.parent / "__init__.py").touch()
-    (dist / "RECORD").write_text(f"pydantic_core/__init__.py,,\n{CORE},,\n", encoding="ascii")
-    denied: str | None = None
+    (dist / "RECORD").write_text(f"{dist.name}/METADATA,,\n{CORE},,\n", encoding="ascii")
     if issue == "native_file_unreadable":
-        native.write_bytes(NATIVE_BYTES)
-        denied = str(native)
+        (installation / CORE).mkdir(parents=True)
     with (release / RUNTIME / "readiness.py").open("a", encoding="utf-8") as source:
-        source.write(_NATIVE_HOOKS.format(site=str(site), denied=denied))
+        source.write(
+            "\nmetadata.distributions = lambda **kw: metadata.Distribution.discover("
+            f"path=[{str(installation)!r}], **kw)\n_interpreter_matches = lambda *_: True\n"
+        )
     _write_json(installation / "active-pair.json", _pair(runtime.identity))
     _refused(installation, f"pydantic-core ({issue})")
-
-
-def test_missing_compiled_ui_is_refused(installation: Path) -> None:
-    with pytest.raises(windows_entry.StartRefused, match="compiled UI"):
-        windows_entry.require_ui(installation / RELEASE)
-    assert not (installation / "workspace").exists()
-    assert not (installation / "accounts").exists()
 
 
 def test_child_environment_and_ocr_round_trip(
@@ -277,14 +269,15 @@ def test_child_environment_and_ocr_round_trip(
     shadow = installation / "foreign source"
     (shadow / "deploy_vii").mkdir(parents=True)
     (shadow / "deploy_vii/__init__.py").write_text("raise AssertionError('foreign import')\n")
-    environment = os.environ.copy()
+    environment = dict(os.environ, PYTHONWARNINGS="error")
     monkeypatch.setattr(os, "environ", environment)
     environment.update(PYTHONPATH=str(shadow), PYTHONHOME=str(shadow), CREDIT_OS_SIGNAL_AI="1")
     environment[OCR_ENVIRONMENT["tesseract"]] = str(shadow)
-    pdftoppm = installation / "pdf tools/pdftoppm"
-    tessdata = installation / "language data"
+    pdftoppm, tessdata = installation / "pdf tools/pdftoppm", installation / "language data"
     ocr = {"pdftoppm": str(pdftoppm), "tessdata_dir": str(tessdata)}
     windows_entry.set_child_environment(ROOT, ocr)
+    kept = {"PYTHONPATH", "PYTHONSAFEPATH", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE"}
+    assert {name for name in environment if name.startswith("PYTHON")} == kept
     env = runs.child_environment()
     assert env["CREDIT_OS_SIGNAL_AI"] == "1"
     assert env["PYTHONPATH"].split(os.pathsep) == [str(ROOT / "src"), str(ROOT)]
@@ -296,14 +289,11 @@ from sys import dont_write_bytecode
 from deploy_vii.runtime import ocr_environment as m
 print(json.dumps([m.__file__, dont_write_bytecode, str(m.settings_from_environment().pdftoppm)]))
 """
-    result = _run([sys.executable, "-c", code], cwd=shadow, env=env)
-    result.check_returncode()
+    result = _run([sys.executable, "-c", code], cwd=shadow, env=env, check=True)
     module = ROOT / RUNTIME / "ocr_environment.py"
     assert json.loads(result.stdout) == [str(module), True, str(pdftoppm)]
     assert not list(shadow.rglob("__pycache__"))
 
-
-def test_ocr_environment_rejects_relative_paths() -> None:
     assert settings_from_environment({}) == OcrSettings(None, None, None)
     with pytest.raises(ValueError, match="OCR paths"):
         settings_from_environment({OCR_ENVIRONMENT["tesseract"]: "tesseract.exe"})

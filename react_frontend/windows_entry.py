@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
@@ -98,13 +100,14 @@ def require_ui(root: Path) -> None:
 def set_child_environment(root: Path, ocr: dict[str, str]) -> None:
     from deploy_vii.runtime.ocr_environment import OCR_ENVIRONMENT
 
+    for name in tuple(os.environ):
+        if name.upper().startswith("PYTHON"):
+            del os.environ[name]
     # runs.child_environment prepends its own selected src folder.
     os.environ["PYTHONPATH"] = str(root)
     os.environ["PYTHONSAFEPATH"] = "1"
     os.environ["PYTHONNOUSERSITE"] = "1"
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-    for name in ("PYTHONHOME", "PYTHONPLATLIBDIR", "PYTHONINSPECT"):
-        os.environ.pop(name, None)
     for key, name in OCR_ENVIRONMENT.items():
         if key in ocr:
             os.environ[name] = ocr[key]
@@ -112,15 +115,28 @@ def set_child_environment(root: Path, ocr: dict[str, str]) -> None:
             os.environ.pop(name, None)
 
 
+def _require_free_port(port: int) -> None:
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", port))
+    except OSError as error:
+        busy = "Credit OS may already be open. Use the open window, or close it and start again."
+        raise StartRefused(busy) from error
+
+
 def _serve(root: Path, settings: _Settings) -> None:
     from sqlite3 import Error as SqliteError
 
-    from react_frontend import serve
+    from react_frontend import _server_settings, serve
     from react_frontend.__main__ import _seat_models
 
+    accounts_dir = Path(settings["accounts_directory"])
+    port = settings.get("port", 8765)
     copilot_preflight = settings.get("copilot_preflight", False)
+    _require_free_port(port)
     set_child_environment(root, settings.get("ocr", {}))
     try:
+        _server_settings(os.environ, accounts_dir, None, sign_in=True)
         models = _seat_models() if copilot_preflight else {}
         if copilot_preflight and not models:
             notice = "Copilot could not be verified. Offline review is available without Submit."
@@ -128,9 +144,9 @@ def _serve(root: Path, settings: _Settings) -> None:
         serve(
             Path(settings["workspace_root"]),
             web=root / "web/dist",
-            port=settings.get("port", 8765),
+            port=port,
             copilot_models=models,
-            accounts_dir=Path(settings["accounts_directory"]),
+            accounts_dir=accounts_dir,
             sign_in=True,
             offline_start=not copilot_preflight,
         )
@@ -158,6 +174,8 @@ def main() -> int:
         _serve(root, launch["settings"])
     except StartRefused as error:
         print(error)
+        if error.__cause__ is not None:
+            traceback.print_exception(error.__cause__, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 0

@@ -1,16 +1,14 @@
 """Stable, standard-library entry installed beside the installation settings.
 
-The installation's active-pair.json is a UTF-8 JSON object with exactly these unique members:
+The updater publishes active-pair.json after verification and compatibility checks.
+Its UTF-8 JSON object has exactly these unique members:
 - version: integer ACTIVE_PAIR_VERSION.
-- release_folder: one directory name under the installation's releases directory.
-  Use ASCII letters, digits, spaces, underscores, hyphens and dots, starting with a letter
-  or digit and ending with neither a space nor a dot.
+- release_folder: a directory name under releases, using ASCII letters, digits, spaces,
+  underscores, hyphens and dots. It starts with a letter or digit and ends without a space or dot.
 - source_revision: full Git revision, 40 lowercase hexadecimal characters.
 - archive_sha256: verified release archive digest, 64 lowercase hexadecimal characters.
-- runtime_identity: S1 canonical runtime manifest identity, 64 lowercase hexadecimal characters.
-- interpreter: absolute path to the managed interpreter named by python-path.txt.
-
-The updater publishes the marker after verification and compatibility checks.
+- runtime_identity: S1 canonical runtime manifest identity, 64 lowercase hex characters.
+- interpreter: absolute path to the managed interpreter in python-path.txt.
 """
 
 from __future__ import annotations
@@ -20,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from typing import cast
 
@@ -47,7 +46,7 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _read_object(path: Path, refusal: str) -> dict[str, object]:
     try:
-        data: object = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        data: object = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=_unique)
     except (OSError, ValueError, RecursionError) as error:
         raise StartRefused(refusal) from error
     if isinstance(data, dict):
@@ -109,7 +108,7 @@ def read_pair(home: Path) -> dict[str, object]:
 
 def _interpreter(home: Path, marker: dict[str, object]) -> Path:
     try:
-        lines = (home / "python-path.txt").read_text(encoding="utf-8").splitlines()
+        lines = (home / "python-path.txt").read_text(encoding="utf-8-sig").splitlines()
     except (OSError, ValueError) as error:
         raise StartRefused(_INTERPRETER) from error
     configured = _absolute_path(lines[0]) if len(lines) == 1 else None
@@ -150,6 +149,8 @@ def main() -> int:
         )
     except StartRefused as error:
         print(error)
+        if error.__cause__ is not None:
+            traceback.print_exception(error.__cause__, file=sys.stderr)
         return 2
     except OSError:
         print("The release entry could not start. Ask the maintainer to check the managed Python.")
