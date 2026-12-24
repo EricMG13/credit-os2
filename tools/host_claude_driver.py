@@ -78,7 +78,12 @@ def _tool_path(value: object, bundle: Path, *, glob_base: Path | None = None) ->
     if re.match(r"(?i)^(?:~|//|file://|\s|[a-z]:)", value) or "\\" in value:
         raise host.OutsideBundle(f"Claude file tool named a non-local path: {value}")
     if glob_base is not None:
-        value = PLAIN_BRACES.sub("x", value)
+        # Only the part beneath the bundle: braces above it stay and are refused.
+        root = f"{bundle}/"
+        if not value.startswith("/"):
+            value = PLAIN_BRACES.sub("x", value)
+        elif value.startswith(root):
+            value = root + PLAIN_BRACES.sub("x", value[len(root) :])
     if glob_base is not None and re.search(r"(?:^|[/,])\.\.(?:$|[/,])|[{}\[\]]", value):
         raise host.OutsideBundle(f"Claude glob parent path outside the bundle: {value}")
     return host._bundle_path((glob_base or bundle) / value, bundle)
