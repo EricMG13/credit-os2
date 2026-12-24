@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess  # nosec B404
 import sys
-from collections.abc import Sequence
+from collections.abc import Hashable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -631,9 +631,11 @@ def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     assert job["timeout-minutes"] == 45
     assert job["strategy"]["fail-fast"] is False
     matrix = job["strategy"]["matrix"]
+    assert "include" not in matrix
+    # pull requests prove Chrome only; the merge queue and dispatch add Edge
     assert matrix["browser"] == (
-        "${{ fromJSON(github.event_name == 'pull_request' && "
-        '\'["chrome"]\' || \'["chrome","msedge"]\') }}'
+        "${{ fromJSON(github.event_name == 'pull_request' && '[\"chrome\"]' "
+        '|| \'["chrome","msedge"]\') }}'
     )
     assert matrix["shard"] == [1, 2, 3, 4]
     assert "continue-on-error" not in job
@@ -646,13 +648,18 @@ def test_the_browser_proofs_run_one_browser_per_job_under_the_same_limit():
     assert len(proofs) == 3  # connected application, Credit Snapshot and development dashboard
     for step in proofs:
         assert step["env"]["CREDIT_OS_PROOF_BROWSER"] == "${{ matrix.browser }}"
+    (connected,) = [s for s in proofs if "run proof:connected" in s.get("run", "")]
+    assert connected["env"]["CREDIT_OS_PROOF_SHARD"] == "${{ matrix.shard }}/4"
+    (snapshot,) = [s for s in proofs if "run proof:snapshot" in s.get("run", "")]
+    assert snapshot.get("if") == "matrix.shard == 1 && steps.browser.outputs.connected == 'true'"
+    (dashboard,) = [s for s in proofs if "dev-dashboard-proof.mjs" in s.get("run", "")]
+    assert dashboard.get("if") == "matrix.shard == 1 && steps.browser.outputs.dashboard == 'true'"
     (front,) = [s for s in job["steps"] if "run proof:front" in s.get("run", "")]
     assert "--channel ${{ matrix.browser }}" in front["run"]
     assert front.get("if") == "matrix.shard == 1 && steps.browser.outputs.connected == 'true'"
     (upload,) = [s for s in job["steps"] if "actions/upload-artifact@" in s.get("uses", "")]
-    assert (
-        upload["with"]["name"]
-        == "connected-browser-proof-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.sha }}"
+    assert upload["with"]["name"] == (
+        "connected-browser-proof-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.sha }}"
     )
 
 
@@ -676,3 +683,243 @@ def test_a_browser_job_that_does_not_succeed_fails_the_connected_application_che
     gate = aggregator["steps"][0]
     assert "if" not in gate and "continue-on-error" not in gate
     assert gate["run"].rstrip().endswith('[[ "$CHECKS" == "success" && "$SHARDS" == "success" ]]')
+
+
+CHECKS_WORKFLOW = ROOT / ".github/workflows/checks.yml"
+
+
+def _trigger_names(triggers: object) -> set[str]:
+    if isinstance(triggers, str):
+        return {triggers}
+    if isinstance(triggers, list):
+        names = [item for item in triggers if isinstance(item, str)]
+        assert len(names) == len(triggers), triggers
+        return set(names)
+    if isinstance(triggers, dict):
+        names = [key for key in triggers if isinstance(key, str)]
+        assert len(names) == len(triggers), triggers
+        return set(names)
+    raise AssertionError(f"unexpected workflow triggers: {triggers!r}")
+
+
+def _walk_strings(node: object) -> Iterator[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk_strings(item)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from _walk_strings(key)
+            yield from _walk_strings(value)
+
+
+def _job_strings(jobs: dict[object, object], expected: str) -> Iterator[str]:
+    for job_name, job_def in jobs.items():
+        yield from _walk_strings(job_name)
+        if not isinstance(job_def, dict):
+            yield from _walk_strings(job_def)
+            continue
+        for field, value in job_def.items():
+            yield from _walk_strings(field)
+            if field == "runs-on" and value == expected:
+                continue
+            yield from _walk_strings(value)
+
+
+def _strings_without_allowed_runs_on(doc: dict[object, object], expected: str) -> Iterator[str]:
+    for key, value in doc.items():
+        yield from _walk_strings(key)
+        if key == "jobs" and isinstance(value, dict):
+            yield from _job_strings(value, expected)
+        else:
+            yield from _walk_strings(value)
+
+
+def test_the_runner_override_is_an_allowlist_that_excludes_fork_code() -> None:
+    """vars.CI_RUNNER (possibly self-hosted) is read only for workflow_dispatch and same-repository
+    pull requests. merge_group (a queue branch can hold a fork PR's code) and any other event,
+    pull_request_target included, run on a hosted runner."""
+    expected = (
+        "${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' "
+        "&& github.event.pull_request.head.repo.full_name == github.repository)) "
+        "&& vars.CI_RUNNER || 'ubuntu-latest' }}"
+    )
+    doc = yaml.safe_load(CHECKS_WORKFLOW.read_text())
+    assert isinstance(doc, dict)
+    triggers = doc.get("on", doc.get(True))
+    trigger_names = _trigger_names(triggers)
+    assert trigger_names
+    assert trigger_names <= {"pull_request", "merge_group", "workflow_dispatch"}, trigger_names
+    assert "jobs" in doc
+    jobs = doc["jobs"]
+    assert isinstance(jobs, dict) and jobs
+    runs_on_values: list[object] = []
+    for name, job in jobs.items():
+        assert isinstance(job, dict), name
+        runs_on = job.get("runs-on")
+        assert runs_on in (expected, "ubuntu-latest"), (name, runs_on)
+        runs_on_values.append(runs_on)
+    assert expected in runs_on_values
+    for text in _strings_without_allowed_runs_on(doc, expected):
+        assert "ci_runner" not in text.lower(), text
+
+
+WORKFLOWS_DIR = ROOT / ".github/workflows"
+
+
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    def construct_mapping(
+        self,
+        node: yaml.MappingNode,
+        deep: bool = False,
+    ) -> dict[object, object]:
+        self.flatten_mapping(node)
+        seen: set[object] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            assert isinstance(key, Hashable), f"unhashable YAML key: {key!r}"
+            assert key not in seen, f"duplicate YAML key: {key!r}"
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _load_workflow_yaml(path: Path) -> dict[object, object]:
+    loader = _UniqueKeySafeLoader(path.read_text(encoding="utf-8"))
+    try:
+        doc = loader.get_single_data()
+    finally:
+        loader.dispose()
+    assert isinstance(doc, dict), path.name
+    return doc
+
+
+def _workflow_triggers(doc: dict[object, object], label: str = "workflow") -> object:
+    on_keys = [key for key in doc if key is True or (isinstance(key, str) and key.lower() == "on")]
+    assert len(on_keys) == 1, (label, on_keys)
+    assert on_keys[0] in ("on", True), (label, on_keys[0])
+    return doc[on_keys[0]]
+
+
+def _lower_keys(mapping: dict[object, object], label: str) -> dict[str, object]:
+    lowered: dict[str, object] = {}
+    for key, value in mapping.items():
+        assert isinstance(key, str), (label, key)
+        low = key.lower()
+        assert low not in lowered, (label, key)
+        lowered[low] = value
+    return lowered
+
+
+def _lower_workflow_keys(doc: dict[object, object], label: str) -> dict[str, object]:
+    _workflow_triggers(doc, label)
+    normalized = {("on" if key is True else key): value for key, value in doc.items()}
+    return _lower_keys(normalized, label)
+
+
+def _assert_job_permissions(
+    workflow_name: str,
+    job_name: str,
+    job: dict[str, object],
+) -> None:
+    if "permissions" not in job:
+        return
+    raw_perms = job["permissions"]
+    context = (workflow_name, job_name, raw_perms)
+    assert isinstance(raw_perms, dict), context
+    job_perms = _lower_keys(raw_perms, f"{workflow_name}:{job_name}:permissions")
+    assert all(value == "read" for value in job_perms.values()), context
+    assert workflow_name not in {"checks.yml", "weekly-tests.yml"}, context
+    if workflow_name == "fast-tests.yml" or (
+        workflow_name == "iq-tests.yml" and job_name == "preflight"
+    ):
+        assert job_name == "preflight", context
+        assert job_perms == {"contents": "read", "pull-requests": "read"}, context
+        assert raw_perms == {"contents": "read", "pull-requests": "read"}, context
+        if workflow_name == "iq-tests.yml":
+            assert job.get("if") == "github.event_name == 'workflow_dispatch'", context
+            assert job.get("runs-on") == "ubuntu-latest", context
+    else:
+        assert job_perms in ({"contents": "read"}, {}), context
+        assert raw_perms in ({"contents": "read"}, {}), context
+
+
+def _assert_job_checkouts(workflow_name: str, job_name: str, job: dict[str, object]) -> None:
+    steps = job.get("steps")
+    if steps is None:
+        return
+    assert isinstance(steps, list), (workflow_name, job_name, steps)
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        step_lower = _lower_keys(step, f"{workflow_name}:{job_name}:step")
+        uses = step_lower.get("uses", "")
+        if not str(uses).strip().lower().startswith("actions/checkout"):
+            continue
+        step_with = step_lower.get("with")
+        context = (workflow_name, job_name, step)
+        assert isinstance(step_with, dict), context
+        step_with_lower = _lower_keys(step_with, f"{workflow_name}:{job_name}:checkout.with")
+        assert step_with_lower.get("persist-credentials") is False, context
+
+
+def _workflow_paths() -> list[Path]:
+    paths = sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
+    assert paths
+    assert {"checks.yml", "weekly-tests.yml", "fast-tests.yml"} <= {p.name for p in paths}
+    return paths
+
+
+def test_workflows_declare_least_privilege_permissions_and_no_persisted_credentials() -> None:
+    for path in _workflow_paths():
+        doc = _load_workflow_yaml(path)
+        assert _trigger_names(_workflow_triggers(doc, path.name)), path.name
+        doc_lower = _lower_workflow_keys(doc, path.name)
+        perms = doc_lower.get("permissions")
+        assert perms == {"contents": "read"}, (path.name, perms)
+        assert doc.get("permissions") == {"contents": "read"}, (path.name, doc.get("permissions"))
+        jobs = doc_lower.get("jobs")
+        assert isinstance(jobs, dict) and jobs, path.name
+        _lower_keys(jobs, f"{path.name}:jobs")
+        for job_name, job in jobs.items():
+            assert isinstance(job_name, str), (path.name, job_name)
+            assert isinstance(job, dict), (path.name, job_name)
+            job_lower = _lower_keys(job, f"{path.name}:{job_name}")
+            _assert_job_permissions(path.name, job_name, job_lower)
+            _assert_job_checkouts(path.name, job_name, job_lower)
+
+
+def _check_fast_tests_workflow(path: Path, expected: str) -> None:
+    doc = _load_workflow_yaml(path)
+    assert _trigger_names(_workflow_triggers(doc, path.name)) == {"workflow_dispatch"}
+    doc_lower = _lower_workflow_keys(doc, path.name)
+    jobs = doc_lower.get("jobs")
+    assert isinstance(jobs, dict) and jobs
+    _lower_keys(jobs, f"{path.name}:jobs")
+    assert {"preflight", "shard", "fast-tests"} <= set(jobs)
+    normalized_jobs: dict[object, object] = {}
+    for name, job in jobs.items():
+        assert isinstance(name, str), name
+        assert isinstance(job, dict), name
+        job_lower = _lower_keys(job, f"{path.name}:{name}")
+        expected_runner = expected if name == "shard" else "ubuntu-latest"
+        assert job_lower.get("runs-on") == expected_runner, (name, job_lower.get("runs-on"))
+        assert job.get("runs-on") == expected_runner, (name, job.get("runs-on"))
+        normalized_jobs[name] = job_lower
+    normalized_doc: dict[object, object] = {**doc_lower, "jobs": normalized_jobs}
+    for text in _strings_without_allowed_runs_on(normalized_doc, expected):
+        assert "fast_tests_runner" not in text.lower(), text
+
+
+def test_fast_tests_runner_override_is_restricted_to_workflow_dispatch() -> None:
+    expected = (
+        "${{ github.event_name == 'workflow_dispatch' && vars.FAST_TESTS_RUNNER "
+        "|| 'ubuntu-latest' }}"
+    )
+    for path in _workflow_paths():
+        if path.name == "fast-tests.yml":
+            _check_fast_tests_workflow(path, expected)
+            continue
+        doc = _load_workflow_yaml(path)
+        for text in _walk_strings(doc):
+            assert "fast_tests_runner" not in text.lower(), (path.name, text)

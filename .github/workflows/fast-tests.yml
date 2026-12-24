@@ -72,7 +72,7 @@ jobs:
   shard:
     name: fast tests shard ${{ matrix.shard }}
     needs: [preflight]
-    runs-on: ${{ vars.FAST_TESTS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && vars.FAST_TESTS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false

@@ -339,6 +339,9 @@ def _is_period_label(label: str) -> bool:
     )
 
 
+is_period_label = _is_period_label
+
+
 def _is_header(line: str) -> bool:
     return len(_YEAR.findall(line)) >= 2 or bool(_MONTHS.intersection(_WORD.findall(line)))
 

@@ -19,6 +19,7 @@ from pypdf.generic import (
     NumberObject,
 )
 
+from deploy_vii.pdf_text import pypdf_reader_context
 from deploy_vii.preparation import APPENDED, _has_form_xobject, pdf_content, pdf_page_text
 from deploy_workflow.model import handoff
 from deploy_workflow.owners import cpos_launch
@@ -121,7 +122,8 @@ def test_plain_page_without_xobjects_runs_single_extract_pass(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     raw = _make_pdf([_text_stream("Page heading 2026")])
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     assert _has_form_xobject(page) is False
 
     calls: list[dict[str, Any]] = []
@@ -144,7 +146,8 @@ def test_direct_form_xobject_triggers_two_pass_and_appends_text() -> None:
         [b"BT /F1 12 Tf 72 700 Td (Page heading 2026) Tj ET q /Fm0 Do Q"],
         with_form=True,
     )
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     assert _has_form_xobject(page) is True
     result = pdf_content(raw)
     assert "Page heading 2026" in result.spans[0].text
@@ -158,7 +161,8 @@ def test_inherited_resources_with_form_xobject_is_detected_and_preserved() -> No
         with_form=True,
         inherit_resources=True,
     )
-    reader = PdfReader(io.BytesIO(raw))
+    with pypdf_reader_context():
+        reader = PdfReader(io.BytesIO(raw))
     # In the PDF page tree itself, /Resources sits on /Pages, not on the /Page object.
     page_ref = reader.root_object["/Pages"].get_object()["/Kids"][0]
     raw_page_obj = page_ref.get_object()
@@ -177,7 +181,8 @@ def test_image_xobject_only_returns_false_and_skips_second_pass(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     raw = _make_pdf([_text_stream("Image caption 2026")], with_image_only=True)
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     assert _has_form_xobject(page) is False
 
     calls: list[dict[str, Any]] = []

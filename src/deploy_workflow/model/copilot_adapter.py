@@ -1690,7 +1690,10 @@ def _timeout_usages(
     if len(usage_indices) > 1:
         return _summed_usages(records)
     data = records[usage_indices[0]]["data"]
-    if data.get("aiCreditsStatus", "complete") != "complete":
+    if (
+        data.get("aiCreditsStatus", "complete") != "complete"
+        or data.get("finishReason") in _TOOL_FINISH
+    ):
         return None
     try:
         counts = _usage(data)
@@ -1762,7 +1765,7 @@ def _timeout_compaction_usages(
             return None  # only the first completion per attempt reaches the ledger
         del by_index[matches[0]]  # this charge is already on the compaction completion
     if not by_index:
-        return Usage(), Decimal(0)
+        return None  # D1562: no usage of its own arrived; unknown, hold kept
     if records[next(reversed(by_index))]["data"].get("finishReason") in _TOOL_FINISH:
         # A completed call can use the normal compaction accounting for the tool turn.
         compacted = _compaction_turn(records, model) if completed else None

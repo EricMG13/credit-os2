@@ -13,6 +13,7 @@ from pypdf.generic import (
 )
 
 from deploy_vii import preparation
+from deploy_vii.pdf_text import pypdf_reader_context
 from deploy_vii.preparation import APPENDED, PLAIN_ONLY, pdf_content
 from deploy_workflow.model import handoff
 
@@ -84,11 +85,12 @@ def test_b_form_only_page_read_in_reading_order(no_ocr: None) -> None:
 
 def test_c_page_without_form_is_byte_identical_to_layout(no_ocr: None) -> None:
     raw = make(NO_FORM)
-    layout = (
-        PdfReader(io.BytesIO(raw))
-        .pages[0]
-        .extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
-    )
+    with pypdf_reader_context():
+        layout = (
+            PdfReader(io.BytesIO(raw))
+            .pages[0]
+            .extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
+        )
     result = pdf_content(raw)
     assert result.spans[0].text == layout
     assert result.coverage[0].limitation is None
@@ -101,7 +103,8 @@ def test_d_handoff_pages_keep_form_text() -> None:
 def make_form(page_content: bytes, form_content: bytes) -> bytes:
     """Same build as `make`, with the form's content set by the caller."""
     raw = make(page_content)
-    reader = PdfReader(io.BytesIO(raw))
+    with pypdf_reader_context():
+        reader = PdfReader(io.BytesIO(raw))
     page = reader.pages[0]
     form = page["/Resources"]["/XObject"]["/Fm0"].get_object()
     form.set_data(form_content)
@@ -114,7 +117,8 @@ def make_form(page_content: bytes, form_content: bytes) -> bytes:
 def test_e_plain_mode_split_number_on_page_without_form(no_ocr: None) -> None:
     """Plain mode reads `1 992` where layout reads `1992`; nothing was omitted, so keep layout."""
     raw = make(b"BT /F1 12 Tf 72 700 Td (1) Tj ET BT /F1 12 Tf 81 700 Td (992) Tj ET")
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     layout = page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False)
     assert "1992" in layout
     assert "1 992" in page.extract_text()  # the two modes tokenise differently here

@@ -17,7 +17,9 @@ import json
 import sys
 from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
+from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow.credit_os_catalogue import period_order
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners import cpos_launch
@@ -108,6 +110,9 @@ def check_handoffs(paths: list[Path]) -> int:
 
 
 def prepare_pathway(scratch: Path, pathway: str) -> tuple[Path, cpos_launch.Prepared]:
+    if pathway not in PATHWAY_CAP_USD:
+        raise ValueError(f"unknown pathway: {pathway}")
+    pathway_id = cast(PathwayId, pathway)
     work = scratch / pathway
     issuer = work / "issuer"
     (issuer / "filings").mkdir(parents=True, exist_ok=True)
@@ -118,7 +123,9 @@ def prepare_pathway(scratch: Path, pathway: str) -> tuple[Path, cpos_launch.Prep
     data["identity"].update(issuer_name=ISSUER, issuer_id="nbg")
     context = work / "context.json"
     context.write_text(json.dumps(data))
-    return work, cpos_launch.prepare(context, issuer, work / "out", config="sol-medium", cap="50")
+    config = "copilot-sol-medium" if pathway_id == "custom" else "sol-medium"
+    cap = cpos_launch.run_cap(pathway_id, None)
+    return work, cpos_launch.prepare(context, issuer, work / "out", config=config, cap=cap)
 
 
 def report_sizes(scratch: Path) -> None:

@@ -55,10 +55,23 @@ _SOURCE_SQL = (
 _STORY_SQL = "SELECT id, source_id, title, summary FROM stories WHERE id = ?"
 _URL_TAIL = r"[^\s<>\"')\]]+"
 _COMMON_TLDS = (
-    "com|net|org|edu|gov|int|io|co|ly|uk|de|fr|eu|ca|au|jp|cn|ch|nl|ie|be|es|se|dk|fi|ru|br|"
-    "info|biz|ai|tv|app|dev|news|xyz|online|site|tech|sg|hk|kr|ae|pl|at|lu|ky|bm|vg|gg|je|za|nz"
+    "agency|app|bank|biz|blog|cloud|club|com|dev|digital|edu|finance|financial|gov|info|insure|"
+    "int|link|london|markets|media|mil|net|news|nyc|onion|online|org|press|shop|site|tech|"
+    "ventures|xyz"
 )
-_LONG_TLDS = "|".join(t for t in _COMMON_TLDS.split("|") if len(t) > 2)
+# Lowercase-only 3+ letter TLDs whose words also appear in title-case/uppercase credit prose
+# (e.g. Acme.Inc/Sub, HY.CREDIT/IG, Q3.Report/2025, Co.LTD:1234).
+_LOWER_LONG_TLDS = (
+    "advisors|asset|bond|capital|company|consulting|corp|credit|data|docs|email|equity|exchange|"
+    "fund|funds|global|group|holdings|inc|internal|investments|law|legal|live|llc|loan|loans|"
+    "local|ltd|money|network|page|partners|pro|pub|report|securities|services|solutions|store|"
+    "systems|tax|wealth|wiki"
+)
+# A scheme-less host ends in any lowercase two-letter label (every ccTLD; uppercase two-letter
+# suffixes like SAP.DE/ADS.DE are exchange/entity prose), a lowercase prose-adjacent gTLD
+# (_LOWER_LONG_TLDS), or an unambiguous listed 3+ letter gTLD matched case-insensitively
+# (_COMMON_TLDS); unlisted labels like "net.debt/EBITDA" stay prose.
+_LOWER_TLDS = r"[a-z]{2}"
 _A_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOST_END = r"\.?(?=/[^\s/]|[?#][^\s]|:\d{1,5}(?!\d))"
 _BARE_TAIL = r"[A-Za-z0-9\-._~:/?#\[\]@!$&*+,;=%]*"
@@ -71,9 +84,9 @@ _BARE_HOST_RE = re.compile(
     rf"(?<![A-Za-z0-9@.:/\\_-])(?:"
     # IPv4 host followed by a port or a path
     rf"(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?=:\d{{1,5}}(?!\d)|/[A-Za-z_~%])"
-    # any lowercase TLD, punycode, 3+ letter TLD in any case, CO.UK style
-    rf"|(?:{_A_LABEL}\.)+(?:[a-z]{{2,63}}|(?i:xn--[a-z0-9-]+)|(?i:{_LONG_TLDS})"
-    rf"|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})){_HOST_END}"
+    # lowercase 2-letter or prose-adjacent TLD, punycode, any-case unambiguous TLD, CO.UK style
+    rf"|(?:{_A_LABEL}\.)+(?:{_LOWER_TLDS}|{_LOWER_LONG_TLDS}|(?i:xn--[a-z0-9-]+)"
+    rf"|(?i:{_COMMON_TLDS})|(?i:co|com|org|ac|gov|net|edu)\.(?i:[a-z]{{2}})){_HOST_END}"
     # any-case 2-letter TLD only with a port (RIC suffixes are upper-case)
     rf"|(?:{_A_LABEL}\.)+(?i:[a-z]{{2}})\.?(?=:\d{{2,5}}(?!\d))"
     rf"){_BARE_TAIL}"
@@ -232,7 +245,8 @@ def _store_id(conn: sqlite3.Connection) -> str | None:
 
 
 def _drop_bare_hosts(text: str) -> str:
-    """Remove scheme-less hosts (any TLD in lowercase, any-case .COM, host:port, IPv4, punycode).
+    """Remove scheme-less hosts (lowercase 2-letter or prose-adjacent TLD, any-case unambiguous
+    listed or CO.UK TLD, host:port, IPv4, punycode).
 
     Fullwidth and ideographic dots are read as ASCII through leak_guard's normaliser, one
     character at a time so spans stay aligned with the original text. Labels and tails are
