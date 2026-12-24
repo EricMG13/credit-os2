@@ -2269,11 +2269,11 @@ def test_gemini_usage_proof_failure_refuses_before_launch(
     assert [json.loads(line) for line in case.log.read_text().splitlines()] == [["usage", "--json"]]
 
 
-def test_claude_client_message_unchanged_for_gemini_neighbours(gemini_case, monkeypatch, capsys):
+def test_claude_rejects_unversioned_model_before_launch(gemini_case, monkeypatch, capsys):
     route = {"model": "claude-x", "effort": "high"}
     case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
-    assert_gemini_refused(case, rc, err, "Claude effort identity is not exposed by its local CLI")
+    assert_gemini_refused(case, rc, err, "Claude review requires an exact versioned model ID")
     assert not case.log.exists()
 
 
@@ -3051,15 +3051,16 @@ def test_gemini_review_that_moves_head_fails(gemini_case, monkeypatch, capsys, t
     assert (payload["route_verified"], payload["observed_model"]) == (False, None)
 
 
-def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path):
-    route = {"model": "claude-opus-5-5", "effort": "high"}
-    case = gemini_case(route, client="claude")
+def _write_claude_fixture(tmp_path, scenario):
     marker = tmp_path / "received-prompt"
     cli = tmp_path / "bin" / "claude"
     cli.write_text(
         f"#!{sys.executable}\n"
-        "import json, sys\n"
+        "import json, os, sys\n"
         "from pathlib import Path\n"
+        f"scenario = {scenario!r}\n"
+        "assert 'ANTHROPIC_API_KEY' not in os.environ\n"
+        "assert 'GITHUB_TOKEN' not in os.environ\n"
         "def send(data):\n"
         "    print(json.dumps(data), flush=True)\n"
         "if sys.argv[1:] == ['auth', 'status', '--json']:\n"
@@ -3072,11 +3073,16 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
         " subscriptionType='Claude Max'))),\n"
         "    ('get_settings', dict(applied=dict(model='claude-opus-5-5', effort='high',"
         " apiProvider='firstParty', ultracode=False), effective=dict(disableAllHooks=True,"
-        " autoContinueAtUsageLimit=False, fastMode=False))),\n"
-        "    ('get_usage', dict(extra_usage=dict(is_enabled=False))),\n"
+        " autoContinueAtUsageLimit=False, fastMode=False, autoMemoryEnabled=False))),\n"
+        "    ('get_usage', dict(rate_limits_available=True,"
+        " rate_limits=dict(extra_usage=dict(is_enabled=scenario == 'credits')))),\n"
         "]:\n"
         "    request = json.loads(sys.stdin.readline())\n"
         "    assert request['request']['subtype'] == expected\n"
+        "    if expected == 'get_settings' and scenario == 'missing-effort':\n"
+        "        del payload['applied']['effort']\n"
+        "    if expected == 'initialize' and scenario == 'fast':\n"
+        "        payload['fast_mode_state'] = 'on'\n"
         "    send(dict(type='control_response', response=dict(subtype='success',"
         " request_id=request['request_id'], response=payload)))\n"
         "user = json.loads(sys.stdin.readline())\n"
@@ -3084,13 +3090,21 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
         "send(dict(type='system', subtype='init', model='claude-opus-5-5',"
         " apiKeySource='none', tools=[], mcp_servers=[], fast_mode_state='off', session_id='s'))\n"
         "send(dict(type='assistant', session_id='s',"
-        " message=dict(model='claude-opus-5-5', content=[])))\n"
+        " message=dict(model='claude-opus-5-6' if scenario == 'reroute' else 'claude-opus-5-5',"
+        " content=[])))\n"
         "send(dict(type='result', subtype='success', is_error=False, fast_mode_state='off',"
         " result='Independent review', session_id='s',"
         " modelUsage={'claude-opus-5-5': {}}, usage={'input_tokens': 1}))\n"
     )
     cli.chmod(0o755)
+    return marker
 
+
+def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path):
+    case = gemini_case({"model": "claude-opus-5-5", "effort": "high"}, client="claude")
+    marker = _write_claude_fixture(tmp_path, "success")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-not-a-credential")
+    monkeypatch.setenv("GITHUB_TOKEN", "fixture-not-a-credential")
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 0, err
     assert "approved fixture" in marker.read_text()
@@ -3103,4 +3117,16 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
         result = db.execute("SELECT result FROM events WHERE id='observed:a1'").fetchone()
         assert result is not None
         assert json.loads(result[0])["observed_effort"] == "high"
+        assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)
+
+
+@pytest.mark.parametrize("scenario", ["missing-effort", "fast", "credits", "reroute"])
+def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_path, scenario):
+    case = gemini_case({"model": "claude-opus-5-5", "effort": "high"}, client="claude")
+    marker = _write_claude_fixture(tmp_path, scenario)
+    rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
+    assert rc == 125, err
+    assert marker.exists() is (scenario == "reroute")
+    assert json.loads(case.stdout)["final_text"] == ""
+    with sqlite3.connect(case.db) as db:
         assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)

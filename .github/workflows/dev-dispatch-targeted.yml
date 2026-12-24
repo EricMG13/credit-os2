@@ -1,6 +1,14 @@
 name: Development dispatch targeted
 
 on:
+  pull_request:
+    paths:
+      - "tools/dev_dispatch.py"
+      - "tools/dev_ledger.py"
+      - "tools/dev_codespace.py"
+      - "tests/test_dev_dispatch*.py"
+      - "tests/test_dev_ledger.py"
+      - ".github/workflows/dev-dispatch-targeted.yml"
   push:
     branches: [fix/dev-claude-cli-attestation]
 
@@ -30,3 +38,6 @@ jobs:
         run: |
           base=$(git merge-base origin/main HEAD)
           uv run --no-sync python tools/quality_gate.py --checks code --base "$base"
+      - name: Show formatting changes if the quality gate fails
+        if: failure()
+        run: uv run --no-sync ruff format --diff tools/dev_dispatch.py tests/test_dev_dispatch.py
