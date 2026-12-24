@@ -2414,13 +2414,19 @@ def _run_admitted_claude(
     except (OSError, ValueError, TypeError, AttributeError):
         # CLI responses and errors may contain private account or workspace data.
         result["error"], code = "Claude review failed attestation, execution or isolation", 125
-    reaped = result.pop("process_reaped", True)
-    if not reaped:
-        result["cleanup_error"] = "Claude process exit was not confirmed"
+    if not result.pop("process_reaped", True):
+        _report_unconfirmed_claude_exit(db, context.args)
     if code:
         result.update(model=None, effort=None, final_text="")
     outcome = DispatchOutcome(result, code, round(time.monotonic() - start, 3))
-    return finish_dispatch(db, context, selected, outcome, settle=reaped)
+    return finish_dispatch(db, context, selected, outcome)
+
+
+def _report_unconfirmed_claude_exit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    # A worker-result event would let recovery settle an attempt whose exit is still unknown.
+    with db:
+        event(db, args.run, f"cleanup:{args.attempt}", "worker-cleanup-unconfirmed", {})
+    raise ValueError("Claude process exit was not confirmed; attempt remains active")
 
 
 def _run_local_dispatch(

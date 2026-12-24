@@ -3142,3 +3142,27 @@ def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_
     assert json.loads(case.stdout)["final_text"] == ""
     with sqlite3.connect(case.db) as db:
         assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)
+
+
+def test_claude_unconfirmed_exit_stays_active(gemini_case, monkeypatch, capsys, tmp_path):
+    from argparse import Namespace
+
+    from tools import dev_dispatch, dev_ledger
+
+    route = {"model": "claude-opus-5-5", "effort": "high"}
+    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
+    _write_claude_fixture(tmp_path, "success")
+    cleanup = dev_dispatch._kill_group
+
+    def report_unconfirmed(process):
+        cleanup(process)
+        raise OSError("synthetic unconfirmed exit")
+
+    monkeypatch.setattr(dev_dispatch, "_kill_group", report_unconfirmed)
+    rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
+    assert rc == 2
+    assert "attempt remains active" in err
+    assert case.stdout == ""
+    with closing_db(case.db) as db:
+        dev_ledger.recover_run(db, Namespace(run="run"))
+        assert db.execute("SELECT state FROM attempts").fetchone() == ("active",)
