@@ -9,8 +9,6 @@ on:
       - "tests/test_dev_dispatch*.py"
       - "tests/test_dev_ledger.py"
       - ".github/workflows/dev-dispatch-targeted.yml"
-  push:
-    branches: [fix/dev-claude-cli-attestation]
 
 permissions:
   contents: read

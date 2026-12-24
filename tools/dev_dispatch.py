@@ -2231,18 +2231,26 @@ def _claude_attest(stream: _ClaudeStream, model: str, effort: str) -> dict[str, 
         raise ClaudeRefused("Claude session lacks subscription or standard-speed evidence")
     _claude_applied(stream, model, effort)
     usage = stream.control("get_usage")
-    limits = usage.get("rate_limits", {})
-    if (
-        usage.get("rate_limits_available") is not True
-        or limits.get("extra_usage", {}).get("is_enabled") is not False
-    ):
+    limits = usage.get("rate_limits")
+    if usage.get("rate_limits_available") is not True or not isinstance(limits, dict):
+        raise ClaudeRefused("Claude did not report subscription limits and usage-credit state")
+    credits = limits.get("extra_usage")
+    if not isinstance(credits, dict) or credits.get("is_enabled") is not False:
         raise ClaudeRefused("Claude account must report usage credits disabled before dispatch")
+    return _claude_usage_windows(limits)
+
+
+def _claude_usage_windows(limits: dict[str, Any]) -> dict[str, float]:
+    names = ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet")
+    windows = {key: limits.get(key) for key in names}
+    if isinstance(scoped := limits.get("model_scoped"), list):
+        windows.update({f"model_{index}": window for index, window in enumerate(scoped[:32])})
     return {
-        key: limits[key]["utilization"]
-        for key in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet")
-        if isinstance(limits.get(key), dict)
-        and type(limits[key].get("utilization")) in (int, float)
-        and 0 <= limits[key]["utilization"] <= 100
+        key: window["utilization"]
+        for key, window in windows.items()
+        if isinstance(window, dict)
+        and type(window.get("utilization")) in (int, float)
+        and 0 <= window["utilization"] <= 100
     }
 
 

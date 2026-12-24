@@ -3082,6 +3082,10 @@ def _write_claude_fixture(tmp_path, scenario):
         "    assert request['request']['subtype'] == expected\n"
         "    if expected == 'get_settings' and scenario == 'missing-effort':\n"
         "        del payload['applied']['effort']\n"
+        "    if expected == 'get_usage' and scenario == 'unknown-credits':\n"
+        "        payload['rate_limits'] = None\n"
+        "    if expected == 'get_usage' and scenario == 'low-quota':\n"
+        "        payload['rate_limits']['model_scoped'] = [dict(utilization=95)]\n"
         "    if expected == 'initialize' and scenario == 'fast':\n"
         "        payload['fast_mode_state'] = 'on'\n"
         "    send(dict(type='control_response', response=dict(subtype='success',"
@@ -3125,7 +3129,8 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
 
 
 @pytest.mark.parametrize(
-    "scenario", ["missing-effort", "fast", "credits", "reroute", "fast-turn"]
+    "scenario",
+    ["missing-effort", "fast", "credits", "unknown-credits", "low-quota", "reroute", "fast-turn"],
 )
 def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_path, scenario):
     route = {"model": "claude-opus-5-5", "effort": "high"}
