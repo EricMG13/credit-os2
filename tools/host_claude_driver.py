@@ -217,6 +217,23 @@ def _token_count(usage: dict[str, object], key: str, *, default: int | None = No
     return count
 
 
+def _audit_system_event(event: dict[str, object], subtype: str, result: host.Telemetry) -> None:
+    if subtype == "api_retry":
+        result.reconnects += 1
+        return
+    if subtype != "thinking_tokens":
+        raise ValueError(f"unknown Claude event: system/{subtype}")
+    fields = {"type", "subtype", "estimated_tokens", "estimated_tokens_delta", "session_id", "uuid"}
+    if event.keys() != fields:
+        raise ValueError("Claude thinking_tokens event has unexpected or missing fields")
+    _token_count(event, "estimated_tokens")
+    _token_count(event, "estimated_tokens_delta")
+    for key in ("session_id", "uuid"):
+        identifier = event[key]
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError(f"invalid Claude thinking_tokens identifier: {key}")
+
+
 def _final_text(event: dict[str, object], result: host.Telemetry) -> str:
     if event.get("subtype") != "success" or event.get("is_error") is not False:
         raise ValueError(f"Claude result reported an error: {event.get('subtype')}")
@@ -266,8 +283,8 @@ def _scan_events(
                 _audit_message(event, bundle, result, kind)
             elif kind == "result":
                 answer = _final_text(event, result)
-            elif kind == "system" and subtype == "api_retry":
-                result.reconnects += 1
+            elif kind == "system":
+                _audit_system_event(event, subtype, result)
             elif kind != "rate_limit_event":
                 raise ValueError(f"unknown Claude event: {kind}/{subtype}")
     if result.exit_code or answer is None:
