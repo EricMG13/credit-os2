@@ -26,13 +26,15 @@ _ENV_KEY_NAMES = (
     "LANG LC_ALL LC_CTYPE TERM SYSTEMROOT APPDATA LOCALAPPDATA"
 )
 ENV_KEYS = _ENV_KEY_NAMES.split()
-CLI_TOOLS = ("Read", "Glob", "Grep", "Write")
+CLI_TOOLS = ("Read", "Glob", "Grep")
 DEFAULT_MODEL = "claude-opus-5-6"
 TRUNCATION_NOTICE = re.compile(
     r"(?im)(?:(?:^|\[)(?:tool )?(?:output|result) (?:was )?truncated\b"
     r"|<persisted-output>|\bpartial view\b)"
 )
-AUDITED_TOOLS = frozenset((*CLI_TOOLS, "Edit", "Bash"))
+AUDITED_TOOLS = frozenset((*CLI_TOOLS, "Write", "Edit", "Bash"))
+# Plain brace alternatives cannot form a separator or a parent segment, as `*` cannot.
+PLAIN_BRACES = re.compile(r"\{[A-Za-z0-9_*-]+(?:,[A-Za-z0-9_*-]+)+\}")
 
 
 def _model_arg(model: str) -> str:
@@ -75,6 +77,8 @@ def _tool_path(value: object, bundle: Path, *, glob_base: Path | None = None) ->
         raise ValueError("Claude file tool requires a valid path")
     if re.match(r"(?i)^(?:~|//|file://|\s|[a-z]:)", value) or "\\" in value:
         raise host.OutsideBundle(f"Claude file tool named a non-local path: {value}")
+    if glob_base is not None:
+        value = PLAIN_BRACES.sub("x", value)
     if glob_base is not None and re.search(r"(?:^|[/,])\.\.(?:$|[/,])|[{}\[\]]", value):
         raise host.OutsideBundle(f"Claude glob parent path outside the bundle: {value}")
     return host._bundle_path((glob_base or bundle) / value, bundle)
@@ -304,10 +308,9 @@ def _scan_events(
 def _prompt(module_retry: bool, truncated_retry: bool) -> bytes:
     prompt = host.PROMPT
     if module_retry:
-        prompt = (
-            host.RETRY_PROMPT
-            + "\nCorrect the answer without running a script. If Write is unavailable, "
-            "return the complete corrected Markdown as the final message."
+        prompt += (
+            "\nThis is a correction. This host cannot write files or run scripts: return the "
+            "complete corrected Markdown as your final message, not `Done.`"
         )
     prompt += (
         "\nRead the exact relative paths listed in REQUEST.md. Prefer direct reads. "
@@ -318,13 +321,10 @@ def _prompt(module_retry: bool, truncated_retry: bool) -> bytes:
     return prompt.encode("utf-8")
 
 
-def _answer_bytes(text: str, bundle: Path, module_retry: bool) -> tuple[bytes, str]:
-    if module_retry and (corrected := host._read_corrected_answer(bundle)) is not None:
-        data, source = corrected, "file"
-    else:
-        data, source = text.encode("utf-8"), "message"
-        if module_retry and text.strip().casefold() in {"done", "done."}:
-            raise ValueError(f"Claude retry acknowledged a missing {host.RETRY_ANSWER}")
+def _answer_bytes(text: str, module_retry: bool) -> tuple[bytes, str]:
+    data, source = text.encode("utf-8"), "message"
+    if module_retry and text.strip().casefold() in {"done", "done."}:
+        raise ValueError(f"Claude retry acknowledged a missing {host.RETRY_ANSWER}")
     if not data.decode("utf-8").strip():
         raise ValueError("Claude returned an empty answer")
     return data, source
@@ -365,14 +365,16 @@ class ClaudeDriver(host.Driver):
                 bundle.mkdir()
                 record["bundle_root"] = str(bundle)
                 host._clear_answer_partials(request.answer.parent)
-                host._build_bundle(request, self.pinned, bundle, self.sources_folder)
+                host._build_bundle(
+                    request, self.pinned, bundle, self.sources_folder, message_only=True
+                )
                 if started is None and not self._reserve(1)[0]:
                     raise ValueError("maximum Claude host calls reached")
                 events = self.logs / f"{name}.events.jsonl"
                 prompt = _prompt(request.attempt > 1, retry)
                 saved = self._claude_call(bundle, events, result, started or Event(), prompt)
                 answer = _scan_events(saved, bundle, result, retry=retry, model=self.route.model)
-                data, result.answer_source = _answer_bytes(answer, bundle, request.attempt > 1)
+                data, result.answer_source = _answer_bytes(answer, request.attempt > 1)
             with self._lock:
                 self._check_interrupted()
                 host._save_answer(request.answer, data)

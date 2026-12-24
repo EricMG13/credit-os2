@@ -3290,12 +3290,12 @@ def _scan_ocr_segment(
     index: KeyIndex,
     ocr_pages: Mapping[str, frozenset[int]],
     row_src: str | None,
-    flagged: dict[tuple[str, int], None],
+    flagged: dict[tuple[str, int], list[str]],
 ) -> None:
     marked, groups = _ocr_marks(segment)
     if marked:
         return
-    ends = _citation_ends(segment, index) if groups else {}
+    ends = _citation_ends(segment, index)
     row_key = Resolved(row_src, None, row_src) if row_src else None
     for pos, loc in scan(segment, index, row_key=row_key):
         if loc["kind"] != "issuer_page":
@@ -3308,15 +3308,38 @@ def _scan_ocr_segment(
         if any(start < end_pos <= end for start, end in groups):
             continue
         span = range(first, (loc["page_end"] or first) + 1)
-        flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}
+        excerpt = _ocr_excerpt(segment[: ends.get(pos, len(segment))])
+        for n in sorted(ocr_pages[target]):
+            if n in span and excerpt not in (excerpts := flagged.setdefault((target, n), [])):
+                excerpts.append(excerpt)
+
+
+def _ocr_excerpt(through_citation: str) -> str:
+    """The last 80 characters of a segment up to a flagged citation's end, as one clean line."""
+    return " ".join(through_citation[-80:].replace("`", "").replace("|", "").split())
+
+
+def _ocr_issue_forms(name: str, number: int, excerpts: Sequence[str]) -> tuple[str, str]:
+    """The short issue and the extended one that also quotes where the marker is missing."""
+    short = (
+        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
+        "figure taken from it against the original's arithmetic or another page, then add "
+        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
+        f"as in `{name}, page {number}; {BASIS_OCR}`."
+    )
+    quoted = [f'"{excerpt}"' for excerpt in excerpts[:10]]
+    if len(excerpts) > 10:
+        quoted.append(f"and {len(excerpts) - 10} more")
+    return short, f"{short} Unmarked here: {'; '.join(quoted)}."
 
 
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     """A line or table cell that cites a page read by OCR, in any page form the issuer library
     draws as that file's page (`credit_os_chips` patterns, including table `row_source`), must
     carry `read by OCR` as its own item: OCR digits are not trusted unchecked (CP1H-R23.23). One
-    issue per page. A recheck repeats it only where the answer's first judgement gave it
-    (`HandoffTask.prior_issues`), as `_unstated_scale` does: an answer judged before OCR could
+    issue per page, quoting where the marker is missing (at most 10 excerpts). A recheck repeats it
+    only where the answer's first judgement gave it (`HandoffTask.prior_issues`), as
+    `_unstated_scale` does, in the form that judgement saved: an answer judged before OCR could
     read its page never saw OCR text."""
     prior = task.prior_issues
     if prior == ():
@@ -3326,17 +3349,15 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         return ()
     index = key_index(tuple(sorted(task.sources)))
     source_names = {" ".join(name.split()): name for name in task.sources}
-    flagged: dict[tuple[str, int], None] = {}
+    flagged: dict[tuple[str, int], list[str]] = {}
     for segment, row_src in _ocr_segments(text.splitlines(), source_names):
         _scan_ocr_segment(segment, index, ocr_pages, row_src, flagged)
-    issues = (
-        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
-        "figure taken from it against the original's arithmetic or another page, then add "
-        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
-        f"as in `{name}, page {number}; {BASIS_OCR}`."
-        for name, number in sorted(flagged)
-    )
-    return tuple(issue for issue in issues if prior is None or issue in prior)
+    pairs = [_ocr_issue_forms(*key, flagged[key]) for key in sorted(flagged)]
+    if prior is None:
+        return tuple(extended for _, extended in pairs)
+    # A saved review holds the form it was written in; the request must rebuild it byte for byte.
+    held = (next((f for f in (extended, short) if f in prior), None) for short, extended in pairs)
+    return tuple(form for form in held if form is not None)
 
 
 def checker(layout: MarkdownLayout) -> Check:
