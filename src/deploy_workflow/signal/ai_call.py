@@ -42,6 +42,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
+from deploy_vii.platform_io import flags
 from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.budget import BudgetError, exact_sum
 from deploy_workflow.model.configs import CONFIGS
@@ -216,7 +217,7 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
 
 
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)  # the adapter's own rule for both names
-_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_DIR = flags("O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC")
 
 
 def _named_here(home: Path, base: Path) -> bool:
@@ -253,35 +254,58 @@ def _remove_one(base_fd: int, digest: str, reservation: str) -> None:
         os.rmdir(digest, dir_fd=base_fd)
 
 
+def _remove_one_by_path(base: Path, home: Path) -> None:
+    digest = base / home.parent.name
+    target = digest / home.name
+    for folder in (base, digest, target):
+        if not folder.is_dir(follow_symlinks=False) or folder.is_junction():
+            return
+    shutil.rmtree(target)
+    if next(digest.iterdir(), None) is None:
+        digest.rmdir()
+
+
 def remove_homes(guard: Guard) -> None:
     """Remove the exchange homes this job's calls caused to be made, once its model is closed.
 
     A home is removed only when it is <cwd>/.copilot-home/<digest>/<id> by its real path, with
-    plain names, and ``.copilot-home``, the digest folder and the home are real folders, not
-    links (a link anywhere there, ``.copilot-home`` itself included, and nothing is removed); then
-    its digest folder when empty. The folders are opened one below the other without following a
-    link, so a folder swapped for a link meanwhile is not followed either. Nothing else is
-    touched; a home that cannot be removed is logged by type and left (its ids are the store's
-    own, so it never collides with a later call)."""
+    plain names, and ``.copilot-home``, the digest folder and the home are real folders, with
+    links and junctions refused. Its digest folder is removed when empty. Where directory
+    descriptors are supported, the folders are opened one below the other without following
+    links. The path fallback cannot exclude a folder swap between the check and removal.
+    A home that cannot be removed is logged by type and left (its ids are the store's own,
+    so it never collides with a later call)."""
     homes, base = list(guard.homes), Path.cwd() / HOMES
     guard.homes.clear()
     named = [home for home in homes if _named_here(home, base)]
     if not named:
         return
-    try:
-        base_fd = os.open(base, _DIR)
-    except OSError:
-        return  # gone, or a link: nothing is removed
+    base_fd = None
+    if (
+        hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and {os.open, os.stat, os.rmdir}.issubset(os.supports_dir_fd)
+        and os.stat in os.supports_follow_symlinks
+        and getattr(shutil.rmtree, "avoids_symlink_attacks", False)
+    ):
+        try:
+            base_fd = os.open(base, _DIR)
+        except OSError:
+            return  # gone, or a link: nothing is removed
     try:
         for home in named:
             try:
-                _remove_one(base_fd, home.parent.name, home.name)
+                if base_fd is None:
+                    _remove_one_by_path(base, home)
+                else:
+                    _remove_one(base_fd, home.parent.name, home.name)
             except FileNotFoundError:
                 continue  # never made (the call failed before the adapter made it)
             except OSError as error:
                 log.warning("could not remove a Signal exchange home: %s", type(error).__name__)
     finally:
-        os.close(base_fd)
+        if base_fd is not None:
+            os.close(base_fd)
 
 
 def call(  # noqa: PLR0913 -- one call: its store, model, guard, purpose, prompt and digest owner

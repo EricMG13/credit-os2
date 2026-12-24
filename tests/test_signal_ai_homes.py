@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -70,6 +72,67 @@ def _precious(folder: Path) -> Path:
 def _call(db: Any, g: ai_call.Guard, model: FakeModel | None = None) -> ai_call.Answer:
     prompt = ai_call.Prompt("s", "u", 10)
     return ai_call.call(db, model or HomeModel(), g, "stories", prompt)
+
+
+def test_ai_call_imports_without_directory_open_flags() -> None:
+    code = """
+import os
+
+for name in ("O_DIRECTORY", "O_NOFOLLOW"):
+    if hasattr(os, name):
+        delattr(os, name)
+
+import deploy_workflow.signal.ai_call
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
+
+
+@pytest.fixture
+def without_folder_descriptors(monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform != "win32":
+        monkeypatch.setattr(os, "supports_dir_fd", set())
+
+
+@pytest.mark.usefixtures("without_folder_descriptors")
+def test_path_cleanup_removes_home_and_empty_digest(tmp_path: Path, work: Path) -> None:
+    home = work / ai_call.HOMES / "digest" / "reservation"
+    _precious(home)
+    g = ai_call.Guard({}, tmp_path, lambda: NOW, [home])
+    ai_call.remove_homes(g)
+    assert not home.parent.exists()
+    assert g.homes == []
+
+
+@pytest.mark.usefixtures("without_folder_descriptors")
+def test_path_cleanup_keeps_neighbour_in_same_digest(tmp_path: Path, work: Path) -> None:
+    home = work / ai_call.HOMES / "digest" / "reservation"
+    _precious(home)
+    kept = _precious(home.parent / "neighbour")
+    ai_call.remove_homes(ai_call.Guard({}, tmp_path, lambda: NOW, [home]))
+    assert not home.exists()
+    assert kept.read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.usefixtures("without_folder_descriptors")
+@pytest.mark.parametrize("level", ["base", "digest", "home"])
+def test_path_cleanup_leaves_directory_links_and_targets(
+    tmp_path: Path, work: Path, level: str
+) -> None:
+    base = work / ai_call.HOMES
+    home = base / "digest" / "reservation"
+    link = {"base": base, "digest": home.parent, "home": home}[level]
+    target = tmp_path / "target"
+    kept = _precious(target / home.relative_to(link))
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+    ai_call.remove_homes(ai_call.Guard({}, tmp_path, lambda: NOW, [home]))
+    assert link.is_symlink() or link.is_junction()
+    assert kept.read_text(encoding="utf-8") == "keep me"
 
 
 def test_a_normal_home_is_removed_with_its_empty_digest_folder_and_nothing_else(tmp_path, work, db):
