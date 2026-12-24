@@ -44,39 +44,29 @@ def treatment_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) ->
 
 CP2G_TAX_WC_CONTRACT = "CP-2G separate cash tax and working capital contract v1"
 TAX_WC_REASON = "Cash tax and working capital not separated: "
-_SEPARATION = (
+_NAMES = ("cash_tax_pct_revenue", "working_capital_pct_revenue")
+_SPLIT = (
     "give both `cash_tax_pct_revenue` and `working_capital_pct_revenue` in `base_drivers`, "
-    "adding up to `tax_wc_pct_revenue` in every year"
+    "adding up to `tax_wc_pct_revenue` in every year (a case that changes any of the three "
+    "states all three); state `tax` and `working_capital` in every `forecast_lines` year as "
+    "its driver times the year's revenue, an outflow positive, or both as null with that reason "
+    f"where base revenue is missing; and keep no `scope_limits` line starting `{TAX_WC_REASON}`"
 )
-_SPLIT_OR_REASON = (
-    f"{_SEPARATION}; if CP-1 does not support the split, omit both everywhere and start one "
-    f"`scope_limits` line with `{TAX_WC_REASON}` and the reason"
+_NONE = (
+    "omit `cash_tax_pct_revenue` and `working_capital_pct_revenue` from `base_drivers` and every "
+    "case (a case may change `tax_wc_pct_revenue` instead; a case left with no driver is null and "
+    "its `UPSIDE` or `DOWNSIDE_DRIVERS` entries go); state `base.taxes`, `base.wc`, and `tax` and "
+    "`working_capital` in `forecast_lines`, as null with a reason wherever a combined amount is "
+    f"the only basis; and start one `scope_limits` line with `{TAX_WC_REASON}` and the reason"
 )
-
-
-def _case_issue(name: str, case: cpos_forecast.CaseDrivers, base_gives_both: bool) -> str | None:
-    given = [
-        key
-        for key in ("cash_tax_pct_revenue", "working_capital_pct_revenue", "tax_wc_pct_revenue")
-        if getattr(case, key) is not None
-    ]
-    if not base_gives_both:
-        gave = [key for key in given if key != "tax_wc_pct_revenue"]
-        if gave:
-            return (
-                f"Forecast inputs: `{name}` gives {' and '.join(f'`{k}`' for k in gave)}, but "
-                "`base_drivers` gives neither `cash_tax_pct_revenue` nor "
-                "`working_capital_pct_revenue`. Take it out of the case, or give both in "
-                "`base_drivers`."
-            )
-        return None
-    if len(given) in (1, 2):
-        return (
-            f"Forecast inputs: `{name}` gives only {' and '.join(f'`{k}`' for k in given)}. A case "
-            "that changes `cash_tax_pct_revenue`, `working_capital_pct_revenue` or "
-            "`tax_wc_pct_revenue` states all three, adding up in every year."
-        )
-    return None
+_EITHER = (
+    "If CP-1 prints the two separately, name each one's own cell wherever `base` states it, "
+    f"{_SPLIT}. If it does not, {_NONE}"
+)
+_SUPPORTED = (
+    "`base.taxes` and `base.wc` both state a CP-1 amount, so the split is supported "
+    f"and no reason is accepted: {_SPLIT}"
+)
 
 
 def _cell(inputs: cpos_forecast.ForecastInputs, key: str) -> tuple[str, str] | None:
@@ -87,108 +77,95 @@ def _cell(inputs: cpos_forecast.ForecastInputs, key: str) -> tuple[str, str] | N
     return cpos_forecast._plain(operand.row), cpos_forecast._plain(operand.header)
 
 
-def _one_cell(inputs: cpos_forecast.ForecastInputs) -> bool:
-    cell = _cell(inputs, "taxes")
-    return cell is not None and cell == _cell(inputs, "wc")
+def _given(drivers: cp2g.BaseDrivers | cpos_forecast.CaseDrivers | None) -> list[str]:
+    """The component drivers `drivers` gives, each in backticks."""
+    return [f"`{k}`" for k in _NAMES if drivers is not None and getattr(drivers, k) is not None]
 
 
-def _supported(inputs: cpos_forecast.ForecastInputs) -> bool:
-    """CP-1 supports the split when `base.taxes` and `base.wc` both state an amount and name two
-    different cells it was read from; an amount that names no cell is not validated against CP-1,
-    and one combined cell named twice is neither."""
-    taxes, wc = _cell(inputs, "taxes"), _cell(inputs, "wc")
-    return taxes is not None and wc is not None and taxes != wc
-
-
-def _one_cell_issue(inputs: cpos_forecast.ForecastInputs) -> str | None:
-    if not _one_cell(inputs):
-        return None
-    row, period = _cell(inputs, "taxes") or ("", "")
-    return (
-        f"Forecast inputs: `base.taxes` and `base.wc` name the same CP-1 cell (row `{row}`, "
-        f"period `{period}`): one combined amount is neither cash taxes nor the working-capital "
-        "movement. State both operands as missing, with that reason, and start one `scope_limits` "
-        f"line with `{TAX_WC_REASON}` and the reason."
-    )
-
-
-def _stale_reason_issue(inputs: cpos_forecast.ForecastInputs) -> str | None:
-    """With both drivers given, a line saying the split was not made is published beside them."""
-    if not any(line.lstrip().startswith(TAX_WC_REASON) for line in inputs.scope_limits):
-        return None
-    return (
-        f"Forecast inputs: `scope_limits` has a line starting `{TAX_WC_REASON}`, but "
-        "`base_drivers` gives `cash_tax_pct_revenue` and `working_capital_pct_revenue`, so "
-        "remove that line."
-    )
-
-
-def _split_missing(inputs: cpos_forecast.ForecastInputs) -> str | None:
-    if _supported(inputs):
-        return (
-            "Forecast inputs: CP-1's cash taxes and working-capital movement are both stated in "
-            f"`base`, so the split is supported and no reason is accepted: {_SEPARATION}."
-        )
-    stated = any(
-        line.lstrip().startswith(TAX_WC_REASON) and line.lstrip()[len(TAX_WC_REASON) :].strip()
-        for line in inputs.scope_limits
-    )
-    if stated:
-        return None
-    return f"Forecast inputs: `base_drivers` gives only `tax_wc_pct_revenue`: {_SPLIT_OR_REASON}."
-
-
-def _written_issue(inputs: cpos_forecast.ForecastInputs) -> str | None:
+def _gaps(inputs: cpos_forecast.ForecastInputs) -> list[str]:
+    """The written years whose `tax` or `working_capital` is null with base revenue stated, or
+    stated with it missing."""
     no_revenue = inputs.base["revenue"].amount is None
-    gaps = [
+    return [
         f"{entry.case} {entry.year}"
         for entry in inputs.forecast_lines or ()
-        for amounts in [[entry.lines[key].amount for key in ("tax", "working_capital")]]
-        if any((amount is None) != no_revenue for amount in amounts)
+        if any((entry.lines[k].amount is None) != no_revenue for k in ("tax", "working_capital"))
     ]
-    if not gaps:
-        return None
-    if no_revenue:
-        return (
-            f"Forecast inputs: `forecast_lines` states an amount for `tax` or `working_capital` "
-            f"for {', '.join(gaps)}, but base revenue is missing. With `cash_tax_pct_revenue` "
-            "and `working_capital_pct_revenue` given, state both as null with that reason."
-        )
-    return (
-        f"Forecast inputs: `forecast_lines` leaves `tax` or `working_capital` null for "
-        f"{', '.join(gaps)}, though `base_drivers` gives `cash_tax_pct_revenue` and "
-        "`working_capital_pct_revenue` and base revenue is stated. State each as its driver "
-        "times the year's revenue, an outflow positive."
-    )
 
 
-def tax_wc_issues(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
-    """The separate cash tax and working capital contract (D1620), for a run whose instructions
-    carry its pin (the caller decides that). A lone component is refused whatever `scope_limits`
-    says; with neither, the split must be unsupported by CP-1 and say why; a case changing any of
-    the three states all three; and with both given, each written year states both amounts
-    unless base revenue is missing."""
-    base = inputs.base_drivers
-    tax, wc = base.cash_tax_pct_revenue, base.working_capital_pct_revenue
+def _reasons(inputs: cpos_forecast.ForecastInputs) -> list[str | None]:
+    """The reason each `scope_limits` line starting `TAX_WC_REASON` gives (None: it gives none)."""
+    return [
+        line.lstrip()[len(TAX_WC_REASON) :].strip() or None
+        for line in inputs.scope_limits
+        if line.lstrip().startswith(TAX_WC_REASON)
+    ]
+
+
+def _none_faults(inputs: cpos_forecast.ForecastInputs) -> list[str]:
+    """What is wrong with an answer that gives no base component driver: a case giving one, or no
+    reason line."""
     cases = (
         ("upside_drivers", inputs.upside_drivers),
         ("downside_drivers", inputs.downside_drivers),
     )
-    found: list[str | None] = [_one_cell_issue(inputs)]
-    if (tax is None) != (wc is None):
-        only = "cash_tax_pct_revenue" if tax is not None else "working_capital_pct_revenue"
-        way = _SEPARATION if _supported(inputs) else _SPLIT_OR_REASON
-        found.append(
-            f"Forecast inputs: `base_drivers` gives only `{only}`. Never give only one: {way}."
+    faults = [
+        f"`{name}` gives {' and '.join(_given(case))}" for name, case in cases if _given(case)
+    ]
+    if not any(_reasons(inputs)):
+        faults.append(f"no `scope_limits` line starts with `{TAX_WC_REASON}` and a reason")
+    return faults
+
+
+def _split_faults(inputs: cpos_forecast.ForecastInputs, given: list[str]) -> list[str]:
+    """What is wrong with an answer that is to give the split: a driver missing, a reason line, or
+    a written year whose `tax` or `working_capital` does not follow base revenue."""
+    faults: list[str] = []
+    if len(given) < 2:
+        faults.append(f"`base_drivers` gives {'only ' + given[0] if given else 'neither'}")
+    if _reasons(inputs):
+        faults.append(f"a `scope_limits` line starts `{TAX_WC_REASON}`")
+    if gaps := _gaps(inputs):
+        missing = inputs.base["revenue"].amount is None
+        state = "stated though base revenue is missing" if missing else "null"
+        faults.append(
+            f"`tax` or `working_capital` in `forecast_lines` is {state} for {', '.join(gaps)}"
         )
-    elif tax is None:
-        found.append(_split_missing(inputs))
-        found += [_case_issue(name, case, False) for name, case in cases if case is not None]
-    else:
-        found.append(_stale_reason_issue(inputs))
-        found += [_case_issue(name, case, True) for name, case in cases if case is not None]
-        found.append(_written_issue(inputs))
-    return tuple(issue for issue in found if issue)
+    return faults
+
+
+def _route(inputs: cpos_forecast.ForecastInputs) -> tuple[list[str], str]:
+    """The faults of the answer, and the correction that settles them. Whether CP-1 supports the
+    split decides the correction, so each fault comes with the whole of it."""
+    taxes, wc = _cell(inputs, "taxes"), _cell(inputs, "wc")
+    stated = all(inputs.base[key].amount is not None for key in ("taxes", "wc"))
+    given = _given(inputs.base_drivers)
+    if stated and (taxes is None or wc is None):
+        return ["`base.taxes` and `base.wc` state amounts without naming both cells"], _EITHER
+    if taxes is not None and taxes == wc:
+        fault = (
+            f"`base.taxes` and `base.wc` name one CP-1 cell (row `{taxes[0]}`, period "
+            f"`{taxes[1]}`), and one combined amount is neither"
+        )
+        return [fault], _EITHER
+    if not stated and len(given) == 1:
+        return [f"`base_drivers` gives only {given[0]}"], _EITHER
+    if not stated and not given:
+        return _none_faults(inputs), f"CP-1's split is not supported in `base`: {_NONE}"
+    way = _SUPPORTED if stated else f"Separate drivers are due: {_SPLIT}"
+    return _split_faults(inputs, given), way
+
+
+def tax_wc_issues(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+    """The separate cash tax and working capital contract (D1620), for a run whose instructions
+    carry its pin (the caller decides that). One issue holds every fault and the whole correction,
+    so following it once leaves nothing for a later attempt: where CP-1 supports the split, both
+    drivers, the written lines and no reason line; where it does not, no component driver, null
+    lines and the reason line; where support is unclear, either of the two."""
+    faults, way = _route(inputs)
+    if not faults:
+        return ()
+    return (f"Forecast inputs: separate cash tax and working capital: {'; '.join(faults)}. {way}.",)
 
 
 # --- the forecast rows contract (D659, D-A4, D-A11, D-C5) -----------------------------------------
