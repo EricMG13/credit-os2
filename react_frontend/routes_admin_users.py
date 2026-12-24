@@ -219,7 +219,10 @@ def handle_deal_entitlements_post(
     if actor is None:
         return 403, {"error": "forbidden"}
     try:
-        issuer = _text(_text(payload.get("issuer_id")).removeprefix("id:"))
+        raw_issuer = _text(payload.get("issuer_id"))
+        issuer = entitlements.canonical_issuer_id(raw_issuer)
+        if issuer is None:
+            raise ValueError("invalid issuer_id")
         user_id = _user_id(payload.get("user_id"))
         clearance = _clearance(payload["clearance"])
         reason = _text(payload.get("reason"))
@@ -228,12 +231,19 @@ def handle_deal_entitlements_post(
         return 400, {"error": "invalid deal entitlement"}
     with closing(_open_private(host_private_db_path)) as db, store.write_transaction(db):
         legacy_issuer = f"id:{issuer}"
-        entitlement = entitlements.get_entitlement(db, issuer, user_id) or (
-            entitlements.get_entitlement(db, legacy_issuer, user_id)
-        )
+        bare_ent = entitlements.get_entitlement(db, issuer, user_id)
+        legacy_ent = entitlements.get_entitlement(db, legacy_issuer, user_id)
+        entitlement = bare_ent if bare_ent is not None else legacy_ent
         current = None if entitlement is None else entitlement.clearance
         if "before" in payload and before != current:
             return 409, {"error": "deal entitlement changed"}
+        before_fields: dict[str, str | int | None] = {
+            "issuer_id": issuer,
+            "user_id": user_id,
+            "clearance": current,
+        }
+        if bare_ent is not None and legacy_ent is not None:
+            before_fields["retired_legacy_clearance"] = legacy_ent.clearance
         now = datetime.now(UTC).isoformat()
         entitlements.revoke_entitlement(db, legacy_issuer, user_id)
         if clearance is None:
@@ -246,7 +256,7 @@ def handle_deal_entitlements_post(
             actor_id=actor.id,
             action="revoke_deal_entitlement" if clearance is None else "grant_deal_entitlement",
             target=f"{issuer}/{user_id}",
-            before_json=_audit_json(issuer_id=issuer, user_id=user_id, clearance=current),
+            before_json=_audit_json(**before_fields),
             after_json=_audit_json(issuer_id=issuer, user_id=user_id, clearance=clearance),
             reason=reason,
             created_at=now,

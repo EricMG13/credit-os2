@@ -200,9 +200,14 @@ def _can_read(edition: _Edition, db: sqlite3.Connection, actor: int) -> bool:
     if edition.note.mnpi_label == "public":
         return True
     issuers = edition.version.issuers
-    return bool(issuers) and all(
-        entitlements.get_entitlement(db, _issuer_id(key), actor) is not None for key in issuers
-    )
+    for key in issuers:
+        canonical = entitlements.canonical_issuer_id(key)
+        if canonical is None:
+            return False
+        grant = entitlements.get_entitlement_for_issuer(db, canonical, actor)
+        if grant is None or grant.issuer_id != canonical:
+            return False
+    return bool(issuers)
 
 
 def handle_notes_list_get(
@@ -501,11 +506,13 @@ def _evidence_ref(
     if private is not None and private.label == "private":
         if admission.run_owner_lookup(layout)(private.folder) == actor:
             return private
-        if host is not None and private.issuer_id:
+        canonical = entitlements.canonical_issuer_id(private.issuer_id or "")
+        if host is not None and canonical is not None:
             try:
                 db = entitlements.open_host_private(host, shared_root=layout.root, read_only=True)
                 with closing(db):
-                    if entitlements.get_entitlement(db, private.issuer_id, actor) is not None:
+                    grant = entitlements.get_entitlement_for_issuer(db, canonical, actor)
+                    if grant is not None and grant.issuer_id == canonical:
                         return private
             except (StoreError, sqlite3.DatabaseError, OSError) as error:
                 _LOG.warning("Evidence entitlement unavailable (%s).", type(error).__name__)

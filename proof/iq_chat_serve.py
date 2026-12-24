@@ -50,7 +50,16 @@ from deploy_workflow.signal import issuers as signal_issuers
 from deploy_workflow.signal import store as signal_store
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import _is_inside, iq_chat, iq_tools, iq_tools_s2, make_server, market
+from react_frontend import (
+    _is_inside,
+    admission,
+    iq_chat,
+    iq_chat_v2,
+    iq_tools,
+    iq_tools_s2,
+    make_server,
+    market,
+)
 
 _LOG = logging.getLogger(__name__)
 _MARKER = ".iq-chat-proof-root"
@@ -159,9 +168,21 @@ def _base_bytes(root: Path, accounts: Path) -> int:
         accounts,
     )
     s2 = iq_tools_s2.Slice2ToolDeps(deps.layout, deps.chats, iq_chat._now)
+    tools = (
+        *iq_tools.tools(deps),
+        *iq_tools_s2.tools(s2),
+        *iq_chat_v2.build_p4_extra_tools(
+            layout=deps.layout,
+            open_library_ro=admission.open_library_ro,
+            admitted_filter=admission.admitted_filter,
+            shared_catalog_dir=None,
+            host_private_dir=None,
+            iq_db_path=accounts / iq_store.FILE,
+        ),
+    )
     defs = [
         {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
-        for tool in (*iq_tools.tools(deps), *iq_tools_s2.tools(s2))
+        for tool in tools
     ]
     tools_json = json.dumps(defs, sort_keys=True, separators=(",", ":"))
     return len(iq_chat.SYSTEM.encode("utf-8")) + len(tools_json.encode("utf-8"))
