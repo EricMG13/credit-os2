@@ -182,7 +182,9 @@ def test_event_scanner_fails_closed(
         assert report.truncated_outputs
 
 
-@pytest.mark.parametrize(("module_retry", "truncated_retry"), [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize(
+    ("module_retry", "truncated_retry"), [(False, False), (True, False), (False, True)]
+)
 def test_prompt_explains_supported_bundle_paths(
     module_retry: bool, truncated_retry: bool
 ) -> None:
