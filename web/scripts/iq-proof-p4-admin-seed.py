@@ -55,9 +55,10 @@ def _loopback_only(event: str, args: tuple[object, ...]) -> None:
         address = args[1]
         if not isinstance(address, tuple) or address[0] not in {"127.0.0.1", "::1"}:
             raise PermissionError("Non-loopback socket operation in the Admin proof")
-    elif event in {"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"}:
-        if args[0] not in (None, "127.0.0.1", "::1"):
-            raise PermissionError("Non-loopback name lookup in the Admin proof")
+    elif event in {"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"} and (
+        args[0] not in (None, "127.0.0.1", "::1")
+    ):
+        raise PermissionError(f"Blocked non-loopback lookup: {event}")
 
 
 def _accounts(folder: Path, now: datetime) -> tuple[dict[str, store.Account], dict[str, str]]:

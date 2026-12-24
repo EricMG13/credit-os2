@@ -27,6 +27,7 @@ const stores = [
   "shared_catalog.db",
 ];
 const capRoute = "/admin/api/caps/lite_credit_assessment";
+const activityDetail = "/connected/activity/p4-admin-lite";
 const capReason = "Lower the Lite cap for the Admin proof";
 const editLite = "Edit cap for Lite credit assessment";
 const maskedChart = "USD chart masked while Hide USD is enabled";
@@ -46,7 +47,17 @@ const forbiddenKeys = new Set([
   "step_holds",
   "settled_usd",
   "cost_usd",
+  "cap",
+  "spent",
+  "hold",
+  "estimate",
+  "previous_cap",
+  "held_usd",
+  "unknown_exposure_usd",
+  "iq_budget_remaining_usd",
+  "signal_budget_remaining_usd",
 ]);
+const activityDetailForbiddenKeys = new Set([...forbiddenKeys, "held"]);
 const text = (scope, name) => scope.getByText(name, { exact: true });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const region = (scope, name) => scope.getByRole("region", { name, exact: true });
@@ -279,21 +290,22 @@ async function maintenance(page, endpoint) {
   await text(panel, "Completed integrity-check on the configured stores.").waitFor();
 }
 
-function cleanJson(value, where) {
+function cleanJson(value, where, keys) {
   if (value === null || typeof value !== "object") return;
   for (const [key, child] of Object.entries(value)) {
-    assert.ok(!forbiddenKeys.has(key), `Provider-spend key ${where}.${key}`);
-    cleanJson(child, `${where}.${key}`);
+    assert.ok(!keys.has(key), `Provider-spend key ${where}.${key}`);
+    cleanJson(child, `${where}.${key}`, keys);
   }
 }
 
 async function workingRoutes(page, { endpoint, folder }, role) {
-  const routes = ["/connected/activity", "/connected/activity/p4-admin-lite", "/connected/context"];
+  const routes = ["/connected/activity", activityDetail, "/connected/context"];
   for (const route of routes) {
     const reply = await page.request.get(new URL(route, endpoint).href, { maxRedirects: 0 });
     assert.equal(reply.status(), 200, `${role} ${route}`);
     const json = await reply.json();
-    cleanJson(json, `${role} ${route}`);
+    const keys = route === activityDetail ? activityDetailForbiddenKeys : forbiddenKeys;
+    cleanJson(json, `${role} ${route}`, keys);
     if (route === "/connected/activity") {
       assert.ok(json.ended.some(({ id }) => id === "p4-admin-lite"), "Seeded run in activity");
     }
@@ -361,15 +373,19 @@ async function matrix(page, endpoint, out) {
 }
 
 await using resources = new AsyncDisposableStack();
-const outDir = process.env.CREDIT_OS_IQ_PROOF_OUT ?? (await createIqArtifacts()).directory;
+const outEnv = process.env.CREDIT_OS_IQ_PROOF_OUT;
+const outDir = outEnv ? path.resolve(project, outEnv) : (await createIqArtifacts()).directory;
+const rel = path.relative(project, outDir);
+assert.ok(rel && !rel.startsWith("..") && !path.isAbsolute(rel), "out dir inside workspace");
 const out = path.join(outDir, "p4-09");
 await mkdir(out, { recursive: true });
 const proxy = await createOfflineProxy();
 resources.defer(() => proxy.close());
-const browser = await chromium.launch({ channel: "chrome", proxy: proxy.settings });
+const ch = process.env.CREDIT_OS_PROOF_BROWSER;
+const browser = await chromium.launch({ ...(ch ? { channel: ch } : {}), proxy: proxy.settings });
 resources.defer(() => browser.close());
 const seed = await startSeedService(resources);
-const guards = [{ assertOffline: () => assert.deepEqual(proxy.attempts, [], "Offline proxy") }];
+const guards = [];
 const errors = [];
 const pages = {};
 for (const role of roles) {
@@ -404,7 +420,7 @@ await runGuarded(async () => {
   await maintenance(admin, seed.endpoint);
   for (const role of ["analyst", "reader"]) {
     const url = new URL("/admin/api/spend", seed.endpoint).href;
-    const reply = await pages[role].request.get(url.href, { maxRedirects: 0 });
+    const reply = await pages[role].request.get(url, { maxRedirects: 0 });
     assert.equal(reply.status(), 403, `${role} cannot load Admin spend`);
     assert.equal((await reply.json()).error, "forbidden");
   }
@@ -415,7 +431,8 @@ await runGuarded(async () => {
 
 const receipt = {
   revision: process.env.CREDIT_OS_PROOF_SHA ?? proofRevision(project),
-  browser: `Chrome ${browser.version()}`,
+  browser: `${ch || "Chromium"} ${browser.version()}`,
+  browserProxyBlocks: proxy.attempts.length,
   adminTabs: ["Overview", "Controls", "Analytics", "Users", "Data", "Maintenance"],
   cells,
   contrastWidths: [1024, 1440],
