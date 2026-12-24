@@ -950,13 +950,10 @@ def reconcile_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     db.execute(
         "INSERT INTO reconciliations VALUES(?,?,?,?)", (args.run, args.id, args.actual, args.reason)
     )
-    event(
-        db,
-        args.run,
-        f"reconcile:{args.id}",
-        "reconcile",
-        {"attempt": args.id, "actual": args.actual, "reason": args.reason},
-    )
+    payload = {"attempt": args.id, "actual": args.actual, "reason": args.reason}
+    if getattr(args, "confirm_local_exit", False):
+        payload["local_exit_confirmed"] = True
+    event(db, args.run, f"reconcile:{args.id}", "reconcile", payload)
     db.commit()
     emit({"ok": True, "reconciled": args.id, "actual": args.actual})
 
@@ -966,7 +963,7 @@ def _record_subscription_charge(db: sqlite3.Connection, args: argparse.Namespace
         "SELECT 1 FROM events WHERE run=? AND id=? AND kind='worker-result'",
         (args.run, f"observed:{args.id}"),
     ).fetchone()
-    if terminal is None or args.actual < 0:
+    if (terminal is None and not getattr(args, "confirm_local_exit", False)) or args.actual < 0:
         raise ValueError("subscription reconciliation requires confirmed exit and billed usage")
     updated = db.execute(
         "UPDATE attempts SET state='settled',settled=? WHERE run=? AND id=? AND state='active'",
@@ -2334,6 +2331,7 @@ def add_settlement_commands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     reconcile.add_argument("id")
     reconcile.add_argument("actual", type=int)
     reconcile.add_argument("reason")
+    reconcile.add_argument("--confirm-local-exit", action="store_true")
     accept = sub.add_parser("accept")
     accept.add_argument("run")
     accept.add_argument("id")

@@ -31,6 +31,3 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: uv run --no-sync python tools/quality_gate.py --checks code --base "$BASE"
-      - name: Show formatting changes if the quality gate fails
-        if: failure()
-        run: uv run --no-sync ruff format --diff tools/dev_dispatch.py tests/test_dev_dispatch.py

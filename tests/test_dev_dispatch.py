@@ -3106,12 +3106,16 @@ def _write_claude_fixture(tmp_path, scenario):
         "if scenario != 'missing-assistant':\n"
         "    send(dict(type='assistant', session_id='s',"
         " message=dict(model='claude-opus-5-6' if scenario == 'reroute' else 'claude-opus-5-5',"
-        " content=[])))\n"
-        "models = ['claude-opus-5-5'] if scenario == 'malformed-usage' else {'claude-opus-5-5': {}}\n"
+        " content=[dict(type='text', text='Wrong review' if scenario == 'contradictory'"
+        " else 'Independent review')])))\n"
+        "models = {'claude-opus-5-5': {}}\n"
+        "if scenario == 'bad-usage': models = list(models)\n"
         "send(dict(type='result', subtype='success', is_error=False, fast_mode_state='off',"
         " result='Independent review', session_id='s',"
         " modelUsage=models, usage=dict(input_tokens=1,"
         " speed='fast' if scenario == 'fast-turn' else 'standard', service_tier='standard')))\n"
+        "if scenario == 'late-overage':\n"
+        "    send(dict(type='rate_limit_event', rate_limit_info=dict(isUsingOverage=True)))\n"
     )
     cli.chmod(0o755)
     return marker
@@ -3158,16 +3162,16 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
         "reroute",
         "fast-turn",
         "missing-assistant",
-        "malformed-usage",
+        "contradictory",
+        "bad-usage",
     ],
 )
 def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_path, scenario):
     case, marker = _claude_dispatch_case(gemini_case, tmp_path, scenario)
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 125, err
-    assert marker.exists() is (
-        scenario in {"reroute", "fast-turn", "missing-assistant", "malformed-usage"}
-    )
+    after_prompt = {"reroute", "fast-turn", "missing-assistant", "contradictory", "bad-usage"}
+    assert marker.exists() is (scenario in after_prompt)
     output = json.loads(case.stdout)
     assert output["final_text"] == "" and output["observed_service_tier"] is None
     if scenario == "fast-turn":
@@ -3214,7 +3218,7 @@ def test_claude_overage_requires_reconciliation(gemini_case, monkeypatch, capsys
 
     from tools import dev_ledger
 
-    case, _ = _claude_dispatch_case(gemini_case, tmp_path, "overage")
+    case, _ = _claude_dispatch_case(gemini_case, tmp_path, "late-overage")
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 125, err
     assert json.loads(case.stdout)["final_text"] == ""
@@ -3237,10 +3241,10 @@ def test_claude_pause_revokes_authority(gemini_case, monkeypatch, capsys, tmp_pa
     check = dev_dispatch._recheck_claude_candidate
     calls = 0
 
-    def recheck(context):
+    def recheck(context, deadline):
         nonlocal calls
         calls += 1
-        check(context)
+        check(context, deadline)
         if calls == phase:
             with closing_db(case.db) as db, db:
                 db.execute("UPDATE runs SET state='paused', revision=2 WHERE id='run'")
