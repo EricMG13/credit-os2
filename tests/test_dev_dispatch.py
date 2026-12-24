@@ -1555,6 +1555,41 @@ def test_dispatch_reviewer_runs_at_candidate_and_cannot_be_accepted(
         assert db.execute("SELECT id FROM events WHERE id='accept:a1'").fetchall() == []
 
 
+def test_dispatch_interrupts_local_reviewer_when_settings_add_writable_roots(
+    dispatch_case, monkeypatch, capsys
+):
+    case = dispatch_case("r_sol_xhigh", role="reviewer")
+    case.response = "sol_xhigh_observed_ultrafast"
+    case.notification = "sol_tier_ultrafast"
+    fixture = case.fixture
+    policy = {"type": "readOnly", "writableRoots": [str(case.worker)]}
+
+    def reviewer_response(name):
+        body = fixture(name)
+        if name.startswith("thread_start_response_"):
+            body["sandbox"] = {"type": "readOnly", "writableRoots": []}
+        elif name.startswith("thread_settings_updated_"):
+            settings = body["params"]["threadSettings"]
+            settings.update(effort=SOL_REVIEW[1], sandboxPolicy=policy)
+            settings["collaborationMode"]["settings"]["reasoning_effort"] = SOL_REVIEW[1]
+        return body
+
+    monkeypatch.setattr(case, "fixture", reviewer_response)
+    with held_reader(case.db) as db:
+        rc, output = run_dispatch_cli(
+            case, monkeypatch, capsys, tier="ultrafast", candidate=case.base
+        )
+        assert rc == 125, output
+        assert output["status"] == "failed"
+        observed = case.compare_attempt(
+            db, output, "T2-R-SOL", SOL_REVIEW, (125, "ultrafast", "ultrafast")
+        )
+        for result in (output, observed):
+            assert result["error"] == "Worker interrupted after the approved route changed"
+            (reroute,) = result["reroutes"]
+            assert reroute["sandboxPolicy"] == policy
+
+
 @pytest.mark.parametrize("server_read_only", [True, False])
 def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
     dispatch_case, monkeypatch, capsys, server_read_only
@@ -1582,6 +1617,7 @@ def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
         assert request["params"]["sandbox"] == "read-only"
         if not server_read_only:
             assert rc == 125, output
+            assert output["error"].startswith("Codex app-server route or sandbox mismatch: ")
             assert case.messages("turn/start") == []
             return
         assert rc == 0, output
