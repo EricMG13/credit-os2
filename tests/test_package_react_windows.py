@@ -256,7 +256,7 @@ def test_run_react_proof_cmd_checks_both_html_and_preserves_crlf():
 
 REFUSED_SUFFIXES = (
     "bat cmd com cpl hta jse lnk msi pif ps1 psm1 reg scr url vbe vbs wsf "
-    "db-journal sqlite-journal sqlite3-journal"
+    "wsh msc msp scf appref-ms db-journal sqlite-journal sqlite3-journal"
 )
 
 
@@ -276,6 +276,7 @@ REFUSED_SUFFIXES = (
         "conout$",
         "nul .txt",
         *(f"src/tool.{suffix}" for suffix in REFUSED_SUFFIXES.split()),
+        "src/tool-JOURNAL",
         "run-react-proof.cmd",
         "a<b.txt",
         "a?b.txt",
