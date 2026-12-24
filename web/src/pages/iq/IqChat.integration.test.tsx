@@ -8,6 +8,7 @@ import * as H from "./iqTestHelpers";
 const sessionPath = `/connected/iq/sessions/${H.TEST_SID}`;
 const messagePath = `${sessionPath}/messages`;
 const notesPath = "/connected/iq/notes";
+const notesListPath = `${notesPath}?optional=1`;
 const notePath = `${notesPath}/17`;
 const answer = "Liquidity is adequate.";
 const draftContent = { title: "Liquidity review", text: "Original draft.", mnpi_label: "public" };
@@ -31,7 +32,7 @@ function openChat(session?: Partial<SessionReply>, list = () => [publicDraft, pu
     if (path === sessionPath) return H.jsonReply(H.makeSession(session));
     if (path === messagePath && init?.method === "POST")
       return H.jsonReply({ rev: 2, messageId: 4, lastSeq: 2 }, 202);
-    if (path === notesPath) return H.jsonReply({ notes: list() });
+    if (path === notesListPath) return H.jsonReply({ notes: list() });
     if (path === notePath) return H.jsonReply(publicDraft);
     return H.pendingResponse();
   });
@@ -111,11 +112,11 @@ it("opens a sidebar draft over the linked note and refreshes the shared list", a
   vi.stubGlobal("matchMedia", undefined);
   const staleness = { deltaBps: "45", summary: "The linked note needs review." };
   const session = { ideaId: 18, messages: [H.makeMessage({ body: answer })], staleness };
-  openChat(session, () => (calls(notesPath).length === 1 ? [publicDraft] : [publishedNote]));
+  openChat(session, () => (calls(notesListPath).length === 1 ? [publicDraft] : [publishedNote]));
   await screen.findByText(answer);
   const sidebar = screen.getByRole("navigation", { name: "Chat sessions" });
   const draft = await within(sidebar).findByRole("button", { name: publicDraft.title });
-  expect(calls(notesPath)).toHaveLength(1);
+  expect(calls(notesListPath)).toHaveLength(1);
   expect(calls(notePath)).toHaveLength(0);
   fireEvent.click(draft);
   expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
@@ -123,16 +124,17 @@ it("opens a sidebar draft over the linked note and refreshes the shared list", a
   expect(screen.queryByRole("heading", { name: /Review suggested/ })).toBeNull();
   expect(calls(notePath)).toHaveLength(1);
   expect(calls(`${notesPath}/18`)).toHaveLength(0);
-  expect(within(sidebar).getByRole("button", { name: publicDraft.title })).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
+  expect(
+    within(sidebar).getByRole("button", { name: publicDraft.title, hidden: true }),
+  ).toHaveAttribute("aria-current", "true");
   select("Published");
   const published = await screen.findByRole("region", { name: "Published notes" });
   expect(await within(published).findByText(publishedNote.title)).toBeVisible();
   expect(within(published).queryByText(publicDraft.title)).toBeNull();
-  expect(within(sidebar).queryByRole("button", { name: publicDraft.title })).toBeNull();
-  expect(calls(notesPath)).toHaveLength(2);
+  expect(
+    within(sidebar).queryByRole("button", { name: publicDraft.title, hidden: true }),
+  ).toBeNull();
+  expect(calls(notesListPath)).toHaveLength(2);
 });
 
 it("does not request Research Notes when a read-only chat opens with its sidebar", async () => {
@@ -143,6 +145,7 @@ it("does not request Research Notes when a read-only chat opens with its sidebar
   });
   render(<IqChat readOnly sessionId={H.TEST_SID} />);
   expect(await screen.findByText(answer)).toBeVisible();
+  expect(calls(notesListPath)).toHaveLength(0);
   expect(calls(notesPath)).toHaveLength(0);
 });
 
@@ -162,8 +165,8 @@ it.each(["private", "public"])("gates Assess impact for an unlinked %s note", as
 it("logs a notes list failure and retries from Published", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   H.mockFetch((input) => {
-    if (H.urlOf(input) !== notesPath) return H.pendingResponse();
-    return calls(notesPath).length === 1
+    if (H.urlOf(input) !== notesListPath) return H.pendingResponse();
+    return calls(notesListPath).length === 1
       ? H.jsonReply({ error: "notes_unavailable" }, 503)
       : H.jsonReply({ notes: [publishedNote] });
   });
@@ -175,7 +178,7 @@ it("logs a notes list failure and retries from Published", async () => {
   expect(warn).toHaveBeenCalledWith("Failed to load Research Notes", "notes_unavailable");
   fireEvent.click(retry);
   expect(await screen.findByText(publishedNote.title)).toBeVisible();
-  expect(calls(notesPath)).toHaveLength(2);
+  expect(calls(notesListPath)).toHaveLength(2);
 });
 
 it.each(["direct", "sidebar"])("keeps a %s draft after the first message", async (origin) => {
@@ -224,4 +227,27 @@ it("uses the structured evidence endpoint when a dimension is supplied", async (
   expect(await checkEvidence(H.TEST_SID, query)).toEqual({ dimensions });
   const [post] = calls("/connected/iq/evidence");
   expect(H.parseRequestBody(post?.[1])).toEqual(query);
+});
+
+it("hides sidebar notes when Research Notes are unconfigured", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  H.mockFetch((input) => {
+    if (H.urlOf(input) !== notesListPath) return H.pendingResponse();
+    return H.jsonReply({ available: false });
+  });
+  render(<IqChat />);
+  await waitFor(() => {
+    expect(calls(notesListPath)).toHaveLength(1);
+  });
+  const sidebar = screen.getByRole("navigation", { name: "Chat sessions" });
+  expect(within(sidebar).queryByRole("group", { name: "Research note filters" })).toBeNull();
+  expect(warn).not.toHaveBeenCalled();
+  select("Published");
+  expect(
+    await screen.findByText("Browsing published research notes is unavailable in this view."),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Could not load published notes. Retry" }),
+  ).toBeNull();
+  expect(calls(notesPath)).toHaveLength(0);
 });

@@ -16,6 +16,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { request as apiRequest } from "../connected/api";
 import { notesApi } from "../connected/api/notesApi";
 import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
 import { useWide } from "../signal/parts/useWide";
@@ -91,6 +92,7 @@ const NOTE_MODES = [
 ] as const;
 const ASK_PANEL = "flex min-h-0 min-w-0 flex-1";
 const PANE_CONTROL = "cs-util-btn min-h-8 text-text-small-strong";
+const NOTES_URL = "/connected/iq/notes?optional=1";
 const WEB_LOCK_MESSAGES = new Map([
   ["private_session", "Web search is locked in private chats"],
   ["mnpi_marker_hit", "An attachment was flagged as confidential"],
@@ -110,6 +112,8 @@ type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
   mnpiBlocked?: boolean;
   staleness?: Staleness | null;
 };
+type NotesList = Awaited<ReturnType<typeof notesApi.list>>;
+type NotesListReply = { available?: boolean; notes?: NotesList["notes"] };
 type PendingPrivate = {
   sessionId: string;
   rev: number;
@@ -519,7 +523,7 @@ export function IqChat({
   );
   const note = noteResource.value ?? undefined;
   const isLinkedToSession = session?.ideaId != null && noteId === session.ideaId;
-  const noteStaleness = (isLinkedToSession ? session?.staleness : undefined) ?? note?.staleness;
+  const noteStaleness = (isLinkedToSession ? session.staleness : undefined) ?? note?.staleness;
   const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
   const confirmedWebLock = (session?.webLocked ?? false) || isPrivate;
   const webLocked = confirmedWebLock || attachmentRefresh;
@@ -534,16 +538,19 @@ export function IqChat({
   const customSearch = !cosEnabled || webEnabled;
   if (confirmedWebLock && webChoice) setWebChoice(false);
   const loadNotes = !readOnly && (sidebarOpen || visitedModes.has("published"));
-  const { value: notesList, error: notesError, retry: retryNotes } = useResource(
+  const notesResource = useResource(
     useCallback(
-      (signal: AbortSignal) => loadNotes ? notesApi.list(undefined, signal) : Promise.resolve(null),
+      (signal: AbortSignal): Promise<NotesListReply | null> =>
+        loadNotes ? apiRequest<NotesListReply>(NOTES_URL, { signal }) : Promise.resolve(null),
       [loadNotes],
     ),
   );
+  const notesList = notesResource.value;
+  const notesError = notesResource.error;
   useEffect(() => {
     if (notesError) console.warn("Failed to load Research Notes", notesError);
   }, [notesError]);
-  const notes = notesList?.notes;
+  const notes = notesList && notesList.available !== false ? notesList.notes : undefined;
   const sidebarNotes = useMemo(() => {
     if (readOnly) return undefined;
     return notes?.map(({ id, title, status }) => ({ id, title, status }));
@@ -1427,7 +1434,8 @@ export function IqChat({
     setInspector({ basis: autoTab, tab });
   }
   function selectMode(mode: Key) {
-    if (noteMode === "note" && mode !== "note" && !readOnly) retryNotes();
+    const canRefreshNotes = noteMode === "note" && mode !== "note" && !readOnly;
+    if (canRefreshNotes && notesList?.available !== false) notesResource.retry();
     setNoteMode(mode);
     setVisitedModes((previous) => (previous.has(mode) ? previous : new Set([...previous, mode])));
   }
@@ -1995,7 +2003,7 @@ export function IqChat({
                     <PublishedModeChunk.Loaded />
                   ))}
                 {id === "published" && notesError && (
-                  <button type="button" className={PANE_CONTROL} onClick={retryNotes}>
+                  <button type="button" className={PANE_CONTROL} onClick={notesResource.retry}>
                     Could not load published notes. Retry
                   </button>
                 )}

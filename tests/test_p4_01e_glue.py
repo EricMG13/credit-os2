@@ -192,6 +192,20 @@ def test_admin_update_retires_legacy_private_note_grants(
         (1, True, True, ("POST", "notes"), 403, {"error": "forbidden"}),
         (1, False, False, ("POST", "evidence"), 503, {"error": "notes_unavailable"}),
         (1, True, False, ("POST", "evidence"), 200, {"outcome": "draft_run"}),
+        (1, False, False, ("GET", "notes?optional=1"), 200, {"available": False}),
+        (1, True, False, ("GET", "notes?optional=1"), 200, {"notes": []}),
+        (1, False, False, ("POST", "notes?optional=1"), 503, {"error": "notes_unavailable"}),
+        (None, False, False, ("GET", "notes?optional=1"), 401, {"error": "unauthorized"}),
+        (1, False, False, ("GET", "notes/17?optional=1"), 503, {"error": "notes_unavailable"}),
+        (1, False, False, ("GET", "notes?optional=2"), 503, {"error": "notes_unavailable"}),
+        (
+            1,
+            False,
+            False,
+            ("GET", "notes?optional=1&issuer_id=acme"),
+            503,
+            {"error": "notes_unavailable"},
+        ),
     ],
     ids=[
         "unconfigured",
@@ -200,6 +214,13 @@ def test_admin_update_retires_legacy_private_note_grants(
         "preview-write",
         "evidence-unconfigured",
         "evidence-configured",
+        "optional-unconfigured",
+        "optional-configured",
+        "optional-post",
+        "optional-unauthenticated",
+        "optional-detail",
+        "optional-bad-value",
+        "optional-extra-query",
     ],
 )
 def test_local_note_request(
@@ -232,10 +253,10 @@ def test_local_note_request(
             scheduler=SimpleNamespace(settings=SimpleNamespace(host_private_dir=None))
         ),
     )
+    url = urlsplit(f"/connected/iq/{endpoint}")
+    note_path = routes_notes._NOTE_PATH.fullmatch(url.path)
     with pytest.raises(http_base.Reply) as reply:
-        routes_notes._note_request(
-            cast(_SignalReplies, handler), urlsplit(f"/connected/iq/{endpoint}"), routes, None
-        )
+        routes_notes._note_request(cast(_SignalReplies, handler), url, routes, note_path)
     assert reply.value.status == status
     assert {key: reply.value.body[key] for key in body} == body
 
