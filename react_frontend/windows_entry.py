@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 if TYPE_CHECKING:
     from deploy_vii.runtime.manifest import RuntimeManifest
-    from deploy_vii.runtime.readiness import PackageReadiness
+    from deploy_vii.runtime.readiness import PackageReadiness, RuntimeReadiness
 
 
 class _Settings(TypedDict):
@@ -74,7 +74,7 @@ def _package_failure(packages: dict[str, PackageReadiness]) -> str:
     return "SQLite FTS5"
 
 
-def require_runtime(manifest: RuntimeManifest, root: Path) -> None:
+def require_runtime(manifest: RuntimeManifest, root: Path) -> RuntimeReadiness:
     from deploy_vii.runtime.readiness import preflight
 
     try:
@@ -85,7 +85,7 @@ def require_runtime(manifest: RuntimeManifest, root: Path) -> None:
             "Restore the verified pair."
         ) from error
     if report.offline_ready:
-        return
+        return report
     capability = _package_failure(report.packages) if report.interpreter_matches else "interpreter"
     raise StartRefused(f"Offline preflight refused {capability}. Restore the verified runtime.")
 
@@ -143,7 +143,7 @@ def _listen(port: int) -> socket.socket:
         ) from error
 
 
-def _serve(root: Path, launch: _Launch) -> None:
+def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None) -> None:
     from sqlite3 import Error as SqliteError
 
     settings = launch["settings"]
@@ -174,6 +174,7 @@ def _serve(root: Path, launch: _Launch) -> None:
             sign_in=True,
             offline_start=not preflight,
             listener=listener,
+            runtime_readiness=runtime,
         )
     except LeaseRefused as error:
         raise StartRefused(str(error)) from error
@@ -259,12 +260,12 @@ def main() -> int:
         except (OSError, ValueError, RecursionError) as error:
             reason = "The launch request is unreadable. Start Credit OS from the installed command."
             raise StartRefused(reason) from error
-        require_runtime(_read_runtime(root, launch), root)
+        runtime = require_runtime(_read_runtime(root, launch), root)
         require_ui(root)
         if update_check:
             _update_check(root, launch["settings"])
         else:
-            _serve(root, launch)
+            _serve(root, launch, runtime)
     except StartRefused as error:
         print(error, flush=True)
         traceback.print_exception(error, file=sys.stderr)

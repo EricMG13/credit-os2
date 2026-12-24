@@ -4,6 +4,7 @@ import { TextLink } from "../run/TextLink";
 import { profileName, readAccount } from "./account";
 import { request } from "./api";
 import { MarketFileSettings } from "./MarketFileSettings";
+import { RuntimeDiagnostics } from "./RuntimeDiagnostics";
 import { useResource } from "./useResource";
 
 const sectionTitle = "font-display text-h3 text-text-primary";
@@ -150,6 +151,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
         )}
       </div>
       {admin && <MarketFileSettings />}
+      {admin && <RuntimeDiagnostics />}
     </>
   );
 }

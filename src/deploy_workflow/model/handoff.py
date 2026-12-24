@@ -50,6 +50,7 @@ from deploy_vii.inputs.csv_text import decode_csv_text
 from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
+from deploy_vii.ocr_runtime import OcrSettings
 from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
     extract_pdf_pages,
@@ -69,6 +70,7 @@ from deploy_vii.preparation import (
     xml_part,
 )
 from deploy_vii.registry import audit_id, audited, modules, purpose
+from deploy_vii.runtime.ocr_environment import OcrOptions, configured_ocr_options
 from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
     SignalAuthorityRevoked,
@@ -787,12 +789,14 @@ def _workbook_pages(raw: bytes) -> list[str]:
     return [*pages, "Cell comments\n" + "\n".join(comments)] if comments else pages
 
 
-# The page text of sources already read in this process, by the sha256 of their bytes and whether
-# the name makes them page records (.jsonl): the same bytes give the same pages. A run read each
+type _PageCacheKey = tuple[str, bool, bool, OcrSettings | None]
+
+
+# Cache pages by source hash, filename-based format and PDF OCR settings. A run read each
 # source once to prepare and once more for every module, and the connected reader once for every
 # report opened (about 9.6 s for a 250-page PDF each time; VERIFICATION.md 2026-11-18). The least
 # recently read go once the kept text passes the limit.
-class _PageTextCache(OrderedDict[tuple[str, bool, bool], tuple[str, ...]]):
+class _PageTextCache(OrderedDict[_PageCacheKey, tuple[str, ...]]):
     """In-memory page-text LRU; clearing it also resets transient OCR retry counters."""
 
     def clear(self) -> None:
@@ -800,10 +804,10 @@ class _PageTextCache(OrderedDict[tuple[str, bool, bool], tuple[str, ...]]):
         _OCR_TRANSIENT_FAILURES.clear()
 
 
-_PAGE_TEXT: OrderedDict[tuple[str, bool, bool], tuple[str, ...]] = _PageTextCache()
+_PAGE_TEXT: OrderedDict[_PageCacheKey, tuple[str, ...]] = _PageTextCache()
 _PAGE_TEXT_LOCK = threading.Lock()
 _PAGE_TEXT_CHARS = 50_000_000
-_OCR_TRANSIENT_FAILURES: dict[tuple[str, bool, bool], int] = {}
+_OCR_TRANSIENT_FAILURES: dict[_PageCacheKey, int] = {}
 _MAX_TRANSIENT_OCR_RETRIES = 2
 _MAX_TRANSIENT_TRACKED = 256
 
@@ -863,7 +867,7 @@ class _FailedOcrPages(tuple[str, ...]):
 
 
 def _record_page_cache(
-    key: tuple[str, bool, bool], pages: tuple[str, ...], *, transient_failure: bool
+    key: _PageCacheKey, pages: tuple[str, ...], *, transient_failure: bool
 ) -> None:
     cache = not transient_failure
     if transient_failure:
@@ -887,13 +891,16 @@ def _record_page_cache(
             chars -= sum(map(len, _PAGE_TEXT.popitem(last=False)[1]))
 
 
-def _page_cache_key(name: str, raw: bytes) -> tuple[str, bool, bool]:
-    return hashlib.sha256(raw).hexdigest(), name.endswith(".jsonl"), name.lower().endswith(".csv")
+def _page_cache_key(name: str, raw: bytes, settings: OcrSettings | None) -> _PageCacheKey:
+    digest = hashlib.sha256(raw).hexdigest()
+    return digest, name.endswith(".jsonl"), name.lower().endswith(".csv"), settings
 
 
 def seed_page_cache(name: str, raw: bytes, pages: Sequence[str]) -> None:
-    """Reuse an already verified extract under the original source's cache key."""
-    key = _page_cache_key(name, raw)
+    """Reuse pinned text if there is no explicit OCR selection to match."""
+    if raw.startswith(b"%PDF") and configured_ocr_options():
+        return
+    key = _page_cache_key(name, raw, None)
     with _PAGE_TEXT_LOCK:
         _record_page_cache(key, tuple(pages), transient_failure=False)
 
@@ -905,7 +912,8 @@ def _pages(name: str, raw: bytes) -> list[str]:
 
 def pages_with_status(name: str, raw: bytes) -> tuple[list[str], bool]:
     """Return the pages and whether incomplete OCR rules out a persistent pin."""
-    key = _page_cache_key(name, raw)
+    options: OcrOptions = configured_ocr_options() if raw.startswith(b"%PDF") else {}
+    key = _page_cache_key(name, raw, options.get("settings"))
     with _PAGE_TEXT_LOCK:
         kept = _PAGE_TEXT.get(key)
         if kept is not None:
@@ -914,7 +922,7 @@ def pages_with_status(name: str, raw: bytes) -> tuple[list[str], bool]:
                 has_ocr_unavailable_note(page) for page in kept
             )
     reset_last_ocr_failure()
-    pages = tuple(_read_pages(name, raw))  # outside the lock: one long file holds up no other
+    pages = tuple(_read_pages(name, raw, **options))  # extract outside the cache lock
     transient_failure = _transient_ocr_failure(
         raw, pages, ocr_failed=raw.startswith(b"%PDF") and last_ocr_had_failure()
     )
@@ -923,9 +931,9 @@ def pages_with_status(name: str, raw: bytes) -> tuple[list[str], bool]:
     return list(pages), transient_failure or any(has_ocr_unavailable_note(p) for p in pages)
 
 
-def _read_pages(name: str, raw: bytes) -> list[str]:
+def _read_pages(name: str, raw: bytes, **options: Unpack[OcrOptions]) -> list[str]:
     if raw.startswith(b"%PDF"):
-        return ocr_pdf_pages(raw, extract_pdf_pages(raw))
+        return ocr_pdf_pages(raw, extract_pdf_pages(raw), **options)
     if _is_workbook(raw):
         return _workbook_pages(raw)
     # a CSV is read as the portfolio export check reads it (UTF-8, else Windows-1252)
@@ -978,7 +986,7 @@ def pdf_cover_pages(raw: bytes, limit: int = 3) -> list[str]:
     """Read leading pages of a PDF up to ``limit`` (continuing until non-blank text is found)."""
     if limit < 1:
         raise ValueError("limit must be at least 1")
-    key = (hashlib.sha256(raw).hexdigest(), False, False)
+    key = _page_cache_key("", raw, configured_ocr_options().get("settings"))
     with _PAGE_TEXT_LOCK:
         kept = _PAGE_TEXT.get(key)
         if kept is not None:

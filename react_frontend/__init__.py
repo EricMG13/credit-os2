@@ -14,6 +14,7 @@ import sys
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager, nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -23,6 +24,9 @@ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 from deploy_vii.bics import BICS
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_vii.live.schema import too_deep
+from deploy_vii.ocr_selection import check_ocr
+from deploy_vii.runtime.ocr_environment import settings_from_environment
+from deploy_vii.runtime.readiness import RuntimeReadiness
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -67,6 +71,7 @@ from . import (
     pathway_profile,
     portfolio,
     run_activity,
+    runtime_diagnostics,
     screens,
     signal_companions,
     signal_host,
@@ -984,6 +989,26 @@ def _library_request(handler: _SignalReplies, url: SplitResult, routes: _AppRout
     raise _library_index(handler._layout, library_ctx=ctx)
 
 
+def _diagnostics_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if url.path != runtime_diagnostics.PATH:
+        return
+    account = handler.account
+    authorized = (
+        not routes.preview
+        and handler.accounts is not None
+        and account is not None
+        and not account.disabled
+        and account.profile_type == "admin"
+        and (handler.local_user_id is not None or handler.auth_routes is not None)
+    )
+    if not authorized or handler.command != "GET":
+        raise runtime_diagnostics.reply(handler.command, authorized=authorized, snapshot=None)
+    server = handler.server
+    raise runtime_diagnostics.reply(
+        handler.command, authorized=True, snapshot=getattr(server, "runtime_diagnostics", None)
+    )
+
+
 def _signal_companions_request(
     handler: _SignalReplies, url: SplitResult, routes: _AppRoutes
 ) -> None:
@@ -1034,7 +1059,9 @@ def _other_method(
 ) -> None:
     """Run the gate for watchlist and market requests before their method checks."""
     path = urlsplit(handler.path).path
-    if watchlist_routes.is_watchlist_path(path):
+    if path == runtime_diagnostics.PATH:
+        handler.serve_request(lambda url: _diagnostics_request(handler, url, routes))
+    elif watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
     elif http_routes.is_coverage_v2_path(path):
         handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))
@@ -1057,6 +1084,7 @@ def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
+    _diagnostics_request(handler, url, routes)
     _watchlists_request(handler, url, routes)
     _coverage_v2_request(handler, url, routes)
     _library_request(handler, url, routes)
@@ -1153,6 +1181,7 @@ def _handler(
 
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
+            _diagnostics_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
@@ -1166,6 +1195,7 @@ def _handler(
             super()._post(url)
 
         def _delete(self, url: SplitResult) -> None:
+            _diagnostics_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
@@ -1203,6 +1233,7 @@ class Server(service._Server):
     market_desk: market.Desk | None = None
     coverage_v2: CoverageService | None = None
     accounts: Path | None = None
+    runtime_diagnostics: runtime_diagnostics.Snapshot | None = None
     unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
 
     def __init__(
@@ -1213,6 +1244,18 @@ class Server(service._Server):
     ) -> None:
         self._listener = listener
         super().__init__(address, handler)
+
+    def start_runtime_ocr(self, environment: Mapping[str, str]) -> None:
+        snapshot = self.runtime_diagnostics
+        if snapshot is None:
+            return
+
+        def probe() -> None:
+            ocr = check_ocr(settings_from_environment(environment))
+            runtime = replace(snapshot.runtime, ocr=ocr)
+            self.runtime_diagnostics = replace(snapshot, runtime=runtime)
+
+        threading.Thread(target=probe, name="runtime-ocr", daemon=True).start()
 
     def server_bind(self) -> None:
         if self._listener is None:
@@ -1607,6 +1650,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     local_user: str | None = None,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
     listener: socket.socket | None = None,
+    runtime_readiness: RuntimeReadiness | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
 
@@ -1685,6 +1729,10 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         with Server(("127.0.0.1", port), handler, listener) as server:
             _apply_https_origin(server, https_origin)
             server.scheduler, server.signal, server.accounts = scheduler, hosted, accounts
+            if runtime_readiness is not None:
+                server.runtime_diagnostics = runtime_diagnostics.Snapshot(
+                    runtime_readiness, runtime_readiness.packages
+                )
             server.standing = standing_portfolios.Desk(
                 reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
             )
@@ -1733,6 +1781,7 @@ def serve(  # noqa: PLR0913 - match the server options
     local_user: str | None = None,
     offline_start: bool = False,
     listener: socket.socket | None = None,
+    runtime_readiness: RuntimeReadiness | None = None,
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
     its loop (started once the server is bound, stopped and joined on the way out). OSError
@@ -1768,6 +1817,7 @@ def serve(  # noqa: PLR0913 - match the server options
             local_user=local_user,
             _front_build=front_build,
             listener=listener,
+            runtime_readiness=runtime_readiness,
         ) as server,
         signal_host.running(server.signal, idle=offline_start),
     ):
@@ -1791,6 +1841,7 @@ def serve(  # noqa: PLR0913 - match the server options
         worker = threading.Thread(target=server.serve_forever)
         worker.start()
         try:
+            server.start_runtime_ocr(environment)
             print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
             service._loop(server.scheduler)
         finally:
