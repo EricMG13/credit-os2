@@ -3000,7 +3000,8 @@ def delivery_analysis(
     sources = _workflow_sources(workflow)
     context = _context(folder, sources, identity)
     if not isinstance(context, RunContext):
-        return {ANALYSIS_APPLICABLE: True} if market else {}
+        retry = mark_applicable and isinstance(context, ContextGap)
+        return {ANALYSIS_APPLICABLE: True} if market or retry else {}
     inputs = SealedInputs(folder, workflow, delivered, context)
     analysis = project_analysis(inputs, inputs.handoffs())
     if mark_applicable and (analysis or market):

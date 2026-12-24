@@ -105,8 +105,13 @@ async function setTheme(page, theme) {
 }
 
 async function hitTarget(control, name) {
+  // Measure the action after Playwright has verified that it is visible and stable.
+  await control.click({ trial: true });
   const box = await control.boundingBox();
-  assert.ok(box && box.width >= 32 && box.height >= 32, `${name} must be at least 32×32px`);
+  assert.ok(
+    box && box.width >= 32 && box.height >= 32,
+    `${name} must be at least 32×32px (measured ${box?.width}×${box?.height})`,
+  );
 }
 
 async function verifyOverviewContent(page) {
