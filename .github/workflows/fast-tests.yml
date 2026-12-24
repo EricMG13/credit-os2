@@ -130,3 +130,18 @@ jobs:
       - name: changed code quality
         if: always() && !cancelled()
         run: uv run python tools/quality_gate.py --checks code --base f5f4e792078129fcece2cd4cab5c90f191224965
+      - name: verify import layers
+        if: inputs.repair_scope == 'delivery' && !cancelled()
+        run: uv run python tools/quality_gate.py --checks imports --base f5f4e792078129fcece2cd4cab5c90f191224965
+      - name: verify affected web surfaces
+        if: inputs.repair_scope == 'delivery' && !cancelled()
+        working-directory: web
+        run: |
+          npm run typecheck
+          npx --no-install prettier --check src/components/{TrustStrip,TrancheProposalRows}.tsx \
+            src/pages/connected/publishedReport.ts src/pages/connected/report/overview/CallRow.tsx \
+            src/snapshot/{SnapshotApp.tsx,types.ts} scripts/iq-proof-p4-overview-snapshot.mjs
+          npx --no-install vitest run src/components/TrustStrip.test.tsx \
+            src/pages/connected/report/overview/confidenceTile.answerKey.test.tsx \
+            src/pages/connected/report/overview/DeskViewHero.test.tsx \
+            src/snapshot/components/SnapshotCore.test.tsx
