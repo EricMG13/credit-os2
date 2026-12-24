@@ -78,29 +78,35 @@ def revoke_entitlement(db: sqlite3.Connection, issuer_id: str, user_id: int) -> 
 
 def can_read_private(db: sqlite3.Connection, revision: DelivRevisionDto, actor_id: int) -> bool:
     canonical = canonical_issuer_id(revision.issuer_id)
-    if canonical is None:
-        return False
     needs_grant = revision.mnpi_label == "private" and actor_id != revision.owner_id
+    entitlement = (
+        get_entitlement_for_issuer(db, canonical, actor_id)
+        if needs_grant and canonical is not None
+        else None
+    )
     return allows_read(
         mnpi_label=revision.mnpi_label,
         issuer_id=canonical,
         owner_id=revision.owner_id,
         actor_id=actor_id,
-        entitlement=get_entitlement_for_issuer(db, canonical, actor_id) if needs_grant else None,
+        entitlement=entitlement,
     )
 
 
 def can_write_private(db: sqlite3.Connection, revision: DelivRevisionDto, actor_id: int) -> bool:
     canonical = canonical_issuer_id(revision.issuer_id)
-    if canonical is None:
-        return False
     needs_grant = actor_id != revision.owner_id
+    entitlement = (
+        get_entitlement_for_issuer(db, canonical, actor_id)
+        if needs_grant and canonical is not None
+        else None
+    )
     return allows_write(
         mnpi_label=revision.mnpi_label,
         issuer_id=canonical,
         owner_id=revision.owner_id,
         actor_id=actor_id,
-        entitlement=get_entitlement_for_issuer(db, canonical, actor_id) if needs_grant else None,
+        entitlement=entitlement,
     )
 
 
