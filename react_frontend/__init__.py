@@ -74,6 +74,7 @@ from deploy_workflow.run_start import (
 from deploy_workflow.run_start.submissions import DraftActor, RunActor
 from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
+from deploy_workflow.storage_core import _is_macos_system_link
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
@@ -403,15 +404,25 @@ class _SignalReplies(service.Handler):
     auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
     renewed: str | None = None  # the session token the gate extended in this request, if any
+    _routes: _AppRoutes | None = None
 
     def parse_request(self) -> bool:
         self.renewed = None  # one request's state: a kept-alive connection starts the next clean
         self.account = None
-        return super().parse_request()
+        parsed = super().parse_request()
+        routes = self._routes
+        if parsed and routes is not None and not hasattr(self, f"do_{self.command}"):
+            if _account_api(self._safe_request_target(self.path)):
+                self.serve_request(lambda url: _admin_api_request(self, url, routes))
+                return False
+        return parsed
 
     def draft_actor(self) -> DraftActor | None:
         preparer = _draft_preparer(self.accounts, self.account)
         return None if preparer is None else DraftActor(preparer.id)
+
+    def run_actor(self) -> RunActor | None:
+        return _run_actor(self.accounts, self.account)
 
     def check_origin(self) -> None:
         super().check_origin()
@@ -945,20 +956,7 @@ def _handler(
 
     class Handler(_SignalReplies):
         hosted = signal
-
-        def parse_request(self) -> bool:
-            parsed = super().parse_request()
-            if (
-                parsed
-                and _account_api(self._safe_request_target(self.path))
-                and not hasattr(self, f"do_{self.command}")
-            ):
-                self.serve_request(lambda url: _admin_api_request(self, url, routes))
-                return False
-            return parsed
-
-        def run_actor(self) -> RunActor | None:
-            return _run_actor(self.accounts, self.account)
+        _routes = routes
 
         def may_see_costs(self) -> bool:
             return may_see_costs(self.accounts, self.account)
@@ -1099,6 +1097,7 @@ def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
         or _is_inside(folder, root)
     ):
         raise ValueError("the account store's folder must not be inside the shared folder")
+    _reject_link(accounts_dir)
     account_store.open_db(folder).close()
     return folder
 
@@ -1112,16 +1111,23 @@ def _folders_overlap(first: Path, second: Path) -> bool:
     return False
 
 
+def _reject_link(folder: Path) -> None:
+    absolute = folder.absolute()
+    if any(
+        (p.is_symlink() or p.is_junction()) and (p == absolute or not _is_macos_system_link(p))
+        for p in (absolute, *absolute.parents)
+    ):
+        raise ValueError("Store folders and their parents must not be links")
+
+
 def _configure_host_stores(
     root: Path, private: Path | None, catalog: Path | None, accounts: Path | None, *, preview: bool
 ) -> Path | None:
     if private is not None and not root.exists():
         raise ValueError("host_private_dir needs the shared folder to exist")
-    for folder in (private, catalog, accounts):
+    for folder in (private, catalog):
         if folder is not None:
-            absolute = folder.absolute()
-            if any(p.is_symlink() or p.is_junction() for p in (absolute, *absolute.parents)):
-                raise ValueError("Store folders and their parents must not be links")
+            _reject_link(folder)
     if private is not None and _folders_overlap(private, root):
         raise ValueError("host_private_dir must be outside the shared folder")
     if catalog is not None and any(

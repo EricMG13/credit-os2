@@ -452,9 +452,8 @@ def _coverage_own_answer(path: str) -> bool:
 
 def _admin_own_answer(path: str) -> bool:
     own = _own_path(path)
-    return (
-        own in {"/admin/api", "/auth/sessions", "/auth/sessions/revoke"}
-        or own.startswith("/admin/api/")
+    return own in {"/admin/api", "/auth/sessions", "/auth/sessions/revoke"} or own.startswith(
+        "/admin/api/"
     )
 
 
