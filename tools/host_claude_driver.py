@@ -329,7 +329,10 @@ def _prompt(module_retry: bool, truncated_retry: bool) -> bytes:
 def _answer_bytes(text: str, module_retry: bool) -> tuple[bytes, str]:
     data, source = text.encode("utf-8"), "message"
     if module_retry and text.strip().casefold() in {"done", "done."}:
-        raise ValueError(f"Claude retry acknowledged a missing {host.RETRY_ANSWER}")
+        raise ValueError(
+            "Claude retry acknowledged the correction "
+            "without returning the complete Markdown answer"
+        )
     if not data.decode("utf-8").strip():
         raise ValueError("Claude returned an empty answer")
     return data, source

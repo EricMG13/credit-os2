@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,6 +20,9 @@ from tools import host_codex_driver as host
 
 __all__ = ["launch", "sources"]
 
+DONE_REFUSAL = (
+    "Claude retry acknowledged the correction without returning the complete Markdown answer"
+)
 MODEL = "claude-opus-5-6"
 ANSWER = "# CP-1\n\nRevenue rose.\n"
 API_RETRY = {"type": "system", "subtype": "api_retry"}
@@ -304,7 +308,7 @@ def test_claude_driver_second_attempt_asks_for_and_takes_the_message(
     driver = claude.ClaudeDriver(host.CodexRoute(MODEL, "medium", "default", 60), logs, set())
 
     if message == "Done.":
-        with pytest.raises(ValueError, match="acknowledged"):
+        with pytest.raises(ValueError, match=re.escape(DONE_REFUSAL)):
             driver.call(request, retry=False)
         assert not request.answer.exists()
     else:
