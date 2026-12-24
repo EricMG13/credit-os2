@@ -58,9 +58,9 @@ from deploy_vii.pdf_text import (
 )
 from deploy_vii.preparation import (
     NS,
-    OCR_MISSING,
     REL,
     WorkbookBudget,
+    has_ocr_unavailable_note,
     last_ocr_had_failure,
     ocr_pdf_pages,
     pdf_page_text,
@@ -911,7 +911,7 @@ def pages_with_status(name: str, raw: bytes) -> tuple[list[str], bool]:
         if kept is not None:
             _PAGE_TEXT.move_to_end(key)
             return list(kept), isinstance(kept, _FailedOcrPages) or any(
-                OCR_MISSING in page for page in kept
+                has_ocr_unavailable_note(page) for page in kept
             )
     reset_last_ocr_failure()
     pages = tuple(_read_pages(name, raw))  # outside the lock: one long file holds up no other
@@ -920,7 +920,7 @@ def pages_with_status(name: str, raw: bytes) -> tuple[list[str], bool]:
     )
     with _PAGE_TEXT_LOCK:
         _record_page_cache(key, pages, transient_failure=transient_failure)
-    return list(pages), transient_failure or any(OCR_MISSING in p for p in pages)
+    return list(pages), transient_failure or any(has_ocr_unavailable_note(p) for p in pages)
 
 
 def _read_pages(name: str, raw: bytes) -> list[str]:
