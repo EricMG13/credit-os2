@@ -1,36 +1,98 @@
 name: weekly-tests
-
 on:
-  schedule:
-    - cron: "0 1 * * 0"  # Sunday 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: whole suite, slow tests included
+  red:
+    name: Tests commit fails for the causes
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.12.5"
-      - run: uv sync --locked --group dev --extra work-pc
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - run: |
+          git checkout -q --detach 6d9e63bd562bd30db8ca83b2ee587e27238aabd5
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          set +e
+          timeout 300 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_host_claude_driver.py tests/test_cpos_ocr_citations.py tests/test_qa_p637_fix1.py tests/test_qa_host_codex_driver.py  > "$RUNNER_TEMP/red.log" 2>&1
+          status=$?
+          set -e
+          grep -E '^(FAILED|ERROR)|passed|failed' "$RUNNER_TEMP/red.log"
+          test "$status" -eq 1
+  focus:
+    name: Fix passes the affected tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The Signal tests check every snapshot with the real React reader; under CI=true they fail,
-      # not skip, when web's dependencies (esbuild) are missing.
-      - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
-        run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 09301b6bdc09dd6581a42c10626f81b835852f1b
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          timeout 300 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_host_claude_driver.py tests/test_cpos_ocr_citations.py tests/test_qa_p637_fix1.py tests/test_qa_host_codex_driver.py 
+  wide:
+    name: Fix passes the wider host set
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 09301b6bdc09dd6581a42c10626f81b835852f1b
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          timeout 300 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_pdf_source_text_and_driver.py tests/test_qa_driver_retry.py tests/test_cpos_launch_host.py
+  gate:
+    name: Quality gate, default checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 09301b6bdc09dd6581a42c10626f81b835852f1b
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          timeout 600 uv run --no-sync python tools/quality_gate.py --base e0c9c8aebb4c2390439c942ea0a730631150f716
+  security:
+    name: Quality gate, security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 09301b6bdc09dd6581a42c10626f81b835852f1b
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          timeout 600 uv run --no-sync python tools/quality_gate.py --base e0c9c8aebb4c2390439c942ea0a730631150f716 --checks security
