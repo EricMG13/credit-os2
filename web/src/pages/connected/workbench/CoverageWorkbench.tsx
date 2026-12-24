@@ -5,6 +5,7 @@ import { useDrawerSnapshot } from "@/components/application/slideout-menus/slide
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { displayNumber } from "@/utils/displayNumber";
+import { AskInResearchNotes, useHasIq } from "../../../clean-sheet/CleanShell";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { PageHeader } from "../../../shell/PageHeader";
 import { serviceText } from "../api";
@@ -90,9 +91,12 @@ function Pending({
 type CheckedIssuers = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
 function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
   const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener } = p;
+  const hasIq = useHasIq();
   const [selected, setSelected] = p.checked;
   const [collapsed, setCollapsed] = useState(false);
   const rows = data.rows.slice(0, 15);
+  const selectedKey = issuer ?? (selected.size === 1 ? selected.values().next().value : undefined);
+  const selectedName = data.rows.find(({ key }) => key === selectedKey)?.name?.trim();
   const { cohortStats: stats, cohortTraceId: traceId, excludedCounts: ex } = data;
   const cols = showRec ? [...SUMMARY_COLS, "Proposed"] : SUMMARY_COLS;
   const toggleRow = (k: string) => {
@@ -117,6 +121,16 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {hasIq ? (
+            <AskInResearchNotes
+              issuer={selectedName}
+              prompt={
+                selectedName
+                  ? `What risks should I review in Coverage for ${selectedName}?`
+                  : "What credit risks should I look for when reviewing Coverage?"
+              }
+            />
+          ) : null}
           {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full screener →</LinkBtn>}
           <Button
             size="sm"
