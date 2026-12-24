@@ -116,11 +116,17 @@ def test_validate_source_rejects_case_insensitive_unsafe_entries(entry):
             validate_source(source)
 
 
-def test_validate_source_allows_env_example():
+def test_validate_source_allows_env_example() -> None:
     payload = BytesIO()
     with ZipFile(payload, "w") as source:
         source.writestr(".env.example", "EXAMPLE=1\n")
         source.writestr("web/.env.example", "EXAMPLE=2\n")
+        allowed = (
+            "console.txt|com10.txt|nullable.py|Run-React-Proof.cmd|"
+            "apps/issuer-library/packaging/Smoke-test.ps1|windows/Start Credit OS.cmd"
+        )
+        for name in allowed.split("|"):
+            source.writestr(name, "payload")
         validate_source(source)
 
 
@@ -248,6 +254,12 @@ def test_run_react_proof_cmd_checks_both_html_and_preserves_crlf():
     assert r"web\dist\snapshot-assets\snapshot.css" in text
 
 
+REFUSED_SUFFIXES = (
+    "bat cmd com cpl hta jse lnk msi pif ps1 psm1 reg scr url vbe vbs wsf "
+    "db-journal sqlite-journal sqlite3-journal"
+)
+
+
 @pytest.mark.parametrize(
     "entry",
     [
@@ -259,6 +271,12 @@ def test_run_react_proof_cmd_checks_both_html_and_preserves_crlf():
         "web/aux.txt",
         "COM1",
         "lpt9.json",
+        *(f"{device}{digit}.txt" for device in ("com", "lpt") for digit in "0123456789¹²³"),
+        "conin$",
+        "conout$",
+        "nul .txt",
+        *(f"src/tool.{suffix}" for suffix in REFUSED_SUFFIXES.split()),
+        "run-react-proof.cmd",
         "a<b.txt",
         "a?b.txt",
         "",
@@ -268,7 +286,7 @@ def test_run_react_proof_cmd_checks_both_html_and_preserves_crlf():
         "proof-artifacts/connected-build-manifest.json/",
     ],
 )
-def test_validate_source_rejects_windows_hazards_and_reserved_paths(entry):
+def test_validate_source_rejects_windows_hazards_and_reserved_paths(entry: str) -> None:
     buf = BytesIO()
     with ZipFile(buf, "w") as source:
         source.writestr(entry, "" if entry.endswith("/") else "payload")
