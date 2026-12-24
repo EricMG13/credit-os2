@@ -146,6 +146,8 @@ def test_subject_conflicts_cannot_inherit_the_approved_tranches_call(
     [
         ("First-lien term loan", "bond", "senior_unsecured", "Withheld"),
         ("Term Loan B", "bond", "senior_unsecured", "Withheld"),
+        ("Term Loan Facility", "bond", "senior_unsecured", "Withheld"),
+        ("Term Loan Facility", "loan", "first_lien", "Hold"),
         ("Term Loan B 2031", "bond", "senior_unsecured", "Withheld"),
         ("Term Loan B due 2031", "bond", "senior_unsecured", "Withheld"),
         ("Term Loan B 2031", "loan", "first_lien", "Hold"),
@@ -247,6 +249,7 @@ def test_peer_with_a_mismatched_tenor_band_cannot_be_the_third_comparable() -> N
         ({"figi": "BBG000BLNNH6"}, {"figi": " bbg000blnnh6 "}, 2),
         ({"figi": " bbg000blnnh6 "}, {"instrument_id": "bbg000blnnh6"}, 2),
         ({"figi": "BBG000BLNNH6"}, {"instrument_id": "figi:BBG000BLNNH6"}, 2),
+        (None, {"instrument_id": "figi:BBG000BLNNH6"}, 2),
         ({"figi": " bbg000blnnh6 "}, {"instrument_id": "FIGI:bbg000blnnh6"}, 2),
         ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "BL4471234"}, 2),
         ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "bbg:BL4471234"}, 2),
@@ -257,10 +260,10 @@ def test_peer_with_a_mismatched_tenor_band_cannot_be_the_third_comparable() -> N
     ],
 )
 def test_context_loan_identity_cannot_supply_the_third_comparable(
-    loan_id: dict[str, str], peer_ids: dict[str, str], expected_count: int
+    loan_id: dict[str, str] | None, peer_ids: dict[str, str], expected_count: int
 ) -> None:
     raw = _primary_context()
-    raw["identity"]["loan_ids"] = [loan_id]
+    raw["identity"]["loan_ids"] = [] if loan_id is None else [loan_id]
     context = load_context(json.dumps(raw).encode())
     dimensions = {
         "currency": "USD",
@@ -283,13 +286,16 @@ def test_context_loan_identity_cannot_supply_the_third_comparable(
     ]
     peers[2].update(peer_ids)
     issuer = context.identity.issuer_id
+    subject_ids = {"figi": "BBG000BLNNH6"} if loan_id is None else {}
     market = {
         "schema": "valuation-market/1",
         "issuer_id": issuer,
         "observation_date": context.run.as_of,
         "source": "Synthetic desk observations, three-peer minimum",
         "subjects": [
-            dimensions | {"issuer_id": issuer, "instrument_id": "1l-loan", "spread_bps": "340"}
+            dimensions
+            | {"issuer_id": issuer, "instrument_id": "1l-loan", "spread_bps": "340"}
+            | subject_ids
         ],
         "peers": peers,
     }

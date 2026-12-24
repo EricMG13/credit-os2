@@ -5,6 +5,8 @@ import runpy
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from test_cpos_cash_bridge_record import workspace
 
 from deploy_workflow import credit_snapshot, library_index, update_library
@@ -46,9 +48,10 @@ def test_invalid_multiline_authority_is_removed_with_its_continuation() -> None:
     assert findings["line"] == 7
 
 
-def test_unstructured_handoff_keeps_visible_lines_and_redacts_authority() -> None:
-    raw = (
-        b"---\n"
+@pytest.mark.parametrize("opening", [b"---", b"--- \t"])
+def test_unstructured_handoff_keeps_visible_lines_and_redacts_authority(opening: bytes) -> None:
+    raw = opening + (
+        b"\n"
         b"document_coverage: {\n"
         b'  "excerpt": "private issuer text"\n'
         b"}\n"
@@ -65,7 +68,7 @@ def test_unstructured_handoff_keeps_visible_lines_and_redacts_authority() -> Non
     (block,) = section["blocks"]
     assert block["line"] == 1 and block["end"] == 11
     assert block["text"].splitlines() == [
-        "---",
+        opening.decode("ascii"),
         "",
         "",
         "",

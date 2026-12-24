@@ -219,6 +219,11 @@ def test_qualifiers_cannot_be_clipped_from_source_excerpts(marketed: RunContext)
             id="wrapped-exclusion",
         ),
         ("The cover note excluded the\nDeal summary.", "Deal summary."),
+        pytest.param(
+            "The package does not include\nany version of the\nDeal Summary.",
+            "Deal Summary.",
+            id="three-line-denial",
+        ),
     ],
 )
 def test_no_deal_summary_is_not_positive_prelaunch_coverage(
@@ -254,6 +259,11 @@ def test_no_deal_summary_is_not_positive_prelaunch_coverage(
     ("issuer_text", "excerpt"),
     [
         ("\nSummary of Principal Terms\n", "Summary of Principal Terms"),
+        pytest.param(
+            "\nSummary of Principal\nTerms\nMay 2026\n",
+            "Summary of Principal\nTerms",
+            id="wrapped-title-and-cover-date",
+        ),
         (
             "### Summary of Principal Terms\nsee the following entries.",
             "### Summary of Principal Terms",
@@ -444,6 +454,7 @@ def test_grounding_accounts_for_prose_around_the_forecast_wire_block(
     [
         pytest.param({"base": {}, "downside_shock": None}, "Strong", id="no-years"),
         pytest.param({}, "Strong", id="minimal"),
+        pytest.param({"schema_version": None}, "Strong", id="omitted-schema"),
         pytest.param(
             {"base": None, "years": None, "facilities": None, "forecast_lines": None},
             "Strong",
@@ -489,6 +500,8 @@ def test_grounding_respects_cp1_forecast_decline_acceptance(
         "scope_limits": ["There is no comparable historical period."],
         **fields,
     }
+    if document["schema_version"] is None:
+        del document["schema_version"]
     claim = CLAIMS[0]
     body = f"{claim}\n\n{cpos_forecast.HEADING}\n```json\n{json.dumps(document)}\n```"
     cp1 = handoff(body, readiness_blockers=[])
