@@ -120,6 +120,17 @@ HOST_READING = " ".join(
         ),
         *_HOST_TOOL_GUIDANCE,
         (
+            "For every citation to an OCR-marked page, check each figure against the original's "
+            "arithmetic or another page, then append `; read by OCR` as a separate item immediately "
+            "after the citation. Include repeated citations and citations in individual table cells."
+        ),
+        (
+            "When a required upstream handoff is Blocked and your module can proceed, acknowledge "
+            "each affected producer separately in `### Limitations` as `<reader name> is Blocked`. "
+            "Omit the module code and use the reader-facing name, matching any checker feedback. "
+            "Declare your own module Blocked only when its method requires it."
+        ),
+        (
             "Preserve exact amounts, units, currencies, periods, source locators and limitations. "
             "State explicit evidence gaps.\n\n"
         ),
