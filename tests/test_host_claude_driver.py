@@ -340,6 +340,59 @@ def test_codex_second_attempt_request_is_unchanged(tmp_path: Path) -> None:
     )
 
 
+LONG = "Revenue rose 1,003.0 in 2025.\n" * 600  # well past the size Codex cuts command output
+
+
+def _long_stream(bundle: Path, tool: dict[str, object], returned: dict[str, object]) -> Path:
+    events = bundle / "events.jsonl"
+    trace = _jsonl(_init(bundle), tool, returned, _result())
+    events.write_text(trace, encoding="utf-8")
+    return events
+
+
+@pytest.mark.parametrize(
+    "tool", [_tool("Read", file_path="REQUEST.md"), _tool("Grep", pattern="Revenue")]
+)
+def test_a_complete_long_result_is_not_a_truncated_one(
+    tmp_path: Path, tool: dict[str, object]
+) -> None:
+    assert len(LONG) > host.OUTPUT_BYTES
+    bundle = tmp_path.resolve()
+    events = _long_stream(bundle, tool, _returned(LONG))
+    report = host.Telemetry()
+    assert claude._scan_events(events, bundle, report) == ANSWER
+    assert report.truncated_outputs == []
+
+
+@pytest.mark.parametrize(
+    "returned",
+    [
+        _returned(LONG + "[Output truncated for size]"),
+        _user([{"type": "tool_result", "content": LONG, "is_truncated": True}]),
+        _returned(LONG, {"file": {"truncatedByTokenCap": True}}),
+    ],
+    ids=["notice", "is_truncated", "token-cap"],
+)
+def test_a_long_result_with_a_real_truncation_signal_still_raises(
+    tmp_path: Path, returned: dict[str, object]
+) -> None:
+    bundle = tmp_path.resolve()
+    events = _long_stream(bundle, _tool("Read", file_path="REQUEST.md"), returned)
+    with pytest.raises(host.TruncatedRead, match="Claude tool output truncation"):
+        claude._scan_events(events, bundle, host.Telemetry())
+    report = host.Telemetry()
+    assert claude._scan_events(events, bundle, report, retry=True) == ANSWER
+    assert len(report.truncated_outputs) == 1
+
+
+def test_a_long_result_naming_an_outside_path_still_raises(tmp_path: Path) -> None:
+    bundle = tmp_path.resolve()
+    returned = _returned(LONG + f"Found {OUTSIDE}\n")
+    events = _long_stream(bundle, _tool("Read", file_path="REQUEST.md"), returned)
+    with pytest.raises(host.OutsideBundle, match="outside the bundle"):
+        claude._scan_events(events, bundle, host.Telemetry())
+
+
 @pytest.mark.parametrize(
     ("module_retry", "truncated_retry"), [(False, False), (True, False), (False, True)]
 )
