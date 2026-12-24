@@ -160,8 +160,8 @@ def test_missing_pinned_source_withdraws_evidence_from_warm_library_and_report(
 
     # The run has no market extract. The run context alone controls this Trust Strip.
     assert workflow.get("valuation_market") is None
-    context_pin = workflow["sources"]["context"]
-    context_path = run_dir / context_pin["path"]
+    context_digest = workflow["sources"]["context"]["sha256"]
+    context_path = run_dir / "inputs" / context_digest
     context_raw = context_path.read_bytes()
     expected, _, _ = visible_trust()
     context_path.unlink()
