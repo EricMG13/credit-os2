@@ -39,15 +39,25 @@ export function LegacyArchiveBadge() {
   );
 }
 
-export function TrustStrip({ data, compact = false }: { data: TrustStripData; compact?: boolean }) {
+export function TrustStrip({
+  data,
+  compact = false,
+  evidenceView = "Evidence",
+}: {
+  data: TrustStripData;
+  compact?: boolean;
+  evidenceView?: "Evidence" | "Sources";
+}) {
   const { evidence, grounding, readiness } = data;
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const { blockers, band } = readiness;
-  const more = Math.max(0, blockers.length - 3);
+  const shown = evidenceView === "Sources" ? blockers.length : 3;
+  const more = Math.max(0, blockers.length - shown);
   const readinessClass = cx(pill, tones[band]);
   const readinessLabel = `Readiness · ${band}`;
+  const evidenceBand = evidence?.band ?? "Not Assessed";
 
   function dismiss(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Escape" || !open) return;
@@ -64,7 +74,7 @@ export function TrustStrip({ data, compact = false }: { data: TrustStripData; co
       className={cx("flex min-w-0 flex-col items-start tabular-nums", compact ? "gap-1" : "gap-2")}
     >
       <div className="flex flex-wrap items-center gap-1">
-        <span className={cx(pill, tones[evidence.band])}>Evidence · {evidence.band}</span>
+        <span className={cx(pill, tones[evidenceBand])}>Evidence · {evidenceBand}</span>
         <span className={cx(pill, tones[grounding.band])}>Grounding · {grounding.band}</span>
         {blockers.length > 0 ? (
           <button
@@ -89,7 +99,7 @@ export function TrustStrip({ data, compact = false }: { data: TrustStripData; co
         )}
         {data.legacy_archive || data.legacy ? <LegacyArchiveBadge /> : null}
       </div>
-      {compact ? null : (
+      {compact || !evidence ? null : (
         <p className="text-caption text-text-small-strong">
           Core documents {evidence.core_present}/{evidence.core_due} · Supporting{" "}
           {evidence.supp_present}/{evidence.supp_due}
@@ -106,7 +116,7 @@ export function TrustStrip({ data, compact = false }: { data: TrustStripData; co
               {blockers
                 .slice()
                 .sort(blockingFirst)
-                .slice(0, 3)
+                .slice(0, shown)
                 .map(({ id, item, severity }) => (
                   <li key={id} className="wrap-break-word">
                     <span className="font-medium">
@@ -120,8 +130,8 @@ export function TrustStrip({ data, compact = false }: { data: TrustStripData; co
           ) : null}
           {more > 0 ? (
             <a
-              href="#evidence"
-              aria-label={`+${String(more)} more in Evidence`}
+              href={`#${evidenceView.toLowerCase()}`}
+              aria-label={`+${String(more)} more in ${evidenceView}`}
               className={cx(
                 "inline-flex min-h-8 min-w-8 items-center rounded-ds-xs text-small font-medium text-action hover:underline",
                 focus,

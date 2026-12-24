@@ -205,7 +205,7 @@ class ReadinessAxisDto(_Dto):
 @dataclass(frozen=True, slots=True)
 class TrustStripDto(_Dto):
     schema_version: Literal["1"]
-    evidence: EvidenceAxisDto
+    evidence: EvidenceAxisDto | None
     grounding: GroundingAxisDto
     readiness: ReadinessAxisDto
     legacy_archive: bool = False

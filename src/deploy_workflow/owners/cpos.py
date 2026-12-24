@@ -205,6 +205,7 @@ class HandoffPlan(Contract):
     source_text_pins: dict[str, HandoffInput] = Field(
         default_factory=dict, exclude_if=lambda v: not v
     )
+    valuation_market: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     instructions: dict[str, HandoffInput]
     retained_handoffs: dict[str, RetainedHandoff] = Field(default_factory=dict)
     model: ModelDelivery | None = None
@@ -257,6 +258,16 @@ class HandoffPlan(Contract):
     def hybrid_mode_requires_flag(self) -> "HandoffPlan":
         if not self.cp5_hybrid and self.cp5_hybrid_mode is not None:
             raise ValueError("cp5_hybrid_mode requires cp5_hybrid")
+        return self
+
+    @model_validator(mode="after")
+    def valuation_market_is_separate(self) -> "HandoffPlan":
+        pin = self.valuation_market
+        if pin is not None and (
+            pin.path != f"inputs/{pin.sha256}"
+            or any(source.sha256 == pin.sha256 for source in self.sources.values())
+        ):
+            raise ValueError("valuation_market must be a separate content-addressed input")
         return self
 
     @model_validator(mode="after")

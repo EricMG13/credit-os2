@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Never
 
 from deploy_vii.markdown_comments import open_comment_scan
+from deploy_workflow.handoff_schemas import front_matter_span
 
 HANDOFF_NAME = re.compile(r"CP-[A-Z0-9]+")
 MONTHS = (
@@ -34,6 +35,8 @@ MONTHS = (
     "December",
 )
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+_PROJECTION_AUTHORITY = frozenset({"document_coverage", "grounding_review", "grounding_claims"})
+_FRONT_FIELD = re.compile(r"^([\w-]+):")
 
 
 def valid_date(text: str) -> bool:
@@ -319,31 +322,42 @@ def _leading_front_matter(
     raw_lines: list[str],
 ) -> tuple[dict[str, Any] | None, int]:
     """Extract leading YAML front matter if closed, else `(None, 0)`."""
-    first = next((n for n, line in enumerate(raw_lines) if line.strip()), None)
-    if first is None or raw_lines[first] != "---":
+    span = front_matter_span(raw_lines)
+    if span is None or span[1] == len(raw_lines):
         return None, 0
-    close = next((n for n in range(first + 1, len(raw_lines)) if raw_lines[n] == "---"), None)
-    if close is None:
-        return None, 0
-    # YAML front matter: kept whole as the leading section, never dropped.
+    first, close = span
+    # Keep line positions while excluding the raw assessment operands from the report view.
+    front_lines = _public_front_matter(raw_lines[first + 1 : close])
     section: dict[str, Any] = {
         "heading": "Front matter",
         "level": 2,
         "line": first + 1,
         "blocks": [],
     }
-    if any(line.strip() for line in raw_lines[first + 1 : close]):
-        start = next(n for n in range(first + 1, close) if raw_lines[n].strip())
-        end = max(n for n in range(first + 1, close) if raw_lines[n].strip()) + 1
+    visible = [n for n, line in enumerate(front_lines) if line.strip()]
+    if visible:
+        start, end = visible[0], visible[-1] + 1
         section["blocks"].append(
             {
                 "type": "text",
-                "line": start + 1,
-                "end": end,
-                "text": "\n".join(raw_lines[start:end]),
+                "line": first + start + 2,
+                "end": first + end + 1,
+                "text": "\n".join(front_lines[start:end]),
             }
         )
     return section, close + 1
+
+
+def _public_front_matter(lines: list[str]) -> list[str]:
+    visible = []
+    private = False
+    for line in lines:
+        if field := _FRONT_FIELD.match(line):
+            private = field[1] in _PROJECTION_AUTHORITY
+        elif line.split(":", 1)[0].strip() in _PROJECTION_AUTHORITY:
+            private = True
+        visible.append("" if private else line)
+    return visible
 
 
 def parse_source(text: str) -> list[dict[str, Any]]:
@@ -480,6 +494,21 @@ def sections_of(text: str) -> list[dict[str, Any]]:
     return sections
 
 
+def _public_unstructured(text: str) -> str:
+    """Keep fallback body and locators without exposing private front matter."""
+    lines = physical_lines(text)
+    span = front_matter_span(lines)
+    if span is None:
+        return text
+    start, end = span
+    front = lines[start + 1 : end]
+    visible = _public_front_matter(front)
+    if visible == front:
+        return text
+    lines[start + 1 : end] = visible
+    return "\n".join(lines) + ("\n" if text.endswith(("\n", "\r")) else "")
+
+
 def structured(raw: bytes, strict: bool) -> tuple[list[dict[str, Any]], str | None]:
     """Typed blocks. In the app a handoff the parser refuses stays readable as one flagged block.
 
@@ -490,7 +519,7 @@ def structured(raw: bytes, strict: bool) -> tuple[list[dict[str, Any]], str | No
     except ValueError as error:
         if strict:
             raise
-        text = raw.decode("utf-8-sig", "replace")
+        text = _public_unstructured(raw.decode("utf-8-sig", "replace"))
         block = {"type": "text", "line": 1, "end": text.count("\n") + 1, "text": text}
         return [{"heading": "Unstructured handoff", "level": 1, "line": 1, "blocks": [block]}], str(
             error

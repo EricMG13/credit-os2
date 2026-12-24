@@ -1968,6 +1968,7 @@ def build_payload(
         "meta": _build_meta(ctx, transaction is not None),
         "header": _build_header(ctx),
         "recommendations": _build_recommendations(ctx),
+        **snapshot.analysis,
         "kpis": _build_kpis(ctx, model),
         "narrative": _build_narrative(ctx, model),
         "ebitdaBridge": _build_bridge(ctx),

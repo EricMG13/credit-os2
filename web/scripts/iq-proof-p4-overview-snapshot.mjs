@@ -105,8 +105,13 @@ async function setTheme(page, theme) {
 }
 
 async function hitTarget(control, name) {
+  // Measure the action after Playwright has verified that it is visible and stable.
+  await control.click({ trial: true });
   const box = await control.boundingBox();
-  assert.ok(box && box.width >= 32 && box.height >= 32, `${name} must be at least 32×32px`);
+  assert.ok(
+    box && box.width >= 32 && box.height >= 32,
+    `${name} must be at least 32×32px (measured ${box?.width}×${box?.height})`,
+  );
 }
 
 async function verifyOverviewContent(page) {
@@ -120,7 +125,10 @@ async function verifyOverviewContent(page) {
     const above = await item.boundingBox();
     assert.ok(above && above.y < box.y, "The desk view and owner pin must precede the model");
   }
+  await verifyTrancheProposals(page);
+}
 
+async function verifyTrancheProposals(page) {
   const proposals = page.getByRole("list", { name: "Tranche proposals", exact: true });
   await proposals.waitFor();
   const rows = proposals.getByRole("listitem");
@@ -144,12 +152,14 @@ async function openTrustStrip(page) {
   const readiness = button(trust, "Readiness · Conditional");
   await text(trust, "Evidence · Preliminary").waitFor();
   await text(trust, "Grounding · Strong").waitFor();
+  assert.equal(await text(trust, "Legacy Archive").count(), 0);
   await hitTarget(readiness, "Readiness");
   assert.equal(await readiness.getAttribute("aria-expanded"), "false");
   await readiness.click();
   assert.equal(await readiness.getAttribute("aria-expanded"), "true");
   await text(trust, "Conditional · Executed credit agreement pending").waitFor();
   await text(trust, "Conditional · Final pricing pending").waitFor();
+  assert.equal(await trust.getByRole("listitem").count(), 2);
   return readiness;
 }
 
@@ -185,6 +195,26 @@ async function proveOverview(context, route, outDir) {
       await page.close();
     }
   }
+}
+
+async function verifySnapshotProjection(page) {
+  await verifyTrancheProposals(page);
+  const proposal = page.getByRole("list", { name: "Tranche proposals", exact: true });
+  const gaps = await proposal
+    .getByRole("listitem")
+    .first()
+    .evaluate((row) => {
+      const label = row.firstElementChild;
+      const call = row.querySelector("dl > div");
+      return [label, call].map((group) => Number.parseFloat(getComputedStyle(group).columnGap));
+    });
+  assert.ok(
+    gaps.every((gap) => gap >= 8),
+    "Tranche names, badges and call labels need space",
+  );
+  const readiness = await openTrustStrip(page);
+  await readiness.press("Escape");
+  assert.equal(await readiness.getAttribute("aria-expanded"), "false");
 }
 
 async function checkCsp(page, header, mode) {
@@ -318,6 +348,7 @@ async function proveSnapshots(owner, other, portable, seed, outDir, workspace) {
   const shell = await page.goto(route.href);
   assert.equal(shell?.status(), 200);
   await checkCsp(page, shell.headers()["content-security-policy"], "connected");
+  await verifySnapshotProjection(page);
   const saved = await saveConnectedDraft(page, seed);
   const headers = await checkSnapshotAccess(owner.request, other, seed, saved);
   await verifySnapshotStyles(page);
@@ -356,6 +387,7 @@ async function proveSnapshots(owner, other, portable, seed, outDir, workspace) {
   watchErrors(offline, errors);
   await offline.goto(pathToFileURL(file).href);
   await checkCsp(offline, download.headers()["content-security-policy"], "portable");
+  await verifySnapshotProjection(offline);
   const stamp = await offline.locator(".snapshot-edition > p").first().innerText();
   assert.match(stamp, /^v2 · Example Owner · \d{4}-\d{2}-\d{2}$/u);
   await text(offline, THESIS).waitFor();
@@ -419,7 +451,7 @@ await runGuarded(async () => {
 }, guards);
 const evidence = {
   revision: proofRevision(project),
-  scope: "Synthetic sealed run, AE-1 Overview and AE-4 Snapshot browser assertions",
+  scope: "Synthetic sealed publication, AE-1 Overview and both Snapshot modes, AE-4 editions",
   browser: { channel, version: browser.version() },
   browserProxyBlocks: proxy.attempts.length,
   cells: WIDTHS.flatMap((width) => THEMES.map((theme) => ({ width, height: HEIGHT, theme }))),

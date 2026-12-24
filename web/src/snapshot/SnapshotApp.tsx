@@ -13,6 +13,8 @@ import {
   type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
+import { TrancheProposalRows } from "@/components/TrancheProposalRows";
+import { TrustStrip } from "@/components/TrustStrip";
 import { BusinessMixCard } from "./components/BusinessMixCard";
 import { CapitalStructureTable } from "./components/CapitalStructureTable";
 import { CreditSummaryCard } from "./components/CreditSummaryCard";
@@ -22,6 +24,7 @@ import { KpiStrip } from "./components/KpiStrip";
 import { LeverageChart } from "./components/LeverageChart";
 import { MaturityWallChart } from "./components/MaturityWallChart";
 import { ModelTab } from "./components/ModelTab";
+import { Panel } from "./components/Panel";
 import { ProfileAssessments } from "./components/ProfileAssessments";
 import { RecommendationsStrip } from "./components/RecommendationsStrip";
 import { RelativeValueSection } from "./components/RelativeValueSection";
@@ -334,6 +337,16 @@ export function SnapshotApp({
   const panels: Record<SnapshotTabId, () => ReactNode> = {
     snapshot: () => (
       <>
+        {payload.trust_strip ? (
+          <Panel title="Assessment confidence">
+            <TrustStrip data={payload.trust_strip} evidenceView="Sources" />
+          </Panel>
+        ) : null}
+        {payload.tranche_proposals?.length ? (
+          <Panel title="Tranche proposals">
+            <TrancheProposalRows proposals={payload.tranche_proposals} />
+          </Panel>
+        ) : null}
         <RecommendationsStrip
           recommendations={payload.recommendations}
           mode={effectiveMode}

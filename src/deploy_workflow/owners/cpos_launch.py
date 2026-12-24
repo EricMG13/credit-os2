@@ -282,6 +282,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     DATA_PASSAGE,
     DEEP_DEBATE_BLOCK,
     FORECAST_BLOCK,
+    GROUNDING_REVIEW_BLOCK,
     H2_RULE,
     LAYER1_FORECAST_BLOCK,
     LAYER1_FORECAST_CHECK_PIN,
@@ -310,6 +311,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     _selector,
     cp2_scorecard_block,
     cp2a_pinned_block,
+    document_coverage_block,
     readiness_blockers_block,
     scoped_cp2_scorecard_block,
     voice_rules,
@@ -361,6 +363,7 @@ from deploy_workflow.portfolio_workbook import check as portfolio_check
 from deploy_workflow.portfolio_workbook import instructions as portfolio_instructions
 from deploy_workflow.portfolio_workbook import readiness_lines as portfolio_lines
 from deploy_workflow.pptx_text import pptx_slides
+from deploy_workflow.projection_market import VALUATION_MARKET_FILENAME, load_valuation_market
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -400,7 +403,7 @@ from deploy_workflow.storage_core.caps import (
     admitted_run_ceiling,
     new_run_cap,
 )
-from deploy_workflow.workflow import _put
+from deploy_workflow.workflow import _put, _put_inside
 
 log = logging.getLogger(__name__)
 # Names moved to the cpos_launch_* modules that callers and tests still import from here. Patch
@@ -782,8 +785,7 @@ def _has_readable_text(pages: Sequence[str]) -> bool:
 
 
 def _folder_entries(folder: Path) -> list[Path]:
-    """Everything under ``folder`` in name order. Refuses, naming each, any entry whose resolved
-    path leaves the resolved ``folder``, whether or not the launcher would read it."""
+    """Issuer document candidates in name order, after checking all entries for outward links."""
     root = Path(os.path.realpath(folder))
     entries = sorted(folder.rglob("*"))
     if outside := [
@@ -795,7 +797,14 @@ def _folder_entries(folder: Path) -> list[Path]:
             f"--sources: {', '.join(outside)}: a link leads outside the sources folder; remove "
             "the link, or put a copy of what it points to in the folder"
         )
-    return entries
+    market = folder / VALUATION_MARKET_FILENAME
+    market_exists = market.is_file()
+    return [
+        path
+        for path in entries
+        if path.name.casefold() != VALUATION_MARKET_FILENAME
+        and not (market_exists and path.is_file() and path.samefile(market))
+    ]
 
 
 def _refuse_news_pack_alias(path: Path, canonical_pack: Path) -> None:
@@ -963,6 +972,36 @@ def _issuer_files(
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
+
+
+def _valuation_market_pin(
+    folder: Path,
+    directory: Path,
+    settings: RunContext,
+    held: HandoffPlan | None,
+    converted: dict[str, bytes],
+) -> HandoffInput | None:
+    name = VALUATION_MARKET_FILENAME
+    expected = held.valuation_market if held is not None else None
+    # Directory entries preserve the exact spelling even on case-insensitive filesystems.
+    if not any(entry.name == name for entry in folder.iterdir()):
+        if expected is not None:
+            raise LaunchRefused(f"--sources: {name} is missing from this run's source folder")
+        return None
+    try:
+        raw = read_inside(folder, name)
+        digest = _sha(raw)
+        pin = HandoffInput(path=f"inputs/{digest}", sha256=digest)
+        if held is not None:
+            if pin != expected:
+                raise ValueError(f"{name} changed since this run started; choose a new --out")
+            read_pinned(directory, pin.path, pin.sha256)
+        else:
+            load_valuation_market(raw, settings)
+            converted[pin.path] = raw
+    except (OSError, ValueError) as error:
+        raise LaunchRefused(f"--sources: cannot pin {name}: {error}") from error
+    return pin
 
 
 def _source_text_pins(
@@ -1713,6 +1752,30 @@ def _held_manifest(directory: Path) -> HandoffPlan | None:
         return None
 
 
+_TRUST_PROMPTS = {"CP-0": "document_coverage", "CP-5": "grounding_review"}
+
+
+def retained_trust_prompts(directory: Path, plan: HandoffPlan) -> tuple[str, ...]:
+    """Keep the authority scope of an already prepared run."""
+    return tuple(
+        module
+        for module, field in _TRUST_PROMPTS.items()
+        if (pin := plan.instructions.get(module)) is not None
+        and f"`{field}`".encode() in read_pinned(directory, pin.path, pin.sha256)
+    )
+
+
+def _active_trust_prompts(
+    directory: Path, held: HandoffPlan | None, resume_trust: tuple[str, ...] | None
+) -> tuple[str, ...]:
+    if held is None:
+        return tuple(_TRUST_PROMPTS) if resume_trust is None else resume_trust
+    retained = retained_trust_prompts(directory, held)
+    if resume_trust is not None and retained != resume_trust:
+        raise LaunchRefused("existing run manifest differs from the approved authority scope")
+    return retained
+
+
 def _identity_agrees(directory: Path, held: HandoffPlan) -> bool:
     name = "identity.json"
     if not os.path.lexists(directory / name):
@@ -2201,6 +2264,7 @@ def pin_rv_history_for_plan(
 ResumeHybridPin = tuple[bool, HybridMode | None]
 RESUME_HYBRID_PIN = "resume-cp5-hybrid.json"
 RESUME_HYBRID_VARIABLE = "DEPLOY_WORKFLOW_RESUME_CP5_HYBRID"
+RESUME_TRUST_VARIABLE = "DEPLOY_WORKFLOW_RESUME_TRUST"
 
 
 def prepare(  # noqa: PLR0913 - one keyword per run setting
@@ -2227,6 +2291,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     register_scope_path: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    resume_trust: tuple[str, ...] | None = None,
     unpinned_pdfs: Collection[str] = (),
     pinned_pdfs: Mapping[str, str] | None = None,
 ) -> Prepared:
@@ -2255,8 +2320,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     other cap is refused. A preset defaults to its pathway cap and uses ``high_modules``
     for hybrid pricing.
 
-    ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
-    scheduler's verified resume approval at launch.
+    ``resume_hybrid`` and ``resume_trust`` come from the validated earlier manifest for preview,
+    or from the scheduler's verified resume approval at launch.
 
     ``pinned_pdfs`` and ``unpinned_pdfs`` preserve the earlier PDF text pins during Resume preview.
 
@@ -2327,6 +2392,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             signal_root=signal_root,
             host_writer=host_writer,
             resume_hybrid=resume_hybrid,
+            resume_trust=resume_trust,
             unpinned_pdfs=frozenset(unpinned_pdfs),
             pinned_pdfs=pinned_pdfs,
             _write_stack=write_stack,
@@ -2472,13 +2538,17 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     earlier: Mapping[str, bytes],
     staged_rv: Mapping[str, bytes],
     texts: Mapping[str, bytes],
+    valuation_market: HandoffInput | None,
     held: HandoffPlan | None,
     sector_rv: srv.SectorRvCheck,
     pdf_text: set[str],
 ) -> None:
+    market_path = valuation_market.path if valuation_market is not None else None
     for relative, content in (*converted.items(), *earlier.items(), *staged_rv.items()):
         if relative in pdf_text:
             _put_source_text(directory, relative, content, restore_pinned=held is not None)
+        elif relative == market_path:
+            _put_inside(directory, relative, content)
         else:
             _put(directory / relative, content)
     for module, text in texts.items():
@@ -2605,14 +2675,28 @@ def _validate_resume_hybrid(pin: ResumeHybridPin) -> ResumeHybridPin:
     return pin
 
 
-def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
-    raw = os.environ.pop(RESUME_HYBRID_VARIABLE, None)
+def _launch_resume_pin[T](
+    out: Path | None, variable: str, wire: TypeAdapter[tuple[str, T]]
+) -> T | None:
+    raw = os.environ.pop(variable, None)
     if raw is None:
         return None
-    approved_out, pin = TypeAdapter(tuple[str, ResumeHybridPin]).validate_json(raw, strict=True)
+    approved_out, pin = wire.validate_json(raw, strict=True)
     if out is None or out.expanduser().resolve() != Path(approved_out):
         raise LaunchRefused("resume approval belongs to another run folder")
-    return _validate_resume_hybrid(pin)
+    return pin
+
+
+def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
+    pin = _launch_resume_pin(out, RESUME_HYBRID_VARIABLE, TypeAdapter(tuple[str, ResumeHybridPin]))
+    return None if pin is None else _validate_resume_hybrid(pin)
+
+
+def _launch_resume_trust(out: Path | None) -> tuple[str, ...] | None:
+    pin = _launch_resume_pin(out, RESUME_TRUST_VARIABLE, TypeAdapter(tuple[str, tuple[str, ...]]))
+    if pin is not None and pin != tuple(module for module in _TRUST_PROMPTS if module in pin):
+        raise LaunchRefused("invalid resume authority scope")
+    return pin
 
 
 def _hybrid_pin(
@@ -2653,6 +2737,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     signal_root: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    resume_trust: tuple[str, ...] | None = None,
     unpinned_pdfs: frozenset[str] = frozenset(),
     pinned_pdfs: Mapping[str, str] | None = None,
     _write_stack: contextlib.ExitStack | None = None,
@@ -2763,6 +2848,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         unpinned_pdfs=unpinned_pdfs,
         pinned_pdfs=pinned_pdfs or {},
     )
+    valuation_market = _valuation_market_pin(folder, directory, settings, held, converted)
     if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
         _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
@@ -2805,6 +2891,11 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
     )
+    trust_prompts = (
+        _active_trust_prompts(directory, held, resume_trust)
+        if texts and settings.run.run_type in {"primary", "secondary"}
+        else ()
+    )
     for module, block, wanted in (
         ("CP-2G", FORECAST_BLOCK, forecast),
         ("CP-1", PERIOD_TABLE_BLOCK, forecast),
@@ -2812,8 +2903,18 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", CP1_CHECK_BLOCK, True),
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
+        (
+            "CP-0",
+            document_coverage_block(effective_deal_stage(settings.run)),
+            "CP-0" in trust_prompts,
+        ),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
         ("CP-5", scope_note, True),
+        (
+            "CP-5",
+            GROUNDING_REVIEW_BLOCK,
+            "CP-5" in trust_prompts,
+        ),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
@@ -2917,6 +3018,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     request = HandoffPlan(
         run=run,
         source_text_pins=_source_text_pins(pinned, converted, held),
+        valuation_market=valuation_market,
         sources={
             **own_sources,
             **{
@@ -3004,6 +3106,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         earlier=earlier,
         staged_rv=staged_rv,
         texts=texts,
+        valuation_market=valuation_market,
         held=held,
         sector_rv=sector_rv,
         pdf_text={pin.path for pin in request.source_text_pins.values()},
@@ -4905,6 +5008,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             web_lookup=args.web_lookup,
             signal_root=args.signal_root,
             resume_hybrid=_launch_resume_hybrid(args.out) if args.live else None,
+            resume_trust=_launch_resume_trust(args.out) if args.live else None,
         )
         efforts = _planned_efforts(args, prepared)
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")

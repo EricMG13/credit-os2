@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Literal, cast, get_args
+from typing import Literal, TypedDict, Unpack, cast, get_args
 from urllib.parse import unquote
 
 from pydantic import TypeAdapter
@@ -25,7 +25,11 @@ from deploy_workflow.handoff_contract import LEGACY_RESUME_ORIGINS_VARIABLE, Leg
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.owners.cpos_history import APPROVED_SET
-from deploy_workflow.owners.cpos_launch import RESUME_HYBRID_VARIABLE, ResumeHybridPin
+from deploy_workflow.owners.cpos_launch import (
+    RESUME_HYBRID_VARIABLE,
+    RESUME_TRUST_VARIABLE,
+    ResumeHybridPin,
+)
 from deploy_workflow.owners.cpos_launch_methods import METHODS, PHASES
 from deploy_workflow.run_events import EVENTS, progress, read_events
 from deploy_workflow.run_expectations import Item
@@ -557,23 +561,31 @@ def command(
     return argv
 
 
+class _ResumePromptPins(TypedDict, total=False):
+    resume_hybrid: ResumeHybridPin | None
+    resume_trust: tuple[str, ...] | None
+
+
 def start(
     layout: Layout,
     record: Record,
     argv: Sequence[str],
     *host_only_dirs: Path,
     legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
-    resume_hybrid: ResumeHybridPin | None = None,
+    **pins: Unpack[_ResumePromptPins],
 ) -> subprocess.Popen[bytes]:
     """Start the checked command as a child; stdout and stderr append to logs/<id>.log."""
     env = child_environment(*host_only_dirs)
     env[PID_FILE_VARIABLE] = str(pid_file(layout, record.id))
-    if resume_hybrid is not None:
+    for variable, pin in (
+        (RESUME_HYBRID_VARIABLE, pins.get("resume_hybrid")),
+        (RESUME_TRUST_VARIABLE, pins.get("resume_trust")),
+    ):
+        if pin is None:
+            continue
         if not record.resumed_from or not record.digest:
-            raise ValueError("a CP-5 resume pin needs an approved resume record")
-        env[RESUME_HYBRID_VARIABLE] = json.dumps(
-            (str((layout.runs / record.id).resolve()), resume_hybrid)
-        )
+            raise ValueError("a resume prompt pin needs an approved resume record")
+        env[variable] = json.dumps((str((layout.runs / record.id).resolve()), pin))
     if legacy_signal_origins:
         env[LEGACY_RESUME_ORIGINS_VARIABLE] = (
             TypeAdapter(dict[str, LegacySignalOrigin])

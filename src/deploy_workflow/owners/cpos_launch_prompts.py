@@ -37,6 +37,15 @@ from deploy_workflow.owners.cpos_launch_tables import (
     _chart_header,
     _owner_table,
 )
+from deploy_workflow.projection_trust import (
+    DOCUMENT_COVERAGE_FIELD,
+    GROUNDING_REVIEW_FIELD,
+    MAX_AUTHORITY_LINE,
+    MAX_EXCERPT,
+    MAX_REVIEW_CLAIMS,
+    SOLVENCY_FACTS,
+)
+from deploy_workflow.valuation_engine.dtos import DealStage
 
 __all__ = [
     "METHOD_MARK",
@@ -331,6 +340,66 @@ def readiness_blockers_block(
     if stage_guidance or legal_documents == "summary_terms":
         return READINESS_BLOCKERS_RULE + PRIMARY_EVIDENCE_RUBRIC + stage_guidance
     return READINESS_BLOCKERS_RULE
+
+
+def document_coverage_block(stage: DealStage) -> str:
+    """Ask CP-0 for the due-document evidence for this stage."""
+    checklist = confidence.stage_evidence_checklist(stage)
+    ids = "; ".join(f"`{key}` = {name}" for key, name in checklist.items())
+    financials, capital = SOLVENCY_FACTS
+    return (
+        f"Trust Strip source coverage ({stage}): write `{DOCUMENT_COVERAGE_FIELD}` once in "
+        "leading YAML front matter, as one JSON line. Use "
+        f"`{DOCUMENT_COVERAGE_FIELD}: "
+        '{"version":1,"facts":{"<checklist-id>":{"source":"<exact source ID>",'
+        '"excerpt":"<verbatim supporting text>"},"<confirmed missing ID>":null}}`. '
+        f"Required IDs are {ids}; `{financials}` = reported financial line item and amount; "
+        f"`{capital}` = stated debt/facility amount or express confirmation of no debt. "
+        "For every positive fact quote a complete issuer sentence or source line with its "
+        "qualifiers. The excerpt must affirm that the document or fact is present. "
+        "Denials, missing-document notices, examples and hypothetical or future references "
+        "do not establish presence. Use the official title or passage that establishes document "
+        "type, due period, and execution status where applicable. For audited historicals "
+        "requiring two years, quote the auditor's scope or an explicit statement of two "
+        "audited fiscal years. "
+        f"Use at most {MAX_EXCERPT} characters per excerpt, preserving exact text with JSON "
+        "escapes for line breaks. Check the date for current/latest items. Use `null` only for "
+        "confirmed absence from the supplied bundle. If any required fact remains unknown, "
+        f"omit `{DOCUMENT_COVERAGE_FIELD}`. Filenames, run settings, guesses, and excerpts "
+        "from other handoffs cannot establish issuer evidence.\n\n"
+    )
+
+
+GROUNDING_REVIEW_BLOCK = (
+    f"Trust Strip QA: in addition to the ordinary CP-5 handoff, write `{GROUNDING_REVIEW_FIELD}` "
+    "once in leading YAML front matter as one JSON line. Use "
+    f"`{GROUNDING_REVIEW_FIELD}: "
+    '{"version":1,"modules":{"<exact reviewed module ID>":{"complete":true,"claims":'
+    '[{"claim":"<exact claim text>","verdict":"verified","source":"<exact source ID>",'
+    '"excerpt":"<verbatim issuer support>"}]}}}`. Include each supplied analytical module '
+    "you audit, including one with zero authored units. Omit QA working notes and never grade "
+    "your own CP-5 answer. Inventory every authored paragraph, list item and physical table data "
+    "row in Findings, Calculations and Gaps. Copy each whole unit exactly, omitting only outer "
+    "whitespace, the list marker and a trailing Basis line from prose. Keep paragraph line breaks, "
+    "punctuation, context, quantities and units. Table headings and divider rows are structure. "
+    "Use `verified` only after independently checking the unit. For prose, cite the same complete "
+    "statement verbatim from the supplied issuer text. For a table row, cite the exact physical "
+    "source row under the same column headings, with the same periods and units. "
+    "Use `unverified` for a fully reviewed unit with no sufficient exact support and no error "
+    "grade. A unit you could not review makes the inventory incomplete. Grade "
+    "actual errors `critical`, `material` (the audit table's Major), or `minor`. Report expected "
+    "not-yet-due documents as `expected_absence` and explicit standalone statements of unavailable "
+    "information as `insufficient_info`. An unscored or unassessed row may qualify when its "
+    "only basis is an explicit standalone disclosure of unavailable information. A substantive "
+    "claim with a caveat remains assessable. Only verified rows include `source` and `excerpt`. "
+    "Do not count a limitation as a fault or treat a substantive claim as checked because "
+    "the original analyst cites it. "
+    f"Each quote is at most {MAX_EXCERPT} characters, verbatim, with JSON escapes for line breaks. "
+    f"Use at most {MAX_REVIEW_CLAIMS} claims in total and "
+    f"{MAX_AUTHORITY_LINE} characters in the JSON line. Use "
+    '`"complete":false,"claims":[]` for a module whose inventory is partial, unclear, or '
+    "would exceed a limit. Never represent a sample as a complete inventory.\n\n"
+)
 
 
 # Every module (owner, 2026-11-10, "Fix all"). Retained run cpos-tdg-sol-medium-all-001 and the

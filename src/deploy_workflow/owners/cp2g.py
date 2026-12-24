@@ -82,6 +82,7 @@ from deploy_vii.preparation import PreparedPack
 from deploy_vii.readiness import shape_issues
 from deploy_vii.report_view import fact_spelling, figure_unit
 from deploy_workflow.context import ContextRefused, context_facts
+from deploy_workflow.handoff_schemas import FORECAST_DRIVERS
 from deploy_workflow.owners.blank import is_blank, one_per_page
 from deploy_workflow.owners.cp1a import probe_one_step
 from deploy_workflow.owners.cp2a import DECLINE_FORMULA
@@ -284,15 +285,7 @@ class ForwardSubmission(Contract):
     gaps: tuple[SynthesisGap, ...]
 
 
-DRIVERS = (
-    "revenue_growth",
-    "ebitda_margin",
-    "capex_pct_revenue",
-    "tax_wc_pct_revenue",
-    "interest_rate",
-    "dividends",
-    "debt_repayment",
-)
+DRIVERS = FORECAST_DRIVERS
 DRIVER_LABEL = {
     "revenue_growth": "Revenue growth",
     "ebitda_margin": "EBITDA margin",
