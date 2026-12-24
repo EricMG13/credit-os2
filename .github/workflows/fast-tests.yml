@@ -121,7 +121,12 @@ jobs:
               )
               ;;
             repo)
-              tests=(tests/test_host_claude_driver.py tests/test_pdf_source_text_and_driver.py)
+              tests=(
+                tests/test_host_claude_driver.py
+                tests/test_pdf_source_text_and_driver.py
+                tests/test_qa_driver_retry.py
+                tests/test_cpos_launch_host.py
+              )
               ;;
             *) exit 2 ;;
           esac
