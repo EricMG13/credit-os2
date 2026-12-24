@@ -24,6 +24,7 @@ from typing import Literal
 
 from deploy_vii.ocr_runtime import OcrReadiness
 
+from .lock_validation import validate_release_manifest
 from .manifest import (
     PDFIUM_PACKAGE,
     PROBES,
@@ -196,28 +197,44 @@ def _loaded(
     owners = {(dist.root, path): name for name, dist in installed.items() for path in dist.records}
     loaded: defaultdict[str, set[str]] = defaultdict(set)
     roots = {dist.root for dist in installed.values()}
-    for module in sys.modules.copy().values():
+    probe_roots = {module.split(".")[0]: name for name, module in PROBES.items()}
+    foreign: set[str] = set()
+    for module_name, module in sys.modules.copy().items():
         if not isinstance(module, ModuleType):
             continue
         path = _module_file(module)
-        if path is None:
-            continue
+        owner = None
         for root in roots:
-            if path.is_relative_to(root):
-                name = owners.get((root, path.relative_to(root).as_posix().lower()))
-                if name is not None:
-                    versions = loaded[name]
-                    if (version := _version(vars(module).get("__version__"))) is not None:
-                        versions.add(version)
+            if path is not None and path.is_relative_to(root):
+                owner = owners.get((root, path.relative_to(root).as_posix().lower()))
+                if owner is not None:
+                    loaded[owner]
+                    break
+        expected = probe_roots.get(module_name.split(".")[0])
+        is_probe = module_name in PROBES.values() or module_name in probe_roots
+        if is_probe and expected in reports and owner != expected:
+            foreign.add(expected)
+            loaded[expected]
+        name = expected if expected in reports else owner
+        if (
+            name is not None
+            and "." not in module_name
+            and (version := _version(vars(module).get("__version__"))) is not None
+        ):
+            loaded[name].add(version)
     result = reports.copy()
-    for name in installed:
+    for name, report in reports.items():
         observed_versions = loaded.get(name)
         if observed_versions is None:
-            result[name] = replace(reports[name], load_state="installed_only")
+            if name in installed:
+                result[name] = replace(report, load_state="installed_only")
         else:
             loaded_version = next(iter(observed_versions)) if len(observed_versions) == 1 else None
             result[name] = replace(
-                reports[name], load_state="loaded", loaded_version=loaded_version
+                report,
+                load_state="loaded",
+                loaded_version=loaded_version,
+                issue=report.issue or ("import_identity_mismatch" if name in foreign else None),
             )
     return result
 
@@ -248,7 +265,7 @@ def _probe_identity(
         actual = _version(getattr(module, "__version__", None))
         if actual is not None and actual != package.version:
             return "import_identity_mismatch"
-    except (ImportError, OSError, AttributeError, RuntimeError, ValueError):
+    except (ImportError, OSError, AttributeError, RuntimeError, ValueError, SyntaxError):
         return "import_failed"
     return None
 
@@ -270,9 +287,15 @@ def _package_ready(report: PackageReadiness) -> bool:
     return report.issue is None or (report.issue == "missing" and not report.required)
 
 
-def preflight(manifest: RuntimeManifest, *, ocr: OcrReadiness | None = None) -> RuntimeReadiness:
+def preflight(
+    manifest: RuntimeManifest, *, release_root: Path | None = None, ocr: OcrReadiness | None = None
+) -> RuntimeReadiness:
     """Read-only check before opening state. Loaded state includes this process's probes."""
-    RuntimeDeclaration.parse(asdict(manifest.declaration))
+    if not (sys.dont_write_bytecode and sys.flags.isolated):
+        raise RuntimeContractError("run the offline preflight with Python -I -B")
+    if release_root is None:
+        raise RuntimeContractError("trusted verified release root is required")
+    manifest = validate_release_manifest(manifest, release_root)
     wheel_platform = sysconfig.get_platform().replace("-", "_")
     bits = struct.calcsize("P") * 8
     matches = _interpreter_matches(manifest.declaration, wheel_platform, bits)
@@ -289,6 +312,13 @@ def preflight(manifest: RuntimeManifest, *, ocr: OcrReadiness | None = None) -> 
             sdk_verified = issue is None
         else:
             offline_ready = issue is None
+    reports = _loaded(reports, installed)
+    offline_ready = offline_ready and all(
+        report.issue != "import_identity_mismatch"
+        for name, report in reports.items()
+        if name != _SDK
+    )
+    sdk_verified = sdk_verified and reports[_SDK].issue is None
     return RuntimeReadiness(
         platform.python_version(),
         wheel_platform,
@@ -297,7 +327,7 @@ def preflight(manifest: RuntimeManifest, *, ocr: OcrReadiness | None = None) -> 
         fts5,
         offline_ready,
         sdk_verified,
-        _loaded(reports, installed),
+        reports,
         ocr or OcrReadiness("unchecked"),
     )
 
@@ -305,11 +335,12 @@ def preflight(manifest: RuntimeManifest, *, ocr: OcrReadiness | None = None) -> 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument("--release-root", type=Path)
     args = parser.parse_args()
     if not (sys.dont_write_bytecode and sys.flags.isolated):
         parser.exit(2, "run the offline preflight with Python -I -B\n")
     try:
-        report = preflight(read_manifest(args.manifest))
+        report = preflight(read_manifest(args.manifest), release_root=args.release_root)
     except (OSError, ValueError) as error:
         detail = str(error) if isinstance(error, RuntimeContractError) else type(error).__name__
         parser.exit(2, f"invalid or unsupported runtime manifest ({detail})\n")
