@@ -132,7 +132,7 @@ class AuthRoutes:
             try:
                 if action == "disable":
                     summary = store.disable_account_as_admin(
-                        db, actor.id, account_id, states_at=states_at
+                        db, actor.id, account_id, states_at=states_at, require_sign_in_admin=True
                     )
                 elif action == "enable":
                     summary = store.enable_account_as_admin(
@@ -141,7 +141,12 @@ class AuthRoutes:
                 else:
                     assert profile_type is not None
                     summary = store.set_profile_type_as_admin(
-                        db, actor.id, account_id, profile_type, states_at=states_at
+                        db,
+                        actor.id,
+                        account_id,
+                        profile_type,
+                        states_at=states_at,
+                        require_sign_in_admin=True,
                     )
             except (store.ActorDisabled, store.NotAdmin, store.LastAdmin, store.Missing) as error:
                 return self._mutation_refusal(error)

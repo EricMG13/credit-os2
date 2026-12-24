@@ -763,6 +763,11 @@ def test_the_runner_override_is_an_allowlist_that_excludes_fork_code() -> None:
     assert expected in runs_on_values
     for text in _strings_without_allowed_runs_on(doc, expected):
         assert "ci_runner" not in text.lower(), text
+    for path in _workflow_paths():
+        if path.name == "checks.yml":
+            continue
+        for text in _walk_strings(_load_workflow_yaml(path)):
+            assert "ci_runner" not in text.lower(), (path.name, text)
 
 
 WORKFLOWS_DIR = ROOT / ".github/workflows"
@@ -856,8 +861,9 @@ def _assert_job_checkouts(workflow_name: str, job_name: str, job: dict[str, obje
         uses = step_lower.get("uses", "")
         if not str(uses).strip().lower().startswith("actions/checkout"):
             continue
-        step_with = step_lower.get("with")
         context = (workflow_name, job_name, step)
+        assert (workflow_name, job_name) != ("iq-tests.yml", "preflight"), context
+        step_with = step_lower.get("with")
         assert isinstance(step_with, dict), context
         step_with_lower = _lower_keys(step_with, f"{workflow_name}:{job_name}:checkout.with")
         assert step_with_lower.get("persist-credentials") is False, context
@@ -873,7 +879,10 @@ def _workflow_paths() -> list[Path]:
 def test_workflows_declare_least_privilege_permissions_and_no_persisted_credentials() -> None:
     for path in _workflow_paths():
         doc = _load_workflow_yaml(path)
-        assert _trigger_names(_workflow_triggers(doc, path.name)), path.name
+        trigger_names = _trigger_names(_workflow_triggers(doc, path.name))
+        assert trigger_names, path.name
+        if path.name == "iq-tests.yml":
+            assert trigger_names <= {"workflow_dispatch", "pull_request"}, trigger_names
         doc_lower = _lower_workflow_keys(doc, path.name)
         perms = doc_lower.get("permissions")
         assert perms == {"contents": "read"}, (path.name, perms)

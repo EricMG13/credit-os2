@@ -8,7 +8,10 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 - Base `3bd6f9d3101828adf273c200cf8e28644729e8ac`; source `7be6a31ff2a3e74a5ef9f08ec733ed5a010c2b99` (#1254, #1255, #1279, #1294).
 - #1294 carries the CP-1 proof pathway cap (#1287), the fail-closed Copilot timeout rule (#1288), least-privilege workflows (#1289), the host-driver child fixture fix (#1291), and the pypdf legacy configuration fix (#1293).
-- The preflight permissions exception applies to IQ's hosted, dispatch-only job. Both PDF regressions and the sealed acceptance keys are retained.
+- `file_classifier.py` wraps `PdfReader` construction in `pypdf_reader_context()`. `tests/test_pdf_text.py` checks clean and confidential PDF classification after the `JBIG2DEC_BINARY` import-time PATH change.
+- `accounts/store.py` and `auth_routes.py` apply `require_sign_in_admin=True` on account disable and demotion routes to keep the sole sign-in Admin enabled when a dormant `LOCAL_IDENTITY_KEY` row exists.
+- Workflow tests confine `CI_RUNNER` to `checks.yml`, allow only dispatch and pull-request triggers for `iq-tests.yml`, and forbid checkout in its hosted, dispatch-only preflight job.
+- `task=p5-0-reconcile-main agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n/a`
 - **Not verified:** GitHub Actions gates, including browser proofs, Windows compatibility and the workflow YAML loader.
 
 ## P0-1 — Main reconciliation into IQ

@@ -1578,6 +1578,8 @@ def test_real_ocr_reads_an_image_page_that_has_a_footer(tmp_path: Path) -> None:
 def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path) -> None:
     pdf_path = tmp_path / "sample.pdf"
     pdf_path.write_bytes(_make_pdf([_text_stream("Revenue 100")]))
+    secret_path = tmp_path / "secret.pdf"
+    secret_path.write_bytes(_make_pdf([_text_stream("CONFIDENTIAL")]))
     out_json = tmp_path / "extract.json"
     repo_root = Path(__file__).resolve().parents[1]
 
@@ -1591,7 +1593,7 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
 
-        pdf_arg, root_arg, out_arg = sys.argv[1:4]
+        pdf_arg, root_arg, out_arg, secret_arg = sys.argv[1:5]
         shutil.which = (
             lambda cmd, *_a, **_kw: "/fake/bin/jbig2dec" if cmd == "jbig2dec" else None
         )
@@ -1618,6 +1620,7 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         sys.path.insert(0, str(Path(root_arg) / "src"))
         sys.path.insert(0, str(Path(root_arg)))
         from deploy_vii import pdf_text, preparation, second_reading
+        from deploy_workflow.iq import file_classifier
         from deploy_workflow.model import handoff
         from deploy_workflow.research import pdf_extract
         from tools import ocr_benchmark, ocr_benchmark_converters
@@ -1644,6 +1647,11 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
             res_pages = pool.submit(pdf_text._extract_with_pypdf, raw).result()
             assert "Revenue 100" in res_pages[0]
         assert "Revenue 100" in handoff._read_pypdf_cover(raw, 1)[0]
+        secret_raw = Path(secret_arg).read_bytes()
+        assert file_classifier.classify_bytes("sample.pdf", raw) == ("clean", ())
+        assert file_classifier.classify_bytes("secret.pdf", secret_raw) == (
+            "marker_hit", ("CONFIDENTIAL",)
+        )
         out_path = Path(out_arg)
         assert pdf_extract._extract_with_pypdf(Path(pdf_arg), out_path, 10, 100000, 10**9) == 0
         assert "Revenue 100" in json.loads(out_path.read_text(encoding="utf-8"))["text"]
@@ -1654,7 +1662,15 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         _assert_bare_reader_raises_legacy()
     """)
     proc = subprocess.run(
-        [sys.executable, "-c", script, str(pdf_path), str(repo_root), str(out_json)],
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(pdf_path),
+            str(repo_root),
+            str(out_json),
+            str(secret_path),
+        ],
         capture_output=True,
         text=True,
         timeout=30,
