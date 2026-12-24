@@ -121,8 +121,9 @@ HOST_READING = " ".join(
         *_HOST_TOOL_GUIDANCE,
         (
             "For every citation to an OCR-marked page, check each figure against the original's "
-            "arithmetic or another page, then append `; read by OCR` as a separate item immediately "
-            "after the citation. Include repeated citations and citations in individual table cells."
+            "arithmetic or another page, then append `; read by OCR` as a separate item "
+            "immediately after the citation. Include repeated citations and citations in "
+            "individual table cells."
         ),
         (
             "When a required upstream handoff is Blocked and your module can proceed, acknowledge "
