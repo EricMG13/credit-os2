@@ -12,7 +12,7 @@ import sqlite3
 import threading
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import ROUND_DOWN, Context, Decimal
@@ -752,7 +752,6 @@ class Runner:
             _clear_slot(connected.resume_slot)
             live.latch(_End("stopped"))
             return
-        live.sent = True
         if self._swap(live, connected):
             await self._send_and_handle(live, connected.session)
         await asyncio.shield(live.end)  # a cancel must not cancel the shared end (R22-25)
@@ -1276,15 +1275,19 @@ class Runner:
 
     def _release_tool(self, live: _Live, labelled: Labelled) -> tuple[str | None, _End | None]:
         self._guarded(live, self._flush, live)
-        with self.store.write() as db:
+        with ExitStack() as intake, self.store.write() as db:
             row = db.execute(
                 "SELECT stop_requested, host_requests FROM messages WHERE id = ?",
                 (live.message_id,),
             ).fetchone()
             if row is None:
+                # Latching death takes the intake lock itself.
                 live.lost = True
                 live.latch(live.death())
                 return None, None
+            intake.enter_context(live.intake_lock)
+            if live.closed or live.early is not None:
+                return None, live.early
             stopped = bool(row["stop_requested"])
             at_cap = int(row["host_requests"]) >= live.cap
             try:
@@ -1519,11 +1522,16 @@ class Runner:
         return published
 
     def _begin(self, live: _Live) -> bool:
-        with self.store.write() as db:
+        # Take intake after SQLite's write lock and release it after transaction exit.
+        with ExitStack() as intake, self.store.write() as db:
+            intake.enter_context(live.intake_lock)
+            if live.breach_stop_requested:
+                return False
             begun = chat.begin_send(
                 db, live.message_id, live.generation, live.cap, now=self.clock()
             )
         if begun:
+            live.sent = True
             self.waiters.bump(live.session_id)
         return begun
 

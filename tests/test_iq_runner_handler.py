@@ -13,8 +13,8 @@ import pytest
 import test_iq_runner as base
 
 import proof.iq_scripted_runtime as scripted
-from deploy_workflow.iq import chat, runner, runtime
-from deploy_workflow.iq.chat import Labelled, Pin
+from deploy_workflow.iq import chat, install, runner, runtime, step_holds_schema
+from deploy_workflow.iq.chat import Cite, Labelled, Pin
 from deploy_workflow.iq.spend import Sent
 
 NOW = base.NOW
@@ -341,6 +341,53 @@ def test_pre_mcp_notification_during_sdk_open_stops_the_message(make_rig, monkey
     assert (done.state, done.host_requests) == ("stopped", 0)
     assert session.resumed is resumed and session.sent == []
     assert session.disconnected and r.hold(answer)[1] == "released"
+
+
+@pytest.mark.parametrize(
+    ("boundary", "requests"), [("_begin", 0), ("_release_tool", 1)], ids=["send", "tool-result"]
+)
+def test_stop_at_authorization_keeps_prior_requests(make_rig, monkeypatch, boundary, requests):
+    steps = (
+        scripted.TurnStart("t1"),
+        scripted.Charge("r1", base.ONE),
+        scripted.Call("c1", "find_issuer", {}),
+        scripted.Idle(),
+    )
+    result = Labelled("Result", "public", cites=(Cite("S", "r1", "2026-12-17"),))
+    r = make_rig({"Example question": base.script(*steps)}, tools=(_tool(lambda _a, _c: result),))
+    install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
+    answer = r.ask()
+    with r.store.read() as db:
+        before = chat.session(db, answer.session_id).context_bytes
+
+    authorize = getattr(r.runner, boundary)
+    write = r.store.write
+
+    def authorize_with_stop(live, *args):
+        def write_after_stop():
+            # Accept a synthetic lifecycle stop at write acquisition without scheduling a hook.
+            assert not live.intake_lock.locked()
+            assert live.request_breach_stop()
+            return write()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(r.store, "write", write_after_stop)
+            return authorize(live, *args)
+
+    monkeypatch.setattr(r.runner, boundary, authorize_with_stop)
+    r.runner.start(answer.session_id, answer.id)
+    done = r.wait(answer)
+    session = r.clients[0].sessions[0]
+    assert (done.state, done.cause, done.cites) == ("stopped", None, ())
+    assert (done.host_requests, done.usage_events) == (requests, requests)
+    assert (session.sent, session.answered) == (["Example question"] * requests, {})
+    assert r.settled(answer) == (("settled", Decimal("1.00")) if requests else ("released", None))
+    with r.store.read() as db:
+        assert chat.session(db, answer.session_id).context_bytes == before
+        auths = db.execute("SELECT n FROM authorisations WHERE hold_id = ?", (done.hold_id,))
+        assert [row[0] for row in auths] == ([1] if requests else [])
+        holds = db.execute("SELECT step_index FROM step_holds WHERE message_id = ?", (answer.id,))
+        assert [row[0] for row in holds] == [1]
 
 
 def test_an_accepted_private_pick_is_private_before_the_first_request(make_rig, monkeypatch):
