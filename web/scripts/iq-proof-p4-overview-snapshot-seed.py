@@ -53,6 +53,7 @@ AGREEMENT = "Executed credit agreement is pending."
 ALLOCATIONS = "Allocation sizes were not supplied."
 COVENANTS = "Covenant definitions were not supplied."
 LOAN, BOND = "1L Loan", "Sr Unsecured Bond"
+FACILITY_LABELS = {"1l-loan": LOAN, "unsecured-bond": BOND}
 
 
 def _interrupt(_signum: int, _frame: FrameType | None) -> None:
@@ -237,7 +238,7 @@ def _proof_handoffs(original: dict[str, Path]) -> dict[str, str]:
 def _valuation_market(issuer: str) -> bytes:
     loan = ae1._loan_subject()
     bond = ae1._bond_subject()
-    subjects = (loan, LOAN, ae1._loan_talk()), (bond, BOND, ae1._bond_talk())
+    subjects = (loan, "1l-loan", ae1._loan_talk()), (bond, "unsecured-bond", ae1._bond_talk())
     market = {
         "schema": "valuation-market/1",
         "issuer_id": issuer,
@@ -245,10 +246,13 @@ def _valuation_market(issuer: str) -> bytes:
         "source": "Synthetic Northbridge desk observations",
         "subjects": [
             {
-                **replace(subject, issuer_id=issuer, instrument_id=name).to_dict(),
+                **replace(
+                    subject, issuer_id=issuer, instrument_id=FACILITY_LABELS[facility]
+                ).to_dict(),
+                "facility_id": facility,
                 "primary_talk": talk.to_dict(),
             }
-            for subject, name, talk in subjects
+            for subject, facility, talk in subjects
         ],
         "peers": [
             *(peer.to_dict() for peer in ae1._loan_universe()),
@@ -259,6 +263,15 @@ def _valuation_market(issuer: str) -> bytes:
         ],
     }
     return json.dumps(market).encode()
+
+
+def _bind_market_context(context: dict[str, Any]) -> None:
+    primary = ae1._primary_context()
+    context["deal_terms"] = [
+        {**term, "instrument": FACILITY_LABELS[term["facility_id"]]}
+        for term in primary["deal_terms"]
+    ]
+    context["quotes"] = primary["quotes"]
 
 
 def _check_publication(record: dict[str, Any]) -> None:
@@ -433,6 +446,7 @@ def _publish_run(root: Path) -> inputs.RunRef:
     context = json.loads(cases.context_bytes(as_of=case.as_of, pathway=case.pathway))
     context["run"].update(run_type="primary", deal_stage="marketed", case_kind="public")
     context["attachments"]["legal_documents"] = "summary_terms"
+    _bind_market_context(context)
     _seal_inputs(
         folder,
         handoffs,

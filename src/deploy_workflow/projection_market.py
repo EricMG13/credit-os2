@@ -12,7 +12,7 @@ from typing import Annotated, Literal, NoReturn, Self
 
 from pydantic import BeforeValidator, Field, StringConstraints, ValidationError, model_validator
 
-from deploy_vii.context import RunContext, effective_deal_stage
+from deploy_vii.context import DealTerm, RunContext, amount, effective_deal_stage
 from deploy_vii.contracts import Contract
 from deploy_workflow.cp2_scorecard import ScorecardError, parse_scorecard
 from deploy_workflow.prose_checks import ISO_4217
@@ -57,6 +57,18 @@ _IssuerId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]*$", ma
 _InstrumentId = Annotated[
     str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$", max_length=128)
 ]
+_SecurityId = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+        max_length=128,
+        strip_whitespace=True,
+        to_upper=True,
+    ),
+]
+_SubjectId = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._:/-]*$", max_length=128)
+]
 _Seniority = Literal["first_lien", "second_lien", "senior_secured", "senior_unsecured"]
 _TenorBand = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]?y$")]
 
@@ -88,8 +100,8 @@ class _Tranche(Contract):
     price: _Positive | None = None
     tenor_years: _Positive | None = None
     outstanding_face_usd: _Positive | None = None
-    isin: _InstrumentId | None = None
-    figi: _InstrumentId | None = None
+    isin: _SecurityId | None = None
+    figi: _SecurityId | None = None
 
     @model_validator(mode="after")
     def comparable_dimensions(self) -> Self:
@@ -99,19 +111,28 @@ class _Tranche(Contract):
 
     def instrument(self) -> InstrumentDto:
         # Contract parsing has already converted the wire's exact strings to Decimals.
-        return InstrumentDto(**self.model_dump(exclude={"primary_talk"}))
+        return InstrumentDto(**self.model_dump(exclude={"primary_talk", "facility_id"}))
+
+    def tenor_matches_band(self) -> bool:
+        # The Ny wire supplies neither a rounding rule nor a maturity date for R15-9.
+        return self.tenor_years == Decimal(self.tenor_band[:-1])
 
 
 class _Subject(_Tranche):
-    instrument_id: Annotated[
-        str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._:/-]*$", max_length=128)
-    ]
+    instrument_id: _SubjectId
+    facility_id: _SubjectId | None = None
     primary_talk: _Talk | None = None
+
+    @property
+    def binding_id(self) -> str:
+        return self.facility_id if self.facility_id is not None else self.instrument_id
 
     @model_validator(mode="after")
     def talk_basis(self) -> Self:
         if self.instrument_id != self.instrument_id.rstrip():
             raise ValueError("subject instrument ID must not end with whitespace")
+        if self.facility_id is not None and self.facility_id != self.facility_id.rstrip():
+            raise ValueError("subject facility ID must not end with whitespace")
         talk = self.primary_talk
         if talk is not None and (
             talk.tenor_years != self.tenor_years or self.spread_measure == "loan_margin"
@@ -138,9 +159,15 @@ class ValuationMarket(Contract):
             row.issuer_id == self.issuer_id for row in self.peers
         ):
             raise ValueError("subject and peer issuer identities overlap or do not match")
-        ids = [row.instrument_id for row in (*self.subjects, *self.peers)]
-        if len(set(ids)) != len(ids):
-            raise ValueError("duplicate instrument ID")
+        rows = (*self.subjects, *self.peers)
+        for field, ids in (
+            ("instrument ID", [row.instrument_id for row in rows]),
+            ("subject facility ID", [row.binding_id for row in self.subjects]),
+            ("ISIN", [row.isin for row in rows if row.isin is not None]),
+            ("FIGI", [row.figi for row in rows if row.figi is not None]),
+        ):
+            if len(set(ids)) != len(ids):
+                raise ValueError(f"duplicate {field}")
         return self
 
 
@@ -178,11 +205,44 @@ def load_valuation_market(raw: bytes, context: RunContext) -> ValuationMarket:
     return market
 
 
-def _value_subject(
-    row: _Subject, peers: list[InstrumentDto], *, on_talk: bool
-) -> ValuationResultDto:
+def _terms_conflict(row: _Subject, term: DealTerm) -> bool:
+    if term.currency and term.currency != row.currency:
+        return True
+    tenor = amount(term.tenor_years)
+    if tenor is not None and row.tenor_years is not None and tenor != row.tenor_years:
+        return True
+    talk = row.primary_talk
+    return talk is not None and any(
+        approved != "" and amount(approved) != observed
+        for approved, observed in (
+            (term.talk_spread_bps_low, talk.tight_spread_bps),
+            (term.talk_spread_bps_high, talk.wide_spread_bps),
+            (term.talk_oid_high, talk.price_high),
+            (term.talk_oid_low, talk.price_low),
+        )
+    )
+
+
+def _subject_hold(row: _Subject, context: RunContext) -> str | None:
+    key = row.binding_id
+    terms = [term for term in context.deal_terms if term.facility_id == key]
+    if len(terms) > 1:
+        return "Ambiguous Facility"
+    if terms and _terms_conflict(row, terms[0]):
+        return "Conflicting Facility Terms"
+    # Quote rows bind the facility ID. Their prices and untyped spreads are separate observations.
+    if not terms and not any(quote.facility_id == key for quote in context.quotes):
+        return "Unmatched Facility"
     if row.tenor_years is None:
-        return ValuationResultDto(row.instrument_id, "Withheld", withheld_reason="Missing Tenor")
+        return "Missing Tenor"
+    return None if row.tenor_matches_band() else "Conflicting Tenor Band"
+
+
+def _value_subject(
+    row: _Subject, peers: list[InstrumentDto], context: RunContext, *, on_talk: bool
+) -> ValuationResultDto:
+    if reason := _subject_hold(row, context):
+        return ValuationResultDto(row.instrument_id, "Withheld", withheld_reason=reason)
     subject = row.instrument()
     raw_talk = row.primary_talk if on_talk else None
     talk = PrimaryTalkRangeDto(**raw_talk.model_dump()) if raw_talk is not None else None
@@ -216,13 +276,13 @@ def valuation_projection(
     peers = [
         row.instrument()
         for row in market.peers
-        if row.tenor_years is not None and row.outstanding_face_usd is not None
+        if row.tenor_matches_band() and row.outstanding_face_usd is not None
     ]
     on_talk = context.run.run_type == "primary" and effective_deal_stage(context.run) in {
         "pre_launch",
         "marketed",
     }
     return [
-        cohort_instrument_proposal(credit, _value_subject(row, peers, on_talk=on_talk))
+        cohort_instrument_proposal(credit, _value_subject(row, peers, context, on_talk=on_talk))
         for row in market.subjects
     ]

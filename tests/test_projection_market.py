@@ -6,6 +6,7 @@ import os
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_ae1_primary_scoring_valuation_answer_key import (
@@ -29,7 +30,7 @@ from deploy_workflow.projection_market import valuation_projection
 from deploy_workflow.run_start.submissions import Refused, _verify_plan_parity
 
 
-def _market(context: RunContext, when: str) -> dict[str, object]:
+def _market(context: RunContext, when: str) -> dict[str, Any]:
     issuer = context.identity.issuer_id
     loan, bond = _loan_subject(), _bond_subject()
     return {
@@ -39,10 +40,13 @@ def _market(context: RunContext, when: str) -> dict[str, object]:
         "source": "Synthetic desk observations, AE-1 fixture",
         "subjects": [
             {
-                **replace(tranche, issuer_id=issuer).to_dict(),
+                **replace(tranche, issuer_id=issuer, instrument_id=facility).to_dict(),
                 "primary_talk": talk.to_dict(),
             }
-            for tranche, talk in ((loan, _loan_talk()), (bond, _bond_talk()))
+            for tranche, facility, talk in (
+                (loan, "1l-loan", _loan_talk()),
+                (bond, "unsecured-bond", _bond_talk()),
+            )
         ],
         "peers": [
             *(peer.to_dict() for peer in _loan_universe()),
@@ -62,9 +66,16 @@ def _cp2() -> dict[str, bytes]:
 def test_dated_primary_observations_project_the_frozen_ae1_calls() -> None:
     context = load_context(json.dumps(_primary_context()).encode())
     market = _market(context, context.run.cutoff or context.run.as_of)
+    for row, tranche in zip(market["subjects"], (_loan_subject(), _bond_subject()), strict=True):
+        row.update(facility_id=row["instrument_id"], instrument_id=tranche.instrument_id)
+    market["peers"][-1]["figi"] = " bbg000blnnh6 "
     proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
     assert proposals is not None
     loan, bond = proposals
+    assert (loan.instrument_id, bond.instrument_id) == (
+        _loan_subject().instrument_id,
+        _bond_subject().instrument_id,
+    )
     for proposal in proposals:
         assert proposal.uncapped_call == "Hold"
         assert proposal.credit_score.status == "Provisional"
@@ -75,15 +86,123 @@ def test_dated_primary_observations_project_the_frozen_ae1_calls() -> None:
         )
     assert loan.valuation.peer_issuer_count == 5
     assert bond.valuation.peer_issuer_count == 4
-    assert loan.valuation.spread_diff_bps is not None
-    _assert_unrounded(loan.valuation.spread_diff_bps, "1.666666666666666666666667", "1.666667")
-    assert bond.valuation.spread_diff_bps == 20
+    tight, wide = loan.valuation.spread_diff_bps, loan.valuation.wide_diff_bps
+    assert tight is not None and wide is not None
+    _assert_unrounded(tight, "1.666666666666666666666667", "1.666667")
+    _assert_unrounded(wide, "43.333333333333333333333333", "43.333333")
+    assert (bond.valuation.spread_diff_bps, bond.valuation.wide_diff_bps) == (20, 45)
+
+
+@pytest.mark.parametrize(
+    ("update", "peer_update", "reason"),
+    [
+        ({"instrument_id": "different-tranche"}, {}, "Unmatched Facility"),
+        ({"instrument_id": "Unsecured-Bond"}, {}, "Unmatched Facility"),
+        ({"facility_id": "unknown"}, {}, "Unmatched Facility"),
+        ({"currency": "EUR"}, {"currency": "EUR"}, "Conflicting Facility Terms"),
+        (
+            {
+                "tenor_years": "7",
+                "tenor_band": "7y",
+                "primary_talk": {**_bond_talk().to_dict(), "tenor_years": "7"},
+            },
+            {"tenor_years": "7", "tenor_band": "7y"},
+            "Conflicting Facility Terms",
+        ),
+        (
+            {"primary_talk": {**_bond_talk().to_dict(), "wide_spread_bps": "455"}},
+            {},
+            "Conflicting Facility Terms",
+        ),
+        (
+            {"primary_talk": {**_bond_talk().to_dict(), "price_low": "98"}},
+            {},
+            "Conflicting Facility Terms",
+        ),
+        ({"tenor_years": None, "primary_talk": None}, {}, "Missing Tenor"),
+        ({"tenor_band": "7y"}, {}, "Conflicting Tenor Band"),
+    ],
+)
+def test_subject_conflicts_cannot_inherit_the_approved_tranches_call(
+    update: dict[str, object], peer_update: dict[str, object], reason: str
+) -> None:
+    context = load_context(json.dumps(_primary_context()).encode())
+    market = _market(context, context.run.as_of)
+    market["subjects"][1].update(update)
+    for peer in market["peers"]:
+        if peer["asset_class"] == "bond":
+            peer.update(peer_update)
+
+    proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
+    assert proposals is not None
+    loan, bond = proposals
+    assert loan.uncapped_call == "Hold"
+    assert bond.uncapped_call == "Withheld"
+    assert bond.valuation.withheld_reason == reason
+
+
+def test_exact_facility_id_allows_dated_market_terms_when_context_omits_them() -> None:
+    raw = _primary_context()
+    raw["deal_terms"][1].update(currency="", tenor_years="", talk_oid_low="", as_of="2026-10-28")
+    context = load_context(json.dumps(raw).encode())
+    market = _market(context, "2026-10-30")
+    proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
+    assert proposals is not None
+    bond = proposals[1]
+    assert bond.instrument_id == "unsecured-bond"
+    assert bond.uncapped_call == "Hold"
+    assert (bond.valuation.spread_diff_bps, bond.valuation.wide_diff_bps) == (20, 45)
+
+
+def _two_bond_peers(market: dict[str, Any]) -> list[dict[str, Any]]:
+    return [row for row in market["peers"] if row["asset_class"] == "bond"][:2]
+
+
+@pytest.mark.parametrize(
+    ("identifier", "value"), [("figi", "BBG000BLNNH6"), ("isin", "US0378331005")]
+)
+def test_peer_aliases_cannot_count_the_same_security_twice(identifier: str, value: str) -> None:
+    context = load_context(json.dumps(_primary_context()).encode())
+    market = _market(context, context.run.as_of)
+    first, second = _two_bond_peers(market)
+    first[identifier] = value
+    alias = first | {identifier: value.lower(), "instrument_id": "vendor-b", "issuer_id": "alias-a"}
+    market["peers"] = [first, second, alias]
+    assert valuation_projection(context, _cp2(), json.dumps(market).encode()) is None
+
+
+def test_peer_with_a_mismatched_tenor_band_cannot_be_the_third_comparable() -> None:
+    context = load_context(json.dumps(_primary_context()).encode())
+    market = _market(context, context.run.as_of)
+    first, second = _two_bond_peers(market)
+    unrelated = second | {"issuer_id": "other", "instrument_id": "other-a", "tenor_years": "2"}
+    market["peers"] = [first, second, unrelated]
+    proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
+    assert proposals is not None
+    bond = proposals[1]
+    assert bond.uncapped_call == "Withheld"
+    assert bond.valuation.withheld_reason == "Sparse Cohort"
+    assert bond.valuation.peer_issuer_count == 2
 
 
 def test_secondary_uses_the_direct_bond_quote_and_withholds_talk_only_loan() -> None:
-    context = load_context(json.dumps(_primary_context()).encode())
-    run = context.run.model_copy(update={"run_type": "secondary", "deal_stage": "secondary"})
-    context = context.model_copy(update={"run": run})
+    raw = _primary_context()
+    raw["run"].update(run_type="secondary", deal_stage="secondary")
+    raw["deal_terms"].pop()
+    raw["quotes"] = [
+        {
+            "facility_id": "unsecured-bond",
+            "kind": "observed",
+            "as_of": "2026-10-28",
+            "provider": "Synthetic desk observation",
+            "price": "98",
+            "spread_bps": "485",
+            "bid": "",
+            "ask": "",
+            "yield_pct": "",
+        },
+    ]
+    context = load_context(json.dumps(raw).encode())
     market = _market(context, context.run.as_of)
     proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
     assert proposals is not None
