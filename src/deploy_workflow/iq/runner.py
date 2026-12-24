@@ -283,6 +283,7 @@ class _Live:
         default_factory=lambda: asyncio.get_running_loop().create_future()
     )
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    intake_lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
     held: set[asyncio.Future[None]] = field(default_factory=set)
     watch: set[_Live] | None = None
     fresh: _Connected | None = None
@@ -300,7 +301,7 @@ class _Live:
     sent: bool = False
     lost: bool = False
     closed: bool = False
-    discard_deltas: bool = False
+    breach_stop_requested: bool = False
     needs_idle_abort: bool = False
     requests: int = 1
     step_holds: bool = False
@@ -318,11 +319,23 @@ class _Live:
     def enforcing(self) -> bool:
         return self.enforce_task is not None and not self.enforce_task.done()
 
+    def request_breach_stop(self) -> bool:
+        """Close text intake and record the stop before waking the owner loop."""
+        with self.intake_lock:
+            if self.closed:
+                return False
+            self.breach_stop_requested = True
+            if self.early is None:
+                self.early = _End("stopped")
+            return True
+
     def latch(self, end: _End) -> None:
         """Record the first terminal input; later ones are no-ops."""
         if not self.end.done():
-            self.closed = True
-            self.end.set_result(self._keep_early(end))
+            with self.intake_lock:
+                self.closed = True
+                outcome = self._keep_early(end)
+            self.end.set_result(outcome)
             _cancel_all(self.held)
 
     def _keep_early(self, end: _End) -> _End:
@@ -675,7 +688,8 @@ class Runner:
             try:
                 await self._attempt(live)
             finally:
-                live.closed = True
+                with live.intake_lock:
+                    live.closed = True
                 try:
                     self._guarded(live, self._flush, live)  # unstored text sets `lost` (R22-17)
                 finally:
@@ -734,7 +748,7 @@ class Runner:
                 return
             break
         live.fresh = connected if created else None
-        if not (self._publish(live, connected) and self._begin(live)):
+        if live.breach_stop_requested or not (self._publish(live, connected) and self._begin(live)):
             _clear_slot(connected.resume_slot)
             live.latch(_End("stopped"))
             return
@@ -865,7 +879,7 @@ class Runner:
     async def _open_session(self, live: _Live, client: Any) -> _Connected:
         holder: list[IqSession | None] = [None]
         tools = self._tool_defs(live, holder)
-        hooks = self._hooks(live.session_id, holder)
+        hooks = self._hooks(live.session_id, holder, live.message_id)
         slot: list[_Live | None] | None = None
         if live.sdk_session_id is not None:
             raw, slot = await self._resume_session(live, client, tools, hooks)
@@ -1024,7 +1038,24 @@ class Runner:
             self._schedule_idle_abort(loop, session_id, schedule_bound)
         return None
 
-    def _hooks(self, session_id: str, holder: list[IqSession | None]) -> dict[str, Any]:
+    def _request_breach_stop(
+        self, session_id: str, holder: list[IqSession | None], opening_message_id: int
+    ) -> _Live | None:
+        with self._lock:
+            live = self._latest.get(session_id)
+            if live is None:
+                return None
+            if live.session is None:
+                # Create and resume can call the hook before the session handle is assigned.
+                if live.message_id != opening_message_id:
+                    return None
+            elif live.session is not holder[0]:
+                return None
+            return live if live.request_breach_stop() else None
+
+    def _hooks(
+        self, session_id: str, holder: list[IqSession | None], opening_message_id: int
+    ) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
         loop_thread = threading.current_thread()
 
@@ -1047,11 +1078,10 @@ class Runner:
 
         def _breach(target: _Live | None) -> None:
             if target is not None:
-                target.discard_deltas = True
                 self._early(target, _End("stopped"))
 
         def on_breach() -> None:
-            target = self._latest_of(session_id)
+            target = self._request_breach_stop(session_id, holder, opening_message_id)
             if threading.current_thread() is loop_thread:
                 _breach(target)
                 return
@@ -1604,11 +1634,11 @@ class Runner:
             live.latch(live.death())
 
     def _delta(self, live: _Live, text: str) -> None:
-        # The hook can stop text immediately while the SDK abort is still pending.
-        if live.discard_deltas:
-            return
-        live.parts.append(text)
-        live.size += len(text)
+        with live.intake_lock:
+            if live.breach_stop_requested:
+                return
+            live.parts.append(text)
+            live.size += len(text)
         if live.size >= _FLUSH_CHARS:
             self._flush(live)
         elif live.timer is None:
@@ -1757,8 +1787,9 @@ class Runner:
         """Ask for an early end once; the first reason wins (PD-1a-41)."""
         if live.finished.is_set() or live.terminating or live.enforcing:
             return
-        if not live.end.done() and live.early is None:
-            live.early = end
+        with live.intake_lock:
+            if not live.end.done() and live.early is None:
+                live.early = end
         task = asyncio.get_running_loop().create_task(self._enforce(live))
         live.enforce_task = task
         self._track(task, self._done)
