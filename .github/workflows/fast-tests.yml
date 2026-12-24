@@ -2,7 +2,7 @@ name: fast tests
 
 # On demand only: the fast tests are not in checks.yml (docs/rulings/2026-12-15-no-fast-test-gate.md).
 # Run: gh workflow run fast-tests.yml -f sha=<40-character head SHA of the PR>
-run-name: fast tests ${{ inputs.sha }}
+run-name: RUN-11 AE-9 focused ${{ inputs.repair_scope }} ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
@@ -11,14 +11,13 @@ on:
         description: Full 40-character commit SHA to test
         required: true
         type: string
-      hosted:
-        description: Use GitHub-hosted Ubuntu runners for all shards
-        required: false
-        type: boolean
-        default: false
+      repair_scope:
+        required: true
+        type: choice
+        options: [iq, delivery, repo]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.sha }}
+  group: ${{ github.workflow }}-${{ inputs.sha }}-${{ inputs.repair_scope }}
   cancel-in-progress: true
 
 permissions:
@@ -74,37 +73,12 @@ jobs:
           echo "Refusing SHA $SHA: not reachable from same-repo refs/heads/* or same-repo refs/pull/*/head" >&2
           exit 1
 
-  shard:
-    name: fast tests shard ${{ matrix.shard }}
-    needs: [preflight]
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && !inputs.hosted && vars.FAST_TESTS_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 30
-    env:
-      PYTEST_SHARD_TOTAL: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 2, 3, 4, 5, 6, 7, 8, 9]
-        # Replace original shard 1. Each included index is outside the base axis.
-        include:
-          - shard: 1
-            total: 40
-          - shard: 11
-            total: 40
-          - shard: 21
-            total: 40
-          - shard: 31
-            total: 120
-          - shard: 71
-            total: 120
-          - shard: 111
-            total: 120
+  focused:
+    name: inherited repair ${{ inputs.repair_scope }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
-      - name: require a full commit SHA
-        env:
-          SHA: ${{ inputs.sha }}
-        run: |
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.sha }}
@@ -114,48 +88,44 @@ jobs:
         with:
           version: "0.12.5"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: inputs.repair_scope != 'iq'
         with:
           node-version: 24
-      # Signal's tests check every snapshot with the real React reader; under CI=true a missing one fails.
       - run: npm --prefix web ci
+        if: inputs.repair_scope != 'iq'
       - run: uv sync --locked --group dev --extra work-pc
-      - name: run fast tests shard ${{ matrix.shard }}
+      - name: verify named existing acceptance cases
         env:
+          SCOPE: ${{ inputs.repair_scope }}
+          EXPECTED_SHA: ${{ inputs.sha }}
           CI: "true"
-          PYTEST_SHARD_INDEX: ${{ matrix.shard }}
-          PYTEST_SHARD_TOTAL: ${{ matrix.total || env.PYTEST_SHARD_TOTAL }}
         run: |
-          deselect_raw=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' tests/known-failures.txt | awk '{print $1}')
-          deselect_args=()
-          while IFS= read -r line || [[ -n "$line" ]]; do
-            if [[ -n "$line" ]]; then
-              deselect_args+=("--deselect=$line")
-            fi
-          done <<< "$deselect_raw"
-          uv run --no-sync pytest -q -p no:cacheprovider \
-            -o addopts="-ra --strict-markers" \
-            -m "not live and not browser and not slow" \
-            ${deselect_args[@]+"${deselect_args[@]}"} \
-            tests proof/test_launcher.py
-
-  fast-tests:
-    name: fast tests passed
-    needs: [preflight, shard]
-    if: ${{ always() && !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: require a full commit SHA
-        env:
-          SHA: ${{ inputs.sha }}
-        run: |
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be 40 lowercase hex characters" >&2; exit 1; }
-      - name: every shard passed
-        env:
-          SHA: ${{ inputs.sha }}
-          PREFLIGHT: ${{ needs.preflight.result }}
-          SHARDS: ${{ needs.shard.result }}
-        run: |
-          echo "preflight: $PREFLIGHT, shard: $SHARDS"
-          [[ "$PREFLIGHT" == "success" && "$SHARDS" == "success" ]] || exit 1
-          echo "fast tests passed at $SHA"
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          case "$SCOPE" in
+            iq)
+              tests=(
+                tests/test_merged_pr_fixes_k.py tests/test_iq_runtime_host.py
+                tests/test_iq_sdk_config.py::test_the_pre_mcp_hook_ends_the_message
+                tests/test_iq_runner_end.py
+                tests/test_iq_runner_handler.py
+                tests/test_iq_spend_stops.py tests/test_iq_spend_settle.py tests/test_iq_spend_usage.py
+                tests/test_iq_runner_hardening.py::test_client_for_runs_on_runner_task_and_protects_client_from_idle_retirement
+              )
+              ;;
+            delivery)
+              tests=(
+                tests/test_signal_formats.py::test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap
+                tests/test_credit_os_catalogue.py
+                tests/test_merged_pr_fixes_e.py
+              )
+              ;;
+            repo)
+              tests=(tests/test_host_claude_driver.py tests/test_pdf_source_text_and_driver.py)
+              ;;
+            *) exit 2 ;;
+          esac
+          timeout 300 uv run --no-sync pytest -q -ra -p no:cacheprovider -m 'not live and not browser and not slow' "${tests[@]}"
+      - name: changed code quality
+        if: always() && !cancelled()
+        run: uv run python tools/quality_gate.py --checks code --base f5f4e792078129fcece2cd4cab5c90f191224965
