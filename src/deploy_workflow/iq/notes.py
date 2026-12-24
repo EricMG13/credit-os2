@@ -244,10 +244,12 @@ def _entitlement(
     canonical = issuer_id.removeprefix("id:")
     row = host_db.execute(
         """SELECT issuer_id, user_id, clearance, granted_by, updated_at FROM deal_entitlements
-           WHERE issuer_id = ? AND user_id = ?""",
-        (canonical, actor_id),
+           WHERE issuer_id IN (?, ?) AND user_id = ?
+           ORDER BY CASE WHEN issuer_id = ? THEN 0 ELSE 1 END
+           LIMIT 1""",
+        (canonical, f"id:{canonical}", actor_id, canonical),
     ).fetchone()
-    return None if row is None else DealEntitlementDto(*row)
+    return None if row is None else DealEntitlementDto(canonical, *row[1:])
 
 
 def _can_read(

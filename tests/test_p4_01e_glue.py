@@ -82,8 +82,9 @@ def test_send_persists_effective_tools_through_turn_preparation(
 
 
 @pytest.mark.parametrize("issuer_key", ["acme", "id:acme"])
-def test_private_note_search_uses_bare_entitlement(
-    stores: note_cases._Stores, issuer_key: str
+@pytest.mark.parametrize("entitlement_key", ["acme", "id:acme"])
+def test_private_note_search_accepts_either_entitlement_key(
+    stores: note_cases._Stores, issuer_key: str, entitlement_key: str
 ) -> None:
     note_id = note_cases._new_draft(stores.iq, label="private", issuers=(issuer_key,))
     note_cases._publish(stores, note_id)
@@ -92,8 +93,8 @@ def test_private_note_search_uses_bare_entitlement(
     assert notes.search(stores.iq, stores.host, query, actor_id=reader) == ()
     with stores.host:
         stores.host.execute(
-            "INSERT INTO deal_entitlements VALUES ('acme', ?, 'private_read', ?, ?)",
-            (reader, note_cases._OWNER, note_cases._NOW.isoformat()),
+            "INSERT INTO deal_entitlements VALUES (?, ?, 'private_read', ?, ?)",
+            (entitlement_key, reader, note_cases._OWNER, note_cases._NOW.isoformat()),
         )
     hits = notes.search(stores.iq, stores.host, query, actor_id=reader)
     assert [(hit.idea_id, hit.body) for hit in hits] == [(note_id, note_cases._TEXT)]
@@ -101,16 +102,22 @@ def test_private_note_search_uses_bare_entitlement(
 
 
 @pytest.mark.parametrize(
-    ("note_keys", "signal_key"),
+    ("note_keys", "signal_key", "event_issuer", "prior_issuer"),
     [
-        (("acme",), "id:acme"),
-        (("id:acme",), "acme"),
-        (("acme", "id:acme"), "id:acme"),
+        (("acme",), "id:acme", "acme", "id:acme"),
+        (("id:acme",), "acme", "id:acme", "acme"),
+        (("id:acme", "acme"), "id:acme", "acme", "id:acme"),
+        (("id:nbg",), "id:nbg", "id:nbg", "nbg"),
     ],
-    ids=["prefixed-signal", "prefixed-note", "both-note-aliases"],
+    ids=["prefixed-signal", "prefixed-note", "both-note-aliases", "legacy-ae6"],
 )
-def test_staleness_matches_aliases_and_records_one_bare_issuer(
-    tmp_path: Path, stores: note_cases._Stores, note_keys: tuple[str, ...], signal_key: str
+def test_staleness_matches_aliases_and_preserves_note_issuer(
+    tmp_path: Path,
+    stores: note_cases._Stores,
+    note_keys: tuple[str, ...],
+    signal_key: str,
+    event_issuer: str,
+    prior_issuer: str,
 ) -> None:
     note_id = note_cases._new_draft(stores.iq, issuers=note_keys)
     note_cases._publish(stores, note_id)
@@ -132,13 +139,13 @@ def test_staleness_matches_aliases_and_records_one_bare_issuer(
     rows = stores.host.execute(
         "SELECT note_id, issuer_id, trigger_kind, delta_bps FROM stale_note_events"
     ).fetchall()
-    assert rows == [(str(note_id), "acme", "signal", 45.125)]
+    assert rows == [(str(note_id), event_issuer, "signal", 45.125)]
 
-    # Acknowledging an event written before this change must still suppress the same story.
+    # An acknowledged event stored under the other alias still suppresses the same story.
     with stores.host:
         stores.host.execute(
-            "UPDATE stale_note_events SET issuer_id = 'id:acme', acknowledged_at = ?",
-            (signal_cases.STAMP,),
+            "UPDATE stale_note_events SET issuer_id = ?, acknowledged_at = ?",
+            (prior_issuer, signal_cases.STAMP),
         )
     staleness.scan(signal_root, stores.iq, stores.host, now=signal_cases.NOW)
     assert staleness.review_badge(stores.host, note_id) is None
