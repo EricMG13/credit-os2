@@ -122,9 +122,7 @@ def test_missing_pinned_source_withdraws_evidence_from_warm_library_and_report(
         if step.code != 3:
             break
         ask = asked_of(step, run_dir)
-        authority = (
-            f"document_coverage: {json.dumps(coverage)}\n" if ask.module == "CP-0" else ""
-        )
+        authority = f"document_coverage: {json.dumps(coverage)}\n" if ask.module == "CP-0" else ""
         blockers = [BLOCKER] if ask.module == "CP-0" else []
         front_matter = f"---\nreadiness_blockers: {json.dumps(blockers)}\n{authority}---\n"
         ask.answer.write_text(front_matter + canned(ask), encoding="utf-8")

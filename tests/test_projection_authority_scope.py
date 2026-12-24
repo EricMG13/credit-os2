@@ -12,10 +12,10 @@ from deploy_workflow.owners.cpos_launch import Prepared, prepare, retained_trust
 def test_report_keeps_locators_and_hides_raw_projection_operands() -> None:
     text = (
         "---\n"
-        "document_coverage: {\"private\":\"source excerpt\"}\n"
+        'document_coverage: {"private":"source excerpt"}\n'
         "committee_status: Draft only\n"
-        "grounding_review: {\"private\":\"claim inventory\"}\n"
-        "grounding_claims: [\"private claim list\"]\n"
+        'grounding_review: {"private":"claim inventory"}\n'
+        'grounding_claims: ["private claim list"]\n'
         "---\n"
         "## Findings\nThe financing terms are pending.\n"
     )
@@ -30,6 +30,7 @@ def test_fresh_resume_preview_preserves_pre_projection_instruction_pins(tmp_path
     data = json.loads(context.read_bytes())
     data["run"].update(run_type="secondary", deal_stage="secondary")
     context.write_text(json.dumps(data), encoding="utf-8")
+
     def stage(folder: str, resume: tuple[str, ...] | None = None) -> Prepared:
         return prepare(
             context,

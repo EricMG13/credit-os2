@@ -288,7 +288,7 @@ def _score_evidence(
 _CLAIM_SECTIONS = frozenset({"Findings", "Calculations", "Gaps"})
 _LIST = re.compile(r"(?:[-*+]|\d+[.)])\s+")
 _TABLE_DIVIDER = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
-_SOURCE_DIVIDER = re.compile(rb"^" + _TABLE_DIVIDER.pattern.encode() + rb"\r?$", re.M)
+_SOURCE_DIVIDER = re.compile(rb"^" + _TABLE_DIVIDER.pattern.encode() + rb"\r?$", re.MULTILINE)
 _ABSENCE = re.compile(
     r"(?:no ([\w /-]+) (?:was|were) (?:supplied|provided|reported|available)|"
     r"([\w /-]+) (?:is|are|was|were) (?:still )?(?:pending|unknown|unavailable|missing|"
@@ -401,7 +401,7 @@ def _table_support(claim: str, header: str, source: bytes) -> bool:
     """Bind the complete source row to the same columns, including their units and periods."""
     table_start = re.escape(header.encode()) + rb"\r?\n" + _TABLE_DIVIDER.pattern.encode()
     pattern = rb"(?:^|(?<=\f))" + table_start + rb"\r?\n((?:\|[^\r\n\f]*\r?\n)*?)"
-    matches = re.finditer(pattern + re.escape(claim.encode()) + rb"(?=\r?$|\f)", source, re.M)
+    matches = re.finditer(pattern + re.escape(claim.encode()) + rb"(?=\r?$|\f)", source, re.MULTILINE)
     return any(_SOURCE_DIVIDER.search(match[1]) is None for match in matches)
 
 

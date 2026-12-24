@@ -66,7 +66,11 @@ def _request_allows(request: Mapping[str, Any], name: str, source: object, text:
     if text is None:
         return name not in pins
     digest = _pin_dict(text).get("sha256")
-    return isinstance(digest, str) and _SHA256.fullmatch(digest) is not None and pins.get(name) == digest
+    return (
+        isinstance(digest, str)
+        and _SHA256.fullmatch(digest) is not None
+        and pins.get(name) == digest
+    )
 
 
 class _Sources(Mapping[str, bytes]):

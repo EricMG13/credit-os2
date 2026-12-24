@@ -3100,9 +3100,7 @@ def _prepare_resume_candidate(
             refresh_rv=False,
             signal_root=layout.root,
             resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
-            resume_trust=cpos_launch.retained_trust_prompts(
-                layout.runs / old_record.id, old_plan
-            ),
+            resume_trust=cpos_launch.retained_trust_prompts(layout.runs / old_record.id, old_plan),
             unpinned_pdfs=unpinned_pdfs,
             pinned_pdfs=pinned_pdfs,
         )

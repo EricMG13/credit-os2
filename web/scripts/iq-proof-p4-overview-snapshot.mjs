@@ -195,12 +195,18 @@ async function proveOverview(context, route, outDir) {
 async function verifySnapshotProjection(page) {
   await verifyTrancheProposals(page);
   const proposal = page.getByRole("list", { name: "Tranche proposals", exact: true });
-  const gaps = await proposal.getByRole("listitem").first().evaluate((row) => {
-    const label = row.firstElementChild;
-    const call = row.querySelector("dl > div");
-    return [label, call].map((group) => Number.parseFloat(getComputedStyle(group).columnGap));
-  });
-  assert.ok(gaps.every((gap) => gap >= 8), "Tranche names, badges and call labels need space");
+  const gaps = await proposal
+    .getByRole("listitem")
+    .first()
+    .evaluate((row) => {
+      const label = row.firstElementChild;
+      const call = row.querySelector("dl > div");
+      return [label, call].map((group) => Number.parseFloat(getComputedStyle(group).columnGap));
+    });
+  assert.ok(
+    gaps.every((gap) => gap >= 8),
+    "Tranche names, badges and call labels need space",
+  );
   const readiness = await openTrustStrip(page);
   await readiness.press("Escape");
   assert.equal(await readiness.getAttribute("aria-expanded"), "false");

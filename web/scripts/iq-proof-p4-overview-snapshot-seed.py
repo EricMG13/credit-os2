@@ -31,7 +31,10 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import inputs, install
 from deploy_workflow.iq import store as iq_store
-from deploy_workflow.owners.cpos_launch_prompts import GROUNDING_REVIEW_BLOCK, document_coverage_block
+from deploy_workflow.owners.cpos_launch_prompts import (
+    GROUNDING_REVIEW_BLOCK,
+    document_coverage_block,
+)
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import (
     CoverageOwnerDto,
