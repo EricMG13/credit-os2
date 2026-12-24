@@ -122,6 +122,8 @@ def test_second_interrupt_during_stop_still_stops_and_drains(pending, monkeypatc
     wait_attempts = []
 
     class Child:
+        returncode = None
+
         def kill(self):
             if during_kill and len(stop_attempts) == 1:
                 raise KeyboardInterrupt

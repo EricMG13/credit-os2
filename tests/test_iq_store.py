@@ -564,6 +564,8 @@ def test_a_lone_sidecar_opens_read_only_first(path, store, end, monkeypatch):
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
 def test_acl_on_store_file_is_not_private(path, store, monkeypatch):
-    monkeypatch.setattr(accounts, "_has_acl", lambda target: target == path)
+    monkeypatch.setattr(
+        accounts, "_has_acl", lambda target, *, follow_symlinks=True: target == path
+    )
     with pytest.raises(StoreRefused, check=lambda error: error.reason == "not_private"):
         Store(path.parent)

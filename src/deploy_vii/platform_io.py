@@ -115,7 +115,11 @@ def read_at(fd: int, count: int, offset: int) -> bytes:
 
 
 def regular_open(path: Path, options: int, mode: int = 0o600) -> int:
-    """Refuse a final symlink/reparse point; web uploads reside in a private job tree."""
+    """Refuse a final symlink/reparse point; web uploads reside in a private job tree.
+
+    On POSIX every caller gets ``O_NOFOLLOW``, so a source path that is a symlink is refused
+    (``ELOOP``); sources must not be symlinks (D1559).
+    """
     if os.name == "nt" and path.exists():
         before = path.lstat()
         if getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:

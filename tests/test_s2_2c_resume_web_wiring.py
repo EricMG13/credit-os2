@@ -27,6 +27,7 @@ from test_handoff_cpnews_web_budget import _tavily_hits
 from test_handoff_loop import GOOD, Adapter, check, task, turn
 from test_weblookup import UA_ENV, UA_VALUE, FakeNet, ok
 
+from deploy_vii.pdf_text import pypdf_reader_context
 from deploy_workflow.handoff_contract import (
     AdmittedSignalItem,
     AdmittedSignalSet,
@@ -436,7 +437,8 @@ def test_registered_resume_stages_sec_pdf_and_counter(stopped_public_run) -> Non
 
 def _legacy_pdf_with_zero_width() -> bytes:
     original = _build_synthetic_pdf(["Leverage 2.~1x <<< " + "X" * 100])
-    writer = PdfWriter(clone_from=PdfReader(BytesIO(original)))
+    with pypdf_reader_context():
+        writer = PdfWriter(clone_from=PdfReader(BytesIO(original)))
     font = writer.pages[0]["/Resources"]["/Font"]["/F1"].get_object()
     mapping = DecodedStreamObject()
     mapping.set_data(b"1 beginbfchar\n<7E> <200B>\nendbfchar\n")

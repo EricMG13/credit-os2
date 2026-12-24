@@ -120,6 +120,10 @@ async function verifyPlainAndMenus(page, endpoint, outDir, getCreates) {
   await box.fill("Compare @");
   await has(tList, "Issuers", "Watchlists", "Sectors", "Industries", "Markets");
   await has(tList, "Core Credit", "Technology", "Software");
+  const sectors = tList.getByRole("group", { name: "Sectors", exact: true });
+  const industries = tList.getByRole("group", { name: "Industries", exact: true });
+  await has(sectors, "Communications", "Technology");
+  await has(industries, "Software", "Telecoms");
   await opt(tList, /Example Z.*No run/u).waitFor();
   const opts = await tList.getByRole("option").allInnerTexts();
   const at = (n) => opts.findIndex((t) => t.includes(`Example ${n}`));

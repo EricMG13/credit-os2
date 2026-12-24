@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+from datetime import date
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock
@@ -12,6 +13,7 @@ import test_cpos_launch_host as host
 import test_host_cp8_signal_authority as key
 from pytest import MonkeyPatch
 
+from deploy_vii.contracts import Run
 from deploy_workflow import handoff_contract as hc
 from deploy_workflow.library_index import report_completion
 from deploy_workflow.owners import cpos, cpos_history
@@ -106,13 +108,27 @@ def test_seal_refuses_link(pending: PendingAnswer, capsys: Capture, tmp_path: Pa
     assert authority.is_symlink() and target.read_bytes() == key.EMPTY_AUTHORITY_BYTES
 
 
+def _task(module_id: str) -> hc.HandoffTask:
+    run = Run(
+        run_id="r1",
+        issuer_id="NBH",
+        issuer_name="N",
+        as_of=date(2025, 6, 30),
+        case_kind="public",
+        pathway="credit_snapshot",
+    )
+    return hc.HandoffTask(run, module_id, b"", {}, {}, 1, ())
+
+
 def test_attempt_reader_refuses_linked_parent(tmp_path: Path) -> None:
     (run := tmp_path / "run").mkdir()
     (outside := tmp_path / "outside").mkdir()
     (run / "requests").symlink_to(outside, target_is_directory=True)
     seal = run / "requests/CP-0/fingerprint/1.signal_authority.json"
     with pytest.raises(hc.SignalAuthorityRevoked, match="^signal_authority_symlink$"):
-        cpos._existing_attempt_authority(seal, seal.with_name("1.review.json"), cpos._AttemptCtx())
+        cpos._existing_attempt_authority(
+            seal, seal.with_name("1.review.json"), cpos._AttemptCtx(), _task("CP-0")
+        )
 
 
 def test_put_closes_fd_when_readback_fails(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -151,7 +167,7 @@ def test_retained_handoff_with_seeded_signal_resumes_without_tamper(tmp_path: Pa
         verifier=verified.append,
         execution="host-session",
     )
-    result = cpos._existing_attempt_authority(authority, review, ctx)
+    result = cpos._existing_attempt_authority(authority, review, ctx, _task("CP-8"))
     assert result == (hc.AdmittedSignalSet(), key.EMPTY_AUTHORITY_BYTES, pinned_review)
     assert verified == [seeded]
 

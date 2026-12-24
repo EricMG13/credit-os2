@@ -13,8 +13,8 @@ import pytest
 import test_iq_runner as base
 
 import proof.iq_scripted_runtime as scripted
-from deploy_workflow.iq import chat, runner, runtime
-from deploy_workflow.iq.chat import Labelled, Pin
+from deploy_workflow.iq import chat, install, runner, runtime, step_holds_schema
+from deploy_workflow.iq.chat import Cite, Labelled, Pin
 from deploy_workflow.iq.spend import Sent
 
 NOW = base.NOW
@@ -257,6 +257,137 @@ def test_the_pre_mcp_hook_returns_nothing(make_rig):
         "arguments": {},
     }
     assert hook(mcp_input, {"session_id": session.session_id}) is None
+
+
+@pytest.mark.parametrize("first_state", ["stopped", "capped"])
+def test_pre_mcp_notification_closes_intake_before_the_owner_loop_can_wake(make_rig, first_state):
+    steps = (scripted.TurnStart("t1"), scripted.Delta("Kept."), scripted.Barrier("b"))
+    r = make_rig({"Example question": base.script(*steps)})
+    answer = r.go()
+    r.until(lambda: "b" in r.clients[0]._barriers)
+    session = r.clients[0].sessions[0]
+    hook = session.options["hooks"]["on_pre_mcp_tool_call"]
+
+    def notify_then_deliver():
+        if first_state == "capped":
+            live = r.runner._latest_of(answer.session_id)
+            assert live is not None
+            r.runner._early(live, runner._End("capped"))
+        returned = []
+        worker = threading.Thread(
+            target=lambda: returned.append(hook({}, {"session_id": session.session_id})),
+            daemon=True,
+        )
+        worker.start()
+        worker.join(timeout=2.0)
+        assert returned == [None]
+        # Intake runs before any callback queued by the worker can run on this loop.
+        session._emit("assistant.message_delta", deltaContent="Late.", messageId="m1")
+        base._deliver(session, base._usage_event("receipt"))
+        session._emit("session.idle")
+
+    r.on_loop(notify_then_deliver)
+    r.clients[0].release("b")
+    done = r.wait(answer)
+    assert (done.state, done.cause, done.body, done.usage_events) == (first_state, None, "Kept.", 1)
+    assert r.settled(answer) == ("settled", Decimal("0.50"))
+
+
+def test_retired_sdk_session_notification_leaves_the_resumed_message_active(make_rig):
+    first = base.script(scripted.TurnStart("t1"), scripted.Idle())
+    second = base.script(
+        scripted.TurnStart("t2"), scripted.Barrier("b"), scripted.Delta("Resumed."), scripted.Idle()
+    )
+    r = make_rig({"first": first, "second": second})
+    initial = r.go("first")
+    assert r.wait(initial).state == "complete"
+    retired = r.clients[0].sessions[0]
+    assert r.host.run(r.host.terminate(1)).result(base.WAIT)
+
+    answer = r.go("second", initial.session_id)
+    r.until(lambda: len(r.clients) == 2 and "b" in r.clients[1]._barriers)
+    resumed = r.clients[1].sessions[0]
+    assert resumed.resumed and resumed.session_id == retired.session_id
+    hook = retired.options["hooks"]["on_pre_mcp_tool_call"]
+    r.on_loop(lambda: hook({}, {"session_id": retired.session_id}))
+    r.clients[1].release("b")
+    done = r.wait(answer)
+    assert (done.state, done.body, resumed.aborted) == ("complete", "Resumed.", 0)
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["create", "resume"])
+def test_pre_mcp_notification_during_sdk_open_stops_the_message(make_rig, monkeypatch, resumed):
+    script = base.script(scripted.TurnStart("t1"), scripted.Idle())
+    r = make_rig({"first": script, "answer": script})
+    session_id = None
+    if resumed:
+        first = r.go("first")
+        assert r.wait(first).state == "complete"
+        assert r.host.run(r.host.terminate(1)).result(base.WAIT)
+        session_id = first.session_id
+
+    sdk_open = scripted.ScriptedClient._open
+
+    async def notify(self, session_id, options, *, resumed=False):
+        session = await sdk_open(self, session_id, options, resumed=resumed)
+        hook = options["hooks"]["on_pre_mcp_tool_call"]
+        hook({}, {"session_id": session.session_id})
+        return session
+
+    monkeypatch.setattr(scripted.ScriptedClient, "_open", notify)
+    answer = r.go("answer", session_id)
+    done = r.wait(answer)
+    session = r.clients[-1].sessions[0]
+    assert (done.state, done.host_requests) == ("stopped", 0)
+    assert session.resumed is resumed and session.sent == []
+    assert session.disconnected and r.hold(answer)[1] == "released"
+
+
+@pytest.mark.parametrize(
+    ("boundary", "requests"), [("_begin", 0), ("_release_tool", 1)], ids=["send", "tool-result"]
+)
+def test_stop_at_authorization_keeps_prior_requests(make_rig, monkeypatch, boundary, requests):
+    steps = (
+        scripted.TurnStart("t1"),
+        scripted.Charge("r1", base.ONE),
+        scripted.Call("c1", "find_issuer", {}),
+        scripted.Idle(),
+    )
+    result = Labelled("Result", "public", cites=(Cite("S", "r1", "2026-12-17"),))
+    r = make_rig({"Example question": base.script(*steps)}, tools=(_tool(lambda _a, _c: result),))
+    install.ensure(r.store._path.parent, step_holds_schema.FAMILY)
+    answer = r.ask()
+    with r.store.read() as db:
+        before = chat.session(db, answer.session_id).context_bytes
+
+    authorize = getattr(r.runner, boundary)
+    write = r.store.write
+
+    def authorize_with_stop(live, *args):
+        def write_after_stop():
+            # Accept a synthetic lifecycle stop at write acquisition without scheduling a hook.
+            assert not live.intake_lock.locked()
+            assert live.request_breach_stop()
+            return write()
+
+        with monkeypatch.context() as patch:
+            patch.setattr(r.store, "write", write_after_stop)
+            return authorize(live, *args)
+
+    monkeypatch.setattr(r.runner, boundary, authorize_with_stop)
+    r.runner.start(answer.session_id, answer.id)
+    done = r.wait(answer)
+    session = r.clients[0].sessions[0]
+    assert (done.state, done.cause, done.cites) == ("stopped", None, ())
+    assert (done.host_requests, done.usage_events) == (requests, requests)
+    assert (session.sent, session.answered) == (["Example question"] * requests, {})
+    assert r.settled(answer) == (("settled", Decimal("1.00")) if requests else ("released", None))
+    with r.store.read() as db:
+        assert chat.session(db, answer.session_id).context_bytes == before
+        auths = db.execute("SELECT n FROM authorisations WHERE hold_id = ?", (done.hold_id,))
+        assert [row[0] for row in auths] == ([1] if requests else [])
+        holds = db.execute("SELECT step_index FROM step_holds WHERE message_id = ?", (answer.id,))
+        assert [row[0] for row in holds] == [1]
 
 
 def test_an_accepted_private_pick_is_private_before_the_first_request(make_rig, monkeypatch):

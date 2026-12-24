@@ -32,7 +32,7 @@ from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii import preparation
 from deploy_vii.contracts import Source
-from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR
+from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, pypdf_reader_context
 from deploy_vii.platform_io import flags
 
 LOGGER = logging.getLogger(__name__)
@@ -143,7 +143,8 @@ def _read_page(
 def _dpis(raw: bytes) -> list[int | str]:
     """Each page's OCR resolution, or the name of the error that stopped it."""
     found: list[int | str] = []
-    reader = PdfReader(io.BytesIO(raw))
+    with pypdf_reader_context():
+        reader = PdfReader(io.BytesIO(raw))
     if reader.is_encrypted:
         raise ValueError(ENCRYPTED_PDF_ERROR)
     for page in reader.pages:

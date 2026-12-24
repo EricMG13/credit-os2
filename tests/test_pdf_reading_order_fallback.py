@@ -7,12 +7,14 @@ from pypdf import PdfReader
 from test_pdf_form_text import FORM_ONLY, make_form
 
 from deploy_vii import preparation
+from deploy_vii.pdf_text import pypdf_reader_context
 from deploy_workflow.model import handoff
 
 
 def test_agreement_words_survive_layout_without_text() -> None:
     raw = make_form(FORM_ONLY, b"BT /F1 12 Tf 72 600 Td (Executed by Acme) Tj ET")
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     assert not page.extract_text(extraction_mode="layout", layout_mode_strip_rotated=False).strip()
     plain = page.extract_text()
     assert plain == "Executed by Acme"
@@ -29,7 +31,8 @@ def test_form_without_letters_reaches_ocr(
     form_text: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw = make_form(FORM_ONLY, b"BT /F1 12 Tf 72 600 Td (" + form_text + b") Tj ET")
-    page = PdfReader(io.BytesIO(raw)).pages[0]
+    with pypdf_reader_context():
+        page = PdfReader(io.BytesIO(raw)).pages[0]
     assert page.extract_text().strip() == form_text.strip().decode("ascii")
     monkeypatch.setattr(preparation.shutil, "which", lambda _name: None)
 

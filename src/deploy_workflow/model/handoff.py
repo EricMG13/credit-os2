@@ -50,7 +50,12 @@ from deploy_vii.inputs.csv_text import decode_csv_text
 from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell
 from deploy_vii.model.metrics import _ratio
-from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, extract_pdf_pages, raise_pypdf_error
+from deploy_vii.pdf_text import (
+    ENCRYPTED_PDF_ERROR,
+    extract_pdf_pages,
+    pypdf_reader_context,
+    raise_pypdf_error,
+)
 from deploy_vii.preparation import (
     NS,
     OCR_MISSING,
@@ -942,7 +947,8 @@ def _read_pypdf_cover(raw: bytes, limit: int) -> list[str]:
     if len(raw) > pdf_text.MAX_PDF_BYTES:
         raise ValueError("PDF exceeds size limit")
     try:
-        reader = PdfReader(io.BytesIO(raw))
+        with pypdf_reader_context():
+            reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
             raise ValueError(ENCRYPTED_PDF_ERROR)
         if len(reader.pages) > pdf_text.MAX_PDF_PAGES:

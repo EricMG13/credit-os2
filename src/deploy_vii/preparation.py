@@ -37,6 +37,7 @@ from deploy_vii.pdf_text import (
     is_pypdf_encryption_error,
     lines_to_markdown,
     ocr_numeric_warnings,
+    pypdf_reader_context,
     raise_pypdf_error,
 )
 
@@ -480,7 +481,8 @@ def pdf_page_text(page: PageObject) -> tuple[str, str | None]:
 
 def pdf_content(raw: bytes) -> Extraction:
     try:
-        reader = PdfReader(io.BytesIO(raw), strict=True)
+        with pypdf_reader_context():
+            reader = PdfReader(io.BytesIO(raw), strict=True)
         if reader.is_encrypted:
             raise ValueError(ENCRYPTED_PDF_ERROR)
         if len(reader.pages) > pdf_text.MAX_PDF_PAGES:
@@ -507,7 +509,8 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     if all(_visible(text) >= OCR_TEXT_LIMIT for text in pages):
         return pages
     try:
-        objects = list(PdfReader(io.BytesIO(raw)).pages)
+        with pypdf_reader_context():
+            objects = list(PdfReader(io.BytesIO(raw)).pages)
         if len(objects) != len(pages):
             raise ValueError(f"{len(objects)} pages, {len(pages)} read")
     except _OCR_PDF_READER_ERRORS as error:

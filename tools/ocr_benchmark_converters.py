@@ -20,7 +20,7 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
 from deploy_vii.pdf_text import _split_table_cells as _pdf_split_table_cells
-from deploy_vii.pdf_text import is_relevant_page, lines_to_markdown
+from deploy_vii.pdf_text import is_relevant_page, lines_to_markdown, pypdf_reader_context
 from deploy_vii.preparation import pdf_page_text
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.model import handoff
@@ -445,7 +445,8 @@ def _parse_json_stdout(proc: subprocess.CompletedProcess[str], label: str) -> di
 
 def _run_pypdf_baseline(pdf_path: Path, started: float) -> ConversionResult:
     try:
-        reader = PdfReader(str(pdf_path.resolve()))
+        with pypdf_reader_context():
+            reader = PdfReader(str(pdf_path.resolve()))
         pages = [pdf_page_text(page)[0] for page in reader.pages]
     except (OSError, PyPdfError, ValueError, AttributeError, KeyError, TypeError) as exc:
         return _error_result("pypdf-baseline", pdf_path, time.perf_counter() - started, str(exc))
@@ -637,7 +638,8 @@ def _run_docling_arm(
         return _error_result(arm, pdf_path, time.perf_counter() - started, "uv not found")
     resolved_pdf = str(pdf_path.resolve())
     try:
-        expected_pages = len(PdfReader(resolved_pdf).pages)
+        with pypdf_reader_context():
+            expected_pages = len(PdfReader(resolved_pdf).pages)
     except (OSError, PyPdfError, ValueError, AttributeError, KeyError, TypeError) as exc:
         return _error_result(arm, pdf_path, time.perf_counter() - started, str(exc))
     force_ocr = "1" if arm == "docling-ocr" else "0"
@@ -685,7 +687,8 @@ def _run_tesseract_ocr(
         )
     resolved_pdf = str(pdf_path.resolve())
     try:
-        expected_pages = len(PdfReader(resolved_pdf).pages)
+        with pypdf_reader_context():
+            expected_pages = len(PdfReader(resolved_pdf).pages)
     except (OSError, PyPdfError, ValueError, AttributeError, KeyError, TypeError) as exc:
         return _error_result("tesseract-ocr", pdf_path, time.perf_counter() - started, str(exc))
     with tempfile.TemporaryDirectory(prefix="tesseract-ocr-") as tmp_dir:

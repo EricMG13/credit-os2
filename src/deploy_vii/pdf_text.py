@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import io
 import logging
@@ -463,6 +464,15 @@ def _extract_with_pypdfium2(raw: bytes) -> list[str] | None:
             return None
 
 
+@contextlib.contextmanager
+def pypdf_reader_context() -> Iterator[None]:
+    """Skip pypdf 7.x legacy global checks so a PATH change cannot poison PdfReader."""
+    from pypdf import apply_configuration
+
+    with apply_configuration(disable_legacy_handling=True):
+        yield
+
+
 def _extract_with_pypdf(raw: bytes) -> list[str]:
     from pypdf import PdfReader
     from pypdf.errors import DependencyError
@@ -470,7 +480,8 @@ def _extract_with_pypdf(raw: bytes) -> list[str]:
     from deploy_vii.preparation import pdf_page_text
 
     try:
-        reader = PdfReader(io.BytesIO(raw))
+        with pypdf_reader_context():
+            reader = PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
             raise ValueError(ENCRYPTED_PDF_ERROR)
         if len(reader.pages) > MAX_PDF_PAGES:

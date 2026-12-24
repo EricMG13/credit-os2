@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from http.client import HTTPConnection
 from pathlib import Path
@@ -26,7 +26,9 @@ from deploy_workflow.iq import holds
 from deploy_workflow.iq import runtime as iq_runtime
 from deploy_workflow.iq.runtime import ClientRequest
 from deploy_workflow.model.copilot_adapter import ClientOptions
+from deploy_workflow.rv_book import RvValue
 from proof import iq_scripted_runtime as scripted
+from react_frontend import market
 
 ROOT = Path(__file__).resolve().parents[1]
 IQ = "/connected/iq"
@@ -93,7 +95,7 @@ def _wait_message_state(port: int, sid: str, token: str, state: str) -> dict[str
 @contextmanager
 def _run_proof_server(
     tmp_path: Path, journey: str
-) -> Iterator[tuple[subprocess.Popen[str], dict[str, Any], int]]:
+) -> Iterator[tuple[subprocess.Popen[str], dict[str, Any], int, Path]]:
     web = _make_web(tmp_path)
     accounts = tmp_path / f"accounts-{journey}"
     with tempfile.TemporaryDirectory(prefix="iqr-") as root_tmp:
@@ -125,7 +127,7 @@ def _run_proof_server(
         try:
             announcement = json.loads(_read_first_line(proc))
             port = int(announcement["endpoint"].rstrip("/").rsplit(":", 1)[1])
-            yield proc, announcement, port
+            yield proc, announcement, port, root
         finally:
             if proc.stdin is not None and not proc.stdin.closed:
                 proc.stdin.close()
@@ -243,7 +245,7 @@ def test_it_binds_loopback_and_passes_an_empty_environment(
 
 
 def test_each_journey_has_its_own_spending_state(tmp_path: Path) -> None:
-    with _run_proof_server(tmp_path / "j2", "1a-2") as (_, ann2, port2):
+    with _run_proof_server(tmp_path / "j2", "1a-2") as (_, ann2, port2, _):
         assert ann2["journey"] == "1a-2" and ann2["testPrice"] == "1.00"
         token2 = ann2["tokens"]["admin"]
         st2, budget2, raw2 = _request(port2, "GET", f"{IQ}/budget", token2)
@@ -264,7 +266,7 @@ def test_each_journey_has_its_own_spending_state(tmp_path: Path) -> None:
         assert st_m == 402 and refused["error"] == "stopped", raw_m
         assert refused["cause"] == "monthly budget"
 
-    with _run_proof_server(tmp_path / "j1", "1a-1") as (_, ann1, port1):
+    with _run_proof_server(tmp_path / "j1", "1a-1") as (_, ann1, port1, _):
         assert ann1["journey"] == "1a-1" and ann1["testPrice"] == "1.00"
         st1, budget1, raw1 = _request(port1, "GET", f"{IQ}/budget", ann1["tokens"]["admin"])
         assert st1 == 200, raw1
@@ -278,7 +280,7 @@ def test_each_journey_has_its_own_spending_state(tmp_path: Path) -> None:
 
 
 def test_a_barrier_is_released_from_standard_input(tmp_path: Path) -> None:
-    with _run_proof_server(tmp_path / "slow", "1a-10") as (proc, ann, port):
+    with _run_proof_server(tmp_path / "slow", "1a-10") as (proc, ann, port, _):
         token = ann["tokens"]["admin"]
         st_s, created, raw_s = _request(port, "POST", f"{IQ}/sessions", token, {})
         assert st_s == 201, raw_s
@@ -300,12 +302,12 @@ def test_a_barrier_is_released_from_standard_input(tmp_path: Path) -> None:
 
 
 def test_slice_1a_extended_journeys_seed_expected_state(tmp_path: Path) -> None:
-    with _run_proof_server(tmp_path / "j16", "1a-16") as (_, ann16, port16):
+    with _run_proof_server(tmp_path / "j16", "1a-16") as (_, ann16, port16, _):
         st, stops, raw = _request(port16, "GET", f"{IQ}/admin/stops", ann16["tokens"]["admin2"])
         assert st == 200 and len(stops["unknown"]) == 1, raw
         assert stops["unknown"][0]["seenPercent"] == "6.25"
 
-    with _run_proof_server(tmp_path / "jce", "continue-empty") as (_, ann_ce, port_ce):
+    with _run_proof_server(tmp_path / "jce", "continue-empty") as (_, ann_ce, port_ce, _):
         tok = ann_ce["tokens"]["admin"]
         st, listed, raw = _request(port_ce, "GET", f"{IQ}/sessions", tok)
         assert st == 200 and len(listed["sessions"]) == 1, raw
@@ -316,7 +318,7 @@ def test_slice_1a_extended_journeys_seed_expected_state(tmp_path: Path) -> None:
         )
         assert c_st == 201 and "id" in c_body, c_raw
 
-    with _run_proof_server(tmp_path / "jat", "attach") as (_, ann_at, port_at):
+    with _run_proof_server(tmp_path / "jat", "attach") as (_, ann_at, port_at, _):
         tok, tok2 = ann_at["tokens"]["admin"], ann_at["tokens"]["admin2"]
         st, listed, raw = _request(port_at, "GET", f"{IQ}/sessions", tok)
         assert st == 200 and len(listed["sessions"]) == 1, raw
@@ -350,9 +352,48 @@ def test_2_7_script_selector_covers_issuer_figure_and_failure() -> None:
     assert any(isinstance(s, scripted.Delta) for s in sib_steps)
 
 
+def _assert_persisted_market_rows(root: Path) -> None:
+    with closing(market.Desk(root)) as desk:
+        book = desk.snapshot().book
+    assert book is not None
+    rows = book.tab("Loans").rows
+    # Frozen IQ 2-7 market oracle, transcribed from the original worksheet.
+    assert [row.values for row in rows] == [
+        {
+            "Company": RvValue("Example P"),
+            "Borrower Name": RvValue("Example P"),
+            "Industry": RvValue("Software"),
+            "Sector": RvValue("Technology"),
+            "Bloomberg": RvValue("SYNBBG0001"),
+            "FIGI": RvValue("SYNFIGI00001"),
+            "Ranking": RvValue("1L Sr. Secd"),
+            "Rating": RvValue("B2 / B"),
+            "Maturity": RvValue(date(2030, 6, 15)),
+            "Bid": RvValue(Decimal("99.25")),
+            "Currency": RvValue("USD"),
+        },
+        {
+            "Company": RvValue("Example Q"),
+            "Borrower Name": RvValue("Example Q"),
+            "Industry": RvValue("Telecoms"),
+            "Sector": RvValue("Communications"),
+            "Bloomberg": RvValue("SYNBBG0002"),
+            "FIGI": RvValue("SYNFIGI00002"),
+            "Ranking": RvValue("1L Sr. Secd"),
+            "Rating": RvValue("B1 / B+"),
+            "Maturity": RvValue(date(2031, 6, 15)),
+            "Bid": RvValue(Decimal("98.50")),
+            "Currency": RvValue("USD"),
+        },
+    ]
+    assert [str(row.values["Bid"].value) for row in rows] == ["99.25", "98.50"]
+    assert not any(root.rglob("*.xlsx"))
+
+
 def test_2_7_journey_seeds_topics_drift_and_private_warning(tmp_path: Path) -> None:
-    with _run_proof_server(tmp_path / "j27", "2-7") as (_, ann, port):
+    with _run_proof_server(tmp_path / "j27", "2-7") as (_, ann, port, root):
         assert ann["journey"] == "2-7" and ann["endpoint"].startswith("http://127.0.0.1:")
+        _assert_persisted_market_rows(root)
         tok = ann["tokens"]["admin"]
         st_a, alias_tp, raw_a = _request(port, "GET", f"{IQ}/topics?q=ExP%20Holdings", tok)
         assert st_a == 200, raw_a
@@ -367,6 +408,14 @@ def test_2_7_journey_seeds_topics_drift_and_private_warning(tmp_path: Path) -> N
         assert topics["sectors"]["status"] == "ready" and len(topics["sectors"]["items"]) >= 1
         ind = topics["industries"]
         assert ind["status"] == "ready" and len(ind["items"]) >= 1
+        assert [(t["key"], t["name"]) for t in topics["sectors"]["items"]] == [
+            ("sector:Communications", "Communications"),
+            ("sector:Technology", "Technology"),
+        ]
+        assert [(t["key"], t["name"]) for t in ind["items"]] == [
+            ("industry:Software", "Software"),
+            ("industry:Telecoms", "Telecoms"),
+        ]
         assert topics["markets"] == {
             "available": False,
             "reason": "market_topics_disabled",
@@ -408,7 +457,7 @@ def test_continue_journey_seeds_state(tmp_path: Path) -> None:
     luna = next(row for row in catalogue if row["id"] == "gpt-6-luna")
     assert luna["capabilities"]["limits"]["max_prompt_tokens"] < 1_050_000
 
-    with _run_proof_server(tmp_path / "jcont", "continue") as (_, ann, port):
+    with _run_proof_server(tmp_path / "jcont", "continue") as (_, ann, port, _):
         tok = ann["tokens"]["admin"]
         st_b, budget, raw_b = _request(port, "GET", f"{IQ}/budget", tok)
         assert st_b == 200 and budget["state"] == "OK" and budget["percent"] == 0, raw_b

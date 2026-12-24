@@ -20,9 +20,9 @@ from itertools import count
 from pathlib import Path
 from types import FrameType
 from typing import Any, TextIO
-from xml.sax.saxutils import escape
-from zipfile import ZipFile
 
+from deploy_vii.inputs import portfolio_export
+from deploy_workflow import rv_book
 from deploy_workflow.accounts import invites, sessions, store
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox.layout import Layout
@@ -224,74 +224,28 @@ def _seed_prior_spend(db: sqlite3.Connection, spend: Spend, admin_id: int, now: 
         idx += 1
 
 
-def _write_rv_xlsx(path: Path) -> None:
-    cols = (
-        "Company",
-        "Borrower Name",
-        "Industry",
-        "Sector",
-        "Bloomberg ID",
-        "FIGI",
-        "Ranking",
-        "Ratings",
-        "Maturity",
-        "Bid",
+def _seed_market(root: Path, now: datetime) -> None:
+    worksheet = (
+        b"Company,Borrower Name,Industry,Sector,Bloomberg ID,FIGI,Ranking,Ratings,Maturity,Bid\n"
+        b"Example P,Example P,Software,Technology,SYNBBG0001,SYNFIGI00001,1L Sr. Secd,"
+        b"B2 / B,2030-06-15,99.25\n"
+        b"Example Q,Example Q,Telecoms,Communications,SYNBBG0002,SYNFIGI00002,1L Sr. Secd,"
+        b"B1 / B+,2031-06-15,98.50\n"
     )
-    rows = (
-        cols,
-        (
-            "Example P",
-            "Example P",
-            "Software",
-            "Technology",
-            "SYNBBG0001",
-            "SYNFIGI00001",
-            "1L Sr. Secd",
-            "B2 / B",
-            "2030-06-15",
-            "99.25",
-        ),
-        (
-            "Example Q",
-            "Example Q",
-            "Telecoms",
-            "Communications",
-            "SYNBBG0002",
-            "SYNFIGI00002",
-            "1L Sr. Secd",
-            "B1 / B+",
-            "2031-06-15",
-            "98.50",
-        ),
-    )
-    row_xml = []
-    for r_idx, row in enumerate(rows, 1):
-        cells = "".join(
-            f'<c r="{chr(64 + c_idx)}{r_idx}" t="inlineStr"><is><t>{escape(val)}</t></is></c>'
-            for c_idx, val in enumerate(row, 1)
-        )
-        row_xml.append(f'<row r="{r_idx}">{cells}</row>')
-    sheet = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-        f"<sheetData>{''.join(row_xml)}</sheetData></worksheet>"
-    )
-    wb = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
-        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-        '<sheets><sheet name="Loans" sheetId="1" r:id="rId1"/></sheets></workbook>'
-    )
-    rels = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
-        'relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'
-    )
-    with ZipFile(path, "w") as zf:
-        zf.writestr("xl/workbook.xml", wb)
-        zf.writestr("xl/_rels/workbook.xml.rels", rels)
-        zf.writestr("xl/worksheets/sheet1.xml", sheet)
+    rows = [
+        (line, [portfolio_export.Cell(text) for text in row])
+        for line, row in enumerate(portfolio_export.csv_rows(worksheet), 1)
+    ]
+    title = "Loans"
+    book = rv_book._parse_loans([(title, rows)], title, now)
+    values = [market._tab_values(0, book.tab(title))]
+    # The proof starts with a retained snapshot in a fresh store and file refresh disabled.
+    with (
+        closing(market.Desk(root)) as desk,
+        closing(desk._connect()) as db,
+        market._transaction(db, "BEGIN IMMEDIATE"),
+    ):
+        desk._replace_book(db, market._Started("", 1, now, 1), values, book)
 
 
 def _seed_2_7(root: Path, accounts: Path, admin_id: int, base_bytes: int, now: datetime) -> None:
@@ -307,11 +261,7 @@ def _seed_2_7(root: Path, accounts: Path, admin_id: int, base_bytes: int, now: d
         raise RuntimeError("Primary IQ chat proof admin account missing.")
     wl_form = {"name": "Core Credit", "kind": "issuers", "items": ["Example P"], "shared": False}
     WatchlistStore(accounts).create(admin_acct, wl_form, now=now)
-    rv_path = root / "_engine" / "proof-rv.xlsx"
-    _write_rv_xlsx(rv_path)
-    with closing(market.Desk(root)) as desk:
-        desk.configure(market.Options(str(rv_path), enabled=True))
-        desk.refresh_due()
+    _seed_market(root, now)
 
     install.ensure(accounts, thesis.FAMILY)
     install.ensure(accounts, workflows_schema.FAMILY)

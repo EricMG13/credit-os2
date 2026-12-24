@@ -18,7 +18,12 @@ from pypdf import PdfReader
 from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii import preparation
-from deploy_vii.pdf_text import MAX_PDF_BYTES, MAX_PDF_PAGES, MAX_PDF_TEXT_CHARS
+from deploy_vii.pdf_text import (
+    MAX_PDF_BYTES,
+    MAX_PDF_PAGES,
+    MAX_PDF_TEXT_CHARS,
+    pypdf_reader_context,
+)
 from deploy_vii.preparation import MAX_EXPANDED_BYTES, MAX_MEMBERS, NS, _worksheet_paths
 from deploy_workflow import docx_text
 from deploy_workflow.storage_core.publications import ScanStatus
@@ -69,7 +74,8 @@ class _XmlElement(Protocol):
 
 
 def _pdf_fragments(data: bytes) -> Iterator[str]:
-    reader = PdfReader(BytesIO(data), strict=True)
+    with pypdf_reader_context():
+        reader = PdfReader(BytesIO(data), strict=True)
     if reader.is_encrypted or not 1 <= len(reader.pages) <= MAX_PDF_PAGES:
         raise ValueError("Encrypted PDF or invalid page count")
     total = 0
