@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import sys
 import tomllib
 from dataclasses import replace
 from io import BufferedReader
@@ -12,11 +13,20 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
-from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.tags import Tag, compatible_tags, cpython_tags
-from packaging.utils import canonicalize_name, parse_wheel_filename
+from packaging.utils import parse_wheel_filename
 
+from deploy_vii.runtime.lock_validation import (
+    _closure,
+    _direct,
+    _edges,
+    _lock_index,
+    validate_locked_manifest,
+)
+from deploy_vii.runtime.lock_validation import (
+    _one as _one_locked,
+)
 from deploy_vii.runtime.manifest import (
     LockedPackage,
     RuntimeContractError,
@@ -70,51 +80,6 @@ def _select_wheel(
             "native_files": {},
         }
     )
-
-
-def _lock_index(lock: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    packages: dict[str, list[dict[str, Any]]] = {}
-    for package in lock["package"]:
-        packages.setdefault(package["name"], []).append(package)
-    return packages
-
-
-def _one_locked(index: dict[str, list[dict[str, Any]]], name: str) -> dict[str, Any]:
-    candidates = index.get(name, [])
-    if len(candidates) != 1:
-        raise RuntimeContractError(f"expected one locked runtime entry for {name}")
-    return candidates[0]
-
-
-def _edges(dependencies: list[dict[str, Any]]) -> set[str]:
-    if any(edge.keys() != {"name"} for edge in dependencies):
-        raise RuntimeContractError("conditional or extra runtime lock edges are not supported")
-    return {edge["name"] for edge in dependencies}
-
-
-def _direct(declarations: list[str], index: dict[str, list[dict[str, Any]]]) -> set[str]:
-    result: set[str] = set()
-    for declaration in declarations:
-        req = Requirement(declaration)
-        name = canonicalize_name(req.name)
-        locked = _one_locked(index, name)
-        if req.marker or req.extras or req.url or str(req.specifier) != f"=={locked['version']}":
-            raise RuntimeContractError(
-                f"{name} must be an unconditional exact pin matching the lock"
-            )
-        result.add(name)
-    return result
-
-
-def _closure(roots: set[str], index: dict[str, list[dict[str, Any]]]) -> set[str]:
-    pending = roots.copy()
-    visited: set[str] = set()
-    while pending:
-        name = pending.pop()
-        visited.add(name)
-        package = _one_locked(index, name)
-        pending.update(_edges(package.get("dependencies", [])) - visited)
-    return visited
 
 
 def derive_requirements(project: dict[str, Any], lock: dict[str, Any]) -> RuntimeManifest:
@@ -178,7 +143,9 @@ def _hash_native_members(archive: ZipFile) -> dict[str, str]:
     return native
 
 
-def verify_wheelhouse(plan: RuntimeManifest, wheelhouse: Path) -> RuntimeManifest:
+def verify_wheelhouse(
+    plan: RuntimeManifest, wheelhouse: Path, project: dict[str, Any], lock: dict[str, Any]
+) -> RuntimeManifest:
     packages = {}
     blockers = []
     for name, package in plan.packages.items():
@@ -188,7 +155,8 @@ def verify_wheelhouse(plan: RuntimeManifest, wheelhouse: Path) -> RuntimeManifes
             blockers.append(str(error))
     if blockers:
         raise RuntimeContractError("\n".join(blockers))
-    return parse_manifest(replace(plan, packages=packages).to_json())
+    verified = parse_manifest(replace(plan, packages=packages).to_json())
+    return validate_locked_manifest(verified, project, lock)
 
 
 def _requirements(plan: RuntimeManifest) -> str:
@@ -209,9 +177,11 @@ def main() -> int:
         lock = tomllib.loads((args.project / "uv.lock").read_text(encoding="utf-8"))
         plan = derive_requirements(project, lock)
         if args.requirements:
-            print(_requirements(plan), end="")
+            sys.stdout.buffer.write(_requirements(plan).encode("utf-8"))
         else:
-            print(verify_wheelhouse(plan, args.wheelhouse).to_json(), end="")
+            sys.stdout.buffer.write(
+                verify_wheelhouse(plan, args.wheelhouse, project, lock).to_json().encode("utf-8")
+            )
     except RuntimeContractError as error:
         parser.exit(1, f"{error}\n")
     except (OSError, ValueError, KeyError, TypeError) as error:
