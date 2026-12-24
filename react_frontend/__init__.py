@@ -9,9 +9,10 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from datetime import UTC, datetime
 from functools import partial
@@ -47,10 +48,10 @@ from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.iq import chat as iq_chat_model
 from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
-from deploy_workflow.iq import outbound_policy
 from deploy_workflow.iq import (
     install,
     notes_schema,
+    outbound_policy,
     schema_1b,
     step_holds_schema,
     workbench_schema,
@@ -791,7 +792,7 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
             _admin_store_request(handler, url, routes, principal)
         else:
             _admin_maintenance_request(handler, path, routes, principal)
-    except (StoreError, sqlite3.Error, OSError) as error:
+    except (StoreError, account_store.StoreError, sqlite3.Error, OSError) as error:
         logging.getLogger(__name__).warning("Admin store unavailable (%s)", type(error).__name__)
         raise http_base.refuse(503, "admin_store_unavailable") from None
 
@@ -1103,26 +1104,36 @@ def _accounts_folder(root: Path, accounts_dir: Path | None) -> Path | None:
 
 
 def _folders_overlap(first: Path, second: Path) -> bool:
-    first, second = first.resolve(), second.resolve()
-    return any(
-        child.is_relative_to(parent) or (parent.exists() and _is_inside(child, parent))
-        for child, parent in ((first, second), (second, first))
-    )
+    for canonicalize in (Path.absolute, Path.resolve):
+        left, right = canonicalize(first), canonicalize(second)
+        for child, parent in ((left, right), (right, left)):
+            if child.is_relative_to(parent) or (parent.exists() and _is_inside(child, parent)):
+                return True
+    return False
 
 
 def _configure_host_stores(
     root: Path, private: Path | None, catalog: Path | None, accounts: Path | None, *, preview: bool
-) -> None:
+) -> Path | None:
+    if private is not None and not root.exists():
+        raise ValueError("host_private_dir needs the shared folder to exist")
+    for folder in (private, catalog, accounts):
+        if folder is not None:
+            absolute = folder.absolute()
+            if any(p.is_symlink() or p.is_junction() for p in (absolute, *absolute.parents)):
+                raise ValueError("Store folders and their parents must not be links")
     if private is not None and _folders_overlap(private, root):
         raise ValueError("host_private_dir must be outside the shared folder")
     if catalog is not None and any(
         _folders_overlap(folder, catalog) for folder in (private, accounts) if folder is not None
     ):
         raise ValueError("shared_catalog_dir must be outside the private folders")
+    account_folder = None if preview else _accounts_folder(root, accounts)
     if not preview and private is not None:
         open_host_private(private, shared_root=root).close()
     if not preview and catalog is not None:
         open_shared_catalog(catalog).close()
+    return account_folder
 
 
 def _offline_resolve(host: str) -> Iterator[str]:
@@ -1604,11 +1615,10 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     selected_accounts_dir, https_origin = _server_settings(
         environment, accounts_dir, local_user, preview=preview, sign_in=sign_in
     )
-    _configure_host_stores(
+    accounts = _configure_host_stores(
         root, host_private_dir, shared_catalog_dir, selected_accounts_dir, preview=preview
     )
     dist = (web or PROJECT / "web" / "dist").resolve()
-    accounts = _accounts_folder(root, selected_accounts_dir)
     local_account = (
         _ensure_local_account(accounts, local_user)
         if local_user is not None and accounts is not None
@@ -1637,12 +1647,12 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         market_desk, watchlist_store, cov_service, gate, signal_reader = _coverage_resources(
             resources, scheduler.layout, accounts, preview
         )
-        open_iq = (
-            _open_iq
-            if host_private_dir is None
-            else partial(_open_iq, host_private_dir=host_private_dir)
-        )
-        iq_deps, chat_store = open_iq(accounts, scheduler.layout, market_desk)
+        if host_private_dir is None:
+            iq_deps, chat_store = _open_iq(accounts, scheduler.layout, market_desk)
+        else:
+            iq_deps, chat_store = _open_iq(
+                accounts, scheduler.layout, market_desk, host_private_dir=host_private_dir
+            )
         cfg = (iq_client_factory, environment, None if preview else scheduler.layout.root)
         iq_chat_deps = _iq_chat_deps(
             resources,

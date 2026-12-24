@@ -518,10 +518,13 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
 
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
     """The status the key fixes for a named row, else None (the row is checked against the set)."""
-    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
-        return 401
     own = _own_path(path)
-    if _admin_own_answer(path) or own.startswith("/connected/iq/"):
+    if (
+        _coverage_own_answer(path)
+        or _watchlist_own_answer(path, method)
+        or _admin_own_answer(path)
+        or own.startswith("/connected/iq/")
+    ):
         return 401
     if method == "GET":
         if (

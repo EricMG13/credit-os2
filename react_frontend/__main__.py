@@ -10,6 +10,7 @@ from pathlib import Path
 from deploy_workflow.inbox.startup import STANDING_RULING
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.turn import ModelSpec
+from deploy_workflow.storage_core.protocols import StoreError
 from react_frontend import _server_settings, serve
 
 _LOG = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ def main() -> None:
             shared_catalog_dir=args.shared_catalog_dir,
             local_user=args.local_user,
         )
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, StoreError) as error:
         parser.exit(2, f"{error}\n")
     except KeyboardInterrupt:
         pass

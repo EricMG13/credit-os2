@@ -1,6 +1,7 @@
 """HTTP coverage for the host integration, using the landed stores and handlers."""
 
 import json
+import os
 from collections.abc import Iterator
 from contextlib import closing
 from datetime import UTC, datetime
@@ -184,16 +185,27 @@ def test_unconfigured_stores_refuse_admin_reads(tmp_path: Path) -> None:
             assert _request(server, "GET", path, token)[0] == 503, path
 
 
-@pytest.mark.parametrize("private_inside", [False, True])
-def test_private_folder_overlap_is_rejected(tmp_path: Path, private_inside: bool) -> None:
+@pytest.mark.parametrize("case", ["ancestor", "descendant", "symlink", "missing_root"])
+def test_invalid_private_folder_is_rejected(tmp_path: Path, case: str) -> None:
     outer, inner = tmp_path, tmp_path / "child"
     inner.mkdir()
-    root, private = (outer, inner) if private_inside else (inner, outer)
+    root, private = (outer, inner) if case == "descendant" else (inner, outer)
+    error = "host_private_dir must be outside the shared folder"
+    if case == "symlink":
+        if os.name == "nt":
+            pytest.skip("creating a symlink needs a Windows privilege")
+        (outer / "outside").mkdir()
+        private = root / "priv_link"
+        private.symlink_to(outer / "outside", target_is_directory=True)
+        error = "Store folders and their parents must not be links"
+    elif case == "missing_root":
+        root, private = outer / "missing_root", outer / "MISSING_ROOT" / "priv"
+        error = "host_private_dir needs the shared folder to exist"
     with (
-        pytest.raises(ValueError, match="host_private_dir must be outside the shared folder"),
-        react_frontend.make_server(root, host_private_dir=private),
+        pytest.raises(ValueError, match=error),
+        react_frontend.make_server(root, host_private_dir=private, read_only=case == "symlink"),
     ):
-        pytest.fail("overlapping stores started")
+        pytest.fail("invalid store configuration started")
 
 
 def test_signed_in_pages(app: tuple[Server, str, str]) -> None:
