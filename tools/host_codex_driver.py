@@ -256,7 +256,14 @@ CODEX_ENV = (
 )
 PROMPT_READING = (
     "Open REQUEST.md in this bundle. Follow its method and use only the named evidence and "
-    "handoffs. Read source pages individually and keep each command output under 9.5 KiB. "
+    "handoffs. Read source pages individually and keep each command output under 9.5 KiB.\n"
+    "For every citation to an OCR-marked page, check each figure against the original's "
+    "arithmetic or another page, then append `; read by OCR` as a separate item immediately "
+    "after the citation. Include repeated citations and citations in individual table cells.\n"
+    "When a required upstream handoff is Blocked and your module can proceed, acknowledge each "
+    "affected producer separately in `### Limitations` as `<reader name> is Blocked`. Omit the "
+    "module code and use the reader-facing name, matching any checker feedback. Declare your "
+    "own module Blocked only when its method requires it.\n"
 )
 PROMPT = PROMPT_READING + "Return only the requested UTF-8 Markdown answer as your final message."
 RETRY_ANSWER = ".tmp/answer.md"

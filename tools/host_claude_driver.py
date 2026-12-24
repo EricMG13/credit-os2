@@ -309,6 +309,10 @@ def _prompt(module_retry: bool, truncated_retry: bool) -> bytes:
             + "\nCorrect the answer without running a script. If Write is unavailable, "
             "return the complete corrected Markdown as the final message."
         )
+    prompt += (
+        "\nRead the exact relative paths listed in REQUEST.md. Prefer direct reads. "
+        "Avoid braces or brackets, commas and parent-directory segments in glob patterns."
+    )
     if truncated_retry:
         prompt += "\nUse smaller, consecutive reads so every tool result fits in the output limit."
     return prompt.encode("utf-8")
