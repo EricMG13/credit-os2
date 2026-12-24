@@ -306,13 +306,17 @@ function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action
 function SpecialistCall({
   run,
   specialist,
-}: Pick<RowProps, "run"> & { specialist: SpecialistOverview }) {
+  modelCaption,
+}: Pick<RowProps, "run"> & { specialist: SpecialistOverview; modelCaption: ReactNode }) {
   const { title, findings, restriction } = specialist;
   const trace = (owner: { id: string; sha256: string }, line: number) =>
     evidenceHref(run.folder, evidenceToken({ output: owner }, line));
   return (
     <div className="flex flex-col gap-6">
-      <h3 className="text-small font-medium text-text-small-strong">The call · {title}</h3>
+      <div className="flex flex-col gap-1">
+        <h3 className="text-small font-medium text-text-small-strong">The call · {title}</h3>
+        {modelCaption}
+      </div>
       {findings.map((finding, index) => {
         const name =
           index === 0
@@ -365,15 +369,20 @@ function SpecialistCall({
   );
 }
 
-type TrancheProposals = NonNullable<RowProps["run"]["tranche_proposals"]>;
-
 const runEvidence = (
   <PublishedSource href="#evidence" name="the run">
     Open run evidence
   </PublishedSource>
 );
 
-function TrancheCalls({ proposals }: { proposals: TrancheProposals }) {
+export function TrancheCalls({
+  run,
+}: {
+  run: Pick<RowProps["run"], "publicationVerified" | "actionTreatment" | "tranche_proposals">;
+}) {
+  const proposals = run.tranche_proposals;
+  if (!run.publicationVerified || run.actionTreatment?.["CP-3"] || !proposals?.length) return null;
+
   const badge = "bg-surface-subtle text-caption text-text-small-strong";
   return (
     <div className="grid gap-2 border-t border-border-hairline pt-3">
@@ -442,9 +451,15 @@ function TrancheCalls({ proposals }: { proposals: TrancheProposals }) {
   );
 }
 
-type CallRowProps = RowProps & { retainedPreview?: boolean };
+type CallRowProps = RowProps & { retainedPreview?: boolean; hasDeskView?: boolean };
 
-function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps) {
+function CallTile({
+  snapshot,
+  run,
+  view,
+  retainedPreview = false,
+  hasDeskView = false,
+}: CallRowProps) {
   const previewLead = retainedPreviewLead(view, run, retainedPreview);
   const lead = previewLead ?? view.lead;
   const callView = lead ? { ...view, lead } : view;
@@ -453,14 +468,14 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
   const [first, ...rest] = blocks;
   const key = publishedRunForFolder(snapshot.workspace.runs, run.folder)?.[0];
   const specialist = key === undefined ? null : reportSpecialistOverview(view, run, key);
-  const trancheCalls =
-    run.publicationVerified && !run.actionTreatment?.["CP-3"] && run.tranche_proposals?.length ? (
-      <TrancheCalls proposals={run.tranche_proposals} />
-    ) : null;
+  const trancheCalls = <TrancheCalls run={run} />;
+  const modelCaption = hasDeskView ? (
+    <p className="text-caption text-text-small-strong">Model second opinion</p>
+  ) : null;
   if (specialist)
     return (
       <Tile span={8} label="The call" className="gap-7 self-start">
-        <SpecialistCall run={run} specialist={specialist} />
+        <SpecialistCall run={run} specialist={specialist} modelCaption={modelCaption} />
         {trancheCalls}
         <RunFacts run={run} view={view} />
       </Tile>
@@ -468,7 +483,10 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
   if (!lead || !first)
     return (
       <Tile span={8} label="The call" className="gap-6 self-start">
-        <Head>The call</Head>
+        <div className="flex flex-col gap-1">
+          <Head>The call</Head>
+          {modelCaption}
+        </div>
         <GapNote>
           A verified credit view is unavailable for this run. Each module's findings are under
           Modules.
@@ -490,18 +508,23 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
         )}
         <div className="flex flex-col gap-3">
           <div data-trace-item className="flex flex-col gap-3">
-            {/* One line names the tile and the passage, with the passage's trace at its right. */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-                <h3 className="text-small font-medium text-text-small-strong">The call · {name}</h3>
-                <span className="text-caption text-text-small-strong">{heading}</span>
+            <div className="flex flex-col gap-1">
+              {/* Keep the trace control beside the passage heading. */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <h3 className="text-small font-medium text-text-small-strong">
+                    The call · {name}
+                  </h3>
+                  <span className="text-caption text-text-small-strong">{heading}</span>
+                </div>
+                <Source
+                  run={run}
+                  entry={lead}
+                  line={first.line}
+                  name={`the ${heading.toLowerCase()}`}
+                />
               </div>
-              <Source
-                run={run}
-                entry={lead}
-                line={first.line}
-                name={`the ${heading.toLowerCase()}`}
-              />
+              {modelCaption}
             </div>
             <Sentence
               run={run}
