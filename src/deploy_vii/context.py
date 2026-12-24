@@ -205,7 +205,11 @@ class DealTerm(Contract):
         if loan and bond:
             return None, None
         rank = next(
-            (rank for head, rank in _DEAL_TERM_RANKS.items() if (label + " ").startswith(head + " ")),
+            (
+                rank
+                for head, rank in _DEAL_TERM_RANKS.items()
+                if (label + " ").startswith(head + " ")
+            ),
             None,
         )
         return ("loan" if loan else "bond" if bond else None), rank

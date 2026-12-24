@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from test_cpos_cash_bridge_record import workspace
 
 from deploy_workflow import credit_snapshot, library_index, update_library

@@ -53,8 +53,10 @@ def require_layer1_decline(document: Mapping[str, object]) -> None:
     ):
         raise ValueError("a layer-1 decline needs all seven drivers with three nulls each")
     limits = document.get("scope_limits")
-    if not isinstance(limits, list) or not limits or not all(
-        isinstance(limit, str) and limit.strip() for limit in limits
+    if (
+        not isinstance(limits, list)
+        or not limits
+        or not all(isinstance(limit, str) and limit.strip() for limit in limits)
     ):
         raise ValueError("a layer-1 decline needs at least one non-blank reason in scope_limits")
     if any(
@@ -62,6 +64,7 @@ def require_layer1_decline(document: Mapping[str, object]) -> None:
         for key in ("downside_shock", "upside_drivers", "downside_drivers", "facilities")
     ):
         raise ValueError("a layer-1 decline leaves the shock, cases and facilities null")
+
 
 CHART_PREFIX = "Chart data: "
 CHART_LAST_COLUMNS = ("Reporting unit", "Basis and limitation")

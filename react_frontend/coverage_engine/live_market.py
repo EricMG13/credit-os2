@@ -14,8 +14,8 @@ from typing import Any, Literal
 from deploy_vii.inputs.portfolio_export import EXACT, Cell, read_date
 from deploy_workflow import http_base, recommendation, rv_book
 from deploy_workflow import reference_portfolios as portfolios
-from deploy_workflow.cp2_scorecard import Scorecard
 from deploy_workflow.coverage_vocabulary import DURABLE_TRANCHE_PREFIXES
+from deploy_workflow.cp2_scorecard import Scorecard
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, submissions
