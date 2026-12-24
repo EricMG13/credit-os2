@@ -256,7 +256,20 @@ def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str,
                     unread.append({"locator": locator, "reason": reason})
                     continue
                 page_result = {"locator": locator, **compare(parser_text(source, locator), ocr)}
-                warnings = ocr_numeric_warnings(ocr)
+                warnings = ocr_numeric_warnings(ocr) if context.settings is not None else ()
+                image_page = any(
+                    item.locator == locator
+                    and (item.limitation or "").startswith(
+                        (preparation.IMAGE_PAGE, preparation.OCR_ADDED_MARK)
+                    )
+                    for item in source.coverage
+                )
+                if (
+                    context.settings is not None
+                    and image_page
+                    and any(float(found) > 100 for found in preparation._PERCENT.findall(ocr))
+                ):
+                    warnings = (*warnings, "percent-over-100")
                 if warnings:
                     page_result["numeric_warnings"] = list(warnings)
                 entry["pages"].append(page_result)

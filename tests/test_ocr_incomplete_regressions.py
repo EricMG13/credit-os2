@@ -67,7 +67,7 @@ def test_source_text_with_unavailable_words_keeps_expected_pin(tmp_path: Path) -
         "[OCR unavailable: pdftoppm missing]",
         "[No extractable text; OCR unavailable: tesseract denied]",
         "Some text\n\n[" + preparation.IMAGE_PAGE + "; OCR unavailable: language_data missing]",
-        "ordinary text " + preparation.OCR_MISSING,
+        "[" + preparation.NO_TEXT + "; " + preparation.OCR_MISSING + "]",
     ],
 )
 def test_genuine_unavailable_notes_are_not_pinned(tmp_path: Path, page: str) -> None:
@@ -89,6 +89,7 @@ def test_genuine_unavailable_notes_are_not_pinned(tmp_path: Path, page: str) -> 
 
 
 def test_unavailable_note_requires_the_emitted_shape_and_path_free_reason() -> None:
+    assert not preparation.has_ocr_unavailable_note("ordinary text " + preparation.OCR_MISSING)
     assert not preparation.has_ocr_unavailable_note(
         "Source text\n\n[OCR unavailable: pdftoppm missing]"
     )

@@ -146,8 +146,6 @@ OCR_CAP_REACHED = f"{NO_TEXT}; {OCR_CAPPED}"
 
 def has_ocr_unavailable_note(page: str) -> bool:
     """Recognize emitted unavailable notes while preserving the legacy message check."""
-    if OCR_MISSING in page:
-        return True
     text, separator, image_note = page.rpartition("\n\n")
     candidates = [(page, "["), (page, f"[{NO_TEXT}; ")]
     if separator and text:
@@ -155,7 +153,7 @@ def has_ocr_unavailable_note(page: str) -> bool:
     for note, prefix in candidates:
         if note.startswith(prefix) and note.endswith("]"):
             reason = note[len(prefix) : -1]
-            if re.fullmatch(
+            if reason == OCR_MISSING or re.fullmatch(
                 r"OCR unavailable: (?:pdftoppm|tesseract|language_data|settings) "
                 r"(?:unconfigured|missing|denied|timed out|probe failed)",
                 reason,
@@ -232,8 +230,12 @@ def text_content(raw: bytes) -> Extraction:
 
 def _tesseract_version(settings: OcrSettings | None = None) -> str:
     """The version `tesseract --version` prints on its first line (`tesseract X.Y.Z`)."""
-    executable = str(settings.tesseract) if settings else "tesseract"
-    done = subprocess.run([executable, "--version"], check=True, capture_output=True, timeout=30)
+    if settings is None:
+        done = subprocess.run(
+            ["tesseract", "--version"], check=True, capture_output=True, timeout=30
+        )
+    else:
+        done = _run_tesseract([str(settings.tesseract), "--version"])
     lines = (done.stdout or done.stderr).decode("utf-8").splitlines()
     found = lines[0].removeprefix("tesseract").strip() if lines else ""
     if not found:
@@ -241,18 +243,23 @@ def _tesseract_version(settings: OcrSettings | None = None) -> str:
     return found
 
 
+def _run_pdftoppm(args: list[str]) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(args, check=True, capture_output=True, timeout=60)
+
+
+def _run_tesseract(args: list[str]) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(args, check=True, capture_output=True, timeout=120)
+
+
 def _ocr_page(source: Path, number: int, dpi: int, settings: OcrSettings | None = None) -> str:
     """OCR one page of a PDF file through the installed pdftoppm and tesseract binaries."""
     image = source.parent / f"page-{number}"
-    subprocess.run(
+    _run_pdftoppm(
         [str(settings.pdftoppm) if settings else "pdftoppm", "-r", str(dpi), "-gray"]
         + ["-f", str(number), "-l", str(number)]
-        + ["-png", "-singlefile", str(source), str(image)],
-        check=True,
-        capture_output=True,
-        timeout=60,
+        + ["-png", "-singlefile", str(source), str(image)]
     )
-    done = subprocess.run(
+    done = _run_tesseract(
         [str(settings.tesseract) if settings else "tesseract", f"{image}.png", "stdout"]
         + ["--psm", "4"]
         + (
@@ -260,10 +267,7 @@ def _ocr_page(source: Path, number: int, dpi: int, settings: OcrSettings | None 
             if settings
             else []
         )
-        + ["-c", "preserve_interword_spaces=1"],
-        check=True,
-        capture_output=True,
-        timeout=120,
+        + ["-c", "preserve_interword_spaces=1"]
     )
     return done.stdout.decode("utf-8")
 
@@ -271,6 +275,8 @@ def _ocr_page(source: Path, number: int, dpi: int, settings: OcrSettings | None 
 # What one page's OCR can raise: a failed or timed-out pdftoppm or tesseract, a missing file, the
 # strict UTF-8 decode (UnicodeDecodeError) and a malformed mediabox (ValueError).
 OCR_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError)
+SubprocessError = subprocess.SubprocessError
+TimeoutExpired = subprocess.TimeoutExpired
 
 
 def _dpi(page: PageObject) -> int:
@@ -340,11 +346,14 @@ class _Ocr:
         else:
             readiness = check_ocr(self.settings)
             self._available = readiness.ready
+            if readiness.ready and readiness.tesseract_version:
+                self.version = readiness.tesseract_version.removeprefix("tesseract").strip()
             self._unavailable_reason = limitation(readiness)
         if not self._available:
             if self.settings is None:
                 LOGGER.warning("OCR unavailable: pdftoppm or tesseract not found on PATH")
             else:
+                self.had_failure = True
                 LOGGER.warning("%s", self._unavailable_reason)
 
     def _run_page(self, number: int, page: PageObject) -> str:
@@ -583,7 +592,7 @@ def ocr_pdf_pages(raw: bytes, pages: list[str], settings: OcrSettings | None = N
             total_chars += added_chars
             read.append((page_text, unread))
     _LAST_OCR_FAILURE.value = ocr.had_failure
-    if not any(text.strip() for text, _ in read):
+    if settings is None and not any(text.strip() for text, _ in read):
         return [text for text, _ in read]
     return [f"[{unread}]" if unread else text for text, unread in read]
 
