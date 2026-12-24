@@ -26,13 +26,15 @@ _ENV_KEY_NAMES = (
     "LANG LC_ALL LC_CTYPE TERM SYSTEMROOT APPDATA LOCALAPPDATA"
 )
 ENV_KEYS = _ENV_KEY_NAMES.split()
-CLI_TOOLS = ("Read", "Glob", "Grep", "Write")
+CLI_TOOLS = ("Read", "Glob", "Grep")
 DEFAULT_MODEL = "claude-opus-5-6"
 TRUNCATION_NOTICE = re.compile(
     r"(?im)(?:(?:^|\[)(?:tool )?(?:output|result) (?:was )?truncated\b"
     r"|<persisted-output>|\bpartial view\b)"
 )
-AUDITED_TOOLS = frozenset((*CLI_TOOLS, "Edit", "Bash"))
+AUDITED_TOOLS = frozenset((*CLI_TOOLS, "Write", "Edit", "Bash"))
+# Plain brace alternatives cannot form a separator or a parent segment, as `*` cannot.
+PLAIN_BRACES = re.compile(r"\{[A-Za-z0-9_*-]+(?:,[A-Za-z0-9_*-]+)+\}")
 
 
 def _model_arg(model: str) -> str:
@@ -75,6 +77,13 @@ def _tool_path(value: object, bundle: Path, *, glob_base: Path | None = None) ->
         raise ValueError("Claude file tool requires a valid path")
     if re.match(r"(?i)^(?:~|//|file://|\s|[a-z]:)", value) or "\\" in value:
         raise host.OutsideBundle(f"Claude file tool named a non-local path: {value}")
+    if glob_base is not None:
+        # Only the part beneath the bundle: braces above it stay and are refused.
+        root = f"{bundle}/"
+        if not value.startswith("/"):
+            value = PLAIN_BRACES.sub("x", value)
+        elif value.startswith(root):
+            value = root + PLAIN_BRACES.sub("x", value[len(root) :])
     if glob_base is not None and re.search(r"(?:^|[/,])\.\.(?:$|[/,])|[{}\[\]]", value):
         raise host.OutsideBundle(f"Claude glob parent path outside the bundle: {value}")
     return host._bundle_path((glob_base or bundle) / value, bundle)
@@ -217,6 +226,23 @@ def _token_count(usage: dict[str, object], key: str, *, default: int | None = No
     return count
 
 
+def _audit_system_event(event: dict[str, object], subtype: str, result: host.Telemetry) -> None:
+    if subtype == "api_retry":
+        result.reconnects += 1
+        return
+    if subtype != "thinking_tokens":
+        raise ValueError(f"unknown Claude event: system/{subtype}")
+    fields = {"type", "subtype", "estimated_tokens", "estimated_tokens_delta", "session_id", "uuid"}
+    if event.keys() != fields:
+        raise ValueError("Claude thinking_tokens event has unexpected or missing fields")
+    _token_count(event, "estimated_tokens")
+    _token_count(event, "estimated_tokens_delta")
+    for key in ("session_id", "uuid"):
+        identifier = event[key]
+        if not isinstance(identifier, str) or not identifier:
+            raise ValueError(f"invalid Claude thinking_tokens identifier: {key}")
+
+
 def _final_text(event: dict[str, object], result: host.Telemetry) -> str:
     if event.get("subtype") != "success" or event.get("is_error") is not False:
         raise ValueError(f"Claude result reported an error: {event.get('subtype')}")
@@ -266,8 +292,8 @@ def _scan_events(
                 _audit_message(event, bundle, result, kind)
             elif kind == "result":
                 answer = _final_text(event, result)
-            elif kind == "system" and subtype == "api_retry":
-                result.reconnects += 1
+            elif kind == "system":
+                _audit_system_event(event, subtype, result)
             elif kind != "rate_limit_event":
                 raise ValueError(f"unknown Claude event: {kind}/{subtype}")
     if result.exit_code or answer is None:
@@ -287,23 +313,26 @@ def _scan_events(
 def _prompt(module_retry: bool, truncated_retry: bool) -> bytes:
     prompt = host.PROMPT
     if module_retry:
-        prompt = (
-            host.RETRY_PROMPT
-            + "\nCorrect the answer without running a script. If Write is unavailable, "
-            "return the complete corrected Markdown as the final message."
+        prompt += (
+            "\nThis is a correction. This host cannot write files or run scripts: return the "
+            "complete corrected Markdown as your final message, not `Done.`"
         )
+    prompt += (
+        "\nRead the exact relative paths listed in REQUEST.md. Prefer direct reads. "
+        "Avoid braces or brackets, commas and parent-directory segments in glob patterns."
+    )
     if truncated_retry:
         prompt += "\nUse smaller, consecutive reads so every tool result fits in the output limit."
     return prompt.encode("utf-8")
 
 
-def _answer_bytes(text: str, bundle: Path, module_retry: bool) -> tuple[bytes, str]:
-    if module_retry and (corrected := host._read_corrected_answer(bundle)) is not None:
-        data, source = corrected, "file"
-    else:
-        data, source = text.encode("utf-8"), "message"
-        if module_retry and text.strip().casefold() in {"done", "done."}:
-            raise ValueError(f"Claude retry acknowledged a missing {host.RETRY_ANSWER}")
+def _answer_bytes(text: str, module_retry: bool) -> tuple[bytes, str]:
+    data, source = text.encode("utf-8"), "message"
+    if module_retry and text.strip().casefold() in {"done", "done."}:
+        raise ValueError(
+            "Claude retry acknowledged the correction "
+            "without returning the complete Markdown answer"
+        )
     if not data.decode("utf-8").strip():
         raise ValueError("Claude returned an empty answer")
     return data, source
@@ -344,14 +373,16 @@ class ClaudeDriver(host.Driver):
                 bundle.mkdir()
                 record["bundle_root"] = str(bundle)
                 host._clear_answer_partials(request.answer.parent)
-                host._build_bundle(request, self.pinned, bundle, self.sources_folder)
+                host._build_bundle(
+                    request, self.pinned, bundle, self.sources_folder, message_only=True
+                )
                 if started is None and not self._reserve(1)[0]:
                     raise ValueError("maximum Claude host calls reached")
                 events = self.logs / f"{name}.events.jsonl"
                 prompt = _prompt(request.attempt > 1, retry)
                 saved = self._claude_call(bundle, events, result, started or Event(), prompt)
                 answer = _scan_events(saved, bundle, result, retry=retry, model=self.route.model)
-                data, result.answer_source = _answer_bytes(answer, bundle, request.attempt > 1)
+                data, result.answer_source = _answer_bytes(answer, request.attempt > 1)
             with self._lock:
                 self._check_interrupted()
                 host._save_answer(request.answer, data)
