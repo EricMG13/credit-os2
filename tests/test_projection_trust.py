@@ -206,10 +206,23 @@ def test_qualifiers_cannot_be_clipped_from_source_excerpts(marketed: RunContext)
 
 
 @pytest.mark.parametrize(
-    "denial", ["No deal summary was supplied.", "The deal summary was excluded from the package."]
+    ("denial", "excerpt"),
+    [
+        ("No deal summary was supplied.", "No deal summary was supplied."),
+        (
+            "The deal summary was excluded from the package.",
+            "The deal summary was excluded from the package.",
+        ),
+        pytest.param(
+            "The deal summary\nwas excluded from the package.",
+            "The deal summary",
+            id="wrapped-exclusion",
+        ),
+        ("The cover note excluded the\nDeal summary.", "Deal summary."),
+    ],
 )
 def test_no_deal_summary_is_not_positive_prelaunch_coverage(
-    marketed: RunContext, denial: str
+    marketed: RunContext, denial: str, excerpt: str
 ) -> None:
     run = marketed.run.model_copy(update={"deal_stage": "pre_launch"})
     context = marketed.model_copy(update={"run": run})
@@ -217,7 +230,6 @@ def test_no_deal_summary_is_not_positive_prelaunch_coverage(
     management = "Management overview for Northbridge."
     facts = {
         "core_1": citation(teaser),
-        "core_2": citation(denial),
         "supporting_1": citation(SUPPORTING[2]),
         "supporting_2": citation(management),
         "solvency_financials": citation(FINANCIALS),
@@ -225,7 +237,7 @@ def test_no_deal_summary_is_not_positive_prelaunch_coverage(
     }
     sources = source_text(teaser, denial, management, supporting=True)
     answers = handoffs(full=True)
-    for summary in (citation(denial), None):
+    for summary in (citation(excerpt), None):
         answers["CP-0"] = handoff(
             readiness_blockers=[],
             document_coverage={"version": 1, "facts": {**facts, "core_2": summary}},
@@ -236,6 +248,44 @@ def test_no_deal_summary_is_not_positive_prelaunch_coverage(
             assert strip.evidence is None and strip.readiness.band == "Not Decidable"
         else:
             assert strip.evidence is not None and strip.evidence.band == "Preliminary"
+
+
+@pytest.mark.parametrize(
+    ("issuer_text", "excerpt"),
+    [
+        ("\nSummary of Principal Terms\n", "Summary of Principal Terms"),
+        (
+            "### Summary of Principal Terms\nsee the following entries.",
+            "### Summary of Principal Terms",
+        ),
+        ("| Summary of Principal Terms | Included |", "| Summary of Principal Terms | Included |"),
+        (
+            "The summary of principal terms\nis included in the package.",
+            "The summary of principal terms\nis included in the package.",
+        ),
+        (
+            "The package is complete. The summary of principal terms is included.",
+            "The summary of principal terms is included.",
+        ),
+    ],
+)
+def test_document_coverage_accepts_complete_titles_and_statements(
+    marketed: RunContext, issuer_text: str, excerpt: str
+) -> None:
+    sources = source_text(supporting=True)
+    sources[SOURCE] = sources[SOURCE].replace(CORE[2].encode(), issuer_text.encode())
+    answers = handoffs(full=True)
+    answers["CP-0"] = handoff(
+        readiness_blockers=[],
+        document_coverage={
+            "version": 1,
+            "facts": {**coverage(supporting=True), "core_3": citation(excerpt)},
+        },
+    )
+    strip = trust_projection(marketed, answers, sources, AUDITED)
+    assert strip is not None and strip.evidence is not None
+    assert strip.evidence.band == "Full"
+    assert strip.readiness.band == "Ready"
 
 
 @pytest.mark.parametrize(
@@ -387,6 +437,77 @@ def test_grounding_accounts_for_prose_around_the_forecast_wire_block(
     assert strip is not None and strip.grounding.band == band
     if band == "Strong":
         assert strip.grounding.verified_assessable == strip.grounding.assessable == 12
+
+
+@pytest.mark.parametrize(
+    ("fields", "band"),
+    [
+        pytest.param({"base": {}, "downside_shock": None}, "Strong", id="no-years"),
+        pytest.param({}, "Strong", id="minimal"),
+        pytest.param(
+            {"base": None, "years": None, "facilities": None, "forecast_lines": None},
+            "Strong",
+            id="explicit-nulls",
+        ),
+        pytest.param(
+            {"base": {}, "years": [], "downside_shock": None, "scope_limits": [" "]},
+            "Not Assessed",
+            id="blank-reason",
+        ),
+        pytest.param(
+            {"base": {}, "years": [], "downside_shock": None, "upside_drivers": {}},
+            "Not Assessed",
+            id="non-null-case",
+        ),
+        pytest.param(
+            {
+                "base": {},
+                "years": [],
+                "downside_shock": None,
+                "base_drivers": {"revenue_growth": {"values": [None, None, None]}},
+            },
+            "Not Assessed",
+            id="missing-drivers",
+        ),
+    ],
+)
+def test_grounding_respects_cp1_forecast_decline_acceptance(
+    marketed: RunContext, fields: dict[str, object], band: str
+) -> None:
+    drivers = (
+        "revenue_growth",
+        "ebitda_margin",
+        "capex_pct_revenue",
+        "tax_wc_pct_revenue",
+        "interest_rate",
+        "dividends",
+        "debt_repayment",
+    )
+    document = {
+        "schema_version": "cpos-forecast-inputs/1",
+        "base_drivers": {key: {"values": [None, None, None]} for key in drivers},
+        "scope_limits": ["There is no comparable historical period."],
+        **fields,
+    }
+    claim = CLAIMS[0]
+    body = f"{claim}\n\n{cpos_forecast.HEADING}\n```json\n{json.dumps(document)}\n```"
+    cp1 = handoff(body, readiness_blockers=[])
+    if band == "Strong":
+        cpos_forecast.require_layer1_acceptance(cp1.decode())
+    else:
+        with pytest.raises(ValueError, match="a layer-1 decline"):
+            cpos_forecast.require_layer1_acceptance(cp1.decode())
+    qa = {
+        "CP-1": {
+            "complete": True,
+            "claims": [{"claim": claim, "verdict": "verified", **citation(claim)}],
+        }
+    }
+    cp5 = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    strip = trust_projection(marketed, {"CP-1": cp1, "CP-5": cp5}, source_text(), qa.keys())
+    assert strip is not None and strip.grounding.band == band
+    if band == "Strong":
+        assert strip.grounding.verified_assessable == strip.grounding.assessable == 1
 
 
 @pytest.mark.parametrize("verdict", [None, "expected_absence", "insufficient_info"])
