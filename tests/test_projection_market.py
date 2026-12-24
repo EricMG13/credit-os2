@@ -146,25 +146,40 @@ def test_subject_conflicts_cannot_inherit_the_approved_tranches_call(
     [
         ("First-lien term loan", "bond", "senior_unsecured", "Withheld"),
         ("Term Loan B", "bond", "senior_unsecured", "Withheld"),
+        ("Term Loan B 2031", "bond", "senior_unsecured", "Withheld"),
+        ("Term Loan B due 2031", "bond", "senior_unsecured", "Withheld"),
+        ("Term Loan B 2031", "loan", "first_lien", "Hold"),
         ("First-lien term loan", "loan", "second_lien", "Withheld"),
+        ("1L Term Loan B-1 2031", "loan", "second_lien", "Withheld"),
         ("Senior unsecured notes", "bond", "senior_secured", "Withheld"),
         ("Senior unsecured notes", "loan", "senior_unsecured", "Withheld"),
+        ("Sr. Unsecured Notes 2032", "loan", "senior_unsecured", "Withheld"),
         ("1L Loan", "loan", "first_lien", "Hold"),
         ("Sr Unsecured Bond", "bond", "senior_unsecured", "Hold"),
         ("Note", "loan", "first_lien", "Hold"),
         ("Loan or bond", "bond", "senior_unsecured", "Hold"),
+        ("Loan or bond 2031", "bond", "senior_unsecured", "Hold"),
     ],
 )
 def test_approved_facility_class_and_seniority_apply_without_talk(
     instrument: str, asset_class: str, seniority: str, expected_call: str
 ) -> None:
     raw = _primary_context()
-    raw["deal_terms"] = [raw["deal_terms"][0] | {"instrument": instrument}]
+    term = raw["deal_terms"][0]
+    term.update(
+        facility_id="tlb-2031",
+        instrument=instrument,
+        talk_spread_bps_low="",
+        talk_spread_bps_high="",
+        talk_oid_low="",
+        talk_oid_high="",
+    )
+    raw["deal_terms"] = [term]
     context = load_context(json.dumps(raw).encode())
     market = _market(context, context.run.as_of)
     subject = next(row for row in market["subjects"] if row["asset_class"] == asset_class)
     subject.update(
-        facility_id="1l-loan",
+        facility_id="tlb-2031",
         seniority_bucket=seniority,
         primary_talk=None,
         spread_bps="410" if asset_class == "bond" else "340",
@@ -231,7 +246,11 @@ def test_peer_with_a_mismatched_tenor_band_cannot_be_the_third_comparable() -> N
     [
         ({"figi": "BBG000BLNNH6"}, {"figi": " bbg000blnnh6 "}, 2),
         ({"figi": " bbg000blnnh6 "}, {"instrument_id": "bbg000blnnh6"}, 2),
+        ({"figi": "BBG000BLNNH6"}, {"instrument_id": "figi:BBG000BLNNH6"}, 2),
+        ({"figi": " bbg000blnnh6 "}, {"instrument_id": "FIGI:bbg000blnnh6"}, 2),
         ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "BL4471234"}, 2),
+        ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "bbg:BL4471234"}, 2),
+        ({"figi": "BBG000BLNNH6"}, {"instrument_id": "figi:BBG000BLNNH7"}, 3),
         ({"bloomberg_id": "BL4471234"}, {"instrument_id": "vendor:BL4471234"}, 3),
         ({"bloomberg_id": "BBG000BLNNH6"}, {"figi": "BBG000BLNNH6"}, 3),
         ({"figi": "vendor-id", "bloomberg_id": "vendor-id"}, {"instrument_id": "vendor-id"}, 3),
@@ -243,24 +262,60 @@ def test_context_loan_identity_cannot_supply_the_third_comparable(
     raw = _primary_context()
     raw["identity"]["loan_ids"] = [loan_id]
     context = load_context(json.dumps(raw).encode())
-    market = _market(context, context.run.as_of)
-    genuine = [
-        row
-        for row in market["peers"]
-        if row["asset_class"] == "loan" and row["issuer_id"] in {"peer-1", "peer-2"}
+    dimensions = {
+        "currency": "USD",
+        "rating_bucket": "B",
+        "seniority_bucket": "first_lien",
+        "asset_class": "loan",
+        "spread_measure": "discount_margin",
+        "tenor_years": "5",
+        "tenor_band": "5y",
+    }
+    peers = [
+        dimensions
+        | {
+            "issuer_id": f"comparable-{number}",
+            "instrument_id": f"comparable-{number}/a",
+            "spread_bps": spread,
+            "outstanding_face_usd": "500000000",
+        }
+        for number, spread in enumerate(("310", "350", "390"), 1)
     ]
-    other = genuine[1] | {"issuer_id": "other", "instrument_id": "other-a"} | peer_ids
-    market["peers"] = [*genuine, other]
+    peers[2].update(peer_ids)
+    issuer = context.identity.issuer_id
+    market = {
+        "schema": "valuation-market/1",
+        "issuer_id": issuer,
+        "observation_date": context.run.as_of,
+        "source": "Synthetic desk observations, three-peer minimum",
+        "subjects": [
+            dimensions | {"issuer_id": issuer, "instrument_id": "1l-loan", "spread_bps": "340"}
+        ],
+        "peers": peers,
+    }
 
     proposals = valuation_projection(context, _cp2(), json.dumps(market).encode())
     assert proposals is not None
-    loan = proposals[0]
+    (loan,) = proposals
     assert loan.valuation.peer_issuer_count == expected_count
     if expected_count == 2:
         assert loan.uncapped_call == "Withheld"
-        assert loan.valuation.withheld_reason == "Sparse Cohort"
+        assert loan.valuation.to_dict() == {
+            "instrument_id": "1l-loan",
+            "valuation_band": "Withheld",
+            "wide_band": None,
+            "spread_diff_bps": None,
+            "wide_diff_bps": None,
+            "indicative_badge": None,
+            "withheld_reason": "Sparse Cohort",
+            "peer_issuer_count": 2,
+        }
     else:
+        # Three independent issuers give a 350-bps median and a -10-bps subject difference.
         assert loan.uncapped_call == "Hold"
+        assert loan.valuation.valuation_band == "Fair"
+        assert loan.valuation.spread_diff_bps == Decimal(-10)
+        assert loan.indicative_badge == "Indicative (n=3)"
 
 
 def test_secondary_uses_the_direct_bond_quote_and_withholds_talk_only_loan() -> None:
