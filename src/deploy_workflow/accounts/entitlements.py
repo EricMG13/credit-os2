@@ -37,6 +37,23 @@ def get_entitlement(
     return None if row is None else DealEntitlementDto(*row)
 
 
+def get_entitlement_for_issuer(
+    db: sqlite3.Connection, issuer_id: str, user_id: int
+) -> DealEntitlementDto | None:
+    """Resolve either spelling of an issuer grant, preferring the bare key."""
+    canonical = issuer_id.removeprefix("id:").strip()
+    if not canonical:
+        return None
+    row = db.execute(
+        """SELECT issuer_id, user_id, clearance, granted_by, updated_at FROM deal_entitlements
+           WHERE issuer_id IN (?, ?) AND user_id = ?
+           ORDER BY CASE WHEN issuer_id = ? THEN 0 ELSE 1 END
+           LIMIT 1""",
+        (canonical, f"id:{canonical}", user_id, canonical),
+    ).fetchone()
+    return None if row is None else DealEntitlementDto(canonical, *row[1:])
+
+
 def grant_entitlement(db: sqlite3.Connection, grant: DealEntitlementDto) -> None:
     db.execute(
         """INSERT INTO deal_entitlements (issuer_id, user_id, clearance, granted_by, updated_at)
@@ -54,22 +71,32 @@ def revoke_entitlement(db: sqlite3.Connection, issuer_id: str, user_id: int) -> 
 
 
 def can_read_private(db: sqlite3.Connection, revision: DelivRevisionDto, actor_id: int) -> bool:
+    canonical = revision.issuer_id.removeprefix("id:").strip()
     return allows_read(
         mnpi_label=revision.mnpi_label,
-        issuer_id=revision.issuer_id,
+        issuer_id=canonical,
         owner_id=revision.owner_id,
         actor_id=actor_id,
-        entitlement=get_entitlement(db, revision.issuer_id, actor_id),
+        entitlement=(
+            get_entitlement_for_issuer(db, canonical, actor_id)
+            if revision.mnpi_label == "private" and canonical and actor_id != revision.owner_id
+            else None
+        ),
     )
 
 
 def can_write_private(db: sqlite3.Connection, revision: DelivRevisionDto, actor_id: int) -> bool:
+    canonical = revision.issuer_id.removeprefix("id:").strip()
     return allows_write(
         mnpi_label=revision.mnpi_label,
-        issuer_id=revision.issuer_id,
+        issuer_id=canonical,
         owner_id=revision.owner_id,
         actor_id=actor_id,
-        entitlement=get_entitlement(db, revision.issuer_id, actor_id),
+        entitlement=(
+            get_entitlement_for_issuer(db, canonical, actor_id)
+            if canonical and actor_id != revision.owner_id
+            else None
+        ),
     )
 
 

@@ -865,15 +865,20 @@ def _may_read_edition(
         return True
     if actor is None:
         return False
+    if actor == owner:
+        return True
+    if not issuers:
+        return False
     return all(
-        can_read_private(
+        bool(canonical)
+        and can_read_private(
             mnpi_label=label,
-            issuer_id=issuer,
+            issuer_id=canonical,
             owner_id=owner,
             actor_id=actor,
-            entitlement=None if actor == owner else entitlements.get_entitlement(db, issuer, actor),
+            entitlement=entitlements.get_entitlement_for_issuer(db, canonical, actor),
         )
-        for issuer in (key.removeprefix("id:") for key in issuers)
+        for canonical in (key.removeprefix("id:").strip() for key in issuers)
     )
 
 

@@ -201,7 +201,8 @@ def _can_read(edition: _Edition, db: sqlite3.Connection, actor: int) -> bool:
         return True
     issuers = edition.version.issuers
     return bool(issuers) and all(
-        entitlements.get_entitlement(db, _issuer_id(key), actor) is not None for key in issuers
+        entitlements.get_entitlement_for_issuer(db, _issuer_id(key), actor) is not None
+        for key in issuers
     )
 
 
@@ -505,7 +506,8 @@ def _evidence_ref(
             try:
                 db = entitlements.open_host_private(host, shared_root=layout.root, read_only=True)
                 with closing(db):
-                    if entitlements.get_entitlement(db, private.issuer_id, actor) is not None:
+                    grant = entitlements.get_entitlement_for_issuer(db, private.issuer_id, actor)
+                    if grant is not None:
                         return private
             except (StoreError, sqlite3.DatabaseError, OSError) as error:
                 _LOG.warning("Evidence entitlement unavailable (%s).", type(error).__name__)

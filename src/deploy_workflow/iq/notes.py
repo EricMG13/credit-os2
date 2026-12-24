@@ -10,11 +10,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TypedDict, Unpack
 
+from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import claims, claims_policy, thesis
 from deploy_workflow.storage_core.fts import sanitize_fts5_query
 from deploy_workflow.storage_core.publications import (
-    DealEntitlementDto,
     MnpiLabel,
     NoteKind,
     NoteStatus,
@@ -238,35 +238,21 @@ def withdraw(iq_db: sqlite3.Connection, idea_id: int, *, actor_id: int, now: dat
         _set_status(iq_db, idea_id, "withdrawn", utc_text(now))
 
 
-def _entitlement(
-    host_db: sqlite3.Connection, issuer_id: str, actor_id: int
-) -> DealEntitlementDto | None:
-    canonical = issuer_id.removeprefix("id:")
-    row = host_db.execute(
-        """SELECT issuer_id, user_id, clearance, granted_by, updated_at FROM deal_entitlements
-           WHERE issuer_id IN (?, ?) AND user_id = ?
-           ORDER BY CASE WHEN issuer_id = ? THEN 0 ELSE 1 END
-           LIMIT 1""",
-        (canonical, f"id:{canonical}", actor_id, canonical),
-    ).fetchone()
-    return None if row is None else DealEntitlementDto(canonical, *row[1:])
-
-
 def _can_read(
     host_db: sqlite3.Connection, note: ResearchNoteDto, version: thesis.ThesisVersion, actor_id: int
 ) -> bool:
-    if note.mnpi_label == "public":
+    if note.mnpi_label == "public" or actor_id == note.owner_id:
         return True
+    if not version.issuers:
+        return False
     for issuer in version.issuers:
-        canonical = issuer.removeprefix("id:")
-        if not can_read_private(
+        canonical = issuer.removeprefix("id:").strip()
+        if not canonical or not can_read_private(
             mnpi_label=note.mnpi_label,
             issuer_id=canonical,
             owner_id=note.owner_id,
             actor_id=actor_id,
-            entitlement=(
-                None if actor_id == note.owner_id else _entitlement(host_db, issuer, actor_id)
-            ),
+            entitlement=entitlements.get_entitlement_for_issuer(host_db, canonical, actor_id),
         ):
             return False
     return True

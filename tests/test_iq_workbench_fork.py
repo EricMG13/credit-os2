@@ -14,7 +14,7 @@ from test_iq_chat_http_wiring import IQ, Case
 from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.http_base import Handler
-from deploy_workflow.iq import chat, forks, gates, turn_prepare
+from deploy_workflow.iq import chat, forks, gates, turn_prepare, workbench_schema
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.model import pricing
 from proof import iq_scripted_runtime as scripted
@@ -26,6 +26,8 @@ v2_service = _v2_http.v2_service
 pytest_plugins = ["test_iq_chat_http_wiring"]
 _UNKNOWN = "/sessions/" + "0" * 32
 _NOT_FOUND = b'{"error": "not_found", "message": "Not found."}'
+_SYSTEM_DELTA = len(iq_chat.SYSTEM.encode("utf-8")) - workbench_schema.LEGACY_SYSTEM_BYTES
+_CONTINUATION_DELTA = _SYSTEM_DELTA + turn_prepare.continuation_framing_bytes()
 
 
 def test_fork_admission_order_with_gate_off(iq_service: Callable[..., Case]) -> None:
@@ -192,7 +194,10 @@ def test_fork_refusals_and_sdk_failure(enabled_case: Case, monkeypatch: pytest.M
     assert _j(case, f"POST {path}/fork", req, 409)["error"] == "session_closed"
 
 
-@pytest.mark.parametrize(("opening", "system_delta"), [(None, 301), ("Earlier café summary.", 616)])
+@pytest.mark.parametrize(
+    ("opening", "system_delta"),
+    [(None, _SYSTEM_DELTA), ("Earlier café summary.", _CONTINUATION_DELTA)],
+)
 def test_legacy_source_and_fork_have_the_same_context_boundary(
     enabled_case: Case, monkeypatch: pytest.MonkeyPatch, opening: str | None, system_delta: int
 ) -> None:
@@ -204,7 +209,7 @@ def test_legacy_source_and_fork_have_the_same_context_boundary(
     with store.write() as db:
         current = chat.session(db, fresh)
         current_base = current.context_bytes
-        legacy_base = current_base - 301
+        legacy_base = current_base - _SYSTEM_DELTA
         if opening is None:
             source = chat.new_session(
                 db, current.owner_id, current.model, context_bytes=legacy_base, now=NOW
