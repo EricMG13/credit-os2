@@ -83,7 +83,8 @@ def test_accepted_converted_source_and_cp3_with_bom() -> None:
 
 
 def test_report_restores_a_market_projection_from_its_intact_pin(tmp_path: Path) -> None:
-    script = Path(__file__).resolve().parents[1] / "web/scripts/iq-proof-p4-overview-snapshot-seed.py"
+    scripts = Path(__file__).resolve().parents[1] / "web" / "scripts"
+    script = scripts / "iq-proof-p4-overview-snapshot-seed.py"
     run = runpy.run_path(str(script))["_publish_run"](tmp_path)
     layout = Layout(tmp_path)
     folder = layout.runs / run.folder

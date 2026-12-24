@@ -464,7 +464,8 @@ def _table_support(claim: str, header: str, source: bytes) -> bool:
     """Bind the complete source row to the same columns, including their units and periods."""
     table_start = re.escape(header.encode()) + rb"\r?\n" + _TABLE_DIVIDER.pattern.encode()
     pattern = rb"(?:^|(?<=\f))" + table_start + rb"\r?\n((?:\|[^\r\n\f]*\r?\n)*?)"
-    matches = re.finditer(pattern + re.escape(claim.encode()) + rb"(?=\r?$|\f)", source, re.MULTILINE)
+    pattern += re.escape(claim.encode()) + rb"(?=\r?$|\f)"
+    matches = re.finditer(pattern, source, re.MULTILINE)
     return any(_SOURCE_DIVIDER.search(match[1]) is None for match in matches)
 
 
