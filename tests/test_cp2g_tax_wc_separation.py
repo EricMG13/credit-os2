@@ -2,6 +2,7 @@
 sends an answer back that does not, where its instructions carry the contract pin. Synthetic
 figures; every expected figure is worked by hand here."""
 
+import copy
 import json
 import re
 import types
@@ -37,6 +38,28 @@ WC_LINES = ("63", "66.15", "69.4575")
 # not revenue, so its lines are the reference case's.
 UPSIDE_TAX_LINES = ("52.5", "55.125", "57.88125")
 YEARS = (2026, 2027, 2028)
+# An upside giving cash tax 3% and working capital 7% (still the combined 10%) on the same revenue:
+# 1050 x 0.03, 1102.5 x 0.03, 1157.625 x 0.03 and 1050 x 0.07, 1102.5 x 0.07, 1157.625 x 0.07.
+SHIFT_TAX_LINES = ("31.5", "33.075", "34.72875")
+SHIFT_WC_LINES = ("73.5", "77.175", "81.03375")
+WHY = "CP-1 prints one combined figure."
+SCOPE_WITH_REASON = (SYNTHETIC, REASON + WHY)
+# The clauses of the correction text, each compared as a whole string.
+APART = "If CP-1 prints the two separately"
+NOT = "If it does not"
+KEEP = f"keep no `scope_limits` line starting `{REASON}`"
+LINE = f"start one `scope_limits` line with `{REASON}`"
+NULLS = (
+    "state `base.taxes`, `base.wc`, and `tax` and `working_capital` in `forecast_lines`, "
+    "as null with a reason"
+)
+EMPTY = "a case left with no driver is null and its `UPSIDE` or `DOWNSIDE_DRIVERS` entries go"
+# CP-1 printing one combined taxes-and-working-capital row of (30) and no working-capital row.
+COMBINED_CP1 = (
+    _cp1("FY2025", "twelve")
+    .replace("| taxes | 20 |", "| taxes and wc | (30) |")
+    .replace("| wc | (10) | USD millions | Synthetic. | 10-K |\n", "")
+)
 
 
 def _driver(*values: str) -> dict[str, Any]:
@@ -113,6 +136,100 @@ def _fill_line(document: dict[str, Any], key: str, case: str) -> None:
 
 def _without_wc_operand(document: dict[str, Any]) -> None:
     document["base"]["wc"] = {"amount": None, "reason": "CP-1 states none."}
+
+
+def _null() -> dict[str, Any]:
+    return {"amount": None, "reason": WHY}
+
+
+def _combine(document: dict[str, Any]) -> dict[str, Any]:
+    """Both operands name the one combined row of `COMBINED_CP1`."""
+    for key in ("taxes", "wc"):
+        document["base"][key].update(amount="30", row="taxes and wc", period="FY2025")
+    return document
+
+
+def _renamed(document: dict[str, Any]) -> dict[str, Any]:
+    """Every stated base amount names a cell (its key as the row, `FY2025` as the period)."""
+    document = copy.deepcopy(document)
+    for key, operand in document["base"].items():
+        if operand["amount"] is not None:
+            operand.update(row=key, period="FY2025")
+    return document
+
+
+def _lone(document: dict[str, Any], key: str = "cash_tax_pct_revenue") -> dict[str, Any]:
+    document["base_drivers"][key] = _driver("0.10", "0.10", "0.10")
+    return document
+
+
+def _unsupported(field: str | None, case: str, drivers: dict[str, Any] | None) -> dict[str, Any]:
+    """CP-1 prints one combined figure: both operands missing, the reason line, every line null,
+    and, where `field` is given, that case stating `drivers` with its own null lines."""
+    document = _answer(split=None, scope=SCOPE_WITH_REASON)
+    for key in ("taxes", "wc"):
+        document["base"][key] = _null()
+    for entry in document["forecast_lines"]:
+        entry["lines"] = _lines(None, None)
+    if field is not None:
+        document[field] = drivers
+        document["forecast_lines"] += [
+            {**copy.deepcopy(entry), "case": case}
+            for entry in document["forecast_lines"]
+            if entry["case"] == "REFERENCE"
+        ]
+    return document
+
+
+def _drop_case(document: dict[str, Any], field: str, case: str) -> None:
+    """Take the component drivers out of the case; a case left with no driver is null and its
+    `forecast_lines` entries go."""
+    for key in NAMES:
+        document[field].pop(key, None)
+    if not document[field]:
+        document[field] = None
+        document["forecast_lines"] = [e for e in document["forecast_lines"] if e["case"] != case]
+
+
+def _follow_none(document: dict[str, Any]) -> dict[str, Any]:
+    """Follow the correction that gives no split, by editing the answer itself."""
+    document = copy.deepcopy(document)
+    for key in ("taxes", "wc"):
+        document["base"][key] = _null()
+    for key in NAMES:
+        document["base_drivers"].pop(key, None)
+    for field, case in (("upside_drivers", "UPSIDE"), ("downside_drivers", "DOWNSIDE_DRIVERS")):
+        if document.get(field):
+            _drop_case(document, field, case)
+    for entry in document["forecast_lines"]:
+        entry["lines"] |= {"tax": _null(), "working_capital": _null()}
+    if not any(line.startswith(REASON) for line in document["scope_limits"]):
+        document["scope_limits"].append(REASON + WHY)
+    return document
+
+
+def _follow_split(document: dict[str, Any]) -> dict[str, Any]:
+    """Follow the correction that gives the split, by editing the answer itself."""
+    document = copy.deepcopy(document)
+    drivers = document["base_drivers"]
+    drivers["cash_tax_pct_revenue"] = _driver("0.04", "0.04", "0.04")
+    drivers["working_capital_pct_revenue"] = _driver("0.06", "0.06", "0.06")
+    document["scope_limits"] = [s for s in document["scope_limits"] if not s.startswith(REASON)]
+    for entry in document["forecast_lines"]:
+        year = YEARS.index(entry["year"])
+        entry["lines"] = _lines(TAX_LINES[year], WC_LINES[year])
+    return document
+
+
+def _only(document: dict[str, Any], cp1: str | None = None) -> str:
+    """The one issue the launcher raises for the answer."""
+    (issue,) = _all(document, cp1=cp1)
+    return issue
+
+
+def _has(issue: str, *present: str, absent: tuple[str, ...] = ()) -> None:
+    assert not [text for text in present if text not in issue]
+    assert not [text for text in absent if text in issue]
 
 
 def _task(cp1: str | None = None) -> types.SimpleNamespace:
@@ -221,7 +338,7 @@ def test_the_proof_reply_with_separate_drivers_is_accepted_whatever_the_pin(acce
 
 def test_a_combined_only_reply_is_sent_back_only_where_the_instruction_carries_the_pin(accept):
     (issue,) = accept("pinned", _combined_only)
-    assert "both stated in `base`" in issue and all(name in issue for name in NAMES)
+    assert "both state a CP-1 amount" in issue and all(name in issue for name in NAMES)
     assert accept("unpinned", _combined_only) == ()
     # The pin text after METHOD_MARK is the method's own text: the instruction is unpinned.
     assert accept("after", _combined_only) == ()
@@ -232,7 +349,7 @@ def _cp1_reporting_the_first_forecast_year() -> str:
     cp1 = _cp1("FY2025", "twelve")
     cp1 = cp1.replace("| Line item | FY2025 |", "| Line item | FY2025 | FY2026 |")
     cp1 = cp1.replace("| --- | --- | --- | --- | --- |", "| --- | --- | --- | --- | --- | --- |")
-    cp1 = re.sub(r"^(\| \w+ \| [^|]+ \|)(?= [^|]+ \| USD)", r"\1 1 |", cp1, flags=re.M)
+    cp1 = re.sub(r"^(\| \w+ \| [^|]+ \|)(?= [^|]+ \| USD)", r"\1 1 |", cp1, flags=re.MULTILINE)
     return cp1.replace(
         "| FY2025 | 2024-07-01 | 2025-06-30 |",
         "| FY2025 | 2024-07-01 | 2025-06-30 |\n| FY2026 | 2025-07-01 | 2026-06-30 |",
@@ -255,15 +372,30 @@ def _unnamed(document: dict[str, Any]) -> None:
         operand.pop("row", None), operand.pop("period", None)
 
 
-def test_an_amount_that_names_no_cell_does_not_make_the_split_supported():
-    # Not validated against CP-1 (a block that names no cell), so no "both stated" refusal: the
-    # general wording, with the way out of a reason line.
-    document = _answer(split=None)
+@pytest.mark.parametrize(
+    ("make", "cp1", "follow"),
+    [
+        (lambda: _combine(_answer()), COMBINED_CP1, lambda d: _renamed(_follow_none(d))),
+        (
+            lambda: _combine(_answer(split=None, scope=SCOPE_WITH_REASON)),
+            COMBINED_CP1,
+            lambda d: _renamed(_follow_none(d)),
+        ),
+        (_answer, None, _renamed),
+    ],
+    ids=["combined CP-1, drivers", "combined CP-1, the reason", "separate CP-1, drivers"],
+)
+def test_an_amount_that_names_no_cell_is_sent_back_to_name_it_and_to_pick_a_route(
+    make, cp1, follow
+):
+    # CP-1 may print the two apart or together; an amount that names no cell proves neither, so the
+    # answer is told to name its cells and given both routes.
+    document = make()
     _unnamed(document)
-    (issue,) = _split(document, lines=False)
-    assert "scope_limits" in issue and "both stated" not in issue
-    document["scope_limits"].append(REASON + "CP-1 prints the taxes without a cell to name.")
-    assert _split(document, lines=False) == ()
+    found = _all(document, cp1=cp1)
+    assert len(found) == 2 and "must name the row and period" in found[0]
+    _has(found[1], APART, NOT, KEEP, LINE)
+    assert _all(follow(document), cp1=cp1) == ()
 
 
 # --- the check, pinned -------------------------------------------------------------------------
@@ -302,16 +434,17 @@ def test_a_lone_component_is_sent_back_whatever_scope_limits_says(which, with_re
     document["base_drivers"][which] = _driver("0.10", "0.10", "0.10")
     (issue,) = _split(document)
     assert "only" in issue and all(name in issue for name in NAMES)
-    # Both CP-1 amounts are stated, so the reason line is no way out and is not offered.
-    assert "scope_limits" not in issue
+    # Both CP-1 amounts are stated, so the reason line is no way out: the split is due, and any
+    # reason line already there is to go.
+    _has(issue, KEEP, absent=(APART, NOT))
 
 
-def test_a_lone_component_where_cp1_lacks_an_amount_still_offers_the_reason_line():
+def test_a_lone_component_where_cp1_lacks_an_amount_is_given_both_routes():
     document = _answer(split=None)
     document["base_drivers"]["cash_tax_pct_revenue"] = _driver("0.10", "0.10", "0.10")
     _without_wc_operand(document)
     (issue,) = _split(document)
-    assert "scope_limits" in issue
+    _has(issue, APART, NOT, LINE)
 
 
 @pytest.mark.parametrize(
@@ -327,26 +460,6 @@ def test_a_case_that_gives_a_component_when_the_base_gives_neither_is_sent_back(
     )
     _without_wc_operand(document)
     (issue,) = _split(document)
-    assert "upside_drivers" in issue
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        {"cash_tax_pct_revenue": _driver("0.04", "0.04", "0.04")},
-        {"tax_wc_pct_revenue": _driver("0.10", "0.10", "0.10")},
-        {
-            "cash_tax_pct_revenue": _driver("0.04", "0.04", "0.04"),
-            "tax_wc_pct_revenue": _driver("0.10", "0.10", "0.10"),
-        },
-        {
-            "cash_tax_pct_revenue": _driver("0.05", "0.05", "0.05"),
-            "working_capital_pct_revenue": _driver("0.05", "0.05", "0.05"),
-        },
-    ],
-)
-def test_a_case_that_gives_one_or_two_of_the_three_is_sent_back_even_when_it_adds_up(case):
-    (issue,) = _split(_answer(case=case))
     assert "upside_drivers" in issue
 
 
@@ -398,6 +511,143 @@ def test_a_declined_forecast_raises_nothing():
     assert _all(document) == ()
 
 
+# --- one correction, taken once, is enough ----------------------------------------------------
+
+
+def test_combined_driver_only_with_null_lines_where_cp1_prints_both_is_sent_to_the_split():
+    document = _answer(split=None)
+    for entry in document["forecast_lines"]:
+        entry["lines"] = _lines(None, None)
+    issue = _only(document)
+    _has(
+        issue,
+        "`base_drivers` gives neither",
+        "is null for REFERENCE 2026",
+        "no reason is accepted",
+        KEEP,
+        absent=(APART, NOT),
+    )
+    assert _all(_follow_split(document)) == ()
+
+
+def test_a_lone_driver_with_the_reason_line_is_sent_to_the_split_and_the_line_goes():
+    document = _lone(_answer(split=None, scope=SCOPE_WITH_REASON))
+    issue = _only(document)
+    _has(
+        issue,
+        "`base_drivers` gives only `cash_tax_pct_revenue`",
+        "a `scope_limits` line starts",
+        KEEP,
+        absent=(APART, NOT),
+    )
+    assert _all(_follow_split(document)) == ()
+
+
+def test_a_lone_driver_where_cp1_lacks_an_operand_is_corrected_either_way():
+    document = _lone(_answer(split=None))
+    _without_wc_operand(document)
+    _has(_only(document), "gives only", APART, NOT, KEEP, LINE)
+    assert _all(_follow_split(document)) == ()
+    assert _all(_follow_none(document)) == ()
+
+
+def test_both_drivers_with_the_reason_line_are_told_to_drop_the_line_only():
+    document = _answer(scope=SCOPE_WITH_REASON)
+    _has(_only(document), "a `scope_limits` line starts", KEEP, absent=(APART, NOT))
+    assert _all(_follow_split(document)) == ()
+
+
+def test_combined_driver_only_without_the_reason_and_an_operand_is_told_to_add_the_line():
+    document = _answer(split=None)
+    _without_wc_operand(document)
+    _has(_only(document), LINE, absent=(APART, KEEP))
+    assert _all(_follow_none(document)) == ()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: _combine(_answer()),
+        lambda: _combine(_answer(scope=SCOPE_WITH_REASON)),
+        lambda: _combine(_answer(split=None, scope=SCOPE_WITH_REASON)),
+    ],
+    ids=["drivers", "drivers and the reason", "no driver and the reason"],
+)
+def test_one_combined_cell_is_given_both_routes_and_the_none_route_is_accepted(make):
+    document = make()
+    issue = _only(document, COMBINED_CP1)
+    _has(
+        issue,
+        "name one CP-1 cell (row `taxes and wc`, period `FY2025`)",
+        APART,
+        NOT,
+        NULLS,
+        LINE,
+    )
+    assert _all(_follow_none(document), cp1=COMBINED_CP1) == ()
+
+
+def test_following_the_none_route_for_one_combined_cell_writes_no_tax_or_working_capital():
+    document = _follow_none(_combine(_answer()))
+    files = cpos_forecast.model_files(COMBINED_CP1.encode(), _forecast_text(document).encode())
+    years = json.loads(files["forecast_exact.json"])["written_forecast"]["years"]
+    assert years
+    assert all(y["lines"][k]["amount"] is None for y in years for k in ("tax", "working_capital"))
+
+
+@pytest.mark.parametrize(
+    ("field", "case"), [("upside_drivers", "UPSIDE"), ("downside_drivers", "DOWNSIDE_DRIVERS")]
+)
+def test_a_case_giving_a_component_where_the_split_is_unsupported_goes_with_its_entries(
+    field, case
+):
+    document = _unsupported(field, case, {"cash_tax_pct_revenue": _driver("0.05", "0.05", "0.05")})
+    issue = _only(document)
+    _has(issue, f"`{field}` gives `cash_tax_pct_revenue`", EMPTY, absent=(APART, KEEP))
+    after = _follow_none(document)
+    assert _all(after) == ()
+    assert after[field] is None
+    # The shock's own DOWNSIDE entries stay.
+    assert {e["case"] for e in after["forecast_lines"]} == {"REFERENCE", "DOWNSIDE"}
+
+
+@pytest.mark.parametrize(
+    ("field", "case"),
+    [(None, ""), ("upside_drivers", "UPSIDE"), ("downside_drivers", "DOWNSIDE_DRIVERS")],
+)
+def test_an_unsupported_split_with_a_combined_cp1_is_accepted_with_or_without_a_combined_case(
+    field, case
+):
+    drivers = {"tax_wc_pct_revenue": _driver("0.12", "0.12", "0.12")}
+    assert _all(_unsupported(field, case, drivers), cp1=COMBINED_CP1) == ()
+
+
+def test_a_complete_split_with_the_working_capital_operand_missing_is_accepted():
+    document = _answer()
+    _without_wc_operand(document)
+    assert _all(document) == ()
+
+
+def test_a_case_that_gives_two_of_the_three_and_adds_up_is_accepted():
+    # Cash tax 3% and working capital 7% add up to the base's combined 10%.
+    case = {
+        "cash_tax_pct_revenue": _driver("0.03", "0.03", "0.03"),
+        "working_capital_pct_revenue": _driver("0.07", "0.07", "0.07"),
+    }
+    document = _answer(case=case)
+    for entry in document["forecast_lines"]:
+        if entry["case"] == "UPSIDE":
+            year = YEARS.index(entry["year"])
+            entry["lines"] = _lines(SHIFT_TAX_LINES[year], SHIFT_WC_LINES[year])
+    assert _all(document) == ()
+
+
+def test_a_case_giving_cash_tax_alone_beside_the_base_split_is_refused_by_the_parser():
+    case = {"cash_tax_pct_revenue": _driver("0.05", "0.05", "0.05")}
+    (issue,) = _all(_answer(case=case))
+    assert "must sum exactly" in issue
+
+
 # --- publication -------------------------------------------------------------------------------
 
 
@@ -427,33 +677,26 @@ def test_separate_base_drivers_and_an_upside_changing_all_three_publish_separate
     ]
 
 
-def test_a_year_three_tax_of_fourteen_decimals_is_published_whole_and_written_at_twelve():
-    # Revenue 100 grows 0.01% a year: year three is 100 x 1.0001^3 = 100.0300030001. A tax share
-    # of 0.01% of it is 0.01000300030001; rounded at the twelfth decimal, 0.010003000300.
+def test_a_small_tax_is_published_whole_in_each_year_and_written_at_twelve_decimals():
+    # Revenue 100 grows 0.01% a year: 100.01, 100.020001 and 100.0300030001. A tax share of 0.01% of
+    # each is 0.010001, 0.0100020001 and 0.01000300030001; the third written at the twelfth decimal
+    # is 0.010003000300.
     cp1 = _cp1("FY2025", "twelve").replace("| revenue | 1000 |", "| revenue | 100 |")
     document = _answer(split=("0.0001", "0"), revenue="100")
     drivers = document["base_drivers"]
     drivers["revenue_growth"] = _driver("0.0001", "0.0001", "0.0001")
     drivers["tax_wc_pct_revenue"] = _driver("0.0001", "0.0001", "0.0001")
-    # Year one is 100 x 1.0001 = 100.01, so 0.010001; year two is 100.020001, so 0.0100020001.
     written = ("0.010001", "0.0100020001", "0.010003000300")
     for year in document["forecast_lines"]:
         year["lines"] |= _lines(written[YEARS.index(year["year"])], "0")
     files = cpos_forecast.model_files(cp1.encode(), _forecast_text(document).encode())
-    third = json.loads(files["forecast_exact.json"])["outputs"]["REFERENCE"]["years"][2]
-    assert third["cash_tax"]["amount"] == "0.01000300030001"
-    assert _all(document, cp1=cp1) == ()
-
-
-def test_a_year_one_and_two_tax_are_published_whole_too():
-    cp1 = _cp1("FY2025", "twelve").replace("| revenue | 1000 |", "| revenue | 100 |")
-    document = _answer(split=("0.0001", "0"), revenue="100")
-    drivers = document["base_drivers"]
-    drivers["revenue_growth"] = _driver("0.0001", "0.0001", "0.0001")
-    drivers["tax_wc_pct_revenue"] = _driver("0.0001", "0.0001", "0.0001")
-    files = cpos_forecast.model_files(cp1.encode(), _forecast_text(document).encode())
     years = json.loads(files["forecast_exact.json"])["outputs"]["REFERENCE"]["years"]
-    assert [y["cash_tax"]["amount"] for y in years[:2]] == ["0.010001", "0.0100020001"]
+    assert [y["cash_tax"]["amount"] for y in years] == [
+        "0.010001",
+        "0.0100020001",
+        "0.01000300030001",
+    ]
+    assert _all(document, cp1=cp1) == ()
 
 
 # --- one cell read as two, a stale disclaimer, and cases when the split is unsupported -------
@@ -470,7 +713,7 @@ def test_one_combined_cell_named_twice_is_neither_cash_tax_nor_working_capital(r
     document = _answer()
     _one_combined_cell(document, row)
     (issue,) = _split(document)
-    assert "same" in issue and "missing" in issue and "`base.taxes`" in issue
+    assert "name one CP-1 cell" in issue and "`base.taxes`" in issue
 
 
 def test_two_different_cells_holding_equal_amounts_are_not_one_cell():
@@ -483,7 +726,7 @@ def test_two_different_cells_holding_equal_amounts_are_not_one_cell():
 def test_a_disclaimer_that_the_split_was_not_made_contradicts_separate_drivers():
     stale = (SYNTHETIC, REASON + "CP-1 prints no movement.")
     (issue,) = _split(_answer(scope=stale))
-    assert "remove" in issue and REASON.strip() in issue
+    _has(issue, "a `scope_limits` line starts", KEEP)
     assert _split(_answer()) == ()
 
 
