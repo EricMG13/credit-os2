@@ -25,6 +25,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import inputs, install
 from deploy_workflow.iq import store as iq_store
+from deploy_workflow.owners.cpos_launch_prompts import GROUNDING_REVIEW_BLOCK
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import (
     CoverageOwnerDto,
@@ -355,7 +356,8 @@ def _pin_requests(
     instructions = workflow["instructions"]
     for module, answer in handoffs.items():
         method = method_specs.method_text(module, identity["pathway"], reduced=True)
-        sent = f"{method_specs.METHOD_MARK}{method}\n"
+        prelude = GROUNDING_REVIEW_BLOCK if module == "CP-5" else ""
+        sent = f"{prelude}{method_specs.METHOD_MARK}{method}\n"
         request_inputs = {
             "run": identity,
             "module_id": module,
