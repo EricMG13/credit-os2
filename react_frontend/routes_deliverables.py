@@ -25,7 +25,17 @@ from deploy_workflow.run_start import service
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import DelivRevisionDto
 
-from . import admission, artifacts, auth_gate, coverage, deliverables, market, portfolio, sources
+from . import (
+    admission,
+    artifacts,
+    auth_gate,
+    coverage,
+    deliverables,
+    library,
+    market,
+    portfolio,
+    sources,
+)
 from .library_cards import delivered_with_gaps_modules, lead_summary, not_assessable_modules
 
 if TYPE_CHECKING:
@@ -109,7 +119,28 @@ def _revision_payload(revision: DelivRevisionDto) -> dict[str, object]:
     }
 
 
+def _connected_shell_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if url.query or routes.preview or handler.auth_routes is None or handler.account is None:
+        return
+    match = deliverables.SNAPSHOT.fullmatch(url.path)
+    if match is None:
+        return
+    private = routes.host_private_dir or handler._service.scheduler.settings.host_private_dir
+    if private is None:
+        return
+    actor, csrf = _snapshot_identity(handler)
+    serving = deliverables.Serving(
+        assets_dir=routes.dist / "snapshot-assets",
+        account_id=actor,
+        host_private_dir=private,
+        accounts_dir=handler.accounts,
+        csrf_token=csrf,
+    )
+    raise _deliverable_reply(match, handler._layout, serving)
+
+
 def _snapshot_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    _connected_shell_get(handler, url, routes)
     match = SNAPSHOT_REVISION.fullmatch(url.path)
     if match is None and url.path != SNAPSHOT_INDEX:
         return
@@ -343,6 +374,8 @@ def _visible_scope(
         workspace["inputs"] = sources.inputs_for_runs(workspace, workspace["runs"])
     for key, record in workspace["runs"].items():
         record.update(_report_metadata(workspace, record, key))
+        record.pop("trust_inputs", None)
+        record.pop("valuation_inputs", None)
         if not record["publicationVerified"]:
             record.pop("actionTreatment", None)
     if not show_costs:
@@ -429,6 +462,7 @@ def _report_metadata(workspace: dict[str, Any], record: dict[str, Any], key: str
         if verified
         else "unverified",
         "publishedAt": record.get("publishedAt") if verified else None,
+        **library.run_analysis_fields(record),
     }
 
 

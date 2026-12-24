@@ -59,6 +59,7 @@ from deploy_workflow.storage_core.publications import DelivRevisionDto
 from . import artifacts
 
 SNAPSHOT = re.compile(r"/connected/deliverables/([^/]+)/credit-snapshot\.html")
+SNAPSHOT_REVISION_PATH = "connected/deliverables/snapshot"
 REVIEW = re.compile(r"/connected/deliverables/([^/]+)/recommendation-review\.json")
 HTML = "text/html; charset=utf-8"
 _EDITIONS = "editions"
@@ -364,10 +365,15 @@ def portable_snapshot_bytes(
     return _cached_report(run, assets_dir=assets_dir, publication=publication)
 
 
-def snapshot_publication(revision: DelivRevisionDto) -> credit_snapshot_html.SnapshotPublication:
-    state = json.loads(revision.analyst_state_json)
+def _revision_analyst_state(revision: DelivRevisionDto) -> dict[str, Any]:
+    state: object = json.loads(revision.analyst_state_json)
     if type(state) is not dict:
         raise ValueError("Snapshot revision analyst state must be an object")
+    return state
+
+
+def snapshot_publication(revision: DelivRevisionDto) -> credit_snapshot_html.SnapshotPublication:
+    state = _revision_analyst_state(revision)
     name = state.get("analystName")
     author = name.strip() if isinstance(name, str) and name.strip() else "Author not recorded"
     return credit_snapshot_html.SnapshotPublication(
@@ -433,6 +439,7 @@ def _snapshot_response(
     serving: Serving,
     revision: DelivRevisionDto | None,
     archived: bytes | None,
+    draft: DelivRevisionDto | None = None,
 ) -> tuple[bytes, str]:
     if serving.query == "download=1":
         if archived is not None:
@@ -443,9 +450,28 @@ def _snapshot_response(
             raise http_base.refuse(409, "stale_run")
         return data, credit_snapshot_html.STANDALONE_CSP
     nonce = secrets.token_urlsafe(24)
+    config = None
+    state = None
+    if draft is not None:
+        config = {
+            "endpoint": f"/{SNAPSHOT_REVISION_PATH}/{draft.id}",
+            "csrfHeader": "X-CSRF-Token",
+            "csrfToken": serving.csrf_token,
+            "revisionId": draft.id,
+            "version": draft.version,
+            "runDigest": draft.run_digest,
+        }
+        state = _revision_analyst_state(draft)
+        if state:
+            state = {**state, "schema": "credit-snapshot-analyst/1", "initialMode": "edit"}
     with _BUILD_SEMAPHORE:
         data = credit_snapshot_html.render_html(
-            _run_payload(run), assets_dir=serving.assets_dir, mode="connected", nonce=nonce
+            _run_payload(run),
+            assets_dir=serving.assets_dir,
+            mode="connected",
+            nonce=nonce,
+            connected_config=config,
+            initial_analyst_state=state,
         ).encode("utf-8")
     return data, credit_snapshot_html.connected_csp(nonce)
 
@@ -511,6 +537,7 @@ class Serving:
     account_id: int | None = None
     host_private_dir: Path | None = None
     accounts_dir: Path | None = None
+    csrf_token: str | None = None
 
 
 def _revision_store(serving: Serving) -> Path | None:
@@ -582,6 +609,47 @@ def _published_revision(
         raise http_base.refuse(503, "snapshot_store_unavailable") from None
 
 
+def _latest_draft(layout: Layout, folder: str, serving: Serving) -> DelivRevisionDto | None:
+    private = serving.host_private_dir
+    if serving.query or serving.account_id is None or private is None or not serving.csrf_token:
+        return None
+    try:
+        if _revision_store(serving) is None:
+            return None
+        with closing(
+            entitlements.open_host_private(private, shared_root=layout.root, read_only=True)
+        ) as db:
+            rows = db.execute(
+                """SELECT draft.* FROM deliv_revisions AS draft
+                   WHERE draft.run_folder = ? AND draft.owner_id = ? AND draft.state = 'draft'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM deliv_revisions AS newer
+                         WHERE newer.issuer_id = draft.issuer_id
+                           AND newer.run_folder = draft.run_folder AND newer.version > draft.version
+                     )
+                   LIMIT 2""",
+                (folder, serving.account_id),
+            ).fetchall()
+        if len(rows) > 1:
+            raise http_base.refuse(403, "forbidden")
+        return DelivRevisionDto(*rows[0]) if rows else None
+    except (sqlite3.ProgrammingError, sqlite3.InterfaceError):
+        raise
+    except (StoreError, sqlite3.DatabaseError, OSError) as error:
+        _LOG.warning("Snapshot draft store unavailable (%s)", type(error).__name__)
+        raise http_base.refuse(503, "snapshot_store_unavailable") from None
+
+
+def _current_draft(path: Path, draft: DelivRevisionDto | None) -> DelivRevisionDto | None:
+    if (
+        draft is not None
+        and library_index.report_completion(path).get("delivery_sha256") != draft.run_digest
+    ):
+        _LOG.warning("Ignoring stale Snapshot draft for run %r", path.name)
+        return None
+    return draft
+
+
 def reply(
     match: re.Match[str],
     layout: Layout,
@@ -596,6 +664,7 @@ def reply(
         raise http_base.refuse(400, "invalid deliverable query")
     published = _published_revision(layout, folder, serving)
     revision = published[1] if published is not None else None
+    draft = _latest_draft(layout, folder, serving)
     path = layout.engine / "runs" / folder
     if not _plain_folder(path):
         _LOG.warning(
@@ -608,13 +677,15 @@ def reply(
         else None
     )
     try:
+        draft = _current_draft(path, draft)
         run = load_snapshot_run(layout, folder, revision, include_references=archived is None)
+        draft = _current_draft(path, draft)
     except (library_index.Refused, OSError) as reason:
         why = reason if isinstance(reason, library_index.Refused) else type(reason).__name__
         _LOG.warning("credit snapshot refused for run %r: %s", folder, why)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
     try:
-        data, policy = _snapshot_response(run, serving, revision, archived)
+        data, policy = _snapshot_response(run, serving, revision, archived, draft)
     except library_index.Refused as reason:
         _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
