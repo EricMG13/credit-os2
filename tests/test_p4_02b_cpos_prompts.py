@@ -58,7 +58,9 @@ def test_comparison_budget_keeps_admitted_cap_without_host_store_access(
         )
         assert plan.provider_cap_usd == Decimal(20)
         with pytest.raises(ValueError, match="ceiling of USD 20"):
-            cpos.ComparisonPlan.model_validate({**plan.model_dump(), "provider_cap_usd": 21})
+            cpos.ComparisonPlan.model_validate(
+                {**plan.model_dump(), "provider_cap_usd": Decimal(21)}
+            )
     opened.assert_not_called()
 
 
