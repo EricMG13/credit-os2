@@ -2,7 +2,7 @@ name: fast tests
 
 # On demand only: the fast tests are not in checks.yml (docs/rulings/2026-12-15-no-fast-test-gate.md).
 # Run: gh workflow run fast-tests.yml -f sha=<40-character head SHA of the PR>
-run-name: RUN-11 AE-9 focused ${{ inputs.repair_scope }} ${{ inputs.sha }}
+run-name: RUN-11 production projection ${{ inputs.repair_scope }} ${{ inputs.sha }}
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
       repair_scope:
         required: true
         type: choice
-        options: [iq, delivery, repo]
+        options: [red, delivery, repo]
 
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.sha }}-${{ inputs.repair_scope }}
@@ -88,11 +88,11 @@ jobs:
         with:
           version: "0.12.5"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        if: inputs.repair_scope != 'iq'
+        if: inputs.repair_scope != 'red'
         with:
           node-version: 24
       - run: npm --prefix web ci
-        if: inputs.repair_scope != 'iq'
+        if: inputs.repair_scope != 'red'
       - run: uv sync --locked --group dev --extra work-pc
       - name: verify named existing acceptance cases
         env:
@@ -103,15 +103,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           case "$SCOPE" in
-            iq)
-              tests=(
-                tests/test_merged_pr_fixes_k.py tests/test_iq_runtime_host.py
-                tests/test_iq_sdk_config.py::test_the_pre_mcp_hook_ends_the_message
-                tests/test_iq_runner_end.py
-                tests/test_iq_runner_handler.py
-                tests/test_iq_spend_stops.py tests/test_iq_spend_settle.py tests/test_iq_spend_usage.py
-                tests/test_iq_runner_hardening.py::test_client_for_runs_on_runner_task_and_protects_client_from_idle_retirement
-              )
+            red)
+              tests=(tests/test_run11_production_projection.py)
               ;;
             delivery)
               tests=(
