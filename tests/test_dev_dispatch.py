@@ -3067,6 +3067,7 @@ def _write_claude_fixture(tmp_path, scenario):
         "    send(dict(loggedIn=True, authMethod='claude.ai', apiProvider='firstParty',"
         " subscriptionType='max'))\n"
         "    raise SystemExit(0)\n"
+        "send(dict(type='system', subtype='ui_invalidate'))\n"
         "for expected, payload in [\n"
         "    ('initialize', dict(fast_mode_state='off', current_permission_mode='dontAsk',"
         " claude_code_version='2.1.351', account=dict(apiProvider='firstParty',"

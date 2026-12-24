@@ -1068,17 +1068,22 @@ def _verify_remote_docs(context: DispatchContext) -> None:
             raise ValueError("approved document changed during dispatch")
 
 
-def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
+def _dispatch_cohort(args: argparse.Namespace) -> Cohort:
     if args.service_tier is not None and args.client != "codex":
         raise ValueError("--service-tier requires --client codex")
-    route_data = Cohort.model_validate_json(args.cohort.read_bytes())
-    if args.client == "gemini" and route_data.role == "builder":
+    cohort = Cohort.model_validate_json(args.cohort.read_bytes())
+    if args.client == "gemini" and cohort.role == "builder":
         raise ValueError("Gemini cohorts are review-only: --mode plan cannot write")
-    environment = route_data.environment
-    if args.client == "claude" and (environment != "local" or route_data.role != "reviewer"):
+    if args.client == "claude" and (cohort.environment != "local" or cohort.role != "reviewer"):
         raise ValueError("Claude effort attestation supports only local reviewer dispatch")
-    if route_data.client != args.client or environment not in cloud.SUPPORTED_ENVIRONMENTS:
+    if cohort.client != args.client or cohort.environment not in cloud.SUPPORTED_ENVIRONMENTS:
         raise ValueError("dispatch client or environment differs from the supported cohort")
+    return cohort
+
+
+def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
+    route_data = _dispatch_cohort(args)
+    environment = route_data.environment
     remote = _remote_target(args, environment)
     _check_candidate(None if remote else args.cwd, route_data.role, args.candidate)
     if args.registry.resolve() != args.db.resolve():
@@ -2080,6 +2085,10 @@ _CLAUDE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME", "S
 _CLAUDE_MAX_FRAME = 2 * 1024 * 1024
 
 
+class ClaudeRefused(ValueError):
+    """A fixed Claude dispatch diagnostic safe to retain in the ledger."""
+
+
 def _claude_argv(model: str, effort: str) -> list[str]:
     return [
         "claude", "--print", "--input-format", "stream-json", "--output-format", "stream-json",
@@ -2123,7 +2132,7 @@ def _verify_claude_subscription(cwd: Path, env: dict[str, str], deadline: float)
         or not account["subscriptionType"]
         or account.get("apiKeySource") not in (None, "none", "oauth")
     ):
-        raise ValueError("Claude first-party subscription is not verified")
+        raise ClaudeRefused("Claude first-party subscription is not verified")
 
 
 @dataclass
@@ -2133,7 +2142,13 @@ class _ClaudeStream:
     buffer: bytearray = field(default_factory=bytearray)
 
     def read(self) -> dict[str, Any]:
-        return rpc_read(self.process, self.deadline, self.buffer, max_frame_bytes=_CLAUDE_MAX_FRAME)
+        while True:
+            message = rpc_read(
+                self.process, self.deadline, self.buffer, max_frame_bytes=_CLAUDE_MAX_FRAME
+            )
+            kind = (message.get("type"), message.get("subtype"))
+            if kind not in (("system", "ui_invalidate"), ("keep_alive", None), ("ping", None)):
+                return message
 
     def send(self, payload: dict[str, Any]) -> None:
         rpc_send(self.process, payload, self.deadline)
@@ -2149,7 +2164,7 @@ class _ClaudeStream:
             or reply.get("subtype") != "success"
             or not isinstance(data, dict)
         ):
-            raise ValueError(f"Claude CLI did not confirm {subtype}")
+            raise ClaudeRefused(f"Claude CLI did not confirm {subtype}")
         return data
 
 
@@ -2164,7 +2179,7 @@ def _claude_applied(stream: _ClaudeStream, model: str, effort: str) -> None:
         or effective.get("fallbackModel") is not None
         or any(effective.get(key) is not value for key, value in _CLAUDE_SETTINGS.items())
     ):
-        raise ValueError("Claude applied model, effort or review settings differ from the request")
+        raise ClaudeRefused("Claude applied model, effort or review settings differ from the request")
 
 
 def _claude_attest(stream: _ClaudeStream, model: str, effort: str) -> dict[str, Any]:
@@ -2177,7 +2192,7 @@ def _claude_attest(stream: _ClaudeStream, model: str, effort: str) -> dict[str, 
         or init.get("fast_mode_state") != "off"
         or init.get("current_permission_mode") != "dontAsk"
     ):
-        raise ValueError("Claude session lacks subscription or standard-speed evidence")
+        raise ClaudeRefused("Claude session lacks subscription or standard-speed evidence")
     _claude_applied(stream, model, effort)
     usage = stream.control("get_usage")
     limits = usage.get("rate_limits", {})
@@ -2185,7 +2200,7 @@ def _claude_attest(stream: _ClaudeStream, model: str, effort: str) -> dict[str, 
         usage.get("rate_limits_available") is not True
         or limits.get("extra_usage", {}).get("is_enabled") is not False
     ):
-        raise ValueError("Claude account must report usage credits disabled before dispatch")
+        raise ClaudeRefused("Claude account must report usage credits disabled before dispatch")
     return {
         key: limits[key]["utilization"]
         for key in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet")
@@ -2208,8 +2223,14 @@ def _claude_verify_turn(message: dict[str, Any], model: str, effort: str) -> str
         or not isinstance(session := message.get("session_id"), str)
         or not session
     ):
-        raise ValueError("Claude turn lacks verified route and tool isolation")
+        raise ClaudeRefused("Claude turn lacks verified route and tool isolation")
     return session
+
+
+def _claude_token_counts(usage: dict[str, Any]) -> dict[str, int]:
+    counters = ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                "cache_creation_input_tokens")
+    return {key: usage[key] for key in counters if type(usage.get(key)) is int and usage[key] >= 0}
 
 
 def _claude_result(stream: _ClaudeStream, model: str, effort: str) -> dict[str, Any]:
@@ -2218,11 +2239,11 @@ def _claude_result(stream: _ClaudeStream, model: str, effort: str) -> dict[str, 
         if message.get("type") == "assistant" and (
             message.get("session_id") != session or message.get("message", {}).get("model") != model
         ):
-            raise ValueError("Claude assistant response reported a different route")
+            raise ClaudeRefused("Claude assistant response reported a different route")
         if message.get("type") == "rate_limit_event" and (
             message.get("rate_limit_info", {}).get("isUsingOverage") is True
         ):
-            raise ValueError("Claude reported usage outside the subscription")
+            raise ClaudeRefused("Claude reported usage outside the subscription")
     if (
         message.get("session_id") != session
         or message.get("subtype") != "success"
@@ -2232,8 +2253,9 @@ def _claude_result(stream: _ClaudeStream, model: str, effort: str) -> dict[str, 
         or not isinstance(text := message.get("result"), str)
         or not text.strip()
     ):
-        raise ValueError("Claude did not return a successful attested review")
-    return {"final_text": text, "usage": message.get("usage", {})}
+        raise ClaudeRefused("Claude did not return a successful attested review")
+    usage = message.get("usage", {})
+    return {"final_text": text, "usage": _claude_token_counts(usage)}
 
 
 def _claude_exchange(
@@ -2250,7 +2272,7 @@ def _claude_exchange(
         observed_service_tier="default", subscription_check={"usage_percent": usage},
     )
     if any(percent > 90 for percent in usage.values()):
-        raise ValueError("Claude subscription usage is below the dispatch threshold")
+        raise ClaudeRefused("Claude subscription usage is below the dispatch threshold")
     before_prompt()
     stream.send({
         "type": "user", "message": {"role": "user", "content": context.prompt},
@@ -2273,8 +2295,8 @@ def _run_claude_process(
             _claude_argv(route["model"], route["effort"]), cwd,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
         )
-        evidence["process_reaped"] = False
         try:
+            evidence["process_reaped"] = False
             result = _claude_exchange(
                 _ClaudeStream(process, deadline), context, route, before_prompt, evidence
             )
@@ -2285,7 +2307,7 @@ def _run_claude_process(
             _kill_group(process)
             evidence["process_reaped"] = True
         if process.returncode != 0:
-            raise ValueError("Claude review process did not exit successfully")
+            raise ClaudeRefused("Claude review process did not exit successfully")
         return result
 
 
@@ -2318,6 +2340,8 @@ def _run_admitted_claude(
         result["error"], code = "Claude review timed out", 124
     except KeyboardInterrupt:
         result["error"], code = "Claude review interrupted", 130
+    except ClaudeRefused as exc:
+        result["error"], code = str(exc), 125
     except (OSError, ValueError, TypeError, AttributeError):
         # CLI responses and errors may contain private account or workspace data.
         result["error"], code = "Claude review failed attestation, execution or isolation", 125

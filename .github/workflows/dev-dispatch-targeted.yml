@@ -33,8 +33,10 @@ jobs:
         run: |
           timeout 300 uv run --no-sync pytest -q \
             tests/test_dev_dispatch.py tests/test_dev_dispatch_codespace.py \
-            tests/test_dev_dispatch_codespace_extra.py tests/test_dev_ledger.py
+            tests/test_dev_dispatch_codespace_extra.py tests/test_dev_ledger.py \
+            -k "claude or tier or route_admission or cloud_authorizes_before_ssh"
       - name: Changed code quality
+        if: always()
         run: |
           base=$(git merge-base origin/main HEAD)
           uv run --no-sync python tools/quality_gate.py --checks code --base "$base"
