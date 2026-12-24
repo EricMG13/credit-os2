@@ -32,6 +32,10 @@ SYNTHETIC = "Synthetic; not analytical review."
 # of it (together the combined 10%): 42, 44.1, 46.305 and 63, 66.15, 69.4575.
 TAX_LINES = ("42", "44.1", "46.305")
 WC_LINES = ("63", "66.15", "69.4575")
+# An upside with cash tax at 5% (the same revenue): 52.5, 55.125 and 57.88125; working capital stays
+# at 6% of revenue, and the combined driver is 11%. The downside shock moves EBITDA and interest,
+# not revenue, so its lines are the reference case's.
+UPSIDE_TAX_LINES = ("52.5", "55.125", "57.88125")
 YEARS = (2026, 2027, 2028)
 
 
@@ -78,12 +82,13 @@ def _answer(
     else:
         document["base"]["revenue"]["amount"] = revenue
     cases = ["REFERENCE", "DOWNSIDE"] + (["UPSIDE"] if case is not None else [])
+    tax_lines = {"REFERENCE": TAX_LINES, "DOWNSIDE": TAX_LINES, "UPSIDE": UPSIDE_TAX_LINES}
     document["forecast_lines"] = [
         {
             "case": name,
             "year": year,
             "lines": _lines(
-                None if revenue is None else TAX_LINES[i],
+                None if revenue is None else tax_lines[name][i],
                 None if revenue is None else WC_LINES[i],
             ),
             "business_units": {},
@@ -430,9 +435,83 @@ def test_a_year_three_tax_of_fourteen_decimals_is_published_whole_and_written_at
     drivers = document["base_drivers"]
     drivers["revenue_growth"] = _driver("0.0001", "0.0001", "0.0001")
     drivers["tax_wc_pct_revenue"] = _driver("0.0001", "0.0001", "0.0001")
+    # Year one is 100 x 1.0001 = 100.01, so 0.010001; year two is 100.020001, so 0.0100020001.
+    written = ("0.010001", "0.0100020001", "0.010003000300")
     for year in document["forecast_lines"]:
-        year["lines"] |= _lines("0.010003000300", "0")
+        year["lines"] |= _lines(written[YEARS.index(year["year"])], "0")
     files = cpos_forecast.model_files(cp1.encode(), _forecast_text(document).encode())
     third = json.loads(files["forecast_exact.json"])["outputs"]["REFERENCE"]["years"][2]
     assert third["cash_tax"]["amount"] == "0.01000300030001"
     assert _all(document, cp1=cp1) == ()
+
+
+def test_a_year_one_and_two_tax_are_published_whole_too():
+    cp1 = _cp1("FY2025", "twelve").replace("| revenue | 1000 |", "| revenue | 100 |")
+    document = _answer(split=("0.0001", "0"), revenue="100")
+    drivers = document["base_drivers"]
+    drivers["revenue_growth"] = _driver("0.0001", "0.0001", "0.0001")
+    drivers["tax_wc_pct_revenue"] = _driver("0.0001", "0.0001", "0.0001")
+    files = cpos_forecast.model_files(cp1.encode(), _forecast_text(document).encode())
+    years = json.loads(files["forecast_exact.json"])["outputs"]["REFERENCE"]["years"]
+    assert [y["cash_tax"]["amount"] for y in years[:2]] == ["0.010001", "0.0100020001"]
+
+
+# --- one cell read as two, a stale disclaimer, and cases when the split is unsupported -------
+
+
+def _one_combined_cell(document: dict[str, Any], row: str = "taxes") -> None:
+    """Both operands name the one cell printing 20 (the working-capital operand is its reverse)."""
+    document["base"]["taxes"].update(row="taxes", period="FY2025", amount="20")
+    document["base"]["wc"].update(row=row, period="FY2025", amount="-20")
+
+
+@pytest.mark.parametrize("row", ["taxes", "**taxes**", " `taxes` "])
+def test_one_combined_cell_named_twice_is_neither_cash_tax_nor_working_capital(row):
+    document = _answer()
+    _one_combined_cell(document, row)
+    (issue,) = _split(document)
+    assert "same" in issue and "missing" in issue and "`base.taxes`" in issue
+
+
+def test_two_different_cells_holding_equal_amounts_are_not_one_cell():
+    document = _answer()
+    document["base"]["wc"]["amount"] = "20"
+    cp1 = _cp1("FY2025", "twelve").replace("| wc | (10) |", "| wc | (20) |")
+    assert _split(document, cp1) == ()
+
+
+def test_a_disclaimer_that_the_split_was_not_made_contradicts_separate_drivers():
+    stale = (SYNTHETIC, REASON + "CP-1 prints no movement.")
+    (issue,) = _split(_answer(scope=stale))
+    assert "remove" in issue and REASON.strip() in issue
+    assert _split(_answer()) == ()
+
+
+def test_an_unsupported_split_accepts_a_case_that_changes_only_the_combined_driver(accept):
+    def unsupported(block: dict[str, Any]) -> None:
+        _combined_only(block)
+        for key in ("taxes", "wc"):
+            block["base"][key] = {"amount": None, "reason": "CP-1 prints one combined figure."}
+        block["scope_limits"].append(REASON + "CP-1 prints one combined taxes and wc figure.")
+        block["upside_drivers"] = {"tax_wc_pct_revenue": _driver("0.12", "0.12", "0.12")}
+        none = {"amount": None, "reason": "Only the combined driver is given."}
+        for entry in block["forecast_lines"]:
+            entry["lines"] |= {"tax": none, "working_capital": none}
+        block["forecast_lines"] += [
+            {**e, "case": "UPSIDE"} for e in block["forecast_lines"] if e["case"] == "REFERENCE"
+        ]
+
+    # The upside is not in the proof reply's tables, so only the inputs block is judged here.
+    assert accept("pinned", unsupported) == ()
+    assert accept("unpinned", unsupported) == ()
+
+
+def test_the_case_sentence_gives_the_exception_only_when_the_base_gives_both():
+    assert (
+        "When the base gives both, a case that changes any of the three states all three, as the "
+        "exception to stating only what differs; when it gives neither, a case may change "
+        "`tax_wc_pct_revenue` alone."
+    ) in FORECAST_BLOCK
+    assert "As the exception to stating only what differs, a case that changes any" not in (
+        FORECAST_BLOCK
+    )
