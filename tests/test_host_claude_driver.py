@@ -195,6 +195,12 @@ def test_prompt_explains_supported_bundle_paths(
     assert "commas" in prompt
 
 
+@pytest.mark.parametrize("prompt", [host.PROMPT, host.RETRY_PROMPT])
+def test_host_prompt_requires_ocr_marker_at_every_citation(prompt: str) -> None:
+    assert "every citation" in prompt
+    assert "read by OCR" in prompt
+
+
 def test_glob_resolves_from_tool_path(tmp_path: Path) -> None:
     bundle = tmp_path.resolve() / "bundle"
     (bundle / "sub").mkdir(parents=True)
