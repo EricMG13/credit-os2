@@ -116,6 +116,13 @@ jobs:
                 tests/test_confidence.py tests/test_library_index.py
                 tests/test_library_db_routes.py tests/test_credit_snapshot_payload.py
                 tests/test_credit_snapshot_fidelity.py
+                tests/test_coverage_live_market.py
+                tests/test_pdf_forecast_snapshot_ocr.py
+                tests/test_cpos_forecast_withholding_on_acceptance.py
+                tests/test_credit_os_store.py::test_front_matter_is_the_first_section_verbatim
+                tests/test_credit_os_store.py::test_unterminated_front_matter_raises
+                tests/test_credit_os_store.py::test_structured_accepts_front_matter
+                tests/test_deploy_vii_context.py tests/test_p2_04a_primary_context.py
               )
               ;;
             repo)
