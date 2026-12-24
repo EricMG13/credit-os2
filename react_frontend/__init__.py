@@ -1698,10 +1698,11 @@ def serve(  # noqa: PLR0913 - match the server options
     sign_in: bool = False,
     accounts_dir: Path | None = None,
     local_user: str | None = None,
+    offline_start: bool = False,
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
     its loop (started once the server is bound, stopped and joined on the way out). OSError
-    when Signal's store cannot be opened."""
+    when Signal's store cannot be opened. Offline startup leaves Signal's loop idle."""
     environment = os.environ if environ is None else environ
     folder, _ = _server_settings(
         environment, accounts_dir, local_user, preview=synthetic, sign_in=sign_in
@@ -1732,7 +1733,7 @@ def serve(  # noqa: PLR0913 - match the server options
             local_user=local_user,
             _front_build=front_build,
         ) as server,
-        signal_host.running(server.signal),
+        signal_host.running(None if offline_start else server.signal),
     ):
         if not synthetic and server.accounts is None:
             print("sign-in is off", file=sys.stderr, flush=True)
