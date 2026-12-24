@@ -14,7 +14,7 @@ on:
       repair_scope:
         required: true
         type: choice
-        options: [red, delivery, repo]
+        options: [red, delivery, repo, format]
 
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.sha }}-${{ inputs.repair_scope }}
@@ -76,6 +76,7 @@ jobs:
   focused:
     name: projection ${{ inputs.repair_scope }}
     needs: preflight
+    if: inputs.repair_scope != 'format'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -148,3 +149,40 @@ jobs:
             src/pages/connected/report/overview/confidenceTile.answerKey.test.tsx \
             src/pages/connected/report/overview/DeskViewHero.test.tsx \
             src/snapshot/components/SnapshotCore.test.tsx
+
+  format:
+    name: Generate changed-file formatting diff
+    needs: preflight
+    if: inputs.repair_scope == 'format'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.12.5"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - run: uv sync --locked --group dev
+      - run: npm --prefix web ci
+      - name: Produce format and import-order change only
+        run: |
+          set -euo pipefail
+          base=f5f4e792078129fcece2cd4cab5c90f191224965
+          mapfile -t py < <(git diff --name-only "$base"..HEAD -- '*.py')
+          mapfile -t web < <(git diff --name-only "$base"..HEAD -- 'web/*.tsx' 'web/*.ts' 'web/*.mjs' 'web/*.css')
+          uv run --no-sync ruff check --config tools/ruff-gate.toml --select I --fix "${py[@]}"
+          uv run --no-sync ruff format --config tools/ruff-gate.toml "${py[@]}"
+          web/node_modules/.bin/prettier --write "${web[@]}"
+          git diff --check
+          git diff --binary > "$RUNNER_TEMP/format.patch"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: projection-format-diff
+          path: ${{ runner.temp }}/format.patch
+          retention-days: 3
