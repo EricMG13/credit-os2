@@ -3049,3 +3049,58 @@ def test_gemini_review_that_moves_head_fails(gemini_case, monkeypatch, capsys, t
     assert (rc, state, final_text) == (125, "settled", "")
     assert payload["error"] == "reviewer worktree HEAD must equal --candidate"
     assert (payload["route_verified"], payload["observed_model"]) == (False, None)
+
+
+def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path):
+    route = {"model": "claude-opus-5-5", "effort": "high"}
+    case = gemini_case(route, client="claude")
+    marker = tmp_path / "received-prompt"
+    cli = tmp_path / "bin" / "claude"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "def send(data):\n"
+        "    print(json.dumps(data), flush=True)\n"
+        "if sys.argv[1:] == ['auth', 'status', '--json']:\n"
+        "    send(dict(loggedIn=True, authMethod='claude.ai', apiProvider='firstParty',"
+        " subscriptionType='max'))\n"
+        "    raise SystemExit(0)\n"
+        "for expected, payload in [\n"
+        "    ('initialize', dict(fast_mode_state='off', current_permission_mode='dontAsk',"
+        " claude_code_version='2.1.351', account=dict(apiProvider='firstParty',"
+        " subscriptionType='Claude Max'))),\n"
+        "    ('get_settings', dict(applied=dict(model='claude-opus-5-5', effort='high',"
+        " apiProvider='firstParty', ultracode=False), effective=dict(disableAllHooks=True,"
+        " autoContinueAtUsageLimit=False, fastMode=False))),\n"
+        "    ('get_usage', dict(extra_usage=dict(is_enabled=False))),\n"
+        "]:\n"
+        "    request = json.loads(sys.stdin.readline())\n"
+        "    assert request['request']['subtype'] == expected\n"
+        "    send(dict(type='control_response', response=dict(subtype='success',"
+        " request_id=request['request_id'], response=payload)))\n"
+        "user = json.loads(sys.stdin.readline())\n"
+        f"Path({str(marker)!r}).write_text(user['message']['content'])\n"
+        "send(dict(type='system', subtype='init', model='claude-opus-5-5',"
+        " apiKeySource='none', tools=[], mcp_servers=[], fast_mode_state='off', session_id='s'))\n"
+        "send(dict(type='assistant', session_id='s',"
+        " message=dict(model='claude-opus-5-5', content=[])))\n"
+        "send(dict(type='result', subtype='success', is_error=False, fast_mode_state='off',"
+        " result='Independent review', session_id='s',"
+        " modelUsage={'claude-opus-5-5': {}}, usage={'input_tokens': 1}))\n"
+    )
+    cli.chmod(0o755)
+
+    rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
+    assert rc == 0, err
+    assert "approved fixture" in marker.read_text()
+    output = json.loads(case.stdout)
+    assert output["observed_model"] == "claude-opus-5-5"
+    assert output["observed_effort"] == "high"
+    assert output["observed_service_tier"] == "default"
+    assert output["final_text"] == "Independent review"
+    with sqlite3.connect(case.db) as db:
+        result = db.execute("SELECT result FROM events WHERE id='observed:a1'").fetchone()
+        assert result is not None
+        assert json.loads(result[0])["observed_effort"] == "high"
+        assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)
