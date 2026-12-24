@@ -3132,21 +3132,18 @@ if scenario == 'truncated': print('{"type":"rate_limit_event",', end='', flush=T
 
 _CLAUDE_REVIEWS = ("primary", "alternate-b", "alternate-c")
 _CLAUDE_ACCOUNT_REFUSALS = ("redirected", "checkout", "denied", "bad-effort")
-_CLAUDE_AUTH_REFUSALS = ("missing-effort", "fast", "wrong-account", "auth-key", "exit-early")
-_CLAUDE_QUOTA_REFUSALS = ("credits", "unknown-credits", "low-quota", "bad-utilization")
-_CLAUDE_TRANSCRIPT_REFUSALS = (
-    ("reroute", "fast-turn", "missing-assistant", "contradictory", "bad-usage")
-    + ("init-before", "init-after", "tool-use")
+_CLAUDE_BAD_TURNS = ("reroute", "fast-turn", "missing-assistant", "contradictory", "bad-usage") + (
+    "init-before",
+    "init-after",
+    "tool-use",
 )
 
 
 @pytest.mark.parametrize(
     "scenario",
-    _CLAUDE_REVIEWS
-    + _CLAUDE_ACCOUNT_REFUSALS
-    + _CLAUDE_AUTH_REFUSALS
-    + _CLAUDE_QUOTA_REFUSALS
-    + _CLAUDE_TRANSCRIPT_REFUSALS,
+    _CLAUDE_REVIEWS + _CLAUDE_ACCOUNT_REFUSALS + _CLAUDE_BAD_TURNS
+    + ("missing-effort", "fast", "wrong-account", "auth-key", "exit-early")
+    + ("credits", "unknown-credits", "low-quota", "bad-utilization"),
 )
 def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path, scenario):
     alternate = scenario if scenario == "alternate-c" else "alternate-b"
@@ -3174,7 +3171,7 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
     assert rc == (0 if scenario in _CLAUDE_REVIEWS else 125), err
     output = json.loads(case.stdout)
     if scenario not in _CLAUDE_REVIEWS:
-        assert marker.exists() is (scenario in _CLAUDE_TRANSCRIPT_REFUSALS)
+        assert marker.exists() is (scenario in _CLAUDE_BAD_TURNS)
         assert output["final_text"] == "" and output["observed_service_tier"] is None
         if scenario == "fast-turn":
             usage = {"speed": "fast", "service_tier": "standard", "input_tokens": 1}
@@ -3232,15 +3229,20 @@ def test_claude_settlement_holds(gemini_case, monkeypatch, capsys, tmp_path, sce
         assert rc == 2 and "attempt remains active" in err and case.stdout == ""
     assert marker.exists() is not auth_timeout
     assert marker.with_name("review-started").exists() is not auth_timeout
+    _assert_claude_held(case, monkeypatch, capsys, scenario, err)
+
+
+def _assert_claude_held(case, monkeypatch, capsys, scenario, err):
+    billing = "overage" in scenario or scenario == "truncated"
     reason = "reconcil" if billing else "confirmed"
     with closing_db(case.db) as db:
         db.row_factory = sqlite3.Row
         kind = "subscription-overage" if billing else "worker-cleanup-unconfirmed"
-        if scenario == "truncated":
-            kind = "subscription-billing-unconfirmed"
+        kind = "subscription-billing-unconfirmed" if scenario == "truncated" else kind
         (record,) = db.execute("SELECT result FROM events WHERE kind=?", (kind,)).fetchall()
         if not billing:
-            assert json.loads(record[0])["phase"] == ("auth" if auth_timeout else "review")
+            expected_phase = "auth" if scenario == "auth-timeout" else "review"
+            assert json.loads(record[0])["phase"] == expected_phase
         assert all(part not in err + record[0] for part in ("private CLI", "approved fixture"))
         assert dev_ledger.unreconciled_overrun(db) is billing
         actual = 3 if billing else 0

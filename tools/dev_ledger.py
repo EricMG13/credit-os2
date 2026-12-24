@@ -270,7 +270,7 @@ def start_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 SUPPORTED_CLIENTS = ("codex", "claude", "gemini")
 SUPPORTED_SERVICE_TIERS = ("default", "fast", "ultrafast")
 DISPATCH_POLICY_FIELDS = frozenset({"client", "routes", "max_attempt_seconds", "unmetered"})
-CLAUDE_ACCOUNT_PROFILES = {".claude": "primary", ".claude-b": "alternate-b", ".claude-c": "alternate-c"}
+CLAUDE_ACCOUNT_SLOTS = ("primary", "alternate-b", "alternate-c")
 
 
 def _valid_clients_list(policy: Mapping[str, object]) -> tuple[str, ...] | None:
@@ -501,7 +501,7 @@ def parse_policy_json(raw: str | bytes) -> dict[str, Any]:
             not policy_allows_client(parsed, "claude")
             or not isinstance(slots, list)
             or not slots
-            or any(slot not in CLAUDE_ACCOUNT_PROFILES.values() for slot in slots)
+            or any(slot not in CLAUDE_ACCOUNT_SLOTS for slot in slots)
             or len(set(slots)) != len(slots)
         ):
             raise ValueError("invalid Claude account slots in dispatch policy")
