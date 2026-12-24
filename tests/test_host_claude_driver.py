@@ -193,10 +193,12 @@ def test_prompt_explains_supported_bundle_paths(module_retry: bool, truncated_re
     assert "commas" in prompt
 
 
-@pytest.mark.parametrize("prompt", [host.PROMPT, host.RETRY_PROMPT])
-def test_host_prompt_requires_ocr_marker_at_every_citation(prompt: str) -> None:
-    assert "every citation" in prompt
-    assert "read by OCR" in prompt
+def test_host_method_requires_ocr_marker_at_every_citation(sources: Path, launch: Launch) -> None:
+    _write_pdf(sources, "deal.pdf")
+    method = (launch().directory / "instructions" / "CP-1.md").read_text(encoding="utf-8")
+
+    assert "every citation" in method
+    assert "read by OCR" in method
 
 
 def test_glob_resolves_from_tool_path(tmp_path: Path) -> None:
