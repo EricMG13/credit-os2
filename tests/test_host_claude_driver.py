@@ -92,6 +92,35 @@ def test_event_scanner_and_check_events_accept_complete_stream(tmp_path: Path) -
     assert claude.main(["--check-events", str(events), "--bundle-root", str(bundle)]) == 0
 
 
+def test_event_scanner_accepts_thinking_token_telemetry(tmp_path: Path) -> None:
+    bundle = tmp_path.resolve()
+    events = bundle / "events.jsonl"
+    progress = {
+        "type": "system",
+        "subtype": "thinking_tokens",
+        "estimated_tokens": 120,
+        "estimated_tokens_delta": 50,
+        "session_id": "00000000-0000-4000-8000-000000000001",
+        "uuid": "00000000-0000-4000-8000-000000000002",
+    }
+    trace = (_init(bundle), progress, _tool("Read", file_path="REQUEST.md"), _result())
+    events.write_text(_jsonl(*trace), encoding="utf-8")
+
+    report = host.Telemetry()
+    assert claude._scan_events(events, bundle, report) == ANSWER
+    assert (report.tokens_in, report.tokens_out) == (61, 9)
+    assert claude.main(["--check-events", str(events), "--bundle-root", str(bundle)]) == 0
+
+    for malformed in (
+        progress | {"estimated_tokens": True},
+        progress | {"estimated_tokens_delta": "50"},
+        progress | {"extra": "metadata"},
+        progress | {"subtype": "unknown_progress"},
+    ):
+        events.write_text(_jsonl(_init(bundle), malformed, _result()), encoding="utf-8")
+        assert claude.main(["--check-events", str(events), "--bundle-root", str(bundle)]) == 2
+
+
 @pytest.mark.parametrize(
     ("event", "error"),
     [
