@@ -270,6 +270,7 @@ def start_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 SUPPORTED_CLIENTS = ("codex", "claude", "gemini")
 SUPPORTED_SERVICE_TIERS = ("default", "fast", "ultrafast")
 DISPATCH_POLICY_FIELDS = frozenset({"client", "routes", "max_attempt_seconds", "unmetered"})
+CLAUDE_ACCOUNT_SLOTS = ("primary", "alternate-b")
 
 
 def _valid_clients_list(policy: Mapping[str, object]) -> tuple[str, ...] | None:
@@ -441,7 +442,7 @@ def approved_policy(args: argparse.Namespace) -> str | None:
     if hashlib.sha256(raw).hexdigest() != args.shown_policy:
         raise ValueError("dispatch policy differs from the approved card")
     policy = parse_policy_json(raw)
-    if set(policy) - {"clients", "cloud"} != DISPATCH_POLICY_FIELDS:
+    if set(policy) - {"clients", "cloud", "claude_account_slots"} != DISPATCH_POLICY_FIELDS:
         raise ValueError("invalid dispatch policy fields")
     if policy["client"] not in SUPPORTED_CLIENTS or policy["unmetered"] is not True:
         raise ValueError("development dispatch requires a supported subscription client")
@@ -494,6 +495,16 @@ def parse_policy_json(raw: str | bytes) -> dict[str, Any]:
         raise TypeError("policy must be a JSON object")
     if "cloud" in parsed:
         _validated_cloud(parsed["cloud"])
+    if "claude_account_slots" in parsed:
+        slots = parsed["claude_account_slots"]
+        if (
+            not policy_allows_client(parsed, "claude")
+            or not isinstance(slots, list)
+            or not slots
+            or any(slot not in CLAUDE_ACCOUNT_SLOTS for slot in slots)
+            or len(set(slots)) != len(slots)
+        ):
+            raise ValueError("invalid Claude account slots in dispatch policy")
     return parsed
 
 
@@ -943,17 +954,24 @@ def reconcile_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     row = db.execute(
         "SELECT settled,reserved FROM attempts WHERE run=? AND id=?", (args.run, args.id)
     ).fetchone()
-    if subscription_overage_pending(db, args.run, args.id):
+    confirmed = getattr(args, "confirm_local_exit", False)
+    if subscription_overage_pending(db, args.run, args.id) or (
+        confirmed and _claude_exit_pending(db, args.run, args.id)
+    ):
         _record_subscription_charge(db, args)
     elif row is None or row["settled"] != args.actual or args.actual <= row["reserved"]:
         raise ValueError("reconciliation requires an exact settled overrun")
     db.execute(
         "INSERT INTO reconciliations VALUES(?,?,?,?)", (args.run, args.id, args.actual, args.reason)
     )
-    payload = {"attempt": args.id, "actual": args.actual, "reason": args.reason}
-    if getattr(args, "confirm_local_exit", False):
-        payload["local_exit_confirmed"] = True
-    event(db, args.run, f"reconcile:{args.id}", "reconcile", payload)
+    event(
+        db,
+        args.run,
+        f"reconcile:{args.id}",
+        "reconcile",
+        {"attempt": args.id, "actual": args.actual, "reason": args.reason}
+        | ({"local_exit_confirmed": True} if confirmed else {}),
+    )
     db.commit()
     emit({"ok": True, "reconciled": args.id, "actual": args.actual})
 
@@ -970,19 +988,16 @@ def _record_subscription_charge(db: sqlite3.Connection, args: argparse.Namespace
         (args.actual, args.run, args.id),
     )
     if updated.rowcount != 1:
-        raise ValueError("subscription incident attempt is not active")
+        raise ValueError("subscription attempt is not active")
 
 
 def subscription_overage_pending(db: sqlite3.Connection, run: str, attempt: str) -> bool:
-    return (
-        db.execute(
-            """SELECT 1 FROM events e
-               LEFT JOIN reconciliations r ON e.run=r.run AND r.attempt=?
-               WHERE e.run=? AND e.id=? AND e.kind='subscription-overage' AND r.attempt IS NULL""",
-            (attempt, run, f"subscription-overage:{attempt}"),
-        ).fetchone()
-        is not None
-    )
+    incident = db.execute(
+        """SELECT 1 FROM events e LEFT JOIN reconciliations r ON e.run=r.run AND r.attempt=?
+           WHERE e.run=? AND e.id=? AND e.kind='subscription-overage' AND r.attempt IS NULL""",
+        (attempt, run, f"subscription-overage:{attempt}"),
+    ).fetchone()
+    return incident is not None
 
 
 def committed_spend(db: sqlite3.Connection, run: str | None) -> int:
@@ -1076,9 +1091,9 @@ def record_launch_rejection(db: sqlite3.Connection, run: str, attempt: str, revi
 def metered_settlement_block(
     db: sqlite3.Connection, run: str, attempt: str, actual: int | None
 ) -> str | None:
-    """Why accounting has to be reconciled before releasing the attempt."""
-    if subscription_overage_pending(db, run, attempt):
-        return "subscription overage requires owner reconciliation against actual billing"
+    """Why a metered attempt cannot settle yet: unaccounted holds stay reserved until reconciled."""
+    if blocked := attempt_settlement_block(db, run, attempt):
+        return blocked
     row = db.execute(
         """SELECT count(*) FILTER (WHERE accounted_for=0) AS open_requests,
            coalesce(sum(actual) FILTER (WHERE accounted_for=1), 0) AS accounted
@@ -1094,6 +1109,27 @@ def metered_settlement_block(
     if actual is not None and actual < row["accounted"]:
         return f"actual {actual} is below the accounted metered spend {row['accounted']}"
     return None
+
+
+def attempt_settlement_block(db: sqlite3.Connection, run: str, attempt: str) -> str | None:
+    if blocked := remote_termination_block(db, run, attempt):
+        return blocked
+    if subscription_overage_pending(db, run, attempt):
+        return "subscription overage requires owner reconciliation against actual billing"
+    if _claude_exit_pending(db, run, attempt):
+        return "Claude attempt lacks confirmed local termination"
+    return None
+
+
+def _claude_exit_pending(db: sqlite3.Connection, run: str, attempt: str) -> bool:
+    pending = db.execute(
+        """SELECT 1 FROM events r WHERE r.run=? AND r.id=? AND r.kind='route-resolved'
+           AND json_extract(r.result,'$.client')='claude'
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.run=r.run
+                           AND e.id=? AND e.kind='worker-result')""",
+        (run, f"route:{attempt}", f"observed:{attempt}"),
+    ).fetchone()
+    return pending is not None
 
 
 def _parse_event_dict(raw: object) -> dict[str, Any] | None:
@@ -1158,9 +1194,7 @@ def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         raise ValueError("actual cost must be non-negative")
     db.execute("BEGIN IMMEDIATE")
     try:
-        blocked = remote_termination_block(db, args.run, args.id) or metered_settlement_block(
-            db, args.run, args.id, args.actual
-        )
+        blocked = metered_settlement_block(db, args.run, args.id, args.actual)
         if blocked:
             raise ValueError(blocked)
         cur = db.execute(
@@ -1381,7 +1415,6 @@ def _recover_attempts(db: sqlite3.Connection, run_id: str) -> tuple[list[str], l
         if (
             not unmetered
             or row["reserved"] != 0
-            or remote_termination_block(db, run_id, attempt)
             or (
                 type(result.get("returncode")) is not int
                 and not (
