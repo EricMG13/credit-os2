@@ -145,15 +145,16 @@ export function startConnectedAutosave(report: (status: AutosaveStatus) => void)
       pending = null;
       window.removeEventListener("beforeunload", warnOnUnload);
       report("saved");
+      window.dispatchEvent(
+        new CustomEvent("credit-snapshot-revision-saved", {
+          detail: { revisionId: result.id, version: result.version },
+        }),
+      );
     } else {
       schedule();
     }
-    window.dispatchEvent(
-      new CustomEvent("credit-snapshot-revision-saved", {
-        detail: { revisionId: result.id, version: result.version },
-      }),
-    );
   }
+  script.dataset.autosaveActive = "1";
   return {
     change(state: AnalystState) {
       const serialized = safeJsonForScriptTag(state);
@@ -168,6 +169,7 @@ export function startConnectedAutosave(report: (status: AutosaveStatus) => void)
       schedule();
     },
     dispose() {
+      delete script.dataset.autosaveActive;
       window.clearTimeout(timer);
       window.removeEventListener("beforeunload", warnOnUnload);
       lifetime.abort();
