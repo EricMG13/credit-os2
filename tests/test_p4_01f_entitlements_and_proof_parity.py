@@ -145,9 +145,28 @@ def test_bare_grant_takes_precedence_for_snapshot_access(stores: note_cases._Sto
         assert entitlements.get_entitlement_for_issuer(stores.host, issuer_id, _READER.id) is None
 
 
-def test_double_prefixed_issuer_denies_private_note(stores: note_cases._Stores) -> None:
-    issuer = "id:id:acme"
-    issuers = ("acme", issuer)
+def test_padded_issuer_allows_private_note(stores: note_cases._Stores) -> None:
+    issuer = " id: acme "
+    issuers = (issuer, "peer")
+    note_id = note_cases._new_draft(stores.iq, label="private", issuers=issuers)
+    note_cases._publish(stores, note_id)
+    _grant(stores.host, "acme", "private_read")
+    _grant(stores.host, "id:peer", "private_read")
+
+    edition = routes_notes._read_edition(stores.iq, note_id)
+    assert edition.version.issuers == issuers
+    assert routes_notes._can_read(edition, stores.host, _READER.id)
+    assert notes._can_read(stores.host, edition.note, edition.version, _READER.id)
+    assert library._may_read_edition(stores.host, "private", issuers, _OWNER.id, _READER.id)
+    assert entitlements.canonical_issuer_id(issuer) == "acme"
+
+
+@pytest.mark.parametrize("issuer", ["id:id:acme", " id: id:acme ", "id:"])
+@pytest.mark.parametrize("other_issuers", [(), ("acme",)])
+def test_invalid_issuer_denies_private_note(
+    stores: note_cases._Stores, issuer: str, other_issuers: tuple[str, ...]
+) -> None:
+    issuers = (*other_issuers, issuer)
     note_id = note_cases._new_draft(stores.iq, label="private", issuers=issuers)
     note_cases._publish(stores, note_id)
     _grant(stores.host, "acme", "private_read")
@@ -162,6 +181,7 @@ def test_double_prefixed_issuer_denies_private_note(stores: note_cases._Stores) 
     edition = routes_notes._read_edition(stores.iq, note_id)
     assert not notes._can_read(stores.host, edition.note, edition.version, _READER.id)
     assert not library._may_read_edition(stores.host, "private", issuers, _OWNER.id, _READER.id)
+    assert entitlements.canonical_issuer_id(issuer) is None
 
 
 def test_double_prefixed_issuer_denies_private_evidence(

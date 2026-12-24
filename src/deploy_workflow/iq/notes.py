@@ -246,8 +246,10 @@ def _can_read(
     if not version.issuers:
         return False
     for issuer in version.issuers:
-        canonical = issuer.removeprefix("id:").strip()
-        if not canonical or not can_read_private(
+        canonical = entitlements.canonical_issuer_id(issuer)
+        if canonical is None:
+            return False
+        if not can_read_private(
             mnpi_label=note.mnpi_label,
             issuer_id=canonical,
             owner_id=note.owner_id,

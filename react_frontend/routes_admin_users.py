@@ -219,8 +219,9 @@ def handle_deal_entitlements_post(
     if actor is None:
         return 403, {"error": "forbidden"}
     try:
-        issuer = _text(_text(payload.get("issuer_id")).removeprefix("id:"))
-        if issuer.startswith("id:"):
+        raw_issuer = _text(payload.get("issuer_id"))
+        issuer = entitlements.canonical_issuer_id(raw_issuer)
+        if issuer is None:
             raise ValueError("invalid issuer_id")
         user_id = _user_id(payload.get("user_id"))
         clearance = _clearance(payload["clearance"])

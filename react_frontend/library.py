@@ -870,7 +870,7 @@ def _may_read_edition(
     if not issuers:
         return False
     return all(
-        bool(canonical)
+        canonical is not None
         and can_read_private(
             mnpi_label=label,
             issuer_id=canonical,
@@ -878,7 +878,7 @@ def _may_read_edition(
             actor_id=actor,
             entitlement=entitlements.get_entitlement_for_issuer(db, canonical, actor),
         )
-        for canonical in (key.removeprefix("id:").strip() for key in issuers)
+        for canonical in map(entitlements.canonical_issuer_id, issuers)
     )
 
 

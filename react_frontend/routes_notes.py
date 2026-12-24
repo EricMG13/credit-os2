@@ -201,8 +201,8 @@ def _can_read(edition: _Edition, db: sqlite3.Connection, actor: int) -> bool:
         return True
     issuers = edition.version.issuers
     for key in issuers:
-        canonical = key.strip().removeprefix("id:").strip()
-        if not canonical or canonical.startswith("id:"):
+        canonical = entitlements.canonical_issuer_id(key)
+        if canonical is None:
             return False
         grant = entitlements.get_entitlement_for_issuer(db, canonical, actor)
         if grant is None or grant.issuer_id != canonical:
@@ -506,12 +506,12 @@ def _evidence_ref(
     if private is not None and private.label == "private":
         if admission.run_owner_lookup(layout)(private.folder) == actor:
             return private
-        if host is not None and private.issuer_id:
+        canonical = entitlements.canonical_issuer_id(private.issuer_id or "")
+        if host is not None and canonical is not None:
             try:
                 db = entitlements.open_host_private(host, shared_root=layout.root, read_only=True)
                 with closing(db):
-                    canonical = private.issuer_id.strip().removeprefix("id:").strip()
-                    grant = entitlements.get_entitlement_for_issuer(db, private.issuer_id, actor)
+                    grant = entitlements.get_entitlement_for_issuer(db, canonical, actor)
                     if grant is not None and grant.issuer_id == canonical:
                         return private
             except (StoreError, sqlite3.DatabaseError, OSError) as error:
