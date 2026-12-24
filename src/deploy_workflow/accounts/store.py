@@ -1017,6 +1017,12 @@ def set_profile_type(db: sqlite3.Connection, account_id: int, profile_type: str)
             raise Missing(f"no account {account_id}")
 
 
+@dataclass(frozen=True)
+class _ProfileChange:
+    account_id: int
+    profile_type: str
+
+
 def set_profile_type_as_admin(
     db: sqlite3.Connection,
     actor_id: int,
@@ -1024,9 +1030,44 @@ def set_profile_type_as_admin(
     profile_type: str,
     *,
     states_at: datetime | None = None,
-    require_sign_in_admin: bool = False,
 ) -> dict[str, object]:
     """Change a profile after rechecking actor authority under the same write lock."""
+    return _set_profile_type_as_admin(
+        db,
+        actor_id,
+        _ProfileChange(account_id, profile_type),
+        states_at=states_at,
+        require_sign_in_admin=False,
+    )
+
+
+def set_profile_type_as_sign_in_admin(
+    db: sqlite3.Connection,
+    actor_id: int,
+    account_id: int,
+    profile_type: str,
+    *,
+    states_at: datetime | None = None,
+) -> dict[str, object]:
+    """Change a profile using the sign-in Admin guard."""
+    return _set_profile_type_as_admin(
+        db,
+        actor_id,
+        _ProfileChange(account_id, profile_type),
+        states_at=states_at,
+        require_sign_in_admin=True,
+    )
+
+
+def _set_profile_type_as_admin(
+    db: sqlite3.Connection,
+    actor_id: int,
+    change: _ProfileChange,
+    *,
+    states_at: datetime | None,
+    require_sign_in_admin: bool,
+) -> dict[str, object]:
+    account_id, profile_type = change.account_id, change.profile_type
     _need_zone(states_at)
     if profile_type not in PROFILE_TYPES:
         raise StoreError(

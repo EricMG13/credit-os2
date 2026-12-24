@@ -9,10 +9,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Base `3bd6f9d3101828adf273c200cf8e28644729e8ac`; source `7be6a31ff2a3e74a5ef9f08ec733ed5a010c2b99` (#1254, #1255, #1279, #1294).
 - #1294 carries the CP-1 proof pathway cap (#1287), the fail-closed Copilot timeout rule (#1288), least-privilege workflows (#1289), the host-driver child fixture fix (#1291), and the pypdf legacy configuration fix (#1293).
 - `file_classifier.py` wraps `PdfReader` construction in `pypdf_reader_context()`. `tests/test_pdf_text.py` checks clean and confidential PDF classification after the `JBIG2DEC_BINARY` import-time PATH change.
-- `accounts/store.py` and `auth_routes.py` apply `require_sign_in_admin=True` on account disable and demotion routes to keep the sole sign-in Admin enabled when a dormant `LOCAL_IDENTITY_KEY` row exists.
-- Workflow tests confine `CI_RUNNER` to `checks.yml`, allow only dispatch and pull-request triggers for `iq-tests.yml`, and forbid checkout in its hosted, dispatch-only preflight job.
-- `task=p5-0-reconcile-main agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n/a`
-- **Not verified:** GitHub Actions gates, including browser proofs, Windows compatibility and the workflow YAML loader.
+- HTTP profile changes use `set_profile_type_as_sign_in_admin`, sharing the existing write transaction with the local-operator `set_profile_type_as_admin`. HTTP disable still uses the sign-in Admin guard. A dormant `LOCAL_IDENTITY_KEY` row cannot satisfy that guard.
+- The ACL fixture accepts the forwarded `follow_symlinks` argument. The startup fixture supplies both built pages and a front asset. The spend fixture creates the run state directory before writing the real ledger records.
+- Workflow tests confine `CI_RUNNER` to `checks.yml`, require `iq-tests.yml` and its preflight job, and check that job's hosted runner and dispatch-only condition even without job-level permissions. The workflow trigger allowlist, exact permission checks and checkout prohibition still apply.
+- On round-1 head `031363b1b0187949b1b7d35ac510e3ad7d124e94`, the quality gate failed on `PLR0913` for the six-parameter profile setter. [Checks 51558606159](https://github.com/EricMG13/credit-os2/actions/runs/51558606159)
+- On the original reconciliation `1f775baf55b8f83d7f37ffb1deff55732679ac7e`, fast-test shards 2, 4 and 5 failed, shard 1 passed, and shards 0, 3, 6, 7, 8 and 9 timed out. The IQ dispatch reported 1 failure and 3,729 passes. [Fast tests 51555278672](https://github.com/EricMG13/credit-os2/actions/runs/51555278672) · [IQ dispatch 51555283173](https://github.com/EricMG13/credit-os2/actions/runs/51555283173)
+- `task=p5-0-reconcile-main agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n/a`
+- **Not verified:** Final-SHA GitHub Actions results, including the quality gate, repaired fixtures, sealed acceptance cases, all ten fast-test shards, full IQ dispatch, browser proofs and Windows compatibility. Both performance budget failures from the original reconciliation await isolated reruns.
 
 ## P0-1 — Main reconciliation into IQ
 

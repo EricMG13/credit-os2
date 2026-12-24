@@ -827,6 +827,10 @@ def _assert_job_permissions(
     job_name: str,
     job: dict[str, object],
 ) -> None:
+    is_iq_preflight = (workflow_name, job_name) == ("iq-tests.yml", "preflight")
+    if is_iq_preflight:
+        assert job.get("if") == "github.event_name == 'workflow_dispatch'", job
+        assert job.get("runs-on") == "ubuntu-latest", job
     if "permissions" not in job:
         return
     raw_perms = job["permissions"]
@@ -835,15 +839,10 @@ def _assert_job_permissions(
     job_perms = _lower_keys(raw_perms, f"{workflow_name}:{job_name}:permissions")
     assert all(value == "read" for value in job_perms.values()), context
     assert workflow_name not in {"checks.yml", "weekly-tests.yml"}, context
-    if workflow_name == "fast-tests.yml" or (
-        workflow_name == "iq-tests.yml" and job_name == "preflight"
-    ):
+    if workflow_name == "fast-tests.yml" or is_iq_preflight:
         assert job_name == "preflight", context
         assert job_perms == {"contents": "read", "pull-requests": "read"}, context
         assert raw_perms == {"contents": "read", "pull-requests": "read"}, context
-        if workflow_name == "iq-tests.yml":
-            assert job.get("if") == "github.event_name == 'workflow_dispatch'", context
-            assert job.get("runs-on") == "ubuntu-latest", context
     else:
         assert job_perms in ({"contents": "read"}, {}), context
         assert raw_perms in ({"contents": "read"}, {}), context
@@ -872,7 +871,8 @@ def _assert_job_checkouts(workflow_name: str, job_name: str, job: dict[str, obje
 def _workflow_paths() -> list[Path]:
     paths = sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
     assert paths
-    assert {"checks.yml", "weekly-tests.yml", "fast-tests.yml"} <= {p.name for p in paths}
+    required = {"checks.yml", "weekly-tests.yml", "fast-tests.yml", "iq-tests.yml"}
+    assert required <= {p.name for p in paths}
     return paths
 
 
@@ -889,6 +889,8 @@ def test_workflows_declare_least_privilege_permissions_and_no_persisted_credenti
         assert doc.get("permissions") == {"contents": "read"}, (path.name, doc.get("permissions"))
         jobs = doc_lower.get("jobs")
         assert isinstance(jobs, dict) and jobs, path.name
+        if path.name == "iq-tests.yml":
+            assert "preflight" in jobs, path.name
         _lower_keys(jobs, f"{path.name}:jobs")
         for job_name, job in jobs.items():
             assert isinstance(job_name, str), (path.name, job_name)

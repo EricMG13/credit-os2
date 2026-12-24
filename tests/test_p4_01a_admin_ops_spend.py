@@ -79,6 +79,7 @@ def test_spend_breakdowns_use_real_ledgers_and_resolved_caps(
     handler = _handler(root)
     handler._routes = Mock(host_private_dir=private)
     layout = handler._layout
+    layout.state.mkdir(parents=True, exist_ok=True)
     runs.save(layout, runs.Record("r1", LITE, "r1", "finished", NOW.isoformat(), account_id=1))
     budget = Budget(Decimal(20), layout.runs / "r1" / "live")
     budget.reserve("call", Decimal(2), config_id=MODEL)

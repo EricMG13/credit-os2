@@ -140,13 +140,8 @@ class AuthRoutes:
                     )
                 else:
                     assert profile_type is not None
-                    summary = store.set_profile_type_as_admin(
-                        db,
-                        actor.id,
-                        account_id,
-                        profile_type,
-                        states_at=states_at,
-                        require_sign_in_admin=True,
+                    summary = store.set_profile_type_as_sign_in_admin(
+                        db, actor.id, account_id, profile_type, states_at=states_at
                     )
             except (store.ActorDisabled, store.NotAdmin, store.LastAdmin, store.Missing) as error:
                 return self._mutation_refusal(error)
