@@ -602,10 +602,10 @@ def test_a_case_giving_a_component_where_the_split_is_unsupported_goes_with_its_
     field, case
 ):
     document = _unsupported(field, case, {"cash_tax_pct_revenue": _driver("0.05", "0.05", "0.05")})
-    issue = _only(document)
+    issue = _only(document, COMBINED_CP1)
     _has(issue, f"`{field}` gives `cash_tax_pct_revenue`", EMPTY, absent=(APART, KEEP))
     after = _follow_none(document)
-    assert _all(after) == ()
+    assert _all(after, cp1=COMBINED_CP1) == ()
     assert after[field] is None
     # The shock's own DOWNSIDE entries stay.
     assert {e["case"] for e in after["forecast_lines"]} == {"REFERENCE", "DOWNSIDE"}
