@@ -1,0 +1,34 @@
+"""Read the explicit OCR configuration inherited from the Windows release entry."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+from deploy_vii.ocr_runtime import OcrSettings
+
+OCR_ENVIRONMENT = {
+    "pdftoppm": "CREDIT_OS_OCR_PDFTOPPM",
+    "tesseract": "CREDIT_OS_OCR_TESSERACT",
+    "tessdata_dir": "CREDIT_OS_OCR_TESSDATA_DIR",
+}
+
+
+def _path(environment: Mapping[str, str], variable: str) -> Path | None:
+    value = environment.get(variable)
+    if value is None:
+        return None
+    path = Path(value)
+    if not path.is_absolute() or any(character in value for character in "\0\r\n"):
+        raise ValueError("OCR paths must be absolute. Restore the external OCR settings.")
+    return path
+
+
+def settings_from_environment(environ: Mapping[str, str] | None = None) -> OcrSettings:
+    environment = os.environ if environ is None else environ
+    return OcrSettings(
+        _path(environment, OCR_ENVIRONMENT["pdftoppm"]),
+        _path(environment, OCR_ENVIRONMENT["tesseract"]),
+        _path(environment, OCR_ENVIRONMENT["tessdata_dir"]),
+    )
