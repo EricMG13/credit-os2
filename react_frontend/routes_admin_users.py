@@ -227,11 +227,15 @@ def handle_deal_entitlements_post(
     except (KeyError, ValueError):
         return 400, {"error": "invalid deal entitlement"}
     with closing(_open_private(host_private_db_path)) as db, store.write_transaction(db):
-        entitlement = entitlements.get_entitlement(db, issuer, user_id)
+        legacy_issuer = f"id:{issuer}"
+        entitlement = entitlements.get_entitlement(db, issuer, user_id) or (
+            entitlements.get_entitlement(db, legacy_issuer, user_id)
+        )
         current = None if entitlement is None else entitlement.clearance
         if "before" in payload and before != current:
             return 409, {"error": "deal entitlement changed"}
         now = datetime.now(UTC).isoformat()
+        entitlements.revoke_entitlement(db, legacy_issuer, user_id)
         if clearance is None:
             entitlements.revoke_entitlement(db, issuer, user_id)
         else:

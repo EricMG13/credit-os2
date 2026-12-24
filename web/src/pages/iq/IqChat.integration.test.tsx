@@ -23,7 +23,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-function openChat(session?: Partial<SessionReply>) {
+function openChat(session?: Partial<SessionReply>, list = () => [publicDraft, publishedNote]) {
   H.mockFetch((input, init) => {
     const path = H.urlOf(input);
     if (path === "/connected/iq/sessions" && init?.method === "POST")
@@ -31,7 +31,7 @@ function openChat(session?: Partial<SessionReply>) {
     if (path === sessionPath) return H.jsonReply(H.makeSession(session));
     if (path === messagePath && init?.method === "POST")
       return H.jsonReply({ rev: 2, messageId: 4, lastSeq: 2 }, 202);
-    if (path === notesPath) return H.jsonReply({ notes: [publicDraft, publishedNote] });
+    if (path === notesPath) return H.jsonReply({ notes: list() });
     if (path === notePath) return H.jsonReply(publicDraft);
     return H.pendingResponse();
   });
@@ -107,10 +107,11 @@ it.each(["public", "private"] as const)("handles a %s selection for a draft", as
   expect(calls(notePath)).toHaveLength(1);
 });
 
-it("opens a sidebar draft over the linked note and shares the published list", async () => {
+it("opens a sidebar draft over the linked note and refreshes the shared list", async () => {
   vi.stubGlobal("matchMedia", undefined);
   const staleness = { deltaBps: "45", summary: "The linked note needs review." };
-  openChat({ ideaId: 18, messages: [H.makeMessage({ body: answer })], staleness });
+  const session = { ideaId: 18, messages: [H.makeMessage({ body: answer })], staleness };
+  openChat(session, () => (calls(notesPath).length === 1 ? [publicDraft] : [publishedNote]));
   await screen.findByText(answer);
   const sidebar = screen.getByRole("navigation", { name: "Chat sessions" });
   const draft = await within(sidebar).findByRole("button", { name: publicDraft.title });
@@ -122,16 +123,40 @@ it("opens a sidebar draft over the linked note and shares the published list", a
   expect(screen.queryByRole("heading", { name: /Review suggested/ })).toBeNull();
   expect(calls(notePath)).toHaveLength(1);
   expect(calls(`${notesPath}/18`)).toHaveLength(0);
-  select("Ask");
   expect(within(sidebar).getByRole("button", { name: publicDraft.title })).toHaveAttribute(
     "aria-current",
     "true",
   );
   select("Published");
   const published = await screen.findByRole("region", { name: "Published notes" });
-  expect(within(published).getByText(publishedNote.title)).toBeVisible();
+  expect(await within(published).findByText(publishedNote.title)).toBeVisible();
   expect(within(published).queryByText(publicDraft.title)).toBeNull();
-  expect(calls(notesPath)).toHaveLength(1);
+  expect(within(sidebar).queryByRole("button", { name: publicDraft.title })).toBeNull();
+  expect(calls(notesPath)).toHaveLength(2);
+});
+
+it("does not request Research Notes when a read-only chat opens with its sidebar", async () => {
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    if (H.urlOf(input) !== sessionPath) return H.pendingResponse();
+    return H.jsonReply(H.makeSession({ messages: [H.makeMessage({ body: answer })] }));
+  });
+  render(<IqChat readOnly sessionId={H.TEST_SID} />);
+  expect(await screen.findByText(answer)).toBeVisible();
+  expect(calls(notesPath)).toHaveLength(0);
+});
+
+it.each(["private", "public"])("gates Assess impact for an unlinked %s note", async (label) => {
+  window.history.replaceState(null, "", "/iq?note=17");
+  const staleness = { deltaBps: "45", summary: "Spread widened by 45 bps." };
+  H.mockFetch((input) =>
+    H.urlOf(input) === notePath
+      ? H.jsonReply({ ...publicDraft, mnpi_label: label, staleness })
+      : H.pendingResponse(),
+  );
+  render(<IqChat />);
+  expect(await screen.findByText(staleness.summary)).toBeVisible();
+  expect(button("Assess impact in note")).toHaveProperty("disabled", label === "private");
 });
 
 it("logs a notes list failure and retries from Published", async () => {
@@ -153,9 +178,14 @@ it("logs a notes list failure and retries from Published", async () => {
   expect(calls(notesPath)).toHaveLength(2);
 });
 
-it("keeps a directly opened draft through the first chat message", async () => {
-  window.history.replaceState(null, "", "/iq?note=17");
+it.each(["direct", "sidebar"])("keeps a %s draft after the first message", async (origin) => {
+  vi.stubGlobal("matchMedia", undefined);
+  if (origin === "direct") window.history.replaceState(null, "", "/iq?note=17");
   const { rerender } = openChat();
+  if (origin === "sidebar") {
+    const sidebar = screen.getByRole("navigation", { name: "Chat sessions" });
+    fireEvent.click(await within(sidebar).findByRole("button", { name: publicDraft.title }));
+  }
   await waitFor(() => {
     expect(calls(notePath)).toHaveLength(1);
   });

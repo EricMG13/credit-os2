@@ -135,6 +135,8 @@ def scan(
         note_created_at = _aware_timestamp(created_at)
         if note_created_at is not None:
             canonical = issuer.removeprefix("id:")
+            if not canonical:
+                continue
             issuer_by_note = notes[canonical]
             note_key = (note_id, note_created_at)
             if note_key not in issuer_by_note or issuer == canonical:

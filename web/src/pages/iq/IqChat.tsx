@@ -352,6 +352,7 @@ export function IqChat({
     };
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
+  const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
   const [queryNoteId, setQueryNoteId] = useState(() =>
     sessionId === undefined ? initialNoteId() : null,
   );
@@ -417,6 +418,7 @@ export function IqChat({
     if (!sessionId || sessionId !== justCreatedId) {
       const nextNoteId = sessionId === undefined ? initialNoteId() : null;
       const nextMode = nextNoteId === null ? "ask" : "note";
+      setSelectedNoteId(null);
       setQueryNoteId(nextNoteId);
       setNoteMode(nextMode);
       setVisitedModes(new Set([nextMode]));
@@ -506,12 +508,6 @@ export function IqChat({
   }
 
   const activeId = session?.id ?? sessionId;
-  const [prevActiveId, setPrevActiveId] = useState(activeId);
-  const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
-  if (activeId !== prevActiveId) {
-    setPrevActiveId(activeId);
-    setSelectedNoteId(null);
-  }
   const noteId = selectedNoteId ?? session?.ideaId ?? queryNoteId;
   const requestedNoteId = !readOnly && visitedModes.has("note") ? noteId : null;
   const noteResource = useResource(
@@ -522,8 +518,8 @@ export function IqChat({
     ),
   );
   const note = noteResource.value ?? undefined;
-  const isSessionNote = selectedNoteId === null || selectedNoteId === session?.ideaId;
-  const noteStaleness = (isSessionNote ? session?.staleness : undefined) ?? note?.staleness;
+  const isLinkedToSession = session?.ideaId != null && noteId === session.ideaId;
+  const noteStaleness = (isLinkedToSession ? session?.staleness : undefined) ?? note?.staleness;
   const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
   const confirmedWebLock = (session?.webLocked ?? false) || isPrivate;
   const webLocked = confirmedWebLock || attachmentRefresh;
@@ -531,32 +527,30 @@ export function IqChat({
   const fallback = !reason || /^\w+_\w+$/.test(reason) ? "Web search locked" : reason;
   const webLockReason = WEB_LOCK_MESSAGES.get(reason) ?? fallback;
   const scanLockReason = attachmentRefresh ? "Checking attachment scans" : null;
-  const publicNoteWebLocked = isSessionNote && note?.mnpi_label === "public" && confirmedWebLock;
+  const publicNoteWebLocked =
+    isLinkedToSession && note?.mnpi_label === "public" && confirmedWebLock;
   const cosEnabled = cosChoice ?? session?.cosDefault ?? true;
   const webEnabled = webChoice && !webLocked;
   const customSearch = !cosEnabled || webEnabled;
   if (confirmedWebLock && webChoice) setWebChoice(false);
-  const loadNotes = sidebarOpen || visitedModes.has("published");
+  const loadNotes = !readOnly && (sidebarOpen || visitedModes.has("published"));
   const { value: notesList, error: notesError, retry: retryNotes } = useResource(
     useCallback(
-      (signal: AbortSignal) =>
-        loadNotes ? notesApi.list(undefined, signal) : Promise.resolve(null),
+      (signal: AbortSignal) => loadNotes ? notesApi.list(undefined, signal) : Promise.resolve(null),
       [loadNotes],
     ),
   );
   useEffect(() => {
     if (notesError) console.warn("Failed to load Research Notes", notesError);
   }, [notesError]);
-  const sidebarNotes = useMemo(
-    () => {
-      if (readOnly) return undefined;
-      return notesList?.notes.map(({ id, title, status }) => ({ id, title, status }));
-    },
-    [notesList, readOnly],
-  );
+  const notes = notesList?.notes;
+  const sidebarNotes = useMemo(() => {
+    if (readOnly) return undefined;
+    return notes?.map(({ id, title, status }) => ({ id, title, status }));
+  }, [notes, readOnly]);
   const publishedNotes = useMemo(
-    () => notesList?.notes.filter((item) => item.status === "published"),
-    [notesList],
+    () => (readOnly ? undefined : notes?.filter((item) => item.status === "published")),
+    [notes, readOnly],
   );
   useLayoutEffect(() => {
     if (inspector?.focus) {
@@ -1433,6 +1427,7 @@ export function IqChat({
     setInspector({ basis: autoTab, tab });
   }
   function selectMode(mode: Key) {
+    if (noteMode === "note" && mode !== "note" && !readOnly) retryNotes();
     setNoteMode(mode);
     setVisitedModes((previous) => (previous.has(mode) ? previous : new Set([...previous, mode])));
   }
@@ -1769,7 +1764,7 @@ export function IqChat({
           activeId={activeId}
           session={session}
           notes={sidebarNotes}
-          activeNoteId={note?.id ?? noteId ?? null}
+          activeNoteId={note?.id ?? noteId}
           onSelectNote={(id) => {
             if (id !== noteId) setPromotion(null);
             setSelectedNoteId(id);
@@ -1940,7 +1935,9 @@ export function IqChat({
                       onPromotionApplied={clearPromotion}
                       staleness={noteStaleness ?? undefined}
                       onAssessImpact={
-                        isSessionNote || note?.mnpi_label === "public" ? assessImpact : undefined
+                        isLinkedToSession || note?.mnpi_label === "public"
+                          ? assessImpact
+                          : undefined
                       }
                     />
                     {noteResource.error && (

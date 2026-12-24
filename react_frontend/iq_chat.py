@@ -800,7 +800,8 @@ def _send_in_tx(
         display = body.text
         topic = body.topic_ids[0] if body.topic_ids else None
         prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
-    will_be_private = found.label == "private" or (private_pick and body.accept_private)
+    has_private = private_pick or any(pin.label != "public" for pin in pins)
+    will_be_private = found.label != "public" or (has_private and body.accept_private)
     effective_web = (
         body.web_enabled and not will_be_private and web_lock_reason(db, found.id) is None
     )
