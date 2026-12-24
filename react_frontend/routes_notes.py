@@ -590,6 +590,19 @@ def _notes_route(
     raise iq_routes._method_not_allowed("GET, PATCH")
 
 
+def _unconfigured_notes_reply(
+    handler: _SignalReplies, url: SplitResult, note_path: re.Match[str] | None
+) -> Reply:
+    if (
+        handler.command == "GET"
+        and note_path is None
+        and url.path == _NOTES
+        and url.query == "optional=1"
+    ):
+        return Reply(200, {"available": False})
+    return refuse(503, "notes_unavailable")
+
+
 def _note_request(
     handler: _SignalReplies,
     url: SplitResult,
@@ -597,12 +610,14 @@ def _note_request(
     note_path: re.Match[str] | None,
     policy: PublicationPolicy | None = None,
 ) -> None:
-    signed_in = handler.auth_routes is not None and handler.local_user_id is None
-    actor = _actor(handler.account if signed_in else None)
+    authenticated = handler.auth_routes is not None or handler.local_user_id is not None
+    actor = _actor(handler.account if authenticated else None)
     configured = routes.host_private_dir or handler._service.scheduler.settings.host_private_dir
     if url.path == _EVIDENCE:
         if handler.command != "POST":
             raise iq_routes._method_not_allowed("POST")
+        if handler.local_user_id is not None and configured is None:
+            raise refuse(503, "notes_unavailable")
         result = handle_evidence_check_post(
             actor, layout=handler._layout, host_private_dir=configured, payload=_payload(handler)
         )
@@ -612,7 +627,7 @@ def _note_request(
     if not isinstance(routes.iq, iq_routes.Deps):
         raise refuse(409, "iq_unavailable")
     if configured is None:
-        raise refuse(503, "notes_unavailable")
+        raise _unconfigured_notes_reply(handler, url, note_path)
     ro = handler.command == "GET"
     root = handler._layout.root
     try:

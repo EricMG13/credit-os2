@@ -241,12 +241,15 @@ def withdraw(iq_db: sqlite3.Connection, idea_id: int, *, actor_id: int, now: dat
 def _entitlement(
     host_db: sqlite3.Connection, issuer_id: str, actor_id: int
 ) -> DealEntitlementDto | None:
+    canonical = issuer_id.removeprefix("id:")
     row = host_db.execute(
         """SELECT issuer_id, user_id, clearance, granted_by, updated_at FROM deal_entitlements
-           WHERE issuer_id = ? AND user_id = ?""",
-        (issuer_id, actor_id),
+           WHERE issuer_id IN (?, ?) AND user_id = ?
+           ORDER BY CASE WHEN issuer_id = ? THEN 0 ELSE 1 END
+           LIMIT 1""",
+        (canonical, f"id:{canonical}", actor_id, canonical),
     ).fetchone()
-    return None if row is None else DealEntitlementDto(*row)
+    return None if row is None else DealEntitlementDto(canonical, *row[1:])
 
 
 def _can_read(
@@ -254,18 +257,19 @@ def _can_read(
 ) -> bool:
     if note.mnpi_label == "public":
         return True
-    return all(
-        can_read_private(
+    for issuer in version.issuers:
+        canonical = issuer.removeprefix("id:")
+        if not can_read_private(
             mnpi_label=note.mnpi_label,
-            issuer_id=issuer,
+            issuer_id=canonical,
             owner_id=note.owner_id,
             actor_id=actor_id,
             entitlement=(
                 None if actor_id == note.owner_id else _entitlement(host_db, issuer, actor_id)
             ),
-        )
-        for issuer in version.issuers
-    )
+        ):
+            return False
+    return True
 
 
 def _live_hit(

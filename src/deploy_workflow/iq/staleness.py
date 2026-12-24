@@ -45,13 +45,14 @@ _LICENSED_STORIES = """
       AND i.library_key IN (SELECT value FROM json_each(?))
     ORDER BY s.id, i.library_key
 """
+# The same event may already exist under either issuer alias.
 _INSERT_EVENT = """
     INSERT INTO stale_note_events
         (note_id, issuer_id, trigger_kind, source_ref, delta_bps, detected_at)
     SELECT :note_id, :issuer, 'signal', :source, :delta, :at
     WHERE NOT EXISTS (
         SELECT 1 FROM stale_note_events
-        WHERE note_id = :note_id AND issuer_id = :issuer
+        WHERE note_id = :note_id AND issuer_id IN (:bare, 'id:' || :bare)
           AND trigger_kind = 'signal' AND source_ref = :source
     )
 """
@@ -94,25 +95,28 @@ def _aware_timestamp(value: object) -> datetime | None:
 
 def _events(
     signal_db: sqlite3.Connection,
-    notes: dict[str, list[tuple[int, datetime]]],
+    notes: dict[str, dict[tuple[int, datetime], str]],
     threshold: Decimal,
     at: str,
 ) -> Iterator[dict[str, str | float]]:
     store_id = ai_ledger.store_id(signal_db)
-    stories = signal_db.execute(_LICENSED_STORIES, (json.dumps(list(notes)),))
+    keys = [key for canonical in notes for key in (canonical, f"id:{canonical}")]
+    stories = signal_db.execute(_LICENSED_STORIES, (json.dumps(keys),))
     for story_id, issuer, summary, published_at in stories:
+        canonical = issuer.removeprefix("id:")
         story_at = _aware_timestamp(published_at)
         if story_at is None:
             continue
         delta = _spread_delta(summary)
         if delta is None or delta.copy_abs() <= threshold:
             continue
-        for note_id, note_created_at in notes[issuer]:
+        for (note_id, note_created_at), note_issuer in notes.get(canonical, {}).items():
             if story_at < note_created_at:
                 continue
             yield {
                 "note_id": str(note_id),
-                "issuer": issuer,
+                "issuer": note_issuer,
+                "bare": canonical,
                 "source": f"signal:{store_id}:{story_id}",
                 "delta": float(delta),
                 "at": at,
@@ -126,11 +130,17 @@ def scan(
     if iq_db.in_transaction or host_db.in_transaction:
         raise ValueError("Signal staleness scan requires idle IQ and host connections")
     at = utc_text(now)
-    notes: dict[str, list[tuple[int, datetime]]] = defaultdict(list)
+    notes: dict[str, dict[tuple[int, datetime], str]] = defaultdict(dict)
     for note_id, issuer, created_at in iq_db.execute(_PUBLISHED_ISSUERS):
         note_created_at = _aware_timestamp(created_at)
         if note_created_at is not None:
-            notes[issuer].append((note_id, note_created_at))
+            canonical = issuer.removeprefix("id:")
+            if not canonical:
+                continue
+            issuer_by_note = notes[canonical]
+            note_key = (note_id, note_created_at)
+            if note_key not in issuer_by_note or issuer == canonical:
+                issuer_by_note[note_key] = issuer
     if not notes:
         return
 
