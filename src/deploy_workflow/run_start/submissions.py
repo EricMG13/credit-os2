@@ -80,6 +80,7 @@ from deploy_workflow.intel.news_pack import (
 )
 from deploy_workflow.intel.sanitize import QuarantineError
 from deploy_workflow.intel.windows import DateWindow
+from deploy_workflow.library_index import json_object, read_pinned
 from deploy_workflow.model import budget, run_lock
 from deploy_workflow.model.handoff import (
     WEB_LOOKUP_MODULES,
@@ -2960,6 +2961,7 @@ class _ResumeDigestInput:
     prior_handoffs: tuple[tuple[str, str], ...] = ()
     preset_modules: tuple[str, ...] | None = None
     resume_hybrid: cpos_launch.ResumeHybridPin | None = None
+    resume_trust: tuple[str, ...] | None = None
 
 
 def _resume_digest(data: _ResumeDigestInput) -> str:
@@ -2996,6 +2998,8 @@ def _resume_digest(data: _ResumeDigestInput) -> str:
         payload["preset_modules"] = list(data.preset_modules)
     if data.resume_hybrid is not None:
         payload["cp5_hybrid"] = data.resume_hybrid
+    if data.resume_trust is not None:
+        payload["trust_prompts"] = data.resume_trust
     text = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return _sha256_bytes(text.encode("ascii"))
 
@@ -3213,6 +3217,7 @@ def _build_resume_plan(
             prior_handoffs=prior_handoffs,
             preset_modules=old_record.preset_modules,
             resume_hybrid=resume_hybrid,
+            resume_trust=cpos_launch.retained_trust_prompts(prepared.directory, prepared.plan),
         )
     )
     return ResumePlan(
@@ -3709,6 +3714,7 @@ class StagedResumeApproval:
     digest: str
     legacy_signal_origins: dict[str, LegacySignalOrigin]
     resume_hybrid: cpos_launch.ResumeHybridPin | None
+    resume_trust: tuple[str, ...]
 
 
 def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) -> str:
@@ -3736,11 +3742,10 @@ def _staged_signal_origins(
     return origins
 
 
-def _predecessor_resume_pin(layout: Layout, record: runs.Record) -> cpos_launch.ResumeHybridPin:
+def _predecessor_resume_pin(
+    parent: Path, plan: cpos.HandoffPlan, retained_modules: tuple[str, ...]
+) -> cpos_launch.ResumeHybridPin:
     """Recover the older approval only from agreeing parent records and staged audit receipts."""
-    parent = layout.runs / record.resumed_from
-    _require_plain_dir(parent, "earlier run folder")
-    plan = _read_old_plan(parent)
     hybrid, mode = plan.cp5_hybrid, plan.cp5_hybrid_mode
     identity = json.loads(_read_regular_bytes(parent / "identity.json"))
     if not isinstance(identity, dict) or (
@@ -3749,15 +3754,58 @@ def _predecessor_resume_pin(layout: Layout, record: runs.Record) -> cpos_launch.
         or mode == "layer"
         or any(
             is_layer_audit_id(module) or (not hybrid and is_audit_id(module))
-            for module in record.retained_modules
+            for module in retained_modules
         )
     ):
         raise Refused("The earlier run's CP-5 contract does not match its approved audit records.")
     return hybrid, mode
 
 
+def _verify_legacy_resume_trust(
+    plan: cpos.HandoffPlan, accepted: tuple[AcceptedHandoff, ...]
+) -> None:
+    # Earlier digests bind the accepted request bytes. The parent manifest used to
+    # recover their authority scope must agree with the instructions in those receipts.
+    for handoff in accepted:
+        if handoff.module_id not in {"CP-0", "CP-5"}:
+            continue
+        name = "1.request.json"
+        request = json_object(read_pinned(handoff.folder, name, handoff.request_sha256), name)
+        instructions = request.get("instructions")
+        pin = plan.instructions.get(handoff.module_id)
+        if (
+            not isinstance(instructions, str)
+            or pin is None
+            or _sha256_bytes(instructions.encode("utf-8")) != pin.sha256
+        ):
+            raise Refused("The earlier run's authority instructions differ from the staged request.")
+
+
+def _staged_resume_prompt_pins(
+    layout: Layout,
+    record: runs.Record,
+    data: _ResumeDigestInput,
+    accepted: tuple[AcceptedHandoff, ...],
+    origins: dict[str, LegacySignalOrigin],
+) -> StagedResumeApproval:
+    """Recover prompt scope from the predecessor named in the staged approval."""
+    parent = layout.runs / record.resumed_from
+    _require_plain_dir(parent, "earlier run folder")
+    plan = _read_old_plan(parent)
+    trust = cpos_launch.retained_trust_prompts(parent, plan)
+    digest = _resume_digest(data)
+    if digest == record.digest:
+        _verify_legacy_resume_trust(plan, accepted)
+    else:
+        digest = _resume_digest(replace(data, resume_trust=trust))
+    hybrid = data.resume_hybrid
+    if hybrid is None and digest == record.digest:
+        hybrid = _predecessor_resume_pin(parent, plan, record.retained_modules)
+    return StagedResumeApproval(digest, origins, hybrid, trust)
+
+
 def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> StagedResumeApproval:
-    """Verify staged inputs and retain the origin of each legacy attempt bound by the digest."""
+    """Verify staged inputs, legacy attempt origins and the approved prompt scope."""
     _require_run_id(record.id)
     if (
         not record.resumed_from
@@ -3800,8 +3848,9 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
     live_web_files = _read_staged_live_web(run_dir)
     ref_files = _ref_portfolio_files(layout, record.id)
     prior_handoffs = _staged_prior_handoffs(layout, record, ctx)
-    resume_hybrid = cpos_launch.read_resume_hybrid(run_dir)
-    digest = _resume_digest(
+    return _staged_resume_prompt_pins(
+        layout,
+        record,
         _ResumeDigestInput(
             resumed_from=record.resumed_from,
             context_sha256=_sha256_bytes(context_raw),
@@ -3819,12 +3868,11 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
             reference_portfolio_files=ref_files,
             prior_handoffs=prior_handoffs,
             preset_modules=record.preset_modules,
-            resume_hybrid=resume_hybrid,
-        )
+            resume_hybrid=cpos_launch.read_resume_hybrid(run_dir),
+        ),
+        accepted,
+        origins,
     )
-    if resume_hybrid is None and digest == record.digest:
-        resume_hybrid = _predecessor_resume_pin(layout, record)
-    return StagedResumeApproval(digest, origins, resume_hybrid)
 
 
 _MAX_RUN_LOCAL_COUNT = 50

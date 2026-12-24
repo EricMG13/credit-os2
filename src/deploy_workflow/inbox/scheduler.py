@@ -1262,6 +1262,7 @@ class Scheduler:
                     approved_resume.legacy_signal_origins if approved_resume else None
                 ),
                 resume_hybrid=approved_resume.resume_hybrid if approved_resume else None,
+                resume_trust=approved_resume.resume_trust if approved_resume else None,
             )
         except (OSError, ValueError, TypeError) as error:
             # Documented fail-open: one record that cannot be turned into a command or started (a

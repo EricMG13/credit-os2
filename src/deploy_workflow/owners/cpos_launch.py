@@ -1768,9 +1768,12 @@ def retained_trust_prompts(directory: Path, plan: HandoffPlan) -> tuple[str, ...
 def _active_trust_prompts(
     directory: Path, held: HandoffPlan | None, resume_trust: tuple[str, ...] | None
 ) -> tuple[str, ...]:
-    if resume_trust is not None:
-        return resume_trust
-    return retained_trust_prompts(directory, held) if held is not None else tuple(_TRUST_PROMPTS)
+    if held is None:
+        return tuple(_TRUST_PROMPTS) if resume_trust is None else resume_trust
+    retained = retained_trust_prompts(directory, held)
+    if resume_trust is not None and retained != resume_trust:
+        raise LaunchRefused("existing run manifest differs from the approved authority scope")
+    return retained
 
 
 def _identity_agrees(directory: Path, held: HandoffPlan) -> bool:
@@ -2261,6 +2264,7 @@ def pin_rv_history_for_plan(
 ResumeHybridPin = tuple[bool, HybridMode | None]
 RESUME_HYBRID_PIN = "resume-cp5-hybrid.json"
 RESUME_HYBRID_VARIABLE = "DEPLOY_WORKFLOW_RESUME_CP5_HYBRID"
+RESUME_TRUST_VARIABLE = "DEPLOY_WORKFLOW_RESUME_TRUST"
 
 
 def prepare(  # noqa: PLR0913 - one keyword per run setting
@@ -2316,8 +2320,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     other cap is refused. A preset defaults to its pathway cap and uses ``high_modules``
     for hybrid pricing.
 
-    ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
-    scheduler's verified resume approval at launch.
+    ``resume_hybrid`` and ``resume_trust`` come from the validated earlier manifest for preview,
+    or from the scheduler's verified resume approval at launch.
 
     ``pinned_pdfs`` and ``unpinned_pdfs`` preserve the earlier PDF text pins during Resume preview.
 
@@ -2671,14 +2675,28 @@ def _validate_resume_hybrid(pin: ResumeHybridPin) -> ResumeHybridPin:
     return pin
 
 
-def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
-    raw = os.environ.pop(RESUME_HYBRID_VARIABLE, None)
+def _launch_resume_pin[T](
+    out: Path | None, variable: str, wire: TypeAdapter[tuple[str, T]]
+) -> T | None:
+    raw = os.environ.pop(variable, None)
     if raw is None:
         return None
-    approved_out, pin = TypeAdapter(tuple[str, ResumeHybridPin]).validate_json(raw, strict=True)
+    approved_out, pin = wire.validate_json(raw, strict=True)
     if out is None or out.expanduser().resolve() != Path(approved_out):
         raise LaunchRefused("resume approval belongs to another run folder")
-    return _validate_resume_hybrid(pin)
+    return pin
+
+
+def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
+    pin = _launch_resume_pin(out, RESUME_HYBRID_VARIABLE, TypeAdapter(tuple[str, ResumeHybridPin]))
+    return None if pin is None else _validate_resume_hybrid(pin)
+
+
+def _launch_resume_trust(out: Path | None) -> tuple[str, ...] | None:
+    pin = _launch_resume_pin(out, RESUME_TRUST_VARIABLE, TypeAdapter(tuple[str, tuple[str, ...]]))
+    if pin is not None and pin != tuple(module for module in _TRUST_PROMPTS if module in pin):
+        raise LaunchRefused("invalid resume authority scope")
+    return pin
 
 
 def _hybrid_pin(
@@ -4990,6 +5008,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             web_lookup=args.web_lookup,
             signal_root=args.signal_root,
             resume_hybrid=_launch_resume_hybrid(args.out) if args.live else None,
+            resume_trust=_launch_resume_trust(args.out) if args.live else None,
         )
         efforts = _planned_efforts(args, prepared)
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
