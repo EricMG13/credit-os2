@@ -2081,7 +2081,17 @@ _CLAUDE_SETTINGS = {
     "fastMode": False,
     "autoMemoryEnabled": False,
 }
-_CLAUDE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME", "SHELL", "CLAUDE_CONFIG_DIR")
+_CLAUDE_ENV = (
+    "HOME",
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "CLAUDE_CONFIG_DIR",
+)
 _CLAUDE_MAX_FRAME = 2 * 1024 * 1024
 
 
@@ -2091,12 +2101,34 @@ class ClaudeRefused(ValueError):
 
 def _claude_argv(model: str, effort: str) -> list[str]:
     return [
-        "claude", "--print", "--input-format", "stream-json", "--output-format", "stream-json",
-        "--verbose", "--no-session-persistence", "--restricted", "--no-chrome",
-        "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "",
-        "--disable-slash-commands", "--setting-sources", "", "--permission-mode", "dontAsk",
-        "--max-turns", "1", "--settings", json.dumps(_CLAUDE_SETTINGS),
-        "--model", model, "--effort", effort,
+        "claude",
+        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--restricted",
+        "--no-chrome",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--tools",
+        "",
+        "--disable-slash-commands",
+        "--setting-sources",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--max-turns",
+        "1",
+        "--settings",
+        json.dumps(_CLAUDE_SETTINGS),
+        "--model",
+        model,
+        "--effort",
+        effort,
     ]
 
 
@@ -2154,7 +2186,9 @@ class _ClaudeStream:
         rpc_send(self.process, payload, self.deadline)
 
     def control(self, subtype: str) -> dict[str, Any]:
-        self.send({"type": "control_request", "request_id": subtype, "request": {"subtype": subtype}})
+        self.send(
+            {"type": "control_request", "request_id": subtype, "request": {"subtype": subtype}}
+        )
         message = self.read()
         reply = message.get("response", {})
         data = reply.get("response")
@@ -2179,7 +2213,9 @@ def _claude_applied(stream: _ClaudeStream, model: str, effort: str) -> None:
         or effective.get("fallbackModel") is not None
         or any(effective.get(key) is not value for key, value in _CLAUDE_SETTINGS.items())
     ):
-        raise ClaudeRefused("Claude applied model, effort or review settings differ from the request")
+        raise ClaudeRefused(
+            "Claude applied model, effort or review settings differ from the request"
+        )
 
 
 def _claude_attest(stream: _ClaudeStream, model: str, effort: str) -> dict[str, Any]:
@@ -2228,8 +2264,12 @@ def _claude_verify_turn(message: dict[str, Any], model: str, effort: str) -> str
 
 
 def _claude_token_counts(usage: dict[str, Any]) -> dict[str, int]:
-    counters = ("input_tokens", "output_tokens", "cache_read_input_tokens",
-                "cache_creation_input_tokens")
+    counters = (
+        "input_tokens",
+        "output_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    )
     return {key: usage[key] for key in counters if type(usage.get(key)) is int and usage[key] >= 0}
 
 
@@ -2255,7 +2295,16 @@ def _claude_result(stream: _ClaudeStream, model: str, effort: str) -> dict[str, 
     ):
         raise ClaudeRefused("Claude did not return a successful attested review")
     usage = message.get("usage", {})
-    return {"final_text": text, "usage": _claude_token_counts(usage)}
+    if usage.get("speed") != "standard" or usage.get("service_tier") != "standard":
+        raise ClaudeRefused("Claude inference did not report standard speed and service tier")
+    return {
+        "final_text": text,
+        "usage": {
+            **_claude_token_counts(usage),
+            "speed": usage["speed"],
+            "service_tier": usage["service_tier"],
+        },
+    }
 
 
 def _claude_exchange(
@@ -2268,16 +2317,24 @@ def _claude_exchange(
     model, effort = route["model"], route["effort"]
     usage = _claude_attest(stream, model, effort)
     evidence.update(
-        model=model, effort=effort, model_provider="anthropic", account_type="subscription",
-        observed_service_tier="default", subscription_check={"usage_percent": usage},
+        model=model,
+        effort=effort,
+        model_provider="anthropic",
+        account_type="subscription",
+        observed_service_tier="default",
+        subscription_check={"usage_percent": usage},
     )
     if any(percent > 90 for percent in usage.values()):
         raise ClaudeRefused("Claude subscription usage is below the dispatch threshold")
     before_prompt()
-    stream.send({
-        "type": "user", "message": {"role": "user", "content": context.prompt},
-        "parent_tool_use_id": None, "session_id": "",
-    })
+    stream.send(
+        {
+            "type": "user",
+            "message": {"role": "user", "content": context.prompt},
+            "parent_tool_use_id": None,
+            "session_id": "",
+        }
+    )
     return _claude_result(stream, model, effort)
 
 
@@ -2292,8 +2349,12 @@ def _run_claude_process(
     with _outside_dir(context.cwd) as cwd:
         _verify_claude_subscription(cwd, env, deadline)
         process = _spawn(
-            _claude_argv(route["model"], route["effort"]), cwd,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+            _claude_argv(route["model"], route["effort"]),
+            cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
         )
         try:
             evidence["process_reaped"] = False

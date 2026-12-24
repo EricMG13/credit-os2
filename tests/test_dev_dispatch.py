@@ -3095,14 +3095,16 @@ def _write_claude_fixture(tmp_path, scenario):
         " content=[])))\n"
         "send(dict(type='result', subtype='success', is_error=False, fast_mode_state='off',"
         " result='Independent review', session_id='s',"
-        " modelUsage={'claude-opus-5-5': {}}, usage={'input_tokens': 1}))\n"
+        " modelUsage={'claude-opus-5-5': {}}, usage=dict(input_tokens=1,"
+        " speed='fast' if scenario == 'fast-turn' else 'standard', service_tier='standard')))\n"
     )
     cli.chmod(0o755)
     return marker
 
 
 def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path):
-    case = gemini_case({"model": "claude-opus-5-5", "effort": "high"}, client="claude")
+    route = {"model": "claude-opus-5-5", "effort": "high"}
+    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
     marker = _write_claude_fixture(tmp_path, "success")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-not-a-credential")
     monkeypatch.setenv("GITHUB_TOKEN", "fixture-not-a-credential")
@@ -3114,6 +3116,7 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
     assert output["observed_effort"] == "high"
     assert output["observed_service_tier"] == "default"
     assert output["final_text"] == "Independent review"
+    assert output["usage"]["speed"] == "standard"
     with sqlite3.connect(case.db) as db:
         result = db.execute("SELECT result FROM events WHERE id='observed:a1'").fetchone()
         assert result is not None
@@ -3121,13 +3124,16 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
         assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)
 
 
-@pytest.mark.parametrize("scenario", ["missing-effort", "fast", "credits", "reroute"])
+@pytest.mark.parametrize(
+    "scenario", ["missing-effort", "fast", "credits", "reroute", "fast-turn"]
+)
 def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_path, scenario):
-    case = gemini_case({"model": "claude-opus-5-5", "effort": "high"}, client="claude")
+    route = {"model": "claude-opus-5-5", "effort": "high"}
+    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
     marker = _write_claude_fixture(tmp_path, scenario)
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 125, err
-    assert marker.exists() is (scenario == "reroute")
+    assert marker.exists() is (scenario in {"reroute", "fast-turn"})
     assert json.loads(case.stdout)["final_text"] == ""
     with sqlite3.connect(case.db) as db:
         assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)
