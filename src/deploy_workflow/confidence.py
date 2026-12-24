@@ -379,6 +379,18 @@ STAGE_NOT_YET_DUE: Mapping[DealStage, tuple[str, ...]] = {
 }
 
 
+def stage_evidence_checklist(deal_stage: DealStage) -> dict[str, str]:
+    """The v1 wire IDs and names of the documents due at this stage, core first."""
+    return {
+        f"{group}_{position}": name
+        for group, names in (
+            ("core", STAGE_DUE_CORE[deal_stage]),
+            ("supporting", STAGE_DUE_SUPPORTING[deal_stage]),
+        )
+        for position, name in enumerate(names, 1)
+    }
+
+
 class _EvidenceDocuments(TypedDict, total=False):
     """Document names the host can supply alongside aggregate counts."""
 
@@ -501,7 +513,11 @@ def grounding_axis(
 
 
 def readiness_axis(
-    evidence: EvidenceAxisDto, grounding: GroundingAxisDto, blockers: Sequence[ReadinessBlocker]
+    evidence: EvidenceAxisDto | None,
+    grounding: GroundingAxisDto,
+    blockers: Sequence[ReadinessBlocker],
+    *,
+    blockers_complete: bool = True,
 ) -> ReadinessAxisDto:
     """Combine the two axes and the full set of module-written blockers."""
     deduped = deduplicate_readiness_blockers(blockers)
@@ -509,7 +525,9 @@ def readiness_axis(
     conditional_count = len(deduped) - blocking_count
     band: ReadinessBand
     if (
-        grounding.band in {"Unusable", "Weak", "Not Assessed"}
+        evidence is None
+        or not blockers_complete
+        or grounding.band in {"Unusable", "Weak", "Not Assessed"}
         or blocking_count >= 1
         or (evidence.band == "Sparse" and not evidence.solvency_core_ok)
     ):
@@ -552,11 +570,12 @@ def _rollup_grounding(module_groundings: Iterable[GroundingAxisDto]) -> Groundin
 
 
 def rollup_trust_strip(
-    evidence: EvidenceAxisDto,
+    evidence: EvidenceAxisDto | None,
     module_groundings: Iterable[GroundingAxisDto],
     blockers: Sequence[ReadinessBlocker] | None,
     *,
     legacy_archive: bool = False,
+    blockers_complete: bool = True,
 ) -> TrustStripDto:
     """Roll up module grounding and blockers against the host's run-wide evidence check.
 
@@ -564,7 +583,9 @@ def rollup_trust_strip(
     host had to map the deal stage from historical fields.
     """
     grounding = _rollup_grounding(module_groundings)
-    readiness = readiness_axis(evidence, grounding, blockers if blockers is not None else ())
+    readiness = readiness_axis(
+        evidence, grounding, blockers or (), blockers_complete=blockers_complete
+    )
     return TrustStripDto(
         SCHEMA_VERSION, evidence, grounding, readiness, legacy_archive or blockers is None
     )

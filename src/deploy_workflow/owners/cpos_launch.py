@@ -282,6 +282,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     DATA_PASSAGE,
     DEEP_DEBATE_BLOCK,
     FORECAST_BLOCK,
+    GROUNDING_REVIEW_BLOCK,
     H2_RULE,
     LAYER1_FORECAST_BLOCK,
     LAYER1_FORECAST_CHECK_PIN,
@@ -310,6 +311,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     _selector,
     cp2_scorecard_block,
     cp2a_pinned_block,
+    document_coverage_block,
     readiness_blockers_block,
     scoped_cp2_scorecard_block,
     voice_rules,
@@ -1713,6 +1715,16 @@ def _held_manifest(directory: Path) -> HandoffPlan | None:
         return None
 
 
+def _trust_authority_requested(
+    directory: Path, held: HandoffPlan | None, module: str, field: str
+) -> bool:
+    """Add the authority to fresh requests, and preserve the staged choice on resume."""
+    if held is None:
+        return True
+    pin = held.instructions.get(module)
+    return pin is not None and f"`{field}`".encode() in read_pinned(directory, pin.path, pin.sha256)
+
+
 def _identity_agrees(directory: Path, held: HandoffPlan) -> bool:
     name = "identity.json"
     if not os.path.lexists(directory / name):
@@ -2805,6 +2817,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
     )
+    trust_prompts = bool(texts) and settings.run.run_type in {"primary", "secondary"}
     for module, block, wanted in (
         ("CP-2G", FORECAST_BLOCK, forecast),
         ("CP-1", PERIOD_TABLE_BLOCK, forecast),
@@ -2812,8 +2825,18 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", CP1_CHECK_BLOCK, True),
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
+        (
+            "CP-0",
+            document_coverage_block(effective_deal_stage(settings.run)),
+            trust_prompts and _trust_authority_requested(directory, held, "CP-0", "document_coverage"),
+        ),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
         ("CP-5", scope_note, True),
+        (
+            "CP-5",
+            GROUNDING_REVIEW_BLOCK,
+            trust_prompts and _trust_authority_requested(directory, held, "CP-5", "grounding_review"),
+        ),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
