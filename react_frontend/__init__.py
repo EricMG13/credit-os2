@@ -411,10 +411,10 @@ class _SignalReplies(service.Handler):
         self.account = None
         parsed = super().parse_request()
         routes = self._routes
-        if parsed and routes is not None and not hasattr(self, f"do_{self.command}"):
-            if _account_api(self._safe_request_target(self.path)):
-                self.serve_request(lambda url: _admin_api_request(self, url, routes))
-                return False
+        admin = parsed and _account_api(self._safe_request_target(self.path))
+        if admin and routes is not None and not hasattr(self, f"do_{self.command}"):
+            self.serve_request(lambda url: _admin_api_request(self, url, routes))
+            return False
         return parsed
 
     def draft_actor(self) -> DraftActor | None:
