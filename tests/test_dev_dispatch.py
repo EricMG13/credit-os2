@@ -3141,7 +3141,9 @@ _CLAUDE_BAD_TURNS = ("reroute", "fast-turn", "missing-assistant", "contradictory
 
 @pytest.mark.parametrize(
     "scenario",
-    _CLAUDE_REVIEWS + _CLAUDE_ACCOUNT_REFUSALS + _CLAUDE_BAD_TURNS
+    _CLAUDE_REVIEWS
+    + _CLAUDE_ACCOUNT_REFUSALS
+    + _CLAUDE_BAD_TURNS
     + ("missing-effort", "fast", "wrong-account", "auth-key", "exit-early")
     + ("credits", "unknown-credits", "low-quota", "bad-utilization"),
 )

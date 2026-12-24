@@ -1153,7 +1153,7 @@ def _has_remote_exit_event(db: sqlite3.Connection, run: str, attempt: str) -> bo
 
 
 def remote_termination_block(db: sqlite3.Connection, run: str, attempt: str) -> str | None:
-    """Keep remote and Claude reservations until exit and billing are resolved."""
+    """Keep a Codespace reservation until there is positive remote exit evidence."""
     environment = _attempt_environment(db, run, attempt)
     if environment is None:
         return "attempt has invalid route evidence; cannot determine execution environment"
