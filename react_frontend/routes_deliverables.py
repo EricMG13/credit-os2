@@ -19,6 +19,7 @@ from urllib.parse import SplitResult, parse_qs, unquote
 from deploy_vii.live.schema import payload_document
 from deploy_workflow import credit_snapshot_html, http_base, library_index
 from deploy_workflow.accounts import entitlements, store
+from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import service
@@ -376,7 +377,7 @@ def _visible_scope(
         record.update(_report_metadata(workspace, record, key))
         record.pop("trust_inputs", None)
         record.pop("valuation_inputs", None)
-        record.pop(library.ANALYSIS_APPLICABLE, None)
+        record.pop(ANALYSIS_APPLICABLE, None)
         if not record["publicationVerified"]:
             record.pop("actionTreatment", None)
     if not show_costs:

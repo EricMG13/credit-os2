@@ -25,10 +25,10 @@ from urllib.parse import quote
 from zipimport import zipimporter
 
 from deploy_workflow import confidence, credit_snapshot, http_base, library_index, recommendation
-from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE
 from deploy_workflow.accounts import entitlements, store
 from deploy_workflow.accounts.store import PROFILE_TYPES
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import install
