@@ -3778,7 +3778,9 @@ def _verify_legacy_resume_trust(
             or pin is None
             or _sha256_bytes(instructions.encode("utf-8")) != pin.sha256
         ):
-            raise Refused("The earlier run's authority instructions differ from the staged request.")
+            raise Refused(
+                "The earlier run's authority instructions differ from the staged request."
+            )
 
 
 def _staged_resume_prompt_pins(
