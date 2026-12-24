@@ -2162,8 +2162,9 @@ def _claude_profile(alternate: Path | None) -> Path:
 
 def _claude_env(config_dir: Path) -> dict[str, str]:
     env = {key: os.environ[key] for key in _CLAUDE_ENV if key in os.environ}
+    if config_dir.name != ".claude":
+        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     env.update(
-        CLAUDE_CONFIG_DIR=str(config_dir),
         CLAUDE_CODE_DISABLE_FAST_MODE="1",
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
         CLAUDE_CODE_DISABLE_FILE_MENTIONS="1",

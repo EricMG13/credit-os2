@@ -3066,6 +3066,7 @@ def _claude_dispatch_case(gemini_case, tmp_path, scenario, **scope):
         f"scenario = {scenario!r}\n"
         "assert not {'ANTHROPIC_API_KEY', 'GITHUB_TOKEN'}.intersection(os.environ)\n"
         "model = 'claude-opus-5-5'\n"
+        "if scenario == 'primary': assert 'CLAUDE_CONFIG_DIR' not in os.environ\n"
         "profile = Path(os.environ.get('CLAUDE_CONFIG_DIR', '.claude')).name\n"
         "if scenario.startswith('alternate-'): assert profile == '.claude-' + scenario[-1]\n"
         "email = profile + '@example.test'\n"
