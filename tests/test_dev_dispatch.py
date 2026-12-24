@@ -3164,5 +3164,6 @@ def test_claude_unconfirmed_exit_stays_active(gemini_case, monkeypatch, capsys, 
     assert "attempt remains active" in err
     assert case.stdout == ""
     with closing_db(case.db) as db:
+        db.row_factory = sqlite3.Row
         dev_ledger.recover_run(db, Namespace(run="run"))
-        assert db.execute("SELECT state FROM attempts").fetchone() == ("active",)
+        assert db.execute("SELECT state FROM attempts").fetchone()[0] == "active"
