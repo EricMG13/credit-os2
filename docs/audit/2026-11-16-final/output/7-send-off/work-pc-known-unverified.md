@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 ### Remaining verification for this audit
 
 - **Windows and the work PC.** Run the locked software and the native file

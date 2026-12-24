@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # Coverage checklist
 
 Used by the [go-live prompt](../WORK-PC-GO-LIVE-PROMPT.md). Each row is an outcome to prove and a

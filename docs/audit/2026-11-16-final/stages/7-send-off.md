@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # Stage 7: Send-off
 
 The lead runs it on `audit/final-repairs`, after merging the sweep's pull request. Proves the final tree, finishes the work-PC

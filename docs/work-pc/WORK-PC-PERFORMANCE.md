@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # Work-PC Performance Optimisations (Shared-Drive Release and HTTP Serving)
 
 This guide complements the [go-live prompt](WORK-PC-GO-LIVE-PROMPT.md) and the

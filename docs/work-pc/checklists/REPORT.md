@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # Report checklist: a case from intake to publication
 
 Used by the [go-live prompt](../WORK-PC-GO-LIVE-PROMPT.md). Covers Run Start, CP-OS, Copilot,

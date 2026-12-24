@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # First-time setup on the work PC (draft)
 
 Stage 7 of the final audit finishes this file and saves it as

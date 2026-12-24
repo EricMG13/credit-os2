@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # First-time setup on the work PC
 
 Give this prompt to the coding assistant that will set up the application

@@ -39,7 +39,7 @@ Run in order. Stages 0 to 4 change nothing outside `output/`. Stage 5 is the fir
 | 4 | [`stages/4-consolidate.md`](stages/4-consolidate.md) | One register, verified and ruled on | No |
 | 5 | [`stages/5-repair.md`](stages/5-repair.md) | Repairs, test first | Yes |
 | 6 | [`stages/6-sweep.md`](stages/6-sweep.md) | Refactoring and optimisation sweep, dead code and duplication | Yes |
-| 7 | [`stages/7-send-off.md`](stages/7-send-off.md) | Final gates and the work-PC initialisation prompt | Docs only |
+| 7 | [`stages/7-send-off.md`](stages/7-send-off.md) | Archived final gates and work-PC initialisation prompt (retired) | Docs only |
 
 ## Sections (stage 2 runs one agent per row)
 

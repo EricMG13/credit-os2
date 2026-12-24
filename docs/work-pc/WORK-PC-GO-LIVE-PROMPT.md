@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # Take Credit OS 2 from development to live on the work PC
 
 Paste everything below the line into VS Code Copilot (Fusion) on the work PC. Give it this file

@@ -1,3 +1,16 @@
+# Work PC archive
+
+The work PC already runs an adapted earlier release. The setup prompts, checklists,
+design notes, baselines and numbered change packs here are historical. Their paths
+are preserved for existing references and tooling. Do not replay this procedure.
+
+Use the [two read-only Copilot prompts](https://github.com/EricMG13/work-pc-compatibility)
+to check workplace policy and document the working copy before assessing a new release.
+The earlier installation establishes neither approval nor compatibility with a later release.
+
+<details>
+<summary>Archived change-pack instructions</summary>
+
 # Work-PC change packs
 
 The work PC gets this repository as a source ZIP (no git) and keeps its own adapted
@@ -147,3 +160,5 @@ certutil -hashfile changes.patch SHA256
 
 Then apply `changes.patch` as usual (`git apply` or a patch tool) and check the folder with
 `python tools/work_pc_delta.py check <copy>`.
+
+</details>

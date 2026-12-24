@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 # Prompt for the work PC
 
 Paste everything below the line into the work PC's coding assistant. Replace

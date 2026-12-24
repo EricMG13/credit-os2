@@ -1,39 +1,8 @@
 # To-do list
 
-Open repository work, owner decisions and Work PC acceptance. Merge closes implementation.
-Deployment and live evidence stay open until the checks for the relevant environment pass.
-
-## Items only the work PC can close
-
-The one list the [go-live prompt](work-pc/WORK-PC-GO-LIVE-PROMPT.md) reads at its open-items step
-and writes results back to. Numbered rows point at the tables below, by section where a number
-is used twice; `W` rows have no other entry. The detail of each stays in its own table or ruling.
-The work PC fills the last column: done (with the evidence location), needs building, needs IT,
-or needs owner decision.
-
-| Ref | Item | Checklist | Result on the work PC |
-|---|---|---|---|
-| 7 | Office address, trusted certificate, and sign-in with an invited account from a colleague's PC | [Platform](work-pc/checklists/PLATFORM.md) P15–P18 | |
-| F (passcodes) | Repeat the front-page proof and five-second frame samples in Chromium and Edge on the physical Windows work PC. Verify the pause with a real background tab. Retain the browser versions, viewport, and median and 95th-percentile frame times for each scene. | [Rollout plan §7](superpowers/plans/2026-12-14-front-page-and-passcodes.md#7-browser-proof) | |
-| 14 (sign-in) | IT's HTTPS reverse proxy with a fixed origin and request limits | Platform P15 | |
-| 15 (sign-in) | The account store's Windows folder rule, run on the work PC | Platform P10 | |
-| 25 | Session cookie on the dedicated HTTPS hostname | Platform P16, P18 | |
-| Open decisions | The accounts folder on the work PC | Platform P19 | |
-| 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/checklists/SIGNAL.md) S6, S9 | |
-| 14 (Credit Snapshot) | Retired: the `.xlsx` Credit Snapshot workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); no Bloomberg-formula workbook to build | [Report](work-pc/checklists/REPORT.md) R21 | |
-| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | Report R14; [Coverage](work-pc/checklists/COVERAGE.md) C11 | |
-| W1 | Remove Brave and Tavily web search; replace with Copilot's native search if the Python service can call it, or an approved alternative. Tests on the work PC; patch back for repository review | Platform P7; Signal S10; Report R12, R13 | |
-| W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps enforced by the service (no cap is drawn in the UI, F-5); owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
-| W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | Coverage C12 | |
-| W4 | The desk's real RV book read as saved | Coverage C1, C2 | |
-| W5 | Teams cards posted to a test channel in light and dark themes (#596 D3), no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |
-| W6 | Vendor email bridge bound, exporting and ingesting | Signal S11, S12 | |
-| W7 | Windows limits on the external-PDF worker | Platform P13 | |
-| W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | Coverage C10 | |
-| W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap and gate 2), each submitted by a person | Report R7–R11; [Library](work-pc/checklists/LIBRARY.md) L7 | |
-| W10 | Release built from a clean copy, copied to the shared folder, host running from it | Platform P23–P27 | |
-| W11 | Module confidence scores on real runs. For the work PC's completed runs and W9's paid runs, list each module's score, band, `Source gate` and CRITICAL, MATERIAL and MINOR counts (`src/deploy_workflow/confidence.py`). On 2026-12-08, 274 of the 282 model-written handoffs stored on the development Mac scored Low or Insufficient Information. Most stated `partial` (score × 0.7) and one or more MATERIAL findings (each takes off 15 points and caps the score at 59). The module instructions define neither term. Confirm whether the same holds here; the remedy (a rubric in the instructions, or a ruling changing the formula) is an owner decision | Report R7–R11 | |
-| #587–#596 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
+Deployment and live evidence remain open until verified. The previous
+[Work PC setup process](work-pc/README.md) is archived. Its checklist
+at the end of this file records historical requests only.
 
 ## Sign-in, accounts and landing page
 
@@ -108,8 +77,8 @@ item 26.
 
 ## Bloomberg refresh for Sector RV inputs
 
-At Work PC setup and sync, remind the analyst to replace the development replay with the
-maintained formula-bearing workbook and verify its Bloomberg connection before live use.
+Before live use, remind the analyst to replace the development replay with the
+maintained formula-bearing workbook and verify its Bloomberg connection.
 Run start should show that reminder when the test replay is selected for a live run and show
 the Bloomberg reset and refresh status when the maintained book is selected.
 
@@ -143,3 +112,38 @@ change or fall outside it.
 
 - The account store's folder (`CREDIT_OS_ACCOUNTS_DIR`): a folder on the machine's own disk,
   not the shared folder. Owner to name it on the work PC.
+
+## Archive of Work PC acceptance items
+
+<details>
+<summary>Retired go-live checklist, retained for reference</summary>
+
+These rows belonged to the [old setup prompt](work-pc/WORK-PC-GO-LIVE-PROMPT.md).
+They confer no authorization to deploy or spend. Archiving them leaves the
+independent product and verification items above unchanged.
+
+| Ref | Item | Checklist | Result on the work PC |
+|---|---|---|---|
+| 7 | Office address, trusted certificate, and sign-in with an invited account from a colleague's PC | [Platform](work-pc/checklists/PLATFORM.md) P15–P18 | |
+| F (passcodes) | Repeat the front-page proof and five-second frame samples in Chromium and Edge on the physical Windows work PC. Verify the pause with a real background tab. Retain the browser versions, viewport, and median and 95th-percentile frame times for each scene. | [Rollout plan §7](superpowers/plans/2026-12-14-front-page-and-passcodes.md#7-browser-proof) | |
+| 14 (sign-in) | IT's HTTPS reverse proxy with a fixed origin and request limits | Platform P15 | |
+| 15 (sign-in) | The account store's Windows folder rule, run on the work PC | Platform P10 | |
+| 25 | Session cookie on the dedicated HTTPS hostname | Platform P16, P18 | |
+| Open decisions | The accounts folder on the work PC | Platform P19 | |
+| 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/checklists/SIGNAL.md) S6, S9 | |
+| 14 (Credit Snapshot) | Retired: the `.xlsx` Credit Snapshot workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); no Bloomberg-formula workbook to build | [Report](work-pc/checklists/REPORT.md) R21 | |
+| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | Report R14; [Coverage](work-pc/checklists/COVERAGE.md) C11 | |
+| W1 | Remove Brave and Tavily web search; replace with Copilot's native search if the Python service can call it, or an approved alternative. Tests on the work PC; patch back for repository review | Platform P7; Signal S10; Report R12, R13 | |
+| W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps enforced by the service (no cap is drawn in the UI, F-5); owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
+| W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | Coverage C12 | |
+| W4 | The desk's real RV book read as saved | Coverage C1, C2 | |
+| W5 | Teams cards posted to a test channel in light and dark themes (#596 D3), no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |
+| W6 | Vendor email bridge bound, exporting and ingesting | Signal S11, S12 | |
+| W7 | Windows limits on the external-PDF worker | Platform P13 | |
+| W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | Coverage C10 | |
+| W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap and gate 2), each submitted by a person | Report R7–R11; [Library](work-pc/checklists/LIBRARY.md) L7 | |
+| W10 | Release built from a clean copy, copied to the shared folder, host running from it | Platform P23–P27 | |
+| W11 | Module confidence scores on real runs. For the work PC's completed runs and W9's paid runs, list each module's score, band, `Source gate` and CRITICAL, MATERIAL and MINOR counts (`src/deploy_workflow/confidence.py`). On 2026-12-08, 274 of the 282 model-written handoffs stored on the development Mac scored Low or Insufficient Information. Most stated `partial` (score × 0.7) and one or more MATERIAL findings (each takes off 15 points and caps the score at 59). The module instructions define neither term. Confirm whether the same holds here; the remedy (a rubric in the instructions, or a ruling changing the formula) is an owner decision | Report R7–R11 | |
+| #587–#596 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
+
+</details>

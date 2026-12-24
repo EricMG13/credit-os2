@@ -1,3 +1,5 @@
+> **Archived.** This document records the previous setup process. Do not run its instructions or use it as evidence of current approval.
+
 Written by mx-architect (Fable 5.2, high), 2026-12-01.
 
 # WP Work-PC pack — staged stage contract
