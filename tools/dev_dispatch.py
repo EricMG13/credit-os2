@@ -2098,16 +2098,7 @@ _CLAUDE_SETTINGS = {
     "fastMode": False,
     "autoMemoryEnabled": False,
 }
-_CLAUDE_ENV = (
-    "HOME",
-    "PATH",
-    "LANG",
-    "LC_ALL",
-    "TMPDIR",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-)
+_CLAUDE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME", "SHELL")
 _CLAUDE_MAX_FRAME = 2 * 1024 * 1024
 
 
@@ -2232,7 +2223,7 @@ def _claude_applied(stream: _ClaudeStream, model: str, effort: str) -> None:
         or applied.get("effort") != effort
         or applied.get("apiProvider") != "firstParty"
         or applied.get("ultracode") is not False
-        or effective.get("fallbackModel") is not None
+        or any(effective.get(key) for key in ("apiKeyHelper", "env", "fallbackModel"))
         or any(effective.get(key) is not value for key, value in _CLAUDE_SETTINGS.items())
     ):
         raise ClaudeRefused(
@@ -2265,7 +2256,11 @@ def _claude_attest(stream: _ClaudeStream, model: str, effort: str, email: str) -
 
 def _claude_percent(window: object) -> float | None:
     percent = window.get("utilization") if isinstance(window, dict) else None
-    return float(percent) if type(percent) in (int, float) and 0 <= percent <= 100 else None
+    if percent is None and (window is None or isinstance(window, dict)):
+        return None
+    if type(percent) not in (int, float) or not 0 <= percent <= 100:
+        raise ClaudeRefused("Claude reported an invalid subscription utilization")
+    return float(percent)
 
 
 def _claude_usage_windows(limits: dict[str, Any]) -> dict[str, float]:
@@ -2331,16 +2326,15 @@ def _claude_result(
     ):
         raise ClaudeRefused("Claude did not return a successful attested review")
     usage = message.get("usage", {})
-    if usage.get("speed") != "standard" or usage.get("service_tier") != "standard":
-        raise ClaudeRefused("Claude inference did not report standard speed and service tier")
-    return {
-        "final_text": text,
-        "usage": {
-            **_claude_token_counts(usage),
-            "speed": usage["speed"],
-            "service_tier": usage["service_tier"],
-        },
+    speed, tier = usage.get("speed"), usage.get("service_tier")
+    admission.evidence["usage"] = _claude_token_counts(usage) | {
+        key: value
+        for key, value in (("speed", speed), ("service_tier", tier))
+        if value in ("standard", "fast", "priority", "auto", "batch")
     }
+    if speed != "standard" or tier != "standard":
+        raise ClaudeRefused("Claude inference did not report standard speed and service tier")
+    return {"final_text": text, "observed_service_tier": "default"}
 
 
 @dataclass(frozen=True)
@@ -2348,6 +2342,7 @@ class _ClaudeAdmission:
     db: sqlite3.Connection
     context: DispatchContext
     deadline: float
+    evidence: dict[str, Any]
 
     def submit(self, stream: _ClaudeStream) -> None:
         _recheck_claude_candidate(self.context)
@@ -2393,29 +2388,27 @@ def _claude_exchange(
     stream: _ClaudeStream,
     route: dict[str, Any],
     admission: _ClaudeAdmission,
-    evidence: dict[str, Any],
     email: str,
 ) -> dict[str, Any]:
     model, effort = route["model"], route["effort"]
     usage = _claude_attest(stream, model, effort, email)
-    evidence.update(
+    admission.evidence.update(
         model=model,
         effort=effort,
         model_provider="anthropic",
         account_type="subscription",
-        observed_service_tier="default",
         subscription_check={"usage_percent": usage or "unknown"},
     )
     if any(percent > 90 for percent in usage.values()):
-        raise ClaudeRefused("Claude subscription usage is below the dispatch threshold")
+        raise ClaudeRefused("Claude subscription has less than 10% of its allowance remaining")
     admission.submit(stream)
     return _claude_result(stream, model, effort, admission)
 
 
 def _run_claude_process(
-    admission: _ClaudeAdmission, route: dict[str, Any], evidence: dict[str, Any]
+    admission: _ClaudeAdmission, route: dict[str, Any]
 ) -> dict[str, Any]:
-    context, deadline = admission.context, admission.deadline
+    context, deadline, evidence = admission.context, admission.deadline, admission.evidence
     env = _claude_env(context.args.claude_config_dir)
     with _outside_dir(context.cwd) as cwd:
         email = _verify_claude_subscription(cwd, env, deadline)
@@ -2431,7 +2424,7 @@ def _run_claude_process(
         owned = True
         try:
             evidence["process_reaped"] = False
-            result = _claude_exchange(stream, route, admission, evidence, email)
+            result = _claude_exchange(stream, route, admission, email)
             assert process.stdin is not None
             process.stdin.close()
             _wait_unreaped(process, max(0.0, deadline - time.monotonic()))
@@ -2465,8 +2458,8 @@ def _run_admitted_claude(
 
     try:
         deadline = start + _dispatch_time(db, context, require_active=True)
-        admission = _ClaudeAdmission(db, context, deadline)
-        response = _run_claude_process(admission, selected["route"], result)
+        admission = _ClaudeAdmission(db, context, deadline, result)
+        response = _run_claude_process(admission, selected["route"])
         _recheck_claude_candidate(context)
         _dispatch_time(db, context, require_active=True, attempt_deadline=deadline)
         result.update(response)
@@ -2477,7 +2470,12 @@ def _run_admitted_claude(
     except ClaudeRefused as exc:
         result["error"], code = str(exc), 125
     except (
-        OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError, RecursionError
+        OSError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        subprocess.SubprocessError,
+        RuntimeError,
     ):
         # CLI responses and errors may contain private account or workspace data.
         result["error"], code = "Claude review failed attestation, execution or isolation", 125

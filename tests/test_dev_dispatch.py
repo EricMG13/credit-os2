@@ -3065,8 +3065,10 @@ def _write_claude_fixture(tmp_path, scenario):
         "    print(json.dumps(data), flush=True)\n"
         "if sys.argv[1:] == ['auth', 'status', '--json']:\n"
         "    send(dict(loggedIn=True, authMethod='claude.ai', apiProvider='firstParty',"
-        " subscriptionType='max', email='reviewer@example.test'))\n"
+        " subscriptionType='max', email='reviewer@example.test',"
+        " apiKeySource='ANTHROPIC_API_KEY' if scenario == 'auth-key' else 'none'))\n"
         "    raise SystemExit(0)\n"
+        "if scenario == 'exit-early': raise SystemExit(2)\n"
         "send(dict(type='system', subtype='ui_invalidate'))\n"
         "for expected, payload in [\n"
         "    ('initialize', dict(fast_mode_state='off', current_permission_mode='dontAsk',"
@@ -3087,6 +3089,8 @@ def _write_claude_fixture(tmp_path, scenario):
         "    if expected == 'get_usage' and scenario == 'low-quota':\n"
         "        payload['rate_limits']['model_scoped'] = [dict(utilization=0)] * 32\n"
         "        payload['rate_limits']['model_scoped'].append(dict(utilization=95))\n"
+        "    if expected == 'get_usage' and scenario == 'bad-utilization':\n"
+        "        payload['rate_limits']['five_hour'] = dict(utilization='95')\n"
         "    if expected == 'initialize' and scenario == 'wrong-account':\n"
         "        payload['account']['email'] = 'other@example.test'\n"
         "    if expected == 'initialize' and scenario == 'fast':\n"
@@ -3148,6 +3152,9 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
         "unknown-credits",
         "low-quota",
         "wrong-account",
+        "auth-key",
+        "exit-early",
+        "bad-utilization",
         "reroute",
         "fast-turn",
         "missing-assistant",
@@ -3161,7 +3168,10 @@ def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_
     assert marker.exists() is (
         scenario in {"reroute", "fast-turn", "missing-assistant", "malformed-usage"}
     )
-    assert json.loads(case.stdout)["final_text"] == ""
+    output = json.loads(case.stdout)
+    assert output["final_text"] == "" and output["observed_service_tier"] is None
+    if scenario == "fast-turn":
+        assert output["usage"] == {"speed": "fast", "service_tier": "standard", "input_tokens": 1}
     with sqlite3.connect(case.db) as db:
         assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)
 
