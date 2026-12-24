@@ -155,6 +155,12 @@ _SPECULATIVE = re.compile(
 _ZERO_DEBT = re.compile(r"\bno outstanding debt\b", re.IGNORECASE)
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 _SOURCE_PARAGRAPH_BREAK = re.compile(r"\f|(?:\r?\n[ \t]*){2,}|^[ \t]*\|[^\r\n\f]*", re.MULTILINE)
+_NEXT_SOURCE_LINE = re.compile(r"\r?\n[ \t]*([^\r\n\f]*)")
+_CONTINUATION = re.compile(
+    r"[,;:()\[\]—–]|"
+    r"(?:is|are|was|were|has|have|had|will|would|can|could|may|might|should|must)\b",
+    re.IGNORECASE,
+)
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -214,16 +220,43 @@ def _source_excerpt(row: Mapping[str, object], sources: Mapping[str, bytes]) -> 
     return quote, source_text
 
 
-def _whole_statement(quote: bytes, source: bytes) -> bool:
-    """Document coverage accepts whole source lines, including unpunctuated titles."""
-    start = rb"(?:^|(?<=\f)|(?<=[.!?])[ \t]+)[ \t]*"
-    end = rb"(?:[ \t]*(?=\r?$|\f)|(?<=[.!?])[ \t])"
-    return re.search(start + re.escape(quote) + end, source, re.MULTILINE) is not None
+def _whole_statement(quote: str, source: bytes) -> bool:
+    """Accept a complete sentence or a standalone source record such as a title or table row."""
+    text = source.decode("utf-8")
+    if _whole_prose_statement(quote, text):
+        return True
+    record = rf"(?:^|(?<=\f))[ \t]*{re.escape(quote)}[ \t]*(?=\r?$|\f)"
+    structured = prose_checks.HEADING.fullmatch(quote) is not None or (
+        quote.startswith("|") and quote.endswith("|")
+    )
+    return any(
+        structured or _standalone_source_record(text, match)
+        for match in re.finditer(record, text, re.MULTILINE)
+    )
 
 
-def _whole_prose_statement(quote: str, source: bytes) -> bool:
+def _standalone_source_record(text: str, match: re.Match[str]) -> bool:
+    # Extracted titles and records can be adjacent without an empty line. A predicate or
+    # lowercase continuation still belongs to the same statement across a physical wrap.
+    following = _NEXT_SOURCE_LINE.match(text, match.end())
+    if following and (tail := following[1].lstrip()):
+        if tail[0].islower() or _CONTINUATION.match(tail) or _NEGATIVE.match(tail):
+            return False
+    end = match.start() - 1
+    if end < 0 or text[end] != "\n":
+        return True
+    start = max(text.rfind("\n", 0, end), text.rfind("\f", 0, end)) + 1
+    lead = text[start:end].rstrip()
+    return not lead.endswith((",", ";")) and (
+        not lead
+        or lead.endswith((".", "!", "?"))
+        or not (_NEGATIVE.search(lead) or _HYPOTHETICAL.search(lead))
+    )
+
+
+def _whole_prose_statement(quote: str, source: str) -> bool:
     """A physical wrap can occur anywhere within an issuer sentence."""
-    for paragraph in _SOURCE_PARAGRAPH_BREAK.split(source.decode("utf-8")):
+    for paragraph in _SOURCE_PARAGRAPH_BREAK.split(source):
         if quote not in paragraph:
             continue
         ends = set(_sentence_ends(paragraph))
@@ -257,7 +290,7 @@ def _document_present(
         return False  # A completed CP-0 checklist explicitly confirms absence from the bundle.
     quote, source = _source_excerpt(_object(row, ("source", "excerpt")), sources)
     flat = " ".join(quote.split())
-    if not _whole_statement(quote.encode(), source) or not _affirmative(flat, cue):
+    if not _whole_statement(quote, source) or not _affirmative(flat, cue):
         raise ValueError("Excerpt does not establish an affirmative source fact")
     if not (match := re.search(cue, flat, re.IGNORECASE)):
         raise ValueError("Excerpt does not support the stated document fact")
@@ -317,6 +350,26 @@ _FORECAST_FIELDS = _FORECAST_REQUIRED | {
     "currency",
     "forecast_lines",
 }
+# The forecast owner lives above this layer. Keep its CP-1 decline shape in sync with
+# cpos_forecast._require_layer1_decline and compare against the owner's acceptance in tests.
+_LAYER1_DRIVERS = frozenset(
+    {
+        "revenue_growth",
+        "ebitda_margin",
+        "capex_pct_revenue",
+        "tax_wc_pct_revenue",
+        "interest_rate",
+        "dividends",
+        "debt_repayment",
+    }
+)
+_LAYER1_NULL_FIELDS = (
+    "downside_shock",
+    "upside_drivers",
+    "downside_drivers",
+    "facilities",
+    "forecast_lines",
+)
 _LIST = re.compile(r"(?:[-*+]|\d+[.)])\s+")
 _TABLE_DIVIDER = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 _SOURCE_DIVIDER = re.compile(rb"^" + _TABLE_DIVIDER.pattern.encode() + rb"\r?$", re.MULTILINE)
@@ -356,6 +409,41 @@ def _authored_lines(text: str) -> list[str]:
     return lines
 
 
+def _is_forecast_document(document: Mapping[str, object], source: str) -> bool:
+    if (
+        document.get("schema_version") not in _FORECAST_VERSIONS[source]
+        or not document.keys() <= _FORECAST_FIELDS
+    ):
+        return False
+    if source == "CP-1" and isinstance(drivers := document.get("base_drivers"), dict):
+        paths: list[object] = [
+            row.get("values") if isinstance(row, dict) else None for row in drivers.values()
+        ]
+        if not any(
+            isinstance(path, list) and any(value is not None for value in path) for path in paths
+        ):
+            return _is_layer1_decline(document, drivers.keys(), paths)
+    return _FORECAST_REQUIRED <= document.keys() and all(
+        isinstance(document[key], kind) for key, kind in _FORECAST_CONTAINERS.items()
+    )
+
+
+def _is_layer1_decline(
+    document: Mapping[str, object], driver_names: Collection[str], paths: list[object]
+) -> bool:
+    limits = document.get("scope_limits")
+    return (
+        driver_names == _LAYER1_DRIVERS
+        and all(path == [None, None, None] for path in paths)
+        and isinstance(limits, list)
+        and bool(limits)
+        and all(isinstance(limit, str) and limit.strip() for limit in limits)
+        and all(document.get(key) is None for key in _LAYER1_NULL_FIELDS)
+        and (document.get("base") is None or isinstance(document["base"], dict))
+        and (document.get("years") is None or isinstance(document["years"], list))
+    )
+
+
 def _forecast_fence(lines: list[prose_checks._Visible], source: str) -> set[int]:
     """Identify the forecast wire block; forecast acceptance checks its inputs separately."""
     headings = [line for line in lines if line.raw.strip() == prose_checks.FORECAST_HEADING]
@@ -372,12 +460,7 @@ def _forecast_fence(lines: list[prose_checks._Visible], source: str) -> set[int]
         return set()
     payload = "\n".join(line.raw for line in fenced[1:-1])
     document = json_object(payload)
-    if (
-        document is None
-        or document.get("schema_version") not in _FORECAST_VERSIONS[source]
-        or not _FORECAST_REQUIRED <= document.keys() <= _FORECAST_FIELDS
-        or any(not isinstance(document[key], kind) for key, kind in _FORECAST_CONTAINERS.items())
-    ):
+    if document is None or not _is_forecast_document(document, source):
         return set()
     json.loads(payload, object_pairs_hook=_unique_keys)
     return {line.number for line in fenced}
@@ -478,7 +561,7 @@ def _verified_claim(
     if header is not None:
         return _table_amounts_have_units(claim, header) and _table_support(claim, header, source)
     flat = " ".join(claim.split())
-    return _prose_amounts_have_units(flat) and _whole_prose_statement(claim, source)
+    return _prose_amounts_have_units(flat) and _whole_prose_statement(claim, source.decode("utf-8"))
 
 
 def _prose_amounts_have_units(claim: str) -> bool:
