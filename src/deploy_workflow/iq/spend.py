@@ -292,7 +292,9 @@ def _hold_ratio(
     return Fraction(total) / Fraction(first["usd"])
 
 
-def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterator[Decimal]:
+def _hold_amounts(
+    db: sqlite3.Connection, account_id: int, month: str, *, include_step_reserves: bool = False
+) -> Iterator[Decimal]:
     rows = db.execute(
         """SELECT h.id, h.message_id, h.state, h.usd, h.settled_usd, c.usd AS charge_usd,
                   (SELECT count(*) FROM main.sqlite_master
@@ -329,8 +331,14 @@ def _hold_amounts(db: sqlite3.Connection, account_id: int, month: str) -> Iterat
         # The Admin's largest figure for the hold is its floor (X-17(f); owner D1558).
         floor = floors.get(int(first["id"]), Decimal(0))
         step_total = Decimal(0)
-        if first["state"] == "unknown" and first["has_step_tables"]:
-            step_total = _step_settlement_total(db, int(first["message_id"]))
+        if first["has_step_tables"] and (
+            (state := first["state"]) == "unknown" or (include_step_reserves and state == "held")
+        ):
+            step_total = _step_settlement_total(
+                db,
+                int(first["message_id"]),
+                admission_charged=charged if include_step_reserves else None,
+            )
         yield max(Decimal(first["usd"]), charged, floor, step_total)
 
 
@@ -342,27 +350,39 @@ def _charge_amount(db: sqlite3.Connection, hold_id: int, *, late: bool) -> Decim
     return _sum_money(Decimal(row[0]) for row in rows)
 
 
-def _step_settlement_total(db: sqlite3.Connection, message_id: int) -> Decimal:
-    """Sum each step's observed charge or largest exact Admin receipt, whichever is higher."""
+def _step_settlement_total(
+    db: sqlite3.Connection, message_id: int, *, admission_charged: Decimal | None = None
+) -> Decimal:
+    """Sum step receipts and Admin floors, including unattributed charges at admission."""
     if not (has_table(db, "step_holds") and has_table(db, "step_admin_settlements")):
         return Decimal(0)
     rows = db.execute(
-        """SELECT s.id, s.observed_usd, a.settlement_usd_exact
+        """SELECT s.id, s.state, s.reserved_usd, s.observed_usd, a.settlement_usd_exact
            FROM step_holds AS s
            LEFT JOIN step_admin_settlements AS a ON a.step_hold_id = s.id
            WHERE s.message_id = ? AND s.state <> 'released' ORDER BY s.id""",
         (message_id,),
     )
     total = Decimal(0)
+    observed_sum = Decimal(0)
     for _, receipts in groupby(rows, key=lambda row: row["id"]):
         first = next(receipts)
         observed = Decimal(first["observed_usd"] or "0")
+        observed_sum = _add_money(observed_sum, observed)
+        if admission_charged is not None and first["state"] != "settled":
+            amount = max(observed, Decimal(first["reserved_usd"]))
+        else:
+            amount = observed
         exact = (
             Decimal(row["settlement_usd_exact"])
             for row in chain((first,), receipts)
             if row["settlement_usd_exact"] is not None
         )
-        total = _add_money(total, max(observed, max(exact, default=Decimal(0))))
+        total = _add_money(total, max(amount, max(exact, default=Decimal(0))))
+    if admission_charged is not None:
+        unattributed = _add_money(admission_charged, observed_sum.copy_negate())
+        if unattributed > 0:
+            total = _add_money(total, unattributed)
     return total
 
 
@@ -794,6 +814,18 @@ class Spend:
 
     def month_total(self, db: sqlite3.Connection, account_id: int, month: str) -> Decimal:
         """Count each hold against its own month and late postings on arrival."""
+        return self._month_total(db, account_id, month, include_step_reserves=False)
+
+    def _committed_month_total(
+        self, db: sqlite3.Connection, account_id: int, month: str
+    ) -> Decimal:
+        """Include unresolved step reservations when admitting new requests."""
+        return self._month_total(db, account_id, month, include_step_reserves=True)
+
+    @staticmethod
+    def _month_total(
+        db: sqlite3.Connection, account_id: int, month: str, *, include_step_reserves: bool
+    ) -> Decimal:
         _check_month(month)
         late = db.execute(
             """SELECT c.usd FROM charges AS c JOIN holds AS h ON h.id = c.hold_id
@@ -801,7 +833,8 @@ class Spend:
             (account_id, month),
         )
         late_amounts = (Decimal(row[0]) for row in late)
-        return _sum_money(chain(_hold_amounts(db, account_id, month), late_amounts))
+        regular = _hold_amounts(db, account_id, month, include_step_reserves=include_step_reserves)
+        return _sum_money(chain(regular, late_amounts))
 
     def cumulative(self, db: sqlite3.Connection, hold_id: int) -> Decimal:
         """Read the hold's charge total, including its late postings."""
@@ -1153,7 +1186,7 @@ class Spend:
         budget = self.budget(db, account_id, month)
         if budget is None:
             return BUDGET
-        total = self.month_total(db, account_id, month)
+        total = self._committed_month_total(db, account_id, month)
         return BUDGET if _add_money(total, amount) > budget[0] else None
 
     def hold_amount(self, db: sqlite3.Connection, model: str) -> Decimal:

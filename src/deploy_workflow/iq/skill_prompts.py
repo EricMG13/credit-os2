@@ -2,6 +2,12 @@
 
 from typing import Final
 
+DIRECT_QA_INSTRUCTION: str = (
+    "Answer direct questions plainly. Use the four-part memo structure only for a formal skill "
+    "or a Research Note draft. When you use COS evidence, cite the exact source and preserve the "
+    "reported figure, unit, and period."
+)
+
 _CHECKLISTS: Final[dict[str, str]] = {
     "set-up-issuer": """\
 1. Confirm the issuer, legal perimeter, reporting date and intended instrument.

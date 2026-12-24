@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, S
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import ROUND_DOWN, Context, Decimal
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
@@ -45,9 +46,10 @@ from deploy_workflow.iq.runtime import (
 )
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import Hold, Spend, _hold, month_of, usage_of_event
-from deploy_workflow.iq.turn_prepare import framed_opening
+from deploy_workflow.iq.turn_prepare import TurnTools, framed_opening, turn_tools
 from deploy_workflow.iq.workbench_schema import has_workbench_tables
 from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S, ToolDef
+from deploy_workflow.model.pricing import money_text
 
 UNPROVEN = "a tool call from an earlier answer"
 NOT_SENT = "not sent"
@@ -60,6 +62,26 @@ _RESUME_S = 30.0
 _MAX_IDENTITIES = 1024
 _CAUSE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 _LOG = logging.getLogger(__name__)
+_WEB_TOOLS = frozenset({"web_search", "sec_fetch"})
+_COS_TOOLS = frozenset(
+    {
+        "check_evidence",
+        "compare_figures",
+        "find_issuer",
+        "get_facts",
+        "list_runs",
+        "my_watchlists",
+        "propose_run_draft",
+        "run_figures",
+        "run_findings",
+        "rv_book_rows",
+        "search_evidence",
+        "search_passages",
+        "signal_item",
+        "signal_search",
+        "topic_inputs",
+    }
+)
 
 
 class SdkFailure(Exception):
@@ -135,6 +157,25 @@ class Tool:
     parameters: dict[str, Any]
     inbound: bool
     run: Callable[[Mapping[str, Any], ToolContext], Labelled]
+    requires_cos: bool = field(default=False, kw_only=True)
+
+
+def _requires_cos(tool: Tool) -> bool:
+    return bool(getattr(tool, "requires_cos", False)) or tool.name in _COS_TOOLS
+
+
+def _tool_allowed(tool: Tool, settings: TurnTools) -> bool:
+    return (settings.cos_enabled or not _requires_cos(tool)) and (
+        settings.web_enabled or tool.name not in _WEB_TOOLS
+    )
+
+
+def _web_disabled(_db: sqlite3.Connection, _session_id: str) -> outbound.Policy:
+    return outbound.Policy(outbound.Guard(), None, deny_reason="web_disabled")
+
+
+class _StepBudgetRefused(Exception):
+    """The next request cannot be reserved within the current budget."""
 
 
 def _cancel_all(waiters: set[asyncio.Future[None]] | None) -> None:
@@ -235,6 +276,7 @@ class _Live:
     prompt: str = field(repr=False)
     limit: int  # `cap x allowance` usage events (PD-1a-10)
     hold: Hold
+    tool_settings: TurnTools = field(default_factory=TurnTools)
     sdk_session_id: str | None = None
     opening: str | None = field(default=None, repr=False)
     end: asyncio.Future[_End] = field(
@@ -260,6 +302,7 @@ class _Live:
     closed: bool = False
     needs_idle_abort: bool = False
     requests: int = 1
+    step_holds: bool = False
     turn_starts: int = 0
     send_id: str | None = None
     users: dict[str, str | None] = field(default_factory=dict)
@@ -323,6 +366,57 @@ class _Connected:
     account_id: int
     unsubscribe: Callable[[], None] | None = None
     resume_slot: list[_Live | None] | None = None
+    tool_settings: TurnTools = field(default_factory=TurnTools)
+
+
+def _step_priced(db: sqlite3.Connection, live: _Live, step: int) -> bool:
+    # The authorisation records the usage count before dispatch. An empty interval or
+    # missing receipt leaves attribution uncertain, even if later requests report usage.
+    row = db.execute(
+        """SELECT m.usage_events > a.usage_before AND m.unkeyed_usage = 0
+                  AND m.usage_events = (SELECT count(usd) FROM charges WHERE hold_id = a.hold_id)
+                  AND NOT EXISTS (SELECT 1 FROM step_holds
+                                  WHERE message_id = m.id AND state = 'unknown')
+           FROM messages AS m JOIN authorisations AS a ON a.hold_id = m.hold_id
+           WHERE m.id = ? AND a.n = ?""",
+        (live.message_id, step),
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
+def _clear_ambiguous_step_usage(db: sqlite3.Connection, message_id: int) -> None:
+    # Usage only carries a provider request ID. After a gap, the latest receipt may
+    # belong to an earlier step. Keep its exact charge on the parent ledger only.
+    db.execute(
+        """UPDATE step_holds AS latest SET observed_usd = NULL
+           WHERE latest.message_id = ? AND latest.observed_usd IS NOT NULL
+             AND latest.step_index = (
+                 SELECT max(step_index) FROM step_holds WHERE message_id = latest.message_id
+             ) AND EXISTS (
+                 SELECT 1 FROM step_holds AS prior WHERE prior.message_id = latest.message_id
+                   AND prior.step_index < latest.step_index AND (
+                       prior.state = 'unknown' OR EXISTS (
+                           SELECT 1 FROM step_admin_settlements WHERE step_hold_id = prior.id
+                       )
+                   )
+             )""",
+        (message_id,),
+    )
+
+
+def _cover_observed_step_usage(db: sqlite3.Connection, message_id: int) -> None:
+    # A last step can end unknown without rolling into a follow-up. Keep its Admin
+    # settlement range valid as soon as its usage is recorded.
+    row = db.execute(
+        "SELECT id, reserved_usd, observed_usd FROM step_holds WHERE message_id = ? "
+        "AND state IN ('reserved', 'dispatched', 'unknown') ORDER BY step_index DESC LIMIT 1",
+        (message_id,),
+    ).fetchone()
+    if row is None:
+        return
+    step_id, reserved, observed = row
+    if observed is not None and Decimal(observed) > Decimal(reserved):
+        db.execute("UPDATE step_holds SET reserved_usd = ? WHERE id = ?", (observed, step_id))
 
 
 def _has_iq_chains(db: sqlite3.Connection) -> bool:
@@ -533,6 +627,11 @@ class Runner:
                 ).fetchone()
                 if row is None:
                     raise chat.Missing("The message has no hold.")
+                try:
+                    tool_settings = turn_tools(db, message_id)
+                except (TypeError, ValueError) as error:
+                    _LOG.warning("IQ invalid turn tool settings (%s).", type(error).__name__)
+                    return _End("failed", "InvalidTurnTools")
                 prompt = str(row["prompt"])
                 if has_workbench_tables(db):
                     ti = db.execute(
@@ -552,6 +651,7 @@ class Runner:
                     prompt=prompt,
                     limit=int(row["usage_limit"]),
                     hold=_hold(row),
+                    tool_settings=tool_settings,
                     sdk_session_id=str(sid) if sid is not None else None,
                     opening=str(opening) if opening is not None else None,
                 )
@@ -726,12 +826,11 @@ class Runner:
             if live.session_id in self._idle_abort:
                 return _RETRY
             self._watch(client, live)
-            connected = self._connected.get(live.session_id)
-            if connected is not None and connected.client is not client:
-                del self._connected[live.session_id]  # its client was retired
-                connected = None
+            connected = await self._cached_session(live, client)
             created = connected is None
             if connected is None:
+                if live.end.done():
+                    return None
                 connected = await self._open_session(live, client)
         except runtime.SessionNotFound:
             _LOG.warning("IQ set-up failed (SessionNotFound).")
@@ -743,6 +842,20 @@ class Runner:
             return None
         return None if live.end.done() else (connected, created)
 
+    async def _cached_session(self, live: _Live, client: Any) -> _Connected | None:
+        connected = self._connected.get(live.session_id)
+        if connected is None:
+            return None
+        if connected.client is not client:
+            del self._connected[live.session_id]  # its client was retired
+            return None
+        if connected.tool_settings != live.tool_settings:
+            del self._connected[live.session_id]
+            _unsubscribe_idle(connected.unsubscribe)
+            await self._disconnect(live, connected)
+            return None
+        return connected
+
     def _system_for(self, live: _Live) -> str:
         if live.opening is None:
             return self.system
@@ -750,7 +863,7 @@ class Runner:
 
     async def _open_session(self, live: _Live, client: Any) -> _Connected:
         holder: list[IqSession | None] = [None]
-        tools = self._tool_defs(live.session_id, holder)
+        tools = self._tool_defs(live, holder)
         hooks = self._hooks(live.session_id, holder)
         slot: list[_Live | None] | None = None
         if live.sdk_session_id is not None:
@@ -763,7 +876,14 @@ class Runner:
             raw = await self._beside_terminated(live, client.create_session(**options))
         with self._lock:
             holder[0] = raw
-        connected = _Connected(raw, live.watch or set(), client, live.account_id, resume_slot=slot)
+        connected = _Connected(
+            raw,
+            live.watch or set(),
+            client,
+            live.account_id,
+            resume_slot=slot,
+            tool_settings=live.tool_settings,
+        )
         live.fresh = connected
         return connected
 
@@ -846,15 +966,16 @@ class Runner:
                 del self._connected[session_id]
                 _cancel_all(self._idle_held.pop(session_id, None))
 
-    def _tool_defs(self, session_id: str, holder: list[IqSession | None]) -> tuple[ToolDef, ...]:
+    def _tool_defs(self, live: _Live, holder: list[IqSession | None]) -> tuple[ToolDef, ...]:
         return tuple(
             ToolDef(
                 name=tool.name,
                 description=tool.description,
-                handler=self._tool_handler(tool, session_id, holder),
+                handler=self._tool_handler(tool, live.session_id, holder),
                 parameters=tool.parameters,
             )
-            for tool in self.tools
+            for tool in sorted(self.tools, key=_requires_cos, reverse=True)
+            if _tool_allowed(tool, live.tool_settings)
         )
 
     def _idle_abort_if_stale(self, session_id: str, session: IqSession) -> None:
@@ -904,12 +1025,6 @@ class Runner:
 
     def _hooks(self, session_id: str, holder: list[IqSession | None]) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
-        deps = sdk_config.HookDeps(
-            db_path=self.store._path,
-            registered=frozenset(tool.name for tool in self.tools),
-            policy_for=self.hook_policy_for,
-            clock=self.clock,
-        )
 
         def pre_tool(data: Any, context: Any) -> dict[str, str] | None:
             try:
@@ -923,7 +1038,7 @@ class Runner:
                 if host_requests >= live.cap:
                     self._early(live, _End("capped"))
                     return {"permissionDecision": "deny"}
-                return sdk_config.pre_tool_guard(deps, session_id, live.message_id, data)
+                return self._pre_tool_decision(live, data)
             except Exception as error:  # noqa: BLE001 -- PD-1a-57: pre-tool fails closed
                 _LOG.warning("IQ pre-tool hook failed (%s).", type(error).__name__)
                 return {"permissionDecision": "deny"}
@@ -945,6 +1060,20 @@ class Runner:
             "on_pre_tool_use": pre_tool,
             "on_pre_mcp_tool_call": sdk_config.pre_mcp_breach(on_breach),
         }
+
+    def _pre_tool_decision(self, live: _Live, data: Any) -> dict[str, str] | None:
+        registered = frozenset(
+            tool.name for tool in self.tools if _tool_allowed(tool, live.tool_settings)
+        )
+        policy_for = self.hook_policy_for
+        name = data.get("toolName") if isinstance(data, Mapping) else None
+        if not live.tool_settings.web_enabled and isinstance(name, str) and name in _WEB_TOOLS:
+            # Recognize the denied name for policy evaluation, even though it is hidden from
+            # the SDK tool list. This resolver can only deny this particular invocation.
+            registered |= {name}
+            policy_for = _web_disabled
+        deps = sdk_config.HookDeps(self.store._path, registered, policy_for, self.clock)
+        return sdk_config.pre_tool_guard(deps, live.session_id, live.message_id, data)
 
     def _tool_handler(
         self, tool: Tool, session_id: str, holder: list[IqSession | None]
@@ -1018,7 +1147,9 @@ class Runner:
             host_requests, call_id, early = self._tool_gate(live, tool, invocation)
             if early is not None:
                 return None, early
-            if tool.name not in {registered.name for registered in self.tools}:
+            if not _tool_allowed(tool, live.tool_settings) or tool.name not in {
+                registered.name for registered in self.tools
+            }:
                 return None, _End("stopped", UNPROVEN)
             live.used_calls.add(call_id)
             activity = self._start_tool_activity(live, tool.name)
@@ -1120,12 +1251,63 @@ class Runner:
                 return None, None
             stopped = bool(row["stop_requested"])
             at_cap = int(row["host_requests"]) >= live.cap
-            outcome = labels.release(db, live.session_id, live.message_id, labelled, live.hold)
+            try:
+                with chat._savepoint(db):
+                    outcome = labels.release(
+                        db, live.session_id, live.message_id, labelled, live.hold
+                    )
+                    step_holds = isinstance(outcome, labels.Released) and self._reserve_follow_up(
+                        db, live, outcome.count
+                    )
+            except _StepBudgetRefused:
+                return None, _End("capped")
         if isinstance(outcome, labels.Released):
+            live.requests = outcome.count
+            live.step_holds = step_holds
             return outcome.text, None
         if outcome.cause == "cap":
             return None, _End("capped" if (not stopped and at_cap) else "stopped")
         return None, _End("stopped", outcome.cause)
+
+    def _reserve_follow_up(self, db: sqlite3.Connection, live: _Live, step: int) -> bool:
+        if not workbench_schema.has_table(db, "step_holds"):
+            return False
+        if not db.execute(
+            "SELECT 1 FROM step_holds WHERE message_id = ? AND step_index = 1",
+            (live.message_id,),
+        ).fetchone():
+            # A saved turn from before the additive family has no first-step receipt.
+            # Its original whole-turn reservation still covers every authorized request.
+            return False
+        self._roll_step_hold(db, live, step)
+        # The monthly total already sees the new reservation inside this savepoint.
+        if self.spend._budget_refusal(db, live.account_id, live.hold.month, Decimal(0)) is not None:
+            raise _StepBudgetRefused
+        return True
+
+    def _roll_step_hold(self, db: sqlite3.Connection, live: _Live, step: int) -> None:
+        # Round a repeating share down so splitting a hold cannot create extra exposure.
+        ctx = Context(prec=38, rounding=ROUND_DOWN)
+        reserved = ctx.quantize(ctx.divide(live.hold.usd, live.cap), Decimal("0.000000000001"))
+        preceding = db.execute(
+            "SELECT id, observed_usd FROM step_holds "
+            "WHERE message_id = ? AND step_index = ? AND state = 'dispatched'",
+            (live.message_id, step - 1),
+        ).fetchone()
+        if preceding is None:
+            raise sqlite3.IntegrityError("IQ preceding step is not dispatched")
+        prior_id, observed = preceding
+        at = utc_text(self.clock())
+        prior = "settled" if _step_priced(db, live, step - 1) else "unknown"
+        db.execute(
+            "UPDATE step_holds SET state = ?, reserved_usd = ?, updated_at = ? WHERE id = ?",
+            (prior, money_text(max(reserved, Decimal(observed or "0"))), at, prior_id),
+        )
+        db.execute(
+            "INSERT INTO step_holds (message_id, step_index, reserved_usd, state, created_at, "
+            "updated_at) VALUES (?, ?, ?, 'dispatched', ?, ?)",
+            (live.message_id, step, money_text(reserved), at, at),
+        )
 
     async def _await_held(self, waiters: set[asyncio.Future[None]]) -> str:
         waiter: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -1324,13 +1506,19 @@ class Runner:
 
     def _record_usage(self, live: _Live, event: Any, check_cap: bool = True) -> None:
         with self.store.write() as db:
-            self.spend.record_usage(
+            recorded = self.spend.record_usage(
                 db,
                 live.session_id,
                 usage_of_event(event),
                 generation=live.generation,
                 now=self.clock(),
             )
+            if recorded in ("charge", "reopened") and (
+                live.step_holds or workbench_schema.has_table(db, "step_holds")
+            ):
+                if live.step_holds:
+                    _clear_ambiguous_step_usage(db, live.message_id)
+                _cover_observed_step_usage(db, live.message_id)
             if not check_cap:
                 return
             events: int = db.execute(
@@ -1403,7 +1591,9 @@ class Runner:
     def _record_session_error(self, live: _Live, data: dict[str, Any]) -> None:
         error_type = data.get("errorType")
         if isinstance(error_type, str) and error_type in runtime.REPORTED_ERRORS:
-            self._latch_failed_or_stop(live, _End("failed", _safe_cause(error_type)))
+            self._latch_failed_or_stop(
+                live, _End("failed", _safe_cause(error_type), forced_unknown=live.step_holds)
+            )
         else:
             live.latch(live.death())
 
