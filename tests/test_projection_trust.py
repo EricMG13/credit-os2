@@ -4,8 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+from test_cpos_launch import BASE, layer1_block, named_forecast_block, printed
 
 from deploy_vii.context import RunContext, load_context
+from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.projection_trust import trust_projection
 from deploy_workflow.valuation_engine.dtos import TrustStripDto
 
@@ -203,11 +205,15 @@ def test_qualifiers_cannot_be_clipped_from_source_excerpts(marketed: RunContext)
     assert strip is not None and strip.evidence is None
 
 
-def test_no_deal_summary_is_not_positive_prelaunch_coverage(marketed: RunContext) -> None:
+@pytest.mark.parametrize(
+    "denial", ["No deal summary was supplied.", "The deal summary was excluded from the package."]
+)
+def test_no_deal_summary_is_not_positive_prelaunch_coverage(
+    marketed: RunContext, denial: str
+) -> None:
     run = marketed.run.model_copy(update={"deal_stage": "pre_launch"})
     context = marketed.model_copy(update={"run": run})
     teaser = "Investor presentation for Northbridge."
-    denial = "No deal summary was supplied."
     management = "Management overview for Northbridge."
     facts = {
         "core_1": citation(teaser),
@@ -302,16 +308,85 @@ def test_grounding_binds_the_physical_row_and_its_column_context(
     assert strip is not None and strip.grounding.band == band
 
 
-def test_grounding_does_not_clip_a_wrapped_unit(marketed: RunContext) -> None:
-    claim = "Revenue was USD 120"
+@pytest.mark.parametrize(
+    ("claim", "issuer_text", "grounding"),
+    [
+        ("Revenue was USD 120", "Revenue was USD 120\nmillion.", "Not Assessed"),
+        ("Revenue was $120mm", "Revenue was $120mm\nbelow budget.", "Not Assessed"),
+        ("Revenue was $120mm.", "Revenue was $120mm.\nbelow budget.", "Not Assessed"),
+        (
+            "Revenue was $120mm.",
+            "In an illustrative scenario,\nRevenue was $120mm.",
+            "Not Assessed",
+        ),
+        ("Revenue was\n$120mm below budget.", "Revenue was\n$120mm below budget.", "Strong"),
+        ("Revenue was $120mm.", "Revenue was $120mm.\nInterest was paid.", "Strong"),
+    ],
+)
+def test_grounding_requires_the_whole_wrapped_statement(
+    marketed: RunContext, claim: str, issuer_text: str, grounding: str
+) -> None:
     answers = handoffs(full=True)
     answers["CP-4"] = handoff(claim, readiness_blockers=[])
     qa = review()
     qa["CP-4"]["claims"] = [{"claim": claim, "verdict": "verified", **citation(claim)}]
     answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
-    sources = source_text(f"{claim}\nmillion.", supporting=True)
+    sources = source_text(issuer_text, supporting=True)
     strip = trust_projection(marketed, answers, sources, AUDITED)
-    assert strip is not None and strip.grounding.band == "Not Assessed"
+    assert strip is not None and strip.grounding.band == grounding
+
+
+@pytest.mark.parametrize(
+    ("module", "case", "band"),
+    [
+        ("CP-1", "complete", "Strong"),
+        ("CP-2G", "complete", "Strong"),
+        ("CP-2G", "missing prose review", "Not Assessed"),
+        ("CP-2G", "extra fence", "Not Assessed"),
+        ("CP-2G", "wrong payload", "Not Assessed"),
+        ("CP-2G", "wrong section", "Not Assessed"),
+        ("CP-4", "wrong module", "Not Assessed"),
+    ],
+)
+def test_grounding_accounts_for_prose_around_the_forecast_wire_block(
+    marketed: RunContext, module: str, case: str, band: str
+) -> None:
+    rows = [f"| {key} | {printed(key, amount)} | USD millions |" for key, amount in BASE.items()]
+    table = "\n".join(("| Base | FY2025 | Unit |", "|---|---|---|", *rows))
+    block = (
+        layer1_block(currency="USD", scale=1)
+        if module == "CP-1"
+        else named_forecast_block(currency="USD", scale=1, downside_shock=None)
+    )
+    cpos_forecast.parse(block, table, source="CP-1" if module == "CP-1" else "CP-2G")
+    if case == "extra fence":
+        block += "```text\nInterest was not paid.\n```\n"
+    elif case == "wrong payload":
+        block = (
+            f"{cpos_forecast.HEADING}\n"
+            '```json\n{"schema_version":"cpos-forecast-inputs/2"}\n```\n'
+        )
+    elif case == "wrong section":
+        block = f"## Calculations\n{block}"
+    body = f"{CLAIMS[0]}\n{block}{CLAIMS[1]}"
+    body = f"{table}\n\n{body}" if module == "CP-1" else body
+    answers = {"CP-1": handoff(table, readiness_blockers=[])}
+    answers[module] = handoff(body, readiness_blockers=[])
+    reviewed = list(CLAIMS[:1] if case == "missing prose review" else CLAIMS[:2])
+    units = {"CP-1": rows}
+    units[module] = [*rows, *reviewed] if module == "CP-1" else reviewed
+    qa = {
+        name: {
+            "complete": True,
+            "claims": [{"claim": text, "verdict": "verified", **citation(text)} for text in claims],
+        }
+        for name, claims in units.items()
+    }
+    answers["CP-5"] = handoff(readiness_blockers=[], grounding_review={"version": 1, "modules": qa})
+    strip = trust_projection(marketed, answers, source_text(table), units.keys())
+    assert strip is not None and strip.grounding.band == band
+    if band == "Strong":
+        assert strip.grounding.verified_assessable == strip.grounding.assessable == 12
 
 
 @pytest.mark.parametrize("verdict", [None, "expected_absence", "insufficient_info"])

@@ -10,6 +10,8 @@ from collections.abc import Collection, Iterator, Mapping
 from itertools import groupby
 
 from deploy_vii.context import CONTEXT_SOURCE_ID, RunContext, effective_deal_stage
+from deploy_vii.cp4_legal import _sentence_ends
+from deploy_vii.live.schema import json_object
 from deploy_vii.registry import audited, is_audit_id
 from deploy_workflow import prose_checks
 from deploy_workflow.confidence import (
@@ -135,7 +137,8 @@ _DOCUMENT_CUES: Mapping[DealStage, tuple[str, ...]] = {
 _NEGATIVE = re.compile(
     r"\b(?:no(?!\.\s*\d)|not|never|neither|without|absen(?:t|ce)|lack(?:s|ing)?|"
     r"missing|pending|unavailable|"
-    r"unknown|omitted|none|n[/.]a|tbd|await(?:ed|ing)|un(?:audited|signed|executed)|"
+    r"unknown|omitted|excluded|left out|none|n[/.]a|tbd|await(?:ed|ing)|"
+    r"un(?:audited|signed|executed)|"
     r"(?:was|were|is|are|has|have)n['’]t|to follow)\b",
     re.IGNORECASE,
 )
@@ -151,6 +154,7 @@ _SPECULATIVE = re.compile(
 )
 _ZERO_DEBT = re.compile(r"\bno outstanding debt\b", re.IGNORECASE)
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
+_SOURCE_PARAGRAPH_BREAK = re.compile(r"\f|(?:\r?\n[ \t]*){2,}|^[ \t]*\|[^\r\n\f]*", re.MULTILINE)
 
 
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -211,10 +215,23 @@ def _source_excerpt(row: Mapping[str, object], sources: Mapping[str, bytes]) -> 
 
 
 def _whole_statement(quote: bytes, source: bytes) -> bool:
-    """Keep adjacent qualifications with the source line or sentence the model quotes."""
+    """Document coverage accepts whole source lines, including unpunctuated titles."""
     start = rb"(?:^|(?<=\f)|(?<=[.!?])[ \t]+)[ \t]*"
     end = rb"(?:[ \t]*(?=\r?$|\f)|(?<=[.!?])[ \t])"
     return re.search(start + re.escape(quote) + end, source, re.MULTILINE) is not None
+
+
+def _whole_prose_statement(quote: str, source: bytes) -> bool:
+    """A physical wrap can occur anywhere within an issuer sentence."""
+    for paragraph in _SOURCE_PARAGRAPH_BREAK.split(source.decode("utf-8")):
+        if quote not in paragraph:
+            continue
+        ends = set(_sentence_ends(paragraph))
+        for match in re.finditer(re.escape(quote), paragraph):
+            before = paragraph[: match.start()].rstrip()
+            if match.end() in ends and (not before or len(before) in ends):
+                return True
+    return False
 
 
 def _affirmative(statement: str, cue: str) -> bool:
@@ -286,6 +303,20 @@ def _score_evidence(
 
 
 _CLAIM_SECTIONS = frozenset({"Findings", "Calculations", "Gaps"})
+_FORECAST_VERSIONS = {
+    "CP-1": ("cpos-forecast-inputs/1",),
+    "CP-2G": ("cpos-forecast-inputs/1", "cpos-forecast-inputs/2"),
+}
+_FORECAST_CONTAINERS = {"base": dict, "base_drivers": dict, "years": list, "scope_limits": list}
+_FORECAST_REQUIRED = {*_FORECAST_CONTAINERS, "schema_version", "downside_shock"}
+_FORECAST_FIELDS = _FORECAST_REQUIRED | {
+    "upside_drivers",
+    "downside_drivers",
+    "facilities",
+    "scale",
+    "currency",
+    "forecast_lines",
+}
 _LIST = re.compile(r"(?:[-*+]|\d+[.)])\s+")
 _TABLE_DIVIDER = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 _SOURCE_DIVIDER = re.compile(rb"^" + _TABLE_DIVIDER.pattern.encode() + rb"\r?$", re.MULTILINE)
@@ -325,22 +356,54 @@ def _authored_lines(text: str) -> list[str]:
     return lines
 
 
-def _claim_lines(text: str) -> Iterator[str]:
+def _forecast_fence(lines: list[prose_checks._Visible], source: str) -> set[int]:
+    """Identify the forecast wire block; forecast acceptance checks its inputs separately."""
+    headings = [line for line in lines if line.raw.strip() == prose_checks.FORECAST_HEADING]
+    if len(headings) != 1 or headings[0].skipped or headings[0].text != headings[0].raw:
+        return set()
+    section = prose_checks._forecast_block_lines("\n".join(line.raw for line in lines))
+    fenced = [line for line in lines if line.number in section and line.skipped]
+    if (
+        len(fenced) < 3
+        or fenced[0].raw != "```json"
+        or fenced[-1].raw.rstrip(" \t") != "```"
+        or sum(lines[n - 1].raw.count("```") for n in section) != 2
+    ):
+        return set()
+    payload = "\n".join(line.raw for line in fenced[1:-1])
+    document = json_object(payload)
+    if (
+        document is None
+        or document.get("schema_version") not in _FORECAST_VERSIONS[source]
+        or not _FORECAST_REQUIRED <= document.keys() <= _FORECAST_FIELDS
+        or any(not isinstance(document[key], kind) for key, kind in _FORECAST_CONTAINERS.items())
+    ):
+        return set()
+    json.loads(payload, object_pairs_hook=_unique_keys)
+    return {line.number for line in fenced}
+
+
+def _claim_lines(text: str, forecast_source: str | None) -> Iterator[str]:
     """Read the authored scope, with headings as boundaries and no prompt or source index."""
-    in_scope = found_findings = False
-    for line in prose_checks._visible(list(enumerate(_authored_lines(text), 1))):
+    lines = prose_checks._visible(list(enumerate(_authored_lines(text), 1)))
+    machine = _forecast_fence(lines, forecast_source) if forecast_source else set()
+    section = ""
+    found_findings = False
+    for line in lines:
         value = line.text.strip()
         if line.skipped:
-            if in_scope:
+            if section == "Findings" and line.number in machine:
+                yield ""
+            elif section in _CLAIM_SECTIONS:
                 raise ValueError("Fenced content in the grounding inventory scope")
             continue
         if heading := prose_checks.HEADING.fullmatch(value):
             level, title = heading.groups()
             if len(level) <= 2:
-                in_scope = level == "##" and title in _CLAIM_SECTIONS
-                found_findings |= level == "##" and title == "Findings"
+                section = title if level == "##" else ""
+                found_findings |= section == "Findings"
             yield ""
-        elif in_scope and (value or not line.raw.strip()):
+        elif section in _CLAIM_SECTIONS and (value or not line.raw.strip()):
             yield value
     if not found_findings:
         raise ValueError("No authored Findings section to audit")
@@ -369,8 +432,8 @@ def _paragraph_unit(lines: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _claim_units(text: str) -> Iterator[tuple[str, str | None]]:
-    for kind, lines in groupby(_claim_lines(text), key=_block_kind):
+def _claim_units(text: str, forecast_source: str | None) -> Iterator[tuple[str, str | None]]:
+    for kind, lines in groupby(_claim_lines(text, forecast_source), key=_block_kind):
         if kind == "text":
             yield from ((unit, None) for unit in _prose_units(lines))
         elif kind == "table":
@@ -388,9 +451,9 @@ def _table_units(lines: Iterator[str]) -> Iterator[tuple[str, str]]:
         yield row, header
 
 
-def _claim_inventory(text: str) -> dict[str, str | None]:
+def _claim_inventory(text: str, forecast_source: str | None) -> dict[str, str | None]:
     inventory: dict[str, str | None] = {}
-    for claim, header in _claim_units(text):
+    for claim, header in _claim_units(text, forecast_source):
         if claim in inventory:
             raise ValueError("An authored claim has more than one location")
         inventory[claim] = header
@@ -413,12 +476,8 @@ def _verified_claim(
         return False
     if header is not None:
         return _table_amounts_have_units(claim, header) and _table_support(claim, header, source)
-    # A line ending mid-quantity may continue with digits or units on the next source line.
-    return (
-        not claim[-1].isdigit()
-        and _prose_amounts_have_units(claim)
-        and _whole_statement(excerpt.encode(), source)
-    )
+    flat = " ".join(claim.split())
+    return _prose_amounts_have_units(flat) and _whole_prose_statement(claim, source)
 
 
 def _prose_amounts_have_units(claim: str) -> bool:
@@ -487,10 +546,14 @@ def _count_verdicts(rows: Mapping[str, Mapping[str, object]]) -> Counter[str]:
 
 
 def _claim_counts(
-    claims: list[object], text: str, sources: Mapping[str, bytes], stage: DealStage
+    claims: list[object],
+    text: str,
+    sources: Mapping[str, bytes],
+    stage: DealStage,
+    forecast_source: str | None,
 ) -> Counter[str]:
     by_claim: dict[str, Mapping[str, object]] = {}
-    inventory = _claim_inventory(text)
+    inventory = _claim_inventory(text, forecast_source)
     for item in claims:
         if not isinstance(item, dict):
             raise TypeError("Invalid claim row")
@@ -551,8 +614,17 @@ def _groundings(
     claims = {module: _module_claims(value) for module, value in modules.items()}
     if sum(map(len, claims.values())) > MAX_REVIEW_CLAIMS:
         raise ValueError("The claim inventory exceeds the wire limit")
+    forecast_source = "CP-2G" if "CP-2G" in handoffs else "CP-1"
     return tuple(
-        _score_claims(_claim_counts(rows, handoffs[module], sources, stage))
+        _score_claims(
+            _claim_counts(
+                rows,
+                handoffs[module],
+                sources,
+                stage,
+                module if module == forecast_source else None,
+            )
+        )
         for module, rows in claims.items()
     )
 
