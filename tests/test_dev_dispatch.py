@@ -1546,8 +1546,9 @@ def test_dispatch_reviewer_runs_at_candidate_and_cannot_be_accepted(
         assert db.execute("SELECT id FROM events WHERE id='accept:a1'").fetchall() == []
 
 
+@pytest.mark.parametrize("server_read_only", [True, False])
 def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
-    dispatch_case, monkeypatch, capsys
+    dispatch_case, monkeypatch, capsys, server_read_only
 ):
     case = dispatch_case("r_astra63_high", role="reviewer")
     dispatch_commit(case.worker, "review candidate")
@@ -1561,11 +1562,19 @@ def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
         body = fixture(name)
         if name.startswith("thread_start_response_"):
             body.update(model="gpt-6.3-astra", reasoningEffort="high", serviceTier="default")
+            if server_read_only:
+                body["sandbox"] = {"type": "readOnly", "writableRoots": []}
         return body
 
     monkeypatch.setattr(case, "fixture", astra_response)
     with held_reader(case.db) as db:
         rc, output = run_dispatch_cli(case, monkeypatch, capsys, candidate=candidate)
+        (request,) = case.messages("thread/start")
+        assert request["params"]["sandbox"] == "read-only"
+        if not server_read_only:
+            assert rc == 125, output
+            assert case.messages("turn/start") == []
+            return
         assert rc == 0, output
         assert output["observed_service_tier"] == "default"
         assert db.execute("SELECT id,role,state FROM attempts").fetchall() == [
@@ -1577,7 +1586,6 @@ def test_dispatch_untiered_astra_reviewer_records_detached_descendant(
             case.base,
             "reviewer",
         )
-        (request,) = case.messages("thread/start")
         assert request["params"]["model"] == "gpt-6.3-astra"
         assert request["params"]["serviceTier"] == "default"
         case.compare_catalogue(False)
