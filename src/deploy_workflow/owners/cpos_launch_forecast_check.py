@@ -79,14 +79,47 @@ def _case_issue(name: str, case: cpos_forecast.CaseDrivers, base_gives_both: boo
     return None
 
 
+def _cell(inputs: cpos_forecast.ForecastInputs, key: str) -> tuple[str, str] | None:
+    """The CP-1 cell `base.<key>` names, folded as `cpos_forecast` looks a cell up, or None."""
+    operand = inputs.base[key]
+    if operand.amount is None or not operand.row or not operand.header:
+        return None
+    return cpos_forecast._plain(operand.row), cpos_forecast._plain(operand.header)
+
+
+def _one_cell(inputs: cpos_forecast.ForecastInputs) -> bool:
+    cell = _cell(inputs, "taxes")
+    return cell is not None and cell == _cell(inputs, "wc")
+
+
 def _supported(inputs: cpos_forecast.ForecastInputs) -> bool:
-    """CP-1 supports the split when `base.taxes` and `base.wc` both state an amount and name the
-    cell it was read from; an amount that names no cell is not validated against CP-1."""
-    return all(
-        inputs.base[key].amount is not None
-        and inputs.base[key].row
-        and inputs.base[key].header
-        for key in ("taxes", "wc")
+    """CP-1 supports the split when `base.taxes` and `base.wc` both state an amount and name two
+    different cells it was read from; an amount that names no cell is not validated against CP-1,
+    and one combined cell named twice is neither."""
+    taxes, wc = _cell(inputs, "taxes"), _cell(inputs, "wc")
+    return taxes is not None and wc is not None and taxes != wc
+
+
+def _one_cell_issue(inputs: cpos_forecast.ForecastInputs) -> str | None:
+    if not _one_cell(inputs):
+        return None
+    row, period = _cell(inputs, "taxes") or ("", "")
+    return (
+        f"Forecast inputs: `base.taxes` and `base.wc` name the same CP-1 cell (row `{row}`, "
+        f"period `{period}`): one combined amount is neither cash taxes nor the working-capital "
+        "movement. State both operands as missing, with that reason, and start one `scope_limits` "
+        f"line with `{TAX_WC_REASON}` and the reason."
+    )
+
+
+def _stale_reason_issue(inputs: cpos_forecast.ForecastInputs) -> str | None:
+    """With both drivers given, a line saying the split was not made is published beside them."""
+    if not any(line.lstrip().startswith(TAX_WC_REASON) for line in inputs.scope_limits):
+        return None
+    return (
+        f"Forecast inputs: `scope_limits` has a line starting `{TAX_WC_REASON}`, but "
+        "`base_drivers` gives `cash_tax_pct_revenue` and `working_capital_pct_revenue`, so "
+        "remove that line."
     )
 
 
@@ -141,17 +174,19 @@ def tax_wc_issues(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
         ("upside_drivers", inputs.upside_drivers),
         ("downside_drivers", inputs.downside_drivers),
     )
+    found: list[str | None] = [_one_cell_issue(inputs)]
     if (tax is None) != (wc is None):
         only = "cash_tax_pct_revenue" if tax is not None else "working_capital_pct_revenue"
         way = _SEPARATION if _supported(inputs) else _SPLIT_OR_REASON
-        return (
-            (f"Forecast inputs: `base_drivers` gives only `{only}`. Never give only one: {way}."),
+        found.append(
+            f"Forecast inputs: `base_drivers` gives only `{only}`. Never give only one: {way}."
         )
-    if tax is None:
-        found = [_split_missing(inputs)]
+    elif tax is None:
+        found.append(_split_missing(inputs))
         found += [_case_issue(name, case, False) for name, case in cases if case is not None]
     else:
-        found = [_case_issue(name, case, True) for name, case in cases if case is not None]
+        found.append(_stale_reason_issue(inputs))
+        found += [_case_issue(name, case, True) for name, case in cases if case is not None]
         found.append(_written_issue(inputs))
     return tuple(issue for issue in found if issue)
 

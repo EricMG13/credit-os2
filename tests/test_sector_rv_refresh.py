@@ -1015,10 +1015,10 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # characters, 1,711,287 bytes.
     # QA root cause S6b (#662, on #661 and #676): +1,710 characters and +1,710 bytes: 1,707,073
     # characters, 1,712,997 bytes.
-    # 2026-12-24 (D1620, CP-2G separate cash tax and working capital): +1,710 characters and
-    # +1,710 bytes (ASCII text, counted with len() on TAX_WC_RULE): 1,708,783 characters,
-    # 1,714,707 bytes.
-    assert total <= 1_714_707
+    # 2026-12-24 (D1620, CP-2G separate cash tax and working capital): +1,805 characters and
+    # +1,805 bytes (ASCII text, counted with len() on TAX_WC_RULE): 1,708,878 characters,
+    # 1,714,802 bytes.
+    assert total <= 1_714_802
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(
