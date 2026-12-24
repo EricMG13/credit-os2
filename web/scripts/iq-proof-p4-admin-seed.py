@@ -12,10 +12,12 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from importlib import import_module
 from itertools import combinations
 from pathlib import Path
 from types import FrameType
 
+from deploy_workflow import update_library
 from deploy_workflow.accounts import invites, screens, sessions, store
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox import runs
@@ -27,7 +29,7 @@ from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
-from proof import iq_scripted_runtime, iq_seed
+from proof import iq_scripted_runtime
 from react_frontend import _is_inside, make_server, market
 
 FOLDER = "P2"
@@ -253,6 +255,20 @@ def _prepare_folders(folders: tuple[Path, ...]) -> None:
         raise ValueError("The proof directories alias each other.")
 
 
+def _publish_run(layout: Layout) -> None:
+    fixtures = import_module("tests.library_fixtures")
+    fixtures.make_run(
+        layout.engine,
+        FOLDER,
+        issuer_id="XP",
+        issuer_name="Example P",
+        as_of="2025-09-30",
+    )
+    published = update_library.update_library(layout.engine)
+    if published.excluded or [row["id"] for row in published.runs] != [FOLDER]:
+        raise ValueError(f"Admin proof library publication failed: {published.excluded}")
+
+
 def _serve(args: argparse.Namespace) -> None:
     root: Path = args.root.resolve()
     accounts: Path = args.accounts_dir.resolve()
@@ -261,7 +277,7 @@ def _serve(args: argparse.Namespace) -> None:
     _prepare_folders((root, accounts, private, catalog))
     (private / "backups").mkdir(mode=0o700, exist_ok=True)
     now = datetime.now(UTC)
-    iq_seed.publish(Layout(root), "base")
+    _publish_run(Layout(root))
     users, tokens = _accounts(accounts, now)
     admin, analyst = users["admin"].id, users["analyst"].id
     _private(private, root, admin, analyst, now.isoformat())
