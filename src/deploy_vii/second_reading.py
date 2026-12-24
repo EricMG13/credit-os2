@@ -175,7 +175,9 @@ def _dpis(raw: bytes) -> list[int | str]:
     return found
 
 
-def _result(future: Future[str] | None, dpi: int | str) -> tuple[str | None, str]:
+def _result(
+    future: Future[str] | None, dpi: int | str, settings: OcrSettings | None = None
+) -> tuple[str | None, str]:
     """A page's OCR text, or None and why it was not read."""
     if future is None:
         return None, f"OCR failed: {dpi}"
@@ -184,7 +186,7 @@ def _result(future: Future[str] | None, dpi: int | str) -> tuple[str | None, str
     except _TimeUp:
         return None, "time limit reached"
     except preparation.OCR_ERRORS as error:
-        return None, f"OCR failed: {type(error).__name__}"
+        return None, preparation._ocr_failure(error, settings)
 
 
 def read_source(
@@ -196,6 +198,24 @@ def read_source(
 ) -> dict[str, Any]:
     """The second reading of one PDF source; pages not started by the deadline are not read."""
     return _read_source(source, raw, _ReadContext(limits, deadline, clock, None, None))
+
+
+def _page_result(source: Source, locator: str, ocr: str, *, configured: bool) -> dict[str, Any]:
+    result = {"locator": locator, **compare(parser_text(source, locator), ocr)}
+    if configured:
+        warnings = ocr_numeric_warnings(ocr)
+        image_page = any(
+            item.locator == locator
+            and (item.limitation or "").startswith(
+                (preparation.IMAGE_PAGE, preparation.OCR_ADDED_MARK)
+            )
+            for item in source.coverage
+        )
+        if image_page and any(float(found) > 100 for found in preparation._PERCENT.findall(ocr)):
+            warnings = (*warnings, "percent-over-100")
+        if warnings:
+            result["numeric_warnings"] = list(warnings)
+    return result
 
 
 def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str, Any]:
@@ -220,6 +240,10 @@ def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str,
         return entry
     locators = [f"page:{n}" for n in range(1, len(dpis) + 1)]
     unread = entry["not_read"]
+    if context.settings is not None and clock() >= deadline:
+        LOGGER.warning("Second reading skipped %s: time limit reached", source.source_id)
+        unread.extend({"locator": loc, "reason": "time limit reached"} for loc in locators)
+        return entry
     if context.readiness is not None:
         reason = None if context.readiness.ready else limitation(context.readiness)
     else:
@@ -247,7 +271,7 @@ def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str,
             }
             for n, dpi in enumerate(dpis[: limits.pages], 1):
                 locator = f"page:{n}"
-                ocr, reason = _result(futures.get(n), dpi)
+                ocr, reason = _result(futures.get(n), dpi, context.settings)
                 if ocr is None:
                     if reason.startswith("OCR failed"):
                         LOGGER.warning(
@@ -255,24 +279,9 @@ def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str,
                         )
                     unread.append({"locator": locator, "reason": reason})
                     continue
-                page_result = {"locator": locator, **compare(parser_text(source, locator), ocr)}
-                warnings = ocr_numeric_warnings(ocr) if context.settings is not None else ()
-                image_page = any(
-                    item.locator == locator
-                    and (item.limitation or "").startswith(
-                        (preparation.IMAGE_PAGE, preparation.OCR_ADDED_MARK)
-                    )
-                    for item in source.coverage
+                entry["pages"].append(
+                    _page_result(source, locator, ocr, configured=context.settings is not None)
                 )
-                if (
-                    context.settings is not None
-                    and image_page
-                    and any(float(found) > 100 for found in preparation._PERCENT.findall(ocr))
-                ):
-                    warnings = (*warnings, "percent-over-100")
-                if warnings:
-                    page_result["numeric_warnings"] = list(warnings)
-                entry["pages"].append(page_result)
     unread.sort(key=lambda item: int(item["locator"].removeprefix("page:")))
     limited = Counter(item["reason"] for item in unread if "limit" in item["reason"])
     if limited:
@@ -294,16 +303,18 @@ def record(
 ) -> dict[str, Any]:
     """The second reading of every PDF source of `pack`; `originals` gives a source's bytes by
     their sha256."""
+    deadline = clock() + limits.seconds if settings is not None else None
     readiness = check_ocr(settings) if settings is not None else None
     version = None
     if readiness is not None and readiness.ready:
-        version = (readiness.tesseract_version or "").removeprefix("tesseract").strip() or None
+        version = readiness.tesseract_version or None
     elif readiness is None and shutil.which("tesseract"):
         try:
             version = preparation._tesseract_version()
         except preparation.OCR_ERRORS as error:
             LOGGER.warning("tesseract --version failed: %s", type(error).__name__)
-    deadline = clock() + limits.seconds
+    if deadline is None:
+        deadline = clock() + limits.seconds
     context = _ReadContext(limits, deadline, clock, settings, readiness)
     sources = [
         _read_source(

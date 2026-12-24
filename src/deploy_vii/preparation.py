@@ -228,14 +228,9 @@ def text_content(raw: bytes) -> Extraction:
     )
 
 
-def _tesseract_version(settings: OcrSettings | None = None) -> str:
+def _tesseract_version() -> str:
     """The version `tesseract --version` prints on its first line (`tesseract X.Y.Z`)."""
-    if settings is None:
-        done = subprocess.run(
-            ["tesseract", "--version"], check=True, capture_output=True, timeout=30
-        )
-    else:
-        done = _run_tesseract([str(settings.tesseract), "--version"])
+    done = subprocess.run(["tesseract", "--version"], check=True, capture_output=True, timeout=30)
     lines = (done.stdout or done.stderr).decode("utf-8").splitlines()
     found = lines[0].removeprefix("tesseract").strip() if lines else ""
     if not found:
@@ -243,12 +238,20 @@ def _tesseract_version(settings: OcrSettings | None = None) -> str:
     return found
 
 
-def _run_pdftoppm(args: list[str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(args, check=True, capture_output=True, timeout=60)
+def _run_pdftoppm(args: list[str], *, timeout: int = 60) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(args, check=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        error.add_note("pdftoppm")
+        raise
 
 
-def _run_tesseract(args: list[str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(args, check=True, capture_output=True, timeout=120)
+def _run_tesseract(args: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(args, check=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        error.add_note("tesseract")
+        raise
 
 
 def _ocr_page(source: Path, number: int, dpi: int, settings: OcrSettings | None = None) -> str:
@@ -277,6 +280,13 @@ def _ocr_page(source: Path, number: int, dpi: int, settings: OcrSettings | None 
 OCR_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError)
 SubprocessError = subprocess.SubprocessError
 TimeoutExpired = subprocess.TimeoutExpired
+
+
+def _ocr_failure(error: Exception, settings: OcrSettings | None) -> str:
+    reason = f"OCR failed: {type(error).__name__}"
+    if settings is not None and (notes := getattr(error, "__notes__", ())):
+        return f"{reason} in {notes[0]}"
+    return reason
 
 
 def _dpi(page: PageObject) -> int:
@@ -347,7 +357,7 @@ class _Ocr:
             readiness = check_ocr(self.settings)
             self._available = readiness.ready
             if readiness.ready and readiness.tesseract_version:
-                self.version = readiness.tesseract_version.removeprefix("tesseract").strip()
+                self.version = readiness.tesseract_version
             self._unavailable_reason = limitation(readiness)
         if not self._available:
             if self.settings is None:
@@ -375,18 +385,17 @@ class _Ocr:
             return None, OCR_CAPPED
         self._attempts += 1
         try:
-            if self.version is None:
-                self.version = (
-                    _tesseract_version(self.settings) if self.settings else _tesseract_version()
-                )
+            if self.settings is None and self.version is None:
+                self.version = _tesseract_version()
             text = self._run_page(number, page)
         except OCR_ERRORS as error:
             self.had_failure = True
+            reason = _ocr_failure(error, self.settings)
             if self.settings is not None:
-                LOGGER.warning("OCR failed for %s: %s", locator, type(error).__name__)
+                LOGGER.warning("%s", reason)
             else:
                 LOGGER.warning("OCR failed for %s: %s: %s", locator, type(error).__name__, error)
-            return None, f"OCR failed: {type(error).__name__}"
+            return None, reason
         if not _substantive(text):
             return None, OCR_FOUND_NOTHING
         note = f"(tesseract {self.version}); verify against the original"
@@ -592,7 +601,7 @@ def ocr_pdf_pages(raw: bytes, pages: list[str], settings: OcrSettings | None = N
             total_chars += added_chars
             read.append((page_text, unread))
     _LAST_OCR_FAILURE.value = ocr.had_failure
-    if settings is None and not any(text.strip() for text, _ in read):
+    if not any(text.strip() for text, _ in read):
         return [text for text, _ in read]
     return [f"[{unread}]" if unread else text for text, unread in read]
 

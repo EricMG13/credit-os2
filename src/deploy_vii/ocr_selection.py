@@ -32,7 +32,7 @@ def _configured(settings: OcrSettings) -> OcrReadiness | None:
     for component, path in paths:
         if path is None or not path.is_absolute():
             return OcrReadiness(state="unconfigured", component=component)
-    if not re.fullmatch(r"[A-Za-z0-9_]+", settings.language):
+    if settings.language != "eng":
         return OcrReadiness(state="unconfigured", component="language_data")
     return None
 
@@ -66,6 +66,55 @@ def _version_line(output: bytes, signature: str) -> str:
     return lines[0].strip()
 
 
+def tesseract_version_number(banner: str) -> str:
+    version = re.sub(r"^tesseract\b", "", banner.strip(), flags=re.IGNORECASE).strip()
+    return re.sub(r"^[vV](?=\d)", "", version)
+
+
+def _probe_failure(error: Exception, component: OcrComponent | None) -> OcrReadiness:
+    from deploy_vii import preparation
+
+    state: OcrState
+    if isinstance(error, PermissionError):
+        state = "denied"
+    elif isinstance(error, FileNotFoundError):
+        state = "missing"
+    elif isinstance(error, preparation.TimeoutExpired):
+        state = "timed_out"
+    else:
+        state = "probe_failed"
+    return OcrReadiness(state=state, component=component)
+
+
+def _check_sample(
+    root: Path, pdftoppm: Path, tesseract: Path, tessdata: Path, language: str
+) -> OcrReadiness | None:
+    from deploy_vii import preparation
+
+    sample = root / "sample"
+    pdf, image = sample.with_suffix(".pdf"), sample.with_suffix(".png")
+    _sample_pdf(pdf)
+    component: OcrComponent = "pdftoppm"
+    try:
+        preparation._run_pdftoppm(
+            [str(pdftoppm), "-f", "1", "-l", "1", "-png", "-singlefile", str(pdf), str(sample)]
+        )
+        if not image.is_file():
+            raise ValueError("rendered image missing")
+        with image.open("rb") as rendered:
+            if rendered.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise ValueError("invalid rendered image")
+        component = "tesseract"
+        result = preparation._run_tesseract(
+            [str(tesseract), str(image), "stdout", "--tessdata-dir", str(tessdata), "-l", language]
+        )
+        if "12345" not in result.stdout.decode("utf-8", errors="replace"):
+            raise ValueError("sample text was not recognized")
+    except (OSError, ValueError, preparation.SubprocessError) as error:
+        return _probe_failure(error, component)
+    return None
+
+
 def check_ocr(settings: OcrSettings) -> OcrReadiness:
     """Probe the selected tools, native libraries and readable language data."""
     invalid = _configured(settings)
@@ -77,69 +126,33 @@ def check_ocr(settings: OcrSettings) -> OcrReadiness:
     pdftoppm, tesseract, tessdata = settings.pdftoppm, settings.tesseract, settings.tessdata_dir
     if pdftoppm is None or tesseract is None or tessdata is None:
         return OcrReadiness(state="unconfigured")
-    component: OcrComponent = "language_data"
+    component: OcrComponent | None = "language_data"
     try:
         language_file = tessdata / f"{settings.language}.traineddata"
         if not stat.S_ISREG(language_file.stat().st_mode):
             return OcrReadiness(state="missing", component=component)
         with language_file.open("rb") as data:
-            data.read(1)
+            if not data.read(1):
+                raise ValueError("empty language file")
         component = "pdftoppm"
-        pdf_result = preparation._run_pdftoppm([str(pdftoppm), "-v"])
+        pdf_result = preparation._run_pdftoppm([str(pdftoppm), "-v"], timeout=30)
         pdf_version = _version_line(
             pdf_result.stdout or pdf_result.stderr, r"^pdftoppm version\s+\d"
         )
         component = "tesseract"
-        tess_result = preparation._run_tesseract([str(tesseract), "--version"])
-        tess_version = _version_line(tess_result.stdout or tess_result.stderr, r"^tesseract\s+\d")
+        tess_result = preparation._run_tesseract([str(tesseract), "--version"], timeout=30)
+        tess_version = tesseract_version_number(
+            _version_line(tess_result.stdout or tess_result.stderr, r"^tesseract\s+v?\d")
+        )
+        component = None
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            pdf, image = root / "sample.pdf", root / "sample.png"
-            component = "pdftoppm"
-            _sample_pdf(pdf)
-            preparation._run_pdftoppm(
-                [
-                    str(pdftoppm),
-                    "-f",
-                    "1",
-                    "-l",
-                    "1",
-                    "-png",
-                    "-singlefile",
-                    str(pdf),
-                    str(root / "sample"),
-                ]
+            failure = _check_sample(
+                Path(directory), pdftoppm, tesseract, tessdata, settings.language
             )
-            if not image.is_file():
-                raise ValueError("rendered image missing")
-            with image.open("rb") as rendered:
-                if rendered.read(8) != b"\x89PNG\r\n\x1a\n":
-                    raise ValueError("invalid rendered image")
-            component = "tesseract"
-            result = preparation._run_tesseract(
-                [
-                    str(tesseract),
-                    str(image),
-                    "stdout",
-                    "--tessdata-dir",
-                    str(tessdata),
-                    "-l",
-                    settings.language,
-                ]
-            )
-            if "12345" not in result.stdout.decode("utf-8", errors="replace"):
-                raise ValueError("sample text was not recognized")
     except (OSError, ValueError, preparation.SubprocessError) as error:
-        state: OcrState
-        if isinstance(error, PermissionError):
-            state = "denied"
-        elif isinstance(error, FileNotFoundError):
-            state = "missing"
-        elif isinstance(error, preparation.TimeoutExpired):
-            state = "timed_out"
-        else:
-            state = "probe_failed"
-        return OcrReadiness(state=state, component=component)
+        return _probe_failure(error, component)
+    if failure is not None:
+        return failure
     return OcrReadiness(state="ready", pdftoppm_version=pdf_version, tesseract_version=tess_version)
 
 
