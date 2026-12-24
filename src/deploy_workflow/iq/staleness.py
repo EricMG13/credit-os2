@@ -45,13 +45,14 @@ _LICENSED_STORIES = """
       AND i.library_key IN (SELECT value FROM json_each(?))
     ORDER BY s.id, i.library_key
 """
+# Existing databases may hold this event under the old prefixed issuer key.
 _INSERT_EVENT = """
     INSERT INTO stale_note_events
         (note_id, issuer_id, trigger_kind, source_ref, delta_bps, detected_at)
     SELECT :note_id, :issuer, 'signal', :source, :delta, :at
     WHERE NOT EXISTS (
         SELECT 1 FROM stale_note_events
-        WHERE note_id = :note_id AND issuer_id = :issuer
+        WHERE note_id = :note_id AND issuer_id IN (:issuer, 'id:' || :issuer)
           AND trigger_kind = 'signal' AND source_ref = :source
     )
 """
@@ -94,25 +95,27 @@ def _aware_timestamp(value: object) -> datetime | None:
 
 def _events(
     signal_db: sqlite3.Connection,
-    notes: dict[str, list[tuple[int, datetime]]],
+    notes: dict[str, set[tuple[int, datetime]]],
     threshold: Decimal,
     at: str,
 ) -> Iterator[dict[str, str | float]]:
     store_id = ai_ledger.store_id(signal_db)
-    stories = signal_db.execute(_LICENSED_STORIES, (json.dumps(list(notes)),))
+    keys = [key for issuer in notes for key in (issuer, f"id:{issuer}")]
+    stories = signal_db.execute(_LICENSED_STORIES, (json.dumps(keys),))
     for story_id, issuer, summary, published_at in stories:
+        canonical = issuer.removeprefix("id:")
         story_at = _aware_timestamp(published_at)
         if story_at is None:
             continue
         delta = _spread_delta(summary)
         if delta is None or delta.copy_abs() <= threshold:
             continue
-        for note_id, note_created_at in notes[issuer]:
+        for note_id, note_created_at in notes.get(canonical, ()):
             if story_at < note_created_at:
                 continue
             yield {
                 "note_id": str(note_id),
-                "issuer": issuer,
+                "issuer": canonical,
                 "source": f"signal:{store_id}:{story_id}",
                 "delta": float(delta),
                 "at": at,
@@ -126,11 +129,12 @@ def scan(
     if iq_db.in_transaction or host_db.in_transaction:
         raise ValueError("Signal staleness scan requires idle IQ and host connections")
     at = utc_text(now)
-    notes: dict[str, list[tuple[int, datetime]]] = defaultdict(list)
+    notes: dict[str, set[tuple[int, datetime]]] = defaultdict(set)
     for note_id, issuer, created_at in iq_db.execute(_PUBLISHED_ISSUERS):
         note_created_at = _aware_timestamp(created_at)
         if note_created_at is not None:
-            notes[issuer].append((note_id, note_created_at))
+            canonical = issuer.removeprefix("id:")
+            notes[canonical].add((note_id, note_created_at))
     if not notes:
         return
 

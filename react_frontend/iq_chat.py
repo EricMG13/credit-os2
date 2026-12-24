@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import sqlite3
@@ -801,10 +800,16 @@ def _send_in_tx(
         display = body.text
         topic = body.topic_ids[0] if body.topic_ids else None
         prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
+    will_be_private = found.label == "private" or (private_pick and body.accept_private)
+    effective_web = (
+        body.web_enabled and not will_be_private and web_lock_reason(db, found.id) is None
+    )
     prepared = turn_prepare.prepare_turn(
         db,
         found,
-        turn_prepare.TurnPrompt(display, prompt, body.skill_ids),
+        turn_prepare.TurnPrompt(
+            display, prompt, body.skill_ids, cos_enabled=body.cos_enabled, web_enabled=effective_web
+        ),
         current_system=deps.runner.system,
         current_base_bytes=deps.runner.base_bytes,
     )
@@ -823,13 +828,6 @@ def _send_in_tx(
     )
     if isinstance(result, Sent):
         turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
-        # The existing meta table keeps turn options separate from the frozen turn-input schema.
-        effective_web = body.web_enabled and web_lock_reason(db, found.id) is None
-        tool_settings = json.dumps([body.cos_enabled, effective_web])
-        db.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-            (f"chat_turn_tools:{result.answer.id}", tool_settings),
-        )
         _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
     return result
 
