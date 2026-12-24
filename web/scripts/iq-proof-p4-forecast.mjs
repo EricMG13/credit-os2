@@ -290,6 +290,7 @@ async function verifySnapshot(page, url, directory, data) {
 
   await page.emulateMedia({ media: "print" });
   try {
+    await page.locator(".snap-model-print").waitFor();
     const root = page.locator("#root > :has(main)");
     const { paper, wrapper, sectionGrounds } = await root.evaluate((element) => {
       const sectionGrounds = [];
