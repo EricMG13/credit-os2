@@ -3101,8 +3101,6 @@ def _write_claude_fixture(tmp_path, scenario):
         f"Path({str(marker)!r}).write_text(user['message']['content'])\n"
         "send(dict(type='system', subtype='init', model='claude-opus-5-5',"
         " apiKeySource='none', tools=[], mcp_servers=[], fast_mode_state='off', session_id='s'))\n"
-        "if scenario == 'overage':\n"
-        "    send(dict(type='rate_limit_event', rate_limit_info=dict(isUsingOverage=True)))\n"
         "if scenario != 'missing-assistant':\n"
         "    send(dict(type='assistant', session_id='s',"
         " message=dict(model='claude-opus-5-6' if scenario == 'reroute' else 'claude-opus-5-5',"

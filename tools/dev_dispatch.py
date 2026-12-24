@@ -2108,9 +2108,7 @@ def _run_admitted_gemini(
         return finished
 
 
-# Reuse the first-party OAuth and stream-init checks from the Claude host driver
-# (Credit OS2 PR #1335). The reviewer sends its prompt only after checking applied
-# settings in the same process. It needs no tools because the prompt contains the diff.
+# The first-party OAuth and stream-init checks reuse the pattern from PR #1335.
 _CLAUDE_SETTINGS = {
     "disableAllHooks": True,
     "autoContinueAtUsageLimit": False,
@@ -2175,18 +2173,23 @@ def _claude_env(config_dir: Path | None) -> dict[str, str]:
 
 
 def _verify_claude_subscription(cwd: Path, env: dict[str, str], deadline: float) -> str:
-    auth = subprocess.run(
+    auth = _spawn(
         ["claude", "auth", "status", "--json"],
-        cwd=cwd,
+        cwd,
         env=env,
         stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=min(15, deadline - time.monotonic()),
-        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
-    account = json.loads(auth.stdout)
+    try:
+        stdout, _ = auth.communicate(timeout=min(15, deadline - time.monotonic()))
+    except (OSError, subprocess.SubprocessError, KeyboardInterrupt):
+        _stop_app_server(auth)
+        raise
+    account = json.loads(stdout)
     if (
-        not isinstance(account, dict)
+        auth.returncode != 0
+        or not isinstance(account, dict)
         or account.get("loggedIn") is not True
         or account.get("authMethod") != "claude.ai"
         or account.get("apiProvider") != "firstParty"
@@ -2414,7 +2417,8 @@ def _claude_text(message: dict[str, Any], model: str, session: str) -> list[str]
 
 
 def _claude_drain(stream: _ClaudeStream, admission: _ClaudeAdmission) -> None:
-    assert stream.process.stdin is not None
+    if stream.process.stdin is None:
+        raise ClaudeRefused("Claude review stdin is unavailable")
     stream.process.stdin.close()
     try:
         while True:
