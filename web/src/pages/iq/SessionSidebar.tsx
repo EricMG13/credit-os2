@@ -9,6 +9,21 @@ const ACTIVE_ROW = "aria-[current=page]:bg-[var(--cs-accent-soft)]";
 const SIDEBAR_INPUT =
   "w-full min-w-0 rounded-md border border-border-control bg-bg-primary px-2.5 py-1.5 " +
   "text-sm text-text-primary placeholder:text-placeholder";
+const NOTE_FILTERS = [
+  { status: "draft", label: "My Drafts" },
+  { status: "in_review", label: "Review Due" },
+  { status: "published", label: "Published" },
+] as const;
+const NOTE_FOCUS =
+  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus";
+type NoteFilter = (typeof NOTE_FILTERS)[number]["status"];
+type SidebarNote = {
+  id: number;
+  title: string;
+  status: NoteFilter | "superseded" | "withdrawn";
+  stale?: boolean;
+  staleSummary?: string;
+};
 type Rename = (id: string, title: string) => void;
 type EditState = "idle" | "closed" | "saved" | "edit" | "saving" | "failed" | "blank";
 type TitleProps = {
@@ -147,7 +162,7 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
   );
 }
 
-export function SessionSidebar(p: {
+type SessionSidebarProps = {
   id?: string;
   open: boolean;
   activeId?: string | null;
@@ -156,7 +171,97 @@ export function SessionSidebar(p: {
   onNavigate: (path: string) => void;
   onRenamed: Rename;
   refreshKey?: number;
+  notes?: readonly SidebarNote[];
+  onSelectNote?: (noteId: number) => void;
+  activeNoteId?: number | null;
+};
+
+function SidebarNotes({
+  notes,
+  activeNoteId,
+  onSelectNote,
+}: Pick<SessionSidebarProps, "activeNoteId" | "onSelectNote"> & {
+  notes: readonly SidebarNote[];
 }) {
+  const [filter, setFilter] = useState<NoteFilter>("draft");
+  const groups: Record<NoteFilter, SidebarNote[]> = { draft: [], in_review: [], published: [] };
+  for (const note of notes) {
+    if (note.status === "superseded" || note.status === "withdrawn") continue;
+    groups[note.status].push(note);
+  }
+  const filtered = groups[filter];
+
+  return (
+    <div className="space-y-2">
+      <div
+        role="group"
+        aria-label="Research note filters"
+        className={
+          "grid grid-cols-3 gap-1 rounded-ds-md border border-border-hairline " +
+          "bg-surface-subtle p-1"
+        }
+      >
+        {NOTE_FILTERS.map(({ status, label }) => (
+          <button
+            key={status}
+            type="button"
+            aria-pressed={status === filter}
+            className={
+              "flex min-h-8 min-w-8 flex-col items-center justify-center rounded-ds-sm " +
+              "border border-transparent px-1 text-caption font-medium text-text-small-strong " +
+              "hover:bg-surface-card aria-pressed:border-border-hairline " +
+              `aria-pressed:bg-surface-card ${NOTE_FOCUS}`
+            }
+            onClick={() => {
+              setFilter(status);
+            }}
+          >
+            <span>{label}</span> <span className="tabular-nums">{groups[status].length}</span>
+          </button>
+        ))}
+      </div>
+      {filtered.length > 0 ? (
+        <ul aria-label="Research notes">
+          {filtered.map((note) => (
+            <li key={note.id}>
+              <button
+                type="button"
+                aria-current={note.id === activeNoteId ? true : undefined}
+                disabled={!onSelectNote}
+                className={
+                  "flex min-h-8 w-full items-center gap-2 rounded-ds-sm p-2 text-start " +
+                  "text-small text-text-small-strong enabled:hover:bg-surface-subtle " +
+                  `aria-[current=true]:bg-surface-selected ${NOTE_FOCUS}`
+                }
+                onClick={() => {
+                  onSelectNote?.(note.id);
+                }}
+              >
+                <span className="min-w-0 flex-1 wrap-anywhere">{note.title}</span>{" "}
+                {note.stale && (
+                  <span
+                    title={note.staleSummary}
+                    className={
+                      "shrink-0 rounded-ds-xs bg-pastel-amber-fill px-1 text-caption " +
+                      "text-pastel-amber-ink"
+                    }
+                  >
+                    Review suggested{" "}
+                    {note.staleSummary && <span className="sr-only">{note.staleSummary}</span>}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="px-2 text-small text-text-small-strong">No notes in this view</p>
+      )}
+    </div>
+  );
+}
+
+export function SessionSidebar(p: SessionSidebarProps) {
   const { activeId, refreshKey, session, onNavigate } = p;
   const [search, setSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -217,6 +322,13 @@ export function SessionSidebar(p: {
         }}
       />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+        {p.notes && p.notes.length > 0 && (
+          <SidebarNotes
+            notes={p.notes}
+            activeNoteId={p.activeNoteId}
+            onSelectNote={p.onSelectNote}
+          />
+        )}
         {error && <p role="alert">Could not load chats.</p>}
         {!error && value && visible.length === 0 && (
           <p className="text-small">{query ? "No matching chats." : "No chats yet."}</p>
