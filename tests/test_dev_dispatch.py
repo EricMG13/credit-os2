@@ -1509,6 +1509,15 @@ def test_dispatch_reviewer_runs_at_candidate_and_cannot_be_accepted(
 
     case = dispatch_case("r_sol_xhigh", role="reviewer")
     case.response = "sol_xhigh_observed_ultrafast"
+    fixture = case.fixture
+
+    def read_only_response(name):
+        body = fixture(name)
+        if name.startswith("thread_start_response_"):
+            body["sandbox"] = {"type": "readOnly", "writableRoots": []}
+        return body
+
+    monkeypatch.setattr(case, "fixture", read_only_response)
     with held_reader(case.db) as db:
         rc, output = run_dispatch_cli(
             case, monkeypatch, capsys, tier="ultrafast", candidate=case.base
