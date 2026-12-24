@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from contextlib import closing
+import signal
+from contextlib import closing, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, localcontext
 from itertools import combinations
 from pathlib import Path
+from types import FrameType
 
 from deploy_workflow import handoff_contract, library_index, method_specs, update_library
 from deploy_workflow.accounts import invites, sessions, store
@@ -111,8 +113,8 @@ def _forecast_block() -> str:
     return f"### Forecast inputs (machine-readable)\n\n```json\n{json.dumps(inputs)}\n```\n"
 
 
-def _receipt_files(cp1: bytes, cp2g: bytes) -> tuple[dict[str, bytes], list[str]]:
-    files = cpos_forecast.model_files(cp1, cp2g, history=True)
+def _receipt_files(cp1: bytes, cp2g_bytes: bytes) -> tuple[dict[str, bytes], list[str]]:
+    files = cpos_forecast.model_files(cp1, cp2g_bytes, history=True)
     forecast = json.loads(files["forecast_exact.json"])
     calculation = json.loads(files["calculation.json"])
     # The synthetic comparison has an empty grid limits list. Retain the engine's notices
@@ -279,6 +281,10 @@ def _tokens(accounts: Path) -> dict[str, str]:
     return tokens
 
 
+def _interrupt(_signum: int, _frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
+
+
 def main() -> None:
     """Serve the sealed fixture without starting the scheduler or Signal fetch loops."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -305,16 +311,20 @@ def main() -> None:
         "pythonOracleParity": _python_oracle(),
         "tokens": _tokens(accounts),
     }
-    with make_server(
-        root,
-        web=args.web,
-        port=args.port,
-        environ={},
-        sign_in=True,
-        accounts_dir=accounts,
-        host_private_dir=private,
-        shared_catalog_dir=catalog,
-    ) as server:
+    with (
+        make_server(
+            root,
+            web=args.web,
+            port=args.port,
+            environ={},
+            sign_in=True,
+            accounts_dir=accounts,
+            host_private_dir=private,
+            shared_catalog_dir=catalog,
+        ) as server,
+        suppress(KeyboardInterrupt),
+    ):
+        signal.signal(signal.SIGTERM, _interrupt)
         endpoint = f"http://127.0.0.1:{server.server_address[1]}/"
         print(json.dumps({"endpoint": endpoint, **report}), flush=True)
         server.serve_forever()

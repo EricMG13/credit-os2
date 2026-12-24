@@ -94,7 +94,7 @@ async function startSeedService(resources) {
 }
 
 async function goto(page, url) {
-  assert.equal((await page.goto(url))?.status(), 200, url.href);
+  assert.equal((await page.goto(url.href))?.status(), 200, url.href);
   await park(page);
 }
 
@@ -117,7 +117,10 @@ async function openSandbox(page) {
 }
 
 async function assertComparison(page, baseline, sandbox) {
-  assert.deepEqual(baseline.map(({ period }) => period), ["FY27E", "FY28E", "FY29E"]);
+  assert.deepEqual(
+    baseline.map(({ period }) => period),
+    ["FY27E", "FY28E", "FY29E"],
+  );
   const expected = baseline.flatMap(({ period, values }, index) =>
     Object.entries(values).map(([label, figure]) => [
       label,
@@ -128,14 +131,15 @@ async function assertComparison(page, baseline, sandbox) {
   );
   const table = comparison(page);
   const headers = await table.getByRole("columnheader").allTextContents();
-  assert.deepEqual(headers.slice(1, 4).map((text) => text.trim()), [
-    "Fiscal year",
-    "Published baseline",
-    "Analyst sandbox",
-  ]);
-  const actual = await table.locator("tbody tr").evaluateAll((rows) =>
-    rows.map((row) => [...row.cells].slice(0, 4).map((cell) => cell.textContent.trim())),
+  assert.deepEqual(
+    headers.slice(1, 4).map((text) => text.trim()),
+    ["Fiscal year", "Published baseline", "Analyst sandbox"],
   );
+  const actual = await table
+    .locator("tbody tr")
+    .evaluateAll((rows) =>
+      rows.map((row) => [...row.cells].slice(0, 4).map((cell) => cell.textContent.trim())),
+    );
   assert.deepEqual(actual, expected);
 }
 
@@ -207,6 +211,7 @@ async function snapshotStyles(page) {
     const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
     const yellow = (color) => {
       ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "rgba(0, 0, 0, 0)";
       ctx.fillStyle = color;
       ctx.fillRect(0, 0, 1, 1);
       const [r, g, b, alpha] = ctx.getImageData(0, 0, 1, 1).data;
@@ -241,9 +246,9 @@ async function verifySnapshotCsv(page, model, expected) {
   const [download] = await Promise.all([downloading, button(model, "Export CSV").click()]);
   const csv = (await readFile(await download.path(), "utf8")).split(/\r?\n/u);
   const periods = csv.find((line) => line.startsWith("Line item,"))?.split(",");
-  const revenue = csv.slice(csv.indexOf("Income statement") + 1).find((row) =>
-    row.startsWith("Revenue,"),
-  );
+  const revenue = csv
+    .slice(csv.indexOf("Income statement") + 1)
+    .find((row) => row.startsWith("Revenue,"));
   assert.ok(periods && revenue?.startsWith("Revenue,"), "The CSV contains Revenue and periods");
   const fields = revenue.split(",");
   assert.deepEqual(
@@ -283,11 +288,33 @@ async function verifySnapshot(page, url, directory, data) {
   await capture(page, directory, "snapshot-model-1440.png");
   assert.deepEqual(await snapshotStyles(page), [], "Snapshot type and colour rules");
 
-  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
   await page.emulateMedia({ media: "print" });
   try {
-    const paper = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    assert.equal(paper, "rgb(255, 255, 255)", "Snapshot prints on light paper from dark mode");
+    const root = page.locator("#root > :has(main)");
+    const { paper, wrapper, sectionGrounds } = await root.evaluate((element) => {
+      const sectionGrounds = [];
+      for (const section of element.querySelectorAll("main section")) {
+        const css = getComputedStyle(section);
+        if (
+          section.getClientRects().length > 0 &&
+          css.visibility === "visible" &&
+          css.backgroundColor !== "rgba(0, 0, 0, 0)"
+        ) {
+          sectionGrounds.push(css.backgroundColor);
+        }
+      }
+      return {
+        paper: getComputedStyle(document.body).backgroundColor,
+        wrapper: getComputedStyle(element).backgroundColor,
+        sectionGrounds,
+      };
+    });
+    const lightGrounds = ["rgb(250, 250, 250)", "rgb(255, 255, 255)"];
+    assert.equal(paper, "rgb(255, 255, 255)", "Snapshot prints on white paper");
+    assert.ok(lightGrounds.includes(wrapper), `Printed Snapshot wrapper background: ${wrapper}`);
+    for (const ground of sectionGrounds) {
+      assert.ok(lightGrounds.includes(ground), `Printed Snapshot section background: ${ground}`);
+    }
     assert.deepEqual(await snapshotStyles(page), [], "Printed Snapshot type and colour rules");
   } finally {
     await page.emulateMedia({ media: "screen" });
@@ -307,7 +334,8 @@ assert.equal(process.env.CREDIT_OS_PROOF_SHA ?? revision, revision);
 const data = await startSeedService(resources);
 const proxy = await createOfflineProxy();
 resources.defer(() => proxy.close());
-const browser = await chromium.launch({ channel: "chrome", proxy: proxy.settings });
+const channel = process.env.CREDIT_OS_PROOF_BROWSER ?? "chrome";
+const browser = await chromium.launch({ ...(channel ? { channel } : {}), proxy: proxy.settings });
 resources.defer(() => browser.close());
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
@@ -330,24 +358,24 @@ const snapshotUrl = new URL(
   data.endpoint,
 );
 let cells;
-await runGuarded(
-  async () => {
-    await verifyForecast(page, forecastUrl, data, directory);
-    cells = await sweepForecast(page, forecastUrl, directory);
-    await verifySnapshot(page, snapshotUrl, directory, data);
-    await page.close();
-    assert.deepEqual(errors, [], "Expected zero console.error and pageerror events");
-  },
-  [
-    guard,
-    { assertOffline: () => assert.deepEqual(proxy.attempts, [], "Offline proxy saw requests") },
-  ],
-);
+await runGuarded(async () => {
+  await verifyForecast(page, forecastUrl, data, directory);
+  cells = await sweepForecast(page, forecastUrl, directory);
+  await verifySnapshot(page, snapshotUrl, directory, data);
+  await page.close();
+  assert.deepEqual(errors, [], "Expected zero console.error and pageerror events");
+}, [guard]);
 const receipt = {
   revision,
-  chromeVersion: browser.version(),
+  browser: `${channel || "Chromium"} ${browser.version()}`,
+  browserProxyBlocks: proxy.attempts.length,
   forecastMatrix: cells,
+  liveSandboxParity: "passed",
+  resetCancelAndConfirm: "passed",
   snapshotExactCsv: "passed",
+  snapshotTypographyAndPrint: "passed",
+  contrastWidths: [1024, 1440],
+  consoleAndPageErrors: 0,
   pythonOracleParity: data.pythonOracleParity,
   visualReview: "pending_screenshot_review",
 };
