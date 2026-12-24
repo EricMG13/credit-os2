@@ -29,6 +29,7 @@ outcome only.
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import re
@@ -254,15 +255,27 @@ def _remove_one(base_fd: int, digest: str, reservation: str) -> None:
         os.rmdir(digest, dir_fd=base_fd)
 
 
+def _retry_read_only(remove: Callable[[str], object], path: str, error: BaseException) -> None:
+    if not isinstance(error, PermissionError) or remove not in (os.unlink, os.rmdir):
+        raise error
+    mode = os.lstat(path).st_mode
+    if os.name == "nt" or not stat.S_ISLNK(mode):
+        os.chmod(path, stat.S_IMODE(mode) | stat.S_IWRITE, follow_symlinks=False)
+    remove(path)
+
+
 def _remove_one_by_path(base: Path, home: Path) -> None:
     digest = base / home.parent.name
     target = digest / home.name
     for folder in (base, digest, target):
         if not folder.is_dir(follow_symlinks=False) or folder.is_junction():
             return
-    shutil.rmtree(target)
-    if next(digest.iterdir(), None) is None:
+    shutil.rmtree(target, onexc=_retry_read_only)
+    try:
         digest.rmdir()
+    except OSError as error:
+        if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
 
 
 def remove_homes(guard: Guard) -> None:

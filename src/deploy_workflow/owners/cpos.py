@@ -1011,7 +1011,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
             verify_admitted_signal(upstream.union(module_admitted), signal_authority_verifier)
             if on_admitted is not None:
                 on_admitted(module_admitted)
-            return response, str(response_path.relative_to(directory))
+            return response, response_path.relative_to(directory).as_posix()
         if retained is not None:
             message = f"cpos_retained_rejected: {task.module_id}: {'; '.join(feedback)}"
             raise ResponseRefused(message, feedback)

@@ -440,6 +440,9 @@ def test_a_run_cpos_completed_with_a_fake_provider_is_listed(tmp_path, monkeypat
     provider.answer = lambda context: launch_tests.answer(context, routes)
     assert cpos_launch.main(argv) == 0
     assert launch_tests.launched_widths(tmp_path) == [1]
+    [(_, completion)] = library_index.completion_records(out)
+    (response,) = out.glob("requests/CP-1/*/1.response.md")
+    assert completion["modules"]["CP-1"] == "/".join(response.relative_to(out).parts)
     library = build_library(tmp_path / "ws", tmp_path / "ws/library", current_method())
     assert library.excluded == []
     (run,) = library.runs
