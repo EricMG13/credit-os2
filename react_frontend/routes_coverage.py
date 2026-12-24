@@ -9,6 +9,7 @@ from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import store as iq_store
 
 from . import (
     admission,
@@ -20,6 +21,7 @@ from . import (
     signal_companions,
     sources,
 )
+from . import iq as iq_routes
 from .coverage_engine import http_routes, watchlist_routes
 from .coverage_engine.authz import Principal
 from .library import library_index_reply as _library_index
@@ -150,6 +152,7 @@ def _library_get_request(handler: _SignalReplies, url: SplitResult, routes: _App
     if url.path == "/connected/library/evidence":
         raise library_evidence.evidence_reply_for_layout(handler._layout, url, principal)
     sig_root = routes.signal.loop.root if routes.signal is not None else None
+    iq, viewer = routes.iq, principal.account
     ctx = library.LibraryContext(
         routes.market_desk,
         sig_root,
@@ -157,6 +160,14 @@ def _library_get_request(handler: _SignalReplies, url: SplitResult, routes: _App
         routes.watchlists,
         principal,
         routes.preview,
+        read_only=routes.preview,
+        host_private_dir=(
+            routes.host_private_dir or handler._service.scheduler.settings.host_private_dir
+        ),
+        iq_db_path=iq.accounts / iq_store.FILE if isinstance(iq, iq_routes.Deps) else None,
+        accounts_dir=handler.accounts,
+        viewer_user_id=viewer.id if viewer is not None else None,
+        viewer_is_admin=viewer is not None and viewer.profile_type == "admin",
     )
     raise _library_index(handler._layout, library_ctx=ctx)
 

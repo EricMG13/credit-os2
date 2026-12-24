@@ -30,7 +30,7 @@ from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.spend import Spend
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import iq_chat, iq_tools, iq_tools_s2
+from react_frontend import admission, iq_chat, iq_chat_v2, iq_tools, iq_tools_s2
 
 IQ = "/connected/iq"
 UNKNOWN_HEX = "0" * 32
@@ -177,7 +177,18 @@ def _expected_base_bytes(case: Case) -> int:
         case.folder,
     )
     s2_deps = iq_tools_s2.Slice2ToolDeps(case.layout, chat_store, iq_chat._now)
-    tools = (*iq_tools.tools(deps), *iq_tools_s2.tools(s2_deps))
+    tools = (
+        *iq_tools.tools(deps),
+        *iq_tools_s2.tools(s2_deps),
+        *iq_chat_v2.build_p4_extra_tools(
+            layout=case.layout,
+            open_library_ro=admission.open_library_ro,
+            admitted_filter=admission.admitted_filter,
+            shared_catalog_dir=None,
+            host_private_dir=None,
+            iq_db_path=case.folder / iq_store.FILE,
+        ),
+    )
     definitions = [
         {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
         for tool in tools
