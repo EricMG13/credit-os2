@@ -1220,8 +1220,12 @@ class Server(service._Server):
             return
         self.socket.close()
         self.socket = self._listener
-        self.server_address = self.socket.getsockname()
-        host, self.server_port = self.server_address[:2]
+        if self.socket.family != socket.AF_INET:
+            raise ValueError("listener must be IPv4")
+        host, port = self.socket.getsockname()[:2]
+        if host != self.server_address[0] or self.server_address[1] not in (0, port):
+            raise ValueError("listener does not match the requested bind")
+        self.server_address, self.server_port = (host, port), port
         self.server_name = socket.getfqdn(str(host))
 
 
@@ -1732,7 +1736,8 @@ def serve(  # noqa: PLR0913 - match the server options
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
     its loop (started once the server is bound, stopped and joined on the way out). OSError
-    when Signal's store cannot be opened. Offline startup leaves Signal's loop idle."""
+    when Signal's store cannot be opened. Offline startup recovers Signal without running its loop.
+    The caller owns the listener until the server adopts it, including refusals before adoption."""
     environment = os.environ if environ is None else environ
     folder, _ = _server_settings(
         environment, accounts_dir, local_user, preview=synthetic, sign_in=sign_in
@@ -1764,7 +1769,7 @@ def serve(  # noqa: PLR0913 - match the server options
             _front_build=front_build,
             listener=listener,
         ) as server,
-        signal_host.running(None if offline_start else server.signal),
+        signal_host.running(server.signal, idle=offline_start),
     ):
         if not synthetic and server.accounts is None:
             print("sign-in is off", file=sys.stderr, flush=True)
