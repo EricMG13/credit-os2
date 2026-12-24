@@ -162,14 +162,18 @@ def package(
     commit = git(project, "rev-parse", "--verify", f"{revision}^{{commit}}").decode("ascii").strip()
     fixture_type = git(project, "ls-tree", "--format=%(objecttype)", commit, "--", CP1_ANSWER_KEY)
     paths: tuple[str, ...] = SOURCE_PATHS
-    windows_paths = ("windows", "react_frontend/windows_entry.py")
-    if git(project, "ls-tree", "--name-only", commit, "--", *windows_paths):
-        paths += (
+    if listing := git(project, "ls-tree", "-r", "-z", "--name-only", commit, "--", "windows"):
+        selected = (
             "windows/__init__.py",
             "windows/bootstrap.py",
             "windows/ownership.py",
             "windows/update_state.py",
+            "windows/update.py",
+            "windows/Start Credit OS.cmd",
         )
+        separator = "\0"
+        present = set(listing.decode("utf-8").split(separator))
+        paths += tuple(name for name in selected if name in present)
     if fixture_type.strip() != b"blob":
         paths = tuple(path for path in paths if path != CP1_ANSWER_KEY)
     source_bytes = git(project, "archive", "--format=zip", commit, "--", *paths)

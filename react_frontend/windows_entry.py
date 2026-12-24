@@ -7,8 +7,10 @@ import json
 import os
 import socket
 import sys
+import threading
 import traceback
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
+from http.client import HTTPConnection
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
@@ -184,7 +186,67 @@ def _serve(root: Path, launch: _Launch) -> None:
         listener.close()
 
 
+def _get(port: int, path: str) -> bytes:
+    with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+        client.request("GET", path, headers={"Host": f"localhost:{port}"})
+        with client.getresponse() as response:
+            if response.status != 200:
+                raise StartRefused("The startup check received an error. Verify the release.")
+            return response.read()
+
+
+def _update_check(root: Path, settings: _Settings) -> None:
+    from deploy_workflow.accounts import screens
+    from deploy_workflow.credit_os import library_store
+    from deploy_workflow.signal import store
+    from react_frontend import make_server, market
+    from react_frontend.passcode_routes import front_assets, read_front_page
+
+    workspace, accounts = Path.cwd() / "w", Path.cwd() / "a"
+    if (Path(settings["workspace_root"]), Path(settings["accounts_directory"])) != (
+        workspace,
+        accounts,
+    ):
+        raise StartRefused("The startup check requires a disposable copy. Run the updater.")
+    web = root / "web/dist"
+    page, assets = read_front_page(web), front_assets(web)
+    if not page or not assets:
+        raise StartRefused("The sign-in build is incomplete. Obtain a complete release.")
+    with (
+        _listen(0) as listener,
+        make_server(
+            workspace,
+            web=web,
+            sign_in=True,
+            accounts_dir=accounts,
+            environ={},
+            _front_build=(page, assets),
+            listener=listener,
+        ) as server,
+    ):
+        store.open_db(workspace).close()
+        market.Desk(workspace)._connect().close()
+        with screens.Store(accounts)._db():
+            pass
+        library = workspace / "_engine/library"
+        if (library / "library.db").exists():
+            library_store.open_db(library, read_only=True).close()
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        worker.start()
+        try:
+            port = server.server_port
+            html = _get(port, "/sign-in")
+            health = json.loads(_get(port, "/auth/me"))
+            if html != page or health != {"account": None}:
+                message = "The startup check received an invalid reply. Verify the release."
+                raise StartRefused(message)
+        finally:
+            server.shutdown()
+            worker.join()
+
+
 def main() -> int:
+    update_check = sys.argv[1:] == ["--update-check"]
     try:
         if not (sys.flags.isolated and sys.dont_write_bytecode):
             raise StartRefused(
@@ -199,13 +261,16 @@ def main() -> int:
             raise StartRefused(reason) from error
         require_runtime(_read_runtime(root, launch), root)
         require_ui(root)
-        _serve(root, launch)
+        if update_check:
+            _update_check(root, launch["settings"])
+        else:
+            _serve(root, launch)
     except StartRefused as error:
         print(error, flush=True)
         traceback.print_exception(error, file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        return 0
+        return 2 if update_check else 0
     return 0
 
 

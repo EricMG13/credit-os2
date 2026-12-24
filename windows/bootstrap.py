@@ -79,8 +79,7 @@ def _matches(pattern: str, value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(pattern, value) is not None
 
 
-def read_pair(home: Path) -> dict[str, object]:
-    marker = _read_object(home / "active-pair.json", _PAIR)
+def _check_pair(marker: dict[str, object]) -> dict[str, object]:
     version = marker.get("version")
     if type(version) is not int or version != ACTIVE_PAIR_VERSION:
         raise StartRefused("The active-pair version is unsupported. Restore a supported pair.")
@@ -94,6 +93,32 @@ def read_pair(home: Path) -> dict[str, object]:
     if _absolute_path(marker["interpreter"]) is None:
         raise StartRefused(_INTERPRETER)
     return marker
+
+
+def _pair_object(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise StartRefused(_PAIR)
+    return cast(dict[str, object], value)
+
+
+def _with_previous(marker: dict[str, object]) -> dict[str, object]:
+    previous = _pair_object(marker.pop("previous")) if "previous" in marker else None
+    _check_pair(marker)
+    if previous is not None:
+        marker["previous"] = _check_pair(previous)
+    return marker
+
+
+def read_pair(home: Path) -> dict[str, object]:
+    """Return the committed launch pair, including its own rollback target."""
+    marker = _read_object(home / "active-pair.json", _PAIR)
+    if "pending" not in marker:
+        return _with_previous(marker)
+    committed = _with_previous(_pair_object(marker.pop("pending")))
+    plain = {key: value for key, value in committed.items() if key != "previous"}
+    if _with_previous(marker).get("previous") != plain:
+        raise StartRefused(_PAIR)
+    return committed
 
 
 def _interpreter(home: Path, marker: dict[str, object]) -> Path:
