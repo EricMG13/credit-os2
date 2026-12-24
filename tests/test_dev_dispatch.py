@@ -3113,10 +3113,14 @@ def _write_claude_fixture(tmp_path, scenario):
     return marker
 
 
-def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path):
+def _claude_dispatch_case(gemini_case, tmp_path, scenario):
     route = {"model": "claude-opus-5-5", "effort": "high"}
     case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
-    marker = _write_claude_fixture(tmp_path, "success")
+    return case, _write_claude_fixture(tmp_path, scenario)
+
+
+def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path):
+    case, marker = _claude_dispatch_case(gemini_case, tmp_path, "success")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-not-a-credential")
     monkeypatch.setenv("GITHUB_TOKEN", "fixture-not-a-credential")
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
@@ -3151,9 +3155,7 @@ def test_claude_attests_before_prompt(gemini_case, monkeypatch, capsys, tmp_path
     ],
 )
 def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_path, scenario):
-    route = {"model": "claude-opus-5-5", "effort": "high"}
-    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
-    marker = _write_claude_fixture(tmp_path, scenario)
+    case, marker = _claude_dispatch_case(gemini_case, tmp_path, scenario)
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 125, err
     assert marker.exists() is (
@@ -3164,20 +3166,28 @@ def test_claude_refuses_unverified_review(gemini_case, monkeypatch, capsys, tmp_
         assert db.execute("SELECT state FROM attempts").fetchone() == ("settled",)
 
 
-def test_claude_unconfirmed_exit_stays_active(gemini_case, monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize("auto_reaped", [False, True])
+def test_claude_unconfirmed_exit_stays_active(
+    gemini_case, monkeypatch, capsys, tmp_path, auto_reaped
+):
     from argparse import Namespace
 
     from tools import dev_dispatch, dev_ledger
 
-    route = {"model": "claude-opus-5-5", "effort": "high"}
-    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
-    _write_claude_fixture(tmp_path, "success")
+    case, _ = _claude_dispatch_case(gemini_case, tmp_path, "success")
     cleanup = dev_dispatch._kill_group
 
     def report_unconfirmed(process):
+        assert not auto_reaped, "cannot signal a reaped process group"
         cleanup(process)
         raise OSError("synthetic unconfirmed exit")
 
+    def reap_first(process, timeout):
+        process.wait(timeout=timeout)
+        raise ChildProcessError("synthetic previously reaped child")
+
+    if auto_reaped:
+        monkeypatch.setattr(dev_dispatch, "_wait_unreaped", reap_first)
     monkeypatch.setattr(dev_dispatch, "_kill_group", report_unconfirmed)
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 2
@@ -3194,9 +3204,7 @@ def test_claude_overage_requires_reconciliation(gemini_case, monkeypatch, capsys
 
     from tools import dev_ledger
 
-    route = {"model": "claude-opus-5-5", "effort": "high"}
-    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
-    _write_claude_fixture(tmp_path, "overage")
+    case, _ = _claude_dispatch_case(gemini_case, tmp_path, "overage")
     rc, err = run_gemini(case, monkeypatch, capsys, client="claude")
     assert rc == 125, err
     assert json.loads(case.stdout)["final_text"] == ""
@@ -3215,9 +3223,7 @@ def test_claude_overage_requires_reconciliation(gemini_case, monkeypatch, capsys
 def test_claude_pause_revokes_authority(gemini_case, monkeypatch, capsys, tmp_path, phase):
     from tools import dev_dispatch
 
-    route = {"model": "claude-opus-5-5", "effort": "high"}
-    case = gemini_case(route, policy_routes=[{"client": "claude", **route}], client="claude")
-    marker = _write_claude_fixture(tmp_path, "success")
+    case, marker = _claude_dispatch_case(gemini_case, tmp_path, "success")
     check = dev_dispatch._recheck_claude_candidate
     calls = 0
 

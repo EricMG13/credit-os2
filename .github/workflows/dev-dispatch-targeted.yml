@@ -2,13 +2,7 @@ name: Development dispatch targeted
 
 on:
   pull_request:
-    paths:
-      - "tools/dev_dispatch.py"
-      - "tools/dev_ledger.py"
-      - "tools/dev_codespace.py"
-      - "tests/test_dev_dispatch*.py"
-      - "tests/test_dev_ledger.py"
-      - ".github/workflows/dev-dispatch-targeted.yml"
+    paths: ["tools/dev_*.py", "tests/test_dev_*.py", ".github/workflows/dev-dispatch-targeted.yml"]
 
 permissions:
   contents: read

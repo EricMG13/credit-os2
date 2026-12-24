@@ -943,7 +943,9 @@ def reconcile_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     row = db.execute(
         "SELECT settled,reserved FROM attempts WHERE run=? AND id=?", (args.run, args.id)
     ).fetchone()
-    if row is None or row["settled"] != args.actual or args.actual <= row["reserved"]:
+    if subscription_overage_pending(db, args.run, args.id):
+        _record_subscription_charge(db, args)
+    elif row is None or row["settled"] != args.actual or args.actual <= row["reserved"]:
         raise ValueError("reconciliation requires an exact settled overrun")
     db.execute(
         "INSERT INTO reconciliations VALUES(?,?,?,?)", (args.run, args.id, args.actual, args.reason)
@@ -957,6 +959,33 @@ def reconcile_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     )
     db.commit()
     emit({"ok": True, "reconciled": args.id, "actual": args.actual})
+
+
+def _record_subscription_charge(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    terminal = db.execute(
+        "SELECT 1 FROM events WHERE run=? AND id=? AND kind='worker-result'",
+        (args.run, f"observed:{args.id}"),
+    ).fetchone()
+    if terminal is None or args.actual < 0:
+        raise ValueError("subscription reconciliation requires confirmed exit and billed usage")
+    updated = db.execute(
+        "UPDATE attempts SET state='settled',settled=? WHERE run=? AND id=? AND state='active'",
+        (args.actual, args.run, args.id),
+    )
+    if updated.rowcount != 1:
+        raise ValueError("subscription incident attempt is not active")
+
+
+def subscription_overage_pending(db: sqlite3.Connection, run: str, attempt: str) -> bool:
+    return (
+        db.execute(
+            """SELECT 1 FROM events e
+               LEFT JOIN reconciliations r ON e.run=r.run AND r.attempt=?
+               WHERE e.run=? AND e.id=? AND e.kind='subscription-overage' AND r.attempt IS NULL""",
+            (attempt, run, f"subscription-overage:{attempt}"),
+        ).fetchone()
+        is not None
+    )
 
 
 def committed_spend(db: sqlite3.Connection, run: str | None) -> int:
@@ -984,10 +1013,13 @@ OVERRUN_REFUSAL = "a worker exceeded its reservation; reconcile before further d
 
 
 def unreconciled_overrun(db: sqlite3.Connection) -> bool:
-    """True when a settled attempt exceeded its reservation and has no reconciliation."""
+    """Block dispatch on an unresolved charged overrun or subscription incident."""
     accounting = db.execute(
-        """SELECT max(settled > reserved AND r.attempt IS NULL) AS overrun
-           FROM attempts a LEFT JOIN reconciliations r ON a.run=r.run AND a.id=r.attempt"""
+        """SELECT max(r.attempt IS NULL AND (a.settled > a.reserved OR e.id IS NOT NULL)) AS overrun
+           FROM attempts a
+           LEFT JOIN reconciliations r ON a.run=r.run AND a.id=r.attempt
+           LEFT JOIN events e ON a.run=e.run AND e.id='subscription-overage:'||a.id
+             AND e.kind='subscription-overage'"""
     ).fetchone()
     return bool(accounting["overrun"])
 
@@ -1047,7 +1079,9 @@ def record_launch_rejection(db: sqlite3.Connection, run: str, attempt: str, revi
 def metered_settlement_block(
     db: sqlite3.Connection, run: str, attempt: str, actual: int | None
 ) -> str | None:
-    """Why a metered attempt cannot settle yet: unaccounted holds stay reserved until reconciled."""
+    """Why accounting has to be reconciled before releasing the attempt."""
+    if subscription_overage_pending(db, run, attempt):
+        return "subscription overage requires owner reconciliation against actual billing"
     row = db.execute(
         """SELECT count(*) FILTER (WHERE accounted_for=0) AS open_requests,
            coalesce(sum(actual) FILTER (WHERE accounted_for=1), 0) AS accounted
