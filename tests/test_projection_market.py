@@ -155,6 +155,8 @@ def test_subject_conflicts_cannot_inherit_the_approved_tranches_call(
         ("1L Term Loan B-1 2031", "loan", "second_lien", "Withheld"),
         ("Senior unsecured notes", "bond", "senior_secured", "Withheld"),
         ("Senior unsecured notes", "loan", "senior_unsecured", "Withheld"),
+        ("First Lien Notes due 2031", "loan", "first_lien", "Withheld"),
+        ("First Lien Notes due 2031", "bond", "first_lien", "Hold"),
         ("Sr. Unsecured Notes 2032", "loan", "senior_unsecured", "Withheld"),
         ("1L Loan", "loan", "first_lien", "Hold"),
         ("Sr Unsecured Bond", "bond", "senior_unsecured", "Hold"),
@@ -254,23 +256,32 @@ def test_peer_with_a_mismatched_tenor_band_cannot_be_the_third_comparable() -> N
 
 
 @pytest.mark.parametrize(
-    ("loan_id", "peer_ids", "expected_count"),
+    ("loan_id", "peer_ids", "expected_count", "subject_ids"),
     [
-        ({"figi": "BBG000BLNNH6"}, {"figi": " bbg000blnnh6 "}, 2),
-        ({"figi": " bbg000blnnh6 "}, {"instrument_id": "bbg000blnnh6"}, 2),
-        ({"figi": "BBG000BLNNH6"}, {"instrument_id": "figi:BBG000BLNNH6"}, 2),
-        (None, {"instrument_id": "figi:BBG000BLNNH6"}, 2),
-        ({"figi": " bbg000blnnh6 "}, {"instrument_id": "FIGI:bbg000blnnh6"}, 2),
-        ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "BL4471234"}, 2),
-        ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "bbg:BL4471234"}, 2),
-        ({"figi": "BBG000BLNNH6"}, {"instrument_id": "figi:BBG000BLNNH7"}, 3),
-        ({"bloomberg_id": "BL4471234"}, {"instrument_id": "vendor:BL4471234"}, 3),
-        ({"bloomberg_id": "BBG000BLNNH6"}, {"figi": "BBG000BLNNH6"}, 3),
-        ({"figi": "vendor-id", "bloomberg_id": "vendor-id"}, {"instrument_id": "vendor-id"}, 3),
+        ({"figi": "BBG000BLNNH6"}, {"figi": " bbg000blnnh6 "}, 2, {}),
+        ({"figi": " bbg000blnnh6 "}, {"instrument_id": "bbg000blnnh6"}, 2, {}),
+        ({"figi": "BBG000BLNNH6"}, {"instrument_id": "figi:BBG000BLNNH6"}, 2, {}),
+        (None, {"instrument_id": "figi:BBG000BLNNH6"}, 2, {"figi": "BBG000BLNNH6"}),
+        (
+            None,
+            {"instrument_id": "BL4471234"},
+            2,
+            {"instrument_id": "bbg:BL4471234 CORP", "facility_id": "1l-loan"},
+        ),
+        ({"figi": " bbg000blnnh6 "}, {"instrument_id": "FIGI:bbg000blnnh6"}, 2, {}),
+        ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "BL4471234"}, 2, {}),
+        ({"bloomberg_id": " bl4471234 Corp "}, {"instrument_id": "bbg:BL4471234"}, 2, {}),
+        ({"figi": "BBG000BLNNH6"}, {"instrument_id": "figi:BBG000BLNNH7"}, 3, {}),
+        ({"bloomberg_id": "BL4471234"}, {"instrument_id": "vendor:BL4471234"}, 3, {}),
+        ({"bloomberg_id": "BBG000BLNNH6"}, {"figi": "BBG000BLNNH6"}, 3, {}),
+        ({"figi": "vendor-id", "bloomberg_id": "vendor-id"}, {"instrument_id": "vendor-id"}, 3, {}),
     ],
 )
 def test_context_loan_identity_cannot_supply_the_third_comparable(
-    loan_id: dict[str, str] | None, peer_ids: dict[str, str], expected_count: int
+    loan_id: dict[str, str] | None,
+    peer_ids: dict[str, str],
+    expected_count: int,
+    subject_ids: dict[str, str],
 ) -> None:
     raw = _primary_context()
     raw["identity"]["loan_ids"] = [] if loan_id is None else [loan_id]
@@ -296,7 +307,6 @@ def test_context_loan_identity_cannot_supply_the_third_comparable(
     ]
     peers[2].update(peer_ids)
     issuer = context.identity.issuer_id
-    subject_ids = {"figi": "BBG000BLNNH6"} if loan_id is None else {}
     market = {
         "schema": "valuation-market/1",
         "issuer_id": issuer,
@@ -317,7 +327,7 @@ def test_context_loan_identity_cannot_supply_the_third_comparable(
     if expected_count == 2:
         assert loan.uncapped_call == "Withheld"
         assert loan.valuation.to_dict() == {
-            "instrument_id": "1l-loan",
+            "instrument_id": subject_ids.get("instrument_id", "1l-loan"),
             "valuation_band": "Withheld",
             "wide_band": None,
             "spread_diff_bps": None,
