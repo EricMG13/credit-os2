@@ -147,6 +147,8 @@ def _listen(port: int) -> socket.socket:
 def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None) -> None:
     from sqlite3 import Error as SqliteError
 
+    from windows.ownership import LeaseRefused, hold_writer
+
     settings = launch["settings"]
     port = settings.get("port", 8765)
     listener = _listen(port)
@@ -155,7 +157,6 @@ def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None)
         from react_frontend import _check_accounts_folder, _server_settings, serve
         from react_frontend.__main__ import _seat_models
         from react_frontend.runtime_diagnostics import Snapshot
-        from windows.ownership import LeaseRefused, hold_writer
 
         workspace = Path(settings["workspace_root"])
         accounts = Path(settings["accounts_directory"])

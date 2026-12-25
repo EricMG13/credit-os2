@@ -4,11 +4,16 @@ import type { ConnectedRun as Run } from "./api";
 import type { PublishedRun } from "./publishedReport";
 import { ReportRecord } from "./report/Record";
 import { RunProgress } from "./RunProgress";
-import { copilotStatus, packageStatus, summary } from "./RuntimeDiagnostics";
+import { copilotStatus, packageStatus, RuntimeDiagnostics, summary } from "./RuntimeDiagnostics";
 
 it("describes a failed Copilot check", () => {
   expect(copilotStatus("unavailable")).toBe("Could not be verified");
-  const report = { offline: "ready", cli: "unavailable", ocr: { state: "path", component: null } };
+  const report = {
+    offline: "ready",
+    cli: "unavailable",
+    ocr: { state: "path", component: null },
+    packages: [],
+  };
   expect(summary(report)).toMatch(/check the Copilot installation and sign-in\.$/);
 });
 
@@ -69,6 +74,43 @@ function respond(value: unknown) {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
+
+it("shows startup package observations and combines maintenance actions", async () => {
+  respond({
+    available: true,
+    release: null,
+    python: "3.13.17",
+    architecture: "64-bit",
+    offline: "ready",
+    cli: "unavailable",
+    ocr: { state: "missing", component: "tesseract" },
+    rollback: "ready",
+    packages: [
+      {
+        name: "pypdfium2",
+        required: false,
+        declared: "5.15.2",
+        installed: "5.15.2",
+        loaded: null,
+        load_state: "installed_only",
+        issue: "import_failed",
+      },
+    ],
+  });
+  render(<RuntimeDiagnostics />);
+  expect(await screen.findByText("Previous release kept, checked at rollback")).toBeVisible();
+  expect(screen.getByText("Tesseract is missing")).toBeVisible();
+  expect(
+    screen.getByText("The table shows which packages were loaded when Credit OS started."),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "Offline review can run despite a package issue, and you can ask the installation " +
+        "maintainer to restore the verified runtime, check the Copilot installation and sign-in, " +
+        "and set up OCR for scanned PDFs.",
+    ),
+  ).toBeVisible();
+});
 
 it("C1-028 labels an accepted blocked output while downstream modules are still running", async () => {
   const fetch = respond({

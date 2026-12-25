@@ -89,7 +89,7 @@ def test_first_apply_can_resume_in_a_new_window() -> None:
 def test_prompts_can_be_pasted() -> None:
     for block in _powershell(GUIDE):
         if "Read-Host" in block:
-            assert block.startswith(". {\n") and block.rstrip().endswith("\n}"), block
+            assert re.findall(r"(?m)^\S.*$", block) == [". {", "}"], block
 
 
 def _guide_tokens(shell: str) -> list[str]:

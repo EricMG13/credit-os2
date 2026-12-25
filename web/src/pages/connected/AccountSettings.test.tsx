@@ -323,7 +323,7 @@ it("shows observed loaded and installed-only package versions for a desktop Admi
   expect(screen.getByText("3.13.17 64-bit")).toBeVisible();
   expect(screen.getByText("Not checked")).toBeVisible();
   expect(screen.getByText("Tesseract is missing")).toBeVisible();
-  expect(screen.getByText("Previous release available")).toBeVisible();
+  expect(screen.getByText("Previous release kept, checked at rollback")).toBeVisible();
   expect(within(table).getByRole("columnheader", { name: "Required version" })).toBeVisible();
   for (const [name, expected] of [
     [/^pypdf\b/, ["5.0", "5.0", "5.0", "Loaded"]],

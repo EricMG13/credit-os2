@@ -27,7 +27,8 @@ RBOT-HTML's existing pins.
 
 On the Windows work PC, install Node.js 24, uv 0.12.5, Google Chrome and
 Microsoft Edge. Save `credit-os2-react.zip` and `credit-os2-react.zip.sha256`
-together in Downloads. Paste the following into PowerShell.
+together in Downloads. The checksum beside the ZIP only finds a damaged download; to install
+a release, follow [Windows release](windows-release.md). Paste the following into PowerShell.
 
 ```powershell
 $downloads = Join-Path $env:USERPROFILE 'Downloads'

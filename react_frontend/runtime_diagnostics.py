@@ -58,8 +58,13 @@ def _package(name: str, report: PackageReadiness) -> dict[str, object]:
 
 def observe_ocr(environment: Mapping[str, str]) -> OcrReadiness:
     configured = any(name in environment for name in OCR_ENVIRONMENT.values())
-    if not configured and shutil.which("pdftoppm") and shutil.which("tesseract"):
-        return OcrReadiness("path")
+    if not configured:
+        pdftoppm = shutil.which("pdftoppm")
+        tesseract = shutil.which("tesseract")
+        if pdftoppm and tesseract:
+            return OcrReadiness("path")
+        if pdftoppm or tesseract:
+            return OcrReadiness("missing", "tesseract" if pdftoppm else "pdftoppm")
     return check_ocr(settings_from_environment(environment))
 
 

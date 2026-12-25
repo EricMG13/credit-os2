@@ -1054,9 +1054,7 @@ def _other_method(
 ) -> None:
     """Run the gate for watchlist and market requests before their method checks."""
     path = urlsplit(handler.path).path
-    if path == runtime_diagnostics.PATH:
-        handler.serve_request(lambda url: _diagnostics_request(handler, url, routes))
-    elif watchlist_routes.is_watchlist_path(path):
+    if watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
     elif http_routes.is_coverage_v2_path(path):
         handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))

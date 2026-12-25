@@ -95,6 +95,7 @@ TESTS_WHEN_SKIPPED: tuple[str, ...] = (
     "tests/test_merged_repairs_records_answer_key.py",  # the host-mode-parallel ruling
     "tests/test_methodology_selection.py",  # METHODOLOGY-REVIEW.md
     "tests/test_package_react_windows.py",  # root and docs files in the Windows package
+    "tests/test_windows_release_guide.py",  # docs/windows-release.md
     "tests/test_quality_loop_tools.py",  # the quality-loop audit folder
     "tests/test_repo_rules.py",  # every tracked file name, VERIFICATION.md, the PR manager ruling
     "tests/test_signal_market_sources.py",
@@ -103,6 +104,7 @@ TESTS_WHEN_SKIPPED: tuple[str, ...] = (
     "tests/test_sweep_docs_retired_workbook.py",  # the work-pc REPORT.md checklist
     "tests/test_sweep_docs_stale_refs.py",  # QUALITY-GATE.md and react-workflow.md
     "tests/test_sweep_harness_ops_repo_docs.py",  # README.md and the interactive-HTML ruling
+    "tests/test_verify_react_windows.py",  # web/scripts/source-provenance.mjs
 )
 # Rulings that are configuration: they lift live models or set run caps, and product code or
 # large test files read them. A change to one runs everything, as does any Signal AI pass ruling.
