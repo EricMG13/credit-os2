@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from deploy_vii.runtime import release_archive
 from tests import test_repo_rules
 from tests.test_package_react_windows import package_react_windows, validate_source
 from tests.test_repo_rules import is_credential_file
@@ -132,10 +133,8 @@ def test_credential_archive_filter_matches_repo_rules(path: str, expected: bool)
 
 
 def test_credential_constants_match_repo_rules() -> None:
-    assert set(package_react_windows.CREDENTIAL_SUFFIXES) == set(
-        test_repo_rules._CREDENTIAL_SUFFIXES
-    )
-    assert package_react_windows.CREDENTIAL_SUFFIXES == test_repo_rules._CREDENTIAL_SUFFIXES
-    assert package_react_windows.CREDENTIAL_DIRS == test_repo_rules._CREDENTIAL_DIRS
-    assert package_react_windows.CREDENTIAL_SSH_KEYS == test_repo_rules._CREDENTIAL_SSH_KEYS
-    assert package_react_windows.CREDENTIAL_NAMES == test_repo_rules._CREDENTIAL_FILENAMES
+    assert set(release_archive.CREDENTIAL_SUFFIXES) == set(test_repo_rules._CREDENTIAL_SUFFIXES)
+    assert release_archive.CREDENTIAL_SUFFIXES == test_repo_rules._CREDENTIAL_SUFFIXES
+    assert release_archive.CREDENTIAL_DIRS == test_repo_rules._CREDENTIAL_DIRS
+    assert release_archive.CREDENTIAL_SSH_KEYS == test_repo_rules._CREDENTIAL_SSH_KEYS
+    assert release_archive.CREDENTIAL_NAMES == test_repo_rules._CREDENTIAL_FILENAMES
