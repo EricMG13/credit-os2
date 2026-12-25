@@ -5,12 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import cast
@@ -25,6 +28,7 @@ from deploy_vii.runtime.release_archive import (
     MAX_ARCHIVE_BYTES,
     RUNTIME_MANIFEST,
     VerifiedRelease,
+    _sha,
     verify_archive,
     verify_staged,
 )
@@ -44,6 +48,7 @@ _OWNED = b"Credit OS S5 staging\n"
 _MARKER = "active-pair.json"
 _ENTRY = "react_frontend/windows_entry.py"
 _LAUNCHERS = ("bootstrap.py", "Start Credit OS.cmd")
+_HERE = Path(__file__).resolve().parent
 
 
 class UpdateRefused(ValueError):
@@ -80,16 +85,26 @@ def _retained(home: Path, pair: dict[str, object]) -> Request:
     return Request(archive, digest, cast(str, pair["source_revision"]))
 
 
+def _same_launchers(left: Path, right: Path, *, partial: bool = False) -> bool:
+    for name in _LAUNCHERS:
+        path = left / name
+        if partial and not os.path.lexists(path):
+            continue
+        other = right / name
+        if not path.is_file(follow_symlinks=False) or path.read_bytes() != other.read_bytes():
+            return False
+    return True
+
+
 def _installed(home: Path, current: dict[str, object]) -> None:
     bootstrap._interpreter(home, current)
     root = home / "releases" / cast(str, current["release_folder"])
     receipt = _verified(_retained(home, current))
     _verify_tree(root, receipt)
-    paths = (root / "windows/bootstrap.py", home / "bootstrap.py", Path(bootstrap.__file__))
     if (
         receipt.runtime_identity != current["runtime_identity"]
-        or not all(path.is_file() for path in paths)
-        or len({path.read_bytes() for path in paths}) != 1
+        or not _same_launchers(home, _HERE)
+        or not _same_launchers(root / "windows", home)
     ):
         raise UpdateRefused(_PROVISION)
 
@@ -100,31 +115,41 @@ def _current(home: Path) -> dict[str, object] | None:
         _installed(home, current)
         return current
     releases = home / "releases"
-    if any(os.path.lexists(home / name) for name in _LAUNCHERS) or (
-        os.path.lexists(releases) and any(directory(releases).iterdir())
-    ):
+    if os.path.lexists(releases):
+        for path in directory(releases).iterdir():
+            if not re.fullmatch(r"\.archives|[0-9a-f]{16}", path.name):
+                raise UpdateRefused(_PROVISION)
+            directory(path)
+    if not _same_launchers(home, _HERE, partial=True):
         raise UpdateRefused(_PROVISION)
     return None
 
 
 def _discard(slot: Path) -> None:
-    # Retain the ownership mark if removal fails, so the next operation can retry.
     marker = slot / ".owner"
-    for path in slot.iterdir():
-        if path == marker:
-            continue
-        if path.is_dir(follow_symlinks=False):
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-    marker.unlink(missing_ok=True)
-    slot.rmdir()
+    for remaining in range(39, -1, -1):
+        try:
+            for path in slot.iterdir():
+                if path == marker:
+                    continue
+                if path.is_dir(follow_symlinks=False):
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+            marker.unlink()
+            try:
+                slot.rmdir()
+            except OSError:
+                marker.write_bytes(_OWNED)
+                raise
+            return
+        except PermissionError:
+            if not remaining:
+                raise
+            time.sleep(0.05)
 
 
 def _owned(slot: Path) -> bool:
-    info = slot.lstat()
-    if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
-        return False
     marker = slot / ".owner"
     if not marker.is_file(follow_symlinks=False):
         return False
@@ -134,30 +159,39 @@ def _owned(slot: Path) -> bool:
     return marker.read_bytes() == _OWNED
 
 
-def _extract(slot: Path, request: Request, receipt: VerifiedRelease) -> Path:
-    archive = slot / "release.zip"
+def _clean_staging(home: Path) -> None:
+    for slot in (*home.glob(".s5-*"), *home.glob(_CHECK_FOLDER)):
+        info = slot.lstat()
+        if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
+            continue
+        if _owned(slot):
+            _discard(slot)
+        elif slot.name == _CHECK_FOLDER and not any(slot.iterdir()):
+            slot.rmdir()
+
+
+def _extract(home: Path, request: Request, receipt: VerifiedRelease, launchers: Path) -> Path:
     with request.archive.open("rb") as source:
         data = source.read(MAX_ARCHIVE_BYTES + 1)
-    if len(data) > MAX_ARCHIVE_BYTES:
+    if len(data) > MAX_ARCHIVE_BYTES or _sha(data) != receipt.archive_sha256:
         raise UpdateRefused(_INVALID_ARCHIVE)
-    archive.write_bytes(data)
-    del data
-    _verified(Request(archive, request.digest, request.revision))
-    tree = slot / "tree"
-    with ZipFile(archive) as bundle:
+    with ZipFile(BytesIO(data)) as bundle:
+        for name in _LAUNCHERS:
+            if bundle.read(f"windows/{name}") != (launchers / name).read_bytes():
+                raise UpdateRefused(_PROVISION)
+        slot = Path(mkdtemp(prefix=".s5-", dir=home))
+        (slot / ".owner").write_bytes(_OWNED)
+        (slot / "release.zip").write_bytes(data)
+        tree = slot / "tree"
         bundle.extractall(tree)
     _verify_tree(tree, receipt)
     return tree
 
 
-def _release_folder(receipt: VerifiedRelease) -> str:
-    return receipt.archive_sha256[:16]
-
-
 def _promote(home: Path, tree: Path, receipt: VerifiedRelease) -> Path:
     releases = home / "releases"
     releases.mkdir(exist_ok=True)
-    destination = directory(releases) / _release_folder(receipt)
+    destination = directory(releases) / receipt.archive_sha256[:16]
     if not os.path.lexists(destination):
         platform_io.replace(tree, destination)
     archive = releases / ".archives" / f"{receipt.archive_sha256}.zip"
@@ -174,33 +208,25 @@ def _promote(home: Path, tree: Path, receipt: VerifiedRelease) -> Path:
 
 def _probe(root: Path, check: Path, pair: dict[str, object], settings: dict[str, object]) -> None:
     check.mkdir(mode=0o700)
+    (check / ".owner").write_bytes(_OWNED)
+    copied = update_state.copy_state(check, settings)
+    schema = read_manifest(root / RUNTIME_MANIFEST).declaration.data_schema
     try:
-        (check / ".owner").write_bytes(_OWNED)
-        copied = update_state.copy_state(check, settings)
-        schema = read_manifest(root / RUNTIME_MANIFEST).declaration.data_schema
-        try:
-            before = update_state.database_shapes(check, schema, prepare=True)
-            env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
-            env.update(TEMP=str(check), TMP=str(check), LOCALAPPDATA=str(check))
-            payload = json.dumps({"settings": copied, "pair": pair}).encode("ascii")
-            subprocess.run(
-                [sys.executable, "-I", "-B", str(root / _ENTRY), "--update-check"],
-                cwd=check,
-                env=env,
-                input=payload,
-                capture_output=True,
-                timeout=45,
-                check=True,
-            )
-            after = update_state.database_shapes(check, schema)
-        except (OSError, subprocess.SubprocessError) as error:
-            raise UpdateRefused(_CHECK) from error
-        except (MarketStoreCorrupt, sqlite3.Error, update_state.StateRefused) as error:
-            raise UpdateRefused(_PROVISION) from error
-        if any(after.get(path) != shape for path, shape in before.items()):
-            raise UpdateRefused(_PROVISION)
-    finally:
-        _discard(check)
+        before = update_state.database_shapes(check, schema, prepare=True)
+        env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
+        env.update(TEMP=str(check), TMP=str(check), LOCALAPPDATA=str(check))
+        payload = json.dumps({"settings": copied, "pair": pair}).encode("ascii")
+        argv = [sys.executable, "-I", "-B", str(root / _ENTRY), "--update-check"]
+        subprocess.run(
+            argv, cwd=check, env=env, input=payload, capture_output=True, timeout=45, check=True
+        )
+        after = update_state.database_shapes(check, schema)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise UpdateRefused(_CHECK) from error
+    except (MarketStoreCorrupt, sqlite3.Error, update_state.StateRefused) as error:
+        raise UpdateRefused(_PROVISION) from error
+    if any(after.get(path) != shape for path, shape in before.items()):
+        raise UpdateRefused(_PROVISION)
 
 
 def _publish(home: Path, pair: dict[str, object]) -> None:
@@ -211,7 +237,7 @@ def _pair(receipt: VerifiedRelease) -> dict[str, object]:
     return {
         "version": bootstrap.ACTIVE_PAIR_VERSION,
         "interpreter": sys.executable,
-        "release_folder": _release_folder(receipt),
+        "release_folder": receipt.archive_sha256[:16],
         "source_revision": receipt.revision,
         "archive_sha256": receipt.archive_sha256,
         "runtime_identity": receipt.runtime_identity,
@@ -224,40 +250,39 @@ def _activate(
     receipt: VerifiedRelease,
     settings: dict[str, object],
     current: dict[str, object] | None,
-) -> None:
+) -> str:
     pair = _pair(receipt)
     bootstrap._interpreter(home, pair)
-    slot, check = Path(mkdtemp(prefix=".s5-", dir=home)), home / _CHECK_FOLDER
-    pending = False
+    check = home / _CHECK_FOLDER
+    tree = _extract(home, request, receipt, _HERE if current is None else home)
+    _probe(tree, check, pair, settings)
+    _discard(check)
+    root = _promote(home, tree, receipt)
+    _verify_tree(root, receipt)
+    if current is None:
+        for name in _LAUNCHERS:
+            staged = tree.parent / name
+            shutil.copyfile(root / "windows" / name, staged)
+            platform_io.replace(staged, home / name)
+    else:
+        pair["previous"] = {key: value for key, value in current.items() if key != "previous"}
+        _publish(home, pair | {"pending": current})
     try:
-        (slot / ".owner").write_bytes(_OWNED)
-        tree = _extract(slot, request, receipt)
-        if (tree / "windows/bootstrap.py").read_bytes() != Path(bootstrap.__file__).read_bytes():
-            raise UpdateRefused(_PROVISION)
-        _probe(tree, check, pair, settings)
-        root = _promote(home, tree, receipt)
-        _verify_tree(root, receipt)
-        if current is None:
-            for name in _LAUNCHERS:
-                shutil.copyfile(root / "windows" / name, slot / name)
-            for name in _LAUNCHERS:
-                platform_io.replace(slot / name, home / name)
-        else:
-            previous = {key: value for key, value in current.items() if key != "previous"}
-            pair = pair | {"previous": previous}
-            _publish(home, pair | {"pending": current})
-            pending = True
+        if current is not None:
             _probe(root, check, pair, settings)
-        _discard(slot)
         _verify_tree(root, receipt)
         _publish(home, pair)
     except (OSError, ValueError, BadZipFile):
-        if pending and current is not None:
+        if current is not None:
             _publish(home, current)
         raise
-    finally:
-        if slot.exists():
-            _discard(slot)
+    try:
+        if current is not None:
+            _discard(check)
+        _discard(tree.parent)
+    except OSError:
+        return "Release activated. Temporary files remain. The next update will try to remove them."
+    return "Release activated."
 
 
 def apply(home: Path, request: Request | None) -> str:
@@ -272,9 +297,7 @@ def apply(home: Path, request: Request | None) -> str:
     if any(home.is_relative_to(path) for path in (workspace, accounts)):
         raise UpdateRefused(_PROVISION)
     with update_owner(home):
-        for slot in (*home.glob(".s5-*"), *home.glob(_CHECK_FOLDER)):
-            if _owned(slot):
-                _discard(slot)
+        _clean_staging(home)
         prove_idle(home)
         current = _current(home)
         with update_state.watcher_guard(workspace):
@@ -286,12 +309,9 @@ def apply(home: Path, request: Request | None) -> str:
                 request = _retained(home, cast(dict[str, object], current["previous"]))
             receipt = _verified(request)
             longest = max(len(name.encode("utf-16-le")) // 2 for name, _, _ in receipt.inventory)
-            # mkdtemp adds eight characters to the ".s5-" prefix.
-            roots = (home / "releases" / _release_folder(receipt), home / ".s5-xxxxxxxx/tree")
-            if any(
-                len(str(root).encode("utf-16-le", "surrogatepass")) // 2 + 1 + longest > 259
-                for root in roots
-            ):
+            # The final root is longer than the mkdtemp root, including its eight-character suffix.
+            root = home / "releases" / receipt.archive_sha256[:16]
+            if len(str(root).encode("utf-16-le", "surrogatepass")) // 2 + 1 + longest > 259:
                 raise UpdateRefused(_PATH_TOO_LONG)
             names = {name for name, _, _ in receipt.inventory}
             needed = {_ENTRY, "windows/ownership.py", *(f"windows/{name}" for name in _LAUNCHERS)}
@@ -301,8 +321,7 @@ def apply(home: Path, request: Request | None) -> str:
                 raise UpdateRefused(_PROVISION)
             if current is not None and receipt.archive_sha256 == current["archive_sha256"]:
                 return "Already active."
-            _activate(home, request, receipt, settings, current)
-            return "Release activated."
+            return _activate(home, request, receipt, settings, current)
 
 
 def main() -> int:

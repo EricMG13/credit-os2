@@ -19,6 +19,7 @@ from zipfile import ZipFile
 import pytest
 from test_verify_react_windows import _build_release_web, _release_runtime
 
+from deploy_vii.runtime import release_archive as archives
 from deploy_vii.runtime.release_archive import VerifiedRelease, _sha, verify_archive, verify_staged
 from deploy_workflow.accounts import store
 from deploy_workflow.inbox import runs
@@ -40,14 +41,15 @@ from pathlib import Path
 
 script, phase, ready, *args = sys.argv[1:]
 gate, count = Path(ready), 0
-target = {"before": ("call", 1), "pending": ("return", 1), "after": ("return", 2)}[phase]
+target = ("call", 1) if phase == "before" else ("return", 2 if phase == "after" else 1)
+function = "_promote" if phase == "promote" else "_publish"
 
 def pause(frame, event, result):
     global count
-    if frame.f_code.co_filename != script or frame.f_code.co_name != "_publish":
+    if frame.f_code.co_filename != script or frame.f_code.co_name != function:
         return
     count += event == "call"
-    if (event, count) != target:
+    if (event, count) != target or (phase == "promote" and result is None):
         return
     sys.setprofile(None)
     gate.touch()
@@ -95,10 +97,9 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Releases:
     front, prompt = clone / "web/front.html", clone / _PROMPT
     front.write_bytes(front.read_bytes().replace(_TITLE + b"</title>", _TITLE + b" B</title>"))
     prompt.write_bytes(prompt.read_bytes() + b"\nupdate fixture B\n")
-    git(clone, "config", "user.name", "Update Fixture")
-    git(clone, "config", "user.email", "fixture@example.invalid")
+    identity = ("-c", "user.name=Update Fixture", "-c", "user.email=fixture@example.invalid")
     git(clone, "add", "--", "web/front.html", _PROMPT)
-    git(clone, "-c", "commit.gpgsign=false", "commit", "-m", "Update fixture B")
+    git(clone, *identity, "-c", "commit.gpgsign=false", "commit", "-m", "Update fixture B")
     second = git(clone, "rev-parse", "HEAD").decode("ascii").strip()
     runtime = out / "runtime-manifest.json"
     native = _installed_native if sys.platform == "win32" else None
@@ -112,8 +113,7 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Releases:
     runner = out / "runner"
     with ZipFile(a.archive) as archive:
         longest = max(len(name.encode("utf-16-le")) // 2 for name in archive.namelist())
-        max_home = MAX_ROOT - len("/.check/w")
-        assert max_home + len("/releases/") + 16 + 1 + longest <= 259
+        assert MAX_ROOT - len("/.check/w") + len("/releases/") + 16 + 1 + longest <= 259
         archive.extractall(runner)
     return a, b, runner / "windows/update.py"
 
@@ -190,35 +190,47 @@ def _refused(home: Path, req: Request, script: Path, message: bytes) -> None:
     assert str(home).encode() not in result.stderr
 
 
-@pytest.mark.parametrize("fault", ["asset", "missing", "exe", "mixed", "digest"])
+@pytest.mark.parametrize("fault", ["asset", "missing", "exe", "mixed", "digest", "launcher"])
 def test_bad_archive(home: Path, releases: Releases, fault: str) -> None:
     a, b, script = releases
     receipt = _seed(home, a)
     before = _state(home)
     names = {"asset": _FRONT, "mixed": "react_frontend/windows_entry.py"}
+    names["launcher"] = f"windows/{_CMD}"
     req = Request(b.archive, a.digest, b.revision)
+    message = b"failed verification"
     if fault != "digest":
         bad = home / "bad.zip"
         with ZipFile(b.archive) as source, ZipFile(bad, "w") as dest:
-            for name in source.namelist():
-                if fault != "missing" or name != _FRONT:
-                    extra = b"\n" if name == names.get(fault) else b""
-                    dest.writestr(name, source.read(name) + extra)
+            manifests = {archives.RELEASE_MANIFEST, archives.RUNTIME_MANIFEST}
+            omitted = {"missing": {_FRONT}, "launcher": manifests}
+            for name in sorted(set(source.namelist()) - omitted.get(fault, set())):
+                extra = b"\n" if name == names.get(fault) else b""
+                dest.writestr(name, source.read(name) + extra)
             if fault == "exe":
                 dest.writestr("unexpected.exe", b"MZ")
+        if fault == "launcher":
+            packager.add_release_metadata(
+                bad, script.parents[1] / archives.RUNTIME_MANIFEST, b.revision
+            )
+            message = b"separate offline provisioning"
         req = Request(bad, _sha(bad.read_bytes()), b.revision)
-    _refused(home, req, script, b"failed verification")
+    _refused(home, req, script, message)
     verify_staged(_active(home, a), receipt)
     assert _state(home) == before
 
 
 def test_first_refusals_and_busy(home: Path, releases: Releases) -> None:
     a, b, script = releases
+    unknown = home / ".check/unknown"
+    unknown.parent.mkdir()
+    unknown.touch()
     with locked(home / "w/_engine/watcher.lock", "test watcher", create=True):
         _refused(home, a, script, b"Close it first")
-    assert not (home / "active-pair.json").exists()
-    shutil.copyfile(script.with_name("bootstrap.py"), home / "bootstrap.py")
+    unknown.unlink()
+    (home / "bootstrap.py").write_bytes(b"foreign launcher")
     _refused(home, a, script, b"separate offline provisioning")
+    assert not unknown.parent.exists() and not (home / "active-pair.json").exists()
     _seed(home, a)
     busy = {"update.lock": b"An update is in progress", "test.lease": b"Let the run finish"}
     for name, message in busy.items():
@@ -253,9 +265,9 @@ def test_interrupted_marker(home: Path, releases: Releases) -> None:
 def _paused(
     home: Path, req: Request, script: Path, phase: str
 ) -> Iterator[tuple[subprocess.Popen[bytes], Path]]:
-    gate = home / "ready"
+    gate = home / f"ready-{phase}"
     argv = [sys.executable, "-I", "-B", "-c", _BARRIER, str(script), phase, str(gate)]
-    with subprocess.Popen([*argv, *_args(home, req)]) as process:
+    with subprocess.Popen([*argv, *_args(home, req)], stdout=subprocess.PIPE) as process:
         try:
             deadline = time.monotonic() + _TIMEOUT
             while not gate.exists():
@@ -269,25 +281,28 @@ def _paused(
 
 
 @_WIN
-@pytest.mark.parametrize("phase", ["before", "pending", "after", "failed"])
+@pytest.mark.parametrize("phase", ["before", "pending", "after", "failed", "promote"])
 def test_interruption(home: Path, releases: Releases, phase: str) -> None:
     a, b, script = releases
-    _seed(home, a)
+    if phase != "promote":
+        _seed(home, a)
     active = b if phase == "after" else a
     with _paused(home, b, script, "pending" if phase == "failed" else phase) as (process, resume):
-        _active(home, active)
+        if phase == "promote":
+            assert not (home / "active-pair.json").exists()
+        else:
+            _active(home, active)
         if phase == "pending":
             _refused(home, b, script, b"An update is in progress")
         if phase == "failed":
-            pair = json.loads((home / "active-pair.json").read_text(encoding="utf-8"))
-            page = home / "releases" / str(pair["release_folder"]) / _FRONT
-            saved = page.read_bytes()
-            page.unlink()
+            page = home / "releases" / b.digest[:16] / _FRONT
+            saved = page.rename(home / "saved-front.html")
             resume.touch()
             assert process.wait(timeout=_TIMEOUT) == 2
-            page.write_bytes(saved)
+            saved.rename(page)
             assert b'"pending"' not in (home / "active-pair.json").read_bytes()
-    _active(home, active)
+    if phase != "promote":
+        _active(home, active)
     assert _run(home, b, script).returncode == 0
     _active(home, b)
     assert not (home / ".check").exists()
@@ -301,13 +316,18 @@ def test_first_apply_repeat_and_rollback(home: Path, releases: Releases) -> None
     root = _active(home, a)
     shortcut = (home / _CMD).read_bytes()
     assert b"\r\n" in shortcut and shortcut == (root / "windows" / _CMD).read_bytes()
-    assert _run(home, b, script).returncode == 0
+    with _paused(home, b, script, "pending") as (process, resume):
+        (slot,) = home.glob(".s5-*")
+        with (slot / ".owner").open("rb"):
+            resume.touch()
+            stdout, _ = process.communicate(timeout=_TIMEOUT)
+        assert process.returncode == 0 and b"Temporary files remain" in stdout and slot.is_dir()
     root = _active(home, b)
     assert b"update fixture B" in (root / _PROMPT).read_bytes()
     marker = home / "active-pair.json"
     saved = marker.read_bytes()
     assert _run(home, b, script).stdout.strip() == b"Already active."
-    assert marker.read_bytes() == saved and _state(home) == before
+    assert not slot.exists() and marker.read_bytes() == saved and _state(home) == before
     assert _TITLE + b" B</title>" in (root / _FRONT).read_bytes()
     assert _run(home, None, script).returncode == 0
     assert _TITLE + b"</title>" in (_active(home, a) / _FRONT).read_bytes()
