@@ -41,6 +41,10 @@ from windows.ownership import LeaseRefused, directory, is_reparse_point, prove_i
 _PROVISION = "This installation or release needs separate offline provisioning."
 _INVALID_ARCHIVE = "The release archive failed verification. Obtain the approved archive again."
 _INVALID_TREE = "A release tree failed verification. Ask the maintainer to restore it."
+_EXTRA_FILES = (
+    "The release folder holds files that are not part of the release. Move them "
+    "out of the releases folder, then run the command again."
+)
 _CHECK = "The startup check failed. Ask the maintainer to check the release and stopped state."
 _PATH_TOO_LONG = "The installation folder's path is too long. Use a shorter path."
 _CHECK_FOLDER = ".check"
@@ -188,6 +192,13 @@ def _promote(home: Path, tree: Path, receipt: VerifiedRelease) -> Path:
     releases = home / "releases"
     releases.mkdir(exist_ok=True)
     if os.path.lexists(destination := directory(releases) / receipt.archive_sha256[:16]):
+        existing_files = {
+            path.relative_to(destination).as_posix()
+            for path in directory(destination).rglob("*")
+            if not path.is_dir(follow_symlinks=False)
+        }
+        if existing_files - {name for name, _, _ in receipt.inventory}:
+            raise UpdateRefused(_EXTRA_FILES)
         platform_io.replace(directory(destination), tree.parent / "replaced")
     platform_io.replace(tree, destination)
     archive = releases / ".archives" / f"{receipt.archive_sha256}.zip"
