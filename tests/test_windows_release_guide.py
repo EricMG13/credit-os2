@@ -74,12 +74,11 @@ def test_approved_digest_is_lowercase_at_build_and_apply() -> None:
 def test_first_apply_can_resume_in_a_new_window() -> None:
     extraction, apply = _powershell(_section("Extract and apply"))
     recovery = _section("Resume an interrupted first install")
-    (restore_stage,) = _powershell(recovery)
     (settings,) = _powershell(_section("Read the installation settings"))
     assert '"Extraction folder: $stage"' in extraction
     assert "Expand-Archive" not in apply
     assert "--home $install apply $archive $digest $revision" in apply
-    assert "$stage =" in restore_stage
+    assert "run both blocks under **Extract and apply**" in recovery
     assert "Read the installation settings" in " ".join(recovery.split())
     assert "Check the approved ZIP" in recovery
     assigned = set(re.findall(r"(?m)^\s*\$(\w+) =", settings))
@@ -142,7 +141,7 @@ def test_guide_options() -> None:
     assert "utf8nobom" not in shell.casefold()
     external = (
         "--% --locked /d /v:on /c -Algorithm -B -I -P -s -m -ItemType -Path -PathType -Force "
-        "-Raw -LiteralPath -Encoding -Value -DestinationPath -ErrorAction -Depth "
+        "-Raw -LiteralPath -Encoding -Value -Destination -DestinationPath -ErrorAction -Depth "
         "-NotePropertyName -NotePropertyValue -notlike -ne -cne -cnotmatch -or"
     )
     parsers = (
