@@ -111,6 +111,9 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Releases:
         )
     runner = out / "runner"
     with ZipFile(a.archive) as archive:
+        longest = max(len(name.encode("utf-16-le")) // 2 for name in archive.namelist())
+        max_home = MAX_ROOT - len("/.check/w")
+        assert max_home + len("/releases/") + 16 + 1 + longest <= 259
         archive.extractall(runner)
     return a, b, runner / "windows/update.py"
 
@@ -143,7 +146,8 @@ def _record(workspace: Path, status: runs.Status) -> None:
 
 def _seed(home: Path, request: Request) -> VerifiedRelease:
     receipt = verify_archive(request.archive, request.digest, request.revision)
-    tree = home / "releases" / request.digest
+    pair = _pair(receipt)
+    tree = home / "releases" / str(pair["release_folder"])
     with ZipFile(request.archive) as bundle:
         bundle.extractall(tree)
     verify_staged(tree, receipt)
@@ -152,7 +156,7 @@ def _seed(home: Path, request: Request) -> VerifiedRelease:
     shutil.copyfile(request.archive, archives / f"{request.digest}.zip")
     for name in ("bootstrap.py", _CMD):
         shutil.copyfile(tree / "windows" / name, home / name)
-    _publish(home, _pair(receipt))
+    _publish(home, pair)
     return receipt
 
 
@@ -275,7 +279,8 @@ def test_interruption(home: Path, releases: Releases, phase: str) -> None:
         if phase == "pending":
             _refused(home, b, script, b"An update is in progress")
         if phase == "failed":
-            page = home / "releases" / b.digest / _FRONT
+            pair = json.loads((home / "active-pair.json").read_text(encoding="utf-8"))
+            page = home / "releases" / str(pair["release_folder"]) / _FRONT
             saved = page.read_bytes()
             page.unlink()
             resume.touch()

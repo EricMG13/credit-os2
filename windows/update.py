@@ -38,6 +38,7 @@ _PROVISION = "This installation or release needs separate offline provisioning."
 _INVALID_ARCHIVE = "The release archive failed verification. Obtain the approved archive again."
 _INVALID_TREE = "A release tree failed verification. Ask the maintainer to restore it."
 _CHECK = "The startup check failed. Ask the maintainer to check the release and stopped state."
+_PATH_TOO_LONG = "The installation folder's path is too long. Use a shorter path."
 _CHECK_FOLDER = ".check"
 _OWNED = b"Credit OS S5 staging\n"
 _MARKER = "active-pair.json"
@@ -149,10 +150,14 @@ def _extract(slot: Path, request: Request, receipt: VerifiedRelease) -> Path:
     return tree
 
 
+def _release_folder(receipt: VerifiedRelease) -> str:
+    return receipt.archive_sha256[:16]
+
+
 def _promote(home: Path, tree: Path, receipt: VerifiedRelease) -> Path:
     releases = home / "releases"
     releases.mkdir(exist_ok=True)
-    destination = directory(releases) / receipt.archive_sha256
+    destination = directory(releases) / _release_folder(receipt)
     if not os.path.lexists(destination):
         platform_io.replace(tree, destination)
     archive = releases / ".archives" / f"{receipt.archive_sha256}.zip"
@@ -206,7 +211,7 @@ def _pair(receipt: VerifiedRelease) -> dict[str, object]:
     return {
         "version": bootstrap.ACTIVE_PAIR_VERSION,
         "interpreter": sys.executable,
-        "release_folder": receipt.archive_sha256,
+        "release_folder": _release_folder(receipt),
         "source_revision": receipt.revision,
         "archive_sha256": receipt.archive_sha256,
         "runtime_identity": receipt.runtime_identity,
@@ -257,7 +262,7 @@ def _activate(
 
 def apply(home: Path, request: Request | None) -> str:
     if len(str(home / _CHECK_FOLDER / "w")) > MAX_ROOT:
-        raise UpdateRefused("The installation folder's path is too long. Use a shorter path.")
+        raise UpdateRefused(_PATH_TOO_LONG)
     home = directory(home)
     settings = bootstrap._read_settings(home)
     workspace = check_root(update_state._settings_directory(settings, "workspace_root"))
@@ -280,6 +285,14 @@ def apply(home: Path, request: Request | None) -> str:
                     raise UpdateRefused(f"{message} Select an approved archive to apply.")
                 request = _retained(home, cast(dict[str, object], current["previous"]))
             receipt = _verified(request)
+            longest = max(len(name.encode("utf-16-le")) // 2 for name, _, _ in receipt.inventory)
+            # mkdtemp adds eight characters to the ".s5-" prefix.
+            roots = (home / "releases" / _release_folder(receipt), home / ".s5-xxxxxxxx/tree")
+            if any(
+                len(str(root).encode("utf-16-le", "surrogatepass")) // 2 + 1 + longest > 259
+                for root in roots
+            ):
+                raise UpdateRefused(_PATH_TOO_LONG)
             names = {name for name, _, _ in receipt.inventory}
             needed = {_ENTRY, "windows/ownership.py", *(f"windows/{name}" for name in _LAUNCHERS)}
             if not needed <= names:
