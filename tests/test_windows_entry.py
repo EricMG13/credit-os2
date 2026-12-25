@@ -254,6 +254,9 @@ def test_copilot_preflight_handoff(
     marker = installation / "active-pair.json"
     try:
         if preflight is None:
+            with monkeypatch.context() as patch, pytest.raises(windows_entry.StartRefused):
+                patch.setattr(windows_entry, "set_child_environment", Mock(side_effect=OSError))
+                windows_entry._serve(release, launch)
             _write_json(marker, {**launch["pair"], "release_folder": "other release"})
             with pytest.raises(windows_entry.StartRefused, match="selected release changed"):
                 windows_entry._serve(release, launch)
@@ -263,7 +266,6 @@ def test_copilot_preflight_handoff(
     finally:
         for fd in ownership._held.values():
             os.close(fd)
-        ownership._held.clear()
     assert query.call_count == int(preflight is True)
     notice = "Copilot could not be verified. Offline review is available without Submit.\n"
     assert capsys.readouterr().out == (notice if preflight and not available else "")

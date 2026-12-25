@@ -45,9 +45,8 @@ def release(tmp_path: Path) -> Path:
 
 
 def _environment() -> dict[str, str]:
-    env = dict(os.environ)
-    env.pop("CREDIT_OS_INSTALL_LEASE_PAIR", None)
-    env.pop("DEPLOY_WORKFLOW_PID_FILE", None)
+    excluded = {"CREDIT_OS_INSTALL_LEASE_PAIR", "DEPLOY_WORKFLOW_PID_FILE"}
+    env = {name: value for name, value in os.environ.items() if name not in excluded}
     env["PYTHONPATH"] = os.pathsep.join((str(_REPO / "src"), str(_REPO)))
     return env
 
@@ -116,18 +115,14 @@ def test_launcher_child_retains_its_own_lease_after_parent_exits(release: Path) 
         with update_owner(home):
             try:
                 prove_idle(home)
+                return
             except LeaseRefused as error:
                 assert str(error).startswith("Credit OS or a run is still open")
-            else:
-                return
         assert time.monotonic() < deadline, "The child did not release its lease"
         time.sleep(0.05)
 
 
-@pytest.mark.parametrize(
-    ("folder", "digest"),
-    [("Release B", _DIGEST), ("Release A", "d" * 64)],
-)
+@pytest.mark.parametrize(("folder", "digest"), [("Release B", _DIGEST), ("Release A", "d" * 64)])
 def test_changed_active_marker_refuses_writer(release: Path, folder: str, digest: str) -> None:
     _marker(release.with_name(folder), digest)
     with pytest.raises(LeaseRefused, match="The selected release changed"):
@@ -155,8 +150,7 @@ def test_launcher_without_context_and_stale_leases(release: Path) -> None:
     stale.touch()
     lock.unlink()
     with update_owner(home):
-        assert lock.is_file()
-        assert not stale.exists()
+        assert lock.is_file() and not stale.exists()
         prove_idle(home)
 
 
