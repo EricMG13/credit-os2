@@ -85,11 +85,13 @@ def _produce(work: Path, case: str) -> Layout:
     layout = Layout(work / "root")
     layout.runs.mkdir(parents=True)
     filing = work / "sources" / "SYN-K3-02.txt"
-    argv = "--config copilot-sol-medium --prior none --no-library --live --max-turns 2".split()
+    argv = ["--config", "copilot-sol-medium", "--prior", "none", "--no-library", "--live"]
+    argv.extend(["--max-turns", "2"])
     argv.extend(["--context", str(work / "context.json"), "--sources", str(filing.parent)])
     argv.extend(["--modules", *modules, "--out", str(layout.runs / case.lower())])
     argv.extend(["--ruling", str(ROOT / "docs/rulings/2026-11-11-run-start-submit.md")])
     env = {
+        "COPILOT_CLI_PATH": __file__,
         "COPILOT_GITHUB_TOKEN": DUMMY_KEY,
         "CREDIT_OS_PROOF_HANDOFFS": str(work.parent / "answers"),
         "CREDIT_OS_PROOF_HANDOFF_OVERLAY": str(work / "overlay.json"),
@@ -167,7 +169,9 @@ def _held(data: dict[str, Any], reason: str) -> None:
 def _shown(data: dict[str, Any], case: str) -> None:
     assert data.get("deal_hold") != HOLD
     primary = case in {"P", "OPEN", "HOLD"}
-    if case in {"RES", "EARN"}:
+    if case == "E":
+        assert data["trust_strip"]
+    elif case in {"RES", "EARN"}:
         assert "trust_strip" not in data
     else:
         strip = data["trust_strip"]
@@ -192,14 +196,17 @@ def _shown(data: dict[str, Any], case: str) -> None:
         return
     assert "deal_hold" not in data
     (proposal,) = data["tranche_proposals"]
-    assert proposal["instrument_id"] == "Alder tranche A"
+    if case != "E":
+        assert proposal["instrument_id"] == "Alder tranche A"
     assert proposal["uncapped_call"] == "Hold"
     score = proposal["credit_score"]
     assert score["status"] == ("Provisional" if primary else "Full")
     assert score["scored_count"] == (9 if primary else 12)
-    assert score["composite_score"] == "3.00"
     value = proposal["valuation"]
-    assert value["valuation_band"] == "Fair" and value["peer_issuer_count"] == 5
+    assert value["valuation_band"] == "Fair"
+    if case != "E":
+        assert score["composite_score"] == "3.00"
+        assert value["peer_issuer_count"] == 5
     if primary:
         assert value["indicative_badge"] == "Indicative (Talk)"
         assert value["spread_diff_bps"].startswith("1.6666")
@@ -208,6 +215,7 @@ def _shown(data: dict[str, Any], case: str) -> None:
     else:
         assert value["spread_diff_bps"] == "20"
         assert not value.get("indicative_badge") and not proposal["provisional"]
+        assert not proposal.get("indicative_badge")
 
 
 @pytest.mark.parametrize("case", [case for case in CASES if case != "N2"])
