@@ -162,7 +162,10 @@ async function draw(context, base, folder, shown, query = "") {
         assert.equal(await list.count(), 0);
         if (overview) {
           const preference = page.getByText("Instrument preference", { exact: true });
-          await preference.locator("..").getByText(/Withheld: The owner restricted/u).waitFor();
+          await preference
+            .locator("..")
+            .getByText(/Withheld: The owner restricted/u)
+            .waitFor();
         }
       } else {
         await list.getByText("Alder tranche A").waitFor();
