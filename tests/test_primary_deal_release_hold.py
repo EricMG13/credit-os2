@@ -173,6 +173,20 @@ def _held(data: dict[str, Any], reason: str) -> None:
         assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
 
 
+def _check_strip(strip: dict[str, Any], case: str, primary: bool) -> None:
+    evidence = strip["evidence"]
+    assert evidence["band"] == ("Preliminary" if primary else "Sparse")
+    assert (evidence["core_present"], evidence["core_due"]) == (4 if primary else 1, 4)
+    assert (evidence["supp_present"], evidence["supp_due"]) == (0, 4 if primary else 3)
+    assert strip["grounding"]["band"] == "Weak"
+    assert strip["grounding"]["verified_assessable"] == 0
+    assert strip["grounding"]["assessable"] == (239 if primary else 242)
+    assert strip["readiness"]["band"] == "Not Decidable"
+    assert strip["readiness"]["conditional_count"] == (2 if primary else 1)
+    if case in {"SEC", "PUBLIC_SEC"}:
+        assert evidence["deal_stage"] == "secondary"
+
+
 def _shown(data: dict[str, Any], case: str) -> None:
     assert data.get("deal_hold") != HOLD
     primary = case in {"P", "OPEN", "HOLD"}
@@ -181,18 +195,7 @@ def _shown(data: dict[str, Any], case: str) -> None:
     elif case in {"RES", "EARN"}:
         assert "trust_strip" not in data
     else:
-        strip = data["trust_strip"]
-        evidence = strip["evidence"]
-        assert evidence["band"] == ("Preliminary" if primary else "Sparse")
-        assert (evidence["core_present"], evidence["core_due"]) == (4 if primary else 1, 4)
-        assert (evidence["supp_present"], evidence["supp_due"]) == (0, 4 if primary else 3)
-        assert strip["grounding"]["band"] == "Weak"
-        assert strip["grounding"]["verified_assessable"] == 0
-        assert strip["grounding"]["assessable"] == (239 if primary else 242)
-        assert strip["readiness"]["band"] == "Not Decidable"
-        assert strip["readiness"]["conditional_count"] == (2 if primary else 1)
-        if case in {"SEC", "PUBLIC_SEC"}:
-            assert evidence["deal_stage"] == "secondary"
+        _check_strip(data["trust_strip"], case, primary)
     if case == "HOLD":
         assert "tranche_proposals" not in data
         if "kpis" in data:

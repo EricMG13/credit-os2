@@ -2993,9 +2993,9 @@ def delivery_analysis(
     if completion is None:
         completion = li.report_completion(folder)
     receipt = delivered.get("delivery_sha256")
-    if receipt and completion.get("delivery_sha256") != receipt:
-        return {}
-    if not receipt and completion.get("report_sha256") != delivered.get("report_sha256"):
+    if (receipt and completion.get("delivery_sha256") != receipt) or (
+        not receipt and completion.get("report_sha256") != delivered.get("report_sha256")
+    ):
         return {}
     if completion.get("delivery_manifest_sha256") != delivered.get("manifest_sha256"):
         return {}
