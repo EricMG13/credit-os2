@@ -3,7 +3,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 set "ERRORLEVEL="
 set "interpreter="
 set "log=%TEMP%\credit-os-start.log"
-chcp 65001 >nul
+"%SystemRoot%\System32\chcp.com" 65001 >nul
 (set /p "interpreter=" < "%~dp0python-path.txt") 2>nul
 if not defined interpreter goto configure
 if "%interpreter:~0,1%"=="﻿" set "interpreter=%interpreter:~1%"
