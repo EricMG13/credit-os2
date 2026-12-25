@@ -108,7 +108,7 @@ export function summary(
     const startingWith = first ? `, starting with ${first.name},` : "";
     return `Ask the installation maintainer to restore the verified runtime${startingWith} before running offline review. ${live}`;
   }
-  const needsOcr = !["ready", "unchecked", "path"].includes(report.ocr.state);
+  const needsOcr = !["ready", "unchecked"].includes(report.ocr.state);
   const actions = [
     Boolean(first) && "restore the verified runtime",
     report.cli === "unavailable" && "check the Copilot installation and sign-in",
@@ -142,7 +142,7 @@ export function RuntimeDiagnostics() {
     Release: report.release?.slice(0, 12) ?? "Unknown",
     Python: `${machine}, ${interpreterStates[interpreter] ?? "match not known"}`,
     Copilot: copilotStatus(cli, sdk_import),
-    OCR: ocr.state === "path" ? "Uses the tools on PATH, not checked" : ocrLabel,
+    OCR: ocrLabel,
     Rollback: rollback === "ready" ? "Previous release kept, checked at rollback" : noArchive,
   };
   return (

@@ -35,7 +35,11 @@ def _section(heading: str) -> str:
 
 def test_troubleshooting_quotes_match_operator_messages() -> None:
     windows = ROOT / "windows"
-    sources = [*windows.glob("*.py"), ROOT / "react_frontend/windows_entry.py"]
+    sources = [
+        *windows.glob("*.py"),
+        ROOT / "react_frontend/windows_entry.py",
+        ROOT / "src/deploy_workflow/http_base.py",
+    ]
     messages = {message for source in sources for message in _literals(source)}
     launcher = (windows / "Start Credit OS.cmd").read_text(encoding="utf-8-sig")
     messages.update(re.findall(r"(?m)^echo ([^%\n]+)$", launcher))
@@ -57,6 +61,7 @@ def test_troubleshooting_includes_required_rows() -> None:
         "`Unknown database or unsupported SQLite sidecar. Ask the maintainer before updating.`",
         "No previous release is recorded. Select an approved archive to apply.",
         "Offline preflight refused {capability}. Restore the verified runtime.",
+        "`this address is not the one the service was started on`",
         "The managed interpreter is missing or invalid. Restore the interpreter configuration.",
         "Update stopped ({error type}). Check the installation and try again.",
     }
@@ -64,12 +69,33 @@ def test_troubleshooting_includes_required_rows() -> None:
 
 
 def test_approved_digest_is_lowercase_at_build_and_apply() -> None:
-    builder = "\n".join(_powershell(_section("Build and approve a release")))
+    requirements, _, builder = _powershell(_section("Build and approve a release"))
     (approval,) = _powershell(_section("Check the approved ZIP"))
     assert re.search(r"(?m)^\(Get-FileHash .*\.Hash\.ToLowerInvariant\(\)$", builder)
     assert re.search(r"(?m)^\s*\$digest = .*\.ToLowerInvariant\(\)$", approval)
     assert "$digest -cnotmatch '^[0-9a-f]{64}$'" in approval
     assert "$digest -cne $archiveHash" in approval
+    assert re.search(
+        r"(?m)^if \(\$LASTEXITCODE -ne 0\) \{\n"
+        r"    throw 'Could not write the runtime requirements\.'\n"
+        r"\} else \{\n"
+        r"    \(Get-FileHash -LiteralPath 'requirements\.txt' .*\.Hash\.ToLowerInvariant\(\)$",
+        requirements,
+    )
+
+
+def test_offline_setup_checks_requirements_before_installing() -> None:
+    (offline,) = _powershell(_section("Prepare the managed Python offline"))
+    assert re.search(r"(?m)^\s*\$requirementsDigest = .*\.ToLowerInvariant\(\)$", offline)
+    assert "$requirementsDigest -cnotmatch '^[0-9a-f]{64}$'" in offline
+    assert (
+        offline.index("Copy-Item -LiteralPath $requirements -Destination $requirementsCopy")
+        < offline.index("Get-FileHash -LiteralPath $requirementsCopy -Algorithm SHA256")
+        < offline.index("$requirementsDigest -cne $requirementsHash")
+        < offline.index("& $base -I -B -m venv --without-pip $managed")
+        < offline.index("uv --no-config pip install")
+        < offline.index("-r $requirementsCopy")
+    )
 
 
 def test_first_apply_can_resume_in_a_new_window() -> None:
@@ -150,7 +176,7 @@ def test_guide_options() -> None:
         "-Raw -LiteralPath -Encoding -Value -Destination -DestinationPath -ErrorAction -Depth "
         "-NotePropertyName -NotePropertyValue -notlike -ne -cne -cnotmatch -or "
         "--without-pip --python --offline --no-index --no-deps --link-mode --require-hashes "
-        "--find-links -r"
+        "--find-links --no-config -r"
     )
     parsers = (
         "react_frontend/__main__.py",

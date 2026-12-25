@@ -248,6 +248,27 @@ def test_package_keeps_commit_bytes_with_crlf_git_settings(
     with ZipFile(output) as archive:
         for name in ("windows/bootstrap.py", "react_frontend/windows_entry.py"):
             assert archive.read(name) == git(PROJECT, "cat-file", "blob", f"HEAD:{name}")
+        guide = "docs/windows-release.md"
+        assert archive.read(guide) == git(PROJECT, "cat-file", "blob", f"HEAD:{guide}")
+
+
+def test_package_omits_guide_absent_from_selected_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(tmp_path, "init")
+    (tmp_path / "README.md").write_bytes(b"Older release\n")
+    git(tmp_path, "add", "README.md")
+    identity = ("-c", "user.name=Package Fixture", "-c", "user.email=package@example.invalid")
+    git(tmp_path, *identity, "-c", "commit.gpgsign=false", "commit", "-m", "Older release")
+    guide = "docs/windows-release.md"
+
+    monkeypatch.setattr(package_react_windows, "SOURCE_PATHS", ("README.md",))
+    monkeypatch.setattr(package_react_windows, "build_web", _build_test_web)
+    output = tmp_path / "candidate.zip"
+    package_react_windows.package(tmp_path, "HEAD", output)
+    with ZipFile(output) as archive:
+        assert archive.read("README.md") == b"Older release\n"
+        assert guide not in archive.namelist()
 
 
 def test_package_rejects_corrupt_zip_before_writing_sha256(tmp_path, monkeypatch):

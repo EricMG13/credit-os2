@@ -10,7 +10,7 @@ OCR_SETTINGS_VERSION = 1
 
 type OcrComponent = Literal["pdftoppm", "tesseract", "language_data"]
 type OcrState = Literal[
-    "unchecked", "unconfigured", "missing", "denied", "timed_out", "probe_failed", "ready", "path"
+    "unchecked", "unconfigured", "missing", "denied", "timed_out", "probe_failed", "ready"
 ]
 
 

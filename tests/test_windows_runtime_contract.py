@@ -15,7 +15,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from deploy_vii.runtime import readiness
-from deploy_vii.runtime.manifest import LockedPackage
+from deploy_vii.runtime.manifest import LockedPackage, RuntimeDeclaration
 from react_frontend import runtime_diagnostics
 from tools.windows_runtime import derive_requirements
 
@@ -48,6 +48,25 @@ def test_locked_windows_native_and_optional_versions() -> None:
     assert plan.packages["pydantic-core"].wheel.endswith("cp313-cp313-win_amd64.whl")
     assert plan.packages["pypdfium2"].version == "5.15.2"
     assert not plan.packages["pypdfium2"].required
+
+
+def test_interpreter_refuses_wrong_architecture(monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    target = RuntimeDeclaration.parse(project["tool"]["credit-os"]["windows-runtime"])
+    windows_sys = SimpleNamespace(
+        platform="win32",
+        implementation=SimpleNamespace(name="cpython"),
+        version_info=SimpleNamespace(releaselevel="final"),
+    )
+    monkeypatch.setattr(readiness, "sys", windows_sys)
+    monkeypatch.setattr(readiness.platform, "python_version", lambda: target.python)
+    config = {"EXT_SUFFIX": f".{target.abi}-{target.platform}.pyd", "Py_GIL_DISABLED": 0}
+    monkeypatch.setattr(readiness.sysconfig, "get_config_var", config.get)
+    wheel_platform = target.platform
+    bits = 64
+    assert readiness._interpreter_matches(target, wheel_platform, bits)
+    assert not readiness._interpreter_matches(target, wheel_platform, 32)
+    assert not readiness._interpreter_matches(target, "win32", bits)
 
 
 def test_conditional_runtime_edge_is_refused() -> None:

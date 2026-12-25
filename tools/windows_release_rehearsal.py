@@ -14,7 +14,9 @@ A3 missing, extra EXE, mixed and launcher: tests/test_windows_update.py::test_ba
 A4 Core and requirements/schema: tests/test_windows_entry.py::test_native_core_refuses and
   test_candidate_refusals. Tool counts: tests/model/test_copilot_parse.py::
   test_tool_count_mismatch_is_unparsable and test_tool_calls_without_count_are_unparsable.
-  No wrong-architecture startup test was located.
+  Wrong architecture: tests/test_windows_runtime_contract.py::
+  test_interpreter_refuses_wrong_architecture checks the interpreter decision without starting
+  32-bit Python.
 A5 selected/missing OCR through scan staging: tests/test_handoff_ocr.py::test_selected_ocr.
 A6 interruption and second updater: tests/test_windows_update.py::test_interruption.
   Running and queued jobs: tests/test_windows_update_state.py::
@@ -319,7 +321,10 @@ class Rehearsal:
         names = sorted(old.files.keys() | current.files.keys())
         changed = [name for name in names if old.files.get(name) != current.files.get(name)]
         self.prompts = [name for name in changed if name.startswith("prompts/")]
-        self.ui_changed = any(name.startswith("web/dist/") for name in changed)
+        provenance = "web/dist/connected-assets/source-provenance.json"
+        self.ui_changed = any(
+            name.startswith("web/dist/") and name != provenance for name in changed
+        )
         return old, current
 
     async def powershell(self, script: str) -> None:

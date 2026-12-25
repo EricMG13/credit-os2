@@ -174,6 +174,9 @@ def package(
         paths += tuple(name for name in selected if name in present)
     if fixture_type.strip() != b"blob":
         paths = tuple(path for path in paths if path != CP1_ANSWER_KEY)
+    guide = "docs/windows-release.md"
+    if git(project, "ls-tree", "--format=%(objecttype)", commit, "--", guide).strip() == b"blob":
+        paths += (guide,)
     line_endings = ("-c", "core.autocrlf=false", "-c", "core.eol=lf")
     source_bytes = git(project, *line_endings, "archive", "--format=zip", commit, "--", *paths)
     output.parent.mkdir(parents=True, exist_ok=True)

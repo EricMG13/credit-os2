@@ -15,7 +15,7 @@ it("describes a failed Copilot check", () => {
     offline: "ready",
     cli: "unavailable",
     sdk_import: "ready",
-    ocr: { state: "path", component: null },
+    ocr: { state: "unchecked", component: null },
     packages: [],
   };
   expect(summary(report)).toBe(

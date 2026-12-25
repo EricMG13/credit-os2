@@ -21,13 +21,19 @@ resolve it and rerun the block before continuing.
 Use the repository's locked uv and Node.js toolchain. From the repository
 root with the chosen commit checked out, record the full revision and
 write the locked Windows package list to `requirements.txt`. The software
-maintainer supplies an approved wheelhouse for that list.
+maintainer supplies an approved wheelhouse for that list. Record the
+lowercase SHA-256 digest printed for `requirements.txt`.
 
 ```powershell
 $revision = git rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the source revision.' }
+$global:LASTEXITCODE = $null
 cmd.exe --% /d /c uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt"
-if ($LASTEXITCODE -ne 0) { throw 'Could not write the runtime requirements.' }
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not write the runtime requirements.'
+} else {
+    (Get-FileHash -LiteralPath 'requirements.txt' -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+}
 ```
 
 Choose the wheelhouse and verify its contents. Use `cmd.exe` to redirect
@@ -62,9 +68,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
 $revision
 ```
 
-Send the installer the approved full revision and lowercase digest
-through a trusted channel separate from the ZIP. For offline Python setup,
-also supply the checked wheelhouse and the generated requirements file.
+Send the installer the approved full revision and lowercase SHA-256 digests
+for the ZIP and `requirements.txt` through a separate trusted channel. Also
+supply the checked wheelhouse and the generated requirements file.
 Keep the packager's `.zip.sha256` file out of the ZIP delivery.
 
 ## Install for the first time
@@ -76,8 +82,9 @@ the next step. Otherwise, have uv on PATH and use a 64-bit Python 3.13.17
 installation as the base. Use the approved wheelhouse checked in **Build
 and approve a release** and the requirements file generated there.
 
-The block creates a new managed Python folder under your local app data.
-If that folder exists, use a different unused name in the block.
+The block checks a temporary copy of the requirements file against the
+trusted digest before creating managed Python under your local app data.
+If the folder exists, use a different unused name in the block.
 
 ```powershell
 . {
@@ -92,14 +99,26 @@ If that folder exists, use a different unused name in the block.
         throw 'Choose an unused folder name for managed Python.'
     }
 
-    $global:LASTEXITCODE = $null
-    & $base -m venv --without-pip $managed
-    if ($LASTEXITCODE -ne 0) { throw 'Could not create managed Python.' }
+    $requirementsDigest = (Read-Host 'Independently approved requirements SHA-256').Trim().ToLowerInvariant()
+    $requirementsCopy = Join-Path $env:TEMP "$([guid]::NewGuid().ToString('N')).txt" -ErrorAction Stop
+    try {
+        Copy-Item -LiteralPath $requirements -Destination $requirementsCopy -ErrorAction Stop
+        $requirementsHash = (Get-FileHash -LiteralPath $requirementsCopy -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        if ($requirementsDigest -cnotmatch '^[0-9a-f]{64}$' -or $requirementsDigest -cne $requirementsHash) {
+            throw 'Check the approved requirements file and its SHA-256 digest before continuing.'
+        }
 
-    $global:LASTEXITCODE = $null
-    uv pip install --python "$managed\Scripts\python.exe" --offline --no-index --no-deps `
-        --link-mode copy --require-hashes --find-links $wheelhouse -r $requirements
-    if ($LASTEXITCODE -ne 0) { throw 'Could not install the approved packages.' }
+        $global:LASTEXITCODE = $null
+        & $base -I -B -m venv --without-pip $managed
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create managed Python.' }
+
+        $global:LASTEXITCODE = $null
+        uv --no-config pip install --python "$managed\Scripts\python.exe" --offline --no-index --no-deps `
+            --link-mode copy --require-hashes --find-links $wheelhouse -r $requirementsCopy
+        if ($LASTEXITCODE -ne 0) { throw 'Could not install the approved packages.' }
+    } finally {
+        Remove-Item -LiteralPath $requirementsCopy -Force -ErrorAction SilentlyContinue
+    }
     "$managed\Scripts\python.exe"
 }
 ```
@@ -384,7 +403,11 @@ PATH. Scanned pages are marked as not configured and **OCR** shows
 Find the old workspace and accounts paths in its `settings.json`, if it
 has one. For a checkout launch, inspect its shortcut or launch command
 for `--root` and `--accounts-dir`. If the accounts option is absent,
-check `CREDIT_OS_ACCOUNTS_DIR` in the old launch environment.
+check `CREDIT_OS_ACCOUNTS_DIR` in the old launch environment. Remove
+`CREDIT_OS_HTTPS_ORIGIN` from **User variables** in **Edit environment
+variables for your account** and from **System variables** if set there
+(administrator rights required for system changes). Then use a fresh
+window to start Credit OS.
 
 Finish work and stop the old service, then back up both data folders in
 full. Remove or rename the old copy's shortcuts and saved launch command
@@ -423,6 +446,7 @@ details that vary by failure.
 | `Credit OS could not start. See credit-os-start.log in your temporary folder for details.` | The launcher could not start Credit OS or Python stopped unexpectedly. | Keep the start log if present and give it to the software maintainer. |
 | `Copilot could not be verified. Offline review is available without Submit.` | The enabled startup check found no verified Copilot choices. Review stays available. | Check the runtime path, authentication for this Windows account and the network. Restart Credit OS and check the start log if needed. |
 | Offline preflight refused {capability}. Restore the verified runtime. | An interpreter, package or SQLite check failed before startup. | Restore the managed interpreter and approved packages. Give the full message to the software maintainer if it recurs. |
+| `this address is not the one the service was started on` | The service refused the address with HTTP 403. An old `CREDIT_OS_HTTPS_ORIGIN` can cause this on localhost. | Use the configured localhost URL. If the variable is set, stop Credit OS, remove it from **User variables** and **System variables** wherever it is set (administrator rights for system changes), and start again from a fresh window. |
 | **Updater** | | |
 | `Credit OS or a run is still open. Let the run finish, then close Credit OS.` | A process still holds the installation. | Let the run finish, close Credit OS and retry. |
 | `An update is in progress. Try again when it exits.` | Another updater holds the installation. | Wait for it to exit, then retry. |
