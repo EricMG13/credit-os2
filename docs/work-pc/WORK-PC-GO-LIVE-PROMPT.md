@@ -31,11 +31,11 @@ This checklist covers first use of the installed release. It tells the owner wha
 | **RV history permission.** The desk's permission to retain its market observations. | Dated comparisons. | History stays off. |
 | **Sector map.** The desk's sector names and their BICS industry classifications where the names differ. | Coverage sector filters. | Unmapped names cannot be grouped under the intended sectors. |
 | **Portfolios.** Holdings, exposure and mandate exports, with the portfolio names, dates and intended access. | Standing portfolios, run comparisons and mandate checks. | The relevant holdings or mandate checks are missing. |
-| **Tavily key.** Available to the service at launch. | In-run web research and issuer news. | Tavily web search is unavailable. |
+| **Tavily key.** Available to the service at launch. | In-run web research, issuer news and opt-in web search for Signal briefings. | Tavily web search is unavailable. |
 | **Public filings.** Firm name and contact email for the SEC, the SEC issuer identifier (CIK) of each issuer whose filings are wanted, and approval of each Signal filing source. | Run Start filing lookups, the Signal Filings filter and in-run SEC research. | SEC lookups or the affected feed are unavailable. |
 | **Feeds.** Approved RSS or Atom feed addresses and any feed files to import. Include the topics and their keywords, groups and issuers people want to follow. | Signal stories, feeds, digests and watchlists. | The affected views have no fresh items. |
 | **Market terms.** Confirmation that the desk can use the FRED and ICE series it wants. | The Signal market post. | The market source stays off. |
-| **Signal AI cap.** The owner's monthly limit, up to the approved USD 25. | AI labels and digests. [Signal AI ruling](../rulings/2026-11-25-signal-ai-pass.md) | Signal AI remains off. |
+| **Signal AI cap.** The owner's monthly limit, up to the approved USD 25. | AI story labels, digests and briefings. [Signal AI ruling](../rulings/2026-12-25-signal-ai-pass.md) | Signal AI remains off. |
 | **Vendor email.** The owner's export program and its exports, sender domains and the entitlement for each source, including who may see excerpts and whether AI may use them. | Signal's vendor archive and eligible issuer news. | The affected mail stays outside the archive. |
 | **Teams.** A Teams webhook for the chosen channel and the report address readers can open. | Run cards in Teams. | Teams cards stay off. |
 | **OpenFIGI key.** Optional. | Checking instrument identifiers. | The check still works, more slowly. |
@@ -102,6 +102,7 @@ This checklist covers first use of the installed release. It tells the owner wha
 | Source management | Analysts and Admins can propose sources and use Import feed for eligible approved sources. Admins can review proposals, approve or pause sources and see their health and recent checks. | Feeds, people and roles |
 | Groups | People with permission can create groups and manage members. Members can open group stories and threads, and people can join or leave where their access allows. | Feeds, people and roles |
 | Digests | A saved digest publishes an issue for its owner when due. Past issues stay readable while new ones are paused. | Feeds, people and roles, Signal AI cap, Python and Copilot |
+| Briefings | Readers, Analysts and Admins can create Pulse or Focused Research briefings for scopes they can access, and only the creator can see a private one. A finished briefing shows a headline, summary and any themes and citations, or “Nothing material”. | People and roles, Signal AI cap, Python and Copilot, feeds, public filings, vendor email or portfolios where used, Tavily key for optional web search |
 | Issuer watchlist | Followed issuers show stories whose titles or summaries match their names or aliases. | Feeds, issuer cases |
 | Filings | New SEC filings from approved sources appear under Signal's Filings filter. | Public filings, Python and Copilot |
 | Market post | The feed shows dated observations from the approved FRED and ICE series, with missing series marked. | Market terms, Python and Copilot |
@@ -120,7 +121,6 @@ This checklist covers first use of the installed release. It tells the owner wha
 
 ## Not available in this release
 
-- **Signal briefings.** The Briefings page can show queued requests, but they produce no new output. New output needs a later release with a new dated Signal AI ruling from the owner that authorises briefings.
 - **AI issuer matching.** People see matches based on issuer names and aliases. AI suggestions need a later release with a new dated Signal AI ruling from the owner naming the approved public issuers and phrases.
 - **Scheduled whole-book Bloomberg refresh.** Coverage rereads the saved file on its schedule. Scheduled Bloomberg refresh needs a later release that supports it.
 - **Per-run Bloomberg refresh for the Loans layout.** Coverage reads a Loans-layout workbook with Bloomberg formulas as saved. Paid runs leave it out. Per-run use needs a later release that supports refreshing this layout.
