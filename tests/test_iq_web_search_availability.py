@@ -36,14 +36,7 @@ def _set(root: Path, folder: Path, value: object) -> None:
             )
 
 
-@pytest.mark.parametrize("start", ["shipped", "enabled", "disabled", "no-settings"])
-def test_running_tool_and_live_decision(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, start: str
-) -> None:
-    root, accounts, host = (tmp_path / name for name in ("shared", "accounts", "host"))
-    for folder in (root, accounts, host):
-        folder.mkdir(mode=0o700)
-    web = _make_web(tmp_path)
+def _seed_chats(accounts: Path) -> tuple[int, str, str, str]:
     account, token = _mint_accounts(accounts)["admin"]
     iq_store.Store(accounts)
     with ChatStore(accounts).write() as db:
@@ -52,6 +45,18 @@ def test_running_tool_and_live_decision(
         private = chat.new_session(
             db, account.id, holds.DEFAULT_MODEL, context_bytes=0, label="private", now=now
         ).id
+    return account.id, token, sid, private
+
+
+@pytest.mark.parametrize("start", ["shipped", "enabled", "disabled", "no-settings"])
+def test_running_tool_and_live_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, start: str
+) -> None:
+    root, accounts, host = (tmp_path / name for name in ("shared", "accounts", "host"))
+    for folder in (root, accounts, host):
+        folder.mkdir(mode=0o700)
+    web = _make_web(tmp_path)
+    account_id, token, sid, private = _seed_chats(accounts)
     if start != "shipped":
         monkeypatch.setattr(gates, "ON", frozenset({"web_search"}))
     settings = host if start != "no-settings" else None
@@ -75,7 +80,7 @@ def test_running_tool_and_live_decision(
             assert (tool is not None) is (start == "enabled")
             if tool is not None:
                 caplog.clear()
-                tool.run({"query": "Public guidance"}, ToolContext(account.id, sid, "public", ()))
+                tool.run({"query": "Public guidance"}, ToolContext(account_id, sid, "public", ()))
                 code = "web_disabled" if expected else "capability_disabled"
                 assert f"IQ outbound tool refused ({code})." in caplog.messages
             status, body, _ = client.send("GET", f"/connected/iq/sessions/{chat_id}")
