@@ -10,13 +10,21 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from http.client import HTTPConnection
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from signal_app import local_user_dirs, served
 
+import react_frontend
 from deploy_workflow import http_base
-from deploy_workflow.accounts.cost_visibility import strip_working_route_spend
+from deploy_workflow.accounts.cost_visibility import (
+    WORKING_ROUTE_SPEND_KEYS,
+    strip_working_route_spend,
+)
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -78,6 +86,77 @@ def test_malformed_json_download_preserves_original_bytes() -> None:
 def test_malformed_working_json_fails_closed(body: bytes) -> None:
     reply = http_base.Reply(200, body, {"Content-Type": http_base.JSON})
     result = _working_json_reply(reply, path="/connected/snapshot")
+    assert result.status == 500
+    assert result.body == {"error": http_base.FAILED}
+
+
+COVERAGE_PATH = "/connected/coverage/table"
+_JSON_HEADERS = {"Content-Type": http_base.JSON}
+
+
+def _coverage_reply(body: bytes, path: str = COVERAGE_PATH) -> http_base.Reply:
+    return _working_json_reply(http_base.Reply(200, body, _JSON_HEADERS), path=path)
+
+
+def test_coverage_reply_without_spend_key_is_not_unpacked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a Coverage reply with no spend key must not be unpacked")
+
+    no_json = SimpleNamespace(loads=refuse, dumps=refuse, JSONDecodeError=ValueError)
+    monkeypatch.setattr(react_frontend, "json", no_json)
+    monkeypatch.setattr(react_frontend, "strip_working_route_spend", refuse)
+    reply = http_base.Reply(200, b'{"rows":[{"name":"Acme","cap":5}]}', _JSON_HEADERS)
+    assert _working_json_reply(reply, path=COVERAGE_PATH) is reply
+
+
+@pytest.mark.parametrize("key", sorted(WORKING_ROUTE_SPEND_KEYS))
+def test_coverage_reply_still_drops_every_spend_key(key: str) -> None:
+    document = {"rows": [{"name": "Acme", key: "9", "debt": "USD 1,250m"}, {"name": "B"}]}
+    result = _coverage_reply(json.dumps(document).encode())
+    assert json.loads(result.body) == {
+        "rows": [{"name": "Acme", "debt": "USD 1,250m"}, {"name": "B"}]
+    }
+
+
+def _escaped_key_cases() -> list[tuple[str, int]]:
+    cases = []
+    for key in sorted(WORKING_ROUTE_SPEND_KEYS):
+        for index in sorted({0, len(key) // 2, len(key) - 1}):
+            cases.append((key, index))
+    return cases
+
+
+@pytest.mark.parametrize(("key", "index"), _escaped_key_cases())
+def test_coverage_reply_still_drops_an_escaped_spend_key(key: str, index: int) -> None:
+    spelled = key[:index] + f"\\u{ord(key[index]):04x}" + key[index + 1 :]
+    body = f'{{"rows":[{{"name":"Acme","{spelled}":"9","debt":"x"}}]}}'.encode()
+    assert json.loads(body)["rows"][0].get(key) == "9"
+    result = _coverage_reply(body)
+    assert json.loads(result.body) == {"rows": [{"name": "Acme", "debt": "x"}]}
+
+
+_NAMES = ["cap", "hold", "cap_usd_note", "CAP_USD", "name", "\u00e9t\u00e9"]
+_KEYS = st.sampled_from([*sorted(WORKING_ROUTE_SPEND_KEYS), *_NAMES]) | st.text(max_size=8)
+_DOCUMENTS = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.text(max_size=8),
+    lambda children: st.lists(children, max_size=4) | st.dictionaries(_KEYS, children, max_size=4),
+    max_leaves=12,
+)
+
+
+@settings(max_examples=300, deadline=None)
+@given(document=_DOCUMENTS, ensure_ascii=st.booleans())
+def test_coverage_fast_path_matches_the_full_path(document: Any, ensure_ascii: bool) -> None:
+    body = json.dumps(document, ensure_ascii=ensure_ascii).encode()
+    result = _coverage_reply(body)
+    assert json.loads(result.body) == strip_working_route_spend(document)
+
+
+@pytest.mark.parametrize("body", [b'{"name":"Acme",', b'{"name":"Acme","value":NaN}'])
+def test_malformed_json_without_spend_key_fails_closed_off_coverage(body: bytes) -> None:
+    result = _coverage_reply(body, path="/connected/snapshot")
     assert result.status == 500
     assert result.body == {"error": http_base.FAILED}
 
