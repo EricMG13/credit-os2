@@ -1,0 +1,37 @@
+name: Signal briefings ruling tests
+on:
+  push: { branches: ["ci/signal-briefings-tests-*"] }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { shard: [0, 1, 2, 3, 4, 5] }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "0.12.5" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - run: npm --prefix web ci
+      - run: uv sync --locked --group dev --extra work-pc
+      - name: run shard
+        run: |
+          ls tests/model/test_gate.py tests/test_signal*.py tests/test_react_frontend_signal*.py tests/test_hosted_signal_log.py tests/test_repo_rules.py tests/test_sweep_docs*.py tests/test_sweep_harness_ops_repo_docs.py tests/test_ci_scope.py tests/test_work_pc_delta.py tests/test_windows_release_guide.py | sort -u | awk 'NR % 6 == ${{ matrix.shard }}' > shard.txt
+          wc -l shard.txt
+          uv run --locked pytest -q $(cat shard.txt)
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "0.12.5" }
+      - run: uv sync --locked --group dev --extra work-pc
+      - run: uv run --locked python tools/quality_gate.py --base 5c43090c0a7650c595e988071b0e84aa654a427e
+      - if: always()
+        run: uv run --locked python tools/quality_gate.py --checks security --base 5c43090c0a7650c595e988071b0e84aa654a427e
