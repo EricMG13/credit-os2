@@ -64,7 +64,7 @@ it("switches between the locked baseline and editable sandbox without discarding
   expect(onReset).not.toHaveBeenCalled();
 });
 
-it("requires confirmation to reset and keeps saving a separate action", () => {
+it("requires confirmation to reset and keeps opening the Snapshot a separate action", () => {
   const onReset = vi.fn();
   const onOpenSnapshot = vi.fn();
   render(<ForecastHarness onReset={onReset} onOpenSnapshot={onOpenSnapshot} />);
@@ -91,7 +91,7 @@ it("requires confirmation to reset and keeps saving a separate action", () => {
   expect(sandbox).toHaveFocus();
 });
 
-it("uses theme-aware ink for the enabled sandbox save button", () => {
+it("uses theme-aware ink for the enabled Open Snapshot button", () => {
   const onOpenSnapshot = vi.fn();
   render(<ForecastHarness onReset={vi.fn()} onOpenSnapshot={onOpenSnapshot} />);
 
