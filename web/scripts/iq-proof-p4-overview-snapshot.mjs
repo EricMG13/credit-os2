@@ -466,7 +466,11 @@ async function verifyPublicHold() {
     if (enabled) {
       await publicSeed.release();
     }
-    for (const route of ["/connected/library", `/connected/snapshot?run=${folder}`]) {
+    for (const route of [
+      "/connected/library",
+      "/connected/snapshot",
+      `/connected/snapshot?run=${folder}`,
+    ]) {
       const reply = await context.request.get(new URL(route, publicSeed.endpoint).href);
       assert.equal(reply.status(), 200);
       const rows = Object.values((await reply.json()).workspace.runs);
@@ -483,10 +487,18 @@ async function verifyPublicHold() {
       assert.ok(!data.trust_strip && !data.tranche_proposals);
       assert.equal(data.kpis.creditScore.value, null);
       assert.equal(data.recommendations.creditScore.score, null);
+      assert.equal(data.recommendations.creditScore.mean, null);
+      assert.equal(data.recommendations.creditScore.scoredCount, 0);
+      assert.equal(data.sources.traceById[data.kpis.creditScore.traceId].reason, reason);
     }
     for (const route of [`/report/${folder}#overview`, snapshot]) {
       assert.equal((await page.goto(new URL(route, publicSeed.endpoint).href))?.status(), 200);
       await text(page, reason).waitFor();
+      if (route === snapshot) {
+        const score = page.getByTestId("kpi-creditScore");
+        await score.waitFor();
+        assert.equal(await score.innerText(), "–");
+      }
       for (const label of ["Legacy Archive", "Proposed call", "Indicative (Talk)"]) {
         assert.equal(await text(page, label).count(), 0);
       }

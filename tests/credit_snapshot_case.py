@@ -464,7 +464,7 @@ def context_bytes(*, as_of: str = AS_OF, pathway: str = "credit_snapshot") -> by
     document = {
         "schema": "context/1",
         "run": {
-            "run_type": "primary",
+            "run_type": "secondary",
             "pathway": pathway,
             "case_kind": "synthetic",
             "as_of": as_of,
