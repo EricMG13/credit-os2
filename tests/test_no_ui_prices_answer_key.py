@@ -6,6 +6,7 @@ or refusal response while backend cap binding, _bind_cap authz, and audit files 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from contextlib import closing
 from decimal import Decimal
@@ -317,6 +318,8 @@ def test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text(monkeypatch) 
             for ep in (f"/api/runs/{old.id}", f"/api/runs/{old.id}/resume"):
                 st_r, body_r = _call(server, "GET", ep)
                 assert st_r == 200 and body_r["reason"] == _LIMIT_ERR
+                if ep.endswith("/resume"):  # a new hash each run, so it can hold "999" by chance
+                    assert re.fullmatch(r"[0-9a-f]{64}", body_r.pop("digest"))
                 assert "999" not in json.dumps(body_r) and "USD" not in json.dumps(body_r)
 
             raw["cap"] = "999"

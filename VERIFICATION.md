@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — The AK-DG9 cost check no longer fails on a random hash (#1397, one answer-key test)
+
+- **Cause.** The resume reply ends with a SHA-256 approval digest that changes on every run. About 1.5% of them contain `999`, the figure `test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text` looks for. The owner approved this answer-key edit.
+- **Change and proof.** The test holds the digest to exactly 64 lowercase hex characters, then searches everything else as before. [Run](https://github.com/EricMG13/credit-os2/actions/runs/51788335233) at `7363200dc`: the file's 28 tests pass. With a digest forced to contain `999`, the old test fails and the new one passes. With the figure leaked into another field, or put in place of the digest, the new test fails.
+- **Review.** Codex (`gpt-6.2-sol`, xhigh): approved, no findings.
+- `task=ak-dg9-digest agent=mx-scaffold route=claude/claude-sonnet-5-5/low/default fix-rounds=0 gates-first-pass=y`
+- **Not verified:** the full fast tests were not run, because only this test changes.
+
 ## 2026-12-25 — Coverage replies without a spend field are no longer unpacked (#1396)
 
 - **Cause.** The R-F5 filter (#1319) decoded, copied and compared every Coverage reply, about 17 ms on each table request. [`main` against `iq/all`](https://github.com/EricMG13/credit-os2/actions/runs/51778631600) on six runners: `test_perf_budgets` passed 18 of 18 and 8 of 18. [With the filter switched off](https://github.com/EricMG13/credit-os2/actions/runs/51779735005) it passed 8 of 8.
@@ -17,7 +25,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-25 — Three outdated instruction expectations on `iq/all` (#1395, tests only)
 
 - **Causes.** AK-39's fingerprints for the two pathways that hold CP-2G were not refreshed when #1385 changed CP-2G's instructions on purpose (D1620). [Comparing both revisions](https://github.com/EricMG13/credit-os2/actions/runs/51772710108) shows only CP-2G's text moved, and in `workflow.json` only its hash. The declarations test did not know that primary and secondary runs, unlike research runs, ask CP-0 for document coverage and CP-5 for a grounding review; it now expects each once and compares every other byte as before.
-- **Evidence.** [Fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51772894338) at `ed4935d7d`: the three tests pass. Two others failed in shard 2: `test_perf_budgets`, which also failed at the base (a real slowdown, not the runner; repaired in #1396), and `test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text`, which looks for `999` anywhere in a reply and met it inside a random run ID. Neither reads a changed file, and neither is repaired here. Codex inspection (`gpt-6.2-sol`, xhigh): approved, no findings.
+- **Evidence.** [Fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51772894338) at `ed4935d7d`: the three tests pass. Two others failed in shard 2: `test_perf_budgets`, which also failed at the base (a real slowdown, not the runner; repaired in #1396), and `test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text`, which looks for `999` anywhere in a reply and met it inside the resume reply's approval hash (repaired in #1397). Neither reads a changed file, and neither is repaired here. Codex inspection (`gpt-6.2-sol`, xhigh): approved, no findings.
 - `task=iq-all-stale-expectations agent=mx-scaffold route=claude/claude-sonnet-5-5/low/default fix-rounds=0 gates-first-pass=y`
 - **Not verified:** no live model run.
 
