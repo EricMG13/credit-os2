@@ -30,7 +30,7 @@ const thesis = (page) => page.getByRole("textbox", { name: "Investment thesis", 
 const shot = (page, outDir, name, fullPage = false) =>
   page.screenshot({ path: path.join(outDir, name), fullPage, animations: "disabled" });
 
-async function startSeed(resources, workspace) {
+async function startSeed(resources, workspace, publicCase = false) {
   const pythonBin = process.platform === "win32" ? "Scripts/python.exe" : "bin/python";
   const python = path.join(project, ".venv", pythonBin);
   const env = {
@@ -39,7 +39,7 @@ async function startSeed(resources, workspace) {
     LOCALAPPDATA: process.env.LOCALAPPDATA,
     SystemRoot: process.env.SystemRoot,
   };
-  const args = [SEED];
+  const args = publicCase ? [SEED, "--public-case"] : [SEED];
   for (const dir of ["root", "accounts-dir", "host-private-dir", "shared-catalog-dir"]) {
     args.push(`--${dir}`, path.join(workspace, dir));
   }
@@ -417,6 +417,7 @@ await rm(receipt, { force: true });
 const workspace = await mkdtemp(path.join(tmpdir(), "iq-p4-08-"));
 resources.defer(() => rm(workspace, { recursive: true, force: true }));
 const seed = await startSeed(resources, workspace);
+const publicSeed = await startSeed(resources, path.join(workspace, "public"), true);
 const proxy = await createOfflineProxy();
 resources.defer(() => proxy.close());
 const channel = process.env.CREDIT_OS_PROOF_BROWSER ?? "chrome";
@@ -443,8 +444,32 @@ guards.push({
   },
 });
 
+async function verifyPublicHold() {
+  const context = await browser.newContext(options);
+  const guard = await installOfflineGuard(context);
+  await context.addCookies([
+    { name: "credit_os_session", value: publicSeed.tokens.owner, url: publicSeed.endpoint },
+  ]);
+  const page = await context.newPage();
+  const folder = publicSeed.folder;
+  for (const route of [
+    `/report/${folder}#overview`,
+    `/connected/deliverables/${folder}/credit-snapshot.html`,
+  ]) {
+    assert.equal((await page.goto(new URL(route, publicSeed.endpoint).href))?.status(), 200);
+    await text(page, "Deal fields for new-issue runs are not released yet.").waitFor();
+    for (const label of ["Legacy Archive", "Proposed call", "Indicative (Talk)"]) {
+      assert.equal(await text(page, label).count(), 0);
+    }
+    assert.equal(await page.getByRole("group", { name: "Trust strip" }).count(), 0);
+  }
+  guard.assertOffline();
+  await context.close();
+}
+
 let editionSha256;
 await runGuarded(async () => {
+  await verifyPublicHold();
   const route = new URL(`/report/${seed.folder}#overview`, seed.endpoint);
   await proveOverview(owner, route, outDir);
   editionSha256 = await proveSnapshots(owner, other, portable, seed, outDir, workspace);

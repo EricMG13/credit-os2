@@ -59,7 +59,12 @@ from deploy_workflow import library_index as li
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow import sector_rv_refresh as srv
-from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, SealedInputs, project_analysis
+from deploy_workflow.analysis_projection import (
+    ANALYSIS_APPLICABLE,
+    UNVERIFIED_DEAL,
+    SealedInputs,
+    project_analysis,
+)
 from deploy_workflow.cp2_scorecard import (
     ASSESSMENTS,
     FACTORS,
@@ -1687,6 +1692,8 @@ def _credit_score(run: _Run, mk: _Maker) -> list[SnapshotCell]:
 
 
 def _credit(run: _Run) -> rec.CreditScore | None:
+    if "deal_hold" in run.run.analysis:
+        return None
     scorecard = run.score.scorecard
     return None if scorecard is None else rec.credit_score(scorecard)
 
@@ -2967,7 +2974,9 @@ def _run_analysis(
     context: RunContext | ContextGap | None,
     handoffs: Mapping[str, bytes],
 ) -> dict[str, object]:
-    if not delivered.get("delivery_sha256") or isinstance(workflow, str):
+    if isinstance(workflow, str):
+        return {"deal_hold": UNVERIFIED_DEAL}
+    if not delivered.get("delivery_sha256"):
         return {}
     if not isinstance(context, RunContext):
         return {}
@@ -2995,7 +3004,7 @@ def delivery_analysis(
     identity = li.run_identity(run)
     workflow = _trusted_workflow(folder, completion, identity)
     if isinstance(workflow, str):
-        return {}
+        return {"deal_hold": UNVERIFIED_DEAL}
     market = mark_applicable and workflow.get("valuation_market") is not None
     sources = _workflow_sources(workflow)
     context = _context(folder, sources, identity)

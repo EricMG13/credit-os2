@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from test_cpos_cash_bridge_record import workspace
 
-from deploy_workflow import credit_snapshot, library_index, update_library
+from deploy_workflow import analysis_projection, credit_snapshot, library_index, update_library
 from deploy_workflow.analysis_projection import _converted_source, _cp3_held
 from deploy_workflow.credit_os.source import parse_source, structured
 from deploy_workflow.inbox.layout import Layout
@@ -116,7 +116,10 @@ def test_accepted_converted_source_and_cp3_with_bom() -> None:
     assert _cp3_held(body.encode()) is False
 
 
-def test_report_restores_a_market_projection_from_its_intact_pin(tmp_path: Path) -> None:
+def test_report_restores_a_market_projection_from_its_intact_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True, raising=False)
     scripts = Path(__file__).resolve().parents[1] / "web" / "scripts"
     script = scripts / "iq-proof-p4-overview-snapshot-seed.py"
     run = runpy.run_path(str(script))["_publish_run"](tmp_path)

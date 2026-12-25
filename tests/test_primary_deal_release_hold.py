@@ -1,0 +1,324 @@
+"""Exercise receipt-bound deal fields with the ordinary offline producer."""
+
+import importlib.util
+import json
+import re
+import shutil
+import socket
+from collections.abc import Iterator
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from test_credit_snapshot_html import assets as snapshot_assets
+from test_p4_01d_snapshot_library_payloads import _analysis_run
+
+from deploy_workflow import analysis_projection, update_library
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from proof import DUMMY_KEY
+from react_frontend import deliverables, library, routes_deliverables
+
+ROOT = Path(__file__).resolve().parents[1]
+FROZEN = ROOT / "proof" / "syn-k3"
+HOLD = "Deal fields for new-issue runs are not released yet."
+UNPROVED = "The sealed run could not be verified."
+FIELDS = ("trust_strip", "tranche_proposals")
+LEAKS = ("1.6666", "43.3333", "Indicative (Talk)")
+CASES = ("P", "E", "SEC", "RES", "EARN", "HOLD", "PUB", "OPEN", "N2", "PUBLIC_SEC")
+
+
+def _package(work: Path, case: str) -> list[str]:
+    final = case in {"E", "SEC", "RES", "EARN", "PUBLIC_SEC"}
+    name = "K3-E" if final else "K3-P"
+    context = json.loads((FROZEN / f"context-{name}.json").read_bytes())
+    run = context["run"]
+    if case in {"SEC", "PUBLIC_SEC"}:
+        run.update(run_type="secondary", deal_stage="secondary")
+    if case in {"RES", "EARN"}:
+        run.update(run_type="earnings" if case == "EARN" else "research", deal_stage="")
+    if case == "EARN":
+        run.update(current_period="fy-2025", prior_period="fy-2024")
+    if case in {"PUB", "PUBLIC_SEC"}:
+        run["case_kind"] = "public"
+    if case == "OPEN":
+        del run["deal_stage"]
+    (work / "context.json").write_text(json.dumps(context), encoding="utf-8")
+    sources = work / "sources"
+    sources.mkdir()
+    numbers = ("02", "11", "12", "13") if final else ("01", "02", "03", "04")
+    for number in numbers:
+        shutil.copy(FROZEN / f"SYN-K3-{number}.txt", sources)
+    shutil.copy(FROZEN / ("SYN-K3-15" if final else "SYN-K3-05"), sources / "valuation-market.json")
+    lead = ["CP-1A"] if case == "N2" else ["CP-2", "CP-3"]
+    return [*lead, "CP-4", "CP-4B", "CP-5"]
+
+
+def _answers(work: Path, case: str) -> None:
+    edits = json.loads((FROZEN / "package-edits.json").read_bytes())
+    overlay = edits["K3-E" if case in {"E", "SEC", "RES", "EARN", "PUBLIC_SEC"} else "K3-P"]
+    if case in {"SEC", "PUBLIC_SEC"}:
+        line = (FROZEN / "CP-0.md").read_text(encoding="utf-8").splitlines()[1]
+        prefix, raw = line.split(": ", 1)
+        coverage = json.loads(raw)
+        facts = coverage["facts"]
+        facts["core_1"] = facts["core_2"]
+        for key in ("core_2", "core_3", "core_4", "supporting_1", "supporting_2", "supporting_3"):
+            facts[key] = None
+        del facts["supporting_4"]
+        table = {key: value for key, value in overlay["CP-0"].items() if key not in line}
+        new = json.dumps(coverage, separators=(",", ":"))
+        overlay["CP-0"] = {line: f"{prefix}: {new}", **table}
+    if case == "HOLD":
+        front = "---\nreadiness_blockers:"
+        overlay["CP-3"] = {front: "---\ncommittee_status: Restricted\nreadiness_blockers:"}
+    (work / "overlay.json").write_text(json.dumps(overlay), encoding="utf-8")
+
+
+def _produce(work: Path, case: str) -> Layout:
+    work.mkdir()
+    modules = _package(work, case)
+    _answers(work, case)
+    layout = Layout(work / "root")
+    layout.runs.mkdir(parents=True)
+    filing = work / "sources" / "SYN-K3-02.txt"
+    argv = "--config copilot-sol-medium --prior none --no-library --live --max-turns 2".split()
+    argv.extend(["--context", str(work / "context.json"), "--sources", str(filing.parent)])
+    argv.extend(["--modules", *modules, "--out", str(layout.runs / case.lower())])
+    argv.extend(["--ruling", str(ROOT / "docs/rulings/2026-11-11-run-start-submit.md")])
+    env = {
+        "COPILOT_GITHUB_TOKEN": DUMMY_KEY,
+        "CREDIT_OS_PROOF_HANDOFFS": str(work.parent / "answers"),
+        "CREDIT_OS_PROOF_HANDOFF_OVERLAY": str(work / "overlay.json"),
+    }
+    spec = importlib.util.spec_from_file_location("k3_launcher", ROOT / "proof/launcher.py")
+    assert spec is not None and spec.loader is not None
+    launcher = importlib.util.module_from_spec(spec)
+    digest = sha256(filing.read_bytes()).hexdigest()
+    with patch.dict("os.environ", env):
+        spec.loader.exec_module(launcher)
+        with (
+            patch.object(launcher, "verify_case", return_value=digest),
+            patch.object(launcher, "FILING", filing),
+            patch.object(socket.socket, "connect", launcher.reject_network),
+            patch.object(socket.socket, "connect_ex", launcher.reject_network),
+            patch.object(socket, "getaddrinfo", launcher.reject_network),
+        ):
+            assert launcher.run_engine(argv) == 0
+    with patch.object(analysis_projection, "RELEASE_PRIMARY_DEALS", True, create=True):
+        library_result = update_library.update_library(layout.engine, write_legacy_data_js=True)
+        assert not library_result.excluded
+    return layout
+
+
+def packages(root: Path, cases: tuple[str, ...]) -> dict[str, Layout]:
+    answers = root / "answers"
+    answers.mkdir()
+    for source in FROZEN.glob("CP-*.md"):
+        name = "CP-4-structural.md" if source.stem == "CP-4" else source.name
+        shutil.copy(source, answers / name)
+    return {case: _produce(root / case, case) for case in cases}
+
+
+@pytest.fixture(scope="module")
+def published(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Layout]:
+    return packages(tmp_path_factory.mktemp("deals"), tuple(c for c in CASES if c != "N2"))
+
+
+def _copy(source: Layout, tmp_path: Path) -> Layout:
+    return Layout(shutil.copytree(source.root, tmp_path / "root"))
+
+
+def _snapshot(layout: Layout, folder: str, assets: Path, query: str = "") -> dict[str, Any]:
+    path = f"/connected/deliverables/{folder}/credit-snapshot.html"
+    match = deliverables.SNAPSHOT.fullmatch(path)
+    assert match is not None
+    reply = routes_deliverables._deliverable_reply(
+        match, layout, deliverables.Serving(query=query, assets_dir=assets)
+    )
+    assert reply.status == 200
+    pattern = rb'id="credit-snapshot-data" type="application/json">(.*?)</script>'
+    data = re.search(pattern, reply.body)
+    assert data is not None
+    result: dict[str, Any] = json.loads(data[1])
+    return result
+
+
+def _rows(layout: Layout, folder: str) -> Iterator[dict[str, Any]]:
+    for target in (folder, None):
+        encoded, _ = routes_deliverables._visible_scope(layout, target)
+        yield next(iter(json.loads(encoded)["workspace"]["runs"].values()))
+    yield next(iter(library.library_index_reply(layout).body["workspace"]["runs"].values()))
+
+
+def _held(data: dict[str, Any], reason: str) -> None:
+    assert data["deal_hold"] == reason
+    assert not any(data.get(field) for field in (*FIELDS, "trust_inputs", "valuation_inputs"))
+    assert not any(value in json.dumps(data) for value in LEAKS)
+    if "kpis" in data:
+        assert data["kpis"]["creditScore"]["value"] is None
+        score = data["recommendations"]["creditScore"]
+        assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
+
+
+def _shown(data: dict[str, Any], case: str) -> None:
+    assert data.get("deal_hold") != HOLD
+    primary = case in {"P", "OPEN", "HOLD"}
+    if case in {"RES", "EARN"}:
+        assert "trust_strip" not in data
+    else:
+        strip = data["trust_strip"]
+        evidence = strip["evidence"]
+        assert evidence["band"] == ("Preliminary" if primary else "Sparse")
+        assert (evidence["core_present"], evidence["core_due"]) == (4 if primary else 1, 4)
+        assert (evidence["supp_present"], evidence["supp_due"]) == (0, 4 if primary else 3)
+        assert strip["grounding"]["band"] == "Weak"
+        assert strip["grounding"]["verified_assessable"] == 0
+        assert strip["grounding"]["assessable"] == (239 if primary else 242)
+        assert strip["readiness"]["band"] == "Not Decidable"
+        assert strip["readiness"]["conditional_count"] == (2 if primary else 1)
+        if case in {"SEC", "PUBLIC_SEC"}:
+            assert evidence["deal_stage"] == "secondary"
+    if case == "HOLD":
+        assert "tranche_proposals" not in data
+        if "kpis" in data:
+            assert data["kpis"]["creditScore"]["value"] is None
+            assert data["recommendations"]["creditScore"]["score"] is None
+        elif "actionTreatment" in data:
+            assert "owner restricted" in data["actionTreatment"]["CP-3"]["reason"]
+        return
+    assert "deal_hold" not in data
+    (proposal,) = data["tranche_proposals"]
+    assert proposal["instrument_id"] == "Alder tranche A"
+    assert proposal["uncapped_call"] == "Hold"
+    score = proposal["credit_score"]
+    assert score["status"] == ("Provisional" if primary else "Full")
+    assert score["scored_count"] == (9 if primary else 12)
+    assert score["composite_score"] == "3.00"
+    value = proposal["valuation"]
+    assert value["valuation_band"] == "Fair" and value["peer_issuer_count"] == 5
+    if primary:
+        assert value["indicative_badge"] == "Indicative (Talk)"
+        assert value["spread_diff_bps"].startswith("1.6666")
+        assert value["wide_diff_bps"].startswith("43.3333")
+        assert value["wide_band"] == "Cheap"
+    else:
+        assert value["spread_diff_bps"] == "20"
+        assert not value.get("indicative_badge") and not proposal["provisional"]
+
+
+@pytest.mark.parametrize("case", [case for case in CASES if case != "N2"])
+def test_receipted_routes(
+    published: dict[str, Layout], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    layout = _copy(published[case], tmp_path)
+    if case == "PUB":
+        _alter(layout, "public", "primary")
+    folder = case.lower()
+    assets = snapshot_assets(tmp_path, js="", css="")
+    library.clear_meta_cache()
+    with (
+        patch.object(library, "_run_library_meta", wraps=library._run_library_meta) as miss,
+        patch.object(deliverables, "_build_html", wraps=deliverables._build_html) as build,
+    ):
+        for index, enabled in enumerate((True, True, False, True, False, True)):
+            if index >= 4:
+                library.clear_meta_cache()
+            monkeypatch.setattr(
+                analysis_projection, "RELEASE_PRIMARY_DEALS", enabled, raising=False
+            )
+            rows = list(_rows(layout, folder))
+            rows.append(_snapshot(layout, folder, assets))
+            rows.append(_snapshot(layout, folder, assets, "download=1"))
+            for data in rows:
+                if case == "PUB" or (not enabled and case in {"P", "E", "HOLD", "OPEN"}):
+                    _held(data, HOLD)
+                else:
+                    _shown(data, case)
+            assert miss.call_count == 1
+            if index == 1:
+                assert build.call_count == 1
+                with closing(library_store.open_db(layout.engine / "library")) as db:
+                    cached = db.execute("SELECT payload_zlib FROM run_cache").fetchone()
+                    assert cached is not None
+                    meta = library_store._unpack(cached[0])
+                    assert not any(meta.get(field) for field in FIELDS)
+            if case == "P" and index == 2:
+                assert build.call_count == 2
+        assert build.call_count == (2 if case in {"P", "E", "HOLD", "OPEN"} else 1)
+    if case == "P":
+        copy = _copy(published[case], tmp_path / "stored")
+        _alter(copy, "copy", "primary")
+        for data in _rows(copy, folder):
+            _shown(data, case)
+
+
+def _alter(layout: Layout, state: str, claim: str) -> None:
+    folder = "pub" if state == "public" else "p"
+    directory = layout.engine / "library"
+    with closing(library_store.open_db(directory)) as db:
+        row = library_store.get_run_row(db, folder)
+        payload = library_store.get_run_payload(db, folder)
+        assert row is not None and payload is not None
+        record = payload["run"]
+        summary = json.loads(row["run_summary_json"])
+        delivery = summary["_publisher"]["delivery"]
+        if state in {"stored", "fallback"}:
+            del summary["_publisher"]["delivery"]
+        elif state == "bad_digest":
+            delivery["delivery_sha256"] = "0" * 64
+        elif state == "altered":
+            workflow = layout.runs / folder / "workflow.json"
+            workflow.write_bytes(workflow.read_bytes() + b"\n")
+        if state == "fallback":
+            for field in FIELDS:
+                del record[field]
+            inputs = _analysis_run()
+            record["trust_inputs"] = inputs["trust_inputs"]
+            record["valuation_inputs"] = inputs["valuation_inputs"]
+        elif state != "public":
+            record["tranche_proposals"][0]["instrument_id"] = "STORED COPY"
+        if claim:
+            record.update(case_kind="synthetic", caseKind="synthetic", run_type=claim)
+        if state != "public":
+            field = "trust_inputs" if state == "fallback" else "trust_strip"
+            stage = {"primary": "marketed", "secondary": "secondary"}.get(claim)
+            record[field]["evidence"]["deal_stage"] = stage
+        record["_analysis_receipt"] = True
+        if state in {"stored", "fallback"}:
+            path = directory / "data.js"
+            script = path.read_text(encoding="utf-8").strip()
+            legacy = json.loads(script.removeprefix("window.CREDIT_OS_DATA=")[:-1])
+            legacy["workspace"]["runs"][row["run_key"]] = record
+            path.write_text(f"window.CREDIT_OS_DATA={json.dumps(legacy)};", encoding="utf-8")
+        db.execute("UPDATE runs SET run_summary_json=?", (json.dumps(summary),))
+        db.execute("UPDATE run_payloads SET payload_zlib=?", (library_store._pack(payload),))
+
+
+@pytest.mark.parametrize("state", ["stored", "fallback", "bad_digest", "altered"])
+@pytest.mark.parametrize("claim", ["primary", "secondary", ""])
+def test_unproved_rows(
+    published: dict[str, Layout],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    claim: str,
+) -> None:
+    layout = _copy(published["P"], tmp_path)
+    _alter(layout, state, claim)
+    assets = snapshot_assets(tmp_path, js="", css="")
+    stores = (False, True) if state in {"stored", "fallback"} else (False,)
+    for legacy in stores:
+        if legacy:
+            library_store.db_path(layout.engine / "library").unlink()
+        for enabled in (False, True):
+            monkeypatch.setattr(
+                analysis_projection, "RELEASE_PRIMARY_DEALS", enabled, raising=False
+            )
+            for data in _rows(layout, "p"):
+                _held(data, UNPROVED)
+            if state == "altered":
+                _held(_snapshot(layout, "p", assets), UNPROVED)
