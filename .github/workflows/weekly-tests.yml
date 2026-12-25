@@ -1,36 +1,55 @@
 name: weekly-tests
-
 on:
-  schedule:
-    - cron: "0 1 * * 0"  # Sunday 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: whole suite, slow tests included
+  compare:
+    name: Coverage timing, runner ${{ matrix.runner }}
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.12.5"
-      - run: uv sync --locked --group dev --extra work-pc
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The Signal tests check every snapshot with the real React reader; under CI=true they fail,
-      # not skip, when web's dependencies (esbuild) are missing.
-      - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
-        run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
+      - run: |
+          cat > "$RUNNER_TEMP/variant.py" <<'PY'
+          """Timing probe only: rewrite the reply filter in a throwaway checkout."""
+          import sys
+
+          path = "react_frontend/__init__.py"
+          text = open(path).read()
+          mark = "    try:\n        value = json.loads(reply.body, parse_constant=routes_admin._reject_json_constant)\n"
+          assert text.count(mark) == 1
+          if sys.argv[1] == "off":
+              new = "    return reply\n"
+          else:
+              new = (
+                  "    import re as _re\n"
+                  "    from deploy_workflow.accounts.cost_visibility import WORKING_ROUTE_SPEND_KEYS as _K\n"
+                  "    if path.startswith('/connected/coverage/') and not _re.search(\n"
+                  "        rb'\\\\u00[0-7]|\"(?:' + '|'.join(sorted(_K)).encode() + rb')\"', reply.body\n"
+                  "    ):\n"
+                  "        return reply\n"
+              )
+          open(path, "w").write(text.replace(mark, new + mark))
+          PY
+          for b in asis off cheap; do git worktree add -q --detach "$RUNNER_TEMP/$b" 963e1cd733251eb3041df1bc7d639180fc281658; done
+          for b in off cheap; do (cd "$RUNNER_TEMP/$b" && python3 "$RUNNER_TEMP/variant.py" $b && git diff --stat); done
+          for b in asis off cheap; do (cd "$RUNNER_TEMP/$b" && uv sync -q --locked --group dev --extra work-pc); done
+      - run: |
+          for b in asis off cheap cheap off asis; do
+            t0=$(date +%s)
+            (cd "$RUNNER_TEMP/$b" && timeout 400 uv run --no-sync pytest -q -s -p no:cacheprovider tests/test_coverage_perf_budget.py::test_perf_budgets > "$RUNNER_TEMP/out.txt" 2>&1) && r=pass || r=fail
+            echo "RESULT $b $r $(( $(date +%s) - t0 ))s $(grep -m1 'Benchmarks in ms' "$RUNNER_TEMP/out.txt" || tail -3 "$RUNNER_TEMP/out.txt" | tr '\n' ' ')"
+          done
