@@ -258,9 +258,9 @@ it("renders after the preload grace window on a hung /artifacts response and reu
 it("sends one request when the shared preload settles between the tile's commit and its effect", async () => {
   const folder = "preload-settles-before-effect";
   let answerList: ((response: Pick<Response, "ok" | "json">) => void) | undefined;
-  const fetch = vi.fn(
-    (_url: string) =>
-      new Promise<Pick<Response, "ok" | "json">>((resolve) => {
+  const fetch = vi.fn<(url: string) => Promise<Pick<Response, "ok" | "json">>>(
+    () =>
+      new Promise((resolve) => {
         answerList = resolve;
       }),
   );
@@ -273,7 +273,7 @@ it("sends one request when the shared preload settles between the tile's commit 
   // The tile's commit queues this callback as a microtask, ahead of the macrotask that runs the
   // tile's passive effect, so the request settles in between with only microtasks in the way.
   const observer = new MutationObserver(() => {
-    if (!host.textContent?.includes("Loading the model and calculation files…")) return;
+    if (!host.textContent.includes("Loading the model and calculation files…")) return;
     observer.disconnect();
     answerList?.({ ok: true, json: () => Promise.resolve(files) });
   });
