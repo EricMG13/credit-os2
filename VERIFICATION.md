@@ -27,7 +27,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-25 — Work PC init checklist (#1399; base `818037c11`, D1649, D1652)
 
 - **Scope:** One init checklist replaces the staged go-live prompt and its five checklists: what the owner provides, what people can do when each function is live, what the app reads. Ruling, `TODO.md`, work-PC README and two docs tests follow. No product code. Over 800 changed lines by the owner's exception (D1652): most are deletions.
-- **Checked:** Every row and setting was read against the code by an independent Opus 5.5 xhigh review: 2 High, 6 Medium and a Low list, all fixed; its re-check approves. The review found four functions this release cannot turn live (Signal briefings, AI issuer matching, scheduled Bloomberg refresh, refresh of a Loans-layout book for paid runs), now named as such. Docs tests run in CI on the PR.
+- **Checked:** Every row and setting was read against the code by an independent Opus 5.5 xhigh review: 2 High, 6 Medium and a Low list, all fixed; its re-check approves. The review found four functions this release cannot turn live (Signal briefings, AI issuer matching, scheduled Bloomberg refresh, refresh of a Loans-layout book for paid runs), now named as such. The documentation tests pass on the combined tree with #1400 (`51813043153`, 437 passed); the PR checks run no Python tests.
 - **Not verified:** the checklist used on a work PC.
 - `task=work-pc-init-checklist agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
 
