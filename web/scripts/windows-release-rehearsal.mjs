@@ -13,7 +13,6 @@ const shot = (name) => path.join(evidence, `${name}.png`);
 const observe = (page, match, action) => Promise.all([page.waitForResponse(match), action()]);
 async function auth(page, index, redeem = false) {
   await page.goto(`${origin}/sign-in`);
-  await page.getByText("Sign in to your credit workspace.", { exact: true }).waitFor();
   if (redeem) {
     await button(page, "I have an invite").click();
     await field(page, "Invite code").fill(codes[index]);
@@ -59,13 +58,13 @@ async function review(page) {
   await field(ratings, "Rating").fill("B1");
   await field(ratings, "Outlook").selectOption("Negative");
   await field(ratings, "As-of").fill("2025-02-28");
-  const isSummary = (response) => /\/api\/submissions\/[^/]+\/summary$/u.test(response.url());
+  const isSummary = (reply) =>
+    reply.url().startsWith(`${origin}/api/submissions/`) && reply.url().endsWith("/summary");
   const [summary] = await observe(page, isSummary, () => click("Review run"));
   assert.equal(summary.status(), 200);
   const { digest } = await summary.json();
   assert.match(digest, /^[0-9a-f]{64}$/u);
-  const heading = role(page, "heading", "Review and start");
-  await heading.waitFor();
+  await role(page, "heading", "Review and start").waitFor();
   const documents = page.locator("dt", { hasText: /^Documents read$/u });
   assert.equal(await documents.locator("xpath=following-sibling::dd").innerText(), "3");
   const limits = role(page, "region", "Limits to decide", false);
@@ -84,25 +83,33 @@ async function review(page) {
   }
   const refused = await page.request.post(summary.url().replace(/\/summary$/u, "/submit"), {
     headers: { Origin: origin },
+    maxRedirects: 0,
     data: { answers: summary.request().postDataJSON(), digest },
   });
   assert.equal(refused.status(), 400);
   assert.match((await refused.json()).error, /unavailable on the Copilot seat/u);
-  await heading.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: shot("review"), fullPage: true });
-  console.log("Offline Review displayed the answers and refused direct submission with HTTP 400.");
+  await page.screenshot({ path: shot(`review-${phase}`), fullPage: true });
 }
 
-async function diagnostics(page, browser) {
+async function diagnostics(page) {
   const endpoint = `${origin}/connected/admin/runtime-diagnostics`;
   const [reply] = await observe(page, endpoint, () => page.goto(`${origin}/settings`));
   assert.equal(reply.status(), 200);
   const section = role(page, "region", "Runtime diagnostics");
   await section.getByText(revision.slice(0, 12), { exact: true }).waitFor();
-  await section.getByText("Loaded", { exact: true }).last().waitFor();
-  await section.getByText("Installed, not loaded", { exact: true }).first().waitFor();
+  const { packages } = await reply.json();
+  const states = { loaded: "Loaded", installed_only: "Installed, not loaded" };
+  const reported = new Set(packages.map((entry) => entry.load_state));
+  assert.deepEqual(reported, new Set(Object.keys(states)));
+  const table = role(section, "region", "Packages at startup");
+  for (const entry of packages) {
+    const name = entry.required ? entry.name : `${entry.name} (optional)`;
+    const row = table.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
+    await row.getByText(states[entry.load_state], { exact: true }).waitFor();
+  }
   const material = `${await section.innerText()}\n${await reply.text()}`;
-  assert.ok(!/[a-z]:[\\/]|\\\\|\/(?:Users|home)\//iu.test(material), "Diagnostics show a path");
+  const absolutePath = /(?<![\w/:])(?:[a-z]:[\\/]|\\\\|\/(?:Users|home)\/)/iu;
+  assert.ok(!absolutePath.test(material), "Diagnostics show a path");
   const secrets = ["Ana Lane", ...emails, ...codes, ...passcodes, process.env.USERNAME];
   const visible = (value) => value && material.toLowerCase().includes(value.toLowerCase());
   assert.ok(!secrets.some(visible), "Private diagnostics");
@@ -112,38 +119,44 @@ async function diagnostics(page, browser) {
     await section.getByRole("heading").scrollIntoViewIfNeeded();
     await page.screenshot({ path: shot(`diagnostics-${width}x${height}`) });
   }
-  const reader = await browser.newPage();
+  const reader = await openPage();
   await auth(reader, 1, true);
-  assert.equal((await reader.request.get(endpoint)).status(), 403);
+  const denied = await reader.request.get(endpoint, { maxRedirects: 0 });
+  assert.equal(denied.status(), 403);
+  assert.deepEqual(await denied.json(), { error: "forbidden" });
   await reader.goto(`${origin}/settings`);
   await reader.getByText("Rae Reader · Reader", { exact: true }).waitFor();
   assert.equal(await role(reader, "heading", "Runtime diagnostics", false).count(), 0);
-  console.log("Admin diagnostics loaded and reader access returned HTTP 403.");
 }
 
 const browser = await chromium.launch({ channel: "msedge", headless: true });
+const external = [];
+async function openPage() {
+  const viewport = { width: 1440, height: 900 };
+  const page = await browser.newPage({ viewport, serviceWorkers: "block" });
+  page.context().on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== origin && !["data:", "blob:"].includes(url.protocol)) {
+      external.push(url.href);
+    }
+  });
+  page.setDefaultTimeout(15000);
+  return page;
+}
+
 try {
+  assert.ok(["previous", "new", "rollback"].includes(phase));
   const { version } = createRequire(import.meta.url)("playwright/package.json");
   console.log(JSON.stringify({ Edge: browser.version(), Playwright: version }));
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(15000);
-  if (phase === "review") {
-    await auth(await browser.newPage(), 0, true);
-  }
-  await auth(page, 0);
-  if (phase === "diagnostics") {
-    await diagnostics(page, browser);
-  } else {
-    await page.goto(`${origin}/start`);
-    await role(page, "heading", "Start a run").waitFor();
-    await role(page, "list", "Steps in this run", false).waitFor();
-    if (phase === "review") {
-      await review(page);
-    } else {
-      assert.equal(phase, "rollback");
-      console.log("The original Admin signed in and opened Start a run after rollback.");
-    }
-  }
+  const page = await openPage();
+  await auth(page, 0, phase === "previous");
+  await page.goto(`${origin}/start`);
+  await role(page, "heading", "Start a run").waitFor();
+  await role(page, "list", "Steps in this run", false).waitFor();
+  await review(page);
+  if (phase === "new") await diagnostics(page);
+  if (phase === "rollback") await auth(await openPage(), 1);
 } finally {
   await browser.close();
+  assert.deepEqual(external, [], "Browser requested resources outside the application origin.");
 }

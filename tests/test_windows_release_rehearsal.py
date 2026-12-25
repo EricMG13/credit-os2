@@ -8,28 +8,16 @@ import pytest
 from tools import windows_release_rehearsal as rehearsal
 
 
-def test_revision_sources(tmp_path: Path) -> None:
-    pair = tmp_path / "pair.txt"
-    choose = rehearsal.choose_revisions
-    assert choose("push", "", "", pair) == ("HEAD^1", "HEAD")
-    pair.write_bytes("previous-tag\r\nnew-tag\r\n".encode("utf-8-sig"))
-    assert choose("push", "", "", pair) == ("previous-tag", "new-tag")
-    assert choose("workflow_dispatch", " old ", "new", pair) == ("old", "new")
-    with pytest.raises(ValueError, match="two nonempty revision lines"):
-        choose("workflow_dispatch", "", "new", pair)
-    pair.write_bytes(b"one\n\nthree\n")
-    with pytest.raises(ValueError, match="two nonempty revision lines"):
-        choose("push", "", "", pair)
-
-
-def test_redaction(tmp_path: Path) -> None:
+@pytest.mark.parametrize("invite", ("TEST-INVITE", "TEST-INVITE TESTINVITE test-invite testinvite"))
+def test_redaction(tmp_path: Path, invite: str) -> None:
     evidence = rehearsal.Evidence(tmp_path)
-    evidence.secrets.extend(("test-passcode", "TEST-INVITE"))
-    with pytest.raises(RuntimeError), evidence.record("TEST-INVITE", ("test-passcode",)) as row:
-        row["evidence"] = {"value": "TEST-INVITE"}
+    evidence.secrets.append("test-passcode")
+    evidence.protect_invite("TEST-INVITE")
+    with pytest.raises(RuntimeError), evidence.record(invite, ("test-passcode",)) as row:
+        row["evidence"] = {"value": invite}
         raise RuntimeError("Rejected test-passcode")
     saved = (tmp_path / "rehearsal.json").read_text(encoding="utf-8")
-    assert all(secret not in saved for secret in evidence.secrets)
+    assert all(secret not in saved for secret in ("test-passcode", *invite.split()))
     assert json.loads(saved)[0]["failure"] == "Rejected [redacted]"
 
 

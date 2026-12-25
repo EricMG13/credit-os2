@@ -11,7 +11,6 @@ on:
         description: New release revision
         required: true
         type: string
-  push: { branches: ["ci/windows-release-rehearsal*"] }
 
 permissions: { contents: read }
 
