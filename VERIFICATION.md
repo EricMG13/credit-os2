@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Connected research V4, slice V4-00C-offline, part 1: frozen synthetic inputs (data only)
+
+- **What.** `proof/syn-k3/` holds the 20 input files of an invented new-issue loan: sources, market extracts, contexts, module answers and the edits for five variants. Nothing reads them yet. Parts 2 and 3 do.
+- **Review.** Written by Claude; Codex (`gpt-6.3-astra`, high) and Gemini (`gemini-4-neon-xhigh`) recomputed or checked them and have no objection. Manifest sha256 `71dbeed7bf4fc79b81387eeb838120acb8db8231c8eacdd0bc91605e1b48dc5c`.
+- `task=V4-00C-offline-1 agent=mx-adversary route=claude/claude-opus-5-6/xhigh/standard fix-rounds=2 gates-first-pass=n/a`
+- **Not verified:** the unchanged proof launcher still refuses this case; part 3 admits it. The issuer, loan and figures are invented and prove nothing about a real one.
+
 ## 2026-12-25 — The Saved views focus test no longer fails by chance (#1398, one web test)
 
 - **Cause.** `react-aria` 3.53.1 blurs and refocuses a dialog 500 ms after it opens (a VoiceOver workaround). In this test the refocus takes one animation frame, and the last check of "D1587 returns focus to Delete after Cancel while busy" looked once, so it failed when it landed in that frame. The app is right.
