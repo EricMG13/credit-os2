@@ -81,10 +81,10 @@ def test_layout_readme_has_no_custom_estimate_contract() -> None:
 
 def test_caps_are_enforced_not_shown() -> None:
     assert "caps shown to bind" not in _read("docs", "TODO.md")
-    assert "caps enforced by the service" in _read("docs", "TODO.md")
-    platform = _row(_read("docs", "work-pc", "checklists", "PLATFORM.md"), "| P8 |")
-    assert "caps shown to bind" not in platform
-    assert "caps enforced by the service" in platform
+    checklist = _read("docs", "work-pc", "WORK-PC-GO-LIVE-PROMPT.md")
+    assert "caps shown to bind" not in checklist
+    assert "The service enforces its cap." in checklist
+    assert "No role sees a price or cap in Run Start or Run Activity." in checklist
 
 
 def test_copilot_guide_does_not_claim_a_displayed_cap() -> None:
@@ -93,24 +93,8 @@ def test_copilot_guide_does_not_claim_a_displayed_cap() -> None:
     assert "(no cap is displayed)" in text
 
 
-def test_report_checklist_money_rows() -> None:
-    text = _read("docs", "work-pc", "checklists", "REPORT.md")
-    assert "so the cost is visible to them" not in text
-    assert "no role sees a price or cap, F-5" in text
-    r24 = _row(text, "| R24 |")
-    assert "A Reader or Analyst sees no cost" not in r24
-    assert "Arrives with #587 and #588" not in r24
-    assert "No role sees a cost while the server cap still binds" in r24
-    assert "`X-Shown-Cap` header" in r24
-    r25 = _row(text, "| R25 |")
-    assert "depth bar shows" not in r25
-    assert "Custom and deactivated pathways show none" not in r25
-    assert '"Not yet timed"' in r25
-    assert '"Time varies"' in r25
-
-
-def test_signal_checklist_s3_cap_is_cli_only() -> None:
-    row = _row(_read("docs", "work-pc", "checklists", "SIGNAL.md"), "| S3 |")
+def test_init_checklist_signal_ai_cap_is_cli_only() -> None:
+    row = _row(_read("docs", "work-pc", "WORK-PC-GO-LIVE-PROMPT.md"), "| Signal AI |")
     assert "Admin manages sources and the AI cap" not in row
     assert "set only from the command line" in row
 

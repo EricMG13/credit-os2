@@ -5,42 +5,40 @@ Deployment and live evidence stay open until the checks for the relevant environ
 
 ## Items only the work PC can close
 
-The one list the [go-live prompt](work-pc/WORK-PC-GO-LIVE-PROMPT.md) reads at its open-items step
-and writes results back to. Numbered rows point at the tables below, by section where a number
-is used twice; `W` rows have no other entry. The detail of each stays in its own table or ruling.
-The work PC fills the last column: done (with the evidence location), needs building, needs IT,
-or needs owner decision.
+The [init checklist](work-pc/WORK-PC-GO-LIVE-PROMPT.md) lists the inputs and outcomes for first use.
+Numbered rows point at the tables below, by section where a number is used twice. `W` rows have
+no other entry. The detail of each stays in its own table or ruling.
 
 | Ref | Item | Checklist | Result on the work PC |
 |---|---|---|---|
-| 7 | Office address, trusted certificate, and sign-in with an invited account from a colleague's PC | [Platform](work-pc/checklists/PLATFORM.md) P15–P18 | |
+| 7 | Host HTTPS IP address (D1649), trusted certificate, and sign-in with an invited account from a colleague's PC | [Foundation](work-pc/WORK-PC-GO-LIVE-PROMPT.md#foundation) | |
 | F (passcodes) | Repeat the front-page proof and five-second frame samples in Chromium and Edge on the physical Windows work PC. Verify the pause with a real background tab. Retain the browser versions, viewport, and median and 95th-percentile frame times for each scene. | [Rollout plan §7](superpowers/plans/2026-12-14-front-page-and-passcodes.md#7-browser-proof) | |
-| 14 (sign-in) | IT's HTTPS reverse proxy with a fixed origin and request limits | Platform P15 | |
-| 15 (sign-in) | The account store's Windows folder rule, run on the work PC | Platform P10 | |
-| 25 | Session cookie on the dedicated HTTPS hostname | Platform P16, P18 | |
-| Open decisions | The accounts folder on the work PC | Platform P19 | |
-| 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/checklists/SIGNAL.md) S6, S9 | |
-| 14 (Credit Snapshot) | Retired: the `.xlsx` Credit Snapshot workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); no Bloomberg-formula workbook to build | [Report](work-pc/checklists/REPORT.md) R21 | |
-| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | Report R14; [Coverage](work-pc/checklists/COVERAGE.md) C11 | |
-| W1 | Remove Brave and Tavily web search; replace with Copilot's native search if the Python service can call it, or an approved alternative. Tests on the work PC; patch back for repository review | Platform P7; Signal S10; Report R12, R13 | |
-| W2 | Copilot Fusion as the default run model, with effort and a new speed setting; price confirmed and caps enforced by the service (no cap is drawn in the UI, F-5); owner ruling names the configuration. Tests on the work PC; patch back for repository review | Platform P8; Report R6 | |
-| W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | Coverage C12 | |
-| W4 | The desk's real RV book read as saved | Coverage C1, C2 | |
-| W5 | Teams cards posted to a test channel in light and dark themes (#596 D3), no cost shown (D364), and audit items R1-009 and C2-025 | Signal S13, S14 | |
-| W6 | Vendor email bridge bound, exporting and ingesting | Signal S11, S12 | |
-| W7 | Windows limits on the external-PDF worker | Platform P13 | |
-| W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | Coverage C10 | |
-| W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap and gate 2), each submitted by a person | Report R7–R11; [Library](work-pc/checklists/LIBRARY.md) L7 | |
-| W10 | Release built from a clean copy, copied to the shared folder, host running from it | Platform P23–P27 | |
-| W11 | Module confidence scores on real runs. For the work PC's completed runs and W9's paid runs, list each module's score, band, `Source gate` and CRITICAL, MATERIAL and MINOR counts (`src/deploy_workflow/confidence.py`). On 2026-12-08, 274 of the 282 model-written handoffs stored on the development Mac scored Low or Insufficient Information. Most stated `partial` (score × 0.7) and one or more MATERIAL findings (each takes off 15 points and caps the score at 59). The module instructions define neither term. Confirm whether the same holds here; the remedy (a rubric in the instructions, or a ruling changing the formula) is an owner decision | Report R7–R11 | |
+| 14 (sign-in) | IT's HTTPS reverse proxy with a fixed origin and request limits | [Foundation](work-pc/WORK-PC-GO-LIVE-PROMPT.md#foundation) | |
+| 15 (sign-in) | The account store's Windows folder rule, run on the work PC | [What the app expects](work-pc/WORK-PC-GO-LIVE-PROMPT.md#what-the-app-expects) | |
+| 25 | Session cookie on the dedicated HTTPS IP address | [Foundation](work-pc/WORK-PC-GO-LIVE-PROMPT.md#foundation) | |
+| Open decisions | The accounts folder on the work PC | [What the owner provides](work-pc/WORK-PC-GO-LIVE-PROMPT.md#what-the-owner-provides) | |
+| 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/WORK-PC-GO-LIVE-PROMPT.md#signal) | |
+| 14 (Credit Snapshot) | Retired: the `.xlsx` Credit Snapshot workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); no Bloomberg-formula workbook to build | [Research and reports](work-pc/WORK-PC-GO-LIVE-PROMPT.md#research-and-reports) | |
+| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | [Research and reports](work-pc/WORK-PC-GO-LIVE-PROMPT.md#research-and-reports) | |
+| W1 | Tavily is the sole web search provider. [Tavily-only ruling](rulings/2026-12-21-tavily-only-web-search.md) | [What the app expects](work-pc/WORK-PC-GO-LIVE-PROMPT.md#what-the-app-expects) | Done |
+| W2 | Copilot Fusion as the default run model | [Init checklist ruling](rulings/2026-12-25-work-pc-init-checklist.md) | Dropped by the owner on 25 December 2026, including former Platform P8. |
+| W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | [What the owner provides](work-pc/WORK-PC-GO-LIVE-PROMPT.md#what-the-owner-provides) | |
+| W4 | The desk's real RV book read as saved | [Coverage](work-pc/WORK-PC-GO-LIVE-PROMPT.md#coverage) | |
+| W5 | Teams cards posted to a test channel in light and dark themes (#596 D3), no cost shown (D364), and audit items R1-009 and C2-025 | [Signal](work-pc/WORK-PC-GO-LIVE-PROMPT.md#signal) | |
+| W6 | Vendor email bridge bound, exporting and ingesting | [Signal](work-pc/WORK-PC-GO-LIVE-PROMPT.md#signal) | |
+| W7 | Windows limits on the external-PDF worker | [Foundation](work-pc/WORK-PC-GO-LIVE-PROMPT.md#foundation) | |
+| W8 | The Bloomberg runner check on Coverage, in Chrome and Edge on Windows | [Coverage](work-pc/WORK-PC-GO-LIVE-PROMPT.md#coverage) | |
+| W9 | Four paid runs (Deep, one purpose pathway, Credit Screening, Lite rerun), USD 130 or less in total, excluding Signal AI (its own cap), each submitted by a person | [Research and reports](work-pc/WORK-PC-GO-LIVE-PROMPT.md#research-and-reports) | |
+| W10 | Release built from a clean copy. The shared folder carries the release ZIP. The installed release and its data are on the host's own disk. | [Foundation](work-pc/WORK-PC-GO-LIVE-PROMPT.md#foundation) | |
+| W11 | Module confidence scores on real runs. For the work PC's completed runs and W9's paid runs, list each module's score, band, `Source gate` and CRITICAL, MATERIAL and MINOR counts (`src/deploy_workflow/confidence.py`). On 2026-12-08, 274 of the 282 model-written handoffs stored on the development Mac scored Low or Insufficient Information. Most stated `partial` (score × 0.7) and one or more MATERIAL findings (each takes off 15 points and caps the score at 59). The module instructions define neither term. Confirm whether the same holds here; the remedy (a rubric in the instructions, or a ruling changing the formula) is an owner decision | [Research and reports](work-pc/WORK-PC-GO-LIVE-PROMPT.md#research-and-reports) | |
 | #587–#596 | Pull requests open on 2026-12-08. Where one is not in the download: arrives by change pack; re-check the item | The rows each touches, named by the work PC | |
 
 ## Sign-in, accounts and landing page
 
 Owner decisions, 2026-11-25:
 
-- One computer runs the app. Colleagues open it from their own PCs at a web address on the
-  office network and use the live app: reports, the library, Signal with posting, and paid runs
+- One computer runs the app. Colleagues open it from their own PCs at the host's HTTPS IP address
+  (D1649) and use the live app: reports, the library, Signal with posting, and paid runs
   (2026-11-26; this replaces "single machine, other users only have offline pages").
 - Signal, the library and run start are one app in one process. Done: ericmg13/credit-os2#83,
   merged 2026-11-25.
@@ -58,14 +56,14 @@ Owner decisions, 2026-11-25:
 | 4 | Registration on first Entra sign-in: a first sign-in creates a Reader; a valid passcode makes the account an Analyst or an Admin | This repository | Replaced by invite codes and personal passcodes (2026-12-14 ruling). |
 | 5 | Replace Signal's display-name cookie (`deploy_workflow.signal.identity.current_user`) with the signed-in account, and move the owner's source and AI-cap powers into the browser | This repository | Merged in #131 and #133. Profile-gated run submission also merged in #135. |
 | 6 | Read-only Signal snapshot for offline pages: stories only, no threads, comments or posting. May not be needed now that colleagues use the live app; owner to confirm | This repository | Not started |
-| 7 | Full deployment: the network address, a certificate colleagues' browsers trust, any firewall rule, and a sign-in with an invited account from a colleague's PC | **Work PC only, with IT** | Not started |
+| 7 | Full deployment: the host's HTTPS IP address (D1649), a certificate colleagues' browsers trust, any firewall rule, and a sign-in with an invited account from a colleague's PC | **Work PC only, with IT** | Not started |
 | 8 | Security audit of the sign-in code with `cloudflare/security-audit-skill` once items 2 to 5 exist | This repository | Not started |
 | 14 | Serve office users over the IT-managed HTTPS reverse proxy with a fixed public origin and request limits. | Repository implementation complete. Office IT owns deployment. | D-06 selected the proxy. The app and standalone Run Start listener bind to loopback. Offline proxy-origin, session and protected-route tests passed. Item 7 covers the trusted certificate and invited-account sign-in from a colleague’s PC. |
 | 15 | Before sign-in can switch on (slice 3): the account store's folder check on Windows and for access-control lists, which slice 1 leaves unchecked (ruling R17 in #108); a person whose display name and bracketed name are both taken cannot register, and display names have no cap while Signal cuts user names at 60 characters (#108 pre-merge review L1, L2) | This repository; Windows check on the work PC | Done in #119 (folder rules in `store.open_db`: Linux POSIX ACL refused, Windows folder inside `%LOCALAPPDATA%`; display names first free of three candidates, at most 60 characters). Left: run the Windows rule on the work PC; macOS ACLs stay unchecked |
 | 22 | **Before slice 3 ships:** `http_base` logs every request line with its query string at INFO, so `/auth/callback?code=…` would write the Entra authorization code to the log (#119 pre-merge review, Info A) | This repository | Merged in #129. The loopback regression checked access, parser and service errors. |
 | 23 | Restrict the standalone Run Start listener to loopback before office rollout. | This repository | Complete. `tests/test_office_proxy_origin.py` checks refusal of network and wildcard addresses through the command and server entry points. |
 | 24 | Slice 2's parked Low and Info items, in one batch after the last slice: a test for the order of the start-up checks; a simulated case-variant test that runs on CI's Ubuntu runner; `sessions.last_used_at` holds the sign-in time (rename, or say so before slice 5 shows it); a deleted store is re-created by the next request; `BEFORE ACCOUNTS` accepted as a display name; the store checks its own folder and file, not their ancestors; a quoted, escaped cookie value decodes to the same token; `_is_inside` can raise if `--root` vanishes mid-check, and the raw-spelling identity check has no test; small test tidy-ups (T1 I1–I3, T2 I1) (#119) | This repository | Merged in #147, with the other open sign-in Lows. Left: the store does not check its folder's ancestors (owner); display-name cuts can split a grapheme (no standard-library segmentation; a dependency would need a ruling) |
-| 25 | Session cookies for the passcode service and its dedicated HTTPS hostname | This repository, followed by the work-PC pilot | The service rejects ambiguous session cookies. Office mode uses a host-prefixed, secure session cookie. Confirm sign-in and protected-route refusals on the IT-provided address in Platform P16 and P18. |
+| 25 | Session cookies for the passcode service and its dedicated HTTPS IP address | This repository, followed by the work-PC pilot | The service rejects ambiguous session cookies. Office mode uses a host-prefixed, secure session cookie. Confirm sign-in and protected-route refusals on the IT-provided address in [Foundation](work-pc/WORK-PC-GO-LIVE-PROMPT.md#foundation). |
 
 Items 2 to 5: draft spec `docs/superpowers/specs/2026-11-26-sign-in-and-accounts.md`.
 

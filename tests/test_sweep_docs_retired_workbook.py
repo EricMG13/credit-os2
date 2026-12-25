@@ -28,19 +28,13 @@ def _section(text: str, heading: str) -> str:
     return text[start : nxt if nxt != -1 else len(text)]
 
 
-def test_report_r19_tests_html_credit_snapshot() -> None:
-    row = _row(_read("docs", "work-pc", "checklists", "REPORT.md"), "| R19 |")
+def test_init_checklist_has_html_credit_snapshot() -> None:
+    row = _row(_read("docs", "work-pc", "WORK-PC-GO-LIVE-PROMPT.md"), "| Credit Snapshot |")
     assert "native Excel" not in row
     assert "one generated workbook" not in row
     assert "Save HTML" in row
     assert "interactive HTML Credit Snapshot" in row
-
-
-def test_report_r21_marked_retired_row_kept() -> None:
-    row = _row(_read("docs", "work-pc", "checklists", "REPORT.md"), "| R21 |")
-    assert "Parked by the owner" not in row
-    assert "Retired" in row
-    assert "2026-12-14" in row
+    assert "The app generates no Excel workbook." in row
 
 
 def test_methodology_marked_built() -> None:
