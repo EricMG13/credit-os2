@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import socket
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
@@ -25,9 +26,10 @@ from deploy_workflow.accounts.office import (
 )
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.run_start import service
-from react_frontend import Server
+from react_frontend import Server, make_server, serve
 
 OFFICE = "credit-os.example.org"
+OFFICE_IP = "10.20.30.40"
 root = startup.root
 web = startup.web
 EMAIL = "reader@example.org"
@@ -57,13 +59,14 @@ def proxy_web(tmp_path: Path) -> Path:
 
 
 @contextmanager
-def _office_app(root_dir: Path, web_dir: Path, tmp_path: Path) -> Iterator[tuple[Server, Path]]:
+def _office_app(
+    root_dir: Path, web_dir: Path, tmp_path: Path, *, address: str = OFFICE, profile: str = "reader"
+) -> Iterator[tuple[Server, Path]]:
     accounts = tmp_path / "accounts"
     with closing(store.open_db(accounts)) as db:
-        make_account(
-            db, "A. Kovac", EMAIL, now=datetime.now(UTC), given_name="Ana", family_name="Kovac"
-        )
-    env = {ACCOUNTS_DIR_ENV: str(accounts), PUBLIC_ORIGIN_ENV: f"https://{OFFICE}"}
+        now = datetime.now(UTC)
+        make_account(db, "A. Kovac", EMAIL, profile, now=now, given_name="Ana", family_name="Kovac")
+    env = {ACCOUNTS_DIR_ENV: str(accounts), PUBLIC_ORIGIN_ENV: f"https://{address}"}
     with startup.serving(root_dir, web_dir, environ=env) as server:
         yield server, accounts
 
@@ -109,9 +112,9 @@ def _request_status(
 
 
 def _sign_in(
-    server: Server, *, email: str = EMAIL, old_session: str | None = None
+    server: Server, *, email: str = EMAIL, old_session: str | None = None, address: str = OFFICE
 ) -> tuple[str, dict[str, str], dict[str, object]]:
-    headers = [("Origin", f"https://{OFFICE}")]
+    headers = [("Host", address), ("Origin", f"https://{address}")]
     if old_session is not None:
         headers.append(("Cookie", f"__Host-credit_os_session={old_session}"))
     status, response, body = _request(
@@ -405,3 +408,139 @@ def test_https_proxy_role_gate_on_submissions(root: Path, proxy_web: Path, tmp_p
             assert status == 200
             assert json.loads(body)["id"]
             token = fresh
+
+
+@pytest.mark.parametrize(("address", "port"), [(OFFICE_IP, 443), (f"{OFFICE_IP}:8443", 8443)])
+def test_ipv4_office_checks_host_and_origin(
+    root: Path, web: Path, tmp_path: Path, address: str, port: int
+) -> None:
+    origin = f"https://{address}"
+    env = {ACCOUNTS_DIR_ENV: str(tmp_path / "accounts"), PUBLIC_ORIGIN_ENV: origin}
+    assert configured_https_origin(env) == origin
+    with startup.serving(root, web, environ=env) as server:
+        assert server.server_address[0] == "127.0.0.1"
+        assert server.advertised_port == port
+        login = "/auth/sign-in"
+        assert _request_status(server, "GET", "/", address) == 303
+        assert _request_status(server, "POST", login, address, origin) == 400
+        wrong_origins = [f"http://{address}", f"https://{OFFICE_IP}:443"]
+        if port == 443:
+            host = f"{address}:443"
+            assert _request_status(server, "GET", "/", host) == 303
+            for own_origin in (origin, f"https://{host}"):
+                assert _request_status(server, "POST", login, host, own_origin) == 400
+            wrong_hosts = ("10.20.30.41",)
+        else:
+            wrong_hosts = (OFFICE_IP, f"{OFFICE_IP}:443", f"{address}:443", f"{OFFICE_IP}:8444")
+            wrong_origins.append(f"https://{OFFICE_IP}")
+        for host in wrong_hosts:
+            assert _request_status(server, "GET", "/", host) == 403, host
+        backend_port = server.server_address[1]
+        with closing(HTTPConnection("127.0.0.1", backend_port, timeout=5)) as connection:
+            connection.putrequest("GET", "/", skip_host=True)
+            connection.endheaders()
+            with connection.getresponse() as reply:
+                assert reply.status == 403
+        hosts, origins = [("Host", address)], [("Origin", origin)]
+        assert _request(server, "GET", "/", headers=hosts * 2)[0] == 403
+        assert _request(server, "POST", login, headers=hosts + origins * 2)[0] == 403
+        assert _request_status(server, "POST", login, address) == 403
+        for wrong_origin in wrong_origins:
+            assert _request_status(server, "GET", "/", address, wrong_origin) == 403
+            assert _request_status(server, "POST", login, address, wrong_origin) == 403
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        f"http://{OFFICE_IP}",
+        "https://127.0.0.2",
+        "https://0.0.0.0",
+        "https://224.0.0.1",
+        "https://169.254.1.2",
+        "https://240.0.0.1",
+        "https://255.255.255.255",
+        "https://[fd00::1]",
+        "https://010.20.30.40",
+        "https://10.20.40",
+        "https://0x0a141e28",
+        "https://169090600",
+        f"https://{OFFICE_IP}.",
+        f" https://{OFFICE_IP}",
+        f"https://{OFFICE_IP} ",
+        f"https://{OFFICE_IP}:0",
+        f"https://{OFFICE_IP}:65536",
+        f"https://{OFFICE_IP}:443",
+        f"https://{OFFICE_IP}:08443",
+        f"https://{OFFICE_IP}:",
+        f"https://someone@{OFFICE_IP}",
+        f"https://{OFFICE_IP}/",
+        f"https://{OFFICE_IP}?q=example",
+        f"https://{OFFICE_IP}#example",
+        f"https://{OFFICE}:443",
+        f"https://{OFFICE}:8443",
+    ],
+)
+def test_office_origin_refusals_name_the_setting_without_its_value(origin: str) -> None:
+    with pytest.raises(ValueError, match="dedicated HTTPS hostname") as caught:
+        configured_https_origin({PUBLIC_ORIGIN_ENV: origin})
+    message = str(caught.value)
+    assert origin.strip() not in message
+    assert PUBLIC_ORIGIN_ENV in message and "IPv4 address" in message
+
+
+@pytest.mark.parametrize("address", [OFFICE_IP, f"{OFFICE_IP}:8443"])
+def test_ipv4_office_sign_in_gates_signal_and_runtime_diagnostics(
+    root: Path, proxy_web: Path, tmp_path: Path, address: str
+) -> None:
+    app = _office_app(root, proxy_web, tmp_path, address=address, profile="admin")
+    with app as (server, accounts):
+        headers = [("Host", address)]
+        paths = ("/signal/api/me", "/connected/admin/runtime-diagnostics")
+        token, cookies, _ = _sign_in(server, address=address)
+        for name in ("__Host-credit_os_session", "__Host-credit_os_device"):
+            morsel = SimpleCookie(cookies[name])[name]
+            assert morsel["secure"] and morsel["path"] == "/" and not morsel["domain"]
+        headers.append(("Cookie", f"__Host-credit_os_session={token}"))
+        for path in paths:
+            assert _request(server, "GET", path, headers=headers)[0] == 200, path
+        sign_out_headers = [*headers, ("Origin", f"https://{address}")]
+        assert _request(server, "POST", "/auth/sign-out", headers=sign_out_headers)[0] == 204
+        for path in paths:
+            assert _request(server, "GET", path, headers=headers)[0] == 401, path
+    env = {ACCOUNTS_DIR_ENV: str(accounts), PUBLIC_ORIGIN_ENV: f"https://{address}"}
+    with (
+        pytest.raises(ValueError, match="local-user mode.*HTTPS origin") as caught,
+        make_server(root, web=proxy_web, local_user="Local Admin", environ=env),
+    ):
+        pass
+    assert address not in str(caught.value)
+
+
+@pytest.mark.parametrize("address", [None, OFFICE, OFFICE_IP, f"{OFFICE_IP}:8443"])
+def test_office_start_line_uses_the_address_people_open(
+    root: Path,
+    proxy_web: Path,
+    address: str | None,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def stop_after_start(_scheduler: Scheduler) -> None:
+        raise KeyboardInterrupt
+
+    assets = proxy_web / "front-assets"
+    assets.mkdir()
+    shutil.copyfile(proxy_web / "symbol.svg", assets / "symbol.svg")
+    env = {ACCOUNTS_DIR_ENV: str(proxy_web.parent / "accounts")}
+    if address is not None:
+        env[PUBLIC_ORIGIN_ENV] = f"https://{address}"
+    monkeypatch.setattr(service, "_loop", stop_after_start)
+    with socket.socket() as listener, pytest.raises(KeyboardInterrupt):
+        listener.bind(("127.0.0.1", 0))
+        backend_port = listener.getsockname()[1]
+        serve(root, web=proxy_web, environ=env, offline_start=True, listener=listener)
+    (line,) = capsys.readouterr().out.splitlines()
+    if address is None:
+        assert line == f"http://127.0.0.1:{backend_port}/"
+    else:
+        assert line.removesuffix("/") == f"https://{address}"
