@@ -17,7 +17,7 @@ from deploy_workflow import http_base
 PATH = "/connected/admin/runtime-diagnostics"
 _PACKAGE_NAMES = (
     "annotated-types anyio certifi et-xmlfile github-copilot-sdk h11 httpcore httpx idna "
-    "openpyxl pydantic pydantic-core pypdf pypdfium2 python-dateutil six typing-extensions "
+    "openpyxl pydantic pydantic-core pypdf pypdfium2 python-dateutil typing-extensions "
     "typing-inspection tzdata"
 )
 _PACKAGES = frozenset(_PACKAGE_NAMES.split())
