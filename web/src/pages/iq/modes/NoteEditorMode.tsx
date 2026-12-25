@@ -58,12 +58,13 @@ const PUBLISH_REFUSALS = {
   forbidden: "You do not have permission to publish this note.",
   rejected: "The server refused this revision because it did not pass the publication checks.",
 };
-type PublishRefusal = keyof typeof PUBLISH_REFUSALS;
+type PublishRefusal = keyof typeof PUBLISH_REFUSALS | "owner_decisions_pending";
 
 function publishRefusal(error: unknown): PublishRefusal | null {
   if (!(error instanceof RequestError)) return null;
   if (error.status === 403) return "forbidden";
   if (error.status !== 422) return null;
+  if (error.message === "owner_decisions_pending") return error.message;
   return error.message === "provenance_mismatch" || error.message === "mnpi_breach"
     ? error.message
     : "rejected";
@@ -325,7 +326,10 @@ function NoteEdition({
           mnpiBlocked={mnpiBlocked}
           mnpiDetail={mnpiDetail}
           uncheckedProse={hasProseFigures}
-          serverBlock={refusal === null ? null : PUBLISH_REFUSALS[refusal]}
+          serverBlock={
+            refusal === null || refusal === "owner_decisions_pending" ? null : PUBLISH_REFUSALS[refusal]
+          }
+          policyRefused={refusal === "owner_decisions_pending"}
           canPublish={text.trim() !== ""}
           busy={pending !== null}
           onPublish={() => {

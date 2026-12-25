@@ -1217,7 +1217,7 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
           onReset: sandbox.reset,
           ...(snapshotHref
             ? {
-                onSaveToDeliverable: () => {
+                onOpenSnapshot: () => {
                   window.open(snapshotHref, "_blank", "noopener,noreferrer");
                 },
               }

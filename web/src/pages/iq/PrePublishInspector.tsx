@@ -42,6 +42,7 @@ export default function PrePublishInspector({
   mnpiDetail,
   uncheckedProse,
   serverBlock,
+  policyRefused = false,
   busy,
   canPublish,
   onPublish,
@@ -53,16 +54,19 @@ export default function PrePublishInspector({
   mnpiDetail?: string;
   uncheckedProse: boolean;
   serverBlock: string | null;
+  policyRefused?: boolean;
   busy: boolean;
   canPublish: boolean;
   onPublish: () => void;
 }) {
   const headingId = useId();
   const alertId = useId();
+  const policyHoldId = useId();
   const checked = claims?.filter(({ kind, status }) => kind !== "Analyst" && status !== "mismatch");
   const overrides = claims?.filter((claim) => claim.kind === "Analyst");
   const blocked = Boolean(mnpiBlocked || mismatches.length || serverBlock);
-  const disabled = blocked || busy || !canPublish;
+  const showPolicyHold = canPublish && !blocked;
+  const disabled = blocked || policyRefused || busy || !canPublish;
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -106,6 +110,11 @@ export default function PrePublishInspector({
           {serverBlock && <p className="max-w-[74ch]">{serverBlock}</p>}
         </div>
       )}
+      {showPolicyHold && (
+        <p id={policyHoldId} className="text-small text-text-secondary">
+          Publication is on hold until the owner’s publication policy is approved.
+        </p>
+      )}
       {checked && checked.length > 0 && (
         <ul className="grid gap-1 text-small text-text-primary" aria-label="Claim checks">
           {checked.map((claim) => (
@@ -140,7 +149,7 @@ export default function PrePublishInspector({
           size="sm"
           className="min-h-8 min-w-8"
           isDisabled={disabled}
-          aria-describedby={blocked ? alertId : undefined}
+          aria-describedby={blocked ? alertId : showPolicyHold ? policyHoldId : undefined}
         >
           Publish
         </Button>
