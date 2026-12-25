@@ -893,6 +893,8 @@ def _record_page_cache(
 
 def _page_cache_key(name: str, raw: bytes, settings: OcrSettings | None) -> _PageCacheKey:
     digest = hashlib.sha256(raw).hexdigest()
+    if raw.startswith(b"%PDF"):
+        return digest, False, False, settings
     return digest, name.endswith(".jsonl"), name.lower().endswith(".csv"), settings
 
 
