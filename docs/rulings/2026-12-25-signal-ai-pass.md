@@ -29,9 +29,9 @@ issuer names and matching phrases.
 
 - Up to 40 stories. Each has an ID, source kind, title, date, source name, category, summary of
   up to 300 characters, a link and Signal's own AI line where there is one.
-- The briefing's mode, scope label, markets and date window. A focused briefing includes the
-  typed topic if it passes the outbound check. Watchlist and portfolio names stay local. The
-  model sees “Selected public issuers” and a count as the scope label for those briefings.
+- The mode, scope label, markets and date window. The label names the market or the public issuer
+  (whose name can be redacted). Watchlist, portfolio and fund scopes show only “Selected public issuers”
+  and a count. A focused briefing includes the typed topic if it passes the outbound check.
 - If public web search was chosen, each admitted web result has an ID, title, date if known,
   host name and snippet of up to 300 characters. The model sees these marked as web search results.
 
@@ -44,6 +44,7 @@ Sources without AI permission are excluded, except for approved filings.
 Briefings run only in the application's background loop. Its launching environment needs
 `CREDIT_OS_SIGNAL_AI=1`. The owner's `signal ai pass` command does not run briefings. Page views
 and requests make no model calls. A request to run a briefing only puts it in the queue.
+Briefings use GPT-6 Luna through the GitHub Copilot CLI, as stories and digests do.
 
 The cap stays at USD 25 per UTC calendar month per Signal store for stories, digests and
 briefings together. The owner still sets the cap in force from the command line, up to USD 25.
@@ -54,10 +55,15 @@ briefing calls in one pass.
 
 ## Optional web search
 
-Public web search stays off unless requested for that briefing. It uses the Tavily key and makes
-at most 8 searches per run. Tavily charges are separate from the USD 25. Pulse searches use fixed
-market labels and dates. The app checks a focused query for private names and vendor text and
-sends it only if the check passes. See the
+Public web search is opt-in for each briefing and uses the Tavily key. The limit is 8 searches per run.
+There is no separate daily search limit. Paid briefing quotas still apply. Tavily charges are
+separate from the USD 25. Pulse searches use fixed market labels and dates.
+Focused search sends Tavily the public issuer's name, using its Signal name if known. For a
+watchlist, portfolio or fund, the app takes up to three distinct Signal issuer names. It uses
+the first matches by name or alias in scope order. If none match, it skips search for that scope.
+The query adds up to two markets, the typed topic (up to 120 characters) and the date range.
+Issuer names from a private watchlist or fund can reach Tavily. The query omits the watchlist or fund name.
+The app sends a focused query only if it passes the private-name and vendor-text check. See the
 [5 December ruling on Briefings and opt-in web search](2026-12-05-vendor-email-corpus-and-signal-briefings.md#3-signal-briefings-pulse-discovery--focused-research-authorization--opt-in-web-search)
 and the [Tavily ruling](2026-12-21-tavily-only-web-search.md).
 
