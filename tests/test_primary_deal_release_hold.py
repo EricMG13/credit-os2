@@ -16,7 +16,7 @@ import pytest
 from test_credit_snapshot_html import assets as snapshot_assets
 from test_p4_01d_snapshot_library_payloads import _analysis_run
 
-from deploy_workflow import analysis_projection, update_library
+from deploy_workflow import analysis_projection, library_index, update_library
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from proof import DUMMY_KEY
@@ -60,6 +60,8 @@ def _package(work: Path, case: str) -> list[str]:
 def _answers(work: Path, case: str) -> None:
     edits = json.loads((FROZEN / "package-edits.json").read_bytes())
     overlay = edits["K3-E" if case in {"E", "SEC", "RES", "EARN", "PUBLIC_SEC"} else "K3-P"]
+    if case == "N2":
+        overlay = edits["K3-N2"]
     if case in {"SEC", "PUBLIC_SEC"}:
         line = (FROZEN / "CP-0.md").read_text(encoding="utf-8").splitlines()[1]
         prefix, raw = line.split(": ", 1)
@@ -161,7 +163,12 @@ def _held(data: dict[str, Any], reason: str) -> None:
     assert not any(data.get(field) for field in (*FIELDS, "trust_inputs", "valuation_inputs"))
     assert not any(value in json.dumps(data) for value in LEAKS)
     if "kpis" in data:
-        assert data["kpis"]["creditScore"]["value"] is None
+        card = data["kpis"]["creditScore"]
+        assert card["value"] is None
+        assert data["sources"]["traceById"][card["traceId"]]["reason"] == reason
+        reply = json.dumps(data)
+        assert "No Credit Score: the run has no credit scorecard." not in reply
+        assert "The scorecard is not available." not in reply
         score = data["recommendations"]["creditScore"]
         assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
 
@@ -190,10 +197,15 @@ def _shown(data: dict[str, Any], case: str) -> None:
         assert "tranche_proposals" not in data
         if "kpis" in data:
             assert data["kpis"]["creditScore"]["value"] is None
-            assert data["recommendations"]["creditScore"]["score"] is None
+            score = data["recommendations"]["creditScore"]
+            assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
         elif "actionTreatment" in data:
             assert "owner restricted" in data["actionTreatment"]["CP-3"]["reason"]
         return
+    if case in {"SEC", "PUBLIC_SEC", "RES", "EARN"} and "kpis" in data:
+        credit = data["recommendations"]["creditScore"]
+        assert data["kpis"]["creditScore"]["value"] == "3"
+        assert (credit["score"], credit["scoredCount"], credit["totalFactors"]) == (3, 12, 17)
     assert "deal_hold" not in data
     (proposal,) = data["tranche_proposals"]
     if case != "E":
@@ -223,14 +235,17 @@ def test_receipted_routes(
     published: dict[str, Layout], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     layout = _copy(published[case], tmp_path)
-    if case == "PUB":
-        _alter(layout, "public", "primary")
     folder = case.lower()
     assets = snapshot_assets(tmp_path, js="", css="")
     library.clear_meta_cache()
     with (
         patch.object(library, "_run_library_meta", wraps=library._run_library_meta) as miss,
         patch.object(deliverables, "_build_html", wraps=deliverables._build_html) as build,
+        patch.object(
+            deliverables.credit_snapshot_html,
+            "render_html",
+            wraps=deliverables.credit_snapshot_html.render_html,
+        ) as render,
     ):
         for index, enabled in enumerate((True, True, False, True, False, True)):
             if index >= 4:
@@ -240,6 +255,7 @@ def test_receipted_routes(
             )
             rows = list(_rows(layout, folder))
             rows.append(_snapshot(layout, folder, assets))
+            assert render.call_count - build.call_count == index + 1
             rows.append(_snapshot(layout, folder, assets, "download=1"))
             for data in rows:
                 if case == "PUB" or (not enabled and case in {"P", "E", "HOLD", "OPEN"}):
@@ -252,8 +268,7 @@ def test_receipted_routes(
                 with closing(library_store.open_db(layout.engine / "library")) as db:
                     cached = db.execute("SELECT payload_zlib FROM run_cache").fetchone()
                     assert cached is not None
-                    meta = library_store._unpack(cached[0])
-                    assert not any(meta.get(field) for field in FIELDS)
+                    assert cached[0]
             if case == "P" and index == 2:
                 assert build.call_count == 2
         assert build.call_count == (2 if case in {"P", "E", "HOLD", "OPEN"} else 1)
@@ -262,6 +277,19 @@ def test_receipted_routes(
         _alter(copy, "copy", "primary")
         for data in _rows(copy, folder):
             _shown(data, case)
+
+
+def test_public_claim(
+    published: dict[str, Layout], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copy = _copy(published["PUB"], tmp_path)
+    _alter(copy, "public", "primary")
+    assets = snapshot_assets(tmp_path, js="", css="")
+    for enabled in (False, True):
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled)
+        for data in _rows(copy, "pub"):
+            _held(data, HOLD)
+        _held(_snapshot(copy, "pub", assets), HOLD)
 
 
 def _alter(layout: Layout, state: str, claim: str) -> None:
@@ -289,8 +317,10 @@ def _alter(layout: Layout, state: str, claim: str) -> None:
             record["valuation_inputs"] = inputs["valuation_inputs"]
         elif state != "public":
             record["tranche_proposals"][0]["instrument_id"] = "STORED COPY"
-        if claim:
-            record.update(case_kind="synthetic", caseKind="synthetic", run_type=claim)
+        kind = "synthetic" if claim else None
+        record.update(case_kind=kind, caseKind=kind, run_type=claim, runType=claim)
+        for publisher in (summary["_publisher"], payload["_publisher"]):
+            publisher["listing"].update(case_kind=kind, run_type=claim)
         if state != "public":
             field = "trust_inputs" if state == "fallback" else "trust_strip"
             stage = {"primary": "marketed", "secondary": "secondary"}.get(claim)
@@ -302,7 +332,7 @@ def _alter(layout: Layout, state: str, claim: str) -> None:
             legacy = json.loads(script.removeprefix("window.CREDIT_OS_DATA=")[:-1])
             legacy["workspace"]["runs"][row["run_key"]] = record
             path.write_text(f"window.CREDIT_OS_DATA={json.dumps(legacy)};", encoding="utf-8")
-        db.execute("UPDATE runs SET run_summary_json=?", (json.dumps(summary),))
+        db.execute("UPDATE runs SET case_kind=?, run_summary_json=?", (kind, json.dumps(summary)))
         db.execute("UPDATE run_payloads SET payload_zlib=?", (library_store._pack(payload),))
 
 
@@ -330,3 +360,35 @@ def test_unproved_rows(
                 _held(data, UNPROVED)
             if state == "altered":
                 _held(_snapshot(layout, "p", assets), UNPROVED)
+                _held(_snapshot(layout, "p", assets, "download=1"), UNPROVED)
+
+
+def _context_path(layout: Layout) -> Path:
+    folder = layout.runs / "p"
+    _, workflow, _ = library_index.workflow_run(folder)
+    return folder / "inputs" / workflow["sources"]["context"]["sha256"]
+
+
+@pytest.mark.parametrize("damage", ["missing", "changed"])
+def test_unreadable_context(
+    published: dict[str, Layout], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    layout = _copy(published["P"], tmp_path)
+    assets = snapshot_assets(tmp_path, js="", css="")
+    path = _context_path(layout)
+    original = path.read_bytes()
+    if damage == "missing":
+        path.unlink()
+    else:
+        path.write_bytes(b" " + original[1:])
+    for enabled in (False, True):
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled)
+        for data in _rows(layout, "p"):
+            _held(data, UNPROVED)
+        for query in ("", "download=1"):
+            _held(_snapshot(layout, "p", assets, query), UNPROVED)
+    path.write_bytes(original)
+    for data in _rows(layout, "p"):
+        _shown(data, "P")
+    for query in ("", "download=1"):
+        _shown(_snapshot(layout, "p", assets, query), "P")

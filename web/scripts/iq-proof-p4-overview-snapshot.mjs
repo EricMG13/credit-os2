@@ -43,7 +43,7 @@ async function startSeed(resources, workspace, publicCase = false) {
   for (const dir of ["root", "accounts-dir", "host-private-dir", "shared-catalog-dir"]) {
     args.push(`--${dir}`, path.join(workspace, dir));
   }
-  const child = spawn(python, args, { cwd: project, env, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(python, args, { cwd: project, env, stdio: ["pipe", "pipe", "inherit"] });
   const exited = new Promise((resolve, reject) => {
     child.once("error", reject).once("close", resolve);
   });
@@ -64,7 +64,15 @@ async function startSeed(resources, workspace, publicCase = false) {
         deadline = setTimeout(() => reject(new Error("Snapshot seed timed out")), 60000);
       }),
     ]);
-    return parseSeed(line);
+    const seed = parseSeed(line);
+    if (publicCase) {
+      seed.release = async () => {
+        const ready = new Promise((resolve) => child.stdout.once("data", resolve));
+        child.stdin.write("1");
+        assert.equal(String(await ready).trim(), "ready");
+      };
+    }
+    return seed;
   } finally {
     clearTimeout(deadline);
     lines.close();
@@ -452,16 +460,38 @@ async function verifyPublicHold() {
   ]);
   const page = await context.newPage();
   const folder = publicSeed.folder;
-  for (const route of [
-    `/report/${folder}#overview`,
-    `/connected/deliverables/${folder}/credit-snapshot.html`,
-  ]) {
-    assert.equal((await page.goto(new URL(route, publicSeed.endpoint).href))?.status(), 200);
-    await text(page, "Deal fields for new-issue runs are not released yet.").waitFor();
-    for (const label of ["Legacy Archive", "Proposed call", "Indicative (Talk)"]) {
-      assert.equal(await text(page, label).count(), 0);
+  const snapshot = `/connected/deliverables/${folder}/credit-snapshot.html`;
+  const reason = "Deal fields for new-issue runs are not released yet.";
+  for (const enabled of [false, true]) {
+    if (enabled) {
+      await publicSeed.release();
     }
-    assert.equal(await page.getByRole("group", { name: "Trust strip" }).count(), 0);
+    for (const route of ["/connected/library", `/connected/snapshot?run=${folder}`]) {
+      const reply = await context.request.get(new URL(route, publicSeed.endpoint).href);
+      assert.equal(reply.status(), 200);
+      const rows = Object.values((await reply.json()).workspace.runs);
+      const row = rows.find((run) => run.folder === folder);
+      assert.equal(row.deal_hold, reason);
+      assert.ok(!row.trust_strip && !row.tranche_proposals);
+    }
+    for (const route of [snapshot, `${snapshot}?download=1`]) {
+      const reply = await context.request.get(new URL(route, publicSeed.endpoint).href);
+      assert.equal(reply.status(), 200);
+      const pattern = /id="credit-snapshot-data" type="application\/json">(.*?)<\/script>/u;
+      const data = JSON.parse((await reply.text()).match(pattern)[1]);
+      assert.equal(data.deal_hold, reason);
+      assert.ok(!data.trust_strip && !data.tranche_proposals);
+      assert.equal(data.kpis.creditScore.value, null);
+      assert.equal(data.recommendations.creditScore.score, null);
+    }
+    for (const route of [`/report/${folder}#overview`, snapshot]) {
+      assert.equal((await page.goto(new URL(route, publicSeed.endpoint).href))?.status(), 200);
+      await text(page, reason).waitFor();
+      for (const label of ["Legacy Archive", "Proposed call", "Indicative (Talk)"]) {
+        assert.equal(await text(page, label).count(), 0);
+      }
+      assert.equal(await page.getByRole("group", { name: "Trust strip" }).count(), 0);
+    }
   }
   guard.assertOffline();
   await context.close();

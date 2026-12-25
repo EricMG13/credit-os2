@@ -264,6 +264,8 @@ def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dic
     run = inputs.context.run
     if run.run_type == "primary" and not (RELEASE_PRIMARY_DEALS and run.case_kind == "synthetic"):
         return {"deal_hold": "Deal fields for new-issue runs are not released yet."}
+    if inputs.delivery.get("report_sha256"):
+        return {}
     result: dict[str, object] = {}
     sources, qa = _trust_sources(inputs, handoffs)
     if trust := projection_trust.trust_projection(inputs.context, handoffs, sources, qa):
@@ -281,17 +283,13 @@ def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dic
     return result
 
 
-def _cp3_held(raw: bytes | None) -> bool:
-    return _cp3_reason(raw) is not None
-
-
 def _cp3_reason(raw: bytes | None) -> str | None:
     if raw is None:
         return None
     try:
         text = raw.decode("utf-8-sig")
         if method_scripts.blocked(text):
-            return _OWNER_HOLD["blocked"]
+            return "The instrument assessment was stopped before completion."
         parsed = report_fields(parse_source(text), None)
     except ValueError:
         _LOG.warning("Run projection withheld for an unreadable CP-3 handoff")

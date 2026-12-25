@@ -15,6 +15,7 @@ from decimal import Decimal
 from importlib import import_module
 from itertools import combinations
 from pathlib import Path
+from threading import Thread
 from types import FrameType
 from typing import Any
 
@@ -577,8 +578,11 @@ def main() -> None:
         if key.endswith("_API_KEY") or key in {"COPILOT_USE_GH_LOGIN", "COPILOT_GITHUB_TOKEN"}:
             os.environ.pop(key)
     now = datetime.now(UTC)
-    analysis_projection.RELEASE_PRIMARY_DEALS = True
-    run = _publish_run(root, "public" if args.public_case else "synthetic")
+    if args.public_case:
+        run = _publish_run(root, "public")
+    else:
+        analysis_projection.RELEASE_PRIMARY_DEALS = True
+        run = _publish_run(root)
     ids, tokens = _mint_accounts(accounts, now)
     _seed_iq(accounts, run, ids["owner"], now)
     revision_id = _seed_host(host, root, run, ids, now)
@@ -601,7 +605,19 @@ def main() -> None:
         }
         print(json.dumps(data), flush=True)
         # HTTP only. No scheduler or Signal polling loop is needed for this journey.
-        server.serve_forever()
+        if not args.public_case:
+            server.serve_forever()
+            return
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            if sys.stdin.buffer.read(1):
+                analysis_projection.RELEASE_PRIMARY_DEALS = True
+                print("ready", flush=True)
+                sys.stdin.buffer.read(1)
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 if __name__ == "__main__":

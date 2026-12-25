@@ -5,11 +5,13 @@ import runpy
 from pathlib import Path
 from typing import Any
 
+import library_fixtures
 import pytest
+from credit_snapshot_case import context_bytes
 from test_cpos_cash_bridge_record import workspace
 
 from deploy_workflow import analysis_projection, credit_snapshot, library_index, update_library
-from deploy_workflow.analysis_projection import _converted_source, _cp3_held
+from deploy_workflow.analysis_projection import _converted_source
 from deploy_workflow.credit_os.source import parse_source, structured
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.owners.cpos_launch import Prepared, prepare, retained_trust_prompts
@@ -113,7 +115,52 @@ def test_accepted_converted_source_and_cp3_with_bom() -> None:
     ).encode()
     assert b"Revenue was GBP 25m." in (_converted_source("filing.docx.jsonl", source) or b"")
     body = "\ufeff---\nmodule_status: Complete\n---\n## Findings\nPricing is current.\n"
-    assert _cp3_held(body.encode()) is False
+    assert analysis_projection._cp3_reason(body.encode()) is None
+
+
+def test_method_stop_has_its_own_reason() -> None:
+    raw = b"---\nmodule_status: Blocked\n---\n"
+    reason = analysis_projection._cp3_reason(raw)
+    assert reason == "The instrument assessment was stopped before completion."
+
+
+@pytest.mark.parametrize("kind", ["primary", "secondary", None])
+def test_report_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str | None
+) -> None:
+    context = json.loads(context_bytes())
+    folder = library_fixtures.make_run(
+        tmp_path,
+        "legacy",
+        issuer_name=context["identity"]["issuer_name"],
+        issuer_id=context["identity"]["issuer_id"],
+        as_of=context["run"]["as_of"],
+        case_kind="synthetic",
+    )
+    _, workflow, _ = library_index.workflow_run(folder)
+    if kind is not None:
+        context["run"].update(run_type=kind, deal_stage="marketed" if kind == "primary" else kind)
+        raw = json.dumps(context).encode()
+        digest = library_fixtures.sha(raw)
+        library_fixtures.put(folder / "inputs" / digest, raw)
+        workflow["sources"] = {"context": {"path": "context.json", "sha256": digest}}
+    pin = library_fixtures.put(folder / "workflow.json", json.dumps(workflow).encode())
+    library_fixtures.rewrite_completion(folder, lambda record: record.update(workflow_sha256=pin))
+    for enabled in (False, True):
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled)
+        run = credit_snapshot.load_run(folder, ())
+        if kind == "primary" and not enabled:
+            assert run.analysis == {
+                "deal_hold": "Deal fields for new-issue runs are not released yet."
+            }
+        else:
+            assert run.analysis == {}
+    if kind is not None:
+        (folder / "inputs" / digest).unlink()
+        expected = {"deal_hold": "The sealed run could not be verified."}
+        assert credit_snapshot.load_run(folder, ()).analysis == expected
+        delivery = library_index.verified_delivery(folder, library_index.report_completion(folder))
+        assert credit_snapshot.delivery_analysis(folder, delivery) == expected
 
 
 def test_report_restores_a_market_projection_from_its_intact_pin(
