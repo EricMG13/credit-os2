@@ -23,6 +23,10 @@ const notesPath = "/connected/iq/notes";
 const draftTitle = "PrimaryCo Liquidity Review";
 const draftText = "Leverage at 4.2x; targets ~3.5x by 2028.";
 const editedText = draftText + " Monitor liquidity.";
+const webUnavailable = "Web search is not enabled in this workbench.";
+const policyHold = "Publication is on hold until the owner’s publication policy is approved.";
+const question = "What is Alder Foods' published guidance for 2027?";
+const sessionPath = (id) => `/connected/iq/sessions/${id}`;
 const publishedTitle = "Published Sector View";
 const publishedText = "Covenant headroom remains adequate at 3.8x.";
 const screenshots = {
@@ -186,23 +190,155 @@ async function verifyNavigation(page, endpoint) {
   await text(edition, publishedText).waitFor();
 }
 
-async function verifySearch(page, { endpoint, publicSessionId, lockedSessionId }, out) {
-  await visit(page, endpoint, `/iq/s/${publicSessionId}`);
-  const cos = button(search(page), "Credit OS");
+async function assertWebBlocked(page, reason = webUnavailable) {
   const web = button(search(page), "Web search");
-  for (const [control, pressed] of [
-    [cos, "true"],
-    [web, "false"],
-  ]) {
-    await control.waitFor();
-    assert.equal(await control.isEnabled(), true);
-    assert.equal(await control.getAttribute("aria-pressed"), pressed);
+  await text(composer(page), reason).waitFor();
+  assert.equal(await web.evaluate((element) => element.disabled), true);
+  assert.equal(await web.getAttribute("aria-pressed"), "false");
+  assert.equal(await web.evaluate((element) =>
+    document.getElementById(element.getAttribute("aria-describedby"))?.textContent?.trim(),
+  ), reason);
+  assert.equal(await text(composer(page), webUnavailable).count(), Number(reason === webUnavailable));
+}
+
+async function assertNoWebMode(page) {
+  assert.equal(await page.getByText(/general chat mode|web search (?:is on|will be used|was used)/iu).count(), 0);
+}
+
+async function verifySearchPresses(page, endpoint, id, enableInReply) {
+  const api = sessionPath(id);
+  const poll = (url) => url.pathname === `${api}/events` && url.searchParams.get("wait") === "25";
+  const routeSearch = async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    if (poll(new URL(route.request().url()))) return;
+    const response = await route.fetch();
+    const json = await response.json();
+    assert.equal(json.capabilities.webSearch, false);
+    json.capabilities.webSearch = true;
+    await route.fulfill({ response, json });
+  };
+  const requests = new Set();
+  const started = (request) => requests.add(request);
+  const finished = (request) => requests.delete(request);
+  page.on("request", started);
+  page.on("requestfinished", finished);
+  page.on("requestfailed", finished);
+  const match = (url) => poll(url) || (enableInReply && url.pathname === api && url.search === "");
+  await page.route(match, routeSearch);
+  const loaded = Date.now();
+  try {
+    await page.bringToFront();
+    await visit(page, endpoint, `/iq/s/${id}`);
+    const box = named(composer(page), "textbox", "Question");
+    const cos = button(search(page), "Credit OS");
+    const web = button(search(page), "Web search");
+    await box.fill(question);
+    const deadline = Date.now() + 5000;
+    while (requests.size !== 1 || !poll(new URL([...requests][0].url()))) {
+      assert.ok(Date.now() < deadline, "Expected one held event poll and no other pending requests");
+      await page.waitForTimeout(20);
+    }
+
+    const traffic = [];
+    const record = (request) => traffic.push([request.method(), request.url()]);
+    page.on("request", record);
+    async function quiet(action) {
+      traffic.length = 0;
+      await action?.();
+      await page.waitForTimeout(1000);
+      assert.deepEqual(traffic, []);
+      assert.ok(Date.now() - loaded < 50000);
+    }
+
+    const keyPress = (key, code) => async () => {
+      await cos.press("Tab");
+      console.log("Focus after Tab", await page.evaluate(() =>
+        document.activeElement?.getAttribute("aria-label") || document.activeElement?.textContent?.trim() ||
+        document.activeElement?.tagName,
+      ));
+      if (!enableInReply) assert.equal(await web.evaluate((el) => el === document.activeElement), false);
+      const event = { key, code, bubbles: true, cancelable: true };
+      await web.dispatchEvent("keydown", event);
+      await web.dispatchEvent("keyup", event);
+    };
+    try {
+      await quiet();
+      for (const cosOn of enableInReply ? [true] : [true, false]) {
+        assert.equal(await cos.getAttribute("aria-pressed"), String(cosOn));
+        assert.equal(await web.getAttribute("aria-pressed"), "false");
+        if (enableInReply) {
+          assert.equal(await web.isEnabled(), true);
+          assert.equal(await text(composer(page), webUnavailable).count(), 0);
+        } else await assertWebBlocked(page);
+        await assertNoWebMode(page);
+        let pressed = false;
+        const pointer = async () => {
+          const hit = await web.boundingBox();
+          assert.ok(hit);
+          await page.mouse.click(hit.x + hit.width / 2, hit.y + hit.height / 2);
+        };
+        for (const action of [pointer, keyPress("Enter", "Enter"), keyPress(" ", "Space")]) {
+          if (enableInReply) pressed = !pressed;
+          await quiet(async () => {
+            await action();
+            assert.equal(await web.getAttribute("aria-pressed"), String(pressed));
+          });
+          assert.equal(await web.getAttribute("aria-pressed"), String(pressed));
+          assert.equal(await box.inputValue(), question);
+          await assertNoWebMode(page);
+        }
+        if (cosOn && !enableInReply) await cos.click();
+      }
+      if (!enableInReply) {
+        for (const pressed of ["true", "false", "true"]) {
+          await cos.click();
+          assert.equal(await cos.getAttribute("aria-pressed"), pressed);
+          await assertWebBlocked(page);
+          assert.equal(await box.inputValue(), question);
+          for (const name of ["Skills", "Topics", "Attach file"]) {
+            assert.equal(await button(composer(page), name).isEnabled(), true);
+          }
+        }
+      }
+    } finally {
+      page.off("request", record);
+    }
+  } finally {
+    await page.unroute(match, routeSearch);
+    page.off("request", started);
+    page.off("requestfinished", finished);
+    page.off("requestfailed", finished);
   }
-  await cos.click();
-  await web.click();
-  await text(composer(page), "General chat mode").waitFor();
-  assert.equal(await cos.getAttribute("aria-pressed"), "false");
-  assert.equal(await web.getAttribute("aria-pressed"), "true");
+}
+
+async function verifySearch(page, { endpoint, publicSessionId, lockedSessionId }, out) {
+  const api = sessionPath(publicSessionId);
+  const route = `/iq/s/${publicSessionId}`;
+  function record({ rev, lastSeq, messages, queued }) {
+    return [rev, lastSeq, messages.length, queued.items.length];
+  }
+  const chat = async () => {
+    const response = await page.request.get(new URL(api, endpoint).href);
+    assert.equal(response.status(), 200);
+    return record(await response.json());
+  };
+  const before = await chat();
+  await verifySearchPresses(page, endpoint, publicSessionId, false);
+  assert.deepEqual(await chat(), before);
+  const queries = await page.request.get(new URL(`${api}/queries`, endpoint).href);
+  assert.equal(queries.status(), 200);
+  assert.deepEqual((await queries.json()).queries, []);
+  const second = await jsonRequest(page, "/connected/iq/sessions", {});
+  assert.equal(second.status, 201);
+  await visit(page, endpoint, route);
+  await assertWebBlocked(page);
+  await assertNoWebMode(page);
+  const sidebar = named(page, "navigation", "Chat sessions");
+  await sidebar.locator(`a[href="/iq/s/${second.data.id}"]`).click();
+  await assertWebBlocked(page);
+  await sidebar.locator(`a[href="${route}"]`).click();
+  await assertWebBlocked(page);
+  await verifySearchPresses(page, endpoint, publicSessionId, true);
 
   await page.setViewportSize({ width: 1360, height });
   await theme(page, "dark");
@@ -211,7 +347,7 @@ async function verifySearch(page, { endpoint, publicSessionId, lockedSessionId }
     .getByRole("status")
     .filter({ hasText: /^An attachment was flagged as confidential$/u })
     .waitFor();
-  assert.equal(await web.isDisabled(), true);
+  await assertWebBlocked(page, "An attachment was flagged as confidential");
   await capture(page, out, screenshots.lock, "dark");
   await page.setViewportSize({ width: 1440, height });
   await theme(page, "light");
@@ -279,6 +415,18 @@ async function verifyDraft(page, { endpoint, draftNoteId }, expected, out) {
   await visit(page, endpoint, route);
   await noteText(page).waitFor();
   assert.equal(await noteText(page).inputValue(), editedText);
+  const linked = await jsonRequest(page, "/connected/iq/sessions", { ideaId: draftNoteId });
+  assert.equal(linked.status, 201);
+  await visit(page, endpoint, `/iq/s/${linked.data.id}`);
+  await assertWebBlocked(page);
+  const detail = (await jsonRequest(page, sessionPath(linked.data.id))).data;
+  assert.deepEqual([detail.webLocked, detail.webLockReason], [false, null]);
+  await tab(page, "Note").click();
+  const checks = named(page, "form", "Pre-publish checks");
+  await text(checks, policyHold).waitFor();
+  assert.equal(await button(checks, "Publish").isEnabled(), true);
+  assert.doesNotMatch(await checks.innerText(), /private|confidential|locked|scan|web search/iu);
+  const before = (await jsonRequest(page, api)).data;
   const publishPath = `${api}/publish`;
   expected.publishUrl = new URL(publishPath, endpoint).href;
   try {
@@ -290,11 +438,12 @@ async function verifyDraft(page, { endpoint, draftNoteId }, expected, out) {
       clickAndRead(page, "Publish", "POST", publishPath, 422),
     ]);
     assert.equal(publish.error, "owner_decisions_pending");
-    const alert = page.getByRole("alert").filter({ has: text(page, "Publishing blocked") });
-    await text(
-      alert,
-      "The server refused this revision because it did not pass the publication checks.",
-    ).waitFor();
+    await button(checks, "Publish").and(checks.locator(":disabled")).waitFor();
+    await text(checks, policyHold).waitFor();
+    assert.equal(await checks.getByRole("alert").count(), 0);
+    const after = (await jsonRequest(page, api)).data;
+    for (const field of ["rev", "text", "status"]) assert.equal(after[field], before[field]);
+    assert.equal(after.status, "draft");
   } finally {
     expected.publishUrl = undefined;
   }

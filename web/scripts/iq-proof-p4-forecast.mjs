@@ -18,7 +18,7 @@ const seed = path.join(project, "web/scripts/iq-proof-p4-forecast-seed.py");
 const baselineLabel = "Published Baseline (Locked)";
 const sandboxLabel = "Analyst Sandbox (Editable)";
 const resetLabel = "Reset to Baseline";
-const saveLabel = "Save to Research Note / Snapshot";
+const snapshotLabel = "Open Snapshot";
 const dirtyLabel = "Unsaved sandbox edits";
 const drivers = [
   ["Revenue growth (pp)", "2"],
@@ -158,7 +158,11 @@ async function verifyForecast(page, url, data, directory) {
 
   await openSandbox(page);
   await assertComparison(page, expectedBaseline, expectedStressed);
-  assert.equal(await button(page, saveLabel).isEnabled(), true);
+  const snapshot = button(page, snapshotLabel);
+  assert.equal(await snapshot.isEnabled(), true);
+  const [opened] = await Promise.all([page.waitForEvent("popup"), snapshot.click()]);
+  await opened.waitForURL(new URL(`/connected/deliverables/${encodeURIComponent(data.folder)}/credit-snapshot.html`, url).href);
+  await opened.close();
   const confirm = group(page, "Reset sandbox");
   await reset.click();
   await exactText(confirm, resetPrompt).waitFor();
@@ -188,7 +192,7 @@ async function sweepForecast(page, url, directory) {
         return Math.max(documentElement.scrollWidth, body.scrollWidth) > innerWidth;
       });
       assert.equal(overflow, false, `${label}: horizontal overflow`);
-      for (const name of [baselineLabel, sandboxLabel, resetLabel, saveLabel]) {
+      for (const name of [baselineLabel, sandboxLabel, resetLabel, snapshotLabel]) {
         const box = await button(page, name).boundingBox();
         assert.ok(box && box.height >= 32 && box.width >= 32, `${label}: ${name} hit target`);
       }

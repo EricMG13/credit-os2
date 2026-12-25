@@ -168,15 +168,20 @@ it.each([
   ],
   [
     "owner_decisions_pending",
-    "The server refused this revision because it did not pass the publication checks.",
+    "Publication is on hold until the owner’s publication policy is approved.",
   ],
 ])("announces a %s refusal and keeps that revision blocked", async (code, message) => {
   const fetch = serve({ error: code }, 422);
   render(<NoteEditorMode note={note} />);
+  const policyHold = code === "owner_decisions_pending";
+  if (policyHold) expect(screen.getByText(message)).toBeVisible();
+  expect(publishButton()).toBeEnabled();
   fireEvent.click(publishButton());
 
-  expect(await screen.findByRole("alert")).toHaveTextContent(message);
-  expect(publishButton()).toBeDisabled();
+  await waitFor(() => expect(publishButton()).toBeDisabled());
+  expect(screen.getByText(message)).toBeVisible();
+  if (policyHold) expect(screen.queryByRole("alert")).toBeNull();
+  else expect(screen.getByRole("alert")).toHaveTextContent(message);
   fireEvent.click(publishButton());
   expect(fetch).toHaveBeenCalledTimes(1);
 });

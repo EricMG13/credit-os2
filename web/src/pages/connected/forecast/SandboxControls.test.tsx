@@ -10,14 +10,14 @@ import type { SandboxControlsProps } from "./SandboxControls";
 const BASELINE = "Published Baseline (Locked)";
 const SANDBOX = "Analyst Sandbox (Editable)";
 const RESET = "Reset to Baseline";
-const SAVE = "Save to Research Note / Snapshot";
+const SNAPSHOT = "Open Snapshot";
 
 afterEach(cleanup);
 
 function ForecastHarness({
   onReset,
   onSaveToDeliverable,
-}: Pick<SandboxControlsProps, "onReset" | "onSaveToDeliverable">) {
+}: Pick<SandboxControlsProps, "onReset"> & { onSaveToDeliverable?: () => void }) {
   const [mode, setMode] = useState<SandboxControlsProps["mode"]>("baseline");
   const [dirty, setDirty] = useState(true);
   return (
@@ -29,7 +29,7 @@ function ForecastHarness({
         setDirty(false);
         onReset();
       }}
-      onSaveToDeliverable={onSaveToDeliverable}
+      {...{ onOpenSnapshot: onSaveToDeliverable }}
     />
   );
 }
@@ -49,7 +49,9 @@ it("switches between the locked baseline and editable sandbox without discarding
   expect(sandbox).toHaveAttribute("aria-pressed", "true");
   expect(baseline).toHaveAttribute("aria-pressed", "false");
   expect(screen.getByRole("status")).toHaveTextContent("Unsaved sandbox edits");
-  expect(screen.getByRole("button", { name: SAVE })).toBeDisabled();
+  const snapshot = screen.getByRole("button", { name: SNAPSHOT, exact: true });
+  expect(snapshot).toBeDisabled();
+  expect(snapshot).not.toHaveAccessibleDescription(/save|transfer/i);
   fireEvent.click(screen.getByRole("button", { name: RESET }));
 
   fireEvent.click(baseline);
@@ -62,13 +64,13 @@ it("switches between the locked baseline and editable sandbox without discarding
   expect(onReset).not.toHaveBeenCalled();
 });
 
-it("requires confirmation to reset and keeps saving a separate action", () => {
+it("requires confirmation to reset and opens the Snapshot separately", () => {
   const onReset = vi.fn();
   const onSaveToDeliverable = vi.fn();
   render(<ForecastHarness onReset={onReset} onSaveToDeliverable={onSaveToDeliverable} />);
   const sandbox = screen.getByRole("button", { name: SANDBOX });
   fireEvent.click(sandbox);
-  fireEvent.click(screen.getByRole("button", { name: SAVE }));
+  fireEvent.click(screen.getByRole("button", { name: SNAPSHOT }));
   expect(onSaveToDeliverable).toHaveBeenCalledTimes(1);
 
   const reset = screen.getByRole("button", { name: RESET });
@@ -89,12 +91,12 @@ it("requires confirmation to reset and keeps saving a separate action", () => {
   expect(sandbox).toHaveFocus();
 });
 
-it("uses theme-aware ink for the enabled sandbox save button", () => {
+it("uses theme-aware ink for the enabled Snapshot button", () => {
   const onSaveToDeliverable = vi.fn();
   render(<ForecastHarness onReset={vi.fn()} onSaveToDeliverable={onSaveToDeliverable} />);
 
   fireEvent.click(screen.getByRole("button", { name: SANDBOX }));
-  const save = screen.getByRole("button", { name: SAVE });
+  const save = screen.getByRole("button", { name: SNAPSHOT });
 
   expect(save).toBeEnabled();
   expect(save).toHaveClass("enabled:text-pastel-blue-ink");
