@@ -125,9 +125,7 @@ def test_method_stop_has_its_own_reason() -> None:
 
 
 @pytest.mark.parametrize("kind", ["primary", "secondary", None])
-def test_report_receipt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str | None
-) -> None:
+def test_report_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str | None) -> None:
     context = json.loads(context_bytes())
     folder = library_fixtures.make_run(
         tmp_path,
