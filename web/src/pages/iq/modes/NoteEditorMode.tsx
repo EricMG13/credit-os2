@@ -331,9 +331,9 @@ function NoteEdition({
               ? null
               : PUBLISH_REFUSALS[refusal]
           }
-          policyRefused={refusal === "owner_decisions_pending"}
+          announcePolicyHold={refusal === "owner_decisions_pending"}
           canPublish={text.trim() !== ""}
-          busy={pending !== null}
+          busy={pending !== null || refusal === "owner_decisions_pending"}
           onPublish={() => {
             void act("publish", publish);
           }}

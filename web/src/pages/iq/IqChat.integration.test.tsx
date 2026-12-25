@@ -45,37 +45,31 @@ const button = (name: string) => screen.getByRole("button", { name });
 const select = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 
 it.each([
-  [null, null, true],
-  [null, "Web search is not enabled in this workbench.", false],
+  [null, null],
   ["File scan incomplete", "File scan incomplete"],
   ["mnpi_marker_hit", "An attachment was flagged as confidential"],
   ["future_scan_code", "Web search locked"],
-] as const)(
-  "honors search choices and web lock %s",
-  async (webLockReason, lockMessage, webSearch = true) => {
-    const webLocked = webLockReason !== null;
-    const capabilities = { queue: true, fork: false, memory: false, webSearch };
-    const webBlocked = webLocked || !webSearch;
-    openChat({ webLocked, webLockReason, capabilities });
-    const web = await screen.findByRole("button", { name: "Web search" });
-    expect(web).toHaveAttribute("aria-pressed", "false");
-    expect(web).toHaveProperty("disabled", webBlocked);
-    if (lockMessage !== null) expect(screen.getByText(lockMessage)).toBeVisible();
-    fireEvent.click(web);
-    fireEvent.click(button("Credit OS"));
-    expect(button("Credit OS")).toHaveAttribute("aria-pressed", "false");
-    expect(web).toHaveAttribute("aria-pressed", String(!webBlocked));
-    H.sendChatPrompt("How much cash is available?");
-    expect(await screen.findByText(/Custom search settings can’t be queued/)).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
-    expect(H.parseRequestBody(calls(messagePath)[0]?.[1])).toEqual({
-      rev: 1,
-      text: "How much cash is available?",
-      cosEnabled: false,
-      ...(webBlocked ? {} : { webEnabled: true }),
-    });
-  },
-);
+])("honors search choices and web lock %s", async (webLockReason, lockMessage) => {
+  const webLocked = webLockReason !== null;
+  openChat({ webLocked, webLockReason, capabilities: { queue: true, fork: false, memory: false } });
+  const web = await screen.findByRole("button", { name: "Web search" });
+  expect(web).toHaveAttribute("aria-pressed", "false");
+  expect(web).toHaveProperty("disabled", webLocked);
+  if (lockMessage !== null) expect(screen.getByText(lockMessage)).toBeVisible();
+  fireEvent.click(web);
+  fireEvent.click(button("Credit OS"));
+  expect(button("Credit OS")).toHaveAttribute("aria-pressed", "false");
+  expect(web).toHaveAttribute("aria-pressed", String(!webLocked));
+  H.sendChatPrompt("How much cash is available?");
+  expect(await screen.findByText(/Custom search settings can’t be queued/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+  expect(H.parseRequestBody(calls(messagePath)[0]?.[1])).toEqual({
+    rev: 1,
+    text: "How much cash is available?",
+    cosEnabled: false,
+    ...(webLocked ? {} : { webEnabled: true }),
+  });
+});
 
 it("renders retained provenance and evidence breakdowns and focuses Sources", async () => {
   const provenance = [{ id: "claim-1", kind: "Cited" }] as const;

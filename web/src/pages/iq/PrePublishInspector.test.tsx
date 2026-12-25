@@ -174,14 +174,24 @@ it.each([
   const fetch = serve({ error: code }, 422);
   render(<NoteEditorMode note={note} />);
   const policyHold = code === "owner_decisions_pending";
-  if (policyHold) expect(screen.getByText(message)).toBeVisible();
+  const checks = screen.getByRole("form", { name: "Pre-publish checks" });
+  const announcement = checks.querySelector('[aria-live="polite"]');
+  if (policyHold) {
+    expect(screen.getByText(message)).toBeVisible();
+    expect(announcement).toBeEmptyDOMElement();
+  }
   expect(publishButton()).toBeEnabled();
   fireEvent.click(publishButton());
 
-  await waitFor(() => expect(publishButton()).toBeDisabled());
+  if (policyHold) {
+    await waitFor(() => expect(announcement).toHaveTextContent(message));
+    expect(screen.getAllByText(message)).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  } else {
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  }
   expect(screen.getByText(message)).toBeVisible();
-  if (policyHold) expect(screen.queryByRole("alert")).toBeNull();
-  else expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(publishButton()).toBeDisabled();
   fireEvent.click(publishButton());
   expect(fetch).toHaveBeenCalledTimes(1);
 });

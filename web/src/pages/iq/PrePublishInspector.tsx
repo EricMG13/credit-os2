@@ -9,6 +9,8 @@ export type ClaimCheck = {
   detail?: string; // Reader-facing explanation. Exact operands belong in Trace.
 };
 
+const POLICY_HOLD = "Publication is on hold until the owner’s publication policy is approved.";
+
 export function UncheckedProseBadge() {
   return (
     <span className="inline-block rounded-md bg-surface-subtle px-2 py-1 text-small font-medium text-text-primary">
@@ -42,7 +44,7 @@ export default function PrePublishInspector({
   mnpiDetail,
   uncheckedProse,
   serverBlock,
-  policyRefused = false,
+  announcePolicyHold = false,
   busy,
   canPublish,
   onPublish,
@@ -54,7 +56,7 @@ export default function PrePublishInspector({
   mnpiDetail?: string;
   uncheckedProse: boolean;
   serverBlock: string | null;
-  policyRefused?: boolean;
+  announcePolicyHold?: boolean;
   busy: boolean;
   canPublish: boolean;
   onPublish: () => void;
@@ -66,7 +68,7 @@ export default function PrePublishInspector({
   const overrides = claims?.filter((claim) => claim.kind === "Analyst");
   const blocked = Boolean(mnpiBlocked || mismatches.length || serverBlock);
   const showPolicyHold = canPublish && !blocked;
-  const disabled = blocked || policyRefused || busy || !canPublish;
+  const disabled = blocked || busy || !canPublish;
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -112,7 +114,8 @@ export default function PrePublishInspector({
       )}
       {showPolicyHold && (
         <p id={policyHoldId} className="text-small text-text-secondary">
-          Publication is on hold until the owner’s publication policy is approved.
+          {!announcePolicyHold && POLICY_HOLD}
+          <span aria-live="polite">{announcePolicyHold ? POLICY_HOLD : null}</span>
         </p>
       )}
       {checked && checked.length > 0 && (
