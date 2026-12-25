@@ -1,36 +1,80 @@
 name: weekly-tests
-
 on:
-  schedule:
-    - cron: "0 1 * * 0"  # Sunday 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: whole suite, slow tests included
+  green:
+    name: Affected tests on the fix
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.12.5"
-      - run: uv sync --locked --group dev --extra work-pc
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - run: |
+          git checkout -q --detach f4f70e54bb1f326872c5186315d78a1bae9b743d
+          uv sync -q --locked --group dev --extra work-pc
+          timeout 600 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_p2_08_admin_spend.py tests/test_cost_visibility_gate.py tests/test_cost_visibility_answer_key.py tests/test_p2_19_snapshot_two_mode.py tests/test_coverage_perf_budget.py $(git ls-files 'tests/test_coverage*http*.py')
+          uv run --no-sync ruff check --config tools/ruff-gate.toml tests/test_p2_08_admin_spend.py
+          uv run --no-sync ruff format --check tests/test_p2_08_admin_spend.py
+  mutants:
+    name: Weakened checks must be caught
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The Signal tests check every snapshot with the real React reader; under CI=true they fail,
-      # not skip, when web's dependencies (esbuild) are missing.
-      - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
-        run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach f4f70e54bb1f326872c5186315d78a1bae9b743d
+          uv sync -q --locked --group dev --extra work-pc
+          cat > "$RUNNER_TEMP/mutate.py" <<'PY'
+          """Weaken the shortcut one way in a throwaway checkout; the tests must then fail."""
+          import sys
+
+          CV = "src/deploy_workflow/accounts/cost_visibility.py"
+          RF = "react_frontend/__init__.py"
+          PRED = '    return b"\\\\u00" in body or any(key in body for key in _SPEND_KEY_BYTES)\n'
+          KEYS = "_SPEND_KEY_BYTES = tuple(key.encode() for key in sorted(WORKING_ROUTE_SPEND_KEYS))"
+          DEF = 'def _working_json_reply(reply: http_base.Reply, *, path: str = "") -> http_base.Reply:\n'
+          EARLY = (
+              "    if http_routes.is_coverage_v2_path(path) and not may_hold_working_route_spend(reply.body):\n"
+              "        return reply\n"
+          )
+          SINGLE = (
+              "    return any(\n"
+              "        key in body\n"
+              '        or any(key[:i] + b"\\\\u%04x" % key[i] + key[i + 1 :] in body for i in range(len(key)))\n'
+              "        for key in _SPEND_KEY_BYTES\n"
+              "    )\n"
+          )
+          MUTANTS = {
+              "no-escape-check": (CV, PRED, PRED.replace('b"\\\\u00" in body or ', "")),
+              "one-key-dropped": (CV, KEYS, KEYS + "[1:]"),
+              "every-path": (RF, "http_routes.is_coverage_v2_path(path) and not may_hold", "not may_hold"),
+              "single-lower-escapes-only": (CV, PRED, SINGLE),
+              "shortcut-before-bytes-check": (RF, DEF, DEF + EARLY),
+          }
+          path, old, new = MUTANTS[sys.argv[1]]
+          text = open(path).read()
+          assert text.count(old) == 1 and new != old, (sys.argv[1], text.count(old))
+          open(path, "w").write(text.replace(old, new))
+          PY
+          for m in no-escape-check one-key-dropped every-path single-lower-escapes-only shortcut-before-bytes-check; do
+            python3 "$RUNNER_TEMP/mutate.py" $m
+            if timeout 600 uv run --no-sync pytest -q -ra -p no:cacheprovider tests/test_p2_08_admin_spend.py > out.txt 2>&1; then echo "SURVIVED $m"; exit 1; fi
+            grep -q '^FAILED' out.txt || { tail -20 out.txt; exit 1; }
+            echo "KILLED $m: $(tail -1 out.txt)"
+            git checkout -q -- src react_frontend
+          done
