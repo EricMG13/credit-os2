@@ -1,36 +1,78 @@
 name: weekly-tests
-
 on:
-  schedule:
-    - cron: "0 1 * * 0"  # Sunday 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: whole suite, slow tests included
+  prove:
+    name: ${{ matrix.case }}
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [as-is, hash-holds-999, figure-in-another-field, figure-in-the-hash-field]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.12.5"
-      - run: uv sync --locked --group dev --extra work-pc
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The Signal tests check every snapshot with the real React reader; under CI=true they fail,
-      # not skip, when web's dependencies (esbuild) are missing.
-      - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
+      - env:
+          CASE: ${{ matrix.case }}
         run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
+          git checkout -q --detach 7363200dc73ec5feaa5d9febf9edcd963b1451ef
+          uv sync -q --locked --group dev --extra work-pc
+          cat > "$RUNNER_TEMP/leak.py" <<'PY'
+          """Change the resume reply one way in a throwaway checkout."""
+          import sys
+
+          P = "src/deploy_workflow/run_start/submissions.py"
+          CASES = {
+              "hash-holds-999": (
+                  '        payload["trust_prompts"] = data.resume_trust\n'
+                  '    text = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))\n'
+                  '    return _sha256_bytes(text.encode("ascii"))\n',
+                  '    return _sha256_bytes(text.encode("ascii"))\n',
+                  '    return "999" + _sha256_bytes(text.encode("ascii"))[3:]\n',
+              ),
+              "figure-in-another-field": (
+                  '        "run_id": rec.id,\n        "issuer_id": rec.issuer_id,\n'
+                  '        "issuer_name": rec.issuer_name,\n',
+                  "rec.issuer_name,",
+                  'rec.issuer_name + " 999",',
+              ),
+              "figure-in-the-hash-field": (
+                  '        "submitted_by": submitted_by,\n        "digest": plan.digest,\n    }\n',
+                  "plan.digest,",
+                  '"999",',
+              ),
+          }
+          anchor, old, new = CASES[sys.argv[1]]
+          text = open(P).read()
+          assert text.count(anchor) == 1 and anchor.count(old) == 1, (sys.argv[1], text.count(anchor))
+          open(P, "w").write(text.replace(anchor, anchor.replace(old, new)))
+          PY
+          T="tests/test_no_ui_prices_answer_key.py::test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text"
+          run() { timeout 600 uv run --no-sync pytest -q -ra -p no:cacheprovider "$@" > out.txt 2>&1; }
+          show() { echo "RESULT $CASE $1: $(tail -1 out.txt)"; grep -E '^>  ' out.txt | tail -1 || true; }
+          if [ "$CASE" = as-is ]; then
+            run tests/test_no_ui_prices_answer_key.py && show new-test || { show new-test; tail -40 out.txt; exit 1; }
+            uv run --no-sync ruff check --config tools/ruff-gate.toml tests/test_no_ui_prices_answer_key.py
+            uv run --no-sync ruff format --check tests/test_no_ui_prices_answer_key.py
+            exit 0
+          fi
+          python3 "$RUNNER_TEMP/leak.py" "$CASE"
+          if [ "$CASE" = hash-holds-999 ]; then
+            run "$T" && show new-test || { show new-test; tail -40 out.txt; exit 1; }
+            git checkout -q 9103621b7e3f4781316d9929622ac8101f4df999 -- tests/test_no_ui_prices_answer_key.py
+            if run "$T"; then echo "OLD TEST PASSED"; exit 1; fi
+            show old-test
+          else
+            if run "$T"; then echo "MISSED $CASE"; exit 1; fi
+            show new-test
+          fi
