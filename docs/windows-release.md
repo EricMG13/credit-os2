@@ -38,13 +38,13 @@ text pipeline can write CRLF and cause the packager to refuse it.
 . {
     $wheelhouse = (Resolve-Path -LiteralPath (Read-Host 'Approved wheelhouse folder').Trim().Trim('"') `
         -ErrorAction Stop).Path
-}
-$env:CREDIT_OS_WHEELHOUSE = Join-Path $wheelhouse '.'
-try {
-    cmd.exe --% /d /v:on /c uv run --locked python -m tools.windows_runtime --wheelhouse "!CREDIT_OS_WHEELHOUSE!" > "runtime-manifest.json"
-    if ($LASTEXITCODE -ne 0) { throw 'Wheelhouse verification failed.' }
-} finally {
-    Remove-Item Env:CREDIT_OS_WHEELHOUSE
+    $env:CREDIT_OS_WHEELHOUSE = Join-Path $wheelhouse '.'
+    try {
+        cmd.exe --% /d /v:on /c uv run --locked python -m tools.windows_runtime --wheelhouse "!CREDIT_OS_WHEELHOUSE!" > "runtime-manifest.json"
+        if ($LASTEXITCODE -ne 0) { throw 'Wheelhouse verification failed.' }
+    } finally {
+        Remove-Item Env:CREDIT_OS_WHEELHOUSE
+    }
 }
 ```
 
