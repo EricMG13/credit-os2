@@ -1,5 +1,7 @@
 """Projection and authorization checks that also run on Linux."""
 
+import shutil
+import sys
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -22,7 +24,7 @@ _REVISION = "0123456789abcdef0123456789abcdef01234567"
 @pytest.mark.parametrize(
     ("revision", "cli", "rollback", "expected_cli"),
     [
-        (_REVISION, None, False, "not_checked"),
+        (_REVISION, None, None, "not_checked"),
         (_REVISION, True, True, "ready"),
         (_REVISION.upper(), False, False, "unavailable"),
         (_REVISION[:-1], None, False, "not_checked"),
@@ -32,7 +34,7 @@ _REVISION = "0123456789abcdef0123456789abcdef01234567"
 def test_projection(
     revision: str,
     cli: bool | None,
-    rollback: bool,
+    rollback: bool | None,
     expected_cli: str,
 ) -> None:
     item = PackageReadiness(True, "2.14.1", "2.14.1", "loaded", "2.14.1")
@@ -49,7 +51,7 @@ def test_projection(
     assert result["python"] == "3.13.17" and result["architecture"] == "64-bit"
     assert result["unlisted_packages"] == 1
     assert result["cli"] == expected_cli
-    assert result["rollback"] == ("ready" if rollback else "unavailable")
+    assert result["rollback"] == {None: "none", True: "ready", False: "archive_missing"}[rollback]
     assert result["ocr"] == {"state": "missing", "component": "tesseract"}
     fields = {"required": True, "declared": "2.14.1", "installed": "2.14.1", "issue": None}
     core = dict(fields, issue="native_file_outside_release")
@@ -59,6 +61,15 @@ def test_projection(
         dict(fields, name="pypdf", loaded=None, load_state="installed_only"),
     ]
     assert "secret" not in str(result)
+
+
+def test_ocr_discovers_both_tools_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    suffix = ".exe" if sys.platform == "win32" else ""
+    shutil.copy(sys.executable, tmp_path / f"pdftoppm{suffix}")
+    assert diagnostics.observe_ocr({}).state == "unconfigured"
+    shutil.copy(sys.executable, tmp_path / f"tesseract{suffix}")
+    assert diagnostics.observe_ocr({}).state == "path"
 
 
 def test_refusal_precedes_projection_and_method_is_restricted() -> None:

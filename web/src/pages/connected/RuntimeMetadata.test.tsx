@@ -4,6 +4,18 @@ import type { ConnectedRun as Run } from "./api";
 import type { PublishedRun } from "./publishedReport";
 import { ReportRecord } from "./report/Record";
 import { RunProgress } from "./RunProgress";
+import { copilotStatus, packageStatus, summary } from "./RuntimeDiagnostics";
+
+it("describes a failed Copilot seat check", () => {
+  expect(copilotStatus("unavailable")).toBe("Could not be verified");
+  const report = { offline: "ready", cli: "unavailable", ocr: { state: "path", component: null } };
+  expect(summary(report)).toMatch(/check the Copilot sign-in\.$/);
+});
+
+it("shows the recorded package load state alongside its issue", () => {
+  render(<>{packageStatus({ load_state: "installed_only", issue: "wrong_wheel" })}</>);
+  expect(screen.getByText("Installed, not loaded · Incompatible package build")).toBeVisible();
+});
 
 const record: Run = {
   id: "case",

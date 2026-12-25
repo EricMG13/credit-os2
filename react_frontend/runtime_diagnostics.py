@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import re
+import shutil
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import get_args
 
-from deploy_vii.ocr_runtime import OcrComponent, OcrState
+from deploy_vii.ocr_runtime import OcrComponent, OcrReadiness, OcrState
+from deploy_vii.ocr_selection import check_ocr
+from deploy_vii.runtime.ocr_environment import OCR_ENVIRONMENT, settings_from_environment
 from deploy_vii.runtime.readiness import PackageIssue, PackageReadiness, RuntimeReadiness
 from deploy_workflow import http_base
 
@@ -14,7 +18,7 @@ PATH = "/connected/admin/runtime-diagnostics"
 _PACKAGE_NAMES = (
     "annotated-types anyio certifi et-xmlfile github-copilot-sdk h11 httpcore httpx idna "
     "openpyxl pydantic pydantic-core pypdf pypdfium2 python-dateutil six typing-extensions "
-    "typing-inspection"
+    "typing-inspection tzdata"
 )
 _PACKAGES = frozenset(_PACKAGE_NAMES.split())
 _VERSION = re.compile(r"[0-9]+(?:\.[0-9]+){0,3}(?:[a-z][0-9]+)?")
@@ -26,7 +30,7 @@ _PACKAGE_ISSUES = frozenset(get_args(PackageIssue.__value__))
 class Snapshot:
     runtime: RuntimeReadiness
     source_revision: str
-    rollback_available: bool
+    rollback_available: bool | None  # None means there is no previous release.
     cli_ready: bool | None
 
 
@@ -52,6 +56,13 @@ def _package(name: str, report: PackageReadiness) -> dict[str, object]:
     }
 
 
+def observe_ocr(environment: Mapping[str, str]) -> OcrReadiness:
+    configured = any(name in environment for name in OCR_ENVIRONMENT.values())
+    if not configured and shutil.which("pdftoppm") and shutil.which("tesseract"):
+        return OcrReadiness("path")
+    return check_ocr(settings_from_environment(environment))
+
+
 def project(snapshot: Snapshot | None) -> dict[str, object]:
     """Allowlist values as well as fields; never serialize the source objects."""
     if snapshot is None:
@@ -66,6 +77,7 @@ def project(snapshot: Snapshot | None) -> dict[str, object]:
         for name, package in sorted(runtime.packages.items())
         if name in _PACKAGES
     ]
+    rollback = snapshot.rollback_available
     return {
         "available": True,
         "release": revision if _REVISION.fullmatch(revision) else None,
@@ -78,7 +90,7 @@ def project(snapshot: Snapshot | None) -> dict[str, object]:
         "offline": _state(runtime.offline_ready),
         "sdk_import": _state(runtime.sdk_import_verified if runtime.offline_ready else None),
         "cli": "not_checked" if snapshot.cli_ready is None else _state(snapshot.cli_ready),
-        "rollback": _state(snapshot.rollback_available),
+        "rollback": "none" if rollback is None else "ready" if rollback else "archive_missing",
         "ocr": {"state": ocr_state, "component": component},
         "packages": packages,
         "unlisted_packages": len(runtime.packages) - len(packages),

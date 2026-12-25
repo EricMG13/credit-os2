@@ -178,6 +178,16 @@ def test_selected_ocr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: 
         assert len(handoff._OCR_TRANSIENT_FAILURES) == 2
 
 
+def test_seeded_pdf_with_ocr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pdf = tmp_path / "pinned-scan.pdf"
+    pdf.write_bytes(_make_pdf([b""]))
+    monkeypatch.setenv(OCR_ENVIRONMENT["tesseract"], str(tmp_path / "missing.exe"))
+    raw, pages = pdf.read_bytes(), [NO_LAYER + "Revenue 1,003.0"]
+    handoff.seed_page_cache(pdf.name, raw, pages)
+    assert handoff.pages_with_status(pdf.name, raw) == (pages, False)
+    assert handoff.pdf_cover_pages(raw) == pages
+
+
 def test_markdown_table_marks_do_not_count_as_page_text(monkeypatch: pytest.MonkeyPatch) -> None:
     """20 label rows (160 visible characters) become a Markdown table of over 200: the page is
     still mostly an image."""

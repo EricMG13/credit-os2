@@ -897,10 +897,9 @@ def _page_cache_key(name: str, raw: bytes, settings: OcrSettings | None) -> _Pag
 
 
 def seed_page_cache(name: str, raw: bytes, pages: Sequence[str]) -> None:
-    """Reuse pinned text if there is no explicit OCR selection to match."""
-    if raw.startswith(b"%PDF") and configured_ocr_options():
-        return
-    key = _page_cache_key(name, raw, None)
+    """Reuse the run's pinned text under the reader's cache key."""
+    options: OcrOptions = configured_ocr_options() if raw.startswith(b"%PDF") else {}
+    key = _page_cache_key(name, raw, options.get("settings"))
     with _PAGE_TEXT_LOCK:
         _record_page_cache(key, tuple(pages), transient_failure=False)
 

@@ -442,12 +442,14 @@ def _read_diagnostics(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires real Windows preflight")
-@pytest.mark.parametrize("previous", [False, True])
-def test_installed_diagnostics(home: Path, releases: Releases, previous: bool) -> None:
+@pytest.mark.parametrize("previous", [False, True, "missing"])
+def test_installed_diagnostics(home: Path, releases: Releases, previous: bool | str) -> None:
     a, b, script = releases
     _seed(home, a)
     if previous:
         assert _run_update(home, b, script).returncode == 0
+    if previous == "missing":
+        (home / "releases" / ".archives" / f"{a.digest}.zip").unlink()
     active = b if previous else a
     root = _active(home, active)
     accounts = home / "a"
@@ -460,7 +462,8 @@ def test_installed_diagnostics(home: Path, releases: Releases, previous: bool) -
         assert report["ocr"] == {"state": "unconfigured", "component": "tesseract"}
         assert report["offline"] == "ready" and report["release"] == active.revision
         assert report["cli"] == "not_checked"
-        assert report["rollback"] == ("ready" if previous else "unavailable")
+        rollback = {False: "none", True: "ready", "missing": "archive_missing"}
+        assert report["rollback"] == rollback[previous]
         packages = cast(list[dict[str, object]], report["packages"])
         pdf = next(item for item in packages if item["name"] == "pypdf")
         expected = manifest.read_manifest(root / "runtime-manifest.json").packages["pypdf"]

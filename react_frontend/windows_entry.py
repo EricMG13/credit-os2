@@ -170,10 +170,13 @@ def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None)
         hold_writer(root, pair["archive_sha256"])
         snapshot = None
         if runtime is not None:
+            previous = pair.get("previous")
             snapshot = Snapshot(
                 runtime,
                 pair["source_revision"],
-                "previous" in pair,
+                (root.parent / ".archives" / f"{previous['archive_sha256']}.zip").is_file()
+                if previous is not None
+                else None,
                 bool(models) if preflight else None,
             )
         serve(

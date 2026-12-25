@@ -33,20 +33,26 @@ const issues: Record<string, string> = {
   ambiguous: "Multiple installations found",
   wrong_wheel: "Incompatible package build",
   import_failed: "Package could not load",
+  missing: "Not installed",
   metadata_error: "Cannot read package information",
   native_file_outside_release: "Package file outside the managed installation",
   native_hash_mismatch: "Package file failed verification",
   import_identity_mismatch: "Loaded package differs from the verified installation",
 };
 
-function status(row: Package) {
-  if (row.issue === "missing") return "Not installed";
+const loadStates: Record<string, string> = {
+  loaded: "Loaded",
+  installed_only: "Installed, not loaded",
+};
+
+export function packageStatus(row: Pick<Package, "load_state" | "issue">) {
+  const state = loadStates[row.load_state] ?? "Load state unknown";
   if (row.issue) {
     const issue = issues[row.issue] ?? row.issue.replaceAll("_", " ");
-    return <span className="text-warning-text first-letter:uppercase">{issue}</span>;
+    const label = row.issue === "missing" ? issue : `${state} · ${issue}`;
+    return <span className="text-warning-text">{label}</span>;
   }
-  if (row.load_state === "loaded") return "Loaded";
-  return row.installed ? "Installed, not loaded" : "Not installed";
+  return state;
 }
 const columns: DataTableColumn<Package>[] = [
   {
@@ -57,7 +63,7 @@ const columns: DataTableColumn<Package>[] = [
   { key: "required", header: "Required version", numeric: true, cell: (row) => row.declared },
   { key: "installed", header: "Installed", numeric: true, cell: (row) => row.installed },
   { key: "loaded", header: "Loaded", numeric: true, cell: (row) => row.loaded },
-  { key: "status", header: "Status", cell: status },
+  { key: "status", header: "Status", cell: packageStatus },
 ];
 
 const packageTable = { label: "Packages at startup", columns, rowId: (row: Package) => row.name };
@@ -75,12 +81,17 @@ const ocrIssues: Record<string, string> = {
   probe_failed: "failed its check",
 };
 
-function summary(report: Diagnostic) {
+export function copilotStatus(cli: string) {
+  if (cli === "ready") return "Ready";
+  return cli === "not_checked" ? "Not checked" : "Could not be verified";
+}
+
+export function summary(report: Pick<Diagnostic, "offline" | "ocr" | "cli">) {
   if (report.offline !== "ready")
     return "Ask the installation maintainer to repair Python before running offline review.";
-  const needsOcr = !["ready", "unchecked"].includes(report.ocr.state);
+  const needsOcr = !["ready", "unchecked", "path"].includes(report.ocr.state);
   const actions = [
-    report.cli === "unavailable" && "check the Copilot installation",
+    report.cli === "unavailable" && "check the Copilot sign-in",
     needsOcr && "set up OCR for scanned PDFs",
   ].filter(Boolean);
   if (!actions.length) return "Offline review can run.";
@@ -101,12 +112,15 @@ export function RuntimeDiagnostics() {
   const { cli, ocr, rollback } = report;
   const component = components[ocr.component ?? ""] ?? "OCR";
   const ocrIssue = ocrIssues[ocr.state];
+  const ocrLabel = ocrIssue ? `${component} ${ocrIssue}` : "Ready";
+  const missingArchive = "The previous release's archive is missing";
+  const noArchive = rollback === "archive_missing" ? missingArchive : "No previous release";
   const facts = {
     Release: report.release?.slice(0, 12) ?? "Unknown",
     Python: [report.python, report.architecture].filter(Boolean).join(" ") || "Unknown",
-    Copilot: cli === "ready" ? "Ready" : cli === "not_checked" ? "Not checked" : "Unavailable",
-    OCR: ocrIssue ? `${component} ${ocrIssue}` : "Ready",
-    Rollback: rollback === "ready" ? "Previous release available" : "No previous release",
+    Copilot: copilotStatus(cli),
+    OCR: ocr.state === "path" ? "Uses the tools on PATH, not checked" : ocrLabel,
+    Rollback: rollback === "ready" ? "Previous release available" : noArchive,
   };
   return (
     <section aria-labelledby="runtime-diagnostics" className={card}>

@@ -24,8 +24,6 @@ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 from deploy_vii.bics import BICS
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_vii.live.schema import too_deep
-from deploy_vii.ocr_selection import check_ocr
-from deploy_vii.runtime.ocr_environment import settings_from_environment
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -1248,7 +1246,7 @@ class Server(service._Server):
             return
 
         def probe() -> None:
-            ocr = check_ocr(settings_from_environment(environment))
+            ocr = runtime_diagnostics.observe_ocr(environment)
             runtime = replace(snapshot.runtime, ocr=ocr)
             self.runtime_diagnostics = replace(snapshot, runtime=runtime)
 

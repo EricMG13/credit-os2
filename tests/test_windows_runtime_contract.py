@@ -16,6 +16,7 @@ from packaging.utils import canonicalize_name
 
 from deploy_vii.runtime import readiness
 from deploy_vii.runtime.manifest import LockedPackage
+from react_frontend import runtime_diagnostics
 from tools.windows_runtime import derive_requirements
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +42,7 @@ def test_locked_windows_native_and_optional_versions() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     plan = derive_requirements(project, lock)
+    assert runtime_diagnostics._PACKAGES == plan.packages.keys()
     assert plan.declaration.python == "3.13.17"
     assert plan.packages["pydantic-core"].version == "2.50.1"
     assert plan.packages["pydantic-core"].wheel.endswith("cp313-cp313-win_amd64.whl")
