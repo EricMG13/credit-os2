@@ -6,10 +6,10 @@ import { ReportRecord } from "./report/Record";
 import { RunProgress } from "./RunProgress";
 import { copilotStatus, packageStatus, summary } from "./RuntimeDiagnostics";
 
-it("describes a failed Copilot seat check", () => {
+it("describes a failed Copilot check", () => {
   expect(copilotStatus("unavailable")).toBe("Could not be verified");
   const report = { offline: "ready", cli: "unavailable", ocr: { state: "path", component: null } };
-  expect(summary(report)).toMatch(/check the Copilot sign-in\.$/);
+  expect(summary(report)).toMatch(/check the Copilot installation and sign-in\.$/);
 });
 
 it("shows the recorded package load state alongside its issue", () => {

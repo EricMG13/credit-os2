@@ -174,7 +174,7 @@ def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None)
             snapshot = Snapshot(
                 runtime,
                 pair["source_revision"],
-                (root.parent / ".archives" / f"{previous['archive_sha256']}.zip").is_file()
+                os.path.isfile(root.parent / ".archives" / f"{previous['archive_sha256']}.zip")
                 if previous is not None
                 else None,
                 bool(models) if preflight else None,
