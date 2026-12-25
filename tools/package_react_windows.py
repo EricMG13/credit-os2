@@ -70,13 +70,11 @@ def _load_archive_checks() -> tuple[Callable[..., bool], Callable[[set[str], str
 _is_unsafe_archive_path, _record_archive_path = _load_archive_checks()
 
 
-RESERVED_BUNDLE_PATHS = frozenset(
-    {
-        "source-commit.txt",
-        "proof-artifacts/connected-build-manifest.json",
-        "release-manifest.json",
-        "runtime-manifest.json",
-    }
+RESERVED_BUNDLE_PATHS = (
+    "source-commit.txt",
+    "proof-artifacts/connected-build-manifest.json",
+    "release-manifest.json",
+    "runtime-manifest.json",
 )
 
 
@@ -197,46 +195,35 @@ def package(
 
 def add_release_metadata(archive: Path, runtime_manifest: Path, commit: str) -> None:
     """Add the canonical S1 contract and an inventory of every other file."""
-    from deploy_vii.runtime.release_archive import (
-        RELEASE_MANIFEST,
-        RUNTIME_MANIFEST,
-        inventory,
-        runtime_identity,
-    )
+    from deploy_vii.runtime import release_archive
+    from deploy_vii.runtime.manifest import parse_manifest
+    from tools.windows_runtime import derive_requirements
 
     runtime = runtime_manifest.read_bytes()
-    identity = runtime_identity(runtime)
+    identity = release_archive.runtime_identity(runtime)
     with ZipFile(archive, "a", ZIP_DEFLATED) as bundle:
         files = {entry.filename: bundle.read(entry) for entry in bundle.infolist()}
-        from deploy_vii.runtime.manifest import parse_manifest
-        from tools.windows_runtime import derive_requirements
-
         actual = parse_manifest(runtime.decode("utf-8"))
         planned = derive_requirements(
             tomllib.loads(files["pyproject.toml"].decode("utf-8")),
             tomllib.loads(files["uv.lock"].decode("utf-8")),
         )
-        without_native = replace(
-            actual,
-            packages={
-                name: replace(package, native_files={}) for name, package in actual.packages.items()
-            },
-        )
-        if without_native != planned:
+        packages = {
+            name: replace(package, native_files={}) for name, package in actual.packages.items()
+        }
+        if replace(actual, packages=packages) != planned:
             raise ValueError("runtime manifest does not match the selected source lock")
-        files[RUNTIME_MANIFEST] = runtime
+        files[release_archive.RUNTIME_MANIFEST] = runtime
+        inventory = release_archive.inventory(files)
         document = {
             "version": 1,
             "source_revision": commit,
             "runtime_identity": identity,
-            "files": {
-                name: {"size": size, "sha256": digest} for name, size, digest in inventory(files)
-            },
+            "files": {name: {"size": size, "sha256": digest} for name, size, digest in inventory},
         }
-        bundle.writestr(RUNTIME_MANIFEST, runtime)
-        bundle.writestr(
-            RELEASE_MANIFEST, json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
-        )
+        bundle.writestr(release_archive.RUNTIME_MANIFEST, runtime)
+        payload = json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
+        bundle.writestr(release_archive.RELEASE_MANIFEST, payload)
 
 
 def main() -> None:
