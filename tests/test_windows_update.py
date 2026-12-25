@@ -27,7 +27,7 @@ from deploy_workflow.inbox.layout import MAX_ROOT, ensure_layout
 from tools import package_react_windows as packager
 from windows import bootstrap
 from windows.ownership import locked
-from windows.update import Request, _pair, _publish
+from windows.update import _ENTRY, Request, _pair, _publish
 
 _TIMEOUT = 120
 _CMD = "Start Credit OS.cmd"
@@ -195,8 +195,7 @@ def test_bad_archive(home: Path, releases: Releases, fault: str) -> None:
     a, b, script = releases
     receipt = _seed(home, a)
     before = _state(home)
-    names = {"asset": _FRONT, "mixed": "react_frontend/windows_entry.py"}
-    names["launcher"] = f"windows/{_CMD}"
+    names = {"asset": _FRONT, "mixed": _ENTRY, "launcher": f"windows/{_CMD}"}
     req = Request(b.archive, a.digest, b.revision)
     message = b"failed verification"
     if fault != "digest":
@@ -244,6 +243,10 @@ def test_first_refusals_and_busy(home: Path, releases: Releases) -> None:
     _record(home / "w", "queued")
     _refused(home, b, script, b"Work is queued")
     assert not slot.exists() and not check.exists() and other.is_dir()
+    check.mkdir()
+    (check / ".owner").write_bytes(b"Credit OS S5 staging")
+    _refused(home, b, script, b"Work is queued")
+    assert not check.exists()
     _active(home, a)
     long_home = home / ("x" * max(1, MAX_ROOT - len(str(home / ".check/w"))))
     long_home.mkdir()
@@ -252,8 +255,7 @@ def test_first_refusals_and_busy(home: Path, releases: Releases) -> None:
 
 
 def test_interrupted_marker(home: Path, releases: Releases) -> None:
-    a, b, _ = releases
-    old, new = (_pair(verify_archive(r.archive, r.digest, r.revision)) for r in (a, b))
+    old, new = (_pair(verify_archive(r.archive, r.digest, r.revision)) for r in releases[:2])
     final = new | {"previous": old}
     states = ((old, old), (final | {"pending": old}, old), (old, old), (final, final))
     for marker, expected in states:

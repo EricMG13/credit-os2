@@ -149,25 +149,24 @@ def _discard(slot: Path) -> None:
             time.sleep(0.05)
 
 
-def _owned(slot: Path) -> bool:
-    marker = slot / ".owner"
-    if not marker.is_file(follow_symlinks=False):
-        return False
-    info = marker.lstat()
-    if is_reparse_point(info) or info.st_nlink != 1 or info.st_size != len(_OWNED):
-        return False
-    return marker.read_bytes() == _OWNED
-
-
 def _clean_staging(home: Path) -> None:
     for slot in (*home.glob(".s5-*"), *home.glob(_CHECK_FOLDER)):
         info = slot.lstat()
         if not stat.S_ISDIR(info.st_mode) or is_reparse_point(info):
             continue
-        if _owned(slot):
-            _discard(slot)
-        elif slot.name == _CHECK_FOLDER and not any(slot.iterdir()):
+        marker = slot / ".owner"
+        if not marker.is_file(follow_symlinks=False):
+            if slot.name == _CHECK_FOLDER and not any(slot.iterdir()):
+                slot.rmdir()
+            continue
+        info = marker.lstat()
+        if not stat.S_ISREG(info.st_mode) or is_reparse_point(info) or info.st_nlink != 1:
+            continue
+        if slot.name == _CHECK_FOLDER and list(slot.iterdir()) == [marker]:
+            marker.unlink()
             slot.rmdir()
+        elif info.st_size == len(_OWNED) and marker.read_bytes() == _OWNED:
+            _discard(slot)
 
 
 def _extract(home: Path, request: Request, receipt: VerifiedRelease, launchers: Path) -> Path:
