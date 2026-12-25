@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { IqChat } from "./IqChat";
@@ -133,6 +134,10 @@ function open(
       );
       expect(await screen.findByText(title)).toBeVisible();
     },
+    waitForPoll: () =>
+      waitFor(() => {
+        expect(polling).toBe(true);
+      }),
     finishScan: () =>
       act(async () => {
         refresh?.resolve(
@@ -227,6 +232,7 @@ it("uses only the reply to enable pointer, Enter, Space and explicit Web on Send
   await chat.next(available);
   expect(web()).toBeEnabled();
   expect(composer().queryByText(reason)).toBeNull();
+  await chat.waitForPoll();
   const before = vi.mocked(fetch).mock.calls.length;
   fireEvent.click(web());
   expect(web()).toHaveAttribute("aria-pressed", "true");
@@ -249,6 +255,7 @@ it("uses only the reply to enable pointer, Enter, Space and explicit Web on Send
   fireEvent.click(web());
   expect(web()).toHaveAttribute("aria-pressed", "false");
   expect(screen.queryByText(webMode)).toBeNull();
+  await act(() => delay(0));
   expect(vi.mocked(fetch).mock.calls).toHaveLength(before);
   fireEvent.click(button("Credit OS"));
   fireEvent.click(web());
@@ -397,9 +404,11 @@ it("keeps each lock reason and still blocks clean chats while Web is off", async
     if (code === "mnpi_marker_hit") {
       expect(composer().queryByText(locks[0][1])).toBeNull();
       await chat.next(available);
+      await chat.waitForPoll();
       const before = vi.mocked(fetch).mock.calls.length;
       fireEvent.click(web());
       blocked(message);
+      await act(() => delay(0));
       expect(vi.mocked(fetch).mock.calls).toHaveLength(before);
     }
     chat.view.unmount();
