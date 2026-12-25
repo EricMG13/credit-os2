@@ -337,6 +337,9 @@ use separate copies of the backups.
 
 ## When something goes wrong
 
+Files you save inside a release folder can stop an update, so move them
+out of the `releases` folder and run the command again.
+
 Check the console and, for startup failures, `$env:TEMP\credit-os-start.log`.
 Leave locks and the active-pair file intact. In the table, braces mark
 details that vary by failure.

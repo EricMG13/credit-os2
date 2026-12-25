@@ -27,7 +27,7 @@ from deploy_workflow.inbox.layout import MAX_ROOT, ensure_layout
 from tools import package_react_windows as packager
 from windows import bootstrap
 from windows.ownership import locked
-from windows.update import _ENTRY, Request, _extract, _pair, _promote, _publish
+from windows.update import _ENTRY, Request, UpdateRefused, _extract, _pair, _promote, _publish
 
 _TIMEOUT = 300 if sys.platform == "win32" else 120
 _CMD = "Start Credit OS.cmd"
@@ -215,7 +215,18 @@ def test_promote_repairs(home: Path, releases: Releases, monkeypatch: pytest.Mon
         synced.add(os.fstat(fd).st_ino)
 
     monkeypatch.setattr(os, "fsync", record_sync)
-    assert _promote(home, _extract(home, a, receipt, home), receipt) == root
+    tree = _extract(home, a, receipt, home)
+    extra = root / "notes.txt"
+    extra.write_bytes(b"local notes")
+    marker = home / "active-pair.json"
+    saved_marker, damaged_archive = marker.read_bytes(), kept.read_bytes()
+    with pytest.raises(UpdateRefused, match="The release folder holds files"):
+        _promote(home, tree, receipt)
+    assert extra.read_bytes() == b"local notes"
+    assert kept.read_bytes() == damaged_archive
+    assert marker.read_bytes() == saved_marker
+    extra.unlink()
+    assert _promote(home, tree, receipt) == root
     verify_staged(root, receipt)
     assert verify_archive(kept, a.digest, a.revision) == receipt
     assert {p.stat().st_ino for p in (kept, *root.rglob("*")) if p.is_file()} <= synced
@@ -313,7 +324,8 @@ def test_interruption(home: Path, releases: Releases, phase: str) -> None:
 
 
 @_WIN
-def test_first_apply_repeat_and_rollback(home: Path, releases: Releases) -> None:
+@pytest.mark.parametrize("damage_b", [False, True], ids=["intact", "damaged"])
+def test_first_apply_repeat_and_rollback(home: Path, releases: Releases, damage_b: bool) -> None:
     a, b, script = releases
     before = _state(home)
     assert _run(home, a, script).returncode == 0
@@ -332,8 +344,9 @@ def test_first_apply_repeat_and_rollback(home: Path, releases: Releases) -> None
     assert _run(home, b, script).stdout.strip() == b"Already active."
     assert not slot.exists() and marker.read_bytes() == saved and _state(home) == before
     assert _TITLE + b" B</title>" in (root / _FRONT).read_bytes()
-    (root / _FRONT).unlink()
-    _refused(home, b, script, b"failed verification")
+    if damage_b:
+        (root / _FRONT).unlink()
+        _refused(home, b, script, b"failed verification")
     assert _run(home, None, script).returncode == 0
     assert _TITLE + b"</title>" in (_active(home, a) / _FRONT).read_bytes()
     assert (home / _CMD).read_bytes() == shortcut
