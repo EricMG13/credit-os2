@@ -40,10 +40,10 @@ such as `https://10.20.30.40` or `https://10.20.30.40:8443`. Only the IPv4 form 
 port. Omit the port for 443. Leave the setting unset for use on the host alone. Give Credit OS a
 dedicated hostname or IPv4 address. Browsers send the session cookie to every HTTPS port on that
 host, so colleagues should have no other HTTPS service at that address.
-IT manages the trusted certificate and terminates TLS at its proxy on the host. The proxy passes
-the browser's `Host` header, including any port, and any `Origin` header unchanged. The backend
-binds only to loopback and enforces the configured host and browser origin. IT sets the connection
-deadline and per-client request limits at the proxy and configures it to forward application
+Whoever runs the host's HTTPS front manages the trusted certificate and terminates TLS there.
+The front passes the browser's `Host` header, including any port, and any `Origin` header unchanged.
+The backend binds only to loopback and enforces the configured host and browser origin. The front
+sets a connection deadline, limits connections and requests per client, and forwards application
 replies without caching.
 A reply already in flight when a session ends may still reach the browser.
 

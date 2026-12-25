@@ -17,6 +17,8 @@ own installation. Colleagues using the shared host only need its address.
 For shared access, arrange an HTTPS front on the host with a certificate
 colleagues' browsers trust for the address. It must pass the browser's
 `Host` header, including any port, and any `Origin` header unchanged.
+It must also limit connections per client, close idle connections and
+forward replies without caching.
 Set `CREDIT_OS_HTTPS_ORIGIN` in the host's launch environment to the
 address colleagues open. The host uses that same address. Use a dedicated
 hostname or IPv4 address, such as
@@ -461,7 +463,7 @@ details that vary by failure.
 | **Start command** | | |
 | `Credit OS may already be open. Use the open window, or close it and start again.` | Another Credit OS console for this Windows account may hold the start log, or the configured port is in use. | Use the open console or press Ctrl+C there and wait for it to exit. If none is open, set a free `port` in `settings.json` and start again. |
 | `The configured port is not available. Ask the installation maintainer to check it.` | The service could not bind to the configured port. | Check `port` in `settings.json` and retry with a free port. |
-| `The application could not open its configured service. Ask the installation maintainer to check the service settings.` | Startup could not open the configured service or its data. | Check that both data folders exist and are accessible. Read the start log. If it names `CREDIT_OS_ENTRA_TENANT` or `CREDIT_OS_ENTRA_CLIENT`, remove those user environment variables and start again. |
+| `The application could not open its configured service. Ask the installation maintainer to check the service settings.` | Startup could not open the configured service or its data. | Check that both data folders exist and are accessible. Read the start log. If it names `CREDIT_OS_ENTRA_TENANT` or `CREDIT_OS_ENTRA_CLIENT`, remove those user environment variables and start again. If the log names `CREDIT_OS_HTTPS_ORIGIN`, correct the address or remove the setting after returning to a release that accepts only hostnames. |
 | `Credit OS could not start. See credit-os-start.log in your temporary folder for details.` | The launcher could not start Credit OS or Python stopped unexpectedly. | Keep the start log if present and give it to the software maintainer. |
 | `Copilot could not be verified. Offline review is available without Submit.` | The enabled startup check found no verified Copilot choices. Review stays available. | Check the runtime path, authentication for this Windows account and the network. Restart Credit OS and check the start log if needed. |
 | Offline preflight refused {capability}. Restore the verified runtime. | An interpreter, package or SQLite check failed before startup. | Restore the managed interpreter and approved packages. Give the full message to the software maintainer if it recurs. |
