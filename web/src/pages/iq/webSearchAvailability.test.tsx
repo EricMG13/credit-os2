@@ -154,8 +154,11 @@ function open(
 }
 
 function expectSend(cos: boolean, suffix = {}, count = 1, id = H.TEST_SID) {
-  const sent = calls(`${session(id)}/messages`);
+  const sent = vi.mocked(fetch).mock.calls.filter(([input, init]) => {
+    return init?.method === "POST" && H.urlOf(input).split("?", 1)[0]?.endsWith("/messages");
+  });
   expect(sent).toHaveLength(count);
+  for (const [input] of sent) expect(H.urlOf(input)).toBe(`${session(id)}/messages`);
   expect(H.parseRequestBody(sent.at(-1)?.[1])).toEqual({
     rev: count === 2 && !("acknowledgePrivateWarning" in suffix) ? 2 : 1,
     text: q,
@@ -334,7 +337,7 @@ it("keeps Web unavailable before any owner reply in a new chat", async () => {
   blocked();
   expectSend(true, {}, 1, sid2);
   await chat.acceptSend({ rev: 2, messageId: 4, lastSeq: 2 }, 202);
-  if (screen.queryByRole("button", { name: "Web search" })) blocked();
+  if (screen.queryByRole("region", { name: "Composer" })) blocked();
 });
 
 it.each([false, true])(

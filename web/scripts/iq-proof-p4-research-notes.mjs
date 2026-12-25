@@ -352,7 +352,7 @@ async function verifyBlockedNavigation(page, id, title) {
     const sidebar = named(page, "navigation", "Chat sessions");
     await Promise.all([page.waitForRequest(isRead), sidebar.locator(`a[href="${route}"]`).click()]);
     await page.waitForURL(new URL(route, api).href);
-    if (await button(search(page), "Web search").count()) await assertWebBlocked(page);
+    if (await composer(page).count()) await assertWebBlocked(page);
 
     const read = page.waitForResponse((response) => isRead(response.request()));
     release.resolve();
