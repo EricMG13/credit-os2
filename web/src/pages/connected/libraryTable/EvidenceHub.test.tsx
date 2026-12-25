@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
+import { resetIqCapabilityForTests } from "../iq/api";
 
 const ridge = /Kestrel Ridge/;
 const ok = { available: true, state: "available" };
@@ -86,7 +87,10 @@ const tab = (n: string) => screen.getByRole("tab", { name: n });
 const chg = (v: string) =>
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: v } });
 const row = (name: RegExp) => screen.getByRole("row", { name });
-beforeEach(() => vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600));
+beforeEach(() => {
+  resetIqCapabilityForTests();
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+});
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -100,7 +104,9 @@ it("defaults to Issuers with R/F/C/M/S chips, issues 368/428/outage, empty-reaso
   await screen.findByRole("row", { name: ridge });
   expect(tab("Issuers")).toHaveAttribute("aria-selected", "true");
   expect(tab("Evidence Hub")).not.toHaveAttribute("aria-controls");
-  expect(fetch).toHaveBeenCalledTimes(1);
+  // The page also reads the analyst-inputs capability exactly once (`/connected/context`).
+  expect(fetch.mock.calls.filter(([url]) => url === "/connected/context")).toHaveLength(1);
+  expect(fetch.mock.calls.filter(([url]) => url !== "/connected/context")).toHaveLength(1);
   expect(container.textContent).not.toMatch(/\bCP-[0-9A-Z]+\b|Ridge_10Q\.pdf|WhDeck\.pptx/);
   fireEvent.click(btn("Status & schedule"));
   tone(ridge, "Report: Delivered (Full credit assessment)", "green");
@@ -183,12 +189,19 @@ it("mounts Evidence Hub at /?tab=evidence, supports truncated refetch and error/
     cleanup();
     trunc = isTrunc;
     fn.mockClear();
+    resetIqCapabilityForTests();
     fail = !isTrunc;
     render(<ReportLibrary />);
     if (isTrunc) {
       await screen.findByText("Showing 1 of 5 documents");
       chg("   ");
-      expect(fn.mock.calls.map(([url]) => url)).toEqual(["/connected/library/evidence"]);
+      const urls = fn.mock.calls.map(([url]) => url);
+      // The Evidence Hub tab does not read the analyst-inputs capability (`/connected/context`);
+      // only the Issuers tab does, so a read here would be an extra one.
+      expect(urls.filter((url) => url === "/connected/context")).toHaveLength(0);
+      expect(urls.filter((url) => url !== "/connected/context")).toEqual([
+        "/connected/library/evidence",
+      ]);
       chg("pptx");
       expect(await screen.findByText("WhDeck.pptx")).toBeVisible();
       fail = true;

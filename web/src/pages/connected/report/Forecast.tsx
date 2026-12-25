@@ -8,14 +8,18 @@ import { ArrowRight } from "@untitledui/icons";
 import {
   cloneElement,
   isValidElement,
+  useId,
   useMemo,
   useState,
   type ComponentProps,
   type ReactNode,
 } from "react";
 import type { PeriodKind } from "@/components/kit/PeriodChips";
+import { DRIVER_BOUNDS } from "@/snapshot/engines/modelEngine";
 import { periodKinds } from "@/utils/periodKinds";
 import { moduleName } from "../api";
+import { deliverablesApi } from "../api/deliverablesApi";
+import { useForecastSandbox, type SandboxDriver } from "../forecast/useForecastSandbox";
 import { asOfDate } from "../runFigures";
 import { field, label } from "../layout";
 import {
@@ -267,11 +271,15 @@ function forecastSources(
       !selection.inputPath &&
       !selection.inputPaths &&
       !selection.writtenRowId
-    )
+    ) {
+      const unitSource = word(input.value.currency)
+        ? "the matched inputs"
+        : "the same run's Financial foundation";
       context.details.push({
         label: "Model reporting unit",
-        value: `${units} from ${word(input.value.currency) ? "the matched inputs" : "the same run's Financial foundation"}`,
+        value: `${units} from ${unitSource}`,
       });
+    }
     return (
       <PublishedSource
         name={name}
@@ -554,7 +562,7 @@ function ModelTiles({
   source: ForecastSource;
   reportPage?: { model: Model; select: ReactNode };
   units: string;
-  /** The page's selected period kind when it offers several; the Sources and uses year is FY only. */
+  /** Selected period kind when several are offered. Sources and uses remains FY-only. */
   periodKind?: PeriodKind;
 }) {
   const { group, caseName, selectedCase, caseMode } = reading;
@@ -650,7 +658,10 @@ function ModelTiles({
       <div
         id={reportPage ? "forecast-model" : undefined}
         tabIndex={reportPage ? -1 : undefined}
-        className="grid min-w-0 scroll-mt-4 gap-4 focus:outline-2 focus:outline-offset-2 focus:outline-focus"
+        className={
+          "grid min-w-0 scroll-mt-4 gap-4 " +
+          "focus:outline-2 focus:outline-offset-2 focus:outline-focus"
+        }
       >
         {missing ? (
           <MissingValue
@@ -750,7 +761,12 @@ function ModelTiles({
         />
       )}
       {statement}
-      <div className="grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12 lg:grid-rows-[auto_auto_auto_1fr]">
+      <div
+        className={
+          "grid min-w-0 grid-cols-1 gap-4 lg:col-span-12 lg:grid-cols-12 " +
+          "lg:grid-rows-[auto_auto_auto_1fr]"
+        }
+      >
         {leverageCard}
         <div className="flex min-w-0 flex-col gap-4 lg:col-span-4 lg:row-span-4">
           {whatBreaks}
@@ -998,17 +1014,182 @@ export function ForwardForecast({
   );
 }
 
-export function Forecast({
-  view,
-  run,
-  preview = false,
+const SANDBOX_DRIVERS = {
+  revenueGrowthPp: "Revenue growth (pp)",
+  ebitdaMarginPp: "EBITDA margin (pp)",
+  capexPctRevenuePp: "Capex (% of sales, pp)",
+  taxWcPp: "Tax & working capital (pp)",
+} satisfies Record<SandboxDriver, string>;
+const SANDBOX_TABLE =
+  "w-full table-fixed text-small wrap-anywhere text-text-small-strong tabular-nums";
+
+function SandboxDriverInput({
+  driver,
+  value,
+  disabled,
+  setDelta,
 }: {
+  driver: SandboxDriver;
+  value: number;
+  disabled: boolean;
+  setDelta: (driver: SandboxDriver, value: number) => void;
+}) {
+  const id = useId();
+  const { min, max, step } = DRIVER_BOUNDS[driver];
+  const [draft, setDraft] = useState<{ value: string; invalid: boolean } | null>(null);
+  return (
+    <div className="grid min-w-0 content-start gap-1">
+      <label htmlFor={id} className="text-small font-medium text-text-small-strong">
+        {SANDBOX_DRIVERS[driver]}
+      </label>
+      <input
+        id={id}
+        name={driver}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={draft?.value ?? value}
+        disabled={disabled}
+        aria-invalid={draft?.invalid || undefined}
+        aria-describedby={draft?.invalid ? `${id}-error` : undefined}
+        className={
+          `${field} min-h-8 py-1 text-small text-text-small-strong tabular-nums ` +
+          "disabled:text-text-disabled max-[480px]:min-h-11"
+        }
+        onChange={(event) => {
+          const target = event.currentTarget;
+          const valid = target.validity.valid;
+          setDraft({ value: target.value, invalid: !valid });
+          if (valid) setDelta(driver, target.value === "" ? 0 : target.valueAsNumber);
+        }}
+        onBlur={() => {
+          setDraft(null);
+        }}
+      />
+      {draft?.invalid && (
+        <p id={`${id}-error`} className="text-small text-error-primary">
+          Use {min} to {max} in steps of {step}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SandboxPanel({
+  sandbox,
+  units,
+  canOpenSnapshot,
+  source,
+}: {
+  sandbox: ReturnType<typeof useForecastSandbox>;
+  units: string;
+  canOpenSnapshot: boolean;
+  source: ForecastSource;
+}) {
+  const { available, comparison, deltas, setDelta } = sandbox;
+  return (
+    <Tile span={12} label="Sandbox drivers" title="Sandbox drivers">
+      {available && comparison ? (
+        <>
+          <fieldset className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <legend className="mb-2 text-small text-text-small-strong">
+              Apply percentage-point changes to each year of the published base case
+            </legend>
+            {(Object.keys(SANDBOX_DRIVERS) as SandboxDriver[]).map((driver) => (
+              <SandboxDriverInput
+                key={driver}
+                driver={driver}
+                value={deltas[driver]}
+                disabled={!available[driver]}
+                setDelta={setDelta}
+              />
+            ))}
+          </fieldset>
+          {Object.values(available).some((enabled) => !enabled) && (
+            <p className="text-small text-text-small-strong">
+              Some drivers require figures that the published model did not record.
+            </p>
+          )}
+          {canOpenSnapshot && sandbox.dirty && (
+            <p className="text-small text-text-small-strong">
+              Sandbox edits stay in this tab when Credit Snapshot opens.
+            </p>
+          )}
+          <div className="min-w-0">
+            <table className={SANDBOX_TABLE}>
+              <caption className="sr-only">Base case forecast comparison</caption>
+              <thead className="border-b border-border-hairline">
+                <tr>
+                  <th scope="col" className="px-2 py-2 text-left font-medium">
+                    Measure ({units})
+                  </th>
+                  <th scope="col" className="px-2 py-2 text-left font-medium">
+                    Fiscal year
+                  </th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">
+                    Published baseline
+                  </th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">
+                    Analyst sandbox
+                  </th>
+                  <th scope="col" className="w-12 px-1">
+                    <span className="sr-only">Trace</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {comparison.map(({ period, label, sourceLabel, baseline, sandbox: adjusted }) => {
+                  const trace = sourceLabel
+                    ? source(label, {
+                        row: sourceLabel,
+                        period,
+                        case: BASE_GROUP,
+                        rawGroup: BASE_GROUP,
+                      })
+                    : undefined;
+                  return (
+                    <tr
+                      key={`${period}:${label}`}
+                      data-trace-item={trace ? true : undefined}
+                      className="border-b border-border-hairline"
+                    >
+                      <th scope="row" className="px-2 py-1 text-left font-medium">
+                        {label}
+                      </th>
+                      <td className="px-2 py-1">{periodLabel(period)}</td>
+                      <td className="px-2 py-1 text-right">{baseline}</td>
+                      <td className="px-2 py-1 text-right">{adjusted}</td>
+                      <td className="w-12 px-1 py-1">{trace}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : (
+        <p className="text-small text-text-small-strong">
+          Sandbox adjustments require a published base case with annual periods and reporting units.
+        </p>
+      )}
+    </Tile>
+  );
+}
+
+type ForecastProps = {
   view: View;
   run: PublishedRun;
   /** The deep-linked part of the page; the report shell focuses it. */
   section?: string;
   preview?: boolean;
-}) {
+};
+
+export function Forecast(props: ForecastProps) {
+  return <ForecastForRun key={props.run.folder} {...props} />;
+}
+
+function ForecastForRun({ view, run, preview = false }: ForecastProps) {
   const [selected, setSelected] = useState(0);
   const { models, entries } = view;
   const model = models[selected] ?? models[0];
@@ -1019,9 +1200,30 @@ export function Forecast({
   const handoff = model && forecastHandoff(model, entries, run.folder);
   const href = (line: number) =>
     handoff ? evidencePath(run.folder, handoff, line) : "#evidence/summary";
-  const input = forecastInput(handoff);
+  const input = useMemo(() => forecastInput(handoff), [handoff]);
   const units = model ? modelUnits(model, input, view) : "";
   const source = forecastSources(model, input, href, selectedCase, units);
+  const sandbox = useForecastSandbox(preview ? null : model?.cashflow, input?.value, units);
+  const snapshotHref =
+    !preview && run.publicationVerified && view.folder === run.folder
+      ? deliverablesApi.snapshotHref(run.folder)
+      : undefined;
+  const sandboxControls =
+    model && !preview
+      ? {
+          mode: sandbox.mode,
+          dirty: sandbox.dirty,
+          onModeChange: sandbox.setMode,
+          onReset: sandbox.reset,
+          ...(snapshotHref
+            ? {
+                onSaveToDeliverable: () => {
+                  window.open(snapshotHref, "_blank", "noopener,noreferrer");
+                },
+              }
+            : {}),
+        }
+      : undefined;
   return (
     <div className="cs-mod-frame cs-forecast-studio min-w-0">
       <Bento>
@@ -1035,6 +1237,7 @@ export function Forecast({
           onSelect={setChosenCase}
           basis={model ? basisItems(model, group, units, caseMode) : []}
           hasModel={Boolean(model)}
+          {...(sandboxControls ? { sandboxControls } : {})}
           caseFigure={
             model && caseMode === "one" && caseOptions.length > 1 ? (
               <CaseFigure
@@ -1056,6 +1259,14 @@ export function Forecast({
             </InlineLimitation>
           )}
         </ForecastHeader>
+        {model && !preview && sandbox.mode === "sandbox" && (
+          <SandboxPanel
+            sandbox={sandbox}
+            units={units}
+            canOpenSnapshot={Boolean(snapshotHref)}
+            source={source}
+          />
+        )}
         {replay && <ForecastReplayTile folder={run.folder} replay={replay} />}
         {model && (
           <ModelTiles
@@ -1074,7 +1285,11 @@ export function Forecast({
                 <PublishedModelSelect
                   models={models}
                   selected={selected}
-                  setSelected={setSelected}
+                  setSelected={(index) => {
+                    setSelected(index);
+                    sandbox.reset();
+                    sandbox.setMode("baseline");
+                  }}
                   asOf={run.asOf}
                 />
               ),

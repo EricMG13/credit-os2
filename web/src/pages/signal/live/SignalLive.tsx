@@ -2,9 +2,9 @@
 // path /signal, edge to edge in the shell, and moves between its screens on the URL hash. Only the
 // connected app mounts it; the design-reference app has no service and never asks for one.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AskInResearchNotes, useHasIq, useRegisterQuickItems } from "@/clean-sheet/CleanShell";
 import { Button } from "@/components/base/buttons/button";
 import { CrossFade } from "@/motion/CrossFade";
-import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
 import { useHashRoute } from "../../../route";
 import { PageHeader } from "../../../shell/PageHeader";
@@ -185,6 +185,7 @@ function useLogos(): LiveLogos {
 }
 
 export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
+  const hasIq = useHasIq();
   const route = useHashRoute();
   const logos = useLogos();
   const place = useMemo(() => placeOf(route), [route]);
@@ -199,11 +200,14 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
     }),
     [rawActions, logos],
   );
-  const quickItems = useMemo<PaletteDestination[]>(() => {
-    if (source === null) return [];
+  const scene = useMemo(() => {
+    if (source === null) return undefined;
     const slice = readSlice(source.signal);
-    const scene =
-      slice.kind === "ok" ? slice.data.scenes.find((item) => item.id === LIVE_SCENE) : undefined;
+    return slice.kind === "ok"
+      ? slice.data.scenes.find((item) => item.id === LIVE_SCENE)
+      : undefined;
+  }, [source]);
+  const quickItems = useMemo<PaletteDestination[]>(() => {
     if (scene === undefined) return [];
     const { topics, groups, digests, issuers } = scene.snapshot.channels;
     return [
@@ -237,17 +241,30 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
         detail: "Issuer room",
       })),
     ];
-  }, [source]);
+  }, [scene]);
   useRegisterQuickItems(quickItems);
   if (place.matched === null) return <NotFound />;
   if (source === null && failure !== null) {
     return <Unread failure={failure} onRetry={actions.refresh} />;
   }
+  const issuerId = place.matched.params["issuer"];
+  const issuer =
+    hasIq && !readOnly && issuerId !== undefined
+      ? scene?.snapshot.channels.issuers?.find(({ id }) => id === issuerId)
+      : undefined;
   return (
     <SignalLibraryProvider route={route}>
       {/* The page skeleton has no sidebar, so remove it as the Signal frame enters. */}
       {source === null && <Loading />}
-      <CrossFade stateKey="snapshot" className="h-full">
+      {issuer ? (
+        <div className="flex h-12 shrink-0 items-center justify-end border-b border-secondary px-4 sm:px-8">
+          <AskInResearchNotes
+            issuer={issuer.name}
+            prompt={`Which recent Signal updates should I review for ${issuer.name}?`}
+          />
+        </div>
+      ) : null}
+      <CrossFade stateKey="snapshot" className={issuer ? "h-[calc(100%-3rem)]" : "h-full"}>
         {source === null ? null : (
           <SignalActionsContext value={actions}>
             <SignalAsOfContext value={asOf}>

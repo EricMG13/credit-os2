@@ -60,7 +60,7 @@ from deploy_workflow.owners.cpos_launch import (
     refuse_deactivated,
     without_for,
 )
-from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
+from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE, TAX_WC_RULE
 from deploy_workflow.run_events import read_events
 from deploy_workflow.run_expectations import RULES, Item
 
@@ -1029,7 +1029,7 @@ def use_legacy_handoff_contracts(monkeypatch):
     monkeypatch.setattr(
         cpos_launch,
         "FORECAST_BLOCK",
-        cpos_launch.FORECAST_BLOCK.replace(FORECAST_LINES_RULE, "\n\n"),
+        cpos_launch.FORECAST_BLOCK.replace(FORECAST_LINES_RULE, "\n\n").replace(TAX_WC_RULE, ""),
     )
     layer1_pin = f"{cpos_launch.LAYER1_FORECAST_CHECK_PIN}. "
     legacy_layer1 = cpos_launch.LAYER1_FORECAST_BLOCK.removeprefix(layer1_pin)
@@ -2100,16 +2100,23 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 1,192,809; distressed_restructuring 1,229,964.
 # 2026-12-15 (QA root cause S6b, #662 on #661 and #676), measured on this merge: credit_snapshot
 # 1,707,073; covenant_refinancing 1,194,519; distressed_restructuring 1,231,674; Lite 741,171.
+# 2026-12-24 (D1620, CP-2G separate cash tax and working capital): TAX_WC_RULE adds 1,805 characters
+# to FORECAST_BLOCK (counted with len() on the string: 1,657 in the first draft, 53 more for the
+# rounding-order sentence and 95 more for the case sentence), so each pathway that sends CP-2G, and
+# custom (bounded by Deep's ceiling), rises by exactly 1,805 (arithmetic, not remeasured here):
+# credit_snapshot: 1,707,073 to 1,708,878; covenant_refinancing: 1,194,519 to 1,196,324;
+# distressed_restructuring: 1,231,674 to 1,233,479; deep_credit_assessment and custom:
+# 1,903,059 to 1,904,864.
 INSTRUCTION_BUDGET = {
     "credit_screening": 370_911,
-    "deep_credit_assessment": 1_903_059,
+    "deep_credit_assessment": 1_904_864,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_903_059,
+    "custom": 1_904_864,
     "lite_credit_assessment": 741_171,
-    "credit_snapshot": 1_707_073,
-    "covenant_refinancing": 1_194_519,
-    "distressed_restructuring": 1_231_674,
+    "credit_snapshot": 1_708_878,
+    "covenant_refinancing": 1_196_324,
+    "distressed_restructuring": 1_233_479,
     "earnings_update": 702_358,
     "portfolio_decision": 985_923,
     "relative_value": 1_132_887,
@@ -5140,9 +5147,9 @@ def test_only_the_first_three_pages_of_each_source_reach_the_guess(tmp_path, mon
     assert seen["short.md"] == ["Notes mature in 2030."]
 
 
-# Review of PR 45, finding 2: legal documents `none` now tells CP-4 its source gate. That paragraph
-# is the only byte the declarations change here: Covenant & Refinancing has no block CP-4 shares
-# with a later owner, so its routing does not move.
+# Secondary prompts each carry the readiness blockers rule, and a live-deal run also carries the
+# two Trust Strip requests, in CP-0 and CP-5. Once they and the rule are removed, the CP-4 source
+# gate for legal documents `none` is the only byte difference from the research prompts.
 def test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate(tmp_path):
     def instructions(legal: str, run_type: str) -> dict[str, bytes]:
         out = tmp_path / legal / run_type
@@ -5160,6 +5167,15 @@ def test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate(tmp_pa
     executed, none = instructions("executed", "research"), instructions("none", "secondary")
     gate = f"{cpos_launch._SOURCE_GATE}\n\n".encode()
     assert gate not in executed["CP-4"] and none["CP-4"].count(gate) == 1
+    rule = cpos_launch.readiness_blockers_block("secondary", "none").encode()
+    assert all(text.count(rule) == 1 for text in none.values())
+    none = {m: text.replace(rule, b"") for m, text in none.items()}
+    for module, block in (
+        ("CP-0", cpos_launch.document_coverage_block("secondary").encode()),
+        ("CP-5", cpos_launch.GROUNDING_REVIEW_BLOCK.encode()),
+    ):
+        assert block not in executed[module] and none[module].count(block) == 1
+        none[module] = none[module].replace(block, b"")
     assert {**none, "CP-4": none["CP-4"].replace(gate, b"")} == executed
 
 

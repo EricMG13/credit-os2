@@ -1,10 +1,20 @@
 type ProfileType = "reader" | "analyst" | "admin";
+export type AdminAccess = "off" | "loading" | "admin" | "other";
 export type Account = {
   id: number;
   display_name: string;
   profile_type: ProfileType;
   local?: boolean;
+  capabilities?: { iq_access?: boolean };
 };
+
+export function hasIqAccess(account: Account | null, mode: AdminAccess): boolean {
+  return (
+    mode === "off" ||
+    mode === "admin" ||
+    (mode === "other" && account?.capabilities?.iq_access === true)
+  );
+}
 
 function accountFrom(value: unknown): Account | null {
   if (typeof value !== "object" || value === null || !("account" in value)) return null;
@@ -23,6 +33,17 @@ function accountFrom(value: unknown): Account | null {
       account.profile_type !== "admin")
   )
     return null;
+  const capabilities =
+    Object.hasOwn(account, "capabilities") && "capabilities" in account
+      ? account.capabilities
+      : undefined;
+  const iqAccess =
+    typeof capabilities === "object" &&
+    capabilities !== null &&
+    Object.hasOwn(capabilities, "iq_access") &&
+    "iq_access" in capabilities
+      ? capabilities.iq_access
+      : undefined;
   return {
     id: account.id,
     display_name: account.display_name,
@@ -30,6 +51,7 @@ function accountFrom(value: unknown): Account | null {
     ...(Object.hasOwn(account, "local") && "local" in account && account.local === true
       ? { local: true }
       : {}),
+    ...(typeof iqAccess === "boolean" ? { capabilities: { iq_access: iqAccess } } : {}),
   };
 }
 

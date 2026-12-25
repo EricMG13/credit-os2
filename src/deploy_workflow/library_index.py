@@ -53,6 +53,7 @@ from deploy_workflow.reader_summary import TABLES, reader_tables
 _LOG = logging.getLogger(__name__)
 
 REPORT_KIND = "cpos-markdown-delivery/1"
+UNRECOGNISED_CASE_KIND = "unrecognised"
 MAX_FILE_BYTES = 64 << 20  # The library's one file limit, as in its discovery contract.
 ANSWERED = frozenset({"live-provider", "host-session"})
 EXECUTION_WORDS = {
@@ -475,8 +476,10 @@ def verified_delivery(folder: Path, completion: Mapping[str, Any]) -> dict[str, 
     }
 
 
-def sent_instructions(folder: Path, module: str, response: str, identity: Mapping[str, str]) -> str:
-    """The instructions a module's accepted answer was given, from the request record beside it.
+def sent_request(
+    folder: Path, module: str, response: str, identity: Mapping[str, str]
+) -> dict[str, Any]:
+    """The fingerprint-bound request beside a module's accepted answer.
 
     CP-OS named the request folder by the fingerprint of the request's inputs, and the completion
     record names the answer in that folder, so a record that still has that fingerprint is the
@@ -495,8 +498,15 @@ def sent_instructions(folder: Path, module: str, response: str, identity: Mappin
     if request.get("module_id") != module or request.get("retained_response_sha256") is not None:
         raise Refused(f"{relative} is not a request answered in this run")
     same_identity(request.get("run"), identity, f"the {module} request")
+    return request
+
+
+def sent_instructions(folder: Path, module: str, response: str, identity: Mapping[str, str]) -> str:
+    """The instructions a module's accepted answer was given."""
+    request = sent_request(folder, module, response, identity)
     instructions = request.get("instructions")
     if not isinstance(instructions, str):
+        relative = response.removesuffix(".response.md") + ".request.json"
         raise Refused(f"{relative} records no instructions")
     return instructions
 
@@ -1125,11 +1135,13 @@ def admit_run(
     requested = run.get("requested_modules")
     cap = completion.get("provider_cap_usd")
     withheld = delivered["forecast_withheld"]
+    case_kind = run.get("case_kind")
     record = {
         **({} if withheld is None else {"forecastWithheld": withheld}),
         "id": folder.name,
         **identity,
-        **{key: text_or_none(run.get(key)) for key in ("case_kind", "method_version")},
+        "case_kind": case_kind if isinstance(case_kind, str | None) else UNRECOGNISED_CASE_KIND,
+        "method_version": text_or_none(run.get("method_version")),
         "requested_modules": [m for m in requested if isinstance(m, str)]
         if isinstance(requested, list)
         else [],

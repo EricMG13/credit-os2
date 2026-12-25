@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from inbox_fixtures import pass_launcher_plans
 
 from deploy_workflow.inbox.layout import Layout, ensure_layout
 from deploy_workflow.inbox.runs import (
@@ -42,7 +43,14 @@ def layout() -> Iterator[Layout]:
 
 
 @pytest.fixture
-def fake_env(monkeypatch: pytest.MonkeyPatch) -> Callable[[dict[str, object]], None]:
+def _fixture_launcher_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    pass_launcher_plans(monkeypatch)
+
+
+@pytest.fixture
+def fake_env(
+    monkeypatch: pytest.MonkeyPatch, _fixture_launcher_env: None
+) -> Callable[[dict[str, object]], None]:
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "fake-key-for-the-test")
     monkeypatch.setenv("COPILOT_CLI_PATH", FAKE[1])
 
@@ -364,7 +372,7 @@ def test_m3_save_waits_out_a_refused_replace(layout, monkeypatch):
 
 
 def test_start_gives_the_child_a_pid_file_beside_the_record_and_load_all_ignores_it(
-    layout, monkeypatch, tmp_path
+    layout, monkeypatch, tmp_path, _fixture_launcher_env
 ):
     real_shape = str(Path(__file__).parent / "fixtures" / "real_shape_launcher.py")
     monkeypatch.setenv("REAL_SHAPE_HOLD", str(tmp_path / "never"))  # stays alive; killed below

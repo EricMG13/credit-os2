@@ -5,16 +5,24 @@ rate (one fraction per forecast year) with a spread and an optional floor. Missi
 a null amortisation means the facility is not repaid, and every other term is required by its form.
 """
 
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, localcontext
-from typing import Annotated, Literal
+from operator import itemgetter
+from typing import Annotated, Literal, TypedDict, Unpack
 
 from pydantic import Field, model_validator
 
 from deploy_vii.contracts import Contract
 from deploy_workflow.owners import cp2g
+from deploy_workflow.valuation_engine import (
+    SCHEMA_VERSION,
+    ForecastPeriodDto,
+    ForecastRunwayDto,
+    IntraperiodLiquidityEventDto,
+)
 
 PERCENT_PATTERN = r"^[0-9]{1,2}(\.[0-9]{1,4})?$"
 Percent = Annotated[str, Field(pattern=PERCENT_PATTERN)]
@@ -193,3 +201,176 @@ def schedule(facilities: Sequence[Facility], spans: Sequence[Span] | None = None
                 for year in range(maturity_year, 3):
                     removed[year] += undrawn
     return Schedule(tuple(rows), (removed[0], removed[1], removed[2]))
+
+
+class DatedRunwayInput(TypedDict):
+    issuer_id: str
+    run_folder: str
+    currency: str
+    unit: str
+    case_name: str
+    opening_cash: Decimal
+    quarterly_fcf: Sequence[tuple[date, Decimal]]
+    dated_capex: Sequence[tuple[date, Decimal]]
+    maturities: Sequence[tuple[date, Decimal]]
+    revolver_available: Decimal
+    revolver_rate: Decimal
+    minimum_cash: Decimal
+
+
+_DatedAmount = tuple[date, Decimal]
+_OutflowKind = Literal["capex", "maturity"]
+_DatedOutflow = tuple[date, _OutflowKind, Decimal]
+_ZERO = Decimal(0)
+_FOUR_PLACES = Decimal("0.0001")
+
+
+@dataclass
+class _RunwayBalance:
+    cash: Decimal
+    drawn: Decimal = _ZERO
+
+
+def _runway_4dp(value: Decimal) -> Decimal:
+    rounded = value.quantize(_FOUR_PLACES)
+    return rounded if rounded else rounded.copy_abs()
+
+
+def _outflow_description(case: DatedRunwayInput, totals: dict[_OutflowKind, Decimal]) -> str:
+    currency, unit = case["currency"], case["unit"]
+    labels = {"capex": "Capex outflow", "maturity": "Contractual maturity"}
+    return " and ".join(
+        f"{labels[kind]} of {currency} {_runway_4dp(amount)} {unit}"
+        for kind, amount in totals.items()
+    )
+
+
+def _draw_to_minimum(
+    case: DatedRunwayInput,
+    balance: _RunwayBalance,
+    dates: Span,
+    description: str,
+) -> tuple[Decimal, IntraperiodLiquidityEventDto]:
+    due, quarter_end = dates
+    minimum = case["minimum_cash"]
+    draw = minimum - balance.cash
+    balance.drawn += draw
+    balance.cash = minimum
+    headroom = case["revolver_available"] - balance.drawn
+    event = IntraperiodLiquidityEventDto(
+        event_date=due.isoformat(),
+        quarter_end_date=quarter_end.isoformat(),
+        description=description,
+        draw_amount=_runway_4dp(draw),
+        projected_available_liquidity=_runway_4dp(headroom),
+        breaches_minimum=headroom < 0,
+        minimum_liquidity_threshold=_runway_4dp(minimum),
+    )
+    return draw, event
+
+
+def _runway_period(
+    case: DatedRunwayInput,
+    balance: _RunwayBalance,
+    period: _DatedAmount,
+    days: int,
+    outflows: deque[_DatedOutflow],
+) -> tuple[ForecastPeriodDto, list[IntraperiodLiquidityEventDto]]:
+    quarter_end, fcf = period
+    minimum = case["minimum_cash"]
+    # The prior quarter's drawn balance accrues for the full period, new draws from their dates.
+    balance_days = balance.drawn * days
+    capex: Decimal | None = None
+    events: list[IntraperiodLiquidityEventDto] = []
+    while outflows and outflows[0][0] <= quarter_end:
+        due = outflows[0][0]
+        totals: dict[_OutflowKind, Decimal] = {}
+        while outflows and outflows[0][0] == due:
+            _, kind, amount = outflows.popleft()
+            totals[kind] = totals.get(kind, _ZERO) + amount
+        balance.cash -= sum(totals.values(), _ZERO)
+        if "capex" in totals:
+            capex = (capex or _ZERO) + totals["capex"]
+        if balance.cash < minimum:
+            draw, event = _draw_to_minimum(
+                case, balance, (due, quarter_end), _outflow_description(case, totals)
+            )
+            balance_days += draw * (quarter_end - due).days
+            events.append(event)
+
+    interest = balance_days * case["revolver_rate"] / 365
+    balance.cash = balance.cash + fcf - interest
+    if balance.cash < minimum:
+        _, event = _draw_to_minimum(
+            case,
+            balance,
+            (quarter_end, quarter_end),
+            "Quarter-end cash shortfall after FCF and revolver interest",
+        )
+        events.append(event)
+    repayment = min(balance.drawn, max(_ZERO, balance.cash - minimum))
+    balance.drawn -= repayment
+    balance.cash -= repayment
+    available = max(_ZERO, case["revolver_available"] - balance.drawn)
+    end_date = quarter_end.isoformat()
+    return (
+        ForecastPeriodDto(
+            period_label=end_date,
+            period_end_date=end_date,
+            ebitda=None,
+            cash_interest=_runway_4dp(interest),
+            cash_tax=None,
+            working_capital=None,
+            tax_wc_legacy=None,
+            capex=None if capex is None else _runway_4dp(capex),
+            fcf=_runway_4dp(fcf),
+            ending_cash=_runway_4dp(balance.cash),
+            revolver_drawn=_runway_4dp(balance.drawn),
+            revolver_available=_runway_4dp(available),
+            total_liquidity=_runway_4dp(balance.cash + available),
+            net_leverage=None,
+        ),
+        events,
+    )
+
+
+def dated_runway(**case: Unpack[DatedRunwayInput]) -> ForecastRunwayDto:
+    """Project dated outflows and quarter-end FCF from cash before the first dated outflow.
+
+    Draws are the funding required to meet minimum cash. A draw beyond the commitment marks a
+    funding shortfall on its date, and quarter-end undrawn capacity has a floor of zero.
+    """
+    quarters = sorted(case["quarterly_fcf"], key=itemgetter(0))
+    if len({end for end, _ in quarters}) != len(quarters):
+        raise ValueError("quarterly_fcf must have distinct quarter ends")
+
+    outflows: list[_DatedOutflow] = [(due, "capex", cost) for due, cost in case["dated_capex"]]
+    outflows.extend((due, "maturity", amount) for due, amount in case["maturities"])
+    pending = deque(sorted(outflows, key=itemgetter(0)))
+    balance = _RunwayBalance(case["opening_cash"])
+    periods: list[ForecastPeriodDto] = []
+    events: list[IntraperiodLiquidityEventDto] = []
+    previous_end: date | None = None
+    with localcontext(cp2g._RATIO):
+        for quarter in quarters:
+            quarter_end, _ = quarter
+            days = 0 if previous_end is None else (quarter_end - previous_end).days
+            period, draws = _runway_period(case, balance, quarter, days, pending)
+            periods.append(period)
+            events.extend(draws)
+            previous_end = quarter_end
+        minimum = _runway_4dp(case["minimum_cash"])
+
+    first_breach_date = next((event.event_date for event in events if event.breaches_minimum), None)
+    return ForecastRunwayDto(
+        schema_version=SCHEMA_VERSION,
+        issuer_id=case["issuer_id"],
+        run_folder=case["run_folder"],
+        currency=case["currency"],
+        unit=case["unit"],
+        case_name=case["case_name"],
+        periods=tuple(periods),
+        intraperiod_events=tuple(events),
+        minimum_liquidity=minimum,
+        first_breach_date=first_breach_date,
+    )

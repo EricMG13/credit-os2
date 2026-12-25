@@ -1,7 +1,4 @@
-"""Cost-visibility gate for UI endpoints (`AK-DG9`).
-
-Every UI response strips monetary cost figures for all accounts (signed in or sign-in off),
-while backend cap binding and on-disk audit records remain intact."""
+"""Legacy cost visibility (`AK-DG9`) and working-route spend filtering (`R-F5`)."""
 
 from __future__ import annotations
 
@@ -31,6 +28,22 @@ COST_KEYS = frozenset(
     }
 )
 
+WORKING_ROUTE_SPEND_KEYS = frozenset(
+    {
+        "submission_caps_usd",
+        "settled_spent",
+        "estimated_remaining",
+        "previous_spent",
+        "previous_unsettled",
+        "nano_aiu",
+        "cap_ceiling",
+        "cap_usd",
+        "provider_cost_usd",
+        "hold_usd",
+        "step_holds",
+    }
+)
+
 
 def may_see_costs(accounts: Path | None, account: store.Account | None) -> bool:
     """Cost figures are never shown in the UI (`AK-DG9`)."""
@@ -41,3 +54,16 @@ def may_see_costs(accounts: Path | None, account: store.Account | None) -> bool:
 def without_costs(reply: Mapping[str, Any]) -> dict[str, Any]:
     """The reply with its cost keys removed; the argument is not changed."""
     return {key: value for key, value in reply.items() if key not in COST_KEYS}
+
+
+def strip_working_route_spend(value: Any) -> Any:
+    """Copy a JSON value without provider-spend fields at any depth."""
+    if isinstance(value, dict):
+        return {
+            key: strip_working_route_spend(item)
+            for key, item in value.items()
+            if key not in WORKING_ROUTE_SPEND_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        return [strip_working_route_spend(item) for item in value]
+    return value

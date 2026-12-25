@@ -1,0 +1,145 @@
+import { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
+import { call, callStatus } from "./api";
+import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
+
+type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0];
+type LegacyEvidenceReply = Awaited<ReturnType<typeof iqEvidenceApi.checkSession>>;
+export type EvidenceReply = LegacyEvidenceReply & { dimensions?: EvidenceBreakdown["dimensions"] };
+
+export type SkillItem = {
+  id: string;
+  stage: number;
+  name: string;
+  blurb: string;
+  mode: "read" | "draft_run" | "files" | "plan";
+  topicScope: "one" | "many";
+  requiresEvidenceCheck: boolean;
+  viewFirstPoints: readonly string[];
+  available: boolean;
+  slice: number;
+  unavailableReason: string | null;
+};
+
+type TopicItem = { key: string; name: string; count?: number; label?: "public" | "private" };
+type TopicGroup = { status: "ready" | "unavailable"; items: readonly TopicItem[] };
+
+export type TopicsReply = {
+  issuers: readonly {
+    key: string;
+    name: string;
+    asOf: string | null;
+    hasRun: boolean;
+    runLabel?: "public" | "private" | null;
+    publicKey?: string | null;
+    ticker?: string | null;
+    aliases?: readonly string[];
+    badge?: string | null;
+  }[];
+  watchlists: readonly TopicItem[];
+  sectors: TopicGroup;
+  industries: TopicGroup;
+  markets: { available: boolean; reason: string | null; items: readonly TopicItem[] };
+};
+
+export function listSkills(o: {
+  stage?: number;
+  query?: string;
+  signal?: AbortSignal;
+}): Promise<{ skills: readonly SkillItem[] }> {
+  const q = new URLSearchParams();
+  if (o.stage !== undefined) q.set("stage", String(o.stage));
+  q.set("q", o.query ?? "");
+  return call(`/connected/iq/skills?${q.toString()}`, { signal: o.signal });
+}
+
+export function listTopics(query: string, signal?: AbortSignal): Promise<TopicsReply> {
+  return call(`/connected/iq/topics?q=${encodeURIComponent(query)}`, { signal });
+}
+
+export type ViewFirstPoint = "direction" | "call" | "order_of_names" | "what_would_change";
+type EvidenceOutcome = EvidenceReply["outcome"];
+export type ChainMode = "auto" | "guided" | "grill";
+export type ChainStepState =
+  "queued" | "running" | "needs_you" | "blocked" | "stopped" | "failed" | "ready";
+type ChainHead = {
+  planKey: string;
+  mode: ChainMode;
+  thesisVersionId: number | null;
+  evidenceOutcome: EvidenceOutcome;
+};
+type StepBase = { idx: number; skillId: string; dependsOn: readonly number[]; topicLabel?: string };
+export type ChainPlanReply = ChainHead & {
+  holdPercent: string | null;
+  fitsBudget: boolean;
+  steps: readonly (StepBase & { topicKey: string; stepHoldPercent: string | null })[];
+};
+export type ChainReply = ChainHead & {
+  id: string;
+  sessionId: string;
+  state: ChainStepState;
+  rev: number;
+  steps: readonly (StepBase & { topicKey: string | null; state: ChainStepState })[];
+  thesisDrift?: { pinnedN: number; latestN: number; stale: boolean; label: string | null };
+};
+export type RunDraftReply = {
+  id: string;
+  sessionId: string;
+  issuerKey?: string;
+  issuerName: string;
+  purpose: string;
+  label: "public" | "private" | null;
+  state: "draft" | "queued" | "running" | "stopped" | "ready";
+  deepLink: string;
+};
+export type AuthorizedRunDraft = Pick<RunDraftReply, "id" | "issuerName" | "purpose"> & {
+  issuerKey: string;
+  label: "public" | "private";
+  state: "draft" | "queued";
+};
+type ChainReq = {
+  skills: readonly string[];
+  topics: readonly string[];
+  mode: ChainMode;
+  thesisVersionId?: number;
+  evidenceOutcome?: EvidenceOutcome;
+};
+const u = (id: string, sub: string) => `/connected/iq/sessions/${encodeURIComponent(id)}/${sub}`;
+const hdr = { "Content-Type": "application/json" };
+const post = <T>(p: string, b: unknown): Promise<T> =>
+  call(p, { method: "POST", headers: hdr, body: JSON.stringify(b) });
+export function checkEvidence(s: string, query: EvidenceQuery): Promise<EvidenceReply> {
+  const { issuerKey, ...dimensions } = query;
+  return Object.values<string | undefined>(dimensions).some((value) => value !== undefined)
+    ? iqEvidenceApi.check(query)
+    : post<EvidenceReply>(u(s, "evidence-check"), { issuerKey });
+}
+type VfReq = { point: ViewFirstPoint; text: string; chainId?: string; thesisVersionId?: number };
+export const recordViewFirst = (s: string, b: VfReq) =>
+  post<{ id: number; point: ViewFirstPoint }>(u(s, "view-first"), b);
+export const planChain = (s: string, b: ChainReq) => post<ChainPlanReply>(u(s, "chains/plan"), b);
+export const startChain = (s: string, b: ChainReq & { acceptPrivate?: boolean }) =>
+  callStatus<ChainReply>(u(s, "chains"), { method: "POST", headers: hdr, body: JSON.stringify(b) });
+export const listChains = (s: string, signal?: AbortSignal) =>
+  call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
+type ContReq = {
+  rev: number;
+  confirmStepIdx?: number;
+  acceptPrivate?: boolean;
+  stepPrompt?: string;
+  acknowledgePrivateWarning?: boolean;
+};
+type ContinueChainReply = { status: string; chain: ChainReply; messageId?: number | null };
+export const continueChain = (s: string, c: string, b: ContReq) =>
+  post<ContinueChainReply>(u(s, `chains/${encodeURIComponent(c)}/continue`), b);
+export const createRunDraft = (s: string, b: { issuerKey: string; purpose: string }) =>
+  post<RunDraftReply>(u(s, "run-drafts"), b);
+export const listRunDrafts = (s: string, signal?: AbortSignal) =>
+  call<{ drafts: RunDraftReply[] }>(u(s, "run-drafts"), { signal });
+export async function getRunDraft(
+  draftId: string,
+  signal?: AbortSignal,
+): Promise<AuthorizedRunDraft> {
+  return call<AuthorizedRunDraft>(`/connected/iq/run-drafts/${encodeURIComponent(draftId)}`, {
+    signal,
+  });
+}

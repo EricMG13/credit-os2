@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type SetStateAction,
 } from "react";
@@ -14,6 +15,7 @@ import { DataTable, type DataTableColumn } from "@/components/application/table/
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { Expanding } from "@/components/kit/Expanding";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
+import { TextLink } from "@/pages/run/TextLink";
 import { postJson, request } from "./api";
 import { errorText, useResource } from "./useResource";
 
@@ -1279,20 +1281,44 @@ function MarketForm({ initial }: { initial: Status }) {
   );
 }
 
-export function MarketFileSettings() {
+function subscribeMarketFragment(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => {
+    window.removeEventListener("hashchange", listener);
+  };
+}
+
+const hasMarketFragment = () => window.location.hash === "#market-file";
+
+export function MarketFileSettings({ embedded = false }: { embedded?: boolean }) {
   const { value, error, retry } = useResource(read);
+  const legacyFragment = useSyncExternalStore(subscribeMarketFragment, hasMarketFragment);
+  const showNotice = legacyFragment && !embedded;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const Heading = embedded ? "h3" : "h2";
   useEffect(() => {
-    if (window.location.hash === "#market-file")
-      document.getElementById("market-file")?.scrollIntoView();
-  }, []);
+    if (showNotice) heading.current?.scrollIntoView();
+  }, [showNotice]);
   return (
     <section
       aria-labelledby="market-file"
       className="grid min-w-0 gap-4 rounded-ds-lg border border-border-hairline bg-surface-card p-[var(--cs-pad-card)]"
     >
-      <h2 id="market-file" className="scroll-mt-16 font-display text-h3 text-text-primary">
+      <Heading
+        ref={heading}
+        id="market-file"
+        className="scroll-mt-16 font-display text-h3 text-text-primary"
+      >
         Market file
-      </h2>
+      </Heading>
+      {showNotice ? (
+        <p className="max-w-[74ch] text-small text-text-secondary">
+          Market file settings are also available in Admin.{" "}
+          <TextLink href="/admin/data" className="min-h-8">
+            Open Data and sources
+          </TextLink>
+        </p>
+      ) : null}
       {value ? (
         <MarketForm initial={value} />
       ) : !error ? (

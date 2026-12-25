@@ -1,4 +1,4 @@
-// S2 answer key T9b (G-9): Overview's Confidence cell draws the ring gauge, not the 0-100 bar.
+// S2 answer key T9b (G-9), with the historical score in a pill under R-VAL.
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot } from "../../publishedReport";
@@ -95,7 +95,7 @@ function tile(lead: OutputEntry, others: OutputEntry[] = []) {
   return screen.getByRole("region", { name: "Confidence" });
 }
 
-it("draws a ring with the score inside, in the band's colour, and no bar or scale", () => {
+it("shows the archived score in the band's colour with no ring, bar or scale", () => {
   const lead = entry("CP-2", [text("Bottom line", "The view.")], {
     confidence: { value: 53, band: "Low" },
   });
@@ -109,8 +109,10 @@ it("draws a ring with the score inside, in the band's colour, and no bar or scal
   expect(meter).toHaveAttribute("aria-valuemax", "100");
   const gauge = region.querySelector("[data-gauge]");
   expect(gauge).toHaveTextContent("53");
-  expect(region.querySelector("[data-gauge] svg [data-arc]")).toHaveClass("stroke-pastel-red-ink");
+  expect(gauge?.querySelector("svg")).toBeNull();
+  expect(gauge).toHaveClass("text-pastel-red-ink");
   expect(within(region).getByText("Low")).toBeVisible();
+  expect(within(region).getByText("Legacy Archive")).toBeVisible();
   expect(within(region).getByText("Fundamental credit")).toBeVisible();
   expect(within(region).getByText("Security selection 56 · Low")).toBeVisible();
   expect(within(region).queryByText("100")).toBeNull();
@@ -136,13 +138,13 @@ it("U17-01 links each written confidence score to its own inputs", () => {
   );
 
   const confidence = within(tile(credit, [selection]));
-  const ring = confidence.getByRole("meter");
-  expect(ring).toHaveAttribute("aria-valuenow", "53");
+  const pill = confidence.getByRole("meter");
+  expect(pill).toHaveAttribute("aria-valuenow", "53");
   const second = confidence.getByText("Security selection 56 · Low", { exact: true });
   const primarySource = confidence.getByRole("link", { name: "Source for the confidence score" });
   const primaryHref = `/report/run-1#evidence/CP-2-1~${"a".repeat(64)}-32`;
   expect(primarySource).toHaveAttribute("href", primaryHref);
-  expect(primarySource.closest("[data-trace-item]")).toContainElement(ring);
+  expect(primarySource.closest("[data-trace-item]")).toContainElement(pill);
   expect(primarySource.closest("[data-trace-item]")).not.toContainElement(second);
 
   const secondaryHref = `/report/run-1#evidence/CP-3-1~${"b".repeat(64)}-72`;
@@ -152,7 +154,7 @@ it("U17-01 links each written confidence score to its own inputs", () => {
   expect(secondarySource).toBeVisible();
   expect(secondarySource).toHaveAccessibleName();
   expect(secondarySource?.closest("[data-trace-item]")).toContainElement(second);
-  expect(secondarySource?.closest("[data-trace-item]")).not.toContainElement(ring);
+  expect(secondarySource?.closest("[data-trace-item]")).not.toContainElement(pill);
 });
 
 it("colours a high band green and shows no second line when no second module exists", () => {
@@ -160,9 +162,7 @@ it("colours a high band green and shows no second line when no second module exi
     confidence: { value: 89, band: "High" },
   });
   const region = tile(lead);
-  expect(region.querySelector("[data-gauge] svg [data-arc]")).toHaveClass(
-    "stroke-pastel-green-ink",
-  );
+  expect(within(region).getByRole("meter")).toHaveClass("text-pastel-green-ink");
   expect(within(region).queryByText(/Security selection/)).toBeNull();
 });
 
@@ -188,4 +188,86 @@ it("says so, and draws no gauge, when the lead has no score", () => {
     within(region).getByText("No confidence score was recorded for this credit view."),
   ).toBeVisible();
   expect(region.querySelector("[data-gauge]")).toBeNull();
+});
+
+const creditScore = {
+  composite_score: "3.00",
+  scored_count: 12,
+  liquidity_scored: true,
+  maturity_scored: true,
+};
+const loanId = "5y 1L loan";
+const bondId = "5y senior unsecured bond";
+const tranches = [
+  {
+    instrument_id: loanId,
+    uncapped_call: "Hold to Buy",
+    mandate_adjusted_call: "Hold",
+    mandate_cap_reason: "Mandate limits the call to Hold",
+    indicative_badge: "Indicative (Talk)",
+    credit_score: {
+      ...creditScore,
+      status: "Provisional",
+      scored_count: 9,
+      maturity_scored: false,
+      missing_core_factors: ["Maturity profile"],
+    },
+    valuation: { instrument_id: loanId, valuation_band: "Fair" },
+  },
+  {
+    instrument_id: bondId,
+    uncapped_call: "Withheld",
+    indicative_badge: "Indicative (n=4, Talk)",
+    provisional: true,
+    credit_score: { ...creditScore, status: "Full" },
+    valuation: { instrument_id: bondId, valuation_band: "Withheld", withheld_reason: "No spread" },
+  },
+] satisfies NonNullable<PublishedRun["tranche_proposals"]>;
+
+function trancheCall(overrides: Partial<PublishedRun> = {}) {
+  const lead = entry("CP-2", [text("Bottom line", "The view.")]);
+  const scored = { ...on(lead), tranche_proposals: tranches, ...overrides };
+  render(<CallRow snapshot={snapshot} run={scored} view={view([lead], lead)} />);
+  return within(screen.getByRole("region", { name: "The call" }));
+}
+
+it("renders each published tranche with its qualifications and mandate treatment", () => {
+  const call = trancheCall();
+  const [loanRow, bondRow] = call.getAllByRole("listitem");
+  if (!loanRow || !bondRow) throw new Error("Expected both published tranches");
+  expect(loanRow).toHaveTextContent("5y 1L loan");
+  expect(within(loanRow).getByText("Indicative (Talk)")).toBeVisible();
+  expect(within(loanRow).getByText("Uncapped call")).toBeVisible();
+  expect(within(loanRow).getByText("Hold to Buy")).toBeVisible();
+  expect(within(loanRow).getByText("Mandate-adjusted call")).toBeVisible();
+  expect(within(loanRow).getByText("Hold", { exact: true })).toBeVisible();
+  expect(within(loanRow).getByText("Mandate cap: Mandate limits the call to Hold")).toBeVisible();
+  expect(within(loanRow).getByText("Unscored core factors: Maturity profile")).toBeVisible();
+  expect(within(loanRow).getByText("Provisional credit score · 3.00")).toBeVisible();
+  expect(bondRow).toHaveTextContent("5y senior unsecured bond");
+  expect(within(bondRow).getByText("Indicative (n=4, Talk)")).toBeVisible();
+  expect(within(bondRow).getByText("Withheld")).toBeVisible();
+  expect(within(bondRow).getByText("Valuation withheld: No spread")).toBeVisible();
+  expect(within(bondRow).getByText("Provisional")).toBeVisible();
+  expect(within(bondRow).queryByText(/Provisional credit score/)).toBeNull();
+});
+
+it("hides tranche proposals when publication is unverified", () => {
+  const call = trancheCall({ publicationVerified: false });
+  expect(call.queryByRole("list", { name: "Tranche proposals" })).toBeNull();
+});
+
+it("hides tranche proposals when instrument preference is withheld", () => {
+  const call = trancheCall({
+    actionTreatment: {
+      "CP-3": {
+        output: "CP-3-1",
+        sha256: "a".repeat(64),
+        state: "withheld",
+        scope: "instrument",
+        reason: "Awaiting final terms",
+      },
+    },
+  });
+  expect(call.queryByRole("list", { name: "Tranche proposals" })).toBeNull();
 });

@@ -39,6 +39,9 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+# pypdf 7.2.0 apply_legacy_configuration compares JBIG2DEC_BINARY with the default lookup.
+# Import both under the same PATH before a test can change it and trigger a mismatch.
+import pypdf.filters  # noqa: F401
 import pytest
 from signal_guard import LIVE_ATTEMPTS, NETWORK_ATTEMPTS, imports_guarded
 

@@ -1,22 +1,21 @@
 """CP-4 legal covenant interpreter (task 8.2): one live step, `legal_covenants`.
 
 Decision 0008 MC-1, as for CP-1A: the model returns a `CovenantInterpretationSubmission`,
-judgments and verbatim quotes only. It reads the executed and filed sources of the pack (CP-0's
-authority classes, coordinator ruling 1) and judges what each clause permits and prohibits; it
-supplies no hash, no id Python can assign, no computed amount and no compliance verdict.
-`validate_covenant_interpretation` holds it to the CP-0 citation rules (restricted to executed or
-filed sources), the run-text rule (figures only as `{ref|unit}` references to the CP-1 figures
-offered in CONTEXT), the bound T4.18 facility ids, the prohibited conclusions and the rule that
-each stated threshold value is the number Python parses out of its own quote (ruling 2).
+judgments and verbatim quotes only. It reads the eligible legal sources from CP-0's authority
+classes and interprets the quoted clauses. It supplies no hash, computed amount or compliance
+verdict. `validate_covenant_interpretation` holds it to the CP-0 citation rules, the run-text
+rule (figures only as `{ref|unit}` references to the CP-1 figures offered in CONTEXT), the bound
+T4.18 facility ids, the prohibited conclusions and the rule that each stated threshold value
+is the number Python parses out of its own quote (ruling 2).
 
 Python then owns every number: headroom is `headroom(threshold, comparison, metric)` over the
 parsed threshold and the CP-1 metric the row names, only when CP-1 is bound unblocked, the
 threshold is a ratio or percentage, the metric's unit matches and the model judged the covenant
-definition the same as CP-1's; otherwise the cell is "not calculable" with its reason, never
-zero (`docs/frontend-direction-c.md`). Basket capacity amounts are not computed in M8 and are
-shown as unsettled. A blocked CP-1 (decision 0007: the `CP-1 -> CP-4` edge is `restricted`)
-reaches CP-4 as an input with status `blocked`: the step still runs, every headroom is not
-calculable and the journal settles CP-4 `restricted` with the inherited limitation.
+definition the same as CP-1's. A covenant relying on summary terms, or missing any of these
+conditions, has "not calculable" headroom with its reason (`docs/frontend-direction-c.md`).
+Basket capacity amounts are shown as unsettled in M8. A blocked CP-1 reaches CP-4 as an input
+with status `blocked` (decision 0007). The step still runs, every headroom is not calculable,
+and the journal settles CP-4 `restricted` with the inherited limitation.
 
 The 31 r14 table ids are composed minimally from the rows (ruling 4). The r14 CP-4 SKILL.md and
 its column definitions are not in this repository, so each id's title and columns are Deploy
@@ -72,6 +71,7 @@ from deploy_vii.execution import Attempt, Execution, Qualification, StepValidati
 from deploy_vii.preparation import PreparedPack
 from deploy_vii.quotes import needles, normalise, quoted_whole, readings
 from deploy_vii.readiness import (
+    LEGAL_AUTHORITIES,
     absence_issues,
     citation_issues,
     extraction_coverage,
@@ -90,14 +90,14 @@ CP0 = "CP-0"
 CP1 = "CP-1"
 PACK_INPUT = "prepared-pack"
 SUBMISSION_INPUT = "covenant-interpretation-submission"
-# Ruling 1 and B7: the step cites only the sources CP-0 classes as executed, filed or draft. A
-# draft source reaches the CP-0 head only when its readiness review admitted it for a context that
-# declares draft legal documents, so this module reads no context.
-LEGAL_AUTHORITIES = frozenset({"executed", "filed", "draft"})
 # Stated once on the module whenever any legal source is a draft (frozen: the Phase 5 oracle).
 DRAFT_LIMITATION = (
     "One or more legal documents in this run are drafts, not executed or filed instruments; "
     "their covenant terms may change before signing."
+)
+SUMMARY_TERMS_LIMITATION = (
+    "Provisional Terms may change before execution. They do not establish enforceable "
+    "covenant headroom."
 )
 # The CP-1 registers whose figures the step may reference: the KPI dashboard and the EBITDA bridge.
 FIGURE_TABLES = ("T4.10", "T4.17")
@@ -214,7 +214,7 @@ class Upstream:
     cp1_sha256: str
     cp1_status: InputStatus
     authority: Mapping[str, str]  # pack source id -> CP-0 authority class
-    legal_sources: tuple[str, ...]  # ready pack sources CP-0 classes executed, filed or draft
+    legal_sources: tuple[str, ...]  # ready pack sources with legal authority from CP-0
     facilities: Mapping[str, str | None]  # T4.18 facility id -> facility name
     facts: tuple[Fact, ...]  # the referencable CP-1 figures offered (none when CP-1 is blocked)
     rows: Mapping[tuple[str, str], str]  # (table, row) -> the CP-1 row label of an offered fact
@@ -223,6 +223,12 @@ class Upstream:
     @property
     def blocked(self) -> bool:
         return self.cp1_status == "blocked"
+
+    @property
+    def has_summary_terms(self) -> bool:
+        return any(
+            self.authority.get(source_id) == "summary_terms" for source_id in self.legal_sources
+        )
 
 
 def cp4_upstream(pack: PreparedPack, cp0: Module, cp1: Module) -> Upstream:
@@ -566,16 +572,15 @@ def _row_issues(path: str, row: BaseModel, upstream: Upstream) -> list[str]:
     """Evidence rules of one row: what each kind of row quotes, from which sources."""
     issues: list[str] = []
     legal = set(upstream.legal_sources)
-    # Fix round 1: fail closed. A source is citable only when CP-0 classes it executed, filed or
-    # draft and the pack holds it ready; no T3 authority row is no authority, never a pass.
-    for source_id in dict.fromkeys(quote.source_id for quote in _quotes(row)):
+    quotes = _quotes(row)
+    # The pack must hold the source ready and CP-0 must record its legal authority in T3.
+    for source_id in dict.fromkeys(quote.source_id for quote in quotes):
         if source_id not in legal:
             issues.append(
                 f"{path}: {source_id} is not an executed, filed or, on a draft-documents run, "
                 f"draft source (CP-0 authority {upstream.authority.get(source_id, 'none')}, or "
                 "the source is not ready)"
             )
-    quotes = _quotes(row)
     if isinstance(row, LegalDocument):
         if row.source_id not in legal:
             issues.append(
@@ -1234,6 +1239,8 @@ def _test(row: Covenant, upstream: Upstream) -> _Test:
     reason: str | None = None
     if upstream.blocked:
         reason = CP1_BLOCKED
+    elif any(upstream.authority.get(quote.source_id) == "summary_terms" for quote in row.citations):
+        reason = "The covenant relies on provisional summary terms"
     elif row.threshold_unit == NOT_STATED:
         reason = "The documents state no threshold"
     elif row.threshold_unit == "other":
@@ -1770,6 +1777,8 @@ def covenant_interpretation(
         out.limitations.append(CP1_BLOCKED)
     if any(upstream.authority.get(s) == "draft" for s in upstream.legal_sources):
         out.limitations.append(DRAFT_LIMITATION)
+    if upstream.has_summary_terms:
+        out.limitations.append(SUMMARY_TERMS_LIMITATION)
     _document_tables(submission, upstream, out)
     _covenant_tables(submission, upstream, out)
     _judgment_tables(submission, out)
@@ -1891,10 +1900,21 @@ def _facts_note(upstream: Upstream) -> str:
 
 
 def context_block(pack: PreparedPack, upstream: Upstream) -> dict[str, object]:
-    """What the `legal_covenants` CONTEXT block adds to the pack facts: the citable (executed, filed
-    or draft) sources, the CP-1 status and the gaps it carries, the T4.18 facility list and the CP-1
+    """What the `legal_covenants` CONTEXT block adds to the pack facts: the citable legal
+    sources, the CP-1 status and the gaps it carries, the T4.18 facility list and the CP-1
     figures a reference or a test may name, or the statement that none is offered."""
     names = {source.source_id: source for source in pack.sources}
+    headroom_note = (
+        "Python computes every headroom from the quoted threshold and the CP-1 metric; "
+        "where an operand is missing it writes not calculable, never zero. State no "
+        "compliance and no headroom in any text."
+    )
+    if upstream.has_summary_terms:
+        headroom_note = (
+            f"{SUMMARY_TERMS_LIMITATION} Treat their quoted covenants as provisional. "
+            "Python computes headroom for eligible covenants from the quoted threshold and "
+            "the CP-1 metric. State no compliance or headroom in any text."
+        )
     return {
         "legal_sources": [
             {
@@ -1929,9 +1949,5 @@ def context_block(pack: PreparedPack, upstream: Upstream) -> dict[str, object]:
             for fact in upstream.facts
         ],
         "cp1_facts_note": _facts_note(upstream),
-        "headroom_note": (
-            "Python computes every headroom from the quoted threshold and the CP-1 metric; "
-            "where an operand is missing it writes not calculable, never zero. State no "
-            "compliance and no headroom in any text."
-        ),
+        "headroom_note": headroom_note,
     }

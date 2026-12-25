@@ -1,4 +1,13 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Alert, Callout } from "@/components/alert/Alert";
@@ -10,7 +19,7 @@ import { useCanStart } from "./startAction";
 import { getLibraryIndex } from "./publishedReport";
 import { isUnreachable } from "./useResource";
 import { groupIssuers, libraryChoices } from "./libraryRows/group";
-import { filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
+import { analystChoice, filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
 import { libraryDesk, libraryTableRows, type LibraryReply } from "./libraryTable/adapter";
 import { IssuerPinButton, type LibraryCellRender } from "./libraryTable/columns";
 import { EvidenceHubTab } from "./libraryTable/EvidenceHubTab";
@@ -21,10 +30,20 @@ import {
   libraryFilterChoices,
   NO_LIBRARY_FILTERS,
   type LibraryFilters,
+  type LibraryTableRow,
 } from "./libraryTable/model";
 import { libraryQuickItems } from "./libraryTable/quickItems";
 import { withSearchText } from "./libraryTable/searchText";
 import { usePinnedIssuers } from "./usePinnedIssuers";
+import { AnalystMark } from "./iq/AnalystMark";
+import { getMarks, useIqInputs, type MarksReply } from "./iq/api";
+import type { PublishedItem } from "./library/PublishedShelf";
+import type { IssuerGroup } from "./libraryRows/group";
+import { retryableLazy, TabLoadBoundary } from "./retryableLazy";
+
+const shelfChunk = retryableLazy(() => import("./library/PublishedShelf"));
+
+type LibraryWithPublications = LibraryReply & { publishedItems?: readonly PublishedItem[] };
 
 type LibraryTab = "issuers" | "evidence";
 const tabFromAddress = (): LibraryTab =>
@@ -55,7 +74,7 @@ const PROBLEMS = {
 
 /** The library index, asked for again by `retry`; a failure stays on screen until the next answer. */
 function useLibrary(enabled: boolean) {
-  const [value, setValue] = useState<LibraryReply | null>();
+  const [value, setValue] = useState<LibraryWithPublications | null>();
   const [problem, setProblem] = useState<Problem>();
   const [attempts, setAttempts] = useState(0);
   const [retrying, setRetrying] = useState(false);
@@ -126,6 +145,61 @@ const scopeChoice = (value: string, label: string, keys: string[]) => ({ value, 
 const SCOPE_FIELDS = ["portfolio", "watchlist"] as const;
 type Scopes = Record<(typeof SCOPE_FIELDS)[number], ReturnType<typeof scopeChoice>[]>;
 
+/** The analyst marks, read once while analyst inputs are on; a failure is logged. */
+function useMarks(enabled: boolean) {
+  const [marks, setMarks] = useState<MarksReply>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    getMarks(controller.signal).then(
+      (reply) => {
+        if (controller.signal.aborted) return;
+        setMarks(reply);
+        setFailed(false);
+      },
+      (failure: unknown) => {
+        if (controller.signal.aborted) return;
+        console.error("Could not load the analyst marks", failure);
+        setFailed(true);
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [enabled, attempt]);
+  const retryMarks = useCallback(() => {
+    setFailed(false);
+    setAttempt((count) => count + 1);
+  }, []);
+  return {
+    marks: enabled ? marks : undefined,
+    marksFailed: enabled && failed,
+    retryMarks,
+  };
+}
+
+const ANALYST_CHOICES = [
+  { value: "has", label: "Has analyst view" },
+  { value: "needs", label: "Needs analyst view" },
+];
+
+/** A row's issuer projection: the mark of the latest run of the run the row draws (PD-6). */
+function issuerMarkOf(marks: MarksReply, drawn: string | undefined) {
+  const latest = drawn === undefined ? undefined : marks.runs[drawn]?.latestRun;
+  return latest === undefined ? undefined : marks.issuers[latest];
+}
+
+function byAnalystView(
+  rows: readonly LibraryTableRow[],
+  view: NonNullable<LibraryFilters["analystView"]>,
+  marks: MarksReply,
+  groupOf: ReadonlyMap<string, IssuerGroup>,
+) {
+  return rows.filter((row) => issuerMarkOf(marks, groupOf.get(row.id)?.newest.id)?.[view]);
+}
+
 function activeSummary(filters: LibraryFilters, total: number, scope: Scopes) {
   const labels = SCOPE_FIELDS.filter((key) => filters[key]).map(
     (key) =>
@@ -138,6 +212,7 @@ function activeSummary(filters: LibraryFilters, total: number, scope: Scopes) {
     filters.pathway ? `pathway ${filters.pathway}` : "",
     filters.rating ? `rating ${filters.rating}` : "",
     filters.period ? `period ${filters.period}` : "",
+    ANALYST_CHOICES.find((choice) => choice.value === filters.analystView)?.label ?? "",
     ...labels,
   ].filter(Boolean);
   return parts.length
@@ -188,6 +263,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       ) : null,
     [isPinned, pending, toggle],
   );
+  const { marks, marksFailed, retryMarks } = useMarks(useIqInputs() === true);
   const groups = useMemo(() => groupIssuers(index), [index]);
   // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
   // the other filters' choices, and the pathway options, come from every run; the period choices
@@ -217,12 +293,17 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       watchlist: (hideScopes ? [] : (watchlists ?? [])).map((w) =>
         scopeChoice(w.id, w.name, w.issuerKeys ?? (w.kind === "issuers" ? w.items : [])),
       ),
+      analystView: marks ? ANALYST_CHOICES : [],
     }),
-    [allRows, drawnRows, index, hideScopes, watchlists],
+    [allRows, drawnRows, index, hideScopes, watchlists, marks],
   );
-  const { query, sectorL1, sectorL2, rating, period, portfolio, watchlist } = filters;
+  const { query, sectorL1, sectorL2, rating, period, portfolio, watchlist, analystView } = filters;
   const deferredQuery = useDeferredValue(query);
-  const effectiveFilters = hideScopes ? { ...filters, portfolio: null, watchlist: null } : filters;
+  const effectiveFilters = {
+    ...filters,
+    ...(hideScopes ? { portfolio: null, watchlist: null } : {}),
+    analystView: marks ? analystView : null,
+  };
   const rows = useMemo(() => {
     const base = filterLibraryRows(drawnRows, {
       query: deferredQuery,
@@ -233,18 +314,20 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
       period,
       portfolio,
       watchlist,
+      analystView,
     });
-    if (hideScopes) return base;
+    const viewed = marks && analystView ? byAnalystView(base, analystView, marks, groupOf) : base;
+    if (hideScopes) return viewed;
     const scopeValues = { portfolio, watchlist };
     const selected = SCOPE_FIELDS.flatMap((field) => {
       const value = scopeValues[field];
       return value ? [new Set(choices[field].find((option) => option.value === value)?.keys)] : [];
     });
     return selected.length
-      ? base.filter(
+      ? viewed.filter(
           ({ coverageKey }) => coverageKey && selected.every((keys) => keys.has(coverageKey)),
         )
-      : base;
+      : viewed;
   }, [
     drawnRows,
     deferredQuery,
@@ -254,9 +337,22 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
     period,
     portfolio,
     watchlist,
+    analystView,
     hideScopes,
     choices,
+    marks,
+    groupOf,
   ]);
+  const renderMark = useMemo<LibraryCellRender["mark"]>(
+    () =>
+      marks
+        ? (folder, place) => {
+            const mark = place === "line" ? marks.runs[folder] : issuerMarkOf(marks, folder);
+            return mark ? <AnalystMark mark={mark} /> : null;
+          }
+        : undefined,
+    [marks],
+  );
   useRegisterQuickItems(useMemo(() => libraryQuickItems(groups), [groups]));
 
   const hasFilters = JSON.stringify(effectiveFilters) !== JSON.stringify(NO_LIBRARY_FILTERS);
@@ -286,13 +382,31 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
           }
         />
       )}
+      {marksFailed && (
+        <Alert
+          tone="warning"
+          title="Analyst marks could not be loaded."
+          action={
+            <Button size="sm" color="secondary" onPress={retryMarks}>
+              Retry
+            </Button>
+          }
+        >
+          {filters.analystView
+            ? "The analyst-view filter cannot be applied until marks load."
+            : "Analyst marks and the analyst-view filter are unavailable until marks load."}
+        </Alert>
+      )}
       <LibraryFilterBar
         choices={choices}
         fields={LIBRARY_FIELDS}
         filters={effectiveFilters}
         searchRef={search}
         onChange={(change) => {
-          setFilters((previous) => ({ ...previous, ...change }));
+          setFilters((previous) => {
+            const next = { ...previous, ...change };
+            return { ...next, analystView: analystChoice(next.analystView) };
+          });
         }}
         onClear={hasFilters ? clear : undefined}
       />
@@ -315,6 +429,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
           completeness={index.completeness}
           signalState={index.signalState}
           pin={canPin ? renderPin : undefined}
+          mark={renderMark}
         />
       )}
     </div>
@@ -323,6 +438,8 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
 
 export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
   const [tab, setTab] = useState<LibraryTab>(tabFromAddress);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  const shelfId = useId();
   useEffect(() => {
     document.title = "Library — Credit OS";
     const onPopState = () => {
@@ -371,6 +488,41 @@ export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
           {value?.preview && <Callout title="Test preview">{value.preview.reason}</Callout>}
           {empty && <EmptyLibrary readOnly={!canStart} />}
           {value && !empty && <LibraryBody index={value} readOnly={readOnly} />}
+          {value?.publishedItems !== undefined && (
+            <div className="grid min-w-0 gap-2 border-t border-border-hairline pt-2">
+              <Button
+                size="sm"
+                color="secondary"
+                className="min-h-8 min-w-8 justify-self-start"
+                aria-expanded={shelfOpen}
+                aria-controls={shelfId}
+                onPress={() => {
+                  setShelfOpen((open) => !open);
+                }}
+              >
+                Published deliverables
+              </Button>
+              <div id={shelfId} hidden={!shelfOpen}>
+                {shelfOpen && (
+                  <TabLoadBoundary
+                    onRetry={() => {
+                      shelfChunk.reset();
+                    }}
+                  >
+                    <Suspense
+                      fallback={
+                        <p role="status" className="text-small text-text-small-strong">
+                          Loading published deliverables…
+                        </p>
+                      }
+                    >
+                      <shelfChunk.Loaded items={value.publishedItems} />
+                    </Suspense>
+                  </TabLoadBoundary>
+                )}
+              </div>
+            </div>
+          )}
         </section>
       </TabPanel>
     </Tabs>

@@ -25,6 +25,7 @@ from deploy_workflow.method_scripts import (
     _unfenced,
     register_table,
 )
+from deploy_workflow.platform_io import runtime_asset_path
 
 SCORECARD_ID = "T2.13"
 SCORECARD_TITLE = "Credit scorecard"
@@ -321,4 +322,5 @@ def rubric_table(document: str, heading: str = LEVEL_TEXT_SOURCE[1]) -> str:
 @cache
 def level_text() -> str:
     """The Risk Rubric table as the instructions carry it, read from `LEVEL_TEXT_SOURCE`."""
-    return rubric_table((ROOT / LEVEL_TEXT_SOURCE[0]).read_text(encoding="utf-8"))
+    source = runtime_asset_path(LEVEL_TEXT_SOURCE[0], root=ROOT)
+    return rubric_table(source.read_text(encoding="utf-8"))

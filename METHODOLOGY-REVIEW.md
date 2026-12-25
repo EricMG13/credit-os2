@@ -91,7 +91,7 @@ written rating, outlook and effective action date per current agency and rated s
 notch distance needs a separate explicit statement in the rating register. Financial metric
 headroom and differences between agencies keep their existing definitions in the handoff.
 
-**Recommendation methodology, 2026-11-25 (owner; `docs/rulings/2026-11-25-deliverables-and-recommendations.md`):**
+**Historical recommendation methodology, 2026-11-25 (owner; `docs/rulings/2026-11-25-deliverables-and-recommendations.md`):**
 an owner-supplied method, not selected from Deploy V or a later project, so it has no source
 revision. The selected methods already hold related scorecards and views, which stay as they are:
 CP-2's T2.7 financial profile scorecard (not written in this transport), CP-3's anchored 1–5 issuer scorecard (T3.3) and CP-6's
@@ -107,6 +107,52 @@ Adj. EBITDA is read from CP-1D, not re-derived. Scope: documentation only; CP-2'
 unchanged. The owner closed the two rubric gaps on 2026-11-25 ("fix"); the valuation band
 edges stay open in that document.
 Not verified: any of it in code or in a run; the rubric text against the owner's image.
+
+### R-VAL — Credit score and cohort valuation
+
+The owner selected this replacement for the shared cohort output in the Master Completion
+Specification, Revision 3 §2.3 (22 December 2026). The decision uses the existing CP-2
+[17-factor scorecard](src/deploy_workflow/cp2_scorecard.py) and approved 5×5 recommendation table.
+Its source is the owner's Revision 3 decision, with no predecessor method revision.
+[Active policy](docs/rulings/ACTIVE-POLICY.md#r-val--credit-score-and-valuation) · [Historical methodology](docs/methodology/portfolio-recommendation.md)
+
+- **Credit Score.** Take the equal-weight mean of scored factors and round exact halves toward
+  the weaker level. A scored Liquidity or Maturity profile of 5 sets a floor of 4. `Full` requires
+  at least 12 scored factors and both core factors. `Provisional` applies at any deal stage when
+  at least 8 factors are scored and either the count is below 12 or a core factor is absent. Apply
+  the floor to any scored core factor, name unscored core factors and badge any proposed call.
+  Below 8, the Credit Score is `Not Scored` and the call is withheld.
+- **Shared cohort.** Match currency, rating bucket (`IG`, `BB`, `B`, `CCC`), seniority bucket,
+  `asset_class` (`loan` or `bond`), spread measure and tenor band. Keep OAS (`oas`), Z-spread
+  (`z_spread`), loan margin (`loan_margin`) and discount margin (`discount_margin`) separate.
+  Exclude every subject-issuer tranche. Take one tranche per peer issuer by largest outstanding
+  face in USD, then nearest tenor to the subject, then ascending ISIN or FIGI. Use the median of
+  those representatives. Withhold at `n < 3`. At `n = 3` or `4`, show `Indicative (n=3)` or
+  `Indicative (n=4)` and permit a badged proposed call.
+- **Market inputs.** Use directly supplied bond OAS or Z-spread. Withhold absent bond spreads
+  pending an approved bond-price conversion method. For primary loan talk, require `tenor_years > 0`
+  or return `Withheld (Invalid Tenor)`. Calculate exact Decimal effective discount margin in bps
+  as `coupon_margin_bps + ((100 - price) / min(tenor_years, 3.0)) * 100`. Evaluate both the tight
+  spread at the high price and the wide spread at the low price. When the endpoints straddle
+  bands, evaluate the 5×5 table at both and show the resulting call range. Use `Indicative (Talk)`
+  for talk, or a combined badge such as `Indicative (n=4, Talk)` for a sparse cohort with talk.
+
+Apply the following inequalities to the unrounded difference `d = subject spread − cohort median`
+in basis points. Round only for display.
+
+| Difference | Valuation |
+| --- | --- |
+| `d > +100` | Very Cheap |
+| `+40 < d <= +100` | Cheap |
+| `-40 <= d <= +40` | Fair |
+| `-100 <= d < -40` | Rich |
+| `d < -100` | Very Rich |
+
+Keep `instrument_proposal()` for the existing portfolio calculation. The new
+`cohort_instrument_proposal()` returns the uncapped per-tranche valuation and proposed call.
+An explicit `apply_mandate_cap(proposal, mandate)` step can return the adjusted call, shown
+alongside the uncapped call. Delivery retains both the proposed label and the input provenance.
+Scope is the policy decision. Implementation and proof belong to the later `R-VAL` slices.
 
 **Presentation selection, 2026-11-11 (owner; `docs/rulings/2026-11-11-reader-and-issuer-report.md`):**
 the reader layer of `docs/reuse/selected-methods/CANON_SHARED.md` (its reader-facing research

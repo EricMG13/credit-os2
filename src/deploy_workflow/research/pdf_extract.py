@@ -153,7 +153,7 @@ def _map_result(
 
 def _cpu_limited(returncode: int, sigxcpu: int | None) -> bool:
     if _WINDOWS:
-        return returncode == pdf_windows.CPU_LIMIT_EXIT
+        return returncode in pdf_windows.CPU_LIMIT_EXITS
     return sigxcpu is not None and returncode in (-sigxcpu, 128 + sigxcpu)
 
 

@@ -89,6 +89,7 @@ describe("connected context loading", () => {
       caps: {},
       showCosts: false,
       profiles: {},
+      iqInputs: false,
     });
   });
 

@@ -6,6 +6,8 @@ import { periodLabel } from "@/utils/periodLabel";
 import { ArrowRight } from "@untitledui/icons";
 import type { ReactNode } from "react";
 import { moduleName } from "../api";
+import { SandboxControls } from "../forecast/SandboxControls";
+import type { SandboxControlsProps } from "../forecast/SandboxControls";
 import {
   blocked,
   evidencePath,
@@ -296,6 +298,7 @@ export function ForecastHeader({
   onSelect,
   basis,
   hasModel,
+  sandboxControls,
   caseFigure,
   children,
 }: {
@@ -308,6 +311,7 @@ export function ForecastHeader({
   onSelect: (name: string) => void;
   basis: { label: string; value: string }[];
   hasModel: boolean;
+  sandboxControls?: SandboxControlsProps;
   /** The selected case's cash proxy figure, drawn under the switch. */
   caseFigure?: ReactNode;
   children?: ReactNode;
@@ -362,6 +366,7 @@ export function ForecastHeader({
           {caseFigure}
         </div>
       </div>
+      {sandboxControls && <SandboxControls {...sandboxControls} />}
       <BottomLine
         view={view}
         handoff={handoff}

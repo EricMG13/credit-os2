@@ -36,6 +36,10 @@ LEGAL_DRAFT_MISSING = (
     "attachments.legal_documents: 'draft' documents are declared but no source is assessed "
     "draft; add a source gap naming legal_documents"
 )
+LEGAL_SUMMARY_TERMS_MISSING = (
+    "attachments.legal_documents: 'summary_terms' documents are declared but no source is "
+    "assessed summary_terms; add a source gap naming legal_documents"
+)
 # A gap names a declared source by its quoted id, as the issue text writes it (`<id>` is replaced
 # by the escaped id), or by the attachment field / `legal_documents` as a whole token. A bare
 # "bridge" or "portfolio" in unrelated prose names nothing (S02-A01).
@@ -58,15 +62,26 @@ def absent_issue(field: str, source_id: str) -> str:
 def _legal_issue(
     declared: str, review: ReadinessReview, ready: frozenset[str], gaps: tuple[str, ...]
 ) -> tuple[str, ...]:
-    """The legal rule: a declared `executed` or `draft` kind needs a ready source assessed so, or a
-    `source` gap naming legal_documents. `none` imposes nothing."""
+    """Require a ready legal source of the declared kind or a source gap naming legal_documents.
+
+    Filed sources satisfy `executed`. `none` imposes nothing.
+    """
     if declared == "none":
         return ()
-    wanted = ("executed", "filed") if declared == "executed" else ("draft",)
+    wanted: tuple[str, ...]
+    if declared == "executed":
+        wanted = ("executed", "filed")
+        missing = LEGAL_EXECUTED_MISSING
+    elif declared == "summary_terms":
+        wanted = ("summary_terms",)
+        missing = LEGAL_SUMMARY_TERMS_MISSING
+    else:
+        wanted = ("draft",)
+        missing = LEGAL_DRAFT_MISSING
     held = any(s.source_id in ready and s.authority in wanted for s in review.sources)
     if held or any(_names(LEGAL_GAP_WORD, text) for text in gaps):
         return ()
-    return (LEGAL_EXECUTED_MISSING if declared == "executed" else LEGAL_DRAFT_MISSING,)
+    return (missing,)
 
 
 def _issues(context: RunContext, review: ReadinessReview, ready: frozenset[str]) -> tuple[str, ...]:

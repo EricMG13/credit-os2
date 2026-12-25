@@ -3,6 +3,8 @@ import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { ConfidenceGauge } from "@/components/kit/ConfidenceGauge";
 import { StatusBadge } from "@/components/status/StatusBadge";
+import { TrancheProposalRows } from "@/components/TrancheProposalRows";
+import { LegacyArchiveBadge, TrustStrip } from "@/components/TrustStrip";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../../api";
 import {
@@ -13,6 +15,7 @@ import {
   evidenceToken,
   publishedRunForFolder,
   readerText,
+  trustStripOf,
   type OutputEntry,
 } from "../../publishedReport";
 import { moduleBottomLines, moduleState, type ReportView } from "../../reportView";
@@ -303,13 +306,17 @@ function Decisions({ run, decisions }: { run: RowProps["run"]; decisions: Action
 function SpecialistCall({
   run,
   specialist,
-}: Pick<RowProps, "run"> & { specialist: SpecialistOverview }) {
+  modelCaption,
+}: Pick<RowProps, "run"> & { specialist: SpecialistOverview; modelCaption: ReactNode }) {
   const { title, findings, restriction } = specialist;
   const trace = (owner: { id: string; sha256: string }, line: number) =>
     evidenceHref(run.folder, evidenceToken({ output: owner }, line));
   return (
     <div className="flex flex-col gap-6">
-      <h3 className="text-small font-medium text-text-small-strong">The call · {title}</h3>
+      <div className="flex flex-col gap-1">
+        <h3 className="text-small font-medium text-text-small-strong">The call · {title}</h3>
+        {modelCaption}
+      </div>
       {findings.map((finding, index) => {
         const name =
           index === 0
@@ -362,9 +369,37 @@ function SpecialistCall({
   );
 }
 
-type CallRowProps = RowProps & { retainedPreview?: boolean };
+const runEvidence = (
+  <PublishedSource href="#evidence" name="the run">
+    Open run evidence
+  </PublishedSource>
+);
 
-function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps) {
+export function TrancheCalls({
+  run,
+}: {
+  run: Pick<RowProps["run"], "publicationVerified" | "actionTreatment" | "tranche_proposals">;
+}) {
+  const proposals = run.tranche_proposals;
+  if (!run.publicationVerified || run.actionTreatment?.["CP-3"] || !proposals?.length) return null;
+
+  return (
+    <div className="grid gap-2 border-t border-border-hairline pt-3">
+      <Head trace={runEvidence}>Tranche proposals</Head>
+      <TrancheProposalRows proposals={proposals} />
+    </div>
+  );
+}
+
+type CallRowProps = RowProps & { retainedPreview?: boolean; hasDeskView?: boolean };
+
+function CallTile({
+  snapshot,
+  run,
+  view,
+  retainedPreview = false,
+  hasDeskView = false,
+}: CallRowProps) {
   const previewLead = retainedPreviewLead(view, run, retainedPreview);
   const lead = previewLead ?? view.lead;
   const callView = lead ? { ...view, lead } : view;
@@ -373,21 +408,30 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
   const [first, ...rest] = blocks;
   const key = publishedRunForFolder(snapshot.workspace.runs, run.folder)?.[0];
   const specialist = key === undefined ? null : reportSpecialistOverview(view, run, key);
+  const trancheCalls = <TrancheCalls run={run} />;
+  const modelCaption = hasDeskView ? (
+    <p className="text-caption text-text-small-strong">Model second opinion</p>
+  ) : null;
   if (specialist)
     return (
       <Tile span={8} label="The call" className="gap-7 self-start">
-        <SpecialistCall run={run} specialist={specialist} />
+        <SpecialistCall run={run} specialist={specialist} modelCaption={modelCaption} />
+        {trancheCalls}
         <RunFacts run={run} view={view} />
       </Tile>
     );
   if (!lead || !first)
     return (
       <Tile span={8} label="The call" className="gap-6 self-start">
-        <Head>The call</Head>
+        <div className="flex flex-col gap-1">
+          <Head>The call</Head>
+          {modelCaption}
+        </div>
         <GapNote>
           A verified credit view is unavailable for this run. Each module's findings are under
           Modules.
         </GapNote>
+        {trancheCalls}
         <Decisions run={run} decisions={decisions} />
         <RunFacts run={run} view={view} />
       </Tile>
@@ -404,18 +448,23 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
         )}
         <div className="flex flex-col gap-3">
           <div data-trace-item className="flex flex-col gap-3">
-            {/* One line names the tile and the passage, with the passage's trace at its right. */}
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-                <h3 className="text-small font-medium text-text-small-strong">The call · {name}</h3>
-                <span className="text-caption text-text-small-strong">{heading}</span>
+            <div className="flex flex-col gap-1">
+              {/* Keep the trace control beside the passage heading. */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <h3 className="text-small font-medium text-text-small-strong">
+                    The call · {name}
+                  </h3>
+                  <span className="text-caption text-text-small-strong">{heading}</span>
+                </div>
+                <Source
+                  run={run}
+                  entry={lead}
+                  line={first.line}
+                  name={`the ${heading.toLowerCase()}`}
+                />
               </div>
-              <Source
-                run={run}
-                entry={lead}
-                line={first.line}
-                name={`the ${heading.toLowerCase()}`}
-              />
+              {modelCaption}
             </div>
             <Sentence
               run={run}
@@ -428,6 +477,7 @@ function CallTile({ snapshot, run, view, retainedPreview = false }: CallRowProps
           </div>
           <Continuation run={run} entry={lead} rest={rest} of={heading.toLowerCase()} />
         </div>
+        {trancheCalls}
         <Decisions run={run} decisions={decisions} />
       </div>
       <RunFacts run={run} view={view} />
@@ -492,6 +542,15 @@ const scoreOf = (entry: OutputEntry | undefined) => {
 };
 
 function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
+  const trustStrip = trustStripOf(run);
+  if ("evidence" in trustStrip)
+    return (
+      <Tile span={12} label="Trust strip" className="gap-2">
+        <Head trace={runEvidence}>Trust strip</Head>
+        <TrustStrip key={run.folder} data={trustStrip} />
+      </Tile>
+    );
+
   const lead = view.lead;
   const score = scoreOf(lead);
   if (!lead || !score)
@@ -499,6 +558,7 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
       <Tile span={12} label="Confidence">
         <Head>Confidence</Head>
         <GapNote>No confidence score was recorded for this credit view.</GapNote>
+        <LegacyArchiveBadge />
       </Tile>
     );
   const selection = lead.output.module === "CP-3" ? undefined : entryOf(view, "CP-3");
@@ -521,7 +581,7 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
         >
           Confidence
         </Head>
-        <ConfidenceGauge value={score.value} band={score.band} />
+        <ConfidenceGauge value={score.value} band={score.band} legacy={trustStrip.legacy} />
         <p className="text-caption text-text-small-strong">
           {moduleName(lead.output.module, run.pathway)}
         </p>

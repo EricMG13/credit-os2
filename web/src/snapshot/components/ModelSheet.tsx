@@ -303,11 +303,16 @@ export function ModelSheet({
           <thead>
             <tr>
               {editable && (
-                <th scope="col" className={`${colNoHead} top-0 z-30 h-8 w-10 min-w-10`} />
+                <th
+                  scope="col"
+                  className={`${colNoHead} top-0 z-30 h-8 w-10 min-w-10 font-medium`}
+                />
               )}
               <th
                 scope="col"
-                className={`${colTitleHead}${editable ? " top-0 z-30" : ""} h-8 min-w-56`}
+                className={
+                  `${colTitleHead}${editable ? " top-0 z-30" : ""} ` + "h-8 min-w-56 font-medium"
+                }
               />
               {bands(periods).map((band, index) => (
                 <th
@@ -325,7 +330,10 @@ export function ModelSheet({
             </tr>
             <tr>
               {editable && (
-                <th scope="col" className={`${colNoHead} top-8 z-30 h-8 w-10 min-w-10`} />
+                <th
+                  scope="col"
+                  className={`${colNoHead} top-8 z-30 h-8 w-10 min-w-10 font-medium`}
+                />
               )}
               <th
                 scope="col"
@@ -342,7 +350,7 @@ export function ModelSheet({
                   scope="col"
                   className={
                     `${subStick}h-8 min-w-24 border-b border-l border-border-container ` +
-                    "bg-surface-card px-3 text-right"
+                    "bg-surface-card px-3 text-right font-medium"
                   }
                 >
                   {editable && (
@@ -525,27 +533,29 @@ function PrintModelSheet({
             ))}
             <thead>
               <tr>
-                <th />
+                <th className="font-medium" />
                 {groups.map(({ group, span }, bandIndex) => (
                   <th
                     key={bandIndex}
                     scope="colgroup"
                     colSpan={span}
-                    className={`border-l border-border-hairline ${GROUP_STYLE[group].tone}`}
+                    className={
+                      "border-l border-border-hairline font-medium " + GROUP_STYLE[group].tone
+                    }
                   >
                     {GROUP_STYLE[group].title}
                   </th>
                 ))}
               </tr>
               <tr>
-                <th scope="col" className="text-left">
+                <th scope="col" className="text-left font-medium">
                   Line item
                 </th>
                 {columns.map((period) => (
                   <th
                     key={period.id}
                     scope="col"
-                    className="border-l border-border-hairline text-right"
+                    className="border-l border-border-hairline text-right font-medium"
                   >
                     {period.compactLabel}
                   </th>

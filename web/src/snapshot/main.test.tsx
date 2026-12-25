@@ -1,6 +1,8 @@
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makePayload } from "./components/payload.fixture";
+import { DEFAULT_CASE_ASSUMPTIONS, setAllDriverDelta } from "./engines/modelEngine";
+import { SCENARIO_PRESETS, applyPresetToCase } from "./engines/scenarioEngine";
 
 const DATA = JSON.stringify(makePayload());
 
@@ -449,6 +451,7 @@ describe("standalone boot", () => {
       ebitda: "20",
       interest: "5",
       tax_wc: "3",
+      working_capital: null,
       cfo: "12",
       capex: "4",
       fcf: "8",
@@ -457,7 +460,7 @@ describe("standalone boot", () => {
       undrawn: "10",
       liquidity: "30",
       net_debt: "80",
-      drivers: {},
+      drivers: { working_capital_pct_revenue: "0.00" },
     });
     payload.model.forecastEngine = {
       ...payload.model.forecastEngine,
@@ -468,6 +471,40 @@ describe("standalone boot", () => {
   };
 
   const DATA_3Y = makeForecastData(3, 2);
+
+  it("reopens fixed Capex with the applied Capex surge available to clear", async () => {
+    const preset = SCENARIO_PRESETS.find((scenario) => scenario.id === "capex-surge");
+    if (preset === undefined) throw new Error("Capex surge is missing");
+    const absolute = { ...DEFAULT_CASE_ASSUMPTIONS, capexMode: "absolute" as const };
+    const fixed = setAllDriverDelta(absolute, "capexAmount", 10, 3);
+    const adjusted = setAllDriverDelta(fixed, "workingCapitalPct", 1, 3);
+    const base = applyPresetToCase(adjusted, preset.deltas, 3);
+    const previousUrl = window.location.href;
+    window.history.replaceState(null, "", "#model");
+    try {
+      const assumptions = { base, downside: DEFAULT_CASE_ASSUMPTIONS };
+      await boot(DATA_3Y, JSON.stringify({ schema: "credit-snapshot-analyst/1", assumptions }));
+      expect(document.querySelector("h1")?.textContent).toBe("Northbridge Energy");
+      const clear = document.querySelector('button[aria-label="Clear all — Capex % revenue"]');
+      expect(clear).not.toBeNull();
+      const workingCapital = document.querySelector<HTMLInputElement>(
+        'input[aria-label="Working capital — B1"]',
+      );
+      expect(workingCapital?.disabled).toBe(true);
+    } finally {
+      window.history.replaceState(null, "", previousUrl);
+    }
+  });
+
+  it("rejects a nonzero fixed Capex amount in percent mode", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fixed = setAllDriverDelta(DEFAULT_CASE_ASSUMPTIONS, "capexAmount", 10, 3);
+    const base = { ...fixed, capexMode: "percent" };
+    const assumptions = { base, downside: DEFAULT_CASE_ASSUMPTIONS };
+    await boot(DATA_3Y, JSON.stringify({ schema: "credit-snapshot-analyst/1", assumptions }));
+    const alert = document.querySelector('[role="alert"] p');
+    expect(alert?.textContent).toContain("inconsistent assumptions.base.capexMode");
+  });
 
   it.each([
     [

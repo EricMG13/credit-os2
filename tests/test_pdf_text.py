@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import os
 import shutil
 import subprocess
 import sys
-import textwrap
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from textwrap import dedent
 from types import SimpleNamespace
 from typing import Any
 
@@ -119,6 +120,39 @@ def test_lines_to_markdown_single_column_negative_numbers_preserved() -> None:
 
 
 # --- 2. extract_pdf_pages & pypdfium2 / pypdf fallback --------------------------------------------
+
+
+def test_pdf_reader_opens_after_path_changes(tmp_path: Path) -> None:
+    # A fresh interpreter controls import order. The text-only PDF won't invoke the decoder.
+    decoder = tmp_path / ("jbig2dec.exe" if os.name == "nt" else "jbig2dec")
+    decoder.touch(mode=0o755)
+    probe = dedent("""
+        import io
+        import runpy
+        import shutil
+        import sys
+
+        from pytest import MonkeyPatch
+
+        assert shutil.which("jbig2dec") is not None
+        from pypdf import PdfReader
+
+        sys.path.insert(0, ".")
+        runpy.run_path("conftest.py")
+        with MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setenv("PATH", "")
+            assert shutil.which("jbig2dec") is None
+            reader = PdfReader(io.BytesIO(sys.stdin.buffer.read()))
+            assert reader.pages[0].extract_text().strip() == "Revenue 1,234.5"
+        """)
+    subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=Path(__file__).resolve().parent,
+        env={**os.environ, "PATH": str(tmp_path)},
+        input=_make_pdf([_text_stream("Revenue 1,234.5")]),
+        check=True,
+        timeout=30,
+    )
 
 
 def test_extract_pdf_pages_with_real_pypdfium2_table_cover_and_form() -> None:
@@ -1544,10 +1578,12 @@ def test_real_ocr_reads_an_image_page_that_has_a_footer(tmp_path: Path) -> None:
 def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path) -> None:
     pdf_path = tmp_path / "sample.pdf"
     pdf_path.write_bytes(_make_pdf([_text_stream("Revenue 100")]))
+    secret_path = tmp_path / "secret.pdf"
+    secret_path.write_bytes(_make_pdf([_text_stream("CONFIDENTIAL")]))
     out_json = tmp_path / "extract.json"
     repo_root = Path(__file__).resolve().parents[1]
 
-    script = textwrap.dedent("""\
+    script = dedent("""\
         import importlib
         import io
         import json
@@ -1557,7 +1593,7 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path
 
-        pdf_arg, root_arg, out_arg = sys.argv[1:4]
+        pdf_arg, root_arg, out_arg, secret_arg = sys.argv[1:5]
         shutil.which = (
             lambda cmd, *_a, **_kw: "/fake/bin/jbig2dec" if cmd == "jbig2dec" else None
         )
@@ -1584,6 +1620,7 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         sys.path.insert(0, str(Path(root_arg) / "src"))
         sys.path.insert(0, str(Path(root_arg)))
         from deploy_vii import pdf_text, preparation, second_reading
+        from deploy_workflow.iq import file_classifier
         from deploy_workflow.model import handoff
         from deploy_workflow.research import pdf_extract
         from tools import ocr_benchmark, ocr_benchmark_converters
@@ -1610,6 +1647,11 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
             res_pages = pool.submit(pdf_text._extract_with_pypdf, raw).result()
             assert "Revenue 100" in res_pages[0]
         assert "Revenue 100" in handoff._read_pypdf_cover(raw, 1)[0]
+        secret_raw = Path(secret_arg).read_bytes()
+        assert file_classifier.classify_bytes("sample.pdf", raw) == ("clean", ())
+        assert file_classifier.classify_bytes("secret.pdf", secret_raw) == (
+            "marker_hit", ("CONFIDENTIAL",)
+        )
         out_path = Path(out_arg)
         assert pdf_extract._extract_with_pypdf(Path(pdf_arg), out_path, 10, 100000, 10**9) == 0
         assert "Revenue 100" in json.loads(out_path.read_text(encoding="utf-8"))["text"]
@@ -1620,7 +1662,15 @@ def test_pypdf_path_change_between_imports_does_not_break_reader(tmp_path: Path)
         _assert_bare_reader_raises_legacy()
     """)
     proc = subprocess.run(
-        [sys.executable, "-c", script, str(pdf_path), str(repo_root), str(out_json)],
+        [
+            sys.executable,
+            "-c",
+            script,
+            str(pdf_path),
+            str(repo_root),
+            str(out_json),
+            str(secret_path),
+        ],
         capture_output=True,
         text=True,
         timeout=30,

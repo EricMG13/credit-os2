@@ -1,0 +1,137 @@
+{
+ "server": {
+  "name": "Example server",
+  "url": "https://mcp.example.test/mcp",
+  "host": "mcp.example.test"
+ },
+ "exchanges": {
+  "tools_list": {
+   "id": "req-1",
+   "headers": {
+    "Accept": "application/json, text/event-stream",
+    "Accept-Encoding": "identity",
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": "tools/list"
+   },
+   "body": {
+    "jsonrpc": "2.0",
+    "id": "req-1",
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "reply": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":[{\"name\":\"get_weather\",\"title\":\"Weather Information Provider\",\"description\":\"Get current weather information for a location\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"City name or zip code\"}},\"required\":[\"location\"]}}],\"ttlMs\":300000,\"cacheScope\":\"public\"}}"
+   },
+   "text": "{\"notes\":[],\"tools\":[{\"description\":\"Get current weather information for a location\",\"inputSchema\":{\"properties\":{\"location\":{\"description\":\"City name or zip code\",\"type\":\"string\"}},\"required\":[\"location\"],\"type\":\"object\"},\"name\":\"get_weather\",\"title\":\"Weather Information Provider\"}]}"
+  },
+  "tools_call": {
+   "id": "req-2",
+   "headers": {
+    "Accept": "application/json, text/event-stream",
+    "Accept-Encoding": "identity",
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": "tools/call",
+    "Mcp-Name": "get_weather"
+   },
+   "body": {
+    "jsonrpc": "2.0",
+    "id": "req-2",
+    "method": "tools/call",
+    "params": {
+     "name": "get_weather",
+     "arguments": {
+      "location": "New York"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "reply": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-2\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}"
+   },
+   "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false,\"resultType\":\"complete\"}"
+  }
+ },
+ "names": [
+  {"tool": "get_weather", "mcp_name": "get_weather"},
+  {"tool": "a b", "mcp_name": "a b"},
+  {"tool": "Hello, 世界", "mcp_name": "=?base64?SGVsbG8sIOS4lueVjA==?="},
+  {"tool": " padded ", "mcp_name": "=?base64?IHBhZGRlZCA=?="},
+  {"tool": "line1\nline2", "mcp_name": "=?base64?bGluZTEKbGluZTI=?="},
+  {"tool": "=?base64?literal?=", "mcp_name": "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?="},
+  {"tool": "tab\there", "mcp_name": "=?base64?dGFiCWhlcmU=?="},
+  {"tool": "", "mcp_name": "=?base64??="}
+ ],
+ "replies": [
+  {"name": "json", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false,\"resultType\":\"complete\"}"},
+  {"name": "json_media_type_case_and_parameter", "method": "tools/call", "status": 200, "content_type": "Application/JSON; charset=utf-8", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false,\"resultType\":\"complete\"}"},
+  {"name": "stream_one_event", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false,\"resultType\":\"complete\"}"},
+  {"name": "stream_no_event_field_and_no_space", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data:{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false,\"resultType\":\"complete\"}"},
+  {"name": "stream_crlf_comments_ignored_fields_notifications_two_data_lines", "method": "tools/call", "status": 200, "content_type": "text/event-stream; charset=utf-8", "body": ":\r\n\r\n: keep-alive\r\nid: 7\r\nretry: 1000\r\n\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"t\",\"progress\":1}}\r\n\r\nid: 8\r\nevent: message\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\"\r\ndata: ,\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\r\n\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"t\",\"progress\":1}}\r\n\r\n", "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false,\"resultType\":\"complete\"}"},
+  {"name": "stream_unfinished_event_after_the_response", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\ndata: {\"jsonrpc\"", "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false,\"resultType\":\"complete\"}"},
+  {"name": "result_type_absent", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "text": "{\"content\":[{\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\",\"type\":\"text\"}],\"isError\":false}"},
+  {"name": "tool_error_is_a_result", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Invalid departure date: must be in the future. Current date is 08/08/2025.\"}],\"isError\":true}}", "text": "{\"content\":[{\"text\":\"Invalid departure date: must be in the future. Current date is 08/08/2025.\",\"type\":\"text\"}],\"isError\":true,\"resultType\":\"complete\"}"},
+  {"name": "list_annotated_tool_left_out_and_more_pages", "method": "tools/list", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":[{\"name\":\"get_weather\",\"title\":\"Weather Information Provider\",\"description\":\"Get current weather information for a location\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"City name or zip code\"}},\"required\":[\"location\"]}},{\"name\":\"execute_sql\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"region\":{\"type\":\"string\",\"description\":\"The region to execute the query in\",\"x-mcp-header\":\"Region\"},\"query\":{\"type\":\"string\",\"description\":\"The SQL query to execute\"}},\"required\":[\"region\",\"query\"]}}],\"nextCursor\":\"\",\"ttlMs\":300000,\"cacheScope\":\"public\"}}", "text": "{\"notes\":[\"Tools not listed because each needs a request header this client does not send: 1\",\"This server has more tools. Only its first page is listed.\"],\"tools\":[{\"description\":\"Get current weather information for a location\",\"inputSchema\":{\"properties\":{\"location\":{\"description\":\"City name or zip code\",\"type\":\"string\"}},\"required\":[\"location\"],\"type\":\"object\"},\"name\":\"get_weather\",\"title\":\"Weather Information Provider\"}]}"},
+  {"name": "list_next_cursor_null", "method": "tools/list", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":[{\"name\":\"get_weather\",\"title\":\"Weather Information Provider\",\"description\":\"Get current weather information for a location\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"City name or zip code\"}},\"required\":[\"location\"]}}],\"nextCursor\":null}}", "text": "{\"notes\":[],\"tools\":[{\"description\":\"Get current weather information for a location\",\"inputSchema\":{\"properties\":{\"location\":{\"description\":\"City name or zip code\",\"type\":\"string\"}},\"required\":[\"location\"],\"type\":\"object\"},\"name\":\"get_weather\",\"title\":\"Weather Information Provider\"}]}"},
+  {"name": "list_no_tools", "method": "tools/list", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":[]}}\n\n", "text": "{\"notes\":[],\"tools\":[]}"},
+  {"name": "status_400_header_mismatch", "method": "tools/call", "status": 400, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"error\":{\"code\":-32020,\"message\":\"Header mismatch\"}}", "code": "fetch_refused"},
+  {"name": "status_400_unsupported_protocol_version", "method": "tools/call", "status": 400, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"2025-11-25\"],\"requested\":\"2026-07-28\"}}}", "code": "fetch_refused"},
+  {"name": "status_400_missing_meta_field", "method": "tools/call", "status": 400, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"error\":{\"code\":-32602,\"message\":\"Invalid params\"}}", "code": "fetch_refused"},
+  {"name": "status_400_missing_client_capability", "method": "tools/call", "status": 400, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"error\":{\"code\":-32021,\"message\":\"Missing required client capability\",\"data\":{\"requiredCapabilities\":{}}}}", "code": "fetch_refused"},
+  {"name": "status_404_method_not_found", "method": "tools/list", "status": 404, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}", "code": "fetch_refused"},
+  {"name": "status_202", "method": "tools/list", "status": 202, "content_type": null, "body": "", "code": "fetch_refused"},
+  {"name": "status_307", "method": "tools/list", "status": 307, "content_type": null, "body": "", "code": "fetch_refused"},
+  {"name": "status_405", "method": "tools/list", "status": 405, "content_type": null, "body": "", "code": "fetch_refused"},
+  {"name": "media_type_html", "method": "tools/list", "status": 200, "content_type": "text/html", "body": "<html></html>", "code": "unsupported_reply"},
+  {"name": "media_type_absent", "method": "tools/call", "status": 200, "content_type": null, "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "code": "unsupported_reply"},
+  {"name": "media_type_two_values", "method": "tools/call", "status": 200, "content_type": "application/json, text/event-stream", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "code": "unsupported_reply"},
+  {"name": "rpc_error_json", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"error\":{\"code\":-32602,\"message\":\"Unknown tool: invalid_tool_name\"}}", "code": "rpc_error"},
+  {"name": "rpc_error_stream", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"error\":{\"code\":-32602,\"message\":\"Unknown tool: invalid_tool_name\"}}\n\n", "code": "rpc_error"},
+  {"name": "json_not_json", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "not json", "code": "bad_reply"},
+  {"name": "json_array", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "[{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}]", "code": "bad_reply"},
+  {"name": "json_byte_order_mark", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "﻿{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "code": "bad_reply"},
+  {"name": "json_notification_only", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"t\",\"progress\":1}}", "code": "bad_reply"},
+  {"name": "json_another_id", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-2\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "code": "bad_reply"},
+  {"name": "json_integer_id", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "code": "bad_reply"},
+  {"name": "json_null_id_error", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: invalid_tool_name\"}}", "code": "bad_reply"},
+  {"name": "json_version_1", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"1.0\",\"id\":\"req-1\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}", "code": "bad_reply"},
+  {"name": "json_result_and_error", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false},\"error\":{\"code\":-32602,\"message\":\"Unknown tool: invalid_tool_name\"}}", "code": "bad_reply"},
+  {"name": "json_neither_result_nor_error", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\"}", "code": "bad_reply"},
+  {"name": "json_result_not_an_object", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":[1]}", "code": "bad_reply"},
+  {"name": "json_not_a_number", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"content\":[],\"n\":NaN}}", "code": "bad_reply"},
+  {"name": "result_type_input_required", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"input_required\",\"requestState\":\"s\"}}", "code": "bad_reply"},
+  {"name": "result_type_unknown", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"task\",\"content\":[]}}", "code": "bad_reply"},
+  {"name": "result_type_not_a_string", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":1,\"content\":[]}}", "code": "bad_reply"},
+  {"name": "call_content_not_a_list", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":\"x\"}}", "code": "bad_reply"},
+  {"name": "call_content_absent", "method": "tools/call", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\"}}", "code": "bad_reply"},
+  {"name": "list_tools_not_a_list", "method": "tools/list", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":{}}}", "code": "bad_reply"},
+  {"name": "list_tool_without_a_name", "method": "tools/list", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":[{\"inputSchema\":{\"type\":\"object\"}}]}}", "code": "bad_reply"},
+  {"name": "list_tool_not_an_object", "method": "tools/list", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":[\"get_weather\"]}}", "code": "bad_reply"},
+  {"name": "list_next_cursor_not_a_string", "method": "tools/list", "status": 200, "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"tools\":[],\"nextCursor\":5}}", "code": "bad_reply"},
+  {"name": "stream_empty", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "", "code": "bad_reply"},
+  {"name": "stream_no_response", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":\"t\",\"progress\":1}}\n\n", "code": "bad_reply"},
+  {"name": "stream_two_responses", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_another_id", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-2\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_response_event_unfinished", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n", "code": "bad_reply"},
+  {"name": "stream_other_event_name", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "event: ping\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_unknown_field", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "foo: 1\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_field_name_case", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "Data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_line_without_a_colon", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_lone_carriage_return", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\r\r", "code": "bad_reply"},
+  {"name": "stream_byte_order_mark", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "﻿data: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_server_request", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"s-1\",\"method\":\"sampling/createMessage\",\"params\":{}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_data_not_json", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: hello\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}\n\n", "code": "bad_reply"},
+  {"name": "stream_data_is_an_array", "method": "tools/call", "status": 200, "content_type": "text/event-stream", "body": "data: [{\"jsonrpc\":\"2.0\",\"id\":\"req-1\",\"result\":{\"resultType\":\"complete\",\"content\":[{\"type\":\"text\",\"text\":\"Current weather in New York:\\nTemperature: 72°F\\nConditions: Partly cloudy\"}],\"isError\":false}}]\n\n", "code": "bad_reply"}
+ ]
+}

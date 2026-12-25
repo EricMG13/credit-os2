@@ -164,6 +164,7 @@ DENIAL_SUFFIX = re.compile(
     r"(?:[\w./-]+: )?(.+?): (?:open: )?Operation not permitted(?: \(os error 1\))?",
     re.IGNORECASE,
 )
+QUOTED_DENIAL = re.compile(r"[^'\n]*'(/[^'\n]+)'")
 DENIAL_PREFIX = re.compile(r"(?:zsh(?::\d+)?: )?operation not permitted: (.+)", re.IGNORECASE)
 DENIAL_LINE = re.compile(
     r"(?:^|[:\]]\s+)(?:operation not permitted|permission denied)"
@@ -719,7 +720,12 @@ def _admitted_input(
 
 
 def _build_bundle(
-    request: Request, pinned: set[Path], bundle: Path, sources_folder: Path | None = None
+    request: Request,
+    pinned: set[Path],
+    bundle: Path,
+    sources_folder: Path | None = None,
+    *,
+    message_only: bool = False,
 ) -> None:
     lines = [f"Answer needed: {request.module}, attempt {request.attempt}"]
     previous = request.previous_answer
@@ -733,7 +739,14 @@ def _build_bundle(
             kind = "answer" if item.label == "Previous answer" else "source"
             note = f" (continuation of preceding {kind} line)" if continuation else ""
             lines.append(f"  {json.dumps(name, ensure_ascii=False)}{note}")
-    if previous is not None:
+    if previous is not None and message_only:
+        lines.append(
+            "This is your previous answer. Read every page of it, one page at a time. "
+            "Correct every fault listed under Feedback. "
+            "Keep everything else exactly as it is. "
+            "Return the complete corrected answer, not a list of changes, as your final message."
+        )
+    elif previous is not None:
         lines.append(
             "This is your previous answer. Read every page of it, one page at a time. "
             "Correct every fault listed under Feedback by editing a copy with a script. "
@@ -1328,16 +1341,19 @@ def _check_output(
             continue
         if (stdin := STDIN_ACCESS_ERROR.fullmatch(line)) and stdin[1] in audit.stdin_tools:
             continue
-        match = DENIAL_SUFFIX.fullmatch(line) or DENIAL_PREFIX.fullmatch(line)
+        suffix = DENIAL_SUFFIX.fullmatch(line)
+        match = suffix or DENIAL_PREFIX.fullmatch(line)
         if match or DENIAL_LINE.search(line.strip()):
             saw_denial = True
             if unaudited:
                 raise OutsideBundle(f"Codex unaudited command reports a denied read: {line}")
         if match:
-            path = _normalise_operand(match[1])
+            start, end = match.span(1)
+            if suffix and (quoted := QUOTED_DENIAL.fullmatch(match[1])):
+                start, end = start + quoted.start(1), start + quoted.end(1)
+            path = _normalise_operand(line[start:end])
             if path.startswith("/") or path in operands:
                 denied.add(path)
-                start, end = match.span(1)
                 line = f"{line[:start]} {line[end:]}"
         for token in pattern.finditer(line):
             if _outside_output_path(token[1], bundle):
@@ -2025,7 +2041,11 @@ class Driver:
         argv: list[str],
         streams: tuple[BinaryIO, BinaryIO],
         env: dict[str, str],
+        # Optional cwd for callers whose CLI cannot set its own working directory.
+        **process_paths: Path | None,
     ) -> Iterator[Callable[[bytes], int]]:
+        if extra := set(process_paths) - {"cwd"}:
+            raise TypeError(f"unexpected kwargs: {sorted(extra)}")
         stdout, stderr = streams
         with self._lock:
             self._check_interrupted()
@@ -2037,6 +2057,7 @@ class Driver:
                 stdout=stdout,
                 stderr=stderr,
                 env=env,
+                cwd=process_paths.get("cwd"),
                 start_new_session=True,  # its own group, so a kill reaches its descendants
             )
             self._children.add(child)

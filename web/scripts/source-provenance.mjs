@@ -68,6 +68,19 @@ function gitOutput(root, args) {
   }
 }
 
+function gitResult(root, args) {
+  try {
+    const output = execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+    return { ok: true, output, stderr: "" };
+  } catch (error) {
+    return { ok: false, output: "", stderr: String(error.stderr ?? error.message).trim() };
+  }
+}
+
 async function gitMetadata(root) {
   const rootPath = await realpath(root);
   const topLevel = gitOutput(rootPath, ["rev-parse", "--show-toplevel"]);
@@ -167,4 +180,44 @@ export function verifyServedBundle(pathname, bytes, builtBundles) {
   if (builtBundles[filename] !== actual)
     throw new Error(`Served bundle ${pathname} differs from the recorded build artifact`);
   return actual;
+}
+
+/**
+ * The proof's base: the merge base of the source commit with the ref the caller names in
+ * `CREDIT_OS_PROOF_BASE`, else with `origin/$GITHUB_BASE_REF` (set on pull requests); an empty
+ * variable counts as unset. With neither, the base is recorded as unknown, with the reason; there
+ * is no default ref. A named ref that git cannot resolve, or a source that is not a git checkout,
+ * fails the proof.
+ */
+export function proofBase(root, source, env = process.env) {
+  const named = env.CREDIT_OS_PROOF_BASE || null;
+  const ref = named ?? (env.GITHUB_BASE_REF ? `origin/${env.GITHUB_BASE_REF}` : null);
+  if (ref === null)
+    return {
+      base_ref: null,
+      base_commit: null,
+      base_reason: "no base ref given (CREDIT_OS_PROOF_BASE or GITHUB_BASE_REF)",
+    };
+  const unresolved = (detail) =>
+    new Error(`Cannot resolve the proof base ${JSON.stringify(ref)} in ${root}: ${detail}`);
+  if (source.git_commit === null) throw unresolved("the source has no git commit");
+  const resolved = gitResult(root, [
+    "rev-parse",
+    "--verify",
+    "--end-of-options",
+    `${ref}^{commit}`,
+  ]);
+  if (!resolved.ok) throw unresolved(`the ref does not resolve. ${resolved.stderr}`);
+  const merged = gitResult(root, ["merge-base", "--end-of-options", source.git_commit, ref]);
+  if (!merged.ok || !/^[0-9a-f]{40}$/u.test(merged.output))
+    throw new Error(
+      `The proof base ${JSON.stringify(ref)} in ${root} shares no history with the source commit ${source.git_commit}. ${merged.stderr}`,
+    );
+  const commit = merged.output;
+  const variable = named === null ? "GITHUB_BASE_REF" : "CREDIT_OS_PROOF_BASE";
+  return {
+    base_ref: ref,
+    base_commit: commit,
+    base_reason: `merge base of the source commit with ${variable}`,
+  };
 }

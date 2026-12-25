@@ -2,6 +2,8 @@
 // credit_snapshot_payload.build_payload (spec 5.2, schema credit-snapshot-html/1) and the analyst's
 // own state, saved beside it. A figure is the run's exact decimal text; missing is null, never zero.
 
+import type { TrancheProposal, TrustStripData } from "@/pages/connected/publishedReport";
+
 type Exact = string | null;
 
 type TraceState = "source" | "note" | "limitation" | "gap";
@@ -308,7 +310,9 @@ export interface ForecastYearBaseline {
   revenue: Exact;
   ebitda: Exact;
   interest: Exact;
-  tax_wc: Exact;
+  tax_wc?: Exact;
+  cash_tax?: Exact;
+  working_capital?: Exact;
   cfo: Exact;
   capex: Exact;
   fcf: Exact;
@@ -363,6 +367,8 @@ export interface SnapshotPayload {
   meta: SnapshotMeta;
   header: SnapshotHeader;
   recommendations: Recommendations;
+  trust_strip?: TrustStripData;
+  tranche_proposals?: readonly TrancheProposal[];
   kpis: Readonly<Record<KpiKey, KpiCard>>;
   narrative: Narrative;
   ebitdaBridge: EbitdaBridge;
@@ -387,7 +393,10 @@ export type DriverId =
   | "revenueGrowthPp"
   | "ebitdaMarginPp"
   | "capexPctRevenuePp"
+  | "capexAmount"
   | "taxWcPp"
+  | "cashTaxPct"
+  | "workingCapitalPct"
   | "interestRateBps"
   | "distributions"
   | "acquisitions"
@@ -398,6 +407,7 @@ export interface CaseAssumptions {
   deltas: Readonly<Partial<Record<DriverId, readonly number[]>>>;
   allDeltas?: Readonly<Partial<Record<DriverId, number>>>;
   yearOverrides?: Readonly<Partial<Record<DriverId, Readonly<Record<number, number>>>>>;
+  capexMode?: "percent" | "absolute";
   cashSweep: boolean;
 }
 

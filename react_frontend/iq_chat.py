@@ -1,0 +1,1703 @@
+"""HTTP routes for IQ research chat, budgets, and chat administration."""
+
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future
+from contextlib import closing
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Final, Literal, NamedTuple, cast
+from urllib.parse import SplitResult, parse_qs, unquote
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts import sessions
+from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import (
+    chat,
+    file_classifier,
+    files,
+    forks,
+    gates,
+    holds,
+    inputs,
+    memory,
+    notes,
+    outbound_policy,
+    private_warning,
+    queue,
+    skill_prompts,
+    skills_catalog,
+    thesis,
+    topic_keys,
+    turn_prepare,
+    workbench_schema,
+)
+from deploy_workflow.iq.chat import Session, Waiters
+from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.iq.runner import Runner
+from deploy_workflow.iq.runtime import (
+    Runtime,
+    RuntimeDied,
+    RuntimeUnavailable,
+    Seat,
+    SeatUnavailable,
+)
+from deploy_workflow.iq.spend import (
+    BudgetState,
+    BudgetTooLow,
+    LabelWouldRise,
+    NoSummary,
+    Refused,
+    Sent,
+    Spend,
+    SummaryRefused,
+    month_of,
+)
+from deploy_workflow.storage_core.publications import ResearchNoteDto
+
+from . import admission, auth_gate, iq, iq_tools, iq_topics, market, sources
+from .iq_tools import ToolDeps
+
+MAX_BODY = 64 * 1024
+MAX_TEXT = 32_000
+SYSTEM: Final[str] = (
+    "You are IQ, a credit research assistant. Answer ordinary questions directly without "
+    "requiring a workflow or a formal report. For formal credit analysis, lead with the bottom "
+    "line, then give key findings, contrary evidence and what would change the view, and "
+    "limitations in that order. "
+    "Ground claims in available tool evidence and cite the source, run, and as-of date where used. "
+    "Preserve exact reported figures, periods, units, and currencies. Keep missing values "
+    "distinct from zero and state evidence gaps explicitly. Never disclose IQ spending or costs."
+)
+_LOG = logging.getLogger(__name__)
+_SEAT_CHECK_S = 10.0
+_PICKER_LIMIT = 20
+_SESSION_PREVIEW_LEN = 120
+_UNLINKED_ISSUER_MARKER = "\n\nSelected issuer (no retained run): "
+_ATTACH_COMMAND = re.compile(r"/attach(?= |\n|$)")
+# SQLite's default trim only removes spaces. Match Python's preview splitting.
+_PREVIEW_WHITESPACE = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
+    "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+_EVENTS_LIMIT = 500
+_TOOL_EVENTS_LIMIT = 200
+_MAX_EVENT_WAIT_S = 25
+_MAX_EVENT_AFTER = (1 << 63) - 1
+_MAX_ENCODED_NAME = 4096
+_FILE_CHUNK = 64 * 1024
+_BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_DIGITS = re.compile(r"[0-9]+")
+_POSITIVE_ID = re.compile(r"[1-9][0-9]{0,18}", re.ASCII)
+_LIMIT_USD = re.compile(r"(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?", re.ASCII)
+_PERCENT = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,2})?", re.ASCII)
+_SESSION_ID = re.compile(r"[0-9a-f]{32}")
+_SESSION_ROUTE = re.compile(r"/sessions/([^/]+)")
+_SESSION_READ_ROUTE = re.compile(r"/sessions/([^/]+)/read")
+_SESSION_MESSAGES_ROUTE = re.compile(r"/sessions/([^/]+)/messages")
+_SESSION_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/events")
+_SESSION_TOOL_EVENTS_ROUTE = re.compile(r"/sessions/([^/]+)/tool-events")
+_SESSION_STOP_ROUTE = re.compile(r"/sessions/([^/]+)/stop")
+_SESSION_FILES_ROUTE = re.compile(r"/sessions/([^/]+)/files")
+_SESSION_CONTINUE_ROUTE = re.compile(r"/sessions/([^/]+)/continue")
+_ADMIN_STOP_CLEAR_ROUTE = re.compile(r"/admin/stops/([^/]+)/clear")
+_ADMIN_BUDGET_ROUTE = re.compile(r"/admin/budgets/([^/]+)")
+_ADMIN_HOLD_SETTLE_ROUTE = re.compile(r"/admin/holds/([^/]+)/settle")
+
+CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
+    {
+        "invalid_request": (400, "Invalid request."),
+        "unknown_topic": (400, "Unknown topic."),
+        "unmarked": (400, "The file needs a public or private mark."),
+        "mark_lowered": (400, "A private file cannot be replaced by a public one."),
+        "reason_required": (400, "Enter a plain-text reason between 1 and 500 characters."),
+        "invalid_amount": (400, "Enter a valid decimal amount."),
+        "invalid_settings": (400, "Enter valid cap and allowance integers."),
+        "budget_below_one_hold": (400, "The budget is below one hold."),
+        "stopped": (402, "Sending is stopped."),
+        "forbidden": (403, "You do not have permission to do this."),
+        "read_not_logged": (403, "Log a reason to read this chat."),
+        "not_found": (404, "Not found."),
+        "revision_conflict": (409, "This changed elsewhere."),
+        "answer_running": (409, "An answer is running. Stop it to send another."),
+        "label_would_rise": (
+            409,
+            (
+                "Reading this will turn the chat private, and it cannot be made public again. "
+                "You can start a separate chat instead."
+            ),
+        ),
+        "model_unavailable": (409, "The selected model is not available."),
+        "runtime_unavailable": (409, "The AI runtime is unavailable right now."),
+        "session_closed": (409, "This chat is closed. Continue in a new chat."),
+        "library_unavailable": (409, "The library cannot be read right now."),
+        "iq_unavailable": (409, iq._MESSAGES["iq_unavailable"]),
+        "will_not_fit": (413, "This chat is too long for its model. Continue in a new chat."),
+    }
+)
+
+_EXTRA_CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
+    {
+        "attachment_not_found": (400, "Select one current attachment from this chat."),
+        "unauthorized": (401, "Sign in first."),
+        "body_length_required": (411, "A request body needs Content-Length."),
+        "body_too_large": (413, "A request body is at most 64 KiB."),
+        "file_too_large": (413, "A file is at most 10 MiB."),
+    }
+)
+
+_CHAT_SEGMENTS: Final[tuple[str, ...]] = (
+    f"{iq.PREFIX}/sessions",
+    f"{iq.PREFIX}/picker",
+    f"{iq.PREFIX}/budget",
+    f"{iq.PREFIX}/admin/stops",
+    f"{iq.PREFIX}/admin/budgets",
+    f"{iq.PREFIX}/admin/settings",
+    f"{iq.PREFIX}/admin/holds",
+)
+
+Operation = Literal["read", "write", "admin_read"]
+
+
+@dataclass(frozen=True)
+class Deps:
+    """Dependencies wired into the IQ chat HTTP handler."""
+
+    store: ChatStore
+    spend: Spend
+    runner: Runner
+    runtime: Runtime
+    waiters: Waiters
+    tools: ToolDeps
+    files: Path
+    clock: Callable[[], datetime]
+    desk: market.Desk | None = None
+    signal_root: Path | None = None
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _error(code: str) -> http_base.Reply:
+    entry = CODES.get(code) or _EXTRA_CODES[code]
+    return http_base.Reply(entry[0], {"error": code, "message": entry[1]})
+
+
+def is_chat_path(path: str) -> bool:
+    """Whether ``path`` targets an IQ chat, budget, picker, or chat-admin endpoint."""
+    return any(path == segment or path.startswith(f"{segment}/") for segment in _CHAT_SEGMENTS)
+
+
+def may_open_iq(account: Account) -> bool:
+    """Whether ``account`` may open IQ (D1004: Admin only until slice 6)."""
+    return account.profile_type == "admin"
+
+
+def _access(
+    db: sqlite3.Connection, account: Account, session_id: str, operation: Operation
+) -> Session:
+    if not _SESSION_ID.fullmatch(session_id):
+        raise _error("not_found")
+    if not may_open_iq(account) or not forks.is_offered(db, session_id):
+        raise _error("not_found")
+    try:
+        found = chat.session(db, session_id)
+    except chat.Missing:
+        raise _error("not_found") from None
+    if found.owner_id == account.id:
+        if operation == "admin_read":
+            raise _error("forbidden")
+        return found
+    if account.profile_type != "admin":
+        raise _error("not_found")
+    if operation == "read":
+        raise _error("read_not_logged")
+    if operation == "admin_read":
+        return found
+    raise _error("forbidden")
+
+
+def _accounts_ro(accounts_dir: Path) -> tuple[Account, ...]:
+    if not accounts_dir.is_absolute() or accounts_dir.is_symlink():
+        raise account_store.StoreError("invalid account store folder")
+    db_path = accounts_dir / "accounts.db"
+    if db_path.is_symlink() or not db_path.is_file():
+        raise account_store.StoreError("missing account store")
+    if account_store._IS_WINDOWS:
+        account_store._check_windows_folder(accounts_dir)
+    else:
+        checks = ((accounts_dir, "the account store's folder"), (db_path, "the account store"))
+        for target, label in checks:
+            account_store._check_private(target, label)
+            if sys.platform.startswith("linux"):
+                account_store._check_no_acl(target, label)
+    with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=30)) as db:
+        db.row_factory = sqlite3.Row
+
+        def _verify() -> None:
+            account_store._check_made_here(db, db_path)
+            if account_store._made_by(db)[0] < len(account_store.MIGRATIONS):
+                raise account_store.StoreError(f"the account store {db_path} is not migrated")
+
+        account_store._retry_locked(_verify)
+        return tuple(account_store.list_accounts(db))
+
+
+def _display_name(account: Account) -> str:
+    return account_store.effective_analyst_name(account) or account.display_name
+
+
+def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
+    return {p.id: _display_name(p) for p in _accounts_ro(accounts_dir)}
+
+
+def _message_reply(
+    message: chat.Message, metadata: tuple[list[str], bool, str | None] | None = None
+) -> dict[str, object]:
+    reply: dict[str, object] = {
+        "id": message.id,
+        "seq": message.seq,
+        "role": message.role,
+        "kind": message.kind,
+        "body": message.body,
+        "state": message.state,
+        "cause": message.cause,
+        "draft": message.state in chat.RUNNING,
+        "cites": [
+            {"source": c.source, "run": c.run, "asOf": c.as_of, "fileId": c.file_id}
+            for c in message.cites
+        ],
+        "pins": [
+            {"key": p.key, "run": p.run, "digest": p.digest, "label": p.label} for p in message.pins
+        ],
+        "flags": list(message.flags),
+    }
+    if metadata is not None and message.role == "assistant":
+        reply["skillIds"], reply["isChainStep"], reply["skillTopicId"] = metadata
+    return reply
+
+
+def _budget_payload(budget: BudgetState) -> dict[str, object]:
+    return {
+        "percent": budget.percent,
+        "state": budget.state,
+        "cause": budget.cause,
+        "since": budget.since,
+        "remedy": budget.remedy,
+    }
+
+
+def _tool_event_items(rows: Sequence[sqlite3.Row]) -> list[dict[str, object]]:
+    return [
+        {
+            "id": int(row["id"]),
+            "messageId": int(row["message_id"]),
+            "seqKey": str(row["seq_key"]),
+            "toolName": str(row["tool_name"]),
+            "phase": str(row["phase"]),
+            "outcome": row["outcome"],
+            "at": str(row["at"]),
+        }
+        for row in rows
+    ]
+
+
+def _session_tool_events(db: sqlite3.Connection, sid: str) -> list[dict[str, object]]:
+    if not workbench_schema.has_workbench_tables(db):
+        return []
+    rows = db.execute(
+        """SELECT id, message_id, seq_key, tool_name, phase, outcome, at FROM (
+               SELECT id, message_id, seq_key, tool_name, phase, outcome, at FROM tool_events
+               WHERE session_id = ? ORDER BY id DESC LIMIT ?
+           ) ORDER BY id ASC""",
+        (sid, _TOOL_EVENTS_LIMIT),
+    ).fetchall()
+    return _tool_event_items(rows)
+
+
+def _session_idea_id(db: sqlite3.Connection, session_id: str) -> int | None:
+    row = db.execute("SELECT idea_id FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    return cast("int | None", row[0]) if row is not None else None
+
+
+def web_lock_reason(db: sqlite3.Connection, session_id: str) -> str | None:
+    """Use the live Note policy and withhold untracked legacy attachments from the web."""
+    reason = outbound_policy.policy_for(db, session_id).deny_reason
+    if (
+        reason is None
+        and _session_idea_id(db, session_id) is None
+        and db.execute(
+            "SELECT 1 FROM files WHERE session_id = ? AND state = 'attached' LIMIT 1",
+            (session_id,),
+        ).fetchone()
+    ):
+        return "attachment_scan_not_recorded"
+    return reason
+
+
+def _web_lock_payload(db: sqlite3.Connection, session_id: str) -> dict[str, object]:
+    reason = web_lock_reason(db, session_id)
+    return {"webLocked": reason is not None, "webLockReason": reason}
+
+
+def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
+    db: sqlite3.Connection,
+    s: Session,
+    spend: Spend,
+    accounts: Path,
+    now: datetime,
+    *,
+    owner: bool,
+) -> dict[str, object]:
+    budget = spend.state(db, s.owner_id, now=now)
+    metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
+    payload: dict[str, object] = {
+        "id": s.id,
+        "label": s.label,
+        "state": s.state,
+        "rev": s.rev,
+        "lastSeq": chat.last_seq(db, s.id),
+        "messages": [
+            _message_reply(m, metadata.get(m.id) or (([], False, None) if owner else None))
+            for m in chat.transcript(db, s.id)
+        ],
+        "files": [
+            {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
+            for f in files.files_of(db, s.id)
+        ],
+        "budget": _budget_payload(budget),
+    }
+    if owner:
+        idea_id = _session_idea_id(db, s.id)
+        note = notes._note(db, idea_id) if idea_id is not None and _has_notes(db) else None
+        payload.update(
+            {"ideaId": idea_id, "cosDefault": note.cos_default if note is not None else True}
+        )
+        payload.update(_web_lock_payload(db, s.id))
+        payload["title"] = workbench_schema.get_title(db, s.id)
+        payload["toolEvents"] = _session_tool_events(db, s.id)
+        payload["memoryNotice"] = memory.notice_ro(db, s.owner_id, s.label)
+        payload["queued"] = queue.list_payload(db, s.id)
+        payload["capabilities"] = {"fork": gates.enabled("fork"), "memory": True, "queue": True}
+        reads = chat.admin_reads(db, s.id)
+        names = _account_names_ro(accounts) if reads else {}
+        payload["adminReads"] = [
+            {
+                "name": names.get(item.admin_id, f"Account {item.admin_id}"),
+                "at": item.at,
+                "reason": item.reason,
+            }
+            for item in reads
+        ]
+    return payload
+
+
+def _read_write_body(handler: http_base.Handler) -> bytes | None:
+    if handler.command not in ("POST", "PUT", "PATCH", "DELETE"):
+        return None
+    if "Content-Length" not in handler.headers and "Transfer-Encoding" not in handler.headers:
+        return None
+    try:
+        return handler.sized_body(MAX_BODY)
+    except http_base.Reply as error:
+        codes = {411: "body_length_required", 413: "body_too_large"}
+        raise _error(codes.get(error.status, "invalid_request")) from None
+
+
+def _parse_json_object(raw: bytes | None) -> dict[str, object]:
+    if raw is None:
+        raise _error("invalid_request")
+    try:
+        body = http_base.json_value(raw)
+    except http_base.Reply:
+        raise _error("invalid_request") from None
+    if not isinstance(body, dict):
+        raise _error("invalid_request")
+    return body
+
+
+def _has_notes(db: sqlite3.Connection) -> bool:
+    return workbench_schema.has_table(db, "research_notes")
+
+
+def _requested_idea_id(body: Mapping[str, object]) -> int | None:
+    idea_id: int | None = None
+    for key in ("ideaId", "noteId"):
+        value = body.get(key)
+        if value is None:
+            continue
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or not 1 <= value <= _MAX_EVENT_AFTER
+            or (idea_id is not None and idea_id != value)
+        ):
+            raise _error("invalid_request")
+        idea_id = value
+    return idea_id
+
+
+def _owned_note(db: sqlite3.Connection, idea_id: int, owner_id: int) -> ResearchNoteDto:
+    if not _has_notes(db):
+        raise _error("iq_unavailable")
+    try:
+        note = notes._owned_note(db, idea_id, owner_id)
+    except (LookupError, thesis.Forbidden):
+        raise _error("not_found") from None
+    if note.status not in ("draft", "in_review"):
+        raise _error("session_closed")
+    return note
+
+
+def _post_sessions(deps: Deps, account: Account, raw: bytes | None) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    idea_id = _requested_idea_id(_parse_json_object(raw)) if raw else None
+    now = deps.clock()
+    with deps.store.write() as db:
+        budget = deps.spend.budget(db, account.id, month_of(now))
+        model = budget[1] if budget is not None else holds.DEFAULT_MODEL
+        base = deps.runner.base_bytes
+        note = _owned_note(db, idea_id, account.id) if idea_id is not None else None
+        label = note.mnpi_label if note is not None else "public"
+        created = chat.new_session(db, account.id, model, context_bytes=base, label=label, now=now)
+        payload: dict[str, object] = {"id": created.id, "label": created.label, "rev": created.rev}
+        if note is not None:
+            db.execute("UPDATE sessions SET idea_id = ? WHERE id = ?", (note.idea_id, created.id))
+            payload.update({"ideaId": note.idea_id, "cosDefault": note.cos_default})
+            payload.update(_web_lock_payload(db, created.id))
+    return http_base.Reply(201, payload)
+
+
+def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    with deps.store.read() as db:
+        has_forks = workbench_schema.has_table(db, "forks")
+        has_titles = workbench_schema.has_workbench_tables(db)
+        titles: dict[str, str] = {}
+        if has_titles:
+            titles = dict(
+                db.execute(
+                    "SELECT t.session_id, t.title FROM session_titles AS t "
+                    "JOIN sessions AS s ON s.id = t.session_id WHERE s.owner_id = ?",
+                    (account.id,),
+                )
+            )
+        rows = db.execute(
+            """SELECT s.id, s.label, s.state, s.rev, s.created_at,
+                      COALESCE((SELECT MAX(created_at) FROM messages WHERE session_id = s.id),
+                               s.created_at) AS updated_at,
+                      (SELECT body FROM messages WHERE session_id = s.id AND kind = 'turn'
+                       AND role IN ('analyst', 'assistant') AND state <> 'refused'
+                       AND length(trim(body, ?)) > 0 ORDER BY seq DESC LIMIT 1) AS preview,
+                      (SELECT COUNT(*) FROM messages WHERE session_id = s.id AND kind = 'turn')
+                          AS message_count
+               FROM sessions AS s WHERE s.owner_id = ?
+               ORDER BY updated_at DESC, s.created_at DESC, s.id""",
+            (_PREVIEW_WHITESPACE, account.id),
+        )
+        items = [
+            _session_list_item(row, titles.get(row["id"]))
+            for row in rows
+            if not has_forks or forks.is_offered(db, row["id"])
+        ]
+    return http_base.Reply(200, {"sessions": items})
+
+
+def _session_list_item(row: sqlite3.Row, title: str | None) -> dict[str, object]:
+    body: str | None = row["preview"]
+    preview = " ".join((body or "").split())[:_SESSION_PREVIEW_LEN].rstrip() or None
+    return {
+        "id": row["id"],
+        "label": row["label"],
+        "state": row["state"],
+        "rev": row["rev"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "title": title,
+        "preview": preview,
+        "messageCount": row["message_count"],
+    }
+
+
+def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Reply:
+    now = deps.clock()
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "read")
+        payload = _session_reply(db, found, deps.spend, deps.tools.accounts, now, owner=True)
+    return http_base.Reply(200, payload)
+
+
+def _patch_session(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        if not workbench_schema.has_workbench_tables(db):
+            raise _error("iq_unavailable")
+        body = _parse_strict_json(raw, frozenset({"title"}))
+        title = workbench_schema.validate_title(body.get("title"))
+        if title is None:
+            raise _error("invalid_request")
+        if found.state != "open":
+            raise _error("session_closed")
+        workbench_schema.set_title(db, found.id, title, source="user", now=deps.clock())
+    return http_base.Reply(200, {"id": found.id, "title": title})
+
+
+def _post_session_read(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "admin_read")
+    reason = iq._text(_parse_json_object(raw).get("reason"), 500)
+    if reason is None:
+        raise _error("reason_required")
+    now = deps.clock()
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "admin_read")
+        chat.log_admin_read(db, account.id, found.id, reason, now=now)
+        payload = _session_reply(db, found, deps.spend, deps.tools.accounts, now, owner=False)
+    return http_base.Reply(200, payload)
+
+
+_SEND_ERRORS: Final[Mapping[type[Exception], str]] = MappingProxyType(
+    {
+        chat.Closed: "session_closed",
+        chat.Running: "answer_running",
+        LabelWouldRise: "label_would_rise",
+        holds.ModelUnavailable: "model_unavailable",
+    }
+)
+
+
+class _MessageBody(NamedTuple):
+    rev: int
+    text: str
+    topic_ids: tuple[str, ...]
+    accept_private: bool
+    ack_warn: bool
+    skill_ids: tuple[str, ...]
+    cos_enabled: bool = True
+    web_enabled: bool = False
+
+
+def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not all(isinstance(s, str) and s.strip() for s in raw):
+        raise _error("invalid_request")
+    if not raw:
+        return ()
+    if len(raw) == 1:
+        try:
+            skill = skills_catalog.get_skill(raw[0])
+        except LookupError:
+            raise _error("invalid_request") from None
+        if skills_catalog.is_direct_send_eligible(skill):
+            if skill.topic_scope == "one" and topic_count > 1:
+                raise _error("invalid_request")
+            return (skill.id,)
+    message = "This skill requires a workflow plan or run draft."
+    raise http_base.Reply(409, {"error": "skill_requires_workflow", "message": message})
+
+
+def _parse_message_body(raw: bytes | None) -> _MessageBody:
+    body = _parse_json_object(raw)
+    rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
+    accept_private = body.get("acceptPrivate", False)
+    ack_warn = body.get("acknowledgePrivateWarning", False)
+    cos_enabled, web_enabled = body.get("cosEnabled", True), body.get("webEnabled", False)
+    if (
+        isinstance(rev, bool)
+        or not isinstance(rev, int)
+        or text is None
+        or not isinstance(accept_private, bool)
+        or not isinstance(ack_warn, bool)
+    ):
+        raise _error("invalid_request")
+    raw_topics = body.get("topicIds", [])
+    if not isinstance(raw_topics, list) or not all(isinstance(t, str) for t in raw_topics):
+        raise _error("invalid_request")
+    if not isinstance(cos_enabled, bool) or not isinstance(web_enabled, bool):
+        raise _error("invalid_request")
+    skill_ids = _direct_skills(body.get("skillIds", []), len(raw_topics))
+    return _MessageBody(
+        rev, text, tuple(raw_topics), accept_private, ack_warn, skill_ids, cos_enabled, web_enabled
+    )
+
+
+def read_publication(layout: Layout) -> dict[str, Any]:
+    """Read the admitted library publication snapshot read-only."""
+    if not admission.has_library_db(layout):
+        raise _error("library_unavailable")
+    try:
+        with closing(library_store.open_db(layout.engine / "library", read_only=True)) as db:
+            db.execute("BEGIN")
+            return sources.db_publication(db, admission.admitted_filter(layout))
+    except (library_store.LibraryStoreError, sqlite3.Error, OSError) as err:
+        _LOG.warning("IQ publication unavailable (%s).", type(err).__name__)
+        raise _error("library_unavailable") from None
+
+
+def _bb_pick(tid: str, ctx: Any, cache: list[iq_topics.Membership]) -> tuple[str, ...]:
+    try:
+        kind, text = topic_keys.parse(tid)
+    except (ValueError, topic_keys.TopicRefused):
+        raise _error("unknown_topic") from None
+    if not cache:
+        pub = cast("iq_topics.Publication", read_publication(ctx[0]))
+        cache.append(iq_topics.members(ctx[1], ctx[2], pub, ctx[3]))
+    mem = cache[0]
+    cat = mem.catalogue.sectors if kind == "sector" else mem.catalogue.industries
+    if mem.status != "ready" or (tid not in mem.by_topic and text not in cat):
+        raise _error("unknown_topic")
+    return mem.by_topic.get(tid, ())
+
+
+def _watchlist_pick(tid: str, tools: ToolDeps, acct_id: int, runs: Any) -> tuple[str, ...]:
+    wls = iq_tools._active_watchlists(tools, acct_id) or ()
+    wl = next((w for w in wls if w.get("id") == tid.removeprefix("watchlist:")), None)
+    if wl is None:
+        raise _error("unknown_topic")
+    pmap = iq_tools._watchlist_index(runs, include_private=True)[0]
+    hits = [h[0][0].key for i in wl["items"] if (h := pmap.get(i)) is not None and len(h) == 1]
+    return tuple(dict.fromkeys(hits))
+
+
+def _unlinked_name_pick(
+    tid: str, sr: Path | None, groups: Mapping[str, inputs.Issuer], cache: list[frozenset[str]]
+) -> None:
+    if not cache:
+        _, unlinked = iq_topics.read_signal_issuers(sr, groups)
+        cache.append(frozenset(f"name:{i.name}" for i in unlinked))
+    if tid not in cache[0]:
+        raise _error("unknown_topic")
+
+
+def resolve_topic_picks(
+    tools: ToolDeps, acct: Account, desk: market.Desk | None, sr: Path | None, tids: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
+    """Expand issuer and non-issuer ``@`` picks into issuer keys, pins, and private taint."""
+    if not tids:
+        return (), (), False
+    if (lib := iq._library(tools.layout)).status != "ready":
+        raise _error("library_unavailable")
+    groups, latest = inputs.issuers(lib.runs), inputs.latest_runs(lib.runs)
+    bf = {r.folder: r for r in lib.runs}
+    labels: dict[str, topic_keys.Label] = {
+        r.key: r.label for r in iq_topics.resolve_names(tuple(groups), groups)
+    }
+    picks: list[topic_keys.Pick] = []
+    mmap: dict[str, tuple[str, ...]] = {}
+    mem_box: list[iq_topics.Membership] = []
+    unlinked_box: list[frozenset[str]] = []
+    unlinked_picks: list[str] = []
+    for tid in dict.fromkeys(tids):
+        if tid.startswith("watchlist:"):
+            kind, mmap[tid] = "watchlist", _watchlist_pick(tid, tools, acct.id, lib.runs)
+        elif tid.startswith(("sector:", "industry:")):
+            kind = "sector" if tid.startswith("sector:") else "industry"
+            mmap[tid] = _bb_pick(tid, (tools.layout, groups, desk, sr), mem_box)
+        elif tid in groups and tid != "market" and not tid.startswith("market:"):
+            picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
+            continue
+        elif tid.startswith("name:"):
+            _unlinked_name_pick(tid, sr, groups, unlinked_box)
+            unlinked_picks.append(tid)
+            continue
+        else:
+            raise _error("unknown_topic")
+        is_priv = any(labels[k] != "public" for k in mmap[tid])
+        picks.append(topic_keys.Pick(kind, tid, "private" if is_priv else "public"))
+    exp = topic_keys.expand(picks, mmap, labels)
+    pins = tuple(chat.Pin(k, (r := bf[latest[k]]).folder, r.digest, r.label) for k in exp.issuers)
+    issuers = tuple(dict.fromkeys((*exp.issuers, *unlinked_picks)))
+    return issuers, pins, exp.label != "public"
+
+
+def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
+    if deps.runtime.unusable(account_id):
+        raise _error("runtime_unavailable")
+    if config_id not in holds.MODELS:
+        raise _error("model_unavailable")
+    future: Future[Seat] | None = None
+    try:
+        future = deps.runtime.run(deps.runtime.seat(account_id, config_id))
+        return future.result(timeout=_SEAT_CHECK_S).prompt_tokens
+    except SeatUnavailable:
+        raise _error("model_unavailable") from None
+    except RuntimeUnavailable as error:
+        _LOG.warning("IQ runtime unavailable (%s).", error.reason)
+        raise _error("runtime_unavailable") from None
+    except (RuntimeDied, RuntimeError, TimeoutError) as error:
+        if isinstance(error, TimeoutError) and future is not None:
+            future.cancel()
+        _LOG.warning("IQ runtime unavailable (%s).", type(error).__name__)
+        raise _error("runtime_unavailable") from None
+
+
+def _conflict_reply(
+    db: sqlite3.Connection, deps: Deps, account: Account, session_id: str, now: datetime
+) -> http_base.Reply:
+    current = _access(db, account, session_id, "write")
+    cur = _session_reply(db, current, deps.spend, deps.tools.accounts, now, owner=True)
+    msg = CODES["revision_conflict"][1]
+    return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
+
+
+def _reserve_message(
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
+    body: _MessageBody,
+) -> tuple[Sent | Refused, int, int]:
+    with deps.runner.locks.hold(session_id), deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        try:
+            _check_message(db, found, body.rev)
+            result = _send_in_tx(db, deps, found, send_args, body)
+        except chat.RevConflict:
+            raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
+        except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
+            raise _error(_SEND_ERRORS[type(error)]) from None
+        return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+
+
+def _check_message(db: sqlite3.Connection, sess: Session, rev: int) -> None:
+    # A competing queue admission reports a running answer even with the old revision.
+    chat.check_turn(db, sess, rev=sess.rev)
+    if rev != sess.rev:
+        raise chat.RevConflict(sess.rev)
+
+
+def _send_in_tx(
+    db: sqlite3.Connection,
+    deps: Deps,
+    found: Session,
+    send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
+    body: _MessageBody,
+) -> Sent | Refused:
+    text, pins, private_pick, seat_tokens, flags = send_args
+    now = deps.clock()
+    display = body.text if _ATTACH_COMMAND.match(body.text) else text
+    prompt = text
+    if body.skill_ids:
+        if not workbench_schema.has_workbench_tables(db):
+            raise _error("iq_unavailable")
+        display = body.text
+        topic = body.topic_ids[0] if body.topic_ids else None
+        prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
+    has_private = private_pick or any(pin.label != "public" for pin in pins)
+    will_be_private = found.label != "public" or (has_private and body.accept_private)
+    effective_web = (
+        body.web_enabled and not will_be_private and web_lock_reason(db, found.id) is None
+    )
+    prepared = turn_prepare.prepare_turn(
+        db,
+        found,
+        turn_prepare.TurnPrompt(
+            display, prompt, body.skill_ids, cos_enabled=body.cos_enabled, web_enabled=effective_web
+        ),
+        current_system=deps.runner.system,
+        current_base_bytes=deps.runner.base_bytes,
+    )
+    result = deps.spend.send(
+        db,
+        found,
+        rev=body.rev,
+        text=prepared.prompt.display_text,
+        pins=pins,
+        private_pick=private_pick,
+        accept_private=body.accept_private,
+        seat_tokens=seat_tokens,
+        flags=flags,
+        now=now,
+        prepared_bytes=prepared.prepared_bytes,
+    )
+    if isinstance(result, Sent):
+        turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
+        _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
+    return result
+
+
+def _maybe_auto_title(
+    db: sqlite3.Connection, session_id: str, current_analyst_id: int, typed: str, now: datetime
+) -> None:
+    if not workbench_schema.has_workbench_tables(db):
+        return
+    row = db.execute(
+        "SELECT id, body FROM messages WHERE session_id = ? AND kind = 'turn' AND role = 'analyst' "
+        "AND state <> 'refused' ORDER BY seq LIMIT 1",
+        (session_id,),
+    ).fetchone()
+    title = None
+    if row is not None and int(row["id"]) != current_analyst_id:
+        first = str(row["body"]).partition(_UNLINKED_ISSUER_MARKER)[0]
+        if not first.startswith("/"):
+            title = workbench_schema.derive_auto_title(first)
+    if title := title or workbench_schema.derive_auto_title(typed):
+        workbench_schema.set_title(db, session_id, title, source="auto", now=now)
+
+
+def _scan_private_warning(
+    db: sqlite3.Connection, deps: Deps, account_id: int, text: str, ack_warn: bool
+) -> tuple[str, ...]:
+    warn = private_warning.scan(db, deps.files, account_id, text)
+    if warn.matched_count > 0 and not ack_warn:
+        msg = "This message contains a figure that also appears in your private files."
+        ex = {"matchedCount": warn.matched_count, "scanIncomplete": warn.scan_incomplete}
+        raise http_base.Reply(409, {"error": "private_figure_warning", "message": msg} | ex)
+    return (private_warning.FLAG,) if warn.matched_count > 0 else ()
+
+
+def _attach_prompt(db: sqlite3.Connection, session_id: str, text: str) -> str:
+    if not _ATTACH_COMMAND.match(text):
+        return text
+    by_name: dict[str, list[int]] = {}
+    for item in files.files_of(db, session_id):
+        if item.state == "attached":
+            by_name.setdefault(item.name, []).append(item.id)
+    file_ids: dict[int, None] = {}
+    while command := _ATTACH_COMMAND.match(text):
+        name, _, text = text[command.end() :].partition("\n")
+        name = name.strip()
+        ids = by_name.get(name)
+        if ids is None and len(name) > 1 and name[0] == name[-1] and name[0] in "\"'":
+            ids = by_name.get(name[1:-1])
+        if ids is None or len(ids) != 1:
+            raise _error("attachment_not_found")
+        file_ids[ids[0]] = None
+        text = text.lstrip()
+    selected = ", ".join(map(str, file_ids))
+    question = text or "Acknowledge the selected attachments."
+    return f"Use read_attached_file with these selected file IDs: {selected}.\n\n{question}"
+
+
+def _preflight_message(
+    deps: Deps, account: Account, session_id: str, pre: tuple[int, str, bool, bool]
+) -> tuple[Session, tuple[str, ...], str]:
+    rev, text, label_rise, ack_warn = pre
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "write")
+        try:
+            _check_message(db, found, rev)
+        except chat.RevConflict:
+            raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
+        except (chat.Closed, chat.Running) as error:
+            raise _error(_SEND_ERRORS[type(error)]) from None
+        prompt = _attach_prompt(db, found.id, text)
+        if label_rise and found.label == "public":
+            raise _error("label_would_rise")
+        if found.label != "public":
+            return found, (), prompt
+        return found, _scan_private_warning(db, deps, account.id, text, ack_warn), prompt
+
+
+def _with_unlinked_issuers(text: str, issuers: Sequence[str], pins: Sequence[chat.Pin]) -> str:
+    pinned = {pin.key for pin in pins}
+    names = [k.removeprefix("name:") for k in issuers if k.startswith("name:") and k not in pinned]
+    missing = [n for n in names if not re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text)]
+    if not missing:
+        return text
+    return f"{text}{_UNLINKED_ISSUER_MARKER}{', '.join(missing)}"
+
+
+def _post_session_messages(
+    handler: http_base.Handler, deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    body = _parse_message_body(raw)
+    issuers, ps, pp = resolve_topic_picks(
+        deps.tools, account, deps.desk, deps.signal_root, body.topic_ids
+    )
+    rise = (pp or any(p.label != "public" for p in ps)) and not body.accept_private
+    pre = (body.rev, body.text, rise, body.ack_warn)
+    found, flags, prompt = _preflight_message(deps, account, session_id, pre)
+    seat_tokens = _check_seat(deps, account.id, found.model)
+    account = _live_account(handler, deps, account)
+    prompt_text = _with_unlinked_issuers(prompt, issuers, ps)
+    args = (prompt_text, ps, pp, seat_tokens, flags)
+    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args, body)
+    deps.waiters.bump(session_id)
+    if isinstance(result, Refused):
+        if result.status == 413:
+            raise _error("will_not_fit")
+        return http_base.Reply(
+            402, {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+        )
+    deps.runner.start(session_id, result.answer.id)
+    out = {"rev": new_rev, "messageId": result.answer.id, "lastSeq": last_seq}
+    return http_base.Reply(202, out)
+
+
+def _parse_query(query: str) -> dict[str, list[str]]:
+    try:
+        return parse_qs(query, keep_blank_values=True, max_num_fields=16)
+    except ValueError:
+        raise _error("invalid_request") from None
+
+
+def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> int:
+    values = params.get(key)
+    if values is None:
+        return 0
+    if len(values) != 1 or not _DIGITS.fullmatch(values[0]) or len(values[0]) > len(str(ceiling)):
+        raise _error("invalid_request")
+    value = int(values[0])
+    if value > ceiling:
+        raise _error("invalid_request")
+    return value
+
+
+def _read_events(deps: Deps, session_id: str, after: int) -> chat.Batch:
+    with deps.store.read() as db:
+        return chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+
+
+def _events_reply(batch: chat.Batch) -> http_base.Reply:
+    return http_base.Reply(
+        200,
+        {
+            "events": [
+                {
+                    "seq": event.seq,
+                    "messageId": event.message_id,
+                    "kind": event.kind,
+                    "body": event.body,
+                }
+                for event in batch.events
+            ],
+            "lastSeq": batch.last_seq,
+            "more": batch.more,
+        },
+    )
+
+
+def _live_account(handler: http_base.Handler, deps: Deps, account: Account) -> Account:
+    local_user_id = getattr(handler, "local_user_id", None)
+    token: str | None = None
+    if local_user_id is None:
+        cookie_name = auth_gate.session_cookie_name(handler)
+        token = auth_gate.session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
+        if token is None:
+            raise _error("unauthorized")
+    with closing(account_store.open_db(deps.tools.accounts, create=False)) as adb:
+        fresh = (
+            sessions.session_account(adb, token, now=deps.clock())
+            if token is not None
+            else account_store.account_by_id(adb, account.id)
+        )
+    if fresh is None or fresh.disabled:
+        raise _error("unauthorized")
+    return fresh
+
+
+def _get_session_events(
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    url: SplitResult,
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    params = _parse_query(url.query)
+    after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
+    wait = _parse_query_int(params, "wait", _MAX_EVENT_WAIT_S)
+    seen = deps.waiters.generation(session_id)
+    batch = _read_events(deps, session_id, after)
+    if batch.events or wait == 0 or not deps.waiters.enter(account.id):
+        return _events_reply(batch)
+    try:
+        deps.waiters.wait(session_id, seen, wait)
+    finally:
+        deps.waiters.leave(account.id)
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        _access(db, fresh, session_id, "write")
+        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+    return _events_reply(batch)
+
+
+def _get_tool_events(
+    deps: Deps, account: Account, session_id: str, url: SplitResult
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+        params = _parse_query(url.query)
+        if set(params) - {"after", "limit"}:
+            raise _error("invalid_request")
+        after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
+        limit = (
+            _parse_query_int(params, "limit", _TOOL_EVENTS_LIMIT)
+            if "limit" in params
+            else _TOOL_EVENTS_LIMIT
+        )
+        if limit < 1:
+            raise _error("invalid_request")
+        rows: list[sqlite3.Row] = []
+        if workbench_schema.has_workbench_tables(db):
+            rows = db.execute(
+                """SELECT id, message_id, seq_key, tool_name, phase, outcome, at FROM tool_events
+                   WHERE session_id = ? AND id > ? ORDER BY id ASC LIMIT ?""",
+                (session_id, after, limit + 1),
+            ).fetchall()
+    page = rows[:limit]
+    return http_base.Reply(
+        200,
+        {
+            "toolEvents": _tool_event_items(page),
+            "lastId": int(page[-1]["id"]) if page else after,
+            "more": len(rows) > limit,
+        },
+    )
+
+
+@dataclass(frozen=True)
+class _FileMeta:
+    name: str
+    mark: chat.Label
+    rev: int
+    replaces: int | None
+    accept_private: bool
+
+
+def _file_content_length(handler: http_base.Handler) -> int:
+    try:
+        length = handler.content_length()
+    except http_base.Reply as error:
+        code = "body_length_required" if error.status == 411 else "invalid_request"
+        raise _error(code) from None
+    if length > files.MAX_BYTES:
+        raise _error("file_too_large")
+    return length
+
+
+def _read_file_body(handler: http_base.Handler, length: int) -> bytes:
+    body = http_base.Body(handler.rfile)
+    buf = bytearray()
+    remaining = length
+    while remaining > 0:
+        chunk = body.read(min(_FILE_CHUNK, remaining))
+        if not chunk:
+            raise _error("invalid_request")
+        buf.extend(chunk)
+        remaining -= len(chunk)
+    return bytes(buf)
+
+
+def _parse_file_name(handler: http_base.Handler) -> str:
+    values = handler.headers.get_all("X-IQ-File-Name") or []
+    if len(values) != 1:
+        raise _error("invalid_request")
+    raw_name = values[0]
+    if len(raw_name) > _MAX_ENCODED_NAME or _BAD_PERCENT.search(raw_name):
+        raise _error("invalid_request")
+    try:
+        name = unquote(raw_name, encoding="utf-8", errors="strict")
+    except UnicodeDecodeError:
+        raise _error("invalid_request") from None
+    try:
+        files._check_name(name)
+    except ValueError:
+        raise _error("invalid_request") from None
+    return name
+
+
+def _parse_file_mark(handler: http_base.Handler) -> chat.Label:
+    values = handler.headers.get_all("X-IQ-File-Mark") or []
+    if len(values) > 1:
+        raise _error("invalid_request")
+    try:
+        return files._check_mark(values[0] if values else None)
+    except files.Unmarked:
+        raise _error("unmarked") from None
+
+
+def _parse_header_int(handler: http_base.Handler, header: str) -> int:
+    values = handler.headers.get_all(header) or []
+    if len(values) != 1:
+        raise _error("invalid_request")
+    text = values[0].strip(" \t")
+    if not _DIGITS.fullmatch(text) or len(text) > len(str(_MAX_EVENT_AFTER)):
+        raise _error("invalid_request")
+    value = int(text)
+    if value > _MAX_EVENT_AFTER:
+        raise _error("invalid_request")
+    return value
+
+
+def _parse_optional_int(handler: http_base.Handler, header: str) -> int | None:
+    if header not in handler.headers:
+        return None
+    return _parse_header_int(handler, header)
+
+
+def _parse_header_bool(handler: http_base.Handler, header: str) -> bool:
+    values = handler.headers.get_all(header) or []
+    if not values:
+        return False
+    if len(values) == 1 and (text := values[0].strip(" \t")) in ("true", "false"):
+        return text == "true"
+    raise _error("invalid_request")
+
+
+def _parse_file_headers(handler: http_base.Handler) -> _FileMeta:
+    return _FileMeta(
+        name=_parse_file_name(handler),
+        mark=_parse_file_mark(handler),
+        rev=_parse_header_int(handler, "X-IQ-Rev"),
+        replaces=_parse_optional_int(handler, "X-IQ-Replaces"),
+        accept_private=_parse_header_bool(handler, "X-IQ-Accept-Private"),
+    )
+
+
+def _preflight_attach(db: sqlite3.Connection, found: Session, meta: _FileMeta) -> None:
+    if meta.replaces is not None:
+        try:
+            files._check_replacement(db, found.id, meta.replaces, meta.mark)
+        except chat.Missing:
+            raise _error("not_found") from None
+        except files.StaleReplacement:
+            raise _error("invalid_request") from None
+        except files.MarkLowered:
+            raise _error("mark_lowered") from None
+    if found.label == "public" and meta.mark == "private" and not meta.accept_private:
+        raise _error("label_would_rise")
+
+
+def _attach_file(
+    deps: Deps, account: Account, session_id: str, meta: _FileMeta, data: bytes
+) -> files.StoredFile:
+    now = deps.clock()
+    try:
+        return files.attach(
+            deps.store,
+            deps.files,
+            session_id,
+            rev=meta.rev,
+            name=meta.name,
+            data=data,
+            mark=meta.mark,
+            replaces=meta.replaces,
+            accept_private=meta.accept_private,
+            now=now,
+        )
+    except files.Unmarked:
+        raise _error("unmarked") from None
+    except files.MarkLowered:
+        raise _error("mark_lowered") from None
+    except LabelWouldRise:
+        raise _error("label_would_rise") from None
+    except chat.Missing:
+        raise _error("not_found") from None
+    except chat.RevConflict:
+        with deps.store.read() as db:
+            raise _conflict_reply(db, deps, account, session_id, now) from None
+    except (files.StaleReplacement, ValueError, TypeError):
+        raise _error("invalid_request") from None
+
+
+def _post_session_files(
+    handler: http_base.Handler, deps: Deps, account: Account, session_id: str
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    length = _file_content_length(handler)
+    meta = _parse_file_headers(handler)
+    data = _read_file_body(handler, length)
+    fresh = _live_account(handler, deps, account)
+    with deps.store.read() as db:
+        found = _access(db, fresh, session_id, "write")
+        if found.rev != meta.rev:
+            raise _conflict_reply(db, deps, fresh, session_id, deps.clock())
+        _preflight_attach(db, found, meta)
+    status, _ = file_classifier.classify_bytes(meta.name, data)
+    if status == "marker_hit":
+        meta = replace(meta, mark="private")
+    stored = _attach_file(deps, fresh, session_id, meta, data)
+    deps.waiters.bump(session_id)
+    with deps.store.read() as db:
+        locks = _web_lock_payload(db, session_id)
+        if workbench_schema.has_table(db, "note_file_scans"):
+            row = db.execute(
+                "SELECT scan_status FROM note_file_scans WHERE file_id = ?", (stored.id,)
+            ).fetchone()
+            if row is not None:
+                status = row[0]
+    return http_base.Reply(
+        201,
+        {
+            "id": stored.id,
+            "name": stored.name,
+            "mark": stored.mark,
+            "state": stored.state,
+            "rev": meta.rev + 1,
+            "scanStatus": status,
+            **locks,
+        },
+    )
+
+
+def _post_session_stop(
+    deps: Deps, account: Account, session_id: str, raw: bytes | None
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    if raw:
+        _parse_json_object(raw)
+    return http_base.Reply(200, {"stopped": deps.runner.stop(session_id)})
+
+
+def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    values = parse_qs(url.query, keep_blank_values=True).get("q", [])
+    query = (values[0] if values else "").strip().casefold()
+    library = iq._library(deps.tools.layout)
+    if library.status != "ready":
+        raise _error("library_unavailable")
+    groups = inputs.issuers(library.runs)
+    latest = inputs.latest_runs(library.runs)
+    by_folder = {run.folder: run for run in library.runs}
+    matched = [
+        {"key": issuer.key, "name": issuer.name, "asOf": by_folder[latest[key]].as_of}
+        for key, issuer in sorted(
+            groups.items(), key=lambda item: (item[1].name.casefold(), item[0])
+        )
+        if not query or query in issuer.name.casefold()
+    ]
+    return http_base.Reply(200, {"issuers": matched[:_PICKER_LIMIT]})
+
+
+def _dispatch_session_get(
+    handler: http_base.Handler,
+    path: str,
+    url: SplitResult,
+    deps: Deps,
+    account: Account,
+) -> http_base.Reply | None:
+    if match := _SESSION_ROUTE.fullmatch(path):
+        return _get_session(deps, account, match[1])
+    if match := _SESSION_EVENTS_ROUTE.fullmatch(path):
+        return _get_session_events(handler, deps, account, match[1], url)
+    if match := _SESSION_TOOL_EVENTS_ROUTE.fullmatch(path):
+        return _get_tool_events(deps, account, match[1], url)
+    return None
+
+
+def _parse_continue_body(raw: bytes | None) -> int:
+    body = _parse_strict_json(raw, frozenset({"rev"}))
+    rev = body.get("rev")
+    if isinstance(rev, bool) or not isinstance(rev, int):
+        raise _error("invalid_request")
+    return rev
+
+
+def _reserve_continue(
+    deps: Deps, account: Account, session_id: str, attempt: tuple[int, int | None, bool]
+) -> tuple[http_base.Reply | None, int | None, str, str]:
+    rev, seat_tokens, seat_checked = attempt
+    now = deps.clock()
+    with deps.store.write() as db:
+        found = _access(db, account, session_id, "write")
+        if not seat_checked and found.sdk_session_id and found.rev == rev:
+            running = db.execute(
+                "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
+                (found.id, *chat.RUNNING),
+            ).fetchone()
+            if running is None:
+                return None, None, "", found.model
+        base = deps.runner.base_bytes
+        prepared = turn_prepare.prepare_turn(
+            db,
+            found,
+            turn_prepare.TurnPrompt(chat.SUMMARY_PROMPT, chat.SUMMARY_PROMPT),
+            current_system=deps.runner.system,
+            current_base_bytes=base,
+            include_memory=False,
+        )
+        try:
+            result = deps.spend.reserve_summary(
+                db,
+                found,
+                rev=rev,
+                seat_tokens=seat_tokens,
+                now=now,
+                prepared_bytes=prepared.prepared_bytes,
+            )
+        except chat.RevConflict:
+            raise _conflict_reply(db, deps, account, found.id, now) from None
+        except chat.Running:
+            raise _error("answer_running") from None
+        except holds.ModelUnavailable:
+            raise _error("model_unavailable") from None
+        if isinstance(result, SummaryRefused):
+            body = {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+            return http_base.Reply(402, body), None, "", ""
+        if isinstance(result, NoSummary):
+            budget = deps.spend.budget(db, found.owner_id, month_of(now))
+            model = budget[1] if budget is not None else found.model
+            dest = chat.continue_into(
+                db,
+                found.id,
+                model=model,
+                base_bytes=base,
+                opening=None,
+                now=now,
+            )
+            dest_body = {"id": dest.id, "label": dest.label, "rev": dest.rev}
+            return http_base.Reply(201, dest_body), None, dest.id, ""
+        turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
+        new_rev = chat.session(db, found.id).rev
+        last_seq = chat.last_seq(db, found.id)
+        reply = http_base.Reply(
+            202, {"messageId": result.answer.id, "rev": new_rev, "lastSeq": last_seq}
+        )
+        return reply, result.answer.id, "", ""
+
+
+def _post_session_continue(
+    handler: http_base.Handler,
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    raw: bytes | None,
+) -> http_base.Reply:
+    with deps.store.read() as db:
+        _access(db, account, session_id, "write")
+    rev = _parse_continue_body(raw)
+    now = deps.clock()
+    with deps.store.read() as db:
+        found = _access(db, account, session_id, "write")
+        if found.rev != rev:
+            raise _conflict_reply(db, deps, account, found.id, now)
+    live, seat_tokens, seat_checked = account, None, False
+    model: str | None = found.model if found.sdk_session_id else None
+    for _ in range(2):
+        if model is not None:
+            seat_tokens = _check_seat(deps, live.id, model)
+            live = _live_account(handler, deps, live)
+            seat_checked = True
+        reply, message_id, dest_id, model = _reserve_continue(
+            deps, live, session_id, (rev, seat_tokens, seat_checked)
+        )
+        if reply is not None:
+            break
+    if reply is None:
+        raise RuntimeError("continue retry exhausted")
+    if reply.status != 402:
+        deps.waiters.bump(session_id)
+    if dest_id:
+        deps.waiters.bump(dest_id)
+    if message_id is not None:
+        deps.runner.start(session_id, message_id)
+    return reply
+
+
+def _dispatch_session_post(
+    handler: http_base.Handler,
+    path: str,
+    deps: Deps,
+    account: Account,
+    raw: bytes | None,
+) -> http_base.Reply | None:
+    if match := _SESSION_READ_ROUTE.fullmatch(path):
+        return _post_session_read(deps, account, match[1], raw)
+    if match := _SESSION_MESSAGES_ROUTE.fullmatch(path):
+        return _post_session_messages(handler, deps, account, match[1], raw)
+    if match := _SESSION_STOP_ROUTE.fullmatch(path):
+        return _post_session_stop(deps, account, match[1], raw)
+    if match := _SESSION_CONTINUE_ROUTE.fullmatch(path):
+        return _post_session_continue(handler, deps, account, match[1], raw)
+    return None
+
+
+def _get_budget(deps: Deps, account: Account) -> http_base.Reply:
+    if not may_open_iq(account):
+        raise _error("forbidden")
+    now = deps.clock()
+    with deps.store.read() as db:
+        state = deps.spend.state(db, account.id, now=now)
+    return http_base.Reply(200, _budget_payload(state))
+
+
+def _require_admin(account: Account) -> None:
+    if account.profile_type != "admin":
+        raise _error("forbidden")
+
+
+def _parse_positive_id(raw_id: str) -> int:
+    if not _POSITIVE_ID.fullmatch(raw_id):
+        raise _error("not_found")
+    value = int(raw_id)
+    if value > _MAX_EVENT_AFTER:
+        raise _error("not_found")
+    return value
+
+
+def _parse_strict_json(raw: bytes | None, allowed_keys: frozenset[str]) -> dict[str, object]:
+    body = _parse_json_object(raw)
+    if set(body) - allowed_keys:
+        raise _error("invalid_request")
+    return body
+
+
+def _admin_account_ref(account_id: int, names: Mapping[int, str]) -> dict[str, object]:
+    return {"id": account_id, "name": names.get(account_id, f"Account {account_id}")}
+
+
+def _get_admin_stops(deps: Deps, account: Account) -> http_base.Reply:
+    _require_admin(account)
+    all_accounts = _accounts_ro(deps.tools.accounts)
+    names = {acct.id: _display_name(acct) for acct in all_accounts}
+    analysts = [
+        acct
+        for acct in all_accounts
+        if acct.profile_type in ("analyst", "admin") and not acct.disabled
+    ]
+    now = deps.clock()
+    month = month_of(now)
+    with deps.store.read() as db:
+        stops = deps.spend.open_stops(db)
+        unknown = deps.spend.unknown_holds(db)
+        unattributed = deps.spend.unattributed(db)
+        settings = deps.spend.settings(db)
+        highest_ratio = deps.spend.highest_ratio(db)
+        analyst_rows = []
+        for acct in analysts:
+            budget = deps.spend.budget(db, acct.id, month)
+            model = budget[1] if budget is not None else holds.DEFAULT_MODEL
+            state = deps.spend.state(db, acct.id, now=now)
+            analyst_rows.append(
+                {
+                    "account": {"id": acct.id, "name": names[acct.id]},
+                    "percent": state.percent,
+                    "state": state.state,
+                    "cause": state.cause,
+                    "model": model,
+                }
+            )
+    return http_base.Reply(
+        200,
+        {
+            "stops": [
+                {
+                    "id": s.id,
+                    "account": _admin_account_ref(s.account_id, names),
+                    "cause": s.cause,
+                    "month": s.month,
+                    "at": s.opened_at,
+                    "action": "clear",
+                }
+                for s in stops
+            ],
+            "unknown": [
+                {
+                    "holdId": h.hold_id,
+                    "account": _admin_account_ref(h.account_id, names),
+                    "at": h.at,
+                    "seenPercent": h.seen_percent,
+                }
+                for h in unknown
+            ],
+            "unattributed": unattributed,
+            "analysts": analyst_rows,
+            "settings": {"cap": settings.cap, "allowance": settings.allowance},
+            "highestRatio": highest_ratio,
+        },
+    )
+
+
+def _post_admin_stop_clear(
+    deps: Deps, account: Account, raw_id: str, raw: bytes | None
+) -> http_base.Reply:
+    _require_admin(account)
+    stop_id = _parse_positive_id(raw_id)
+    body = _parse_strict_json(raw, frozenset({"reason"}))
+    reason = iq._text(body.get("reason"), 500)
+    if reason is None:
+        raise _error("reason_required")
+    now = deps.clock()
+    with deps.store.write() as db:
+        try:
+            cleared = deps.spend.clear_stop(
+                db, stop_id, actor_id=account.id, reason=reason, now=now
+            )
+        except ValueError as err:
+            if "No open stop" in str(err):
+                raise _error("not_found") from None
+            raise _error("reason_required") from None
+    return http_base.Reply(200, {"id": cleared.id, "state": cleared.state})
+
+
+def _parse_decimal(value: object, pattern: re.Pattern[str]) -> Decimal:
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise _error("invalid_amount")
+    amount = Decimal(value)
+    if amount <= 0:
+        raise _error("invalid_amount")
+    return amount
+
+
+def _put_admin_budget(
+    deps: Deps, account: Account, raw_account: str, raw: bytes | None
+) -> http_base.Reply:
+    _require_admin(account)
+    target_id = _parse_positive_id(raw_account)
+    if target_id not in {acct.id for acct in _accounts_ro(deps.tools.accounts)}:
+        raise _error("not_found")
+    body = _parse_strict_json(raw, frozenset({"limitUsd", "model"}))
+    limit = _parse_decimal(body.get("limitUsd"), _LIMIT_USD)
+    model = body.get("model", holds.DEFAULT_MODEL)
+    if not isinstance(model, str):
+        raise _error("invalid_request")
+    now = deps.clock()
+    with deps.store.write() as db:
+        try:
+            deps.spend.set_budget(db, target_id, limit, model, actor_id=account.id, now=now)
+        except holds.ModelUnavailable:
+            raise _error("model_unavailable") from None
+        except BudgetTooLow:
+            raise _error("budget_below_one_hold") from None
+        state = deps.spend.state(db, target_id, now=now)
+    return http_base.Reply(
+        200,
+        {
+            "accountId": target_id,
+            "model": model,
+            "percent": state.percent,
+            "state": state.state,
+            "cause": state.cause,
+        },
+    )
+
+
+def _parse_setting_int(value: object, minimum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _error("invalid_settings")
+    if not minimum <= value <= _MAX_EVENT_AFTER:
+        raise _error("invalid_settings")
+    return value
+
+
+def _put_admin_settings(deps: Deps, account: Account, raw: bytes | None) -> http_base.Reply:
+    _require_admin(account)
+    body = _parse_strict_json(raw, frozenset({"cap", "allowance"}))
+    cap = _parse_setting_int(body.get("cap"), 2)
+    allowance = _parse_setting_int(body.get("allowance"), 1)
+    now = deps.clock()
+    with deps.store.write() as db:
+        saved = deps.spend.set_settings(db, cap, allowance, actor_id=account.id, now=now)
+    return http_base.Reply(200, {"cap": saved.cap, "allowance": saved.allowance})
+
+
+def _post_admin_hold_settle(
+    deps: Deps, account: Account, raw_id: str, raw: bytes | None
+) -> http_base.Reply:
+    _require_admin(account)
+    hold_id = _parse_positive_id(raw_id)
+    body = _parse_strict_json(raw, frozenset({"reason", "percent"}))
+    reason = iq._text(body.get("reason"), 500)
+    if reason is None:
+        raise _error("reason_required")
+    percent = _parse_decimal(body.get("percent"), _PERCENT)
+    now = deps.clock()
+    with deps.store.write() as db:
+        try:
+            settled = deps.spend.admin_settle(
+                db, hold_id, percent, actor_id=account.id, reason=reason, now=now
+            )
+        except chat.Missing:
+            raise _error("not_found") from None
+        except ValueError as err:
+            message = str(err)
+            if "Only an unknown hold" in message:
+                raise _error("not_found") from None
+            if "percent" in message or "charges seen" in message:
+                raise _error("invalid_amount") from None
+            if "reason" in message:
+                raise _error("reason_required") from None
+            raise
+    return http_base.Reply(200, {"holdId": settled.id, "state": settled.state})
+
+
+def _dispatch_admin(
+    path: str, method: str, deps: Deps, account: Account, raw: bytes | None
+) -> http_base.Reply | None:
+    if method == "GET" and path == "/budget":
+        return _get_budget(deps, account)
+    if method == "GET" and path == "/admin/stops":
+        return _get_admin_stops(deps, account)
+    if method == "PUT" and path == "/admin/settings":
+        return _put_admin_settings(deps, account, raw)
+    param_routes = (
+        ("POST", _ADMIN_STOP_CLEAR_ROUTE, _post_admin_stop_clear),
+        ("PUT", _ADMIN_BUDGET_ROUTE, _put_admin_budget),
+        ("POST", _ADMIN_HOLD_SETTLE_ROUTE, _post_admin_hold_settle),
+    )
+    for route_method, pattern, handler in param_routes:
+        if method == route_method and (match := pattern.fullmatch(path)):
+            return handler(deps, account, match[1], raw)
+    return None
+
+
+def _dispatch(
+    handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
+) -> http_base.Reply:
+    path = url.path.removeprefix(iq.PREFIX)
+    method = handler.command
+    if method == "POST" and (match := _SESSION_FILES_ROUTE.fullmatch(path)):
+        return _post_session_files(handler, deps, account, match[1])
+    raw = _read_write_body(handler)
+    out: http_base.Reply | None = None
+    if path == "/sessions" and method == "GET":
+        out = _get_sessions(deps, account)
+    elif path == "/sessions" and method == "POST":
+        out = _post_sessions(deps, account, raw)
+    elif path == "/picker" and method == "GET":
+        out = _get_picker(url, deps, account)
+    elif method == "GET":
+        out = _dispatch_session_get(handler, path, url, deps, account)
+    elif method == "POST":
+        out = _dispatch_session_post(handler, path, deps, account, raw)
+    elif method == "PATCH" and (match := _SESSION_ROUTE.fullmatch(path)):
+        out = _patch_session(deps, account, match[1], raw)
+    if out is None:
+        out = _dispatch_admin(path, method, deps, account, raw)
+    if out is not None:
+        return out
+    raise _error("not_found")
+
+
+def reply(
+    handler: http_base.Handler,
+    url: SplitResult,
+    deps: Deps | iq.Off | None,
+    account: Account | None,
+) -> http_base.Reply | None:
+    """Route IQ chat requests; return ``None`` when the path or account store is absent."""
+    if deps is None or not is_chat_path(url.path):
+        return None
+    if account is None or account.disabled:
+        raise _error("unauthorized")
+    if isinstance(deps, iq.Off):
+        body = iq._refusal("iq_unavailable")
+        if account.profile_type == "admin":
+            body["reason"] = deps.reason
+        return http_base.Reply(409, body)
+    return _dispatch(handler, url, deps, account)

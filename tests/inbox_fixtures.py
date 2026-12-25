@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.runs import Record, load_all, load_readable
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
@@ -49,9 +50,24 @@ def _kill_leftovers(layout: Layout) -> None:
                 pass
 
 
+def pass_launcher_plans(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opt fixture launchers into their plan variables."""
+    base_environment = runs.child_environment
+
+    def add_plans(*host_only_dirs: Path) -> dict[str, str]:
+        return base_environment(*host_only_dirs) | {
+            key: os.environ[key]
+            for key in ("FAKE_PLAN", "RESUME_TEST_PLAN", "REAL_SHAPE_HOLD")
+            if key in os.environ
+        }
+
+    monkeypatch.setattr(runs, "child_environment", add_plans)
+
+
 @pytest.fixture
 def root(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     # pytest's tmp_path is longer than the 80-character root limit on macOS.
+    pass_launcher_plans(monkeypatch)
     monkeypatch.setenv(KEY, "test-key-not-real")
     monkeypatch.setenv("COPILOT_CLI_PATH", FAKE)
     with tempfile.TemporaryDirectory(prefix="ib", dir="/tmp") as short:

@@ -13,7 +13,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Literal, cast, get_args
+from typing import Literal, TypedDict, Unpack, cast, get_args
+from urllib.parse import unquote
 
 from pydantic import TypeAdapter
 
@@ -24,10 +25,15 @@ from deploy_workflow.handoff_contract import LEGACY_RESUME_ORIGINS_VARIABLE, Leg
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.owners.cpos_history import APPROVED_SET
-from deploy_workflow.owners.cpos_launch import RESUME_HYBRID_VARIABLE, ResumeHybridPin
+from deploy_workflow.owners.cpos_launch import (
+    RESUME_HYBRID_VARIABLE,
+    RESUME_TRUST_VARIABLE,
+    ResumeHybridPin,
+)
 from deploy_workflow.owners.cpos_launch_methods import METHODS, PHASES
 from deploy_workflow.run_events import EVENTS, progress, read_events
 from deploy_workflow.run_expectations import Item
+from deploy_workflow.storage_core.caps import RULED_CAPS_USD, admitted_run_ceiling
 
 log = logging.getLogger(__name__)
 
@@ -119,26 +125,24 @@ LEGACY_CAP = Decimal(20)
 def cap_of(record: Record) -> Decimal:
     """The USD cap the record's run launches with (ruling 2026-11-15-pathway-tiers-and-caps).
 
-    A record keeps the cap its approved summary showed, which may not pass its pathway's cap in
-    ``PATHWAY_CAP_USD``. A record written before per-pathway caps holds none: its summary showed
-    ``LEGACY_CAP``, so it runs at the lower of that and its pathway's cap, never at more than was
-    approved or than the table now allows. ``ValueError`` for an unknown pathway or a cap that is
-    not an amount within those bounds (a hand-edited record)."""
-    ceiling = PATHWAY_CAP_USD.get(cast(PathwayId, record.pathway))
-    if ceiling is None:
+    A pinned cap must be within the ruled ceiling. Records predating per-pathway caps use
+    the lower of their USD 20 approval and the pathway's offline default and ruled ceiling."""
+    pathway = record.pathway
+    if not isinstance(pathway, str) or pathway not in RULED_CAPS_USD:
         raise ValueError(f"run {record.id}: pathway {record.pathway!r} has no cap")
     if record.cap == "":
-        return min(LEGACY_CAP, ceiling)
+        default = PATHWAY_CAP_USD[cast(PathwayId, pathway)]
+        return admitted_run_ceiling(min(LEGACY_CAP, default), pathway)
     try:
         value = Decimal(record.cap) if isinstance(record.cap, str) else Decimal("NaN")
     except InvalidOperation:
         value = Decimal("NaN")
-    if not (value.is_finite() and 0 < value <= ceiling):
-        raise ValueError(
-            f"run {record.id}: cap {record.cap!r} is not an amount above zero and at most the "
-            f"{record.pathway} cap USD {ceiling}"
-        )
-    return value
+    if value.is_finite() and value >= 1 and admitted_run_ceiling(value, pathway) == value:
+        return value
+    raise ValueError(
+        f"run {record.id}: cap {record.cap!r} is not an amount above zero and at most the "
+        f"{pathway} cap USD {RULED_CAPS_USD[pathway]}"
+    )
 
 
 TEAMS_WEBHOOK_VARIABLE = "CREDIT_OS_TEAMS_WEBHOOK"  # read by deploy_workflow.inbox.teams
@@ -151,19 +155,98 @@ def pid_file(layout: Layout, run_id: str) -> Path:
 
 
 _SRC = Path(__file__).resolve().parents[2]
+_WORKER_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "TERM",
+        "TZ",
+        "USERNAME",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "COMSPEC",
+        "PATHEXT",
+        "WINDIR",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "PROGRAMFILES",
+        "PROGRAMDATA",
+        "PYTHONPATH",
+        "PYTHONUTF8",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "NODE_EXTRA_CA_CERTS",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "CREDIT_OS_PARALLEL_MODULES",
+        "CREDIT_OS_BASE_URL",
+        "CREDIT_OS_SECTOR_RV_REFRESH_CMD",
+        "DEPLOY_WORKFLOW_SEC_USER_AGENT",
+        "TAVILY_API_KEY",
+        "CREDIT_OS_SEARCH_API_KEY",
+        "CREDIT_OS_SEARCH_PROVIDER",
+        "CREDIT_OS_TAVILY_SEARCH_DEPTH",
+        "CREDIT_OS_TEAMS_LINK",  # teams.LINK_VARIABLE
+    }
+)
+_WORKER_ENV_PREFIXES = ("LC_", "COPILOT_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "AZURE_")
+_HOST_ENV_KEYS = ("CREDIT_OS_ACCOUNTS_DIR", "CREDIT_OS_HOST_PRIVATE_DIR")
+_HOST_STORE_NAMES = ("accounts.db", "watchlists.db", "screens.db", "iq.db", "host_private.db")
+_SHARED_CATALOG_NAME = "shared_catalog.db"
 
 
-def child_environment() -> dict[str, str]:
-    """The environment for a launcher child: this process's, plus the engine's ``src`` folder
-    first on ``PYTHONPATH`` (so a child started outside the project's environment still finds it)
-    and UTF-8 output. The provider key
-    passes through untouched; the Teams webhook, a secret no run needs, is left out."""
-    env = dict(os.environ)
-    env.pop(TEAMS_WEBHOOK_VARIABLE, None)
-    env.pop(LEGACY_RESUME_ORIGINS_VARIABLE, None)
-    env.pop(RESUME_HYBRID_VARIABLE, None)
-    existing = env.get("PYTHONPATH")
-    env["PYTHONPATH"] = os.pathsep.join([str(_SRC), existing] if existing else [str(_SRC)])
+def _path_text(text: str) -> str:
+    return unquote(text).replace("\\", "/").casefold()
+
+
+def _worker_value_allowed(value: str, private_paths: tuple[str, ...]) -> bool:
+    normalized = _path_text(value)
+    if any(part in normalized for part in (*_HOST_STORE_NAMES, *private_paths)):
+        return False
+    return _SHARED_CATALOG_NAME not in normalized or (
+        normalized.count(_SHARED_CATALOG_NAME) == 1
+        and value.endswith(f"{_SHARED_CATALOG_NAME}?mode=ro")
+    )
+
+
+def child_environment(
+    *host_only_dirs: Path, extra_keys: frozenset[str] = frozenset()
+) -> dict[str, str]:
+    """Pass only launcher settings without host-only paths, with source imports and UTF-8."""
+    configured = (Path(value) for key in _HOST_ENV_KEYS if (value := os.environ.get(key)))
+    private_paths = tuple(
+        {
+            _path_text(str(path))
+            for folder in (*host_only_dirs, *configured)
+            for path in (folder.absolute(), folder.resolve())
+        }
+    )
+    allowed_keys = _WORKER_ENV_KEYS | extra_keys
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if (key in allowed_keys or key.startswith(_WORKER_ENV_PREFIXES))
+        and _worker_value_allowed(value, private_paths)
+    }
+    if _worker_value_allowed(str(_SRC), private_paths):
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = os.pathsep.join([str(_SRC), existing] if existing else [str(_SRC)])
     env["PYTHONUTF8"] = "1"
     return env
 
@@ -478,23 +561,31 @@ def command(
     return argv
 
 
+class _ResumePromptPins(TypedDict, total=False):
+    resume_hybrid: ResumeHybridPin | None
+    resume_trust: tuple[str, ...] | None
+
+
 def start(
     layout: Layout,
     record: Record,
     argv: Sequence[str],
-    *,
+    *host_only_dirs: Path,
     legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
-    resume_hybrid: ResumeHybridPin | None = None,
+    **pins: Unpack[_ResumePromptPins],
 ) -> subprocess.Popen[bytes]:
     """Start the checked command as a child; stdout and stderr append to logs/<id>.log."""
-    env = child_environment()
+    env = child_environment(*host_only_dirs)
     env[PID_FILE_VARIABLE] = str(pid_file(layout, record.id))
-    if resume_hybrid is not None:
+    for variable, pin in (
+        (RESUME_HYBRID_VARIABLE, pins.get("resume_hybrid")),
+        (RESUME_TRUST_VARIABLE, pins.get("resume_trust")),
+    ):
+        if pin is None:
+            continue
         if not record.resumed_from or not record.digest:
-            raise ValueError("a CP-5 resume pin needs an approved resume record")
-        env[RESUME_HYBRID_VARIABLE] = json.dumps(
-            (str((layout.runs / record.id).resolve()), resume_hybrid)
-        )
+            raise ValueError("a resume prompt pin needs an approved resume record")
+        env[variable] = json.dumps((str((layout.runs / record.id).resolve()), pin))
     if legacy_signal_origins:
         env[LEGACY_RESUME_ORIGINS_VARIABLE] = (
             TypeAdapter(dict[str, LegacySignalOrigin])

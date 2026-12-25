@@ -20,6 +20,7 @@ BOTH_MODES = ("issuers", "instruments")
 INSTRUMENTS = ("instruments",)
 NUMBER, INTEGER, STRING, DATE, FLAG = "number", "integer", "string", "date", "flag"
 LIVE = "live"
+DURABLE_TRANCHE_PREFIXES = {"figi": "figi", "bloomberg_id": "bbg"}
 
 
 class UnknownField(ValueError):

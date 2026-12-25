@@ -737,10 +737,22 @@ RULES: tuple[Rule, ...] = (
         "per method",
     ),
     Rule(
+        "cp4-declared-summary-terms",
+        "CP-4",
+        lambda f: f.legal == "summary_terms",
+        "limited",
+        "CP-4 reviews the summary terms in Provisional Terms mode. Enforceable covenant "
+        "headroom cannot be assessed from summary terms.",
+        "Add the executed agreement when it exists.",
+        "src/deploy_vii/cp4_legal.py: Provisional Terms and withheld covenant headroom",
+        "per method",
+    ),
+    Rule(
         "cp4-declared-draft-or-primary-no-executed-agreement",
         "CP-4",
         lambda f: (
             not no_legal_documents(f.context)
+            and f.legal != "summary_terms"
             and (f.legal == "draft" or f.run_type == "primary")
             and not f.executed_agreement
         ),
@@ -756,6 +768,7 @@ RULES: tuple[Rule, ...] = (
         "CP-4",
         lambda f: (
             not no_legal_documents(f.context)
+            and f.legal != "summary_terms"
             and f.kind("amendment") is not None
             and not f.kind(*AGREEMENTS)
         ),
@@ -773,6 +786,7 @@ RULES: tuple[Rule, ...] = (
         "CP-4",
         lambda f: (
             not no_legal_documents(f.context)
+            and f.legal != "summary_terms"
             and f.run_type in ("secondary", "research")
             and not f.kind(*AGREEMENTS)
             and (om := f.kind("offering_memorandum")) is not None

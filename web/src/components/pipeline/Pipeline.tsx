@@ -52,6 +52,7 @@ const MARK: Record<Tone, string> = {
 
 function stateOf(node: PipelineNode): State & { word: string } {
   const word = node.word ?? DEFAULT_WORD[node.state];
+  if (word === "Ready" && node.state === "delivered") return STATUS_SETS["Source readiness"].Ready;
   const set = Object.hasOwn(STATUS_SETS["Module state"], word)
     ? (STATUS_SETS["Module state"] as Record<string, State>)
     : (STATUS_SETS["Run states"] as Record<string, State>);

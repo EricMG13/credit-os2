@@ -1,7 +1,7 @@
 """The run intake API and scheduler behind one local address.
 
-The process holds the provider key and can start paid runs (each at its pathway's cap,
-``PATHWAY_CAP_USD``), has no login and is reachable from other machines, so every request is
+The process holds the provider key and can start paid runs at the cap approved at intake.
+It has no login in standalone mode and is reachable from other machines, so every request is
 hostile input. Plain ``http.server``; no framework. The rules below that are not about one route
 are implemented once, in ``deploy_workflow.http_base``; this docstring is their specification.
 The React application's server (``react_frontend``) is this one with its own routes added, Signal's
@@ -189,14 +189,14 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PathwayId
+from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD
 from deploy_vii.registry import is_audit_id
 from deploy_workflow import http_base
 from deploy_workflow.accounts.cost_visibility import without_costs
@@ -215,6 +215,7 @@ from deploy_workflow.run_start import (
     submissions,
 )
 from deploy_workflow.run_start.submissions import Answers
+from deploy_workflow.storage_core.caps import RULED_CAPS_USD, CapResolutionError, new_run_cap
 
 __all__ = ["Handler", "main", "make_server"]
 
@@ -409,6 +410,17 @@ class Handler(http_base.Handler):
             raise refuse(400, "the request needs exactly one name")
         return names[0]
 
+    def _intake_cap(self, pathway: str) -> Decimal:
+        try:
+            return new_run_cap(
+                pathway,
+                host_private_dir=self._service.scheduler.settings.host_private_dir,
+                shared_root=self._layout.root,
+                fallback_caps=cast("Mapping[str, Decimal]", PATHWAY_CAP_USD),
+            )
+        except CapResolutionError as error:
+            raise refuse(503, str(error)) from None
+
     def _require_shown_cap(self, answers: Any, sid: str | None = None) -> None:
         """Refuse a summary or submit whose page did not show the pathway's cap.
 
@@ -429,26 +441,26 @@ class Handler(http_base.Handler):
             return
         try:
             pathway = answers["context"]["run"]["pathway"]
-            cap: Decimal | str | None = (
-                None if pathway in DEACTIVATED_PATHWAYS else PATHWAY_CAP_USD.get(pathway)
-            )
         except (KeyError, TypeError):
             return
-        if pathway == submissions.CUSTOM and sid is not None:
-            # A repeated submit (a lost reply) finds its run already taken and the issued file
-            # released: it must show that run's cap, and `submit` then returns the record.
-            taken = self._service.scheduler.record_of_submission(sid)
-            if taken is None:
-                self._authorize_draft(sid)
-            cap_text = (
-                taken.cap
-                if taken is not None
-                else self._guarded(lambda: submissions.issued_cap(self._layout, sid))
-            )
-            if not cap_text:
+        if (
+            not isinstance(pathway, str)
+            or pathway in DEACTIVATED_PATHWAYS
+            or pathway not in RULED_CAPS_USD
+        ):
+            return
+        taken = self._service.scheduler.record_of_submission(sid) if sid is not None else None
+        cap: Decimal | str
+        if taken is not None:
+            cap = taken.cap
+        elif pathway == submissions.CUSTOM and sid is not None:
+            self._authorize_draft(sid)
+            cap = self._guarded(lambda: submissions.issued_cap(self._layout, sid))
+            if not cap:
                 raise refuse(400, submissions.NO_SUMMARY_ISSUED)
-            cap = cap_text
-        if cap is not None and self.headers.get_all(SHOWN_CAP_HEADER) != [str(cap)]:
+        else:
+            cap = self._intake_cap(pathway)
+        if self.headers.get_all(SHOWN_CAP_HEADER) != [str(cap)]:
             raise refuse(
                 400,
                 f"this page is out of date: it does not show this pathway's cap of USD {cap}. "
@@ -468,14 +480,15 @@ class Handler(http_base.Handler):
             or not isinstance(pathway, str)
             or pathway == submissions.CUSTOM
             or pathway in DEACTIVATED_PATHWAYS
+            or pathway not in RULED_CAPS_USD
         ):
             return
         if self._service.scheduler.record_of_submission(sid) is not None:
             return  # already taken: a repeat Submit returns that run (the folder is released)
         self._authorize_draft(sid)
-        ruled = PATHWAY_CAP_USD.get(cast(PathwayId, pathway))
+        cap = self._intake_cap(pathway)
         approval = self._guarded(lambda: submissions.issued_approval(self._layout, sid))
-        if ruled is not None and approval.digest and approval.cap != str(ruled):
+        if approval.digest and approval.cap != str(cap):
             raise refuse(400, CAP_CHANGED)
 
     # -- routes -----------------------------------------------------------------------------
@@ -690,6 +703,8 @@ class Handler(http_base.Handler):
         standing portfolio), a standing portfolio that is busy a 409."""
         try:
             return action()
+        except CapResolutionError as error:
+            raise refuse(503, str(error)) from None
         except standing_portfolios.Busy as busy:
             raise refuse(409, str(busy)) from None
         except submissions.DraftForbidden as refusal:

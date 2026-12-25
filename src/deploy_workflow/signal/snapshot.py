@@ -222,7 +222,6 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
             _strong_counts(read, channels)
         drawn = digestview.build(db, user, now, ai_on=on, fmt=fmt)
         rest = group_view.encoded_size([channels, settings]) + drawn.size
-        rest += view_reserve(len(channels.get("issuers", [])))
         stories, views = _stories_and_views(held, listed, parts, (_focused(focus, fmt), rest))
         feed = _feed(read, checked, service, stories, views)
         _blank_counts(channels, feed)
@@ -252,13 +251,13 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
     return built
 
 
-def view_reserve(views: int) -> int:
-    """The most bytes `views` issuer views' id lists can take (a ranked view holds its ids twice,
-    in `top` and `latest`: SHOWN of them, and OLDER more for the one a request may focus; each id
-    of at most 19 digits with its quotes and comma): reserved before the stories are paid."""
-    if views == 0:
-        return 0
-    return 2 * (views * SHOWN + OLDER) * (len(str(feedview.MAX_ID)) + 3)
+def view_reserve(held: dict[str, list[int]]) -> int:
+    """The bytes of the issuer candidate IDs in both ranked lists, before any cards are dropped."""
+    return sum(
+        2 * group_view.encoded_size([str(story_id) for story_id in ids])
+        for key, ids in held.items()
+        if key.startswith(_ISSUER)
+    )
 
 
 def _checked(read: _Read) -> Checked:
@@ -650,7 +649,7 @@ def _stories_and_views(
         if (card := held_cards.story(n, parts.on_story.get(n, {}))) is not None
     }
     costs = {n: group_view.encoded_size(card) for n, card in built.items()}
-    left = min(STORY_AND_GROUP_BUDGET, SNAPSHOT_BUDGET - rest) - parts.spent
+    left = min(STORY_AND_GROUP_BUDGET, SNAPSHOT_BUDGET - rest - view_reserve(held)) - parts.spent
     chosen = _paid(_priority(held, focused), costs, free & set(built), left)
     cards = sorted((held_cards.found[n] for n in chosen), key=lambda c: (c.published_at, c.id))
     published = {card.id: card.published_at for card in reversed(cards)}

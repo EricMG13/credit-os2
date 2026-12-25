@@ -163,6 +163,80 @@ def test_anchor_source_floors_and_exclusions(
         assert needle in printed
 
 
+LINK_FILE = "react_frontend/link.py"
+LINK_PATH = "/connected/report/example"
+LINK_ANCHOR = f"http:ANY {LINK_PATH}"
+STALE_LINK = f"exclusion matches no unlisted link: {LINK_FILE}: {LINK_ANCHOR}"
+
+
+@pytest.mark.parametrize(
+    ("file", "copies", "expected"),
+    [
+        (LINK_FILE, 1, []),
+        (LINK_FILE, 0, [STALE_LINK]),
+        (LINK_FILE, 2, [f"unlisted route source {LINK_FILE}:2: {LINK_PATH}"]),
+        (
+            "react_frontend/moved.py",
+            1,
+            [f"unlisted route source react_frontend/moved.py:1: {LINK_PATH}", STALE_LINK],
+        ),
+    ],
+    ids=["exact", "stale", "duplicate-literal", "wrong-file"],
+)
+def test_scoped_anchor_exclusions_match_one_literal_in_one_file(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], file: str, copies: int, expected: list[str]
+) -> None:
+    repo.put(file, f'LINK = "{LINK_PATH}"\n' * copies)
+    repo.config(
+        "anchor-exclusions",
+        [{"file": LINK_FILE, "anchor": LINK_ANCHOR, "reason": "link builder"}],
+    )
+    assert repo.run("anchors") == (1 if expected else 0)
+    assert capsys.readouterr().out.splitlines()[1:-1] == expected
+
+
+def test_scoped_anchor_exclusion_cannot_remove_a_registered_anchor(
+    repo: Fixture, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.put(LINK_FILE, f'PATH = "{LINK_PATH}"\n')
+    repo.config("anchor-sources", [{"kind": "http", "file": f} for f in (SERVER, LINK_FILE)])
+    repo.config(
+        "anchor-exclusions",
+        [{"file": LINK_FILE, "anchor": LINK_ANCHOR, "reason": "link builder"}],
+    )
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1
+    assert STALE_LINK in capsys.readouterr().out
+    assert {row["anchor"] for row in json.loads(out.read_text())} == {COVERAGE, LINK_ANCHOR}
+
+
+@pytest.mark.parametrize(
+    ("exclusions", "message"),
+    [
+        ({}, "anchor-exclusions must be a list"),
+        ([None], "anchor-exclusions:1: expected an object"),
+        ([{"anchor": [COVERAGE], "reason": "x"}], "anchor must be a non-empty string"),
+        ([{"anchor": COVERAGE, "file": [], "reason": "x"}], "file must be a non-empty string"),
+        ([{"anchor": COVERAGE, "files": SERVER, "reason": "x"}], "unknown fields: files"),
+        ([{"anchor": COVERAGE}], f"exclusion needs a reason: {COVERAGE}"),
+        ([{"anchor": COVERAGE, "reason": " "}], f"exclusion needs a reason: {COVERAGE}"),
+        ([{"anchor": COVERAGE, "reason": True}], f"exclusion needs a reason: {COVERAGE}"),
+    ],
+)
+def test_invalid_anchor_exclusion_does_not_remove_an_anchor(
+    repo: Fixture,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exclusions: object,
+    message: str,
+) -> None:
+    repo.config("anchor-exclusions", exclusions)
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1
+    assert message in capsys.readouterr().out
+    assert [row["anchor"] for row in json.loads(out.read_text())] == [COVERAGE]
+
+
 def test_every_anchor_kind(repo: Fixture, tmp_path: Path) -> None:
     files = {
         "react_frontend/api.py": 'import re\nR = (Route("POST", re.compile(f"/api/x/{ID}")),)\n'
@@ -264,6 +338,188 @@ def test_a_route_alternation_gets_the_methods_the_code_serves(
         "http:POST /api/s/([^/]+)/send",
         "http:POST /api/t/([a-z]+)",
         "http:POST /api/t/([a-z]+)/go",
+    ]
+
+
+DISPATCH = """import re
+
+PREFIX = "/api/d"
+_DROP = re.compile(r"/items/([^/]+)/drop")
+
+
+def _both(handler):
+    if handler.command == "GET":
+        return 1
+    if handler.command == "POST":
+        return 2
+
+
+def _read(path, *, method):
+    if method != "GET":
+        raise ValueError
+    return path
+
+
+def _dispatch(handler, url):
+    path = url.path.removeprefix(PREFIX)
+    if path == "/items":
+        return _both(handler)
+    if path in {"/view", "/list"}:
+        return _read(path, method=handler.command)
+    if match := _DROP.fullmatch(path):
+        pass
+    else:
+        raise KeyError
+    if handler.command != "POST":
+        raise ValueError
+    if "/" in path:
+        return match[1]
+"""
+
+
+def test_a_prefix_stripping_dispatcher_gets_the_methods_its_branches_serve(
+    repo: Fixture, tmp_path: Path
+) -> None:
+    repo.put("react_frontend/d.py", DISPATCH)
+    repo.config("anchor-sources", [{"kind": "http", "file": "react_frontend/d.py"}])
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1  # SERVER is now unlisted
+    found = [row["anchor"] for row in json.loads(out.read_text())]
+    assert [a for a in found if a.startswith("http:") and a != "http:ANY /api/d"] == [
+        "http:ANY /",  # `"/" in path` searches the text; it stays unresolved
+        "http:GET /items",
+        "http:GET /list",
+        "http:GET /view",
+        "http:POST /items",
+        "http:POST /items/([^/]+)/drop",
+    ]
+
+
+OTHER = """def _both(handler):
+    if handler.command == "GET":
+        return 1
+
+
+def _serve(handler, name):
+    label = name.removeprefix("x-")
+    if label == "/thing":
+        return _both(handler)
+    if handler.command != "POST":
+        raise ValueError
+"""
+
+
+def test_removeprefix_on_something_other_than_the_path_dispatches_nothing(
+    repo: Fixture, tmp_path: Path
+) -> None:
+    repo.put("react_frontend/o.py", OTHER)
+    repo.config("anchor-sources", [{"kind": "http", "file": "react_frontend/o.py"}])
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1  # SERVER is now unlisted
+    assert [row["anchor"] for row in json.loads(out.read_text())] == ["http:ANY /thing"]
+
+
+DISPATCH_HARDENED = """PREFIX = "/api/h"
+
+
+def _non_method(handler, path):
+    if handler.role == "GET": return 1
+    if handler.command == "GET": raise ValueError
+    if handler.command != "DELETE": return 2
+
+
+def _dispatch_ann(handler, url, /, *, extra=None):
+    raw: str = url.path
+    segment = raw.removeprefix(PREFIX)
+    if segment == "/early": return 1
+    if segment == "/nonmethod": return _non_method(handler, segment)
+    if segment == "/x" and handler.command != "DELETE": raise ValueError
+    if handler.command != "POST": raise ValueError
+    if "/yoda" == segment: return 2
+    if segment == "/other": return _non_method(handler, segment)
+
+
+def _dispatch_pos(handler, path, /):
+    if path.removeprefix(PREFIX) == "/pos" and handler.command == "PUT": return 1
+
+
+def _dispatch_kw(handler, *, path):
+    if path.removeprefix(PREFIX) == "/kw" and handler.command == "PATCH": return 1
+"""
+
+
+def test_dispatched_respects_polarity_preceding_guards_and_path_bindings(
+    repo: Fixture, tmp_path: Path
+) -> None:
+    repo.put("react_frontend/h.py", DISPATCH_HARDENED)
+    repo.config("anchor-sources", [{"kind": "http", "file": "react_frontend/h.py"}])
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1
+    found = [row["anchor"] for row in json.loads(out.read_text())]
+    expected = [
+        "http:ANY /early",
+        "http:ANY /nonmethod",
+        "http:DELETE /x",
+        "http:PATCH /kw",
+        "http:POST /other",
+        "http:POST /yoda",
+        "http:PUT /pos",
+    ]
+    assert [a for a in found if not a.endswith(" /api/h")] == expected
+
+
+DISPATCH_GUARDS = """PREFIX = "/api/g"
+
+
+def _negated_enclosing(handler, url):
+    path = url.path.removeprefix(PREFIX)
+    if handler.command != "DELETE":
+        if path == "/a":
+            return 1
+        raise ValueError
+
+
+def _branch_exits_after(handler, url, flag):
+    path = url.path.removeprefix(PREFIX)
+    if flag:
+        if path == "/x":
+            pass
+        return 1
+    if handler.command != "POST":
+        raise ValueError
+
+
+def _branch_falls_through(handler, url, flag):
+    path = url.path.removeprefix(PREFIX)
+    if flag:
+        if path == "/fall":
+            pass
+    if handler.command != "POST":
+        raise ValueError
+
+
+def _kw_405(handler, url):
+    path = url.path.removeprefix(PREFIX)
+    if handler.command != "PUT":
+        return Reply(status=405)
+    if path == "/kw405":
+        return 1
+"""
+
+
+def test_dispatched_handles_negated_enclosing_if_branch_return_and_keyword_405(
+    repo: Fixture, tmp_path: Path
+) -> None:
+    repo.put("react_frontend/g.py", DISPATCH_GUARDS)
+    repo.config("anchor-sources", [{"kind": "http", "file": "react_frontend/g.py"}])
+    out = tmp_path / "anchors.json"
+    assert repo.run("anchors", "--out", str(out)) == 1
+    found = [row["anchor"] for row in json.loads(out.read_text())]
+    assert sorted(a for a in found if a != "http:ANY /api/g") == [
+        "http:ANY /a",
+        "http:ANY /x",
+        "http:POST /fall",
+        "http:PUT /kw405",
     ]
 
 

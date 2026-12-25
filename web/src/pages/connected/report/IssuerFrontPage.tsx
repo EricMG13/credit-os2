@@ -2,6 +2,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { Button } from "@/components/base/buttons/button";
 import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
 import { ChartPrintContext } from "@/components/chart/ChartPrintContext";
+import { LegacyArchiveBadge, TrustStrip } from "@/components/TrustStrip";
 import { printableBasis, printableTable, redactArchivedLocator } from "../export/printTable";
 import { moduleName } from "../api";
 import { heading } from "../layout";
@@ -13,11 +14,15 @@ import {
   evidenceToken,
   readParagraph,
   readerText,
+  trustStripOf,
+  type PublishedRun,
 } from "../publishedReport";
 import { richParts } from "../richText";
 import { LegacyVisuals } from "../visuals";
 import { chartDrawsVerbatim, qualificationBlocks } from "../visuals/drawnQualifications";
 import type { IssuerFrontPageData, SpecialistOverview } from "./frontPage";
+import { TrancheCalls } from "./overview/CallRow";
+import { DeskViewHero, type DeskLeading } from "./overview/DeskViewHero";
 import { PublishedSource } from "./PublishedTrace";
 
 type Owner = NonNullable<IssuerFrontPageData["lead"]>["owner"];
@@ -416,11 +421,13 @@ function Decision({
   context,
   specialist,
   compact = false,
+  hasDeskView = false,
 }: {
   page: IssuerFrontPageData;
   context: TraceContext;
   specialist?: SpecialistOverview | null;
   compact?: boolean;
+  hasDeskView?: boolean;
 }) {
   const lead = compact ? (page.compactLead ?? page.lead) : page.lead;
   const actions = compact
@@ -432,6 +439,9 @@ function Decision({
         <h3 className="font-display text-h2">{specialist?.title ?? page.leadLabel}</h3>
         {!context.print && <span className="text-sm text-text-small-strong">{page.scope}</span>}
       </div>
+      {hasDeskView ? (
+        <p className="text-caption text-text-small-strong">Model second opinion</p>
+      ) : null}
       {specialist ? (
         <SpecialistDecision assessment={specialist} context={context} />
       ) : lead ? (
@@ -501,17 +511,19 @@ function IssuerBrief({
   page,
   context,
   figure,
+  hasDeskView,
 }: {
   page: IssuerFrontPageData;
   context: TraceContext;
   figure?: Figure;
+  hasDeskView: boolean;
 }) {
   return (
     <div className="issuer-brief grid min-w-0 gap-4">
       <Company page={page} context={context} />
       <div className="issuer-brief-columns grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <div className="issuer-brief-credit grid min-w-0 gap-4">
-          <Decision page={page} context={context} compact />
+          <Decision page={page} context={context} compact hasDeskView={hasDeskView} />
           <Headline items={page.headline} context={context} />
           {figure && (
             <div className="issuer-brief-figure min-w-0">
@@ -540,14 +552,24 @@ function IssuerBrief({
 
 export function IssuerFrontPage({
   page,
+  run,
+  leading,
+  canOpenResearchNotes = false,
   print = false,
   specialist,
 }: {
   page: IssuerFrontPageData;
+  run?: PublishedRun;
+  leading?: DeskLeading | null;
+  canOpenResearchNotes?: boolean;
   print?: boolean;
   specialist?: SpecialistOverview | null;
 }) {
   const context = { folder: page.folder, print };
+  const deskView = !print && leading?.leader != null ? leading : null;
+  const hasDeskView = deskView !== null;
+  const modelRun = !print && run?.folder === page.folder && run.publicationVerified ? run : null;
+  const trust = modelRun && trustStripOf(modelRun);
   const brief = page.figures.length > 0;
   const leadFigure = ["Debt maturities", "Leverage", "Liquidity", "Interest coverage"]
     .map((title) => page.figures.find((figure) => figure.title === title))
@@ -555,11 +577,18 @@ export function IssuerFrontPage({
   const supportingFigures = page.figures.filter((figure) => figure !== leadFigure);
   return (
     <div className="issuer-front-page grid min-w-0 gap-5">
+      {deskView ? (
+        <DeskViewHero
+          leading={deskView}
+          researchIssuer={canOpenResearchNotes ? page.issuer : undefined}
+        />
+      ) : null}
       {brief ? (
-        <IssuerBrief page={page} context={context} figure={leadFigure} />
+        <IssuerBrief page={page} context={context} figure={leadFigure} hasDeskView={hasDeskView} />
       ) : (
-        <Decision page={page} context={context} specialist={specialist} />
+        <Decision page={page} context={context} specialist={specialist} hasDeskView={hasDeskView} />
       )}
+      {trust && ("evidence" in trust ? <TrustStrip data={trust} /> : <LegacyArchiveBadge />)}
       {!brief && <Headline items={page.headline} context={context} />}
       {brief && print && <div className="issuer-brief-continuation" aria-hidden="true" />}
       {brief && <ActionRows actions={page.actions} context={context} />}
@@ -650,6 +679,7 @@ export function IssuerFrontPage({
           className="issuer-front-page-financials"
         />
       )}
+      {modelRun ? <TrancheCalls run={modelRun} /> : null}
       {page.tranches && <FrontTable data={page.tranches} context={context} />}
       {page.instruments && (!brief || page.capitalBasis) && (
         <FrontTable data={page.instruments} context={context} />

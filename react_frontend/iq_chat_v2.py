@@ -1,0 +1,831 @@
+"""HTTP routes for IQ Slice 2 skills, topics, evidence, chains, and run handoffs."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sqlite3
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import SplitResult, parse_qs, quote
+from uuid import uuid4
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import (
+    calc_table,
+    chains,
+    chat,
+    evidence,
+    files,
+    forks,
+    gates,
+    holds,
+    inputs,
+    install,
+    outbound,
+    outbound_policy,
+    runner,
+    sec_fetch,
+    spend,
+    topic_keys,
+    view_first,
+    web_search,
+)
+from deploy_workflow.iq import chains_plan as cp
+from deploy_workflow.iq import run_handoff as rh
+from deploy_workflow.iq import skills_catalog as sc
+from deploy_workflow.research import weblookup
+from deploy_workflow.run_start import public_sources
+from deploy_workflow.storage_core import host_private
+from deploy_workflow.storage_core.protocols import StoreError
+
+from . import admission, iq, iq_chat, iq_evidence_tools, iq_tools, iq_tools_s2, iq_topics
+
+_STATIC = frozenset({"/skills", "/topics"})
+_SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
+_LEAF_RX = re.compile(r"/sessions/([^/]+)/(evidence-check|view-first|chains(?:/plan)?|run-drafts)")
+_CONT_RX = re.compile(r"/sessions/([^/]+)/chains/([^/]+)/continue")
+_ATTACH_RX = re.compile(r"/sessions/([^/]+)/run-drafts/([^/]+)/attach")
+_DRAFT_GET_RX = re.compile(r"/run-drafts/([^/]+)")
+_r, _e, _j = http_base.Reply, iq_chat._error, iq_chat._parse_json_object
+Deps = iq_chat.Deps
+_LOG = logging.getLogger(__name__)
+_WEB_PART = "web_search"
+_SANDBOX_PART = "sandbox"
+_SEC_TOOL = "sec_fetch"
+_UNAVAILABLE = chat.Labelled("This tool is unavailable for this turn.", "public")
+
+
+@dataclass(frozen=True)
+class _ActiveToolTurn:
+    message_id: int
+    cos_enabled: bool
+    web_enabled: bool
+
+
+def _active_tool_turn(db: sqlite3.Connection, ctx: runner.ToolContext) -> _ActiveToolTurn | None:
+    row = db.execute(
+        """SELECT answer.id, options.value
+           FROM messages AS answer
+           JOIN sessions AS s ON s.id = answer.session_id
+           LEFT JOIN meta AS options ON options.key = 'chat_turn_tools:' || answer.id
+           WHERE s.id = ? AND s.owner_id = ? AND answer.role = 'assistant'
+                AND answer.state IN ('sending', 'streaming') AND answer.stop_requested = 0""",
+        (ctx.session_id, ctx.account_id),
+    ).fetchone()
+    if row is None:
+        return None
+    if row[1] is None:
+        return _ActiveToolTurn(row[0], cos_enabled=True, web_enabled=False)
+    options = json.loads(row[1])
+    match options:
+        case [bool() as cos, bool() as web]:
+            return _ActiveToolTurn(row[0], cos, web)
+        case _:
+            raise ValueError("Invalid persisted IQ turn tool settings.")
+
+
+@dataclass(frozen=True)
+class _CosTool(runner.Tool):
+    requires_cos: bool = field(default=True, init=False)
+
+
+def _cos_tool(tool: runner.Tool, iq_db_path: Path | None) -> runner.Tool:
+    def run(args: Mapping[str, Any], ctx: runner.ToolContext) -> chat.Labelled:
+        if iq_db_path is None:
+            return _UNAVAILABLE
+        with install.connect(iq_db_path, "ro") as db:
+            turn = _active_tool_turn(db, ctx)
+        if turn is None or not turn.cos_enabled:
+            return _UNAVAILABLE
+        return tool.run(args, ctx)
+
+    return _CosTool(tool.name, tool.description, tool.parameters, tool.inbound, run)
+
+
+def _capability_enabled(part: str, layout: Layout, folder: Path | None) -> bool:
+    if not gates.enabled(part) or folder is None:
+        return False
+    try:
+        with closing(
+            host_private.open_host_private(folder, shared_root=layout.root, read_only=True)
+        ) as db:
+            row = db.execute(
+                "SELECT value_json FROM adm_settings WHERE key = ?", (f"iq.capability.{part}",)
+            ).fetchone()
+        return row is not None and json.loads(row[0]) is True
+    except (StoreError, OSError, sqlite3.Error, ValueError, TypeError, RecursionError) as error:
+        _LOG.warning("IQ capability setting unreadable for %s (%s).", part, type(error).__name__)
+        return False
+
+
+def _calculation_tool(layout: Layout, settings: Path | None) -> runner.Tool:
+    decimal_input = {"anyOf": [{"type": "integer"}, {"type": "string", "maxLength": 128}]}
+    schema = iq_tools._obj_schema(
+        {
+            "operation": {"type": "string", "enum": list(calc_table._SHAPES)},
+            "rows": {
+                "type": "array",
+                "maxItems": calc_table.MAX_ROWS,
+                "items": {
+                    "type": "array",
+                    "maxItems": calc_table.MAX_COLS,
+                    "items": decimal_input,
+                },
+            },
+            "cagr_exponent": decimal_input,
+        },
+        "operation",
+        "rows",
+    )
+
+    def run(args: Mapping[str, Any], _ctx: runner.ToolContext) -> chat.Labelled:
+        if not _capability_enabled(_SANDBOX_PART, layout, settings):
+            return _UNAVAILABLE
+        operation, rows = args.get("operation"), args.get("rows")
+        if not isinstance(operation, str) or not isinstance(rows, list):
+            return chat.Labelled("Invalid calculation arguments.", "public")
+        try:
+            result = calc_table.calculate_table(
+                operation, rows, cagr_exponent=args.get("cagr_exponent")
+            )
+        except ValueError:
+            return chat.Labelled("Invalid or undefined calculation.", "public")
+        return chat.Labelled(json.dumps({"value": str(result)}), "public")
+
+    return runner.Tool(
+        "calculate_table", "Calculate a registered Decimal operation.", schema, True, run
+    )
+
+
+@dataclass(frozen=True)
+class _OutboundTools:
+    layout: Layout
+    settings: Path
+    iq_db_path: Path
+    sec_desk: public_sources.Desk
+
+    def _consent(self, db: sqlite3.Connection, ctx: runner.ToolContext) -> _ActiveToolTurn:
+        if not _capability_enabled(_WEB_PART, self.layout, self.settings):
+            raise outbound.OutboundRefused("capability_disabled")
+        current = _active_tool_turn(db, ctx)
+        if current is None or not current.web_enabled:
+            raise outbound.OutboundRefused("web_disabled")
+        reason = iq_chat.web_lock_reason(db, ctx.session_id)
+        if reason is not None:
+            raise outbound.OutboundRefused(reason)
+        return current
+
+    def _notify(self, ctx: runner.ToolContext) -> outbound.Notify:
+        def record(db: sqlite3.Connection, turn: outbound.Turn, sentence: str) -> None:
+            # Recheck live consent and the active turn in the same transaction as the audit.
+            if self._consent(db, ctx).message_id != turn.message_id:
+                raise outbound.OutboundRefused("stale_turn")
+            db.execute(
+                """INSERT INTO outbound_notice (outbound_log_id, session_id, sentence, at)
+                   SELECT id, session_id, ?, at FROM outbound_log WHERE call_key = ?""",
+                (sentence, turn.call_key),
+            )
+
+        return record
+
+    def _run(self, args: Mapping[str, Any], ctx: runner.ToolContext, name: str) -> chat.Labelled:
+        now = iq_chat._now()
+        with install.connect(self.iq_db_path) as db:
+            try:
+                current = self._consent(db, ctx)
+                turn = outbound.Turn(ctx.session_id, current.message_id, uuid4().hex)
+                policy = replace(
+                    outbound_policy.policy_for(db, ctx.session_id), notify=self._notify(ctx)
+                )
+                arguments = dict(args)
+                if name == _WEB_PART:
+                    search = web_search.Search(
+                        web_search.engine(weblookup.Runtime(), now.date()), policy
+                    )
+                    result = web_search.handle(search, db, turn, arguments, now=now)
+                    return chat.Labelled(result.text, result.label)
+                folder = self.iq_db_path.parent / "sec_filings" / turn.session_id
+                into = sec_fetch.Into(db, folder, turn, policy)
+                filing = sec_fetch.handle(self.sec_desk, into, arguments, now=now)
+            except (
+                outbound.OutboundRefused,
+                web_search.SearchRefused,
+                sec_fetch.SecRefused,
+                sec_fetch.NameTaken,
+            ) as error:
+                code = "name_taken" if isinstance(error, sec_fetch.NameTaken) else error.code
+                _LOG.warning("IQ outbound tool refused (%s).", code)
+                return _UNAVAILABLE
+        return chat.Labelled(json.dumps({"filing": filing.origin.as_json()}), filing.label)
+
+    def tools(self) -> tuple[runner.Tool, ...]:
+        web_schema = iq_tools._obj_schema(
+            {"query": {"type": "string", "maxLength": outbound.MAX_SEARCH_CHARS}}, "query"
+        )
+        sec_fields = {
+            "cik": {"type": "string", "pattern": "^[0-9]{1,10}$"},
+            "accession": {"type": "string", "pattern": "^[0-9]{10}-[0-9]{2}-[0-9]{6}$"},
+            "document": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$"},
+        }
+        return (
+            runner.Tool(
+                _WEB_PART,
+                "Search public web sources.",
+                web_schema,
+                False,
+                lambda args, ctx: self._run(args, ctx, _WEB_PART),
+            ),
+            runner.Tool(
+                _SEC_TOOL,
+                "Fetch an exact public SEC filing document.",
+                iq_tools._obj_schema(sec_fields, *sec_fields),
+                False,
+                lambda args, ctx: self._run(args, ctx, _SEC_TOOL),
+            ),
+        )
+
+
+def build_p4_extra_tools(  # noqa: PLR0913 - signature fixed for RUN-10b
+    *,
+    layout: Layout,
+    open_library_ro: Callable[[Layout], sqlite3.Connection],
+    admitted_filter: Callable[[Layout], admission.AdmissionFilter],
+    shared_catalog_dir: Path | None,
+    host_private_dir: Path | None,
+    iq_db_path: Path | None = None,
+) -> tuple[runner.Tool, ...]:
+    """Build COS evidence tools and the independently gated sandbox and outbound tools."""
+    deps = iq_evidence_tools.EvidenceToolDeps(
+        layout, open_library_ro, admitted_filter, shared_catalog_dir, host_private_dir
+    )
+    tools = [_cos_tool(tool, iq_db_path) for tool in iq_evidence_tools.build_registry(deps).tools()]
+    if _capability_enabled(_SANDBOX_PART, layout, host_private_dir):
+        tools.append(_calculation_tool(layout, host_private_dir))
+    if (
+        iq_db_path is not None
+        and host_private_dir is not None
+        and _capability_enabled(_WEB_PART, layout, host_private_dir)
+    ):
+        outbound_tools = _OutboundTools(
+            layout, host_private_dir, iq_db_path, public_sources.Desk(layout.root)
+        )
+        tools.extend(outbound_tools.tools())
+    return tuple(tools)
+
+
+def _is_draft_path(sub: str) -> bool:
+    return sub == "/run-drafts" or sub.startswith("/run-drafts/")
+
+
+def is_v2_path(path: str) -> bool:
+    """Return whether ``path`` belongs to an IQ Slice 2 HTTP endpoint."""
+    s = path.removeprefix(iq.PREFIX)
+    ok = (
+        s in _STATIC
+        or _LEAF_RX.fullmatch(s)
+        or _CONT_RX.fullmatch(s)
+        or _ATTACH_RX.fullmatch(s)
+        or _is_draft_path(s)
+    )
+    return path.startswith(iq.PREFIX) and bool(ok)
+
+
+def build_deep_link(issuer_key: str, draft_id: str, purpose: str) -> str:
+    """Build ``/start`` handoff URL cleanly outside ``deploy_workflow/iq``."""
+    ik, di = quote(issuer_key, safe=""), quote(draft_id, safe="")
+    return f"/start?issuer={ik}&draft={di}&purpose={quote(purpose, safe='')}"
+
+
+def _camel(r: Mapping[str, Any], s: Any = _CAMEL_RX.sub) -> dict[str, Any]:
+    return {s(lambda m: m[1].upper(), k): [*v] if isinstance(v, tuple) else v for k, v in r.items()}
+
+
+def _send_error_code(err: Exception) -> str:
+    for cls, code in iq_chat._SEND_ERRORS.items():
+        if isinstance(err, cls):
+            return code
+    return "invalid_request"
+
+
+@contextmanager
+def _iq_errors(*, bound_409: bool = False) -> Iterator[None]:
+    try:
+        yield
+    except cp.ChainRevisionConflict:
+        raise
+    except LookupError:
+        raise _e("not_found") from None
+    except (chat.Closed, chat.Running, spend.LabelWouldRise, holds.ModelUnavailable) as err:
+        raise _e(_send_error_code(err)) from None
+    except (ValueError, TypeError) as err:
+        if bound_409 and isinstance(err, ValueError) and "already" in str(err):
+            raise _r(409, {"error": "draft_already_bound", "message": "Draft bound."}) from None
+        raise _e("invalid_request") from None
+
+
+def _str(b: Mapping[str, Any], k: str, *, req: bool = True, lim: int = 200) -> str | None:
+    if (v := b.get(k)) is None and not req:
+        return None
+    if not isinstance(v, str) or not (s := v.strip()) or len(s) > lim:
+        raise _e("invalid_request")
+    return s
+
+
+def _int(b: Mapping[str, Any], k: str, *, req: bool = True, lo: int = 1) -> int | None:
+    if (v := b.get(k)) is None and not req:
+        return None
+    if isinstance(v, bool) or not isinstance(v, int) or v < lo:
+        raise _e("invalid_request")
+    return v
+
+
+def _slist(b: Mapping[str, Any], k: str) -> list[str]:
+    v = b.get(k)
+    bad = not isinstance(v, list) or len(v) > 50
+    if bad or not all(isinstance(x, str) and x.strip() for x in cast("list[Any]", v)):
+        raise _e("invalid_request")
+    return [x.strip() for x in cast("list[str]", v)]
+
+
+def _get_skills(url: SplitResult) -> http_base.Reply:
+    qs = parse_qs(url.query, keep_blank_values=True)
+    rs = qs.get("stage", [""])[0].strip()
+    if rs and (not rs.isascii() or not rs.isdigit() or not 0 <= int(rs) <= 6):
+        raise _e("invalid_request")
+    items = sc.filter_skills(stage=int(rs) if rs else None, query=qs.get("q", [""])[0].strip())
+    return _r(200, {"skills": [_camel(s._asdict()) for s in items]})
+
+
+def _irow(k: str, nm: str, r: Any | None, sig: Any, fb: str | None = None) -> dict[str, Any]:
+    d: dict[str, Any] = {"key": k, "name": nm, "asOf": r.as_of if r else None}
+    d |= {"hasRun": r is not None, "runLabel": r.label if r else None, "aliases": list(sig[1])}
+    d |= {"ticker": (sig[0] or fb) or None, "publicKey": None}
+    return d | ({} if r is not None else {"badge": "No run"})
+
+
+def _qhit(q: str, *vals: object) -> bool:
+    return not q or any(q in str(v).casefold() for v in vals if v)
+
+
+def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
+    if (lib := iq._library(deps.tools.layout)).status != "ready":
+        raise _e("library_unavailable")
+    pub = cast("iq_topics.Publication", iq_chat.read_publication(deps.tools.layout))
+    groups, latest = inputs.issuers(lib.runs), inputs.latest_runs(lib.runs)
+    mem = iq_topics.members(groups, deps.desk, pub, deps.signal_root)
+    q = parse_qs(url.query, keep_blank_values=True).get("q", [""])[0].strip().casefold()
+    bf = {r.folder: r for r in lib.runs}
+    tk = {e["id"]: e.get("ticker") for e in pub["catalogue"]["real"]}
+    pmap, unlinked = iq_topics.read_signal_issuers(deps.signal_root, groups)
+    pub_vis = iq_tools._visible_issuers(lib.runs, include_private=False)
+    counts = Counter(iss.key for iss, _ in pub_vis)
+    pub_by_folder = {ref.folder: iss.key for iss, ref in pub_vis if counts[iss.key] == 1}
+    rows = [
+        _irow(k, i.name, bf[latest[k]], pmap.get(k, (None, ())), tk.get(latest[k]))
+        | {"publicKey": pub_by_folder.get(latest[k])}
+        for k, i in sorted(groups.items(), key=lambda x: (x[1].name.casefold(), x[0]))
+    ] + [_irow(f"name:{i.name}", i.name, None, (None, i.aliases)) for i in unlinked]
+    iss = [x for x in rows if _qhit(q, x["name"], x["key"], x["ticker"], *x["aliases"])]
+    wl: list[dict[str, Any]] = []
+    for w in iq_tools._active_watchlists(deps.tools, acct.id) or ():
+        if _qhit(q, w["name"]):
+            row = {"key": f"watchlist:{w['id']}", "name": w["name"], "kind": w["kind"]}
+            wl.append(row | {"count": len(w["items"])})
+    mk = {"available": False, "reason": "market_topics_disabled", "items": []}
+    out: dict[str, Any] = {"issuers": iss, "watchlists": wl, "markets": mk}
+    c = mem.catalogue
+    for ok, kd, ns in (("sectors", "sector", c.sectors), ("industries", "industry", c.industries)):
+        its = [
+            {"key": k, "name": n, "count": len(mem.by_topic.get(k, ()))}
+            for n in sorted(ns, key=str.casefold)
+            if _qhit(q, n) and (k := topic_keys.key_for(kd, n))
+        ]
+        out[ok] = {"status": mem.status, "items": its}
+    return _r(200, out)
+
+
+def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
+    b = _j(raw)
+    ks = ("event", "period", "instrument", "termsVersion", "eventDate")
+    ikey, opts = cast("str", _str(b, "issuerKey")), [_str(b, k, req=False) for k in ks]
+    q = evidence.EvidenceQuery(opts[0] or "", *opts[1:])
+    with d.store.read() as db:
+        sess = chat.session(db, sid)
+        ef = evidence.EvidenceFile
+        sfs = [ef(f.id, f.name, f.mark, f.state, f.sha256) for f in files.files_of(db, sid)]
+    inc_priv = sess.label == "private"
+    run = iq_tools._read_snapshot_admitted(
+        d.tools.layout,
+        lambda db, refs, _a: (
+            True,
+            iq_tools_s2._latest_run(db, refs, ikey, include_private=inc_priv),
+        ),
+    )
+    if run is None:
+        raise _e("library_unavailable")
+    return _r(200, _camel(asdict(evidence.check_evidence(q, run[1], sfs))))
+
+
+def _save_vf(db: sqlite3.Connection, meta: tuple[int, str, datetime], vfm: Any, **kw: Any) -> int:
+    oid, sid, now = meta
+    last = 0
+    for pt, tx in vfm.items():
+        p, t = pt.strip() if isinstance(pt, str) else "", tx.strip() if isinstance(tx, str) else ""
+        if not p or not t or len(t) > iq_chat.MAX_TEXT:
+            raise _e("invalid_request")
+        last = view_first.record(db, owner_id=oid, point=p, text=t, now=now, session_id=sid, **kw)
+    return last
+
+
+def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Reply:
+    b = _j(raw)
+    pt = cast("str", _str(b, "point", lim=64))
+    kw: dict[str, Any] = {"chain_id": _str(b, "chainId", req=False, lim=64)}
+    kw["thesis_version_id"] = _int(b, "thesisVersionId", req=False)
+    kw["subject_key"] = _str(b, "subjectKey", req=False)
+    with d.store.write() as db, _iq_errors():
+        rid = _save_vf(db, (a.id, sid, d.clock()), {pt: b.get("text")}, **kw)
+    return _r(201, {"id": rid, "point": pt})
+
+
+def _spec(db: sqlite3.Connection, d: Deps, aid: int, mod: str, b: dict[str, Any]) -> cp.ChainSpec:
+    if (md := _str(b, "mode", lim=20)) not in {"auto", "guided", "grill"}:
+        raise _e("invalid_request")
+    m, sp = spend.month_of(d.clock()), d.spend
+    step, brow = Decimal(str(sp.hold_amount(db, mod))), sp.budget(db, aid, m)
+    rem = max(Decimal("0.00"), brow[0] - sp.month_total(db, aid, m)) if brow else None
+    ev_k = "evidence" if b.get("evidence") is not None else "evidenceOutcome"
+    tv, oc = _int(b, "thesisVersionId", req=False), _str(b, ev_k, req=False, lim=40) or "use_run"
+    args = (_slist(b, "skills"), _slist(b, "topics"), cast("Any", md), step, rem, tv)
+    return cp.ChainSpec(*args, cast("Any", oc))
+
+
+def _ch_d(db: sqlite3.Connection, ch: Any) -> dict[str, Any]:
+    return cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch))
+
+
+def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> http_base.Reply:
+    if mode == "GET":
+        with d.store.read() as db, _iq_errors():
+            q = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
+            chs = [chains._load_chain(db, str(r[0])) for r in db.execute(q, (sid,)).fetchall()]
+            return _r(200, {"chains": [_ch_d(db, c) for c in chs]})
+    b = _j(raw)
+    topics = _slist(b, "topics")
+    if mode == "PLAN":
+        iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
+        with d.store.read() as db, _iq_errors():
+            plan = cp.plan_chain(_spec(db, d, a.id, chat.session(db, sid).model, b))
+            return _r(200, cp.plan_to_dict(plan))
+    if not isinstance((ap := b.get("acceptPrivate", False)), bool):
+        raise _e("invalid_request")
+    _, ps, pp = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
+    priv = pp or any(p.label != "public" for p in ps)
+    with d.store.write() as db, _iq_errors():
+        found = chat.session(db, sid)
+        if priv and found.label == "public" and not ap:
+            raise _e("label_would_rise")
+        plan = cp.plan_chain(_spec(db, d, a.id, found.model, b))
+        res = chains.start_chain(db, session_id=sid, owner_id=a.id, plan=plan, now=d.clock())
+        return _r(201 if res.created else 200, _ch_d(db, res.chain))
+
+
+def _cont_reply(d: Deps, s: str, r: cp.AdvanceResult, dr: cp.ThesisDrift | None) -> http_base.Reply:
+    ch_d = cp.chain_to_dict(r.chain, drift=dr)
+    if r.status == "needs_you" and r.cause == "view_first":
+        vf_b: dict[str, Any] = {"error": "view_first_required", "message": "View-first needed."}
+        return _r(409, vf_b | {"missingPoints": list(r.missing_points), "chain": ch_d})
+    if r.status == "refused":
+        d.waiters.bump(s)
+        if r.cause == spend.TOO_LONG:
+            msg = iq_chat.CODES["will_not_fit"][1]
+            return _r(413, {"error": "will_not_fit", "message": msg, "chain": ch_d})
+        msg = iq_chat.CODES["stopped"][1]
+        return _r(402, {"error": "stopped", "cause": r.cause, "message": msg, "chain": ch_d})
+    if r.status == "running" and r.message_id is not None:
+        d.waiters.bump(s)
+        d.runner.start(s, r.message_id)
+    return _r(200, cp.advance_to_dict(r) | {"chain": ch_d})
+
+
+def _runnable_step(ch: cp.Chain) -> cp.ChainStep | None:
+    if ch.state in chains._TERMINAL or any(s.state == "running" for s in ch.steps):
+        return None
+    return chains._next_runnable(ch.steps)
+
+
+def _topic_label(d: Deps, account: Account, chain: cp.Chain) -> str | None:
+    step = _runnable_step(chain)
+    if step is None or not (key := step.topic_key):
+        return None
+    kind, _, name = key.partition(":")
+    if kind in ("name", "industry", "sector"):
+        return name
+    if kind == "watchlist":
+        lists = iq_tools._active_watchlists(d.tools, account.id) or ()
+        return next((str(w["name"]) for w in lists if w["id"] == name), "Selected watchlist")
+    group = inputs.issuers(iq._library(d.tools.layout).runs).get(key)
+    return group.name if group else "Selected issuer"
+
+
+def _vfm_keys(vfm: Mapping[str, Any] | None) -> set[str]:
+    if not vfm:
+        return set()
+    pts = view_first.POINTS
+    return {
+        k.strip()
+        for k, v in vfm.items()
+        if isinstance(k, str) and isinstance(v, str) and k.strip() in pts and v.strip()
+    }
+
+
+def _is_paused(
+    db: sqlite3.Connection, ch: cp.Chain, step: cp.ChainStep, vfm: Any, ci: int | None
+) -> bool:
+    missing = view_first.missing_points(
+        db,
+        owner_id=ch.owner_id,
+        required=step.required_points,
+        session_id=ch.session_id,
+        chain_id=ch.id,
+        thesis_version_id=ch.thesis_version_id,
+    )
+    return bool(set(missing) - _vfm_keys(vfm)) or (ch.mode == "grill" and ci != step.idx)
+
+
+def _preflight_continue(
+    d: Deps, a: Account, ch: cp.Chain, meta: tuple[Any, bool, int | None, str | None, bool]
+) -> tuple[tuple[chat.Pin, ...], bool, tuple[str, ...], bool]:
+    vfm, ap, ci, sp, ack_warn = meta
+    if (n := _runnable_step(ch)) is None:
+        return (), False, (), False
+    tkeys = (n.topic_key,) if n.topic_key else ()
+    _, pins, priv_pick = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, tkeys)
+    rise = priv_pick or any(p.label != "public" for p in pins)
+    with d.store.read() as db:
+        if (cur := chains._load_chain(db, ch.id)).rev != ch.rev:
+            raise cp.ChainRevisionConflict(cur.rev)
+        found = chat.session(db, ch.session_id)
+        paused = found.label == "public" and _is_paused(db, ch, n, vfm, ci)
+        if found.label != "public" or paused:
+            return pins, priv_pick, (), paused
+        if rise:
+            if not ap:
+                raise _e("label_would_rise")
+            return pins, priv_pick, (), False
+        flags = iq_chat._scan_private_warning(db, d, a.id, sp, ack_warn) if sp else ()
+    return pins, priv_pick, flags, False
+
+
+def _post_continue(
+    h: http_base.Handler, d: Deps, a: Account, ids: tuple[str, str], raw: bytes | None
+) -> http_base.Reply:
+    sid, cid = ids
+    with d.store.read() as db, _iq_errors():
+        found, ch = chat.session(db, sid), chains._load_chain(db, cid)
+        if (ch.owner_id, ch.session_id) != (a.id, sid):
+            raise LookupError("Not found.")
+    b = _j(raw)
+    rev, ap = cast("int", _int(b, "rev", lo=1)), b.get("acceptPrivate", False)
+    vfm, ack_warn = b.get("viewFirst"), b.get("acknowledgePrivateWarning", False)
+    bad_vfm = vfm is not None and not isinstance(vfm, Mapping)
+    if not isinstance(ap, bool) or not isinstance(ack_warn, bool) or bad_vfm:
+        raise _e("invalid_request")
+    ci = _int(b, "confirmStepIdx", req=False, lo=0)
+    sp = _str(b, "stepPrompt", req=False, lim=iq_chat.MAX_TEXT)
+    if sp is not None:
+        with _iq_errors():
+            view_first._vtext(sp, field="step_prompt")
+    try:
+        if ch.rev != rev:
+            raise cp.ChainRevisionConflict(ch.rev)
+        pins, priv_pick, flags, paused = _preflight_continue(d, a, ch, (vfm, ap, ci, sp, ack_warn))
+        seat, now = iq_chat._check_seat(d, a.id, found.model), d.clock()
+        a = iq_chat._live_account(h, d, a)
+        if not iq_chat.may_open_iq(a):
+            raise _e("forbidden")
+        label = _topic_label(d, a, ch)
+        with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
+            if ((cur := chains._load_chain(db, cid)).owner_id, cur.session_id) != (a.id, sid):
+                raise LookupError("Not found.")
+            if cur.rev != rev:
+                raise cp.ChainRevisionConflict(cur.rev)
+            if (
+                paused
+                and sp is not None
+                and (n := chains._next_runnable(cur.steps)) is not None
+                and not _is_paused(db, cur, n, vfm, ci)
+            ):
+                raise cp.ChainRevisionConflict(cur.rev)
+            if vfm:
+                tv_id = cur.thesis_version_id
+                _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=tv_id)
+            req = cp.AdvanceRequest(cid, a.id, rev, pins, priv_pick, ap, seat, ci, sp, flags)
+            req = replace(
+                req, system=d.runner.system, base_bytes=d.runner.base_bytes, topic_label=label
+            )
+            res = chains.advance_next_step(db, d.spend, req, now=now)
+            drift = chains.thesis_status(db, res.chain)
+    except cp.ChainRevisionConflict:
+        with d.store.read() as db:
+            ch_d = _ch_d(db, chains._load_chain(db, cid))
+        return _r(409, {"error": "revision_conflict", "message": "Chain changed.", "chain": ch_d})
+    return _cont_reply(d, sid, res, drift)
+
+
+def _draft_dict(d: rh.RunDraft) -> dict[str, Any]:
+    dl = build_deep_link(d.issuer_key, d.id, d.purpose)
+    return {k: v for k, v in _camel(d._asdict()).items() if k != "ownerId"} | {"deepLink": dl}
+
+
+def _draft_issuer(d: Deps, ik: str) -> tuple[str, str | None]:
+    if (lib := iq._library(d.tools.layout)).status != "ready":
+        raise _e("library_unavailable")
+    groups = inputs.issuers(lib.runs)
+    if g := groups.get(ik):
+        return g.name, "private" if any(r.label != "public" for r in g.runs) else "public"
+    unlinked = iq_topics.read_signal_issuers(d.signal_root, groups)[1]
+    if inm := next((i.name for i in unlinked if f"name:{i.name}" == ik), ""):
+        return inm, None
+    raise _e("unknown_topic")
+
+
+def _read_draft_runs(
+    db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...], admitted: admission.AdmissionFilter
+) -> tuple[tuple[inputs.RunRef, ...], list[dict[str, Any]]]:
+    rows = library_store.list_runs(
+        db,
+        exclude_folders=admitted.unfinished,
+        exclude_unreadable_stems=admitted.unreadable_stems,
+    )
+    return refs, rows
+
+
+def _unlinked_issuer_matches(
+    draft: rh.RunDraft, groups: Mapping[str, inputs.Issuer], issuer: inputs.Issuer
+) -> bool:
+    if draft.issuer_key in groups or not draft.issuer_key.startswith("name:"):
+        return False
+    expected_name = draft.issuer_key.removeprefix("name:")
+    name_groups = [g for g in groups.values() if g.name == expected_name]
+    return len(name_groups) == 1 and name_groups[0].key == issuer.key
+
+
+def _matched_draft_run(
+    refs: tuple[inputs.RunRef, ...], rows: list[dict[str, Any]], rid: str, dig: str
+) -> inputs.RunRef:
+    matches = [row for row in rows if row["folder"] == rid or row.get("run_id") == rid]
+    if len(matches) != 1:
+        raise ValueError("Unknown run or digest mismatch.")
+    by_folder = {r.folder: r for r in refs}
+    matched = by_folder.get(str(matches[0]["folder"]))
+    if matched is None or matched.digest != dig:
+        raise ValueError("Unknown run or digest mismatch.")
+    return matched
+
+
+def _verify_draft_run(d: Deps, draft: rh.RunDraft, rid: str, dig: str) -> None:
+    snap = iq_tools._read_snapshot_admitted(d.tools.layout, _read_draft_runs)
+    if snap is None:
+        raise _e("library_unavailable")
+    refs, rows = snap
+    matched = _matched_draft_run(refs, rows, rid, dig)
+    groups = inputs.issuers(refs)
+    issuer = next(
+        (g for g in groups.values() if any(r.folder == matched.folder for r in g.runs)), None
+    )
+    if issuer is None:
+        raise ValueError("Run has no issuer.")
+    if issuer.key != draft.issuer_key and not _unlinked_issuer_matches(draft, groups, issuer):
+        raise ValueError("Run belongs to a different issuer.")
+    if matched.label != "public" and draft.label == "public":
+        raise ValueError("Private run cannot bind to a public draft.")
+
+
+def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) -> http_base.Reply:
+    if did == "":
+        with d.store.read() as db:
+            q = "SELECT * FROM iq_run_drafts WHERE session_id=? ORDER BY created_at, id"
+            return _r(200, {"drafts": [_draft_dict(rh._draft(r)) for r in db.execute(q, (s,))]})
+    b = _j(raw)
+    if did is not None:
+        rid, dig = cast("str", _str(b, "runId", lim=160)), b.get("deliveryDigest")
+        if not isinstance(dig, str) or len(dig) != 64:
+            raise _e("invalid_request")
+        with d.store.write() as db, _iq_errors(bound_409=True):
+            res = rh.record_draft_result(
+                db,
+                rh.DraftBindRequest(did, s, rid, dig),
+                now=d.clock(),
+                verify=lambda dr, r, g: _verify_draft_run(d, dr, r, g),
+            )
+        return _r(200, _draft_dict(res))
+    ik, p = cast("str", _str(b, "issuerKey")), cast("str", _str(b, "purpose", lim=80))
+    fids, qr = b.get("fileIds", []), _str(b, "queueReason", req=False, lim=400)
+    if not isinstance(fids, list) or len(fids) > 50:
+        raise _e("invalid_request")
+    if not all(type(x) is int and 1 <= x < 2**63 for x in fids):
+        raise _e("invalid_request")
+    inm, ilbl = _draft_issuer(d, ik)
+    with d.store.write() as db, _iq_errors():
+        req = rh.DraftRequest(s, a.id, ik, inm, p, fids, ilbl, qr)
+        out = rh.create_or_reopen_draft(db, req, now=d.clock())
+    return _r(201 if out.created else 200, _draft_dict(out.draft))
+
+
+def _route(method: str, sub: str) -> tuple[str, Any]:
+    if method == "POST" and (m := _CONT_RX.fullmatch(sub)):
+        return m[1], lambda h, d, a, s, r, cid=m[2]: _post_continue(h, d, a, (s, cid), r)
+    if method == "POST" and (m := _ATTACH_RX.fullmatch(sub)):
+        return m[1], lambda _h, d, a, s, r, did=m[2]: _drafts_ep(d, a, s, r, did)
+    if m := _LEAF_RX.fullmatch(sub):
+        table: dict[tuple[str, str], Any] = {
+            ("POST", "evidence-check"): lambda _h, d, _a, s, r: _post_ev(d, s, r),
+            ("POST", "view-first"): lambda _h, d, a, s, r: _post_view_first(d, a, s, r),
+            ("POST", "chains/plan"): lambda _h, d, a, s, r: _chains_ep(d, a, s, r, "PLAN"),
+            ("GET", "chains"): lambda _h, d, a, s, _r: _chains_ep(d, a, s, None, "GET"),
+            ("POST", "chains"): lambda _h, d, a, s, r: _chains_ep(d, a, s, r, "POST"),
+            ("GET", "run-drafts"): lambda _h, d, a, s, _r: _drafts_ep(d, a, s, None, ""),
+            ("POST", "run-drafts"): lambda _h, d, a, s, r: _drafts_ep(d, a, s, r, None),
+        }
+        if (fn := table.get((method, m[2]))) is not None:
+            return m[1], fn
+    raise _e("not_found")
+
+
+def _require_owned_session(deps: Deps, acct: Account, sid: str) -> None:
+    if not _SID_RX.fullmatch(sid) or not iq_chat.may_open_iq(acct):
+        raise _e("not_found")
+    with deps.store.read() as db, _iq_errors():
+        if chat.session(db, sid).owner_id != acct.id or not forks.is_offered(db, sid):
+            raise LookupError
+
+
+def _get_draft(deps: Deps, acct: Account, sub: str, method: str) -> http_base.Reply:
+    if not iq_chat.may_open_iq(acct):
+        raise _e("forbidden")
+    if method != "GET":
+        raise iq._method_not_allowed("GET")
+    draft = _DRAFT_GET_RX.fullmatch(sub)
+    if draft is None or not _SID_RX.fullmatch(draft[1]):
+        raise _e("not_found")
+    query = (
+        "SELECT d.id, d.session_id, d.issuer_key, d.issuer_name, d.purpose, d.label, d.state, "
+        "s.label AS session_label "
+        "FROM iq_run_drafts d JOIN sessions s ON s.id = d.session_id "
+        "WHERE d.id = ? AND d.owner_id = ? AND s.owner_id = ? AND s.state = 'open' "
+        "AND d.state IN ('draft', 'queued')"
+    )
+    with deps.store.read() as db:
+        row = db.execute(query, (draft[1], acct.id, acct.id)).fetchone()
+        if row is None or not forks.is_offered(db, row["session_id"]):
+            raise _e("not_found")
+        return _r(
+            200,
+            {
+                "id": row["id"],
+                "issuerKey": row["issuer_key"],
+                "issuerName": row["issuer_name"],
+                "purpose": row["purpose"],
+                "label": (
+                    "private"
+                    if row["session_label"] != "public" or row["label"] != "public"
+                    else "public"
+                ),
+                "state": row["state"],
+            },
+        )
+
+
+def reply(
+    h: http_base.Handler, url: SplitResult, deps: Deps | iq.Off | None, acct: Account | None
+) -> http_base.Reply | None:
+    """Route IQ Slice 2 requests; return ``None`` outside Slice 2 paths."""
+    if deps is None or not is_v2_path(url.path):
+        return None
+    if acct is None or acct.disabled:
+        raise _e("unauthorized")
+    if isinstance(deps, iq.Off):
+        b = iq._refusal("iq_unavailable")
+        return _r(409, b | {"reason": deps.reason} if acct.profile_type == "admin" else b)
+    sub, method = url.path.removeprefix(iq.PREFIX), h.command
+    if _is_draft_path(sub):
+        return _get_draft(deps, acct, sub, method)
+    if (method, sub) in {("GET", "/skills"), ("GET", "/topics")}:
+        if not iq_chat.may_open_iq(acct):
+            raise _e("forbidden")
+        return _get_skills(url) if sub == "/skills" else _get_topics(url, deps, acct)
+    sid, fn = _route(method, sub)
+    _require_owned_session(deps, acct, sid)
+    return cast("http_base.Reply", fn(h, deps, acct, sid, iq_chat._read_write_body(h)))

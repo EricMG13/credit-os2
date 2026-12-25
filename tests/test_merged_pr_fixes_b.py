@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_passcode_cutover import write_front
 
 import react_frontend
 from deploy_workflow.accounts import store
@@ -27,10 +28,14 @@ def test_env_var_sign_in_is_announced_at_startup(
 ) -> None:
     web = tmp_path / "web"
     web.mkdir()
+    (web / "index.html").write_text(
+        '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
+        "</head><body>Workspace</body></html>",
+        encoding="utf-8",
+    )
+    write_front(web)
     root = tmp_path / "shared"
     root.mkdir()
-    monkeypatch.setattr(react_frontend, "read_front_page", lambda _dist: b"<html></html>")
-    monkeypatch.setattr(react_frontend, "front_assets", lambda _dist: {"a": web})
 
     def stop(_scheduler: object) -> None:
         raise KeyboardInterrupt

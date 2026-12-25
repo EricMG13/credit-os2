@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from inbox_fixtures import FAKE, KEY, layout, pump, settings, status
+from inbox_fixtures import FAKE, KEY, layout, pass_launcher_plans, pump, settings, status
 from signal_app import PAGE, short_folder, start_serving
 from test_auth_local_user import _served
 from test_cost_visibility_answer_key import (
@@ -70,6 +70,7 @@ def _get_bytes(server: Any, path: str) -> tuple[int, bytes, str]:
 
 
 def _fake_copilot(monkeypatch: pytest.MonkeyPatch) -> None:
+    pass_launcher_plans(monkeypatch)
     monkeypatch.setenv(KEY, "test-key-not-real")
     monkeypatch.setenv("COPILOT_CLI_PATH", FAKE)
 

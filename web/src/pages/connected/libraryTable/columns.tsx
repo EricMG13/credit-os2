@@ -20,6 +20,13 @@ export type LibraryCellRender = {
   /** The disclosure control: a button carrying aria-expanded. Gets the issuer display row. */
   expand: (row: Extract<LibraryDisplayRow, { kind: "issuer" }>) => ReactNode;
   pin?: (row: LibraryTableRow) => ReactNode;
+  /**
+   * The analyst mark of a folder: the issuer row draws the issuer projection of the issuer's latest
+   * run and a run line draws its own run's (PD-6), so `place` says which.
+   */
+  mark?: (folder: string, place: "issuer" | "line") => ReactNode;
+  /** The folder of the run the row draws, which is not always the issuer's latest. */
+  drawnFolder?: (row: LibraryTableRow) => string;
   /** The folder of the selected issuer report, or null with none. Absent: the name is plain text. */
   reportFolder?: (row: LibraryTableRow) => string | null;
   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
@@ -157,7 +164,7 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
             ? render.state(row, true)
             : null;
         return (
-          <span className="inline-flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
+          <span className="flex items-center gap-0.5 whitespace-nowrap xl:gap-2 [&_[data-no-report]]:flex-col [&_[data-no-report]]:items-start [&_[data-no-report]]:leading-4 [&_[data-text]]:max-w-18 xl:[&_[data-text]]:max-w-26 2xl:[&_[data-text]]:max-w-56">
             {render.expand(display)}
             {badge ? (
               <span className="inline-flex flex-col items-start leading-4 [&>a]:min-h-4 [&>a]:min-w-6 [&>a]:justify-start">
@@ -167,6 +174,11 @@ export function libraryColumns(render: LibraryCellRender, view: LibraryView = "m
               name
             )}
             {render.pin?.(row)}
+            {render.drawnFolder && render.mark ? (
+              <span data-mark-slot className="ml-auto inline-flex w-20 shrink-0 justify-start">
+                {render.mark(render.drawnFolder(row), "issuer")}
+              </span>
+            ) : null}
           </span>
         );
       }),

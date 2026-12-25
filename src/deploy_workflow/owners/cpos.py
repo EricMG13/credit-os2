@@ -40,7 +40,7 @@ from uuid import uuid4
 
 from pydantic import Field, TypeAdapter, ValidationInfo, model_validator
 
-from deploy_vii.contracts import PATHWAY_CAP_USD, Contract, Hash, PathwayId, Run, View
+from deploy_vii.contracts import Contract, Hash, PathwayId, Run, View
 from deploy_vii.execution import _read_existing_fd
 from deploy_vii.registry import (
     HybridMode,
@@ -70,12 +70,14 @@ from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
     HandoffTask,
     LegacySignalOrigin,
+    ReadinessBlockersAbsent,
     SignalAuthorityRevoked,
     SignalAuthorityVerifier,
     _checked_handoff,
     _proceed,
     _unheard,
     is_audit_task,
+    parse_readiness_blockers,
     request_fingerprint,
     verify_admitted_signal,
 )
@@ -131,6 +133,7 @@ from deploy_workflow.owners.cpos_writers import module_writers
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.rv_history_pin import RvSnapshotPin
+from deploy_workflow.storage_core.caps import admitted_run_ceiling
 from deploy_workflow.workflow import WorkflowError, _put, _put_inside
 
 if TYPE_CHECKING:
@@ -202,6 +205,7 @@ class HandoffPlan(Contract):
     source_text_pins: dict[str, HandoffInput] = Field(
         default_factory=dict, exclude_if=lambda v: not v
     )
+    valuation_market: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
     instructions: dict[str, HandoffInput]
     retained_handoffs: dict[str, RetainedHandoff] = Field(default_factory=dict)
     model: ModelDelivery | None = None
@@ -254,6 +258,16 @@ class HandoffPlan(Contract):
     def hybrid_mode_requires_flag(self) -> "HandoffPlan":
         if not self.cp5_hybrid and self.cp5_hybrid_mode is not None:
             raise ValueError("cp5_hybrid_mode requires cp5_hybrid")
+        return self
+
+    @model_validator(mode="after")
+    def valuation_market_is_separate(self) -> "HandoffPlan":
+        pin = self.valuation_market
+        if pin is not None and (
+            pin.path != f"inputs/{pin.sha256}"
+            or any(source.sha256 == pin.sha256 for source in self.sources.values())
+        ):
+            raise ValueError("valuation_market must be a separate content-addressed input")
         return self
 
     @model_validator(mode="after")
@@ -363,7 +377,7 @@ class ComparisonPlan(Contract):
 
 
 def _require_pathway_cap(pathway: PathwayId, cap: Decimal) -> None:
-    ceiling = PATHWAY_CAP_USD[pathway]
+    ceiling = admitted_run_ceiling(cap, pathway)
     if cap > ceiling:
         raise ValueError(f"cpos_provider_cap: {pathway} has a ceiling of USD {ceiling}")
 
@@ -467,6 +481,34 @@ def _retain_review(path: Path, raw: bytes, run_dir: Path | None = None) -> None:
         _put(path, raw)
     else:
         _put_attempt_authority(run_dir, path, raw)
+
+
+def _readiness_review(module_id: str, text: str) -> tuple[dict[str, object], tuple[str, ...]]:
+    """Read optional Markdown front matter for validation and the retained attempt review."""
+    if not text.lstrip("\ufeff").lstrip().startswith("---"):
+        return {}, ()
+    try:
+        blockers = parse_readiness_blockers(text, required=True)
+    except ReadinessBlockersAbsent:
+        return {}, ()
+    except (TypeError, ValueError, RecursionError) as error:
+        return {}, (f"Fix `readiness_blockers` in the handoff front matter: {error}",)
+    if any(blocker.module != module_id for blocker in blockers):
+        return {}, (f"Every readiness blocker must name {module_id} in its `module` field.",)
+    return {"readiness_blockers": [blocker.to_dict() for blocker in blockers]}, ()
+
+
+def _attempt_review(
+    module_id: str, response: bytes, issues: tuple[str, ...], auth_bytes: bytes | None
+) -> tuple[tuple[str, ...], bytes]:
+    review: dict[str, object] = {"response_sha256": _sha(response)}
+    if not issues:
+        metadata, issues = _readiness_review(module_id, response.decode("utf-8"))
+        review.update(metadata)
+    review["issues"] = issues
+    if auth_bytes is not None:
+        review["signal_authority_sha256"] = _sha(auth_bytes)
+    return issues, json.dumps(review, sort_keys=True, indent=2).encode()
 
 
 def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> None:
@@ -1000,11 +1042,9 @@ def _handoff(  # noqa: PLR0913 - existing signature
             task.on_admitted_signal(module_admitted)
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
-        feedback = _judge(current, response, check, prev_review)
-        review: dict[str, Any] = {"response_sha256": _sha(response), "issues": feedback}
-        if auth_bytes is not None:
-            review["signal_authority_sha256"] = _sha(auth_bytes)
-        review_bytes = json.dumps(review, sort_keys=True, indent=2).encode()
+        feedback, review_bytes = _attempt_review(
+            current.module_id, response, _judge(current, response, check, prev_review), auth_bytes
+        )
         current.retain(_retain_review, review_path, review_bytes, directory)
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
         if not feedback:

@@ -1,8 +1,10 @@
 """The Credit OS catalogue over synthetic library runs (tests/library_fixtures.py). Expected values
 are written here from the fixture text, not read back from the code under test."""
 
+import errno
 import hashlib
 import json
+import os
 from decimal import Decimal
 from pathlib import Path
 
@@ -315,20 +317,35 @@ def test_a_refused_delivery_issue_keeps_its_path_free_reason(tmp_path):
 def test_an_unreadable_handoff_issue_names_the_error_kind_not_the_path(tmp_path, monkeypatch):
     """A locked or unreadable handoff raises an OSError whose text holds the file's absolute path.
     The issue is published to the browser, so it names the kind of error and nothing of where."""
-    make_run(tmp_path, "run-a")
+    run_dir = make_run(tmp_path, "run-a")
+    (delivery,) = (run_dir / "deliveries").iterdir()
+    handoff = delivery / "CP-1.md"
     library = build_library(tmp_path, tmp_path / "library", method())
-    read_bytes = Path.read_bytes
+    real_open = os.open
 
-    def locked(self: Path) -> bytes:
-        if self.name == "CP-1.md":
-            raise PermissionError(13, "Permission denied", str(self))
-        return read_bytes(self)
+    def locked(
+        path: str | bytes | os.PathLike[str] | os.PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+        *,
+        dir_fd: int | None = None,
+    ) -> int:
+        target = Path(os.fsdecode(path))
+        if target == handoff or (dir_fd is not None and target == Path(handoff.name)):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(handoff))
+        if dir_fd is None:
+            return real_open(path, flags, mode)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
 
-    monkeypatch.setattr(Path, "read_bytes", locked)
+    monkeypatch.setattr(os, "open", locked)
+    if real_open in os.supports_dir_fd:
+        monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {locked})
     result = catalogue(tmp_path, library)
     assert result["issues"] == ["run-a: delivery not catalogued (PermissionError)"]
     assert str(tmp_path) not in json.dumps(result)
-    assert result["real"][0]["id"] == "run-a"  # the run is still listed, without its artifacts
+    (run,) = result["real"]
+    assert run["id"] == "run-a"
+    assert run["artifacts"] == []
 
 
 def test_run_without_context_leaves_fields_empty(tmp_path):

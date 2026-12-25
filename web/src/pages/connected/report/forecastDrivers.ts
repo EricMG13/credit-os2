@@ -8,6 +8,8 @@ const DRIVER_NAMES: Record<string, string> = {
   ebitda_margin: "EBITDA margin",
   capex_pct_revenue: "Capital expenditure, share of revenue",
   tax_wc_pct_revenue: "Tax and working capital, share of revenue",
+  cash_tax_pct_revenue: "Cash tax, share of revenue",
+  working_capital_pct_revenue: "Working capital, share of revenue",
   interest_rate: "Interest rate",
   dividends: "Dividends",
   debt_repayment: "Debt repayment",
@@ -20,10 +22,13 @@ const FRACTIONS = new Set([
   "ebitda_margin",
   "capex_pct_revenue",
   "tax_wc_pct_revenue",
+  "cash_tax_pct_revenue",
+  "working_capital_pct_revenue",
   "interest_rate",
   "ebitda_decline",
   "rate_increase",
 ]);
+const SPLIT_TAX_WC = ["cash_tax_pct_revenue", "working_capital_pct_revenue"];
 const MONEY = new Set(["dividends", "debt_repayment", "rate_increase_base"]);
 /** Stated once, for the first forecast year: the cash interest the increase is applied to. */
 const FIRST_YEAR_ONLY = "rate_increase_base";
@@ -33,6 +38,18 @@ const DRIVER_GROUPS = [
   ["downside_drivers", "Downside drivers"],
 ] as const;
 const SHOCK = "downside_shock";
+
+/**
+ * The drivers with the two split tax drivers placed straight after the combined one they add up
+ * to, wherever the module wrote them; every other driver keeps its recorded order.
+ */
+export function besideCombined<T>(drivers: T[], keyOf: (driver: T) => string): T[] {
+  const rest = drivers.filter((driver) => !SPLIT_TAX_WC.includes(keyOf(driver)));
+  const at = rest.findIndex((driver) => keyOf(driver) === "tax_wc_pct_revenue");
+  if (at < 0) return drivers;
+  const split = SPLIT_TAX_WC.flatMap((key) => drivers.filter((driver) => keyOf(driver) === key));
+  return [...rest.slice(0, at + 1), ...split, ...rest.slice(at + 1)];
+}
 
 /** One recorded value as recorded; null where the case states nothing for that year. */
 type Recorded = string | null;
@@ -203,9 +220,10 @@ export function driverTable(document: Record<string, unknown>, shockName = "Down
     ? [...groups, { key: SHOCK, name: shockName, shock: true }]
     : groups;
   const unit = amountUnit(document);
-  const driverKeys = [
-    ...new Set(groups.flatMap(({ key }) => Object.keys(record(document[key])))),
-  ].filter((key) => groups.some(({ key: group }) => recordedValues(record(document[group])[key])));
+  const driverKeys = besideCombined(
+    [...new Set(groups.flatMap(({ key }) => Object.keys(record(document[key]))))],
+    (key) => key,
+  ).filter((key) => groups.some(({ key: group }) => recordedValues(record(document[group])[key])));
   const rows = [
     ...driverKeys.map((key) => ({ key, isShock: false })),
     ...shockKeys.map((key) => ({ key, isShock: true })),
@@ -336,13 +354,14 @@ export function planningGrid(
     ({ case: name }) => name === "base" || selection === "all" || name === selection,
   );
   const unit = amountUnit(document);
-  const rows = [
+  const ids = [
     ...new Set(
       visible.flatMap(({ drivers, shock }) =>
         Object.keys(drivers).map((key) => `${shock ? SHOCK : "drivers"}.${key}`),
       ),
     ),
-  ].flatMap((id) => {
+  ];
+  const rows = besideCombined(ids, (id) => id.split(".")[1] ?? id).flatMap((id) => {
     const [kind, key] = id.split(".");
     if (!key) return [];
     const shock = kind === SHOCK;

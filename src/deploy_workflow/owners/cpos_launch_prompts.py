@@ -1,6 +1,6 @@
-"""The fixed text of a module's instructions: the reader and voice rules, the transport,
-routing and per-module blocks, and the report selectors. Moved from ``cpos_launch``; the
-launcher re-exports every name.
+"""The fixed text of a module's instructions: reader and voice rules, transport,
+routing, per-module blocks, and report selectors. The launcher re-exports the
+blocks it uses.
 """
 
 import functools
@@ -23,6 +23,7 @@ from deploy_workflow.owners.cpos_cp5_audit import MARKER
 from deploy_workflow.owners.cpos_launch_forecast_check import (
     CP2G_FACILITY_TREATMENT_CONTRACT,
     CP2G_FORECAST_ROWS_CONTRACT,
+    CP2G_TAX_WC_CONTRACT,
     FIRST_LINE_NONE,
     FIRST_LINE_SOME,
     FIRST_LINE_TOO_LOW,
@@ -37,8 +38,23 @@ from deploy_workflow.owners.cpos_launch_tables import (
     _chart_header,
     _owner_table,
 )
+from deploy_workflow.projection_trust import (
+    DOCUMENT_COVERAGE_FIELD,
+    GROUNDING_REVIEW_FIELD,
+    MAX_AUTHORITY_LINE,
+    MAX_EXCERPT,
+    MAX_REVIEW_CLAIMS,
+    SOLVENCY_FACTS,
+)
+from deploy_workflow.valuation_engine.dtos import DealStage
 
-__all__ = ["METHOD_MARK"]
+__all__ = [
+    "METHOD_MARK",
+    "PRIMARY_EVIDENCE_RUBRIC",
+    "READINESS_BLOCKERS_RULE",
+    "TAX_WC_SEPARATION_RULE",
+    "readiness_blockers_block",
+]
 
 # The user's Microsoft 365 Copilot custom instruction (supplied 2026-11-05, every clause kept),
 # plus the one line the 2026-11-11 ruling (decision 8) adds: a persona that applies to every module.
@@ -271,6 +287,119 @@ CONFIDENCE_RULE = (
     "report selectors below; the score and band are computed from it by Python, and the section "
     "is a data section, not sentence text. A blocked module writes one row in it instead, "
     "`| Not assessable | Not supplied: <reason> |`, and no score is computed.\n\n"
+)
+
+# Added to CP-0 through CP-7 handoff prompts when the launcher enables the Trust Strip contract.
+READINESS_BLOCKERS_RULE = (
+    "Write `readiness_blockers` once at the top level of the handoff's YAML front matter, "
+    "even if the module stops at its gate. Use a single-line JSON array as shown here.\n"
+    '`readiness_blockers: [{"id": "<stable-id>", "item": "<reader-facing decision dependency>", '
+    '"severity": "blocking", "module": "<your module ID>", "locator": "<evidence locator>"}]`. '
+    "Use the same ID for the same dependency across handoffs. Use your exact module ID and an "
+    "evidence locator, or an empty locator if none is available. Use `blocking` when missing "
+    "solvency evidence (financials or capital structure) or an unresolved critical "
+    "contradiction prevents a decision. Use `conditional` when a pending item qualifies a "
+    "decision, including material evidence expected but not yet due. If no item affects the "
+    "decision, write `readiness_blockers: []`.\n\n"
+)
+
+PRIMARY_EVIDENCE_RUBRIC = (
+    "When assessing grounding, record expected not-yet-due items as `expected_absences` "
+    "without penalty. "
+    "Exclude them and `insufficient_info_disclosures` from assessable claims. Keep these "
+    "separate from `critical_errors` and `material_analytical_errors`. Judge affirmative "
+    "claims against the evidence even if a limitation is disclosed. When `legal_documents` is "
+    "`summary_terms`, use Provisional Terms for legal analysis. Cite supported terms, identify "
+    "what is pending and never claim enforceable covenant headroom from preliminary terms.\n\n"
+)
+
+_EXPECTED_ABSENCES_BY_STAGE = {
+    "pre_launch": (
+        "At pre-launch, the executed credit agreement, final offering memorandum or indenture, "
+        "final pricing and compliance certificate can still be pending.\n\n"
+    ),
+    "marketed": (
+        'Marketed examples include "Executed credit agreement pending" (or indenture), '
+        '"Final pricing pending" and the post-close compliance certificate.\n\n'
+    ),
+    "priced": (
+        "After pricing, the executed credit agreement may still be pending before funding, "
+        "as may the first compliance certificate. Final pricing is due.\n\n"
+    ),
+    "executed": (
+        "The first post-close compliance certificate can still be pending less than 90 days "
+        "after close.\n\n"
+    ),
+}
+
+
+def readiness_blockers_block(
+    deal_stage: str = "secondary", legal_documents: str = "executed"
+) -> str:
+    """Compose the handoff instructions for the run's stage and legal evidence."""
+    stage_guidance = _EXPECTED_ABSENCES_BY_STAGE.get(deal_stage, "")
+    if stage_guidance or legal_documents == "summary_terms":
+        return READINESS_BLOCKERS_RULE + PRIMARY_EVIDENCE_RUBRIC + stage_guidance
+    return READINESS_BLOCKERS_RULE
+
+
+def document_coverage_block(stage: DealStage) -> str:
+    """Ask CP-0 for the due-document evidence for this stage."""
+    checklist = confidence.stage_evidence_checklist(stage)
+    ids = "; ".join(f"`{key}` = {name}" for key, name in checklist.items())
+    financials, capital = SOLVENCY_FACTS
+    return (
+        f"Trust Strip source coverage ({stage}): write `{DOCUMENT_COVERAGE_FIELD}` once in "
+        "leading YAML front matter, as one JSON line. Use "
+        f"`{DOCUMENT_COVERAGE_FIELD}: "
+        '{"version":1,"facts":{"<checklist-id>":{"source":"<exact source ID>",'
+        '"excerpt":"<verbatim supporting text>"},"<confirmed missing ID>":null}}`. '
+        f"Required IDs are {ids}; `{financials}` = reported financial line item and amount; "
+        f"`{capital}` = stated debt/facility amount or express confirmation of no debt. "
+        "For every positive fact quote a complete issuer sentence or source line with its "
+        "qualifiers. The excerpt must affirm that the document or fact is present. "
+        "Denials, missing-document notices, examples and hypothetical or future references "
+        "do not establish presence. Use the official title or passage that establishes document "
+        "type, due period, and execution status where applicable. For audited historicals "
+        "requiring two years, quote the auditor's scope or an explicit statement of two "
+        "audited fiscal years. "
+        f"Use at most {MAX_EXCERPT} characters per excerpt, preserving exact text with JSON "
+        "escapes for line breaks. Check the date for current/latest items. Use `null` only for "
+        "confirmed absence from the supplied bundle. If any required fact remains unknown, "
+        f"omit `{DOCUMENT_COVERAGE_FIELD}`. Filenames, run settings, guesses, and excerpts "
+        "from other handoffs cannot establish issuer evidence.\n\n"
+    )
+
+
+GROUNDING_REVIEW_BLOCK = (
+    f"Trust Strip QA: in addition to the ordinary CP-5 handoff, write `{GROUNDING_REVIEW_FIELD}` "
+    "once in leading YAML front matter as one JSON line. Use "
+    f"`{GROUNDING_REVIEW_FIELD}: "
+    '{"version":1,"modules":{"<exact reviewed module ID>":{"complete":true,"claims":'
+    '[{"claim":"<exact claim text>","verdict":"verified","source":"<exact source ID>",'
+    '"excerpt":"<verbatim issuer support>"}]}}}`. Include each supplied analytical module '
+    "you audit, including one with zero authored units. Omit QA working notes and never grade "
+    "your own CP-5 answer. Inventory every authored paragraph, list item and physical table data "
+    "row in Findings, Calculations and Gaps. Copy each whole unit exactly, omitting only outer "
+    "whitespace, the list marker and a trailing Basis line from prose. Keep paragraph line breaks, "
+    "punctuation, context, quantities and units. Table headings and divider rows are structure. "
+    "Use `verified` only after independently checking the unit. For prose, cite the same complete "
+    "statement verbatim from the supplied issuer text. For a table row, cite the exact physical "
+    "source row under the same column headings, with the same periods and units. "
+    "Use `unverified` for a fully reviewed unit with no sufficient exact support and no error "
+    "grade. A unit you could not review makes the inventory incomplete. Grade "
+    "actual errors `critical`, `material` (the audit table's Major), or `minor`. Report expected "
+    "not-yet-due documents as `expected_absence` and explicit standalone statements of unavailable "
+    "information as `insufficient_info`. An unscored or unassessed row may qualify when its "
+    "only basis is an explicit standalone disclosure of unavailable information. A substantive "
+    "claim with a caveat remains assessable. Only verified rows include `source` and `excerpt`. "
+    "Do not count a limitation as a fault or treat a substantive claim as checked because "
+    "the original analyst cites it. "
+    f"Each quote is at most {MAX_EXCERPT} characters, verbatim, with JSON escapes for line breaks. "
+    f"Use at most {MAX_REVIEW_CLAIMS} claims in total and "
+    f"{MAX_AUTHORITY_LINE} characters in the JSON line. Use "
+    '`"complete":false,"claims":[]` for a module whose inventory is partial, unclear, or '
+    "would exceed a limit. Never represent a sample as a complete inventory.\n\n"
 )
 
 
@@ -601,6 +730,34 @@ FACILITY_TREATMENT_RULE = (
     "Omit such a row maturing before the forecast; if `base.debt` or `base.undrawn` still "
     "counts it, state that operand missing."
 )
+# The first paragraph of TAX_WC_RULE: CP-2G is sent it with the separate driver contract (D1620).
+TAX_WC_SEPARATION_RULE = (
+    "Report Cash tax and Working capital on separate forecast rows for each case and period. "
+    "Use the same currency, scale and outflow sign convention for both. For legacy three-year "
+    "runs, reconcile `tax_wc = cash_tax + working_capital` exactly before rounding. Retain a "
+    "reported combined amount and do not infer either component from it alone. Mark unsupported "
+    "amounts missing, with a reason, and use zero only when supported. Give the fiscal-year-end "
+    "month when known and preserve actual period dates for non-calendar fiscal years.\n\n"
+)
+
+TAX_WC_RULE = (
+    f"\n\n{CP2G_TAX_WC_CONTRACT}. "
+    + TAX_WC_SEPARATION_RULE
+    + "`base_drivers` also takes `cash_tax_pct_revenue` and `working_capital_pct_revenue`, each "
+    "in the same form, range and sign as `tax_wc_pct_revenue`: positive is an outflow. Give both "
+    "when CP-1 prints cash taxes and the working-capital movement separately for the base twelve "
+    "months, in any of its tables, and anchor each to its own figure. In every year the two add "
+    "up exactly to `tax_wc_pct_revenue`: round the two first, then write their sum. For these "
+    "three drivers this rounding order governs. Never give "
+    "only one. When the base gives both, a case that changes any of the three states all three, "
+    "as the exception to stating only what differs; when it gives neither, a case may change "
+    "`tax_wc_pct_revenue` alone. With both given, `tax` and `working_capital` in `forecast_lines` "
+    "each state that driver times the year's revenue, an outflow positive, rounded only past "
+    "twelve decimal places; where revenue is missing, state both as null with that reason. If "
+    "CP-1 does not support the split, omit both everywhere and start one `scope_limits` line "
+    "with `Cash tax and working capital not separated: ` and the reason; that is refused when "
+    "`base.taxes` and `base.wc` both have amounts. When declining to forecast, omit both."
+)
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
     "This is a list with exactly one entry per fiscal year of each case used: `REFERENCE` "
@@ -742,6 +899,7 @@ FORECAST_BLOCK = (
     + FORECAST_LINES_RULE
     + DOWNSIDE_COPY_RULE
     + FACILITY_TREATMENT_RULE
+    + TAX_WC_RULE
     + FORECAST_ROWS_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period

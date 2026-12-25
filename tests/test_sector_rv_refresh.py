@@ -1015,7 +1015,10 @@ def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     # characters, 1,711,287 bytes.
     # QA root cause S6b (#662, on #661 and #676): +1,710 characters and +1,710 bytes: 1,707,073
     # characters, 1,712,997 bytes.
-    assert total <= 1_712_997
+    # 2026-12-24 (D1620, CP-2G separate cash tax and working capital): +1,805 characters and
+    # +1,805 bytes (ASCII text, counted with len() on TAX_WC_RULE): 1,708,878 characters,
+    # 1,714,802 bytes.
+    assert total <= 1_714_802
 
 
 def test_cpos_launch_main_passes_refresh_rv_only_when_live(
@@ -1361,25 +1364,18 @@ def test_a_failed_ooxml_inspection_keeps_the_error_text_out_of_the_reason(
     assert secret in caplog.text
 
 
-_LOANS_REASON = (
-    "Loans layout: the per-run refresh is not available yet, so the book's stale values are not "
-    "used. Submit with the refresh off to use the book as saved."
-)
-
-
 def _formula_loans_book(path: Path) -> bytes:
     loans = [loan_row(i, **{"Mid YTM": '=BDP("SYN Loan", "YLD_YTM_MID")'}) for i in range(3)]
     return v3_book(path, loans).read_bytes()
 
 
-def test_d437_a_formula_loans_book_is_not_refreshed_and_its_values_are_withheld(tmp_path: Path):
-    """D437: until row-selective refresh, a formula-bearing `Loans` book is failed."""
+def test_d437_a_loans_book_without_an_issuer_match_is_withheld(tmp_path: Path):
     src = issuer_folder(tmp_path)
     (src / "desk_rv.xlsx").write_bytes(_formula_loans_book(tmp_path / "built.xlsx"))
     ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
 
     def handler(_req, _out, _n):
-        raise AssertionError("the refresher must not run for a Loans-layout book")
+        raise AssertionError("the refresher must not run without an issuer match")
 
     refresher = _RecordingRefresher(handler)
     out = tmp_path / "out"
@@ -1390,7 +1386,9 @@ def test_d437_a_formula_loans_book_is_not_refreshed_and_its_values_are_withheld(
     assert refresher.calls == []
     assert "desk_rv.xlsx" not in prepared.plan.sources
     receipts = srv.load_receipt(out / "sector-rv-refresh.json")
-    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
+    assert [(r.status, r.reason) for r in receipts] == [
+        ("failed", "Loans refresh found no rows matching the issuer")
+    ]
 
 
 def test_d437_a_static_loans_book_is_a_replay_fixture_and_is_not_refreshed(tmp_path: Path):
@@ -1414,29 +1412,32 @@ def test_d437_a_static_loans_book_is_a_replay_fixture_and_is_not_refreshed(tmp_p
     assert [r.reason for r in receipts if r.status == "failed"] == []
 
 
-def test_d437_a_formula_loans_book_with_a_padded_upper_case_title_is_still_failed(tmp_path: Path):
+def test_d437_a_formula_loans_book_with_a_padded_upper_case_title_is_scoped(tmp_path: Path):
     from io import BytesIO
 
     from openpyxl import load_workbook
 
     book = load_workbook(BytesIO(_formula_loans_book(tmp_path / "built.xlsx")))
     book["Loans"].title = " LOANS "
+    book[" LOANS "]["B6"] = " northbridge   synthetic group "
     buffer = BytesIO()
     book.save(buffer)
     src = issuer_folder(tmp_path)
     (src / "desk_rv.xlsx").write_bytes(buffer.getvalue())
     ctx = _context_file(tmp_path, "credit_snapshot", case_kind="private")
 
-    def handler(_req, _out, _n):
-        raise AssertionError("the refresher must not run for a Loans-layout book")
+    def handler(req, _out, _n):
+        assert req.rows == {" LOANS ": (6, 7, 8)}
+        assert req.bdp_cells == 3
+        return srv.RefresherReply(False, False, reason="adapter unavailable")
 
     refresher = _RecordingRefresher(handler)
     out = tmp_path / "out"
     prepare(ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher)
 
-    assert refresher.calls == []
+    assert len(refresher.calls) == 1
     receipts = srv.load_receipt(out / "sector-rv-refresh.json")
-    assert [(r.status, r.reason) for r in receipts] == [("failed", _LOANS_REASON)]
+    assert [(r.status, r.reason) for r in receipts] == [("failed", "adapter unavailable")]
 
 
 def test_d437_with_the_refresh_off_a_formula_loans_book_is_read_as_saved(tmp_path: Path):

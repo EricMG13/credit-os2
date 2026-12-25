@@ -13,6 +13,8 @@ import {
   type SetStateAction,
 } from "react";
 import { flushSync } from "react-dom";
+import { TrancheProposalRows } from "@/components/TrancheProposalRows";
+import { TrustStrip } from "@/components/TrustStrip";
 import { BusinessMixCard } from "./components/BusinessMixCard";
 import { CapitalStructureTable } from "./components/CapitalStructureTable";
 import { CreditSummaryCard } from "./components/CreditSummaryCard";
@@ -22,6 +24,7 @@ import { KpiStrip } from "./components/KpiStrip";
 import { LeverageChart } from "./components/LeverageChart";
 import { MaturityWallChart } from "./components/MaturityWallChart";
 import { ModelTab } from "./components/ModelTab";
+import { Panel } from "./components/Panel";
 import { ProfileAssessments } from "./components/ProfileAssessments";
 import { RecommendationsStrip } from "./components/RecommendationsStrip";
 import { RelativeValueSection } from "./components/RelativeValueSection";
@@ -44,7 +47,7 @@ import {
   modelWorkbenchReducer,
   type ModelSnapshotUpdater,
 } from "./engines/modelHistory";
-import { downloadFinalizedHtml } from "./engines/saveFinalizedHtml";
+import { CONNECTED_SNAPSHOT_ID, downloadFinalizedHtml } from "./engines/saveFinalizedHtml";
 import type { AnalystState, SnapshotPayload, ViewMode } from "./types";
 
 const TAB_LABELS = {
@@ -181,7 +184,9 @@ export function SnapshotApp({
   const [openTrace, setOpenTrace] = useState<string | null>(null);
   const [highlightTraceId, setHighlight] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedJson, setSavedJson] = useState(() => JSON.stringify(analyst));
+  const analystJson = useMemo(() => JSON.stringify(analyst), [analyst]);
+  const [savedJson, setSavedJson] = useState(analystJson);
+  const lastDispatchedJson = useRef<string | null>(null);
   const tab = useTab();
   const printFrameRef = useRef<number | null>(null);
   const cancelPrintFrames = useCallback(() => {
@@ -278,7 +283,38 @@ export function SnapshotApp({
     () => ({ traceById, onTrace, mode: effectiveMode }),
     [traceById, onTrace, effectiveMode],
   );
-  const unsaved = useMemo(() => JSON.stringify(analyst) !== savedJson, [analyst, savedJson]);
+  const unsaved = analystJson !== savedJson;
+  useEffect(() => {
+    if (document.getElementById(CONNECTED_SNAPSHOT_ID) === null) return;
+    const handleRevisionSaved = () => {
+      const dispatched = lastDispatchedJson.current;
+      if (dispatched !== null) setSavedJson(dispatched);
+    };
+    window.addEventListener("credit-snapshot-revision-saved", handleRevisionSaved);
+    return () => {
+      window.removeEventListener("credit-snapshot-revision-saved", handleRevisionSaved);
+    };
+  }, []);
+  useEffect(() => {
+    const previous = lastDispatchedJson.current;
+    lastDispatchedJson.current = analystJson;
+    // A clean mount (including Strict Mode's effect replay) only establishes the baseline.
+    if (previous === null || previous === analystJson) return;
+    window.dispatchEvent(new CustomEvent("credit-snapshot-analyst-change", { detail: analyst }));
+  }, [analyst, analystJson]);
+  useEffect(() => {
+    if (!unsaved) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      const connected = document.getElementById(CONNECTED_SNAPSHOT_ID);
+      if (connected?.dataset.autosaveActive === "1") return;
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [unsaved]);
+
   const modelSuffix = edited > 0 ? ` · ${String(edited)} edited` : "";
   const counts: Record<SnapshotTabId, string> = {
     snapshot: String(payload.recommendations.portfolios.length),
@@ -290,7 +326,7 @@ export function SnapshotApp({
   const save = () => {
     try {
       downloadFinalizedHtml(pristineDocHtml, analyst, payload.meta.issuerSlug, payload.meta.asOf);
-      setSavedJson(JSON.stringify(analyst));
+      setSavedJson(analystJson);
       setSaveError(null);
     } catch (error) {
       console.error("Credit Snapshot could not be saved", error);
@@ -301,6 +337,16 @@ export function SnapshotApp({
   const panels: Record<SnapshotTabId, () => ReactNode> = {
     snapshot: () => (
       <>
+        {payload.trust_strip ? (
+          <Panel title="Assessment confidence">
+            <TrustStrip data={payload.trust_strip} evidenceView="Sources" />
+          </Panel>
+        ) : null}
+        {payload.tranche_proposals?.length ? (
+          <Panel title="Tranche proposals">
+            <TrancheProposalRows proposals={payload.tranche_proposals} />
+          </Panel>
+        ) : null}
         <RecommendationsStrip
           recommendations={payload.recommendations}
           mode={effectiveMode}

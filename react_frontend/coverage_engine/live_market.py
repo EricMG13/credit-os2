@@ -14,6 +14,7 @@ from typing import Any, Literal
 from deploy_vii.inputs.portfolio_export import EXACT, Cell, read_date
 from deploy_workflow import http_base, recommendation, rv_book
 from deploy_workflow import reference_portfolios as portfolios
+from deploy_workflow.coverage_vocabulary import DURABLE_TRANCHE_PREFIXES
 from deploy_workflow.cp2_scorecard import Scorecard
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
@@ -119,7 +120,7 @@ def _history_rows(db: sqlite3.Connection, rows: list[Row], day: date) -> Row:
     claims: dict[str, set[str]] = {}
     for row in rows:
         for leg in row.get("tranches", ()):
-            if leg.get("identity") in _IDENTITY_PREFIX:
+            if leg.get("identity") in DURABLE_TRANCHE_PREFIXES:
                 claims.setdefault(leg["key"], set()).add(row["key"])
     identities = {key: next(iter(owners)) for key, owners in claims.items() if len(owners) == 1}
     deltas = {}
@@ -230,7 +231,6 @@ def run_stores_for_folders(
             yield folder, store
 
 
-_IDENTITY_PREFIX = {rv_book.IDENTITY_FIGI: "figi", rv_book.IDENTITY_BLOOMBERG_ID: "bbg"}
 _INDEX_FIELDS = {
     "Index": "indexName",
     "Index ID": "indexId",
@@ -275,7 +275,7 @@ def tranche_keys(
     for ordinal, (row, identity) in enumerate(
         zip(rows, rv_book.assign_tranche_identities(rows), strict=True)
     ):
-        prefix = _IDENTITY_PREFIX.get(identity.kind)
+        prefix = DURABLE_TRANCHE_PREFIXES.get(identity.kind)
         if identity.key is None:
             key = f"{identity.kind}:{ordinal}"
         else:
@@ -375,7 +375,7 @@ def market_fields(
                 "day": (snap.book.workbook_as_of_date or snap.book.read_at.astimezone(UTC).date()),
                 "rated": representative["ratingRank"] is not None,
             }
-            if representative["identity"] in _IDENTITY_PREFIX:
+            if representative["identity"] in DURABLE_TRANCHE_PREFIXES:
                 fields[key]["_representativeTranche"] = representative["key"]
             fields[key]["tranches"] = legs
     return fields, len(match.unmatched_borrowers) if match else 0
@@ -446,7 +446,9 @@ def _price(values: Row) -> Decimal | None:
 _LOAN_TYPE_TABS = (rv_book.TAB_KIND_LEGACY_ISSUER, rv_book.TAB_KIND_LOANS)
 
 
-def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
+def _recommendation_instrument(
+    leg: Row, *, allow_direct_bond_spread: bool = True
+) -> recommendation.Instrument | None:
     values = leg["rv"]
     asset = str(values.get("Asset Class") or "").strip().casefold()
     loan_type, loan_name = values.get("Loan Type"), values.get("Loan Name")
@@ -457,8 +459,14 @@ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
         return None
     kind: portfolios.AssetType = "loan" if asset == "loan" else "bond"
-    # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
-    level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
+    level = None
+    if kind == "loan":
+        # The workbook reader has established a basis for the loan's Mid 3Y DM.
+        level = query_engine._number(leg.get("_recommendationLevelBp"))
+    elif allow_direct_bond_spread:
+        level = query_engine._number(values.get("oas"))
+        if level is None:
+            level = query_engine._number(values.get("z_spread"))
     borrower = values.get("Borrower Name")
     names = (loan_name, loan_type, borrower)
     name = next((value for value in names if profiles.has_display_name(value)), leg["key"])
@@ -480,8 +488,11 @@ def _standing_proposals(
     digest = coverage_portfolios.portfolio_content_sha256(portfolio)
     as_of = portfolio.as_of.isoformat() if portfolio.as_of else None
     for row in rows:
+        # Legacy portfolios carry generic bond spreads without OAS or Z-spread provenance.
         instruments = [
-            item for leg in row["tranches"] if (item := _recommendation_instrument(leg)) is not None
+            item
+            for leg in row["tranches"]
+            if (item := _recommendation_instrument(leg, allow_direct_bond_spread=False)) is not None
         ]
         result = profiles.evaluate_portfolio_recommendation(
             scorecard=scorecards[row["key"]],

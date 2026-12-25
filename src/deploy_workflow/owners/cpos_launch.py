@@ -42,7 +42,6 @@ from pydantic import TypeAdapter
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
     DEACTIVATED_PATHWAYS,
-    PATHWAY_CAP_USD,
     PATHWAY_MODULES,
     PathwayId,
     Run,
@@ -71,7 +70,12 @@ from deploy_workflow.changes import (
     workspace_of,
 )
 from deploy_workflow.changes_check import cp8_issues
-from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
+from deploy_workflow.context import (
+    CONTEXT_SOURCE_ID,
+    RunContext,
+    effective_deal_stage,
+    load_context,
+)
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
 from deploy_workflow.credit_os import library_store
@@ -200,6 +204,7 @@ from deploy_workflow.owners.cpos import (
     WEB_SEARCH_GRANT,
     HandoffPlan,
     HandoffTask,
+    _readiness_review,
     _replace_view,
     _require_live_route,
     effective_hybrid_mode,
@@ -216,9 +221,11 @@ from deploy_workflow.owners.cpos_cp1_check import money_unit
 from deploy_workflow.owners.cpos_forecast_rows import share as _share
 from deploy_workflow.owners.cpos_launch_carry import carry_issues, carry_rule, has_carry_marker
 from deploy_workflow.owners.cpos_launch_forecast_check import (
+    CP2G_TAX_WC_CONTRACT,
     decline_issues,
     rows_issues,
     rows_marked,
+    tax_wc_issues,
     treatment_issues,
 )
 from deploy_workflow.owners.cpos_launch_host import (
@@ -277,6 +284,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     DATA_PASSAGE,
     DEEP_DEBATE_BLOCK,
     FORECAST_BLOCK,
+    GROUNDING_REVIEW_BLOCK,
     H2_RULE,
     LAYER1_FORECAST_BLOCK,
     LAYER1_FORECAST_CHECK_PIN,
@@ -305,6 +313,8 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     _selector,
     cp2_scorecard_block,
     cp2a_pinned_block,
+    document_coverage_block,
+    readiness_blockers_block,
     scoped_cp2_scorecard_block,
     voice_rules,
 )
@@ -355,6 +365,7 @@ from deploy_workflow.portfolio_workbook import check as portfolio_check
 from deploy_workflow.portfolio_workbook import instructions as portfolio_instructions
 from deploy_workflow.portfolio_workbook import readiness_lines as portfolio_lines
 from deploy_workflow.pptx_text import pptx_slides
+from deploy_workflow.projection_market import VALUATION_MARKET_FILENAME, load_valuation_market
 from deploy_workflow.prose_checks import (
     DATA_MODULES,
     READER_HEADINGS,
@@ -389,7 +400,12 @@ from deploy_workflow.run_expectations import (
     no_legal_documents,
 )
 from deploy_workflow.rv_history_pin import RvSnapshotPin
-from deploy_workflow.workflow import _put
+from deploy_workflow.storage_core.caps import (
+    RULED_CAPS_USD,
+    admitted_run_ceiling,
+    new_run_cap,
+)
+from deploy_workflow.workflow import _put, _put_inside
 
 log = logging.getLogger(__name__)
 # Names moved to the cpos_launch_* modules that callers and tests still import from here. Patch
@@ -771,8 +787,7 @@ def _has_readable_text(pages: Sequence[str]) -> bool:
 
 
 def _folder_entries(folder: Path) -> list[Path]:
-    """Everything under ``folder`` in name order. Refuses, naming each, any entry whose resolved
-    path leaves the resolved ``folder``, whether or not the launcher would read it."""
+    """Issuer document candidates in name order, after checking all entries for outward links."""
     root = Path(os.path.realpath(folder))
     entries = sorted(folder.rglob("*"))
     if outside := [
@@ -784,7 +799,14 @@ def _folder_entries(folder: Path) -> list[Path]:
             f"--sources: {', '.join(outside)}: a link leads outside the sources folder; remove "
             "the link, or put a copy of what it points to in the folder"
         )
-    return entries
+    market = folder / VALUATION_MARKET_FILENAME
+    market_exists = market.is_file()
+    return [
+        path
+        for path in entries
+        if path.name.casefold() != VALUATION_MARKET_FILENAME
+        and not (market_exists and path.is_file() and path.samefile(market))
+    ]
 
 
 def _refuse_news_pack_alias(path: Path, canonical_pack: Path) -> None:
@@ -952,6 +974,36 @@ def _issuer_files(
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
+
+
+def _valuation_market_pin(
+    folder: Path,
+    directory: Path,
+    settings: RunContext,
+    held: HandoffPlan | None,
+    converted: dict[str, bytes],
+) -> HandoffInput | None:
+    name = VALUATION_MARKET_FILENAME
+    expected = held.valuation_market if held is not None else None
+    # Directory entries preserve the exact spelling even on case-insensitive filesystems.
+    if not any(entry.name == name for entry in folder.iterdir()):
+        if expected is not None:
+            raise LaunchRefused(f"--sources: {name} is missing from this run's source folder")
+        return None
+    try:
+        raw = read_inside(folder, name)
+        digest = _sha(raw)
+        pin = HandoffInput(path=f"inputs/{digest}", sha256=digest)
+        if held is not None:
+            if pin != expected:
+                raise ValueError(f"{name} changed since this run started; choose a new --out")
+            read_pinned(directory, pin.path, pin.sha256)
+        else:
+            load_valuation_market(raw, settings)
+            converted[pin.path] = raw
+    except (OSError, ValueError) as error:
+        raise LaunchRefused(f"--sources: cannot pin {name}: {error}") from error
+    return pin
 
 
 def _source_text_pins(
@@ -1139,6 +1191,7 @@ def _sector_rv_check(  # noqa: PLR0913 - explicit run and refresher inputs
                 as_of=run.as_of.isoformat(),
                 case_kind=run.case_kind,
                 refresher=rv_refresher,
+                issuer_name=run.issuer_name,
             )
         else:
             configured = (
@@ -1632,6 +1685,13 @@ def _instructions(
         + (APPENDIX_HEADING_NOTE if _APPENDIX in methods else "")
         + voice_rules(run.pathway)
         + READER_METADATA_RULES
+        + (
+            readiness_blockers_block(
+                effective_deal_stage(context.run), context.attachments.legal_documents
+            )
+            if module not in NOT_ANALYTICAL and context.run.run_type in {"primary", "secondary"}
+            else ""
+        )
         + coverage_instructions(module, phases)
         + split_cell_instructions(module, phases)
         + (RATE_GRID_RULE if module == "CP-2E" else "")
@@ -1692,6 +1752,30 @@ def _held_manifest(directory: Path) -> HandoffPlan | None:
         return HandoffPlan.model_validate_json(raw)
     except ValueError:
         return None
+
+
+_TRUST_PROMPTS = {"CP-0": "document_coverage", "CP-5": "grounding_review"}
+
+
+def retained_trust_prompts(directory: Path, plan: HandoffPlan) -> tuple[str, ...]:
+    """Keep the authority scope of an already prepared run."""
+    return tuple(
+        module
+        for module, field in _TRUST_PROMPTS.items()
+        if (pin := plan.instructions.get(module)) is not None
+        and f"`{field}`".encode() in read_pinned(directory, pin.path, pin.sha256)
+    )
+
+
+def _active_trust_prompts(
+    directory: Path, held: HandoffPlan | None, resume_trust: tuple[str, ...] | None
+) -> tuple[str, ...]:
+    if held is None:
+        return tuple(_TRUST_PROMPTS) if resume_trust is None else resume_trust
+    retained = retained_trust_prompts(directory, held)
+    if resume_trust is not None and retained != resume_trust:
+        raise LaunchRefused("existing run manifest differs from the approved authority scope")
+    return retained
 
 
 def _identity_agrees(directory: Path, held: HandoffPlan) -> bool:
@@ -1960,20 +2044,34 @@ def _custom_estimate(
     return cpos_custom.estimate(completion, compared=compared, high=high, hold=hold)
 
 
-def _provider_cap(cap: Decimal | str | None, estimate: cpos_custom.Estimate | None) -> Decimal:
+def _launch_cap_ceiling(pathway: PathwayId, asked: Decimal) -> Decimal:
+    try:
+        return admitted_run_ceiling(asked, pathway)
+    except ValueError as error:
+        raise LaunchCostRefused(f"--cap must be at least USD 1 and finite (got {asked})") from error
+
+
+def _provider_cap(
+    pathway: PathwayId, cap: Decimal | str | None, estimate: cpos_custom.Estimate | None
+) -> Decimal:
     """The cap the run's request records. A custom run launches at exactly its computed cap: none
     asked gives it and any other is refused, lower included (a cap below it could not cover the
     estimate, and the summary the analyst approved named this one). A preset takes the cap asked."""
     if estimate is None:
         if cap is None:
             raise LaunchCostRefused("--cap: this pathway's run needs a cap")
-        return Decimal(cap)
-    computed = Decimal(estimate.cap)
-    if cap is not None and Decimal(cap) != computed:
-        raise LaunchCostRefused(
-            f"--cap {cap}: this custom selection's cap is USD {computed}; review the summary again"
-        )
-    return computed
+        pinned = Decimal(cap)
+    else:
+        pinned = Decimal(estimate.cap)
+        if cap is not None and Decimal(cap) != pinned:
+            raise LaunchCostRefused(
+                f"--cap {cap}: this custom selection's cap is USD {pinned}; "
+                "review the summary again"
+            )
+    ceiling = _launch_cap_ceiling(pathway, pinned)
+    if pinned > ceiling:
+        raise LaunchCostRefused(f"--cap {pinned}: above the {pathway} cap of USD {ceiling}")
+    return pinned
 
 
 def _cap_differs(held: HandoffPlan | None, request: HandoffPlan) -> str:
@@ -2168,6 +2266,7 @@ def pin_rv_history_for_plan(
 ResumeHybridPin = tuple[bool, HybridMode | None]
 RESUME_HYBRID_PIN = "resume-cp5-hybrid.json"
 RESUME_HYBRID_VARIABLE = "DEPLOY_WORKFLOW_RESUME_CP5_HYBRID"
+RESUME_TRUST_VARIABLE = "DEPLOY_WORKFLOW_RESUME_TRUST"
 
 
 def prepare(  # noqa: PLR0913 - one keyword per run setting
@@ -2194,6 +2293,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     register_scope_path: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    resume_trust: tuple[str, ...] | None = None,
     unpinned_pdfs: Collection[str] = (),
     pinned_pdfs: Mapping[str, str] | None = None,
 ) -> Prepared:
@@ -2219,10 +2319,11 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
     them on a config whose own effort is high), and launched at the cap that estimate gives; any
-    other cap is refused. A preset needs ``cap`` and uses ``high_modules`` for hybrid pricing.
+    other cap is refused. A preset defaults to its pathway cap and uses ``high_modules``
+    for hybrid pricing.
 
-    ``resume_hybrid`` comes from the validated earlier manifest for preview, or from the
-    scheduler's verified resume approval at launch.
+    ``resume_hybrid`` and ``resume_trust`` come from the validated earlier manifest for preview,
+    or from the scheduler's verified resume approval at launch.
 
     ``pinned_pdfs`` and ``unpinned_pdfs`` preserve the earlier PDF text pins during Resume preview.
 
@@ -2258,6 +2359,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
 
     rv_cache: list[srv.SectorRvCheck] = []
     resolved = _target_directory(context, sources, out, config)
+    if config != HOST and cap is None:
+        cap = run_cap(resolved[3].run.pathway, None)
     directory = resolved[-1]
     prior_workspace = workspace.absolute() if workspace is not None else workspace_of(directory)
 
@@ -2291,6 +2394,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             signal_root=signal_root,
             host_writer=host_writer,
             resume_hybrid=resume_hybrid,
+            resume_trust=resume_trust,
             unpinned_pdfs=frozenset(unpinned_pdfs),
             pinned_pdfs=pinned_pdfs,
             _write_stack=write_stack,
@@ -2436,13 +2540,17 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     earlier: Mapping[str, bytes],
     staged_rv: Mapping[str, bytes],
     texts: Mapping[str, bytes],
+    valuation_market: HandoffInput | None,
     held: HandoffPlan | None,
     sector_rv: srv.SectorRvCheck,
     pdf_text: set[str],
 ) -> None:
+    market_path = valuation_market.path if valuation_market is not None else None
     for relative, content in (*converted.items(), *earlier.items(), *staged_rv.items()):
         if relative in pdf_text:
             _put_source_text(directory, relative, content, restore_pinned=held is not None)
+        elif relative == market_path:
+            _put_inside(directory, relative, content)
         else:
             _put(directory / relative, content)
     for module, text in texts.items():
@@ -2569,14 +2677,28 @@ def _validate_resume_hybrid(pin: ResumeHybridPin) -> ResumeHybridPin:
     return pin
 
 
-def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
-    raw = os.environ.pop(RESUME_HYBRID_VARIABLE, None)
+def _launch_resume_pin[T](
+    out: Path | None, variable: str, wire: TypeAdapter[tuple[str, T]]
+) -> T | None:
+    raw = os.environ.pop(variable, None)
     if raw is None:
         return None
-    approved_out, pin = TypeAdapter(tuple[str, ResumeHybridPin]).validate_json(raw, strict=True)
+    approved_out, pin = wire.validate_json(raw, strict=True)
     if out is None or out.expanduser().resolve() != Path(approved_out):
         raise LaunchRefused("resume approval belongs to another run folder")
-    return _validate_resume_hybrid(pin)
+    return pin
+
+
+def _launch_resume_hybrid(out: Path | None) -> ResumeHybridPin | None:
+    pin = _launch_resume_pin(out, RESUME_HYBRID_VARIABLE, TypeAdapter(tuple[str, ResumeHybridPin]))
+    return None if pin is None else _validate_resume_hybrid(pin)
+
+
+def _launch_resume_trust(out: Path | None) -> tuple[str, ...] | None:
+    pin = _launch_resume_pin(out, RESUME_TRUST_VARIABLE, TypeAdapter(tuple[str, tuple[str, ...]]))
+    if pin is not None and pin != tuple(module for module in _TRUST_PROMPTS if module in pin):
+        raise LaunchRefused("invalid resume authority scope")
+    return pin
 
 
 def _hybrid_pin(
@@ -2617,6 +2739,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     signal_root: Path | None = None,
     host_writer: str | None = None,
     resume_hybrid: ResumeHybridPin | None = None,
+    resume_trust: tuple[str, ...] | None = None,
     unpinned_pdfs: frozenset[str] = frozenset(),
     pinned_pdfs: Mapping[str, str] | None = None,
     _write_stack: contextlib.ExitStack | None = None,
@@ -2727,6 +2850,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         unpinned_pdfs=unpinned_pdfs,
         pinned_pdfs=pinned_pdfs or {},
     )
+    valuation_market = _valuation_market_pin(folder, directory, settings, held, converted)
     if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
         _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
@@ -2769,6 +2893,11 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     peer_pack = settings.valuation.peer_source == "cp_dr_public" and {"CP-DR", "CP-1C"} <= set(
         ordered
     )
+    trust_prompts = (
+        _active_trust_prompts(directory, held, resume_trust)
+        if texts and settings.run.run_type in {"primary", "secondary"}
+        else ()
+    )
     for module, block, wanted in (
         ("CP-2G", FORECAST_BLOCK, forecast),
         ("CP-1", PERIOD_TABLE_BLOCK, forecast),
@@ -2776,8 +2905,18 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-1", CP1_CHECK_BLOCK, True),
         ("CP-1", LAYER1_FORECAST_BLOCK, forecast and "CP-2G" not in ordered),
         ("CP-0", CP0_BLOCK, True),
+        (
+            "CP-0",
+            document_coverage_block(effective_deal_stage(settings.run)),
+            "CP-0" in trust_prompts,
+        ),
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
         ("CP-5", scope_note, True),
+        (
+            "CP-5",
+            GROUNDING_REVIEW_BLOCK,
+            "CP-5" in trust_prompts,
+        ),
         ("CP-2A", STRESS_BLOCK, True),
         ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
@@ -2846,7 +2985,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         # custom run's cap is computed from it, so the ceiling it is compared with is the pathway's.
         cp8_hold = _cp8_hold(
             config,
-            Decimal(PATHWAY_CAP_USD["custom"]) if custom else _provider_cap(cap, None),
+            Decimal(RULED_CAPS_USD["custom"]) if custom else _provider_cap(run.pathway, cap, None),
             len(texts["CP-8"]),
             ordered,
             earlier,
@@ -2868,7 +3007,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         if mode is not None and not host
         else estimate
     )
-    provider_cap = Decimal(0) if host else _provider_cap(cap, estimate)
+    provider_cap = Decimal(0) if host else _provider_cap(run.pathway, cap, estimate)
     items = expectations(
         ordered,
         tuple(guesses.values()),
@@ -2881,6 +3020,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     request = HandoffPlan(
         run=run,
         source_text_pins=_source_text_pins(pinned, converted, held),
+        valuation_market=valuation_market,
         sources={
             **own_sources,
             **{
@@ -2968,6 +3108,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         earlier=earlier,
         staged_rv=staged_rv,
         texts=texts,
+        valuation_market=valuation_market,
         held=held,
         sector_rv=sector_rv,
         pdf_text={pin.path for pin in request.source_text_pins.values()},
@@ -3254,12 +3395,12 @@ def _scan_ocr_segment(
     index: KeyIndex,
     ocr_pages: Mapping[str, frozenset[int]],
     row_src: str | None,
-    flagged: dict[tuple[str, int], None],
+    flagged: dict[tuple[str, int], list[str]],
 ) -> None:
     marked, groups = _ocr_marks(segment)
     if marked:
         return
-    ends = _citation_ends(segment, index) if groups else {}
+    ends = _citation_ends(segment, index)
     row_key = Resolved(row_src, None, row_src) if row_src else None
     for pos, loc in scan(segment, index, row_key=row_key):
         if loc["kind"] != "issuer_page":
@@ -3272,15 +3413,38 @@ def _scan_ocr_segment(
         if any(start < end_pos <= end for start, end in groups):
             continue
         span = range(first, (loc["page_end"] or first) + 1)
-        flagged |= {(target, n): None for n in sorted(ocr_pages[target]) if n in span}
+        excerpt = _ocr_excerpt(segment[: ends.get(pos, len(segment))])
+        for n in sorted(ocr_pages[target]):
+            if n in span and excerpt not in (excerpts := flagged.setdefault((target, n), [])):
+                excerpts.append(excerpt)
+
+
+def _ocr_excerpt(through_citation: str) -> str:
+    """The last 80 characters of a segment up to a flagged citation's end, as one clean line."""
+    return " ".join(through_citation[-80:].replace("`", "").replace("|", "").split())
+
+
+def _ocr_issue_forms(name: str, number: int, excerpts: Sequence[str]) -> tuple[str, str]:
+    """The short issue and the extended one that also quotes where the marker is missing."""
+    short = (
+        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
+        "figure taken from it against the original's arithmetic or another page, then add "
+        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
+        f"as in `{name}, page {number}; {BASIS_OCR}`."
+    )
+    quoted = [f'"{excerpt}"' for excerpt in excerpts[:10]]
+    if len(excerpts) > 10:
+        quoted.append(f"and {len(excerpts) - 10} more")
+    return short, f"{short} Unmarked here: {'; '.join(quoted)}."
 
 
 def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     """A line or table cell that cites a page read by OCR, in any page form the issuer library
     draws as that file's page (`credit_os_chips` patterns, including table `row_source`), must
     carry `read by OCR` as its own item: OCR digits are not trusted unchecked (CP1H-R23.23). One
-    issue per page. A recheck repeats it only where the answer's first judgement gave it
-    (`HandoffTask.prior_issues`), as `_unstated_scale` does: an answer judged before OCR could
+    issue per page, quoting where the marker is missing (at most 10 excerpts). A recheck repeats it
+    only where the answer's first judgement gave it (`HandoffTask.prior_issues`), as
+    `_unstated_scale` does, in the form that judgement saved: an answer judged before OCR could
     read its page never saw OCR text."""
     prior = task.prior_issues
     if prior == ():
@@ -3290,17 +3454,15 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         return ()
     index = key_index(tuple(sorted(task.sources)))
     source_names = {" ".join(name.split()): name for name in task.sources}
-    flagged: dict[tuple[str, int], None] = {}
+    flagged: dict[tuple[str, int], list[str]] = {}
     for segment, row_src in _ocr_segments(text.splitlines(), source_names):
         _scan_ocr_segment(segment, index, ocr_pages, row_src, flagged)
-    issues = (
-        f"`{name}` page {number} was read by OCR, so its figures may be misread: check each "
-        "figure taken from it against the original's arithmetic or another page, then add "
-        f"`; {BASIS_OCR}` as its own item after the citation in the Basis line or Source cell, "
-        f"as in `{name}, page {number}; {BASIS_OCR}`."
-        for name, number in sorted(flagged)
-    )
-    return tuple(issue for issue in issues if prior is None or issue in prior)
+    pairs = [_ocr_issue_forms(*key, flagged[key]) for key in sorted(flagged)]
+    if prior is None:
+        return tuple(extended for _, extended in pairs)
+    # A saved review holds the form it was written in; the request must rebuild it byte for byte.
+    held = (next((f for f in (extended, short) if f in prior), None) for short, extended in pairs)
+    return tuple(form for form in held if form is not None)
 
 
 def checker(layout: MarkdownLayout) -> Check:
@@ -3311,6 +3473,7 @@ def checker(layout: MarkdownLayout) -> Check:
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
         text = raw.decode("utf-8")
         issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
+        _, readiness_issues = _readiness_review(task.module_id, text)
         if task.run.as_of.isoformat() not in text:
             issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
         for name, handoff in task.handoffs.items():
@@ -3329,6 +3492,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *_ocr_citation_issues(task, text),
             *calc_issues(text),
             *_front_matter_score_issues(text),
+            *readiness_issues,
         ]
         if task.module_id == "CP-L10":
             issues += _key_figure_issues(task, text)
@@ -3388,8 +3552,13 @@ def checker(layout: MarkdownLayout) -> Check:
             issues += parser_parity_issues(text, faults, issues)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
+        tax_wc_pin = f"\n\n{CP2G_TAX_WC_CONTRACT}.".encode()
         forecast = _forecast_issues(
-            task, text, require_lines=require_lines, prior=task.prior_issues
+            task,
+            text,
+            require_lines=require_lines,
+            require_tax_wc=tax_wc_pin in task.instructions.partition(METHOD_MARK.encode())[0],
+            prior=task.prior_issues,
         )
         return (*issues, *forecast)
 
@@ -3557,6 +3726,7 @@ def _forecast_issues(
     text: str,
     *,
     require_lines: bool = False,
+    require_tax_wc: bool = False,
     prior: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
@@ -3592,15 +3762,21 @@ def _forecast_issues(
             fix = "Correct the block; if you cannot, set every driver's values to "
             advice = f"{fix}[null, null, null] and say why in scope_limits."
         return (f"Forecast inputs: {stem}. {advice}",)
+    # The split issues are collected once and join whichever group applies, so a reported-year or
+    # unnamed-flow repair does not hide them for a paid attempt.
+    split = tax_wc_issues(inputs) if require_tax_wc else ()
     return (
-        _unnamed_flow_issues(inputs)
-        or _reported_year_issues(task, inputs)
-        or (
-            *_unstated_scale(task, inputs, prior),
-            *_unstated_currency(inputs),
-            *_shock_issues(task, inputs),
-            *_downside_issues(task, text, inputs),
-        )
+        *(
+            _unnamed_flow_issues(inputs)
+            or _reported_year_issues(task, inputs)
+            or (
+                *_unstated_scale(task, inputs, prior),
+                *_unstated_currency(inputs),
+                *_shock_issues(task, inputs),
+                *_downside_issues(task, text, inputs),
+            )
+        ),
+        *split,
     )
 
 
@@ -4143,16 +4319,17 @@ def _cap(text: str) -> Decimal:
 
 
 def run_cap(pathway: PathwayId, asked: Decimal | None) -> Decimal | None:
-    """The cap a launch runs at: the pathway's (`PATHWAY_CAP_USD`), or a lower one asked for.
+    """The cap a launch runs at: the offline default or an explicit approved amount.
     A custom run has no fixed cap: none asked gives None (the launcher computes it from the
     estimate, `_provider_cap`), and the table's USD 50 is only the ceiling of what may be asked.
 
     Owner, 2026-11-15: "Hard cap per pathway". Every launch ends here (the run start service
     passes `--cap` too), so a cap above the pathway's is refused whoever asks; the pathway is the
     context's, which is what runs."""
-    ceiling = PATHWAY_CAP_USD[pathway]
     if asked is None:
-        return None if pathway == "custom" else ceiling
+        default = new_run_cap(pathway)
+        return None if pathway == "custom" else default
+    ceiling = _launch_cap_ceiling(pathway, asked)
     if asked > ceiling:
         ruling = {"credit_screening": CREDIT_SCREENING_CAP_RULING, "custom": CUSTOM_CAP_RULING}.get(
             pathway, LAYER_1_RULING
@@ -4866,6 +5043,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             web_lookup=args.web_lookup,
             signal_root=args.signal_root,
             resume_hybrid=_launch_resume_hybrid(args.out) if args.live else None,
+            resume_trust=_launch_resume_trust(args.out) if args.live else None,
         )
         efforts = _planned_efforts(args, prepared)
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")

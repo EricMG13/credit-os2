@@ -403,7 +403,10 @@ def test_a_preset_record_is_checked_against_the_table_as_before(root):
     record = w.submit(sid, answers, str(got["digest"]))
     folder = lay.drops / record.id
     assert w._approval_digest(record, folder) == record.digest
-    assert w._approval_digest(replace(record, cap="19"), folder) == ""
+    tampered = w._approval_digest(replace(record, cap="19"), folder)
+    assert tampered
+    assert tampered != record.digest
+    assert w._approval_digest(replace(record, cap="31"), folder) == ""
 
 
 # --- progress views ----------------------------------------------------------------------------

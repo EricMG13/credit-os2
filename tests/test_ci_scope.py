@@ -763,6 +763,11 @@ def test_the_runner_override_is_an_allowlist_that_excludes_fork_code() -> None:
     assert expected in runs_on_values
     for text in _strings_without_allowed_runs_on(doc, expected):
         assert "ci_runner" not in text.lower(), text
+    for path in _workflow_paths():
+        if path.name == "checks.yml":
+            continue
+        for text in _walk_strings(_load_workflow_yaml(path)):
+            assert "ci_runner" not in text.lower(), (path.name, text)
 
 
 WORKFLOWS_DIR = ROOT / ".github/workflows"
@@ -822,6 +827,10 @@ def _assert_job_permissions(
     job_name: str,
     job: dict[str, object],
 ) -> None:
+    is_iq_preflight = (workflow_name, job_name) == ("iq-tests.yml", "preflight")
+    if is_iq_preflight:
+        assert job.get("if") == "github.event_name == 'workflow_dispatch'", job
+        assert job.get("runs-on") == "ubuntu-latest", job
     if "permissions" not in job:
         return
     raw_perms = job["permissions"]
@@ -830,7 +839,7 @@ def _assert_job_permissions(
     job_perms = _lower_keys(raw_perms, f"{workflow_name}:{job_name}:permissions")
     assert all(value == "read" for value in job_perms.values()), context
     assert workflow_name not in {"checks.yml", "weekly-tests.yml"}, context
-    if workflow_name == "fast-tests.yml":
+    if workflow_name == "fast-tests.yml" or is_iq_preflight:
         assert job_name == "preflight", context
         assert job_perms == {"contents": "read", "pull-requests": "read"}, context
         assert raw_perms == {"contents": "read", "pull-requests": "read"}, context
@@ -851,8 +860,9 @@ def _assert_job_checkouts(workflow_name: str, job_name: str, job: dict[str, obje
         uses = step_lower.get("uses", "")
         if not str(uses).strip().lower().startswith("actions/checkout"):
             continue
-        step_with = step_lower.get("with")
         context = (workflow_name, job_name, step)
+        assert (workflow_name, job_name) != ("iq-tests.yml", "preflight"), context
+        step_with = step_lower.get("with")
         assert isinstance(step_with, dict), context
         step_with_lower = _lower_keys(step_with, f"{workflow_name}:{job_name}:checkout.with")
         assert step_with_lower.get("persist-credentials") is False, context
@@ -861,20 +871,26 @@ def _assert_job_checkouts(workflow_name: str, job_name: str, job: dict[str, obje
 def _workflow_paths() -> list[Path]:
     paths = sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
     assert paths
-    assert {"checks.yml", "weekly-tests.yml", "fast-tests.yml"} <= {p.name for p in paths}
+    required = {"checks.yml", "weekly-tests.yml", "fast-tests.yml", "iq-tests.yml"}
+    assert required <= {p.name for p in paths}
     return paths
 
 
 def test_workflows_declare_least_privilege_permissions_and_no_persisted_credentials() -> None:
     for path in _workflow_paths():
         doc = _load_workflow_yaml(path)
-        assert _trigger_names(_workflow_triggers(doc, path.name)), path.name
+        trigger_names = _trigger_names(_workflow_triggers(doc, path.name))
+        assert trigger_names, path.name
+        if path.name == "iq-tests.yml":
+            assert trigger_names <= {"workflow_dispatch", "pull_request"}, trigger_names
         doc_lower = _lower_workflow_keys(doc, path.name)
         perms = doc_lower.get("permissions")
         assert perms == {"contents": "read"}, (path.name, perms)
         assert doc.get("permissions") == {"contents": "read"}, (path.name, doc.get("permissions"))
         jobs = doc_lower.get("jobs")
         assert isinstance(jobs, dict) and jobs, path.name
+        if path.name == "iq-tests.yml":
+            assert "preflight" in jobs, path.name
         _lower_keys(jobs, f"{path.name}:jobs")
         for job_name, job in jobs.items():
             assert isinstance(job_name, str), (path.name, job_name)
@@ -886,7 +902,13 @@ def test_workflows_declare_least_privilege_permissions_and_no_persisted_credenti
 
 def _check_fast_tests_workflow(path: Path, expected: str) -> None:
     doc = _load_workflow_yaml(path)
-    assert _trigger_names(_workflow_triggers(doc, path.name)) == {"workflow_dispatch"}
+    triggers = _workflow_triggers(doc, path.name)
+    assert _trigger_names(triggers) == {"workflow_dispatch"}
+    assert isinstance(triggers, dict), path.name
+    hosted = triggers["workflow_dispatch"]["inputs"]["hosted"]
+    assert hosted["type"] == "boolean", hosted
+    assert hosted["default"] is False, hosted
+    assert hosted.get("required", False) is False, hosted
     doc_lower = _lower_workflow_keys(doc, path.name)
     jobs = doc_lower.get("jobs")
     assert isinstance(jobs, dict) and jobs
@@ -908,7 +930,7 @@ def _check_fast_tests_workflow(path: Path, expected: str) -> None:
 
 def test_fast_tests_runner_override_is_restricted_to_workflow_dispatch() -> None:
     expected = (
-        "${{ github.event_name == 'workflow_dispatch' && vars.FAST_TESTS_RUNNER "
+        "${{ github.event_name == 'workflow_dispatch' && !inputs.hosted && vars.FAST_TESTS_RUNNER "
         "|| 'ubuntu-latest' }}"
     )
     for path in _workflow_paths():
