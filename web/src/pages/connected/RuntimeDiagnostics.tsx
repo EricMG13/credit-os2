@@ -86,17 +86,20 @@ export function copilotStatus(cli: string) {
   return cli === "not_checked" ? "Not checked" : "Could not be verified";
 }
 
-export function summary(report: Pick<Diagnostic, "offline" | "ocr" | "cli">) {
+export function summary(report: Pick<Diagnostic, "offline" | "ocr" | "cli" | "packages">) {
   if (report.offline !== "ready")
     return "Ask the installation maintainer to repair Python before running offline review.";
   const needsOcr = !["ready", "unchecked", "path"].includes(report.ocr.state);
+  const packageIssue = report.packages.some((row) => row.issue);
   const actions = [
+    packageIssue && "restore the verified runtime",
     report.cli === "unavailable" && "check the Copilot installation and sign-in",
     needsOcr && "set up OCR for scanned PDFs",
-  ].filter(Boolean);
+  ].filter((action) => action !== false);
   if (!actions.length) return "Offline review can run.";
-  const work = actions.join(" and ");
-  return `Offline review can run, and you can ask the installation maintainer to ${work}.`;
+  const work = new Intl.ListFormat("en-US").format(actions);
+  const issue = packageIssue ? " despite a package issue" : "";
+  return `Offline review can run${issue}, and you can ask the installation maintainer to ${work}.`;
 }
 
 export function RuntimeDiagnostics() {
@@ -120,7 +123,7 @@ export function RuntimeDiagnostics() {
     Python: [report.python, report.architecture].filter(Boolean).join(" ") || "Unknown",
     Copilot: copilotStatus(cli),
     OCR: ocr.state === "path" ? "Uses the tools on PATH, not checked" : ocrLabel,
-    Rollback: rollback === "ready" ? "Previous release available" : noArchive,
+    Rollback: rollback === "ready" ? "Previous release kept, checked at rollback" : noArchive,
   };
   return (
     <section aria-labelledby="runtime-diagnostics" className={card}>
@@ -138,6 +141,9 @@ export function RuntimeDiagnostics() {
           </div>
         ))}
       </dl>
+      <p className="text-small text-text-small-strong">
+        The table shows which packages were loaded when Credit OS started.
+      </p>
       <DataTable {...packageTable} rows={report.packages} rowHeight={32} />
     </section>
   );
