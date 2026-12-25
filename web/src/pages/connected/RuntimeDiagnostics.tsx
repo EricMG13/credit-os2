@@ -113,7 +113,9 @@ export function RuntimeDiagnostics() {
       <h2 id="runtime-diagnostics" className="font-display text-h3 text-text-primary">
         Runtime diagnostics
       </h2>
-      <p role="status" className="text-body text-text-primary">{summary(report)}</p>
+      <p role="status" className="text-body text-text-primary">
+        {summary(report)}
+      </p>
       <dl className="grid grid-cols-2 gap-3 text-small sm:grid-cols-3 lg:grid-cols-5">
         {Object.entries(facts).map(([label, text]) => (
           <div key={label}>

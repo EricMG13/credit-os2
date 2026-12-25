@@ -12,7 +12,7 @@ from deploy_vii.ocr_runtime import OcrReadiness
 from deploy_vii.runtime.readiness import PackageReadiness, RuntimeReadiness
 from deploy_workflow import http_base
 from deploy_workflow.accounts import store
-from react_frontend import _AppRoutes, _SignalReplies, _diagnostics_request
+from react_frontend import _AppRoutes, _diagnostics_request, _SignalReplies
 from react_frontend import runtime_diagnostics as diagnostics
 from react_frontend.auth_routes import AuthRoutes
 
