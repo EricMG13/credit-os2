@@ -364,5 +364,8 @@ it("D1587 returns focus to Delete after Cancel while busy when activeElement is 
     resolvers.shift()?.();
   });
   await q.findByRole("button", { name: "Copy 3" });
-  expect(dialog).toHaveFocus();
+  // React Aria blurs and refocuses a dialog 500 ms after it opens; the refocus takes one frame.
+  await waitFor(() => {
+    expect(dialog).toHaveFocus();
+  });
 });
