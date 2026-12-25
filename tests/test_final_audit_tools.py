@@ -65,6 +65,7 @@ def _restore_audit_time_python_manifests(tree: Path) -> None:
     _replace_once(pyproject, ', "bandit==1.9.4"', "")
     _replace_once(pyproject, ', "pip-audit==2.10.1"', "")
     _replace_once(pyproject, ', "mutmut==3.10.0"', "")
+    _replace_once(pyproject, ', "packaging==26.3"', "")
     _replace_once(pyproject, '"pypdf==7.2.0"', '"pypdf==6.21.2"')
     _replace_once(
         tree / "uv.lock",
