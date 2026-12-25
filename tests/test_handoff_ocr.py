@@ -178,8 +178,9 @@ def test_selected_ocr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: 
         assert len(handoff._OCR_TRANSIENT_FAILURES) == 2
 
 
-def test_seeded_pdf_with_ocr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pdf = tmp_path / "pinned-scan.pdf"
+@pytest.mark.parametrize("suffix", [".pdf", ".csv", ".jsonl"])
+def test_seeded_pdf_with_ocr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str) -> None:
+    pdf = tmp_path / f"pinned-scan{suffix}"
     pdf.write_bytes(_make_pdf([b""]))
     monkeypatch.setenv(OCR_ENVIRONMENT["tesseract"], str(tmp_path / "missing.exe"))
     raw, pages = pdf.read_bytes(), [NO_LAYER + "Revenue 1,003.0"]

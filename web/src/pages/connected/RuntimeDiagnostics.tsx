@@ -91,7 +91,7 @@ export function summary(report: Pick<Diagnostic, "offline" | "ocr" | "cli">) {
     return "Ask the installation maintainer to repair Python before running offline review.";
   const needsOcr = !["ready", "unchecked", "path"].includes(report.ocr.state);
   const actions = [
-    report.cli === "unavailable" && "check the Copilot sign-in",
+    report.cli === "unavailable" && "check the Copilot installation and sign-in",
     needsOcr && "set up OCR for scanned PDFs",
   ].filter(Boolean);
   if (!actions.length) return "Offline review can run.";
