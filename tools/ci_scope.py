@@ -104,6 +104,7 @@ TESTS_WHEN_SKIPPED: tuple[str, ...] = (
     "tests/test_sweep_docs_retired_workbook.py",  # the work-pc REPORT.md checklist
     "tests/test_sweep_docs_stale_refs.py",  # QUALITY-GATE.md and react-workflow.md
     "tests/test_sweep_harness_ops_repo_docs.py",  # README.md and the interactive-HTML ruling
+    "tests/test_verify_react_windows.py",  # web/scripts/source-provenance.mjs
 )
 # Rulings that are configuration: they lift live models or set run caps, and product code or
 # large test files read them. A change to one runs everything, as does any Signal AI pass ruling.
