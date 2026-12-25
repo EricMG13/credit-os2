@@ -8,7 +8,7 @@ import os
 import re
 import tomllib
 import tracemalloc
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -17,6 +17,7 @@ from zlib import crc32
 import pytest
 
 from deploy_vii.runtime import release_archive
+from deploy_vii.runtime.manifest import RuntimeManifest
 from deploy_vii.runtime.release_archive import (
     VerifiedRelease,
     _safe_names,
@@ -68,21 +69,31 @@ def _build_release_web(root: Path) -> None:
         path.write_text(json.dumps(provenance), encoding="utf-8")
 
 
-@pytest.fixture(scope="module")
-def release(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str, str]:
-    out = tmp_path_factory.mktemp("release") / "release.zip"
-    runtime_manifest = out.with_name("runtime-manifest.json")
+def _release_runtime(
+    project: Path, revision: str, *, native: Callable[[str], dict[str, str]] | None = None
+) -> RuntimeManifest:
     plan = derive_requirements(
-        tomllib.loads(git(PROJECT, "show", "HEAD:pyproject.toml").decode("utf-8")),
-        tomllib.loads(git(PROJECT, "show", "HEAD:uv.lock").decode("utf-8")),
+        tomllib.loads(git(project, "show", f"{revision}:pyproject.toml").decode("utf-8")),
+        tomllib.loads(git(project, "show", f"{revision}:uv.lock").decode("utf-8")),
     )
+    if native is not None:
+        for name, package in plan.packages.items():
+            plan.packages[name] = replace(package, native_files=native(name))
+        return plan
     # The package and wheel rows come from the lock. Native digests are synthetic.
     for name, path in (
         ("pydantic-core", "pydantic_core/_pydantic_core.cp313-win_amd64.pyd"),
         ("pypdfium2", "pypdfium2_raw/pdfium.dll"),
     ):
         plan.packages[name] = replace(plan.packages[name], native_files={path: "1" * 64})
-    runtime_manifest.write_bytes(plan.to_json().encode("ascii"))
+    return plan
+
+
+@pytest.fixture(scope="module")
+def release(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str, str]:
+    out = tmp_path_factory.mktemp("release") / "release.zip"
+    runtime_manifest = out.with_name("runtime-manifest.json")
+    runtime_manifest.write_bytes(_release_runtime(PROJECT, "HEAD").to_json().encode("ascii"))
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(package_react_windows, "build_web", _build_release_web)
         digest = package_react_windows.package(PROJECT, "HEAD", out, runtime_manifest)
