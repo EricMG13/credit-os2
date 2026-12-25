@@ -1,0 +1,50 @@
+name: Windows release rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Previous release revision
+        required: true
+        type: string
+      new:
+        description: New release revision
+        required: true
+        type: string
+  push: { branches: ["ci/windows-release-rehearsal*"] }
+
+permissions: { contents: read }
+
+jobs:
+  rehearse:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Configure checkout and the default Windows path limit
+        run: |
+          git config --global core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
+          Set-ItemProperty -Path $key -Name LongPathsEnabled -Value 0 -ErrorAction Stop
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "0.12.5" }
+      - name: Rehearse both candidates
+        env:
+          REHEARSAL_PREVIOUS: ${{ inputs.previous }}
+          REHEARSAL_NEW: ${{ inputs.new }}
+        run: |
+          $env:UV_PROJECT_ENVIRONMENT = Join-Path $env:RUNNER_TEMP 'wr-tools'
+          uv run --locked --python 3.13.17 python -m tools.windows_release_rehearsal `
+            (Join-Path $env:RUNNER_TEMP 'wr-evidence')
+      - name: Retain rehearsal evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-release-rehearsal
+          path: ${{ runner.temp }}/wr-evidence/
+          retention-days: 7
+          if-no-files-found: error
