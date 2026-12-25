@@ -97,7 +97,10 @@ async function draw(context, base, folder, shown, query = "") {
           await text("Evidence · Sparse").waitFor();
           await text("Grounding · Weak").waitFor();
           await text("Readiness · Not Decidable").click();
-          await page.getByText(/Executed credit agreement pending/u).first().waitFor();
+          await page
+            .getByText(/Executed credit agreement pending/u)
+            .first()
+            .waitFor();
           await text("Core documents 1/4 · Supporting 0/3").waitFor();
         } else if (route.startsWith("/report")) {
           await text("Legacy Archive").waitFor();
