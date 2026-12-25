@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountSettings } from "./AccountSettings";
 
 const signedIn = { signIn: true, readOnly: false, signal: true };
@@ -48,13 +48,15 @@ const market = {
 
 // Route concurrent reads independently; only successive calls to the same endpoint share a queue.
 function serve(routes: Record<string, Response[]>) {
-  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-    const key = `${init?.method ?? "GET"} ${String(input)}`;
+  const fetch = vi.fn<typeof globalThis.fetch>((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    const key = `${method} ${url}`;
     const replies = routes[key];
     if (!replies?.length) throw new Error(`Unexpected request: ${key}`);
     const reply = replies.length === 1 ? replies[0] : replies.shift();
     if (!reply) throw new Error(`Missing response: ${key}`);
-    return reply.clone();
+    return Promise.resolve(reply.clone());
   });
   vi.stubGlobal("fetch", fetch);
   return fetch;
@@ -62,8 +64,13 @@ function serve(routes: Record<string, Response[]>) {
 
 const unavailableDiagnostics = () => Response.json({ available: false });
 
+beforeEach(() => {
+  document.head.insertAdjacentHTML("beforeend", '<meta name="credit-os-runtime" content="on">');
+});
+
 afterEach(() => {
   cleanup();
+  document.querySelector('meta[name="credit-os-runtime"]')?.remove();
   vi.unstubAllGlobals();
 });
 
@@ -277,58 +284,53 @@ it("saves the admin's read settings and renders retained status after a failed r
   });
 });
 
-it("shows observed loaded and installed-only package versions for an Admin", async () => {
+it("shows observed loaded and installed-only package versions for a desktop Admin", async () => {
+  const observed = { required: true, declared: "5.0", installed: "5.0", issue: null };
   serve({
     "GET /auth/me": [Response.json({ account: { ...account, profile_type: "admin" } })],
     "GET /connected/admin/market": [Response.json(market)],
     "GET /connected/admin/runtime-diagnostics": [
       Response.json({
         available: true,
-        release: "1.2.3",
+        release: "0123456789abcdef0123456789abcdef01234567",
         python: "3.13.17",
         architecture: "64-bit",
-        platform: "win_amd64",
-        interpreter: "ready",
         offline: "ready",
-        sdk_import: "ready",
-        cli: "unknown",
-        rollback: "unknown",
+        cli: "not_checked",
+        rollback: "ready",
         unlisted_packages: 0,
-        ocr: { state: "ready", component: null },
+        ocr: { state: "missing", component: "tesseract" },
         packages: [
+          { ...observed, name: "pypdf", loaded: "5.0", load_state: "loaded" },
           {
-            name: "pypdf",
-            required: true,
-            declared: "5.0",
-            installed: "5.0",
-            loaded: "5.0",
-            load_state: "loaded",
-            issue: null,
-          },
-          {
+            ...observed,
             name: "pypdfium2",
             required: false,
             declared: "4.0",
             installed: "4.0",
             loaded: null,
             load_state: "installed_only",
-            issue: null,
           },
         ],
       }),
     ],
   });
   render(<AccountSettings {...signedIn} signal={false} />);
-  const loaded = await screen.findByRole("row", { name: /pypdf 5.0 5.0 5.0 loaded/ });
-  expect(
-    within(loaded)
-      .getAllByRole("cell")
-      .map((cell) => cell.textContent),
-  ).toEqual(["5.0", "5.0", "5.0", "loaded"]);
-  const installed = screen.getByRole("row", { name: /pypdfium2/ });
-  expect(
-    within(installed)
-      .getAllByRole("cell")
-      .map((cell) => cell.textContent),
-  ).toEqual(["4.0", "4.0", "Unknown", "installed only"]);
+  const table = await screen.findByRole("region", { name: "Packages at startup" });
+  expect(table).toHaveAttribute("tabindex", "0");
+  expect(screen.getByText(/Offline review can run.*set up OCR/)).toBeVisible();
+  expect(screen.getByText("0123456789ab")).toBeVisible();
+  expect(screen.getByText("3.13.17 64-bit")).toBeVisible();
+  expect(screen.getByText("Not checked")).toBeVisible();
+  expect(screen.getByText("Tesseract is missing")).toBeVisible();
+  expect(screen.getByText("Previous release available")).toBeVisible();
+  expect(within(table).getByRole("columnheader", { name: "Required version" })).toBeVisible();
+  for (const [name, expected] of [
+    [/^pypdf\b/, ["5.0", "5.0", "5.0", "Loaded"]],
+    [/pypdfium2/, ["4.0", "4.0", "–", "Installed, not loaded"]],
+  ] as const) {
+    const row = within(table).getByRole("row", { name });
+    const cells = Array.from(row.querySelectorAll("td")).slice(-4);
+    expect(cells.map((cell) => cell.textContent)).toEqual(expected);
+  }
 });

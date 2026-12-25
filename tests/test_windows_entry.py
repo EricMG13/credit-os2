@@ -11,16 +11,18 @@ import time
 import tomllib
 from codecs import BOM_UTF8
 from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from functools import partial
+from http.client import HTTPConnection
 from pathlib import Path
 from subprocess import CompletedProcess as Process
 from typing import cast
 from unittest.mock import ANY, Mock
 
 import pytest
-from signal_app import start_serving
-from web_serving import short_root
+from test_windows_update import Releases, _active, _seed
+from test_windows_update import _run as _run_update
 
 import react_frontend
 from deploy_vii.ocr_runtime import OcrSettings
@@ -29,9 +31,8 @@ from deploy_vii.runtime.ocr_environment import OCR_ENVIRONMENT, settings_from_en
 from deploy_workflow.inbox import runs
 from react_frontend import __main__ as frontend_main
 from react_frontend import windows_entry
+from react_frontend.auth_gate import COOKIE
 from react_frontend.runtime_diagnostics import PATH as DIAGNOSTICS_PATH
-from react_frontend.runtime_diagnostics import Snapshot, project
-from tests.test_react_frontend import request
 from tests.test_react_frontend_signal import mint_account
 from tools.windows_runtime import derive_requirements
 from windows import bootstrap, ownership
@@ -39,6 +40,7 @@ from windows import bootstrap, ownership
 if sys.platform == "win32":
     import _winapi
 
+pytest_plugins = ("test_windows_update",)
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = Path("releases/selected release")
 RUNTIME = Path("src/deploy_vii/runtime")
@@ -274,7 +276,7 @@ def test_copilot_preflight_handoff(
         sign_in=True,
         offline_start=not preflight,
         listener=ANY,
-        runtime_readiness=None,
+        runtime_snapshot=None,
     )
 
 
@@ -389,80 +391,110 @@ print(json.dumps([m.__file__, dont_write_bytecode, str(m.settings_from_environme
         settings_from_environment({OCR_ENVIRONMENT["tesseract"]: "tesseract.exe"})
 
 
-@pytest.fixture
-def diagnostic_release() -> Path:
-    if sys.platform != "win32" or not (value := os.environ.get("CREDIT_OS_TEST_WINDOWS_RELEASE")):
-        pytest.skip("Select a built Windows release and run these tests with its Python -I -B.")
-    return Path(value).resolve()
-
-
-def test_installed_diagnostics(diagnostic_release: Path, tmp_path: Path) -> None:
-    locked = manifest.read_manifest(diagnostic_release / "runtime-manifest.json")
-    runtime = windows_entry.require_runtime(locked, diagnostic_release)
-    accounts = tmp_path / "accounts"
-    secret = tmp_path / "private-ocr-path"
-    environment = {OCR_ENVIRONMENT["pdftoppm"]: str(secret)}
-    with (
-        short_root() as workspace,
-        react_frontend.make_server(
-            workspace,
-            web=diagnostic_release / "web/dist",
-            sign_in=True,
-            accounts_dir=accounts,
-            environ=environment,
-            runtime_readiness=runtime,
-        ) as server,
-    ):
-        token = mint_account(accounts, "Review Admin", "admin")
-        headers = {"Cookie": f"credit_os_session={token}"}
-        thread = start_serving(server, daemon=False)
+@contextmanager
+def _installed_server(
+    home: Path, root: Path, ocr: Path
+) -> Iterator[tuple[subprocess.Popen[bytes], int]]:
+    with closing(windows_entry._listen(0)) as listener:
+        port = listener.getsockname()[1]
+    settings = bootstrap._read_settings(home)
+    settings.update(port=port, copilot_preflight=False, ocr={"pdftoppm": str(ocr)})
+    launch = {"settings": settings, "pair": bootstrap.read_pair(home)}
+    argv = [sys.executable, "-I", "-B", str(root / "react_frontend/windows_entry.py")]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CREDIT_OS_")}
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, cwd=root, env=env) as process:
         try:
-            server.start_runtime_ocr(environment)
-            assert request(server, "/", headers=headers)[0] == 200
-            for _ in range(100):
-                status, raw, _ = request(server, DIAGNOSTICS_PATH, headers=headers)
-                report = json.loads(raw)
-                assert status == 200 and report["available"]
-                if report["ocr"]["state"] != "unchecked":
-                    break
-                time.sleep(0.05)
-            assert report["ocr"] == {"state": "unconfigured", "component": "tesseract"}
-            assert report["offline"] == "ready" and report["release"] is None
-            assert report["cli"] == report["rollback"] == "unknown"
-            packages = {item["name"]: item for item in report["packages"]}
-            assert packages["pypdf"]["load_state"] == "loaded"
-            assert any(
-                item["load_state"] == "installed_only" and item["loaded"] is None
-                for item in packages.values()
-            )
-            assert all(value.encode() not in raw for value in (secret.name, token))
-            reader = mint_account(accounts, "Review Reader", "reader")
-            headers = {"Cookie": f"credit_os_session={reader}"}
-            assert request(server, DIAGNOSTICS_PATH, headers=headers)[0] == 403
+            assert process.stdin is not None
+            with process.stdin as source:
+                source.write(json.dumps(launch).encode("ascii"))
+            yield process, port
         finally:
-            server.shutdown()
-            thread.join()
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=10)
 
 
-def test_native_escape_is_reported(diagnostic_release: Path, tmp_path: Path) -> None:
+def _installed_get(port: int, path: str, token: str) -> tuple[int, bytes]:
+    with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+        headers = {"Host": f"localhost:{port}", "Cookie": f"{COOKIE}={token}"}
+        client.request("GET", path, headers=headers)
+        with client.getresponse() as response:
+            return response.status, response.read()
+
+
+def _read_diagnostics(
+    process: subprocess.Popen[bytes], port: int, token: str
+) -> tuple[dict[str, object], bytes]:
+    deadline = time.monotonic() + 45
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            status, raw = _installed_get(port, DIAGNOSTICS_PATH, token)
+        except ConnectionRefusedError:
+            time.sleep(0.05)
+            continue
+        assert status == 200
+        report = json.loads(raw)
+        assert report["available"]
+        if report["ocr"]["state"] != "unchecked":
+            return cast(dict[str, object], report), raw
+        time.sleep(0.05)
+    pytest.fail(f"Diagnostics did not become ready (process status {process.poll()}).")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires real Windows preflight")
+@pytest.mark.parametrize("previous", [False, True])
+def test_installed_diagnostics(home: Path, releases: Releases, previous: bool) -> None:
+    a, b, script = releases
+    _seed(home, a)
+    if previous:
+        assert _run_update(home, b, script).returncode == 0
+    active = b if previous else a
+    root = _active(home, active)
+    accounts = home / "a"
+    secret = home / "private-ocr-setting.exe"
+    admin = mint_account(accounts, "Review Admin", "admin")
+    with _installed_server(home, root, secret) as (process, port):
+        report, raw = _read_diagnostics(process, port, admin)
+        status, page = _installed_get(port, "/settings", admin)
+        assert status == 200 and b'<meta name="credit-os-runtime" content="on">' in page
+        assert report["ocr"] == {"state": "unconfigured", "component": "tesseract"}
+        assert report["offline"] == "ready" and report["release"] == active.revision
+        assert report["cli"] == "not_checked"
+        assert report["rollback"] == ("ready" if previous else "unavailable")
+        packages = cast(list[dict[str, object]], report["packages"])
+        pdf = next(item for item in packages if item["name"] == "pypdf")
+        expected = manifest.read_manifest(root / "runtime-manifest.json").packages["pypdf"]
+        assert pdf["load_state"] == "loaded" and pdf["loaded"] == expected.version
+        assert any(
+            item["load_state"] == "installed_only" and item["installed"] and item["loaded"] is None
+            for item in packages
+        )
+        assert b"/" not in raw and b"\\" not in raw
+        private = (secret.name, admin, "Review Admin", OCR_ENVIRONMENT["pdftoppm"])
+        assert all(value.encode() not in raw for value in private)
+        reader = mint_account(accounts, "Review Reader", "reader")
+        assert _installed_get(port, DIAGNOSTICS_PATH, reader)[0] == 403
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires NTFS and the Windows runtime")
+def test_native_escape_is_reported(releases: Releases, tmp_path: Path) -> None:
     from pydantic_core import _pydantic_core
 
     from deploy_vii.runtime.readiness import _Installed, _native_issue
 
-    locked = manifest.read_manifest(diagnostic_release / "runtime-manifest.json")
-    runtime = windows_entry.require_runtime(locked, diagnostic_release)
-    name = "pydantic-core"
-    package = locked.packages[name]
+    _, _, script = releases
+    locked = manifest.read_manifest(script.parents[1] / "runtime-manifest.json")
+    package = locked.packages["pydantic-core"]
     relative = Path(next(iter(package.native_files)))
     assert _pydantic_core.__file__ is not None
-    actual = Path(_pydantic_core.__file__).resolve()
+    actual = Path(_pydantic_core.__file__).resolve(strict=True)
+    records = frozenset(name.lower() for name in package.native_files)
+    assert _native_issue(package, _Installed(actual.parents[1], records)) is None
     link = tmp_path / relative.parent
     _winapi.CreateJunction(str(actual.parent), str(link))
     try:
-        assert (tmp_path / relative).resolve() == actual
-        installed = _Installed(tmp_path.resolve(), frozenset(package.native_files))
-        issue = _native_issue(package, installed)
-        packages = {name: replace(runtime.packages[name], issue=issue)}
-        assert "native_file_outside_release" in json.dumps(project(Snapshot(runtime, packages)))
+        assert (tmp_path / relative).resolve(strict=True) == actual
+        installed = _Installed(tmp_path.resolve(), records)
+        assert _native_issue(package, installed) == "native_file_outside_release"
     finally:
         link.rmdir()

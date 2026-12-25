@@ -103,6 +103,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
   if (!account) return <p role="status">Loading account…</p>;
   const reader = account.profile_type === "reader";
   const admin = account.profile_type === "admin";
+  const desktop = document.querySelector('meta[name="credit-os-runtime"][content="on"]');
   return (
     <>
       <div className={settingsGrid}>
@@ -151,7 +152,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
         )}
       </div>
       {admin && <MarketFileSettings />}
-      {admin && <RuntimeDiagnostics />}
+      {admin && desktop && <RuntimeDiagnostics />}
     </>
   );
 }

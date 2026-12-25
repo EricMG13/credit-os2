@@ -33,6 +33,7 @@ class _Pair(TypedDict):
     source_revision: str
     runtime_identity: str
     archive_sha256: str
+    previous: NotRequired[_Pair]
 
 
 class _Launch(TypedDict):
@@ -153,6 +154,7 @@ def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None)
         set_child_environment(root, settings.get("ocr", {}))
         from react_frontend import _check_accounts_folder, _server_settings, serve
         from react_frontend.__main__ import _seat_models
+        from react_frontend.runtime_diagnostics import Snapshot
         from windows.ownership import LeaseRefused, hold_writer
 
         workspace = Path(settings["workspace_root"])
@@ -164,7 +166,16 @@ def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None)
         if preflight and not models:
             notice = "Copilot could not be verified. Offline review is available without Submit."
             print(notice, flush=True)
-        hold_writer(root, launch["pair"]["archive_sha256"])
+        pair = launch["pair"]
+        hold_writer(root, pair["archive_sha256"])
+        snapshot = None
+        if runtime is not None:
+            snapshot = Snapshot(
+                runtime,
+                pair["source_revision"],
+                "previous" in pair,
+                bool(models) if preflight else None,
+            )
         serve(
             workspace,
             web=root / "web/dist",
@@ -174,7 +185,7 @@ def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None)
             sign_in=True,
             offline_start=not preflight,
             listener=listener,
-            runtime_readiness=runtime,
+            runtime_snapshot=snapshot,
         )
     except LeaseRefused as error:
         raise StartRefused(str(error)) from error

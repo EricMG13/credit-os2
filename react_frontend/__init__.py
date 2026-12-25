@@ -26,7 +26,6 @@ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_vii.live.schema import too_deep
 from deploy_vii.ocr_selection import check_ocr
 from deploy_vii.runtime.ocr_environment import settings_from_environment
-from deploy_vii.runtime.readiness import RuntimeReadiness
 from deploy_workflow import (
     http_base,
     reference_fetch,
@@ -1001,12 +1000,10 @@ def _diagnostics_request(handler: _SignalReplies, url: SplitResult, routes: _App
         and account.profile_type == "admin"
         and (handler.local_user_id is not None or handler.auth_routes is not None)
     )
-    if not authorized or handler.command != "GET":
-        raise runtime_diagnostics.reply(handler.command, authorized=authorized, snapshot=None)
-    server = handler.server
-    raise runtime_diagnostics.reply(
-        handler.command, authorized=True, snapshot=getattr(server, "runtime_diagnostics", None)
-    )
+    snapshot = None
+    if authorized and handler.command == "GET":
+        snapshot = getattr(handler.server, "runtime_diagnostics", None)
+    raise runtime_diagnostics.reply(handler.command, authorized=authorized, snapshot=snapshot)
 
 
 def _signal_companions_request(
@@ -1650,7 +1647,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     local_user: str | None = None,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
     listener: socket.socket | None = None,
-    runtime_readiness: RuntimeReadiness | None = None,
+    runtime_snapshot: runtime_diagnostics.Snapshot | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
 
@@ -1705,6 +1702,8 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             read_only=read_only,
             sign_in=accounts is not None,
         )
+        if runtime_snapshot is not None and not preview:
+            page = page.replace(b"<head>", b'<head><meta name="credit-os-runtime" content="on">', 1)
         handler = _handler(
             _AppRoutes(
                 dist,
@@ -1729,10 +1728,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         with Server(("127.0.0.1", port), handler, listener) as server:
             _apply_https_origin(server, https_origin)
             server.scheduler, server.signal, server.accounts = scheduler, hosted, accounts
-            if runtime_readiness is not None:
-                server.runtime_diagnostics = runtime_diagnostics.Snapshot(
-                    runtime_readiness, runtime_readiness.packages
-                )
+            server.runtime_diagnostics = runtime_snapshot
             server.standing = standing_portfolios.Desk(
                 reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
             )
@@ -1781,7 +1777,7 @@ def serve(  # noqa: PLR0913 - match the server options
     local_user: str | None = None,
     offline_start: bool = False,
     listener: socket.socket | None = None,
-    runtime_readiness: RuntimeReadiness | None = None,
+    runtime_snapshot: runtime_diagnostics.Snapshot | None = None,
 ) -> None:
     """Serve until interrupted: the HTTP server, the scheduler loop and, where Signal is hosted,
     its loop (started once the server is bound, stopped and joined on the way out). OSError
@@ -1817,7 +1813,7 @@ def serve(  # noqa: PLR0913 - match the server options
             local_user=local_user,
             _front_build=front_build,
             listener=listener,
-            runtime_readiness=runtime_readiness,
+            runtime_snapshot=runtime_snapshot,
         ) as server,
         signal_host.running(server.signal, idle=offline_start),
     ):

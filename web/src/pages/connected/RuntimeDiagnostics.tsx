@@ -1,110 +1,128 @@
+import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { request } from "./api";
 import { useResource } from "./useResource";
+
+type Package = {
+  name: string;
+  required: boolean;
+  declared: string | null;
+  installed: string | null;
+  loaded: string | null;
+  load_state: string;
+  issue: string | null;
+};
 
 type Diagnostic = {
   available: boolean;
   release: string | null;
   python: string | null;
   architecture: string | null;
-  platform: string | null;
-  interpreter: string;
   offline: string;
-  sdk_import: string;
   cli: string;
   rollback: string;
-  unlisted_packages: number;
   ocr: { state: string; component: string | null };
-  packages: {
-    name: string;
-    required: boolean;
-    declared: string | null;
-    installed: string | null;
-    loaded: string | null;
-    load_state: string;
-    issue: string | null;
-  }[];
+  packages: Package[];
 };
 
-const readDiagnostics = (signal: AbortSignal) =>
+const card =
+  "cs-standard-card grid min-w-0 gap-3 rounded-ds-lg border border-border-hairline bg-surface-card";
+const read = (signal: AbortSignal) =>
   request<Diagnostic>("/connected/admin/runtime-diagnostics", { signal });
-const shown = (value: string | null) => value ?? "Unknown";
-const issueText = (issue: string) =>
-  issue === "native_file_outside_release"
-    ? "native file outside the release"
-    : issue.replaceAll("_", " ");
+
+const issues: Record<string, string> = {
+  ambiguous: "Multiple installations found",
+  wrong_wheel: "Incompatible package build",
+  import_failed: "Package could not load",
+  metadata_error: "Cannot read package information",
+  native_file_outside_release: "Package file outside the managed installation",
+  native_hash_mismatch: "Package file failed verification",
+  import_identity_mismatch: "Loaded package differs from the verified installation",
+};
+
+function status(row: Package) {
+  if (row.issue === "missing") return "Not installed";
+  if (row.issue) {
+    const issue = issues[row.issue] ?? row.issue.replaceAll("_", " ");
+    return <span className="text-warning-text first-letter:uppercase">{issue}</span>;
+  }
+  if (row.load_state === "loaded") return "Loaded";
+  return row.installed ? "Installed, not loaded" : "Not installed";
+}
+const columns: DataTableColumn<Package>[] = [
+  {
+    key: "name",
+    header: "Package",
+    cell: (row) => (row.required ? row.name : `${row.name} (optional)`),
+  },
+  { key: "required", header: "Required version", numeric: true, cell: (row) => row.declared },
+  { key: "installed", header: "Installed", numeric: true, cell: (row) => row.installed },
+  { key: "loaded", header: "Loaded", numeric: true, cell: (row) => row.loaded },
+  { key: "status", header: "Status", cell: status },
+];
+
+const packageTable = { label: "Packages at startup", columns, rowId: (row: Package) => row.name };
+const components: Record<string, string> = {
+  pdftoppm: "Poppler",
+  tesseract: "Tesseract",
+  language_data: "English OCR data",
+};
+const ocrIssues: Record<string, string> = {
+  unconfigured: "is not configured",
+  missing: "is missing",
+  denied: "could not be opened",
+  timed_out: "did not respond in time",
+  unchecked: "check is pending (refresh for the result)",
+  probe_failed: "failed its check",
+};
+
+function summary(report: Diagnostic) {
+  if (report.offline !== "ready")
+    return "Ask the installation maintainer to repair Python before running offline review.";
+  const needsOcr = !["ready", "unchecked"].includes(report.ocr.state);
+  const actions = [
+    report.cli === "unavailable" && "check the Copilot installation",
+    needsOcr && "set up OCR for scanned PDFs",
+  ].filter(Boolean);
+  if (!actions.length) return "Offline review can run.";
+  const work = actions.join(" and ");
+  return `Offline review can run, and you can ask the installation maintainer to ${work}.`;
+}
 
 export function RuntimeDiagnostics() {
-  const { value, error } = useResource(readDiagnostics);
+  const { value: report, error } = useResource(read);
+  if (!report?.available) {
+    const status = report ? "Diagnostics are unavailable." : "Loading diagnostics…";
+    return (
+      <p role={error ? "alert" : "status"} className="text-small text-text-small-strong">
+        {error ? "Diagnostics could not be loaded. Refresh the page to try again." : status}
+      </p>
+    );
+  }
+  const { cli, ocr, rollback } = report;
+  const component = components[ocr.component ?? ""] ?? "OCR";
+  const ocrIssue = ocrIssues[ocr.state];
+  const facts = {
+    Release: report.release?.slice(0, 12) ?? "Unknown",
+    Python: [report.python, report.architecture].filter(Boolean).join(" ") || "Unknown",
+    Copilot: cli === "ready" ? "Ready" : cli === "not_checked" ? "Not checked" : "Unavailable",
+    OCR: ocrIssue ? `${component} ${ocrIssue}` : "Ready",
+    Rollback: rollback === "ready" ? "Previous release available" : "No previous release",
+  };
   return (
-    <section
-      className="cs-standard-card grid gap-3 rounded-ds-lg border border-border-hairline bg-surface-card"
-      aria-labelledby="runtime-diagnostics"
-    >
+    <section aria-labelledby="runtime-diagnostics" className={card}>
       <h2 id="runtime-diagnostics" className="font-display text-h3 text-text-primary">
         Runtime diagnostics
       </h2>
-      {error ? (
-        <p role="alert">Diagnostics could not be loaded. Contact your administrator.</p>
-      ) : !value ? (
-        <p role="status">Loading diagnostics…</p>
-      ) : !value.available ? (
-        <p role="status">
-          Diagnostics are unavailable. Contact your administrator to check the runtime.
-        </p>
-      ) : (
-        <div className="grid gap-3 text-body text-text-secondary">
-          <p role="status">
-            Offline runtime: {value.offline}. OCR: {value.ocr.state.replaceAll("_", " ")}
-            {value.ocr.component ? ` (${value.ocr.component.replaceAll("_", " ")})` : ""}.
-          </p>
-          <p>
-            Release: {shown(value.release)} · Python: {shown(value.python)} ·{" "}
-            {shown(value.architecture)} · {shown(value.platform)}
-          </p>
-          <p>
-            Interpreter: {value.interpreter} · Copilot SDK import: {value.sdk_import} · CLI:{" "}
-            {value.cli} · Rollback: {value.rollback}
-          </p>
-          <p>
-            If a required component is unavailable, contact your administrator to repair the
-            permitted runtime. Rollback requires a verified compatible prior release.
-          </p>
-          <h3 className="font-semibold text-text-primary">Packages</h3>
-          {value.unlisted_packages > 0 && (
-            <p>Some package details are unavailable. Contact your administrator.</p>
-          )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr>
-                  <th scope="col">Package</th>
-                  <th scope="col">Declared</th>
-                  <th scope="col">Installed</th>
-                  <th scope="col">Loaded</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {value.packages.map((item) => (
-                  <tr key={item.name}>
-                    <th scope="row">
-                      {item.name}
-                      {item.required ? "" : " (optional)"}
-                    </th>
-                    <td>{shown(item.declared)}</td>
-                    <td>{shown(item.installed)}</td>
-                    <td>{shown(item.loaded)}</td>
-                    <td>
-                      {item.load_state.replaceAll("_", " ")}
-                      {item.issue ? ` · ${issueText(item.issue)}` : ""}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <p role="status" className="text-body text-text-primary">{summary(report)}</p>
+      <dl className="grid grid-cols-2 gap-3 text-small sm:grid-cols-3 lg:grid-cols-5">
+        {Object.entries(facts).map(([label, text]) => (
+          <div key={label}>
+            <dt className="text-text-small-strong">{label}</dt>
+            <dd className="font-medium text-text-primary tabular-nums">{text}</dd>
           </div>
-        </div>
-      )}
+        ))}
+      </dl>
+      <DataTable {...packageTable} rows={report.packages} rowHeight={32} />
     </section>
   );
 }
