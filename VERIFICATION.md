@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Three outdated instruction expectations on `iq/all` (#1395, tests only)
+
+- **Causes.** AK-39's fingerprints for the two pathways that hold CP-2G were not refreshed when #1385 changed CP-2G's instructions on purpose (D1620). [Comparing both revisions](https://github.com/EricMG13/credit-os2/actions/runs/51772710108) shows only CP-2G's text moved, and in `workflow.json` only its hash. The declarations test did not know that primary and secondary runs, unlike research runs, ask CP-0 for document coverage and CP-5 for a grounding review; it now expects each once and compares every other byte as before.
+- **Evidence.** [Fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51772894338) at `ed4935d7d`: the three tests pass. Two others failed in shard 2: `test_perf_budgets`, a timing limit on a shared runner that also failed at the base, and `test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text`, which looks for `999` anywhere in a reply and met it inside a random run ID. Neither reads a changed file, and neither is repaired here. Codex inspection (`gpt-6.2-sol`, xhigh): approved, no findings.
+- `task=iq-all-stale-expectations agent=mx-scaffold route=claude/claude-sonnet-5-5/low/default fix-rounds=0 gates-first-pass=y`
+- **Not verified:** no live model run.
+
 ## 2026-12-25 — Connected research V4, slice V4-00A: expected results accepted before any build (records only)
 
 - **Scope.** Run `connected-research-v4-p0-00a`, base `iq/all` at `d9e1110112fe435a74e5425832b3fae1da28a9de`. The slice is nine private files of expected results and the selection interface. This entry is its versioned receipt; no code, test or configuration changed.
