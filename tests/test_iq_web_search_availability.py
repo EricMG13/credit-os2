@@ -110,6 +110,7 @@ def test_running_tool_and_live_decision(
                 "revision_conflict",
                 detail,
             )
+            assert conflict["current"]["capabilities"]["webSearch"] is True
             for value in (False, None, 1, "true", _MISSING):
                 _set(root, host, value)
                 check(False)
