@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Host driver fixes, separate cash tax and working capital, one file-list request (#1385, into `iq/all` at `68124a91e`)
+
+- **Host drivers.** Claude retries, brace patterns, sandbox-blocked reads, long reads and OCR feedback each have a regression that fails on the old code for its cause. [Run](https://github.com/EricMG13/credit-os2/actions/runs/51666399932) · [inspection finding](https://github.com/EricMG13/credit-os2/actions/runs/51667963029) · [long reads](https://github.com/EricMG13/credit-os2/actions/runs/51672187083)
+- **CP-2G (D1620).** The instruction asks for `cash_tax_pct_revenue` and `working_capital_pct_revenue` when CP-1 supports them, or a stated reason. The check gives one correction per answer. Affected tests, answer keys, launcher proof, web tests, types, lint and both quality gates pass on `35392c3c6`. One launch test fails there and on `28df4b7f5` alike: `test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate`, out of date since the Trust Strip text. [Run](https://github.com/EricMG13/credit-os2/actions/runs/51689117567) · [same failure without the change](https://github.com/EricMG13/credit-os2/actions/runs/51684330770)
+- **Pinned outputs.** The proof example `proof/handoffs/CP-2G.md` now gives both drivers. Putting its old sha256 back into the four coverage outputs reproduces their former hashes, so nothing else moved. [Run](https://github.com/EricMG13/credit-os2/actions/runs/51684330770)
+- **File list.** The Evidence page could request the model file list twice when the preload settled between the tile's commit and its effect, which failed `web tests shard 2` once. The regression fails 10 of 10 on the old code; the file passes 40 of 40 under load on the fix. [Cause](https://github.com/EricMG13/credit-os2/actions/runs/51694708287) · [proof](https://github.com/EricMG13/credit-os2/actions/runs/51695765848)
+- **AE-9, private, Codex only by owner decision.** Three real-document cases exit 0: primary and secondary at `7486472f8`, annual report at `32d494cf7` (one resume after the 45-minute limit). Every call stream is clean, 18 modules each, and each delivery rebuilds byte for byte. Later commits change no code those runs used, except that the first two cases predate the CP-2G contract; both declined to forecast.
+- **Fidelity, annual-report case.** All nine written case-years state cash tax and working capital, equal to the calculation within 0.01, and the two sum exactly to the combined figure. The Forecast page, opened in a browser on `a17d6fcdc`, shows both drivers as percentages under the combined one and both amounts in the grid, equal to the exact forecast after rounding. Inflows are in brackets on both.
+- Accepted limits: D1609 (a run begun before the OCR change can stop on resume) and D1621 (one rare correction needs a second attempt).
+- `task=ae9-driver-followups agent=mx-feature route=claude/claude-sonnet-5-5/medium/default fix-rounds=1 gates-first-pass=n`
+- `task=ae9-long-reads agent=mx-feature route=claude/claude-sonnet-5-5/medium/default fix-rounds=0 gates-first-pass=y`
+- `task=cp2g-separate-tax-wc agent=mx-feature route=claude/claude-sonnet-5-5/medium/default fix-rounds=3 gates-first-pass=n` (two rounds, then the root-cause build)
+- `task=evidence-file-list-race agent=mx-feature route=claude/claude-sonnet-5-5/medium/default fix-rounds=0 gates-first-pass=n`
+- **Not verified:** no Claude AE-9 run completed, and Provisional Terms and per-tranche proposals were not shown by a live run (D1615, D1617). The Trust Strip's evidence and grounding parts read as withheld or not assessed in all three cases. The Credit Snapshot was checked for signs only, not in a browser. No Gemini review (owner, Claude and Codex only). #1379's own route and rounds are in its session's ledger.
+
 ## P5-0 — Reconcile main into IQ
 
 - Base `3bd6f9d3101828adf273c200cf8e28644729e8ac`; source `7be6a31ff2a3e74a5ef9f08ec733ed5a010c2b99` (#1254, #1255, #1279, #1294).
