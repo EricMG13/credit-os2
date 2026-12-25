@@ -4,6 +4,7 @@ import { TextLink } from "../run/TextLink";
 import { profileName, readAccount } from "./account";
 import { request } from "./api";
 import { MarketFileSettings } from "./MarketFileSettings";
+import { RuntimeDiagnostics } from "./RuntimeDiagnostics";
 import { useResource } from "./useResource";
 
 const sectionTitle = "font-display text-h3 text-text-primary";
@@ -102,6 +103,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
   if (!account) return <p role="status">Loading account…</p>;
   const reader = account.profile_type === "reader";
   const admin = account.profile_type === "admin";
+  const desktop = document.querySelector('meta[name="credit-os-runtime"][content="on"]');
   return (
     <>
       <div className={settingsGrid}>
@@ -150,6 +152,7 @@ function SignedInSettings({ signal }: { signal: boolean }) {
         )}
       </div>
       {admin && <MarketFileSettings />}
+      {admin && desktop && <RuntimeDiagnostics />}
     </>
   );
 }

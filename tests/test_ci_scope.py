@@ -426,6 +426,7 @@ NAMES_ONLY = frozenset(
         "tests/test_signal_ai_ruling.py",  # a temporary rulings folder's
         "tools/package_react_windows.py",  # the list test_package_react_windows.py checks
         "tools/synthetic_market_data.py",  # writes its own README.md
+        "tools/windows_release_rehearsal.py",  # starts its browser half on a hosted runner
         "tests/test_ci_scope.py",
         "tools/ci_scope.py",
     }

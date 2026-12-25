@@ -75,6 +75,7 @@ The owner administers Signal from the command line with the other commands of `p
 ## Project references
 
 - [`docs/react-workflow.md`](docs/react-workflow.md): connected application setup, proof workflows and release process
+- [`docs/windows-release.md`](docs/windows-release.md): build, install, update, roll back and troubleshoot one Windows installation
 - [`docs/COPILOT.md`](docs/COPILOT.md): Copilot setup and environment requirements
 - [`METHODOLOGY-REVIEW.md`](METHODOLOGY-REVIEW.md): method revision selection
 - [`docs/QUALITY-GATE.md`](docs/QUALITY-GATE.md): changed-code gate and test schedule

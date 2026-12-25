@@ -31,6 +31,8 @@ from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii import pdf_text
 from deploy_vii.contracts import Contract, Coverage, Identifier, Run, Source, Span, Text
+from deploy_vii.ocr_runtime import OcrSettings
+from deploy_vii.ocr_selection import OCR_UNAVAILABLE_MARK, check_ocr, limitation
 from deploy_vii.pdf_text import (
     ENCRYPTED_PDF_ERROR,
     has_usable_page_text,
@@ -136,10 +138,28 @@ PLAIN_ONLY = "Text read in reading order; layout extraction returned none"
 APPENDED = "Layout extraction omitted text; reading-order text appended"
 PLAIN_HEADER = "[Reading-order text: layout extraction omitted text on this page]"
 NO_TEXT = "No extractable text"
-OCR_MISSING = "OCR unavailable: pdftoppm or tesseract not found"
+OCR_MISSING = f"{OCR_UNAVAILABLE_MARK} pdftoppm or tesseract not found"
 OCR_CAPPED = "OCR page cap reached"
 OCR_UNAVAILABLE = f"{NO_TEXT}; {OCR_MISSING}"
 OCR_CAP_REACHED = f"{NO_TEXT}; {OCR_CAPPED}"
+
+
+def has_ocr_unavailable_note(page: str) -> bool:
+    """Recognize emitted unavailable notes while preserving the legacy message check."""
+    text, separator, image_note = page.rpartition("\n\n")
+    candidates = [(page, "["), (page, f"[{NO_TEXT}; ")]
+    if separator and text:
+        candidates.append((image_note, f"[{IMAGE_PAGE}; "))
+    for note, prefix in candidates:
+        if note.startswith(prefix) and note.endswith("]"):
+            reason = note[len(prefix) : -1]
+            if reason == OCR_MISSING or re.fullmatch(
+                r"OCR unavailable: (?:pdftoppm|tesseract|language_data|settings) "
+                r"(?:unconfigured|missing|denied|timed out|probe failed)",
+                reason,
+            ):
+                return True
+    return False
 
 
 class SourceRequest(Contract):
@@ -218,22 +238,39 @@ def _tesseract_version() -> str:
     return found
 
 
-def _ocr_page(source: Path, number: int, dpi: int) -> str:
+def _run_pdftoppm(args: list[str], *, timeout: int = 60) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(args, check=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        error.add_note("pdftoppm")
+        raise
+
+
+def _run_tesseract(args: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(args, check=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        error.add_note("tesseract")
+        raise
+
+
+def _ocr_page(source: Path, number: int, dpi: int, settings: OcrSettings | None = None) -> str:
     """OCR one page of a PDF file through the installed pdftoppm and tesseract binaries."""
     image = source.parent / f"page-{number}"
-    subprocess.run(
-        ["pdftoppm", "-r", str(dpi), "-gray", "-f", str(number), "-l", str(number)]
-        + ["-png", "-singlefile", str(source), str(image)],
-        check=True,
-        capture_output=True,
-        timeout=60,
+    _run_pdftoppm(
+        [str(settings.pdftoppm) if settings else "pdftoppm", "-r", str(dpi), "-gray"]
+        + ["-f", str(number), "-l", str(number)]
+        + ["-png", "-singlefile", str(source), str(image)]
     )
-    done = subprocess.run(
-        ["tesseract", f"{image}.png", "stdout", "--psm", "4"]
-        + ["-c", "preserve_interword_spaces=1"],
-        check=True,
-        capture_output=True,
-        timeout=120,
+    done = _run_tesseract(
+        [str(settings.tesseract) if settings else "tesseract", f"{image}.png", "stdout"]
+        + ["--psm", "4"]
+        + (
+            ["--tessdata-dir", str(settings.tessdata_dir), "-l", settings.language]
+            if settings
+            else []
+        )
+        + ["-c", "preserve_interword_spaces=1"]
     )
     return done.stdout.decode("utf-8")
 
@@ -241,6 +278,15 @@ def _ocr_page(source: Path, number: int, dpi: int) -> str:
 # What one page's OCR can raise: a failed or timed-out pdftoppm or tesseract, a missing file, the
 # strict UTF-8 decode (UnicodeDecodeError) and a malformed mediabox (ValueError).
 OCR_ERRORS = (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, ValueError)
+SubprocessError = subprocess.SubprocessError
+TimeoutExpired = subprocess.TimeoutExpired
+
+
+def _ocr_failure(error: Exception, settings: OcrSettings | None) -> str:
+    reason = f"OCR failed: {type(error).__name__}"
+    if settings is not None and (notes := getattr(error, "__notes__", ())):
+        return f"{reason} in {notes[0]}"
+    return reason
 
 
 def _dpi(page: PageObject) -> int:
@@ -265,8 +311,10 @@ class _Ocr:
     pages with no text layer whose OCR text was kept, `added_pages` those of pages that are mostly
     an image whose OCR text was added after their own."""
 
-    def __init__(self, raw: bytes) -> None:
+    def __init__(self, raw: bytes, settings: OcrSettings | None = None) -> None:
         self.raw = raw
+        self.settings = settings
+        self._unavailable_reason = OCR_MISSING
         self.version: str | None = None
         self.read_pages: list[str] = []
         self.added_pages: list[str] = []
@@ -302,6 +350,27 @@ class _Ocr:
         self.added_pages.append(locator)
         return text, f"{OCR_ADDED} {detail}"
 
+    def _check_availability(self) -> None:
+        if self.settings is None:
+            self._available = bool(shutil.which("pdftoppm") and shutil.which("tesseract"))
+        else:
+            readiness = check_ocr(self.settings)
+            self._available = readiness.ready
+            if readiness.ready and readiness.tesseract_version:
+                self.version = readiness.tesseract_version
+            self._unavailable_reason = limitation(readiness)
+        if not self._available:
+            if self.settings is None:
+                LOGGER.warning("OCR unavailable: pdftoppm or tesseract not found on PATH")
+            else:
+                self.had_failure = True
+                LOGGER.warning("%s", self._unavailable_reason)
+
+    def _run_page(self, number: int, page: PageObject) -> str:
+        if self.settings is not None:
+            return _ocr_page(self._file(), number, _dpi(page), self.settings)
+        return _ocr_page(self._file(), number, _dpi(page))
+
     def _read(
         self, locator: str, number: int, page: PageObject, *, image: bool = False
     ) -> tuple[str | None, str]:
@@ -309,22 +378,26 @@ class _Ocr:
         image page a percentage above 100 is also flagged: a chart's 100% has been read as 400%.
         """
         if self._available is None:
-            self._available = bool(shutil.which("pdftoppm") and shutil.which("tesseract"))
-            if not self._available:
-                LOGGER.warning("OCR unavailable: pdftoppm or tesseract not found on PATH")
+            self._check_availability()
         if not self._available:
-            return None, OCR_MISSING
+            return None, self._unavailable_reason
         if self._attempts >= OCR_PAGE_CAP:
             return None, OCR_CAPPED
         self._attempts += 1
         try:
-            if self.version is None:
+            if self.settings is None and self.version is None:
                 self.version = _tesseract_version()
-            text = _ocr_page(self._file(), number, _dpi(page))
+            text = self._run_page(number, page)
         except OCR_ERRORS as error:
             self.had_failure = True
-            LOGGER.warning("OCR failed for %s: %s: %s", locator, type(error).__name__, error)
-            return None, f"OCR failed: {type(error).__name__}"
+            reason = _ocr_failure(error, self.settings)
+            if self.settings is not None:
+                LOGGER.warning(
+                    "OCR failed for %s: %s", locator, reason.removeprefix("OCR failed: ")
+                )
+            else:
+                LOGGER.warning("OCR failed for %s: %s: %s", locator, type(error).__name__, error)
+            return None, reason
         if not _substantive(text):
             return None, OCR_FOUND_NOTHING
         note = f"(tesseract {self.version}); verify against the original"
@@ -479,7 +552,7 @@ def pdf_page_text(page: PageObject) -> tuple[str, str | None]:
     return f"{layout}\n\n{PLAIN_HEADER}\n{plain}", APPENDED
 
 
-def pdf_content(raw: bytes) -> Extraction:
+def pdf_content(raw: bytes, settings: OcrSettings | None = None) -> Extraction:
     try:
         with pypdf_reader_context():
             reader = PdfReader(io.BytesIO(raw), strict=True)
@@ -492,12 +565,12 @@ def pdf_content(raw: bytes) -> Extraction:
     # that is a reference to itself) with AttributeError; the document has no readable structure.
     except (AttributeError, DependencyError, NotImplementedError) as error:
         raise_pypdf_error(error)
-    ocr = _Ocr(raw)
+    ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
     with closing(ocr):
         return _pdf_pages(pages, ocr)
 
 
-def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
+def ocr_pdf_pages(raw: bytes, pages: list[str], settings: OcrSettings | None = None) -> list[str]:
     """`pdf_text.extract_pdf_pages` text with the OCR fallback `pdf_content` applies, for CP-OS
     handoffs, which have no coverage records: a page with no text gets its OCR text under a
     bracketed note, and a page that is mostly an image beside a little text gets its OCR text,
@@ -519,7 +592,7 @@ def ocr_pdf_pages(raw: bytes, pages: list[str]) -> list[str]:
     total_chars = sum(len(text) for text in pages)
     if total_chars > pdf_text.MAX_PDF_TEXT_CHARS:
         raise ValueError("extracted PDF text exceeds limit")
-    ocr = _Ocr(raw)
+    ocr = _Ocr(raw, settings) if settings is not None else _Ocr(raw)
     read: list[tuple[str, str | None]] = []
     with closing(ocr):
         for index, (text, page) in enumerate(zip(pages, objects, strict=True), 1):
@@ -1168,7 +1241,9 @@ def _error_name(error: Exception) -> str:
     return "ValueError" if isinstance(error, WorkbookRefused) else type(error).__name__
 
 
-def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
+def prepare_source(
+    request: SourceRequest, raw: bytes | None, settings: OcrSettings | None = None
+) -> Source:
     if raw is None:
         return Source(
             source_id=request.source_id,
@@ -1186,11 +1261,14 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
     }[request.media_type]
     try:
         require_size(raw)
-        extraction = {
-            "text/plain": text_content,
-            "application/pdf": pdf_content,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _xlsx_read,
-        }[request.media_type](raw)
+        if request.media_type == "application/pdf" and settings is not None:
+            extraction = pdf_content(raw, settings)
+        else:
+            extraction = {
+                "text/plain": text_content,
+                "application/pdf": pdf_content,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _xlsx_read,
+            }[request.media_type](raw)
     # Damaged input in any of the three readers is an unreadable source, never a crash of the
     # whole pack: zlib.error, EOFError and RuntimeError (an encrypted member) come from zipfile,
     # PyPdfError (LimitReachedError, PdfReadError) from pypdf outside a single page.
@@ -1245,7 +1323,9 @@ def prepare_source(request: SourceRequest, raw: bytes | None) -> Source:
     )
 
 
-def prepare(request: PreparationRequest, root: Path, destination: Path) -> PreparedPack:
+def prepare(
+    request: PreparationRequest, root: Path, destination: Path, settings: OcrSettings | None = None
+) -> PreparedPack:
     """New snapshot only: preserve original bytes and source hashes; no directory scan."""
     root = root.resolve(strict=True)
     originals: dict[str, bytes] = {}
@@ -1283,7 +1363,11 @@ def prepare(request: PreparationRequest, root: Path, destination: Path) -> Prepa
                 )
             )
             continue
-        source = prepare_source(item, raw)
+        source = (
+            prepare_source(item, raw, settings)
+            if settings is not None
+            else prepare_source(item, raw)
+        )
         sources.append(source)
         if raw is not None and source.sha256 is not None:
             originals[source.sha256] = raw

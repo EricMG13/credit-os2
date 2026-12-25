@@ -32,7 +32,9 @@ from pypdf.errors import DependencyError, PyPdfError
 
 from deploy_vii import preparation
 from deploy_vii.contracts import Source
-from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, pypdf_reader_context
+from deploy_vii.ocr_runtime import OcrReadiness, OcrSettings
+from deploy_vii.ocr_selection import check_ocr, limitation
+from deploy_vii.pdf_text import ENCRYPTED_PDF_ERROR, ocr_numeric_warnings, pypdf_reader_context
 from deploy_vii.platform_io import flags
 
 LOGGER = logging.getLogger(__name__)
@@ -140,6 +142,24 @@ def _read_page(
         (path.parent / f"page-{number}.png").unlink(missing_ok=True)
 
 
+@dataclass(frozen=True)
+class _ReadContext:
+    limits: Limits
+    deadline: float
+    clock: Callable[[], float]
+    settings: OcrSettings | None
+    readiness: OcrReadiness | None
+
+
+def _read_selected(path: Path, number: int, dpi: int, context: _ReadContext) -> str:
+    if context.clock() >= context.deadline:
+        raise _TimeUp
+    try:
+        return preparation._ocr_page(path, number, dpi, context.settings)
+    finally:
+        (path.parent / f"page-{number}.png").unlink(missing_ok=True)
+
+
 def _dpis(raw: bytes) -> list[int | str]:
     """Each page's OCR resolution, or the name of the error that stopped it."""
     found: list[int | str] = []
@@ -155,7 +175,9 @@ def _dpis(raw: bytes) -> list[int | str]:
     return found
 
 
-def _result(future: Future[str] | None, dpi: int | str) -> tuple[str | None, str]:
+def _result(
+    future: Future[str] | None, dpi: int | str, settings: OcrSettings | None = None
+) -> tuple[str | None, str]:
     """A page's OCR text, or None and why it was not read."""
     if future is None:
         return None, f"OCR failed: {dpi}"
@@ -164,7 +186,7 @@ def _result(future: Future[str] | None, dpi: int | str) -> tuple[str | None, str
     except _TimeUp:
         return None, "time limit reached"
     except preparation.OCR_ERRORS as error:
-        return None, f"OCR failed: {type(error).__name__}"
+        return None, preparation._ocr_failure(error, settings)
 
 
 def read_source(
@@ -174,7 +196,30 @@ def read_source(
     deadline: float,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    """The second reading of one PDF source; pages not started by `deadline` are not read."""
+    """The second reading of one PDF source; pages not started by the deadline are not read."""
+    return _read_source(source, raw, _ReadContext(limits, deadline, clock, None, None))
+
+
+def _page_result(source: Source, locator: str, ocr: str, *, configured: bool) -> dict[str, Any]:
+    result = {"locator": locator, **compare(parser_text(source, locator), ocr)}
+    if configured:
+        warnings = ocr_numeric_warnings(ocr)
+        image_page = any(
+            item.locator == locator
+            and (item.limitation or "").startswith(
+                (preparation.IMAGE_PAGE, preparation.OCR_ADDED_MARK)
+            )
+            for item in source.coverage
+        )
+        if image_page and any(float(found) > 100 for found in preparation._PERCENT.findall(ocr)):
+            warnings = (*warnings, "percent-over-100")
+        if warnings:
+            result["numeric_warnings"] = list(warnings)
+    return result
+
+
+def _read_source(source: Source, raw: bytes, context: _ReadContext) -> dict[str, Any]:
+    limits, deadline, clock = context.limits, context.deadline, context.clock
     entry: dict[str, Any] = {
         "source_id": source.source_id,
         "name": source.name,
@@ -184,6 +229,8 @@ def read_source(
     if source.status != "ready":
         LOGGER.warning("Second reading skipped %s: status %s", source.source_id, source.status)
         entry["not_checked"] = f"Source not ready: {source.status}"
+        if context.readiness is not None and not context.readiness.ready:
+            entry["not_checked"] += f"; {limitation(context.readiness)}"
         return entry
     try:
         dpis = _dpis(raw)
@@ -193,9 +240,18 @@ def read_source(
         return entry
     locators = [f"page:{n}" for n in range(1, len(dpis) + 1)]
     unread = entry["not_read"]
-    if not (shutil.which("pdftoppm") and shutil.which("tesseract")):
+    if context.readiness is not None:
+        reason = None if context.readiness.ready else limitation(context.readiness)
+    else:
+        available = shutil.which("pdftoppm") and shutil.which("tesseract")
+        reason = None if available else preparation.OCR_MISSING
+    if reason is not None:
         LOGGER.warning("Second reading skipped %s: OCR unavailable", source.source_id)
-        unread.extend({"locator": loc, "reason": preparation.OCR_MISSING} for loc in locators)
+        unread.extend({"locator": loc, "reason": reason} for loc in locators)
+        return entry
+    if context.settings is not None and clock() >= deadline:
+        LOGGER.warning("Second reading skipped %s: time limit reached", source.source_id)
+        unread.extend({"locator": loc, "reason": "time limit reached"} for loc in locators)
         return entry
     unread.extend(
         {"locator": loc, "reason": "page limit reached"} for loc in locators[limits.pages :]
@@ -205,13 +261,17 @@ def read_source(
         path.write_bytes(raw)
         with ThreadPoolExecutor(max_workers=limits.workers) as pool:
             futures = {
-                n: pool.submit(_read_page, path, n, dpi, deadline, clock)
+                n: (
+                    pool.submit(_read_selected, path, n, dpi, context)
+                    if context.settings is not None
+                    else pool.submit(_read_page, path, n, dpi, deadline, clock)
+                )
                 for n, dpi in enumerate(dpis[: limits.pages], 1)
                 if isinstance(dpi, int)
             }
             for n, dpi in enumerate(dpis[: limits.pages], 1):
                 locator = f"page:{n}"
-                ocr, reason = _result(futures.get(n), dpi)
+                ocr, reason = _result(futures.get(n), dpi, context.settings)
                 if ocr is None:
                     if reason.startswith("OCR failed"):
                         LOGGER.warning(
@@ -220,7 +280,7 @@ def read_source(
                     unread.append({"locator": locator, "reason": reason})
                     continue
                 entry["pages"].append(
-                    {"locator": locator, **compare(parser_text(source, locator), ocr)}
+                    _page_result(source, locator, ocr, configured=context.settings is not None)
                 )
     unread.sort(key=lambda item: int(item["locator"].removeprefix("page:")))
     limited = Counter(item["reason"] for item in unread if "limit" in item["reason"])
@@ -238,23 +298,29 @@ def record(
     originals: Callable[[str], bytes],
     limits: Limits,
     clock: Callable[[], float] = time.monotonic,
+    *,
+    settings: OcrSettings | None = None,
 ) -> dict[str, Any]:
     """The second reading of every PDF source of `pack`; `originals` gives a source's bytes by
     their sha256."""
+    deadline = clock() + limits.seconds if settings is not None else None
+    readiness = check_ocr(settings) if settings is not None else None
     version = None
-    if shutil.which("tesseract"):
+    if readiness is not None and readiness.ready:
+        version = readiness.tesseract_version or None
+    elif readiness is None and shutil.which("tesseract"):
         try:
             version = preparation._tesseract_version()
         except preparation.OCR_ERRORS as error:
             LOGGER.warning("tesseract --version failed: %s", type(error).__name__)
-    deadline = clock() + limits.seconds
+    if deadline is None:
+        deadline = clock() + limits.seconds
+    context = _ReadContext(limits, deadline, clock, settings, readiness)
     sources = [
-        read_source(
+        _read_source(
             source,
             originals(source.sha256) if source.status == "ready" else b"",
-            limits,
-            deadline,
-            clock,
+            context,
         )
         for source in pack.sources
         if source.media_type == "application/pdf" and source.sha256 is not None
@@ -286,14 +352,18 @@ def _write_atomic(target: Path, payload: str) -> None:
         raise
 
 
-def write(destination: Path, limits: Limits | None = None) -> None:
+def write(
+    destination: Path, limits: Limits | None = None, *, settings: OcrSettings | None = None
+) -> None:
     """Write `second-reading.json` beside the `pack.json` of the pack `prepare` wrote to
     `destination`, reading its originals there. A failure is logged and leaves no record: it
     never fails preparation."""
     try:
         pack = preparation.load_pack(destination)
         originals = destination / "originals"
-        found = record(pack, lambda sha: (originals / sha).read_bytes(), limits or Limits())
+        found = record(
+            pack, lambda sha: (originals / sha).read_bytes(), limits or Limits(), settings=settings
+        )
         payload = json.dumps(found, indent=2, sort_keys=True) + "\n"
         _write_atomic(destination / SECOND_READING_FILE, payload)
     except (
