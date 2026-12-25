@@ -34,11 +34,15 @@ The ordinary loopback launch reports sign-in as off when no account store is nam
 Sign-in is on when the launch names an account store with `--accounts-dir` or
 `CREDIT_OS_ACCOUNTS_DIR`, an absolute private directory outside the shared `--root`.
 A shell that still exports `CREDIT_OS_ACCOUNTS_DIR` (for example for the accounts command) therefore starts the application with sign-in on, and startup prints `sign-in is on because CREDIT_OS_ACCOUNTS_DIR is set`; unset it to launch without sign-in.
-For office deployment, IT owns the trusted HTTPS hostname and terminates TLS at its proxy.
-Set `CREDIT_OS_HTTPS_ORIGIN` to the dedicated origin, for example
-`https://credit-os.example.org`. The backend binds only to loopback and enforces that configured
-host and browser origin. IT sets the connection deadline and per-client request limits at the proxy
-and configures it to forward application replies without caching.
+For shared access, set `CREDIT_OS_HTTPS_ORIGIN` to the HTTPS address colleagues open. Open that
+same address on the host. Use a hostname such as `https://credit-os.example.org` or an IPv4 address
+such as `https://10.20.30.40` or `https://10.20.30.40:8443`. Leave the setting unset for use on the
+host alone. Give Credit OS a dedicated hostname or IP address. Browsers send the session cookie
+to every HTTPS port on that host, so colleagues should have no other HTTPS service at that address.
+IT manages the trusted certificate and terminates TLS at its proxy. The backend binds only to
+loopback and enforces the configured host and browser origin. IT sets the connection deadline
+and per-client request limits at the proxy and configures it to forward application replies
+without caching.
 A reply already in flight when a session ends may still reach the browser.
 
 People sign in with their work email and their own passcode. An Admin invites each person in
