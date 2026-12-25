@@ -299,7 +299,7 @@ def test_analysis_is_projected_on_both_run_surfaces(tmp_path: Path) -> None:
     for runs in (report_runs, library_runs):
         for key in records:
             assert {"trust_strip", "tranche_proposals"}.isdisjoint(runs[key])
-        for key in ("P1", "held"):
+        for key in ("P1", "held", "unverified"):
             assert runs[key]["deal_hold"] == "The sealed run could not be verified."
             assert {"trust_inputs", "valuation_inputs"}.isdisjoint(runs[key])
         assert "deal_hold" not in runs["legacy"]

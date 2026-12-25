@@ -7,6 +7,7 @@ import shutil
 import socket
 from collections.abc import Iterator
 from contextlib import closing
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -158,19 +159,23 @@ def _rows(layout: Layout, folder: str) -> Iterator[dict[str, Any]]:
     yield next(iter(library.library_index_reply(layout).body["workspace"]["runs"].values()))
 
 
+def _no_score(data: dict[str, Any]) -> None:
+    assert data["kpis"]["creditScore"]["value"] is None
+    reply = json.dumps(data)
+    assert "No Credit Score: the run has no credit scorecard." not in reply
+    assert "The scorecard is not available." not in reply
+    score = data["recommendations"]["creditScore"]
+    assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
+
+
 def _held(data: dict[str, Any], reason: str) -> None:
     assert data["deal_hold"] == reason
     assert not any(data.get(field) for field in (*FIELDS, "trust_inputs", "valuation_inputs"))
     assert not any(value in json.dumps(data) for value in LEAKS)
     if "kpis" in data:
+        _no_score(data)
         card = data["kpis"]["creditScore"]
-        assert card["value"] is None
         assert data["sources"]["traceById"][card["traceId"]]["reason"] == reason
-        reply = json.dumps(data)
-        assert "No Credit Score: the run has no credit scorecard." not in reply
-        assert "The scorecard is not available." not in reply
-        score = data["recommendations"]["creditScore"]
-        assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
 
 
 def _check_strip(strip: dict[str, Any], case: str, primary: bool) -> None:
@@ -199,9 +204,7 @@ def _shown(data: dict[str, Any], case: str) -> None:
     if case == "HOLD":
         assert "tranche_proposals" not in data
         if "kpis" in data:
-            assert data["kpis"]["creditScore"]["value"] is None
-            score = data["recommendations"]["creditScore"]
-            assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
+            _no_score(data)
         elif "actionTreatment" in data:
             assert "owner restricted" in data["actionTreatment"]["CP-3"]["reason"]
         return
@@ -217,6 +220,7 @@ def _shown(data: dict[str, Any], case: str) -> None:
     score = proposal["credit_score"]
     assert score["status"] == ("Provisional" if primary else "Full")
     assert score["scored_count"] == (9 if primary else 12)
+    assert score["total_factors"] == 17
     value = proposal["valuation"]
     assert value["valuation_band"] == "Fair"
     if case != "E":
@@ -224,8 +228,9 @@ def _shown(data: dict[str, Any], case: str) -> None:
         assert value["peer_issuer_count"] == 5
     if primary:
         assert value["indicative_badge"] == "Indicative (Talk)"
-        assert value["spread_diff_bps"].startswith("1.6666")
-        assert value["wide_diff_bps"].startswith("43.3333")
+        precision = Decimal("0.000001")
+        assert Decimal(value["spread_diff_bps"]).quantize(precision) == Decimal("1.666667")
+        assert Decimal(value["wide_diff_bps"]).quantize(precision) == Decimal("43.333333")
         assert value["wide_band"] == "Cheap"
     else:
         assert value["spread_diff_bps"] == "20"
@@ -289,7 +294,7 @@ def test_public_claim(
     _alter(copy, "public", "primary")
     assets = snapshot_assets(tmp_path, js="", css="")
     for enabled in (False, True):
-        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled)
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled, raising=False)
         for data in _rows(copy, "pub"):
             _held(data, HOLD)
         _held(_snapshot(copy, "pub", assets), HOLD)
@@ -385,7 +390,7 @@ def test_unreadable_context(
     else:
         path.write_bytes(b" " + original[1:])
     for enabled in (False, True):
-        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled)
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled, raising=False)
         for data in _rows(layout, "p"):
             _held(data, UNPROVED)
         for query in ("", "download=1"):

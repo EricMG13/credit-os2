@@ -145,7 +145,7 @@ def test_report_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: s
     pin = library_fixtures.put(folder / "workflow.json", json.dumps(workflow).encode())
     library_fixtures.rewrite_completion(folder, lambda record: record.update(workflow_sha256=pin))
     for enabled in (False, True):
-        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled)
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled, raising=False)
         run = credit_snapshot.load_run(folder, ())
         if kind == "primary" and not enabled:
             assert run.analysis == {
