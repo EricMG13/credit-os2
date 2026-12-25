@@ -61,10 +61,13 @@ function FileHash({ value, name }: { value: string; name: string }) {
 
 export function ArtifactDownloads({ folder }: { folder: string }) {
   const preloaded = preloadedArtifactList(folder);
+  // Read when the effect runs: the shared preload can settle between the commit and the effect.
   const load = useCallback(
-    (signal: AbortSignal) =>
-      preloaded ? Promise.resolve(preloaded) : fetchArtifactList(folder, signal),
-    [folder, preloaded],
+    (signal: AbortSignal) => {
+      const ready = preloadedArtifactList(folder);
+      return ready ? Promise.resolve(ready) : fetchArtifactList(folder, signal);
+    },
+    [folder],
   );
   const resource = useResource(load);
   const files = resource.value ?? preloaded;
