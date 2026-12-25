@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Connected research V4, slice V4-00A: expected results accepted before any build (records only)
+
+- **Scope.** Run `connected-research-v4-p0-00a`, base `iq/all` at `d9e1110112fe435a74e5425832b3fae1da28a9de`. The slice is nine private files of expected results and the selection interface. This entry is its versioned receipt; no code, test or configuration changed.
+- **Package.** Version r5, manifest SHA-256 `bcd155a270a1fa3565294751eeeb13ed857e0a8287ff291cd63678e16a2659df`; acceptance record SHA-256 `6ea5c80ff18618c4936517b8998fc418a25ab1e1858898783c3295db5df5dc80`. Governing specification `e26f973709071007bd4f57c91c87c2a093069dc49cb1a7e5fd0f07ed03422530` and plan `0d90d0be5413cbda62b15eac8f12623d411966c45af53e5ed9161aea3c8df672`.
+- **Disposition (D1634).** The owner accepted r5 with four binding conditions, three on the 10A/10B card and one on the 40D card. An independent author settles each before that card's writer starts. Codex had graded r5 for rework, with two High and one Medium finding, which became the first three conditions. Claude passed it with one Low, covered by the third.
+- **Held.** The real K3 case, and with it 00C, P0 closure and every deal field that depends on it; rows that need an issued note edition (D04a); the 40D agreement-version record and replacement link; feeds not yet admitted; web answers with the switch on. AE-9 stays its own obligation. The package lists every held row.
+- **Evidence at the base.** The sealed AE-1 to AE-8 answer keys are unchanged and none failed or was skipped. That [run](https://github.com/EricMG13/credit-os2/actions/runs/51737762329) as a whole failed on four other tests, recorded separately for repair. The topic-groups browser proof [passed](https://github.com/EricMG13/credit-os2/actions/runs/51703766916).
+- `task=V4-00A agent=mx-adversary route=claude/claude-opus-5-6/xhigh/standard fix-rounds=4 gates-first-pass=n/a` (two ordinary corrections, then one each by owner decision: D1630, D1632)
+- **Not verified:** nothing in the package was run against product code; its statements about current behaviour come from reading source, apart from the retained proofs they cite. The installed application revision is not known. No Gemini review: this run was approved for Claude and Codex only. 00B and 00C-offline are not approved.
+
 ## 2026-12-25 — Host driver fixes, separate cash tax and working capital, one file-list request (#1385, into `iq/all` at `68124a91e`)
 
 - **Host drivers.** Claude retries, brace patterns, sandbox-blocked reads, long reads and OCR feedback each have a regression that fails on the old code for its cause. [Run](https://github.com/EricMG13/credit-os2/actions/runs/51666399932) · [inspection finding](https://github.com/EricMG13/credit-os2/actions/runs/51667963029) · [long reads](https://github.com/EricMG13/credit-os2/actions/runs/51672187083)
