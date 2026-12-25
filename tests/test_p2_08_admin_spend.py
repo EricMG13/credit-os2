@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ from deploy_workflow.signal.store import open_db
 from deploy_workflow.storage_core.caps import new_run_cap
 from deploy_workflow.storage_core.host_private import open_host_private
 from react_frontend import _working_json_reply, routes_admin
+from react_frontend.coverage_engine.http_routes import QUERY_PATH
 from react_frontend.routes_admin import _bounded_cap, _write_cap
 
 LITE = "lite_credit_assessment"
@@ -90,7 +92,7 @@ def test_malformed_working_json_fails_closed(body: bytes) -> None:
     assert result.body == {"error": http_base.FAILED}
 
 
-COVERAGE_PATH = "/connected/coverage/table"
+COVERAGE_PATH = QUERY_PATH
 _JSON_HEADERS = {"Content-Type": http_base.JSON}
 
 
@@ -135,6 +137,27 @@ def test_coverage_reply_still_drops_an_escaped_spend_key(key: str, index: int) -
     assert json.loads(body)["rows"][0].get(key) == "9"
     result = _coverage_reply(body)
     assert json.loads(result.body) == {"rows": [{"name": "Acme", "debt": "x"}]}
+
+
+@pytest.mark.parametrize("key", sorted(WORKING_ROUTE_SPEND_KEYS))
+def test_coverage_reply_still_drops_a_fully_escaped_upper_case_spend_key(key: str) -> None:
+    spelled = "".join(f"\\u{ord(char):04X}" for char in key)
+    body = f'{{"rows":[{{"name":"Acme","{spelled}":"9","debt":"x"}}]}}'.encode()
+    assert json.loads(body)["rows"][0].get(key) == "9"
+    result = _coverage_reply(body)
+    assert json.loads(result.body) == {"rows": [{"name": "Acme", "debt": "x"}]}
+
+
+def test_coverage_reply_that_is_not_bytes_still_drops_spend_keys() -> None:
+    value = {"rows": [{"name": "Acme", "cap_usd": "9", "debt": "x"}]}
+    reply = http_base.Reply(200, value, _JSON_HEADERS)
+    result = _working_json_reply(reply, path=COVERAGE_PATH)
+    assert result.body == {"rows": [{"name": "Acme", "debt": "x"}]}
+
+
+def test_spend_key_names_are_plain_ascii() -> None:
+    """The byte search sees a name only if JSON writes it unescaped, which needs [a-z0-9_]."""
+    assert all(re.fullmatch(r"[a-z0-9_]+", key) for key in WORKING_ROUTE_SPEND_KEYS)
 
 
 _NAMES = ["cap", "hold", "cap_usd_note", "CAP_USD", "name", "\u00e9t\u00e9"]
