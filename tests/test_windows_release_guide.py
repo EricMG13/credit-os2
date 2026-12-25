@@ -8,11 +8,28 @@ GUIDE = (ROOT / "docs/windows-release.md").read_text(encoding="utf-8")
 
 def _literals(path: Path) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    fragments = {
+        part
+        for node in ast.walk(tree)
+        if isinstance(node, ast.JoinedStr)
+        for part in node.values
+        if isinstance(part, ast.Constant)
+    }
     return {
         node.value
         for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in fragments
     }
+
+
+def _powershell(text: str) -> list[str]:
+    return re.findall(r"(?ms)^```powershell\n(.*?)^```$", text)
+
+
+def _section(heading: str) -> str:
+    section = re.search(rf"(?ms)^#+ {re.escape(heading)}\n(.*?)(?=^#|\Z)", GUIDE)
+    assert section is not None, heading
+    return section[1]
 
 
 def test_troubleshooting_quotes_match_operator_messages() -> None:
@@ -20,28 +37,78 @@ def test_troubleshooting_quotes_match_operator_messages() -> None:
     sources = [*windows.glob("*.py"), ROOT / "react_frontend/windows_entry.py"]
     messages = {message for source in sources for message in _literals(source)}
     launcher = (windows / "Start Credit OS.cmd").read_text(encoding="utf-8-sig")
-    reason = re.search(r'^set "reason=(.+)"$', launcher, re.MULTILINE)
-    assert reason is not None
-    messages.update(
-        re.findall(r"^echo (.+)$", launcher.replace("%reason%", reason[1]), re.MULTILINE)
-    )
+    messages.update(re.findall(r"(?m)^echo ([^%\n]+)$", launcher))
     quoted = set(re.findall(r"(?m)^\| `([^`\n]+)` \|", GUIDE))
     assert quoted
     assert quoted <= messages, sorted(quoted - messages)
 
 
-def test_guide_paths_and_options() -> None:
-    shell = "\n".join(re.findall(r"(?ms)^```powershell\n(.*?)^```$", GUIDE))
-    assert shell
-    assert "utf8nobom" not in shell.casefold()
+def test_troubleshooting_includes_required_rows() -> None:
+    rows = set(re.findall(r"(?m)^\| ([^|\n]+) \|", GUIDE))
+    required = {
+        "`Copilot could not be verified. Offline review is available without Submit.`",
+        (
+            "`Credit OS could not start. See credit-os-start.log in your temporary folder"
+            " for details.`"
+        ),
+        "`Installation or state storage is redirected. Ask the maintainer.`",
+        "`State could not be classified. Ask the maintainer to inspect it before updating.`",
+        "`Unknown database or unsupported SQLite sidecar. Ask the maintainer before updating.`",
+        "No previous release is recorded. Select an approved archive to apply.",
+        "Offline preflight refused {capability}. Restore the verified runtime.",
+        "The managed interpreter is missing or invalid. Restore the interpreter configuration.",
+        "Update stopped ({error type}). Check the installation and try again.",
+    }
+    assert required <= rows, sorted(required - rows)
+
+
+def test_approved_digest_is_lowercase_at_build_and_apply() -> None:
+    builder = "\n".join(_powershell(_section("Build and approve a release")))
+    (approval,) = _powershell(_section("Check the approved ZIP"))
+    assert re.search(r"(?m)^\(Get-FileHash .*\.Hash\.ToLowerInvariant\(\)$", builder)
+    assert re.search(r"(?m)^\s*\$digest = .*\.ToLowerInvariant\(\)$", approval)
+    assert "$digest -cnotmatch '^[0-9a-f]{64}$'" in approval
+    assert "$digest -cne $archiveHash" in approval
+
+
+def test_first_apply_can_resume_in_a_new_window() -> None:
+    extraction, apply = _powershell(_section("Extract and apply"))
+    recovery = _section("Resume an interrupted first install")
+    (restore_stage,) = _powershell(recovery)
+    (settings,) = _powershell(_section("Read the installation settings"))
+    assert '"Extraction folder: $stage"' in extraction
+    assert "Expand-Archive" not in apply
+    assert "--home $install apply $archive $digest $revision" in apply
+    assert "$stage =" in restore_stage
+    assert "Read the installation settings" in " ".join(recovery.split())
+    assert "Check the approved ZIP" in recovery
+    assigned = set(re.findall(r"(?m)^\s*\$(\w+) =", settings))
+    assert {"install", "python", "accounts"} <= assigned
+
+
+def test_prompts_can_be_pasted() -> None:
+    for block in _powershell(GUIDE):
+        if "Read-Host" in block:
+            assert block.startswith(". {\n") and block.rstrip().endswith("\n}"), block
+
+
+def _guide_tokens(shell: str) -> list[str]:
     prose = re.sub(r"(?ms)^```[^\n]*\n.*?^```$", "", GUIDE)
     tokens = re.findall(r"`([^`\n]+)`", prose)
     tokens.extend(token for _, token in re.findall(r"""(['"])(.*?)\1""", shell))
+    return tokens
+
+
+def test_guide_paths() -> None:
+    shell = "\n".join(_powershell(GUIDE))
     paths = {
         re.sub(r"^\$(?:env:)?\w+[\\/]", "", token).replace("\\", "/")
-        for token in tokens
-        if re.fullmatch(r"[\w $.:/\\-]+\.[A-Za-z][A-Za-z0-9]*", token)
-        or token in {"releases", "src"}
+        for token in _guide_tokens(shell)
+        if not re.match(r"^[A-Za-z]:[\\/]", token)
+        and (
+            re.fullmatch(r"[\w $:/\\-][\w $.:/\\-]*\.[A-Za-z][A-Za-z0-9]*", token)
+            or token in {"releases", "src"}
+        )
     }
     generated = {
         "Start Credit OS.cmd": "windows/update.py",
@@ -58,15 +125,25 @@ def test_guide_paths_and_options() -> None:
             assert path in (ROOT / generated[path]).read_text(encoding="utf-8"), path
         else:
             assert (ROOT / path).exists(), path
+
     for module in re.findall(r"(?<!\S)-m ([\w.]+)", shell):
         path = module.replace(".", "/")
-        assert (ROOT / f"{path}.py").is_file() or (ROOT / "src" / path / "__main__.py").is_file(), (
-            module
-        )
+        top_level = ROOT / f"{path}.py"
+        package_main = ROOT / "src" / path / "__main__.py"
+        assert top_level.is_file() or package_main.is_file(), module
 
+    for target in re.findall(r"\]\(([^()\s]+\.md)\)", GUIDE):
+        assert (ROOT / "docs" / target).is_file(), target
+
+
+def test_guide_options() -> None:
+    shell = "\n".join(_powershell(GUIDE))
+    assert shell
+    assert "utf8nobom" not in shell.casefold()
     external = (
-        "--% --locked /d /v:on /c -Algorithm -B -I -P -s -m -ItemType -Path -Force -Raw "
-        "-LiteralPath -Encoding -Value -DestinationPath -ErrorAction -ne -ine -cnotmatch -or"
+        "--% --locked /d /v:on /c -Algorithm -B -I -P -s -m -ItemType -Path -PathType -Force "
+        "-Raw -LiteralPath -Encoding -Value -DestinationPath -ErrorAction -Depth "
+        "-NotePropertyName -NotePropertyValue -notlike -ne -cne -cnotmatch -or"
     )
     parsers = (
         "react_frontend/__main__.py",
@@ -78,5 +155,5 @@ def test_guide_paths_and_options() -> None:
     options = set(external.split())
     options.update(option for source in parsers for option in _literals(ROOT / source))
     used = set(re.findall(r"(?<!\S)(--%|--?[A-Za-z][\w-]*|/[a-z:]+)(?=[\s`]|$)", shell))
-    used.update(token for token in tokens if token.startswith("--"))
+    used.update(token for token in _guide_tokens(shell) if token.startswith("--"))
     assert used <= options, sorted(used - options)
