@@ -542,7 +542,10 @@ export function IqChat({
   const customSearch = !cosEnabled || webEnabled;
   if ((!webAvailable || confirmedWebLock) && webChoice) setWebChoice(false);
   if (!webAvailable && pendingPrivate?.search.webEnabled) {
-    setPendingPrivate({ ...pendingPrivate, search: { ...pendingPrivate.search, webEnabled: false } });
+    setPendingPrivate({
+      ...pendingPrivate,
+      search: { ...pendingPrivate.search, webEnabled: false },
+    });
   }
   useLayoutEffect(() => {
     // In-flight sends cannot restore a Web choice after availability drops.

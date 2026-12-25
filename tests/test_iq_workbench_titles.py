@@ -188,7 +188,12 @@ def test_owner_title_and_capabilities_stay_out_of_admin_audit(
         "webLockReason",
     }
     assert detail["toolEvents"] == []
-    assert detail["capabilities"] == {"fork": False, "memory": True, "queue": True, "webSearch": False}
+    assert detail["capabilities"] == {
+        "fork": False,
+        "memory": True,
+        "queue": True,
+        "webSearch": False,
+    }
     assert detail["webLocked"] is False and detail["webLockReason"] is None
     dependencies = case.server.RequestHandlerClass._routes.iq_chat
     assert all(tool.name != "web_search" for tool in dependencies.runner.tools)

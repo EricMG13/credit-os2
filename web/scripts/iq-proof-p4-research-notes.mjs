@@ -195,14 +195,23 @@ async function assertWebBlocked(page, reason = webUnavailable) {
   await text(composer(page), reason).waitFor();
   assert.equal(await web.evaluate((element) => element.disabled), true);
   assert.equal(await web.getAttribute("aria-pressed"), "false");
-  assert.equal(await web.evaluate((element) =>
-    document.getElementById(element.getAttribute("aria-describedby"))?.textContent?.trim(),
-  ), reason);
-  assert.equal(await text(composer(page), webUnavailable).count(), Number(reason === webUnavailable));
+  assert.equal(
+    await web.evaluate((element) =>
+      document.getElementById(element.getAttribute("aria-describedby"))?.textContent?.trim(),
+    ),
+    reason,
+  );
+  assert.equal(
+    await text(composer(page), webUnavailable).count(),
+    Number(reason === webUnavailable),
+  );
 }
 
 async function assertNoWebMode(page) {
-  assert.equal(await page.getByText(/general chat mode|web search (?:is on|will be used|was used)/iu).count(), 0);
+  assert.equal(
+    await page.getByText(/general chat mode|web search (?:is on|will be used|was used)/iu).count(),
+    0,
+  );
 }
 
 async function verifySearchPresses(page, endpoint, id, enableInReply) {
@@ -235,7 +244,10 @@ async function verifySearchPresses(page, endpoint, id, enableInReply) {
     await box.fill(question);
     const deadline = Date.now() + 5000;
     while (requests.size !== 1 || !poll(new URL([...requests][0].url()))) {
-      assert.ok(Date.now() < deadline, "Expected one held event poll and no other pending requests");
+      assert.ok(
+        Date.now() < deadline,
+        "Expected one held event poll and no other pending requests",
+      );
       await page.waitForTimeout(20);
     }
 
@@ -252,11 +264,17 @@ async function verifySearchPresses(page, endpoint, id, enableInReply) {
 
     const keyPress = (key, code) => async () => {
       await cos.press("Tab");
-      console.log("Focus after Tab", await page.evaluate(() =>
-        document.activeElement?.getAttribute("aria-label") || document.activeElement?.textContent?.trim() ||
-        document.activeElement?.tagName,
-      ));
-      if (!enableInReply) assert.equal(await web.evaluate((el) => el === document.activeElement), false);
+      console.log(
+        "Focus after Tab",
+        await page.evaluate(
+          () =>
+            document.activeElement?.getAttribute("aria-label") ||
+            document.activeElement?.textContent?.trim() ||
+            document.activeElement?.tagName,
+        ),
+      );
+      if (!enableInReply)
+        assert.equal(await web.evaluate((el) => el === document.activeElement), false);
       const event = { key, code, bubbles: true, cancelable: true };
       await web.dispatchEvent("keydown", event);
       await web.dispatchEvent("keyup", event);

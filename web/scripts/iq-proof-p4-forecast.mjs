@@ -161,7 +161,10 @@ async function verifyForecast(page, url, data, directory) {
   const snapshot = button(page, snapshotLabel);
   assert.equal(await snapshot.isEnabled(), true);
   const [opened] = await Promise.all([page.waitForEvent("popup"), snapshot.click()]);
-  await opened.waitForURL(new URL(`/connected/deliverables/${encodeURIComponent(data.folder)}/credit-snapshot.html`, url).href);
+  await opened.waitForURL(
+    new URL(`/connected/deliverables/${encodeURIComponent(data.folder)}/credit-snapshot.html`, url)
+      .href,
+  );
   await opened.close();
   const confirm = group(page, "Reset sandbox");
   await reset.click();

@@ -327,7 +327,9 @@ function NoteEdition({
           mnpiDetail={mnpiDetail}
           uncheckedProse={hasProseFigures}
           serverBlock={
-            refusal === null || refusal === "owner_decisions_pending" ? null : PUBLISH_REFUSALS[refusal]
+            refusal === null || refusal === "owner_decisions_pending"
+              ? null
+              : PUBLISH_REFUSALS[refusal]
           }
           policyRefused={refusal === "owner_decisions_pending"}
           canPublish={text.trim() !== ""}

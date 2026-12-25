@@ -16,6 +16,7 @@ from deploy_workflow.iq.runner import ToolContext
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from proof import iq_scripted_runtime as scripted
 from react_frontend import iq_chat
+
 _KEY = "iq.capability.web_search"
 _MISSING = object()
 
@@ -39,7 +40,12 @@ def _check(client, sid, tool, expected, caplog, account_id, *, private=False):
         assert f"IQ outbound tool refused ({code})." in caplog.messages
     status, body, _ = client.send("GET", f"/connected/iq/sessions/{sid}")
     assert status == 200
-    assert body["capabilities"] == {"fork": False, "memory": True, "queue": True, "webSearch": expected}
+    assert body["capabilities"] == {
+        "fork": False,
+        "memory": True,
+        "queue": True,
+        "webSearch": expected,
+    }
     assert body["capabilities"]["webSearch"] is expected
     assert body["webLocked"] is private
     assert body["webLockReason"] == ("private_session" if private else None)
@@ -67,7 +73,12 @@ def test_running_tool_and_live_decision(tmp_path, monkeypatch, caplog, start):
     if settings is not None:
         _set(root, settings, start != "disabled")
     with _serve(
-        root, root, environ={}, sign_in=True, accounts_dir=accounts, host_private_dir=settings,
+        root,
+        root,
+        environ={},
+        sign_in=True,
+        accounts_dir=accounts,
+        host_private_dir=settings,
         iq_client_factory=scripted.factory(lambda _text: scripted.Script([])),
     ) as server:
         deps = server.RequestHandlerClass._routes.iq_chat
@@ -75,8 +86,12 @@ def test_running_tool_and_live_decision(tmp_path, monkeypatch, caplog, start):
         tool = next((item for item in deps.runner.tools if item.name == "web_search"), None)
         assert (tool is not None) is (start == "enabled")
         client = _Client(server, token)
+
         def check(expected, chat_id=sid):
-            return _check(client, chat_id, tool, expected, caplog, account.id, private=chat_id == private)
+            return _check(
+                client, chat_id, tool, expected, caplog, account.id, private=chat_id == private
+            )
+
         detail = check(start == "enabled")
         if start == "disabled":
             _set(root, host, True)
@@ -86,7 +101,11 @@ def test_running_tool_and_live_decision(tmp_path, monkeypatch, caplog, start):
             status, conflict, _ = client.send(
                 "POST", f"/connected/iq/sessions/{sid}/messages", {"rev": 0, "text": "Question"}
             )
-            assert (status, conflict["error"], conflict["current"]) == (409, "revision_conflict", detail)
+            assert (status, conflict["error"], conflict["current"]) == (
+                409,
+                "revision_conflict",
+                detail,
+            )
             for value in (False, None, 1, "true", _MISSING):
                 _set(root, host, value)
                 check(False)
