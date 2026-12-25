@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TypedDict
 
 from deploy_vii.ocr_runtime import OcrSettings
 
@@ -32,3 +33,14 @@ def settings_from_environment(environ: Mapping[str, str] | None = None) -> OcrSe
         _path(environment, OCR_ENVIRONMENT["tesseract"]),
         _path(environment, OCR_ENVIRONMENT["tessdata_dir"]),
     )
+
+
+class OcrOptions(TypedDict, total=False):
+    settings: OcrSettings
+
+
+def configured_ocr_options() -> OcrOptions:
+    """Supply explicit reader settings only when an OCR variable is present."""
+    if any(name in os.environ for name in OCR_ENVIRONMENT.values()):
+        return {"settings": settings_from_environment()}
+    return {}

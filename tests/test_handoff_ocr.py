@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import shutil
 import subprocess
 import zlib
+from argparse import Namespace
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pypdf.errors import DependencyError, PyPdfError
 
-from deploy_vii import pdf_text, preparation
+from deploy_vii import context, pdf_text, preparation, second_reading
+from deploy_vii.runtime.ocr_environment import OCR_ENVIRONMENT, settings_from_environment
 from deploy_workflow.model import handoff
+from deploy_workflow.model.adapter import RecordedAdapter
+from deploy_workflow.model.turn import ModelSpec
 from deploy_workflow.owners import cpos_launch
+from deploy_workflow.run_inputs import CaseSource, check_arguments, stage_sources
 from tests.test_pdf_text import (
     CHART_OCR,
     FOOTER,
@@ -96,6 +104,88 @@ def test_real_ocr_reaches_the_handoff_page(tmp_path: Path) -> None:
     assert own == pdf_text.extract_pdf_pages(raw)[0]
     for word in ("Holdco", "Opco", "Finco", "75%"):
         assert word in ocr
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_selected_ocr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: bool) -> None:
+    if missing:
+        for variable in OCR_ENVIRONMENT.values():
+            monkeypatch.delenv(variable, raising=False)
+        monkeypatch.setenv(OCR_ENVIRONMENT["tesseract"], str(tmp_path / "missing.exe"))
+        raw = _blank_image_pdf(1000, 700)
+    else:
+        settings = settings_from_environment()
+        if not any((settings.pdftoppm, settings.tesseract, settings.tessdata_dir)):
+            pytest.skip("Configure the selected Poppler, Tesseract and English language data.")
+        assert settings.pdftoppm and settings.tesseract and settings.tessdata_dir
+        with monkeypatch.context() as env:
+            env.setenv("PATH", str(settings.pdftoppm.parent), prepend=os.pathsep)
+            pixels, width, height = _raster(tmp_path, ["CREDIT 12345"])
+        raw = _image_page_pdf(pixels, width, height)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    expected = "OCR unavailable: pdftoppm unconfigured" if missing else "12345"
+
+    scan, text, ctx = (tmp_path / name for name in ("scan.pdf", "text.pdf", "context.json"))
+    scan.write_bytes(raw)
+    text.write_bytes(_make_pdf([_text_stream("Net debt was 54321.")]))
+    fixture = Path(__file__).resolve().parents[1] / "cases/context/research-minimal.json"
+    ctx.write_bytes(fixture.read_bytes())
+    cli, run = tmp_path / "cli", tmp_path / "run"
+    args = Namespace(
+        root=tmp_path,
+        context=ctx,
+        run_id="ocr-proof",
+        destination=cli,
+        source=["scan=scan.pdf:pdf", "text=text.pdf:pdf"],
+    )
+    assert context._run_prepare(args) == 0
+    spec = ModelSpec("sol-medium", "openai", "gpt-6.1-sol", "medium")
+    checked = check_arguments(
+        case_id="northbridge-group",
+        sources=[CaseSource(path.stem, path, "application/pdf") for path in (scan, text)],
+        context=ctx,
+        pathway="credit_snapshot",
+        model=spec,
+        adapter=RecordedAdapter(spec, {}),
+        cap_usd=Decimal(1),
+        run_dir=run,
+        run_id="ocr-proof",
+    )
+    stage_sources(checked, run)
+    for destination in (cli, run / "pack"):
+        sources = {item.source_id: item for item in preparation.load_pack(destination).sources}
+        assert expected in sources["scan"].model_dump_json()
+        assert "54321" in sources["text"].spans[0].text
+        assert "tesseract" not in sources["text"].extractor
+    record = json.loads((cli / second_reading.SECOND_READING_FILE).read_bytes())
+    checked_scan = next(item for item in record["sources"] if item["source_id"] == "scan")
+    if missing:
+        assert checked_scan["not_read"] == [{"locator": "page:1", "reason": expected}]
+    else:
+        assert checked_scan["pages"][0]["ocr_only"]["12345"] == 1
+
+    handoff._PAGE_TEXT.clear()
+    pages, incomplete = handoff.pages_with_status(text.name, text.read_bytes())
+    assert "54321" in pages[0] and not incomplete
+    assert expected in handoff.pages_with_status(scan.name, raw)[0][0]
+    if not missing:
+        assert "12345" in handoff.pdf_cover_pages(raw)[0]
+        for name in ("missing-data-a", "missing-data-b"):
+            monkeypatch.setenv(OCR_ENVIRONMENT["tessdata_dir"], str(tmp_path / name))
+            assert "12345" not in handoff.pdf_cover_pages(raw)[0]
+            pages, incomplete = handoff.pages_with_status(scan.name, raw)
+            assert incomplete and "OCR unavailable: language_data missing" in pages[0]
+        assert len(handoff._OCR_TRANSIENT_FAILURES) == 2
+
+
+def test_seeded_pdf_with_ocr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pdf = tmp_path / "pinned-scan.pdf"
+    pdf.write_bytes(_make_pdf([b""]))
+    monkeypatch.setenv(OCR_ENVIRONMENT["tesseract"], str(tmp_path / "missing.exe"))
+    raw, pages = pdf.read_bytes(), [NO_LAYER + "Revenue 1,003.0"]
+    handoff.seed_page_cache(pdf.name, raw, pages)
+    assert handoff.pages_with_status(pdf.name, raw) == (pages, False)
+    assert handoff.pdf_cover_pages(raw) == pages
 
 
 def test_markdown_table_marks_do_not_count_as_page_text(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -44,8 +44,8 @@ class Layout:
         return self.engine / "uploads"
 
 
-def ensure_layout(root: Path) -> Layout:
-    """Create every folder under ``root``; refuse a root so long that Windows paths would break.
+def check_root(root: Path) -> Path:
+    """Validate a shared root without creating any folders.
 
     A network path is refused too: the spending cap lives in marker files that must be on this
     machine's own disk. A ``<root>/inbox`` folder left by the earlier folder watcher is neither
@@ -62,7 +62,12 @@ def ensure_layout(root: Path) -> Layout:
             f"root {resolved} is {len(str(resolved))} characters; "
             f"use a shorter path (at most {MAX_ROOT})"
         )
-    layout = Layout(resolved)
+    return resolved
+
+
+def ensure_layout(root: Path) -> Layout:
+    """Create the workflow's folders under a validated root."""
+    layout = Layout(check_root(root))
     for folder in (
         layout.issuers,
         layout.runs,
