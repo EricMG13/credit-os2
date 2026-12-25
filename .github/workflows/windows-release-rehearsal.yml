@@ -13,7 +13,6 @@ on:
         type: string
 
 permissions: { contents: read }
-
 jobs:
   rehearse:
     runs-on: windows-latest
