@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 import time
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
@@ -45,22 +46,21 @@ def directory(path: Path) -> Path:
 
 def _open_locked(path: Path, flags: int, refusal: str, wait: float = 0) -> int:
     fd = platform_io.regular_open(path, os.O_RDWR | flags)
-    with ExitStack() as cleanup:
-        cleanup.callback(os.close, fd)
+    try:
         if os.fstat(fd).st_nlink != 1:
             raise LeaseRefused(_REDIRECTED)
         deadline = time.monotonic() + wait
         while True:
             try:
                 platform_io.locks.flock(fd, platform_io.locks.LOCK_EX | platform_io.locks.LOCK_NB)
+                return fd
             except BlockingIOError as error:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
+                if (remaining := deadline - time.monotonic()) <= 0:
                     raise _Contended(refusal) from error
                 time.sleep(min(remaining, 0.05))
-            else:
-                cleanup.pop_all()
-                return fd
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 @contextmanager
@@ -70,7 +70,10 @@ def locked(path: Path, refusal: str, *, wait: float = 0, create: bool = False) -
     try:
         yield
     finally:
-        os.close(fd)
+        try:
+            platform_io.locks.flock(fd, platform_io.locks.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def _lease_paths(folder: Path) -> Iterator[Path]:
@@ -82,16 +85,17 @@ def update_owner(home: Path, wait: float = 0) -> Iterator[None]:
     """Serialize ownership and reap unheld lease files before yielding."""
     leases = directory(home) / ".leases"
     leases.mkdir(exist_ok=True)
-    directory(leases)
-    with locked(leases / "update.lock", _UPDATING, wait=wait, create=True):
+    with locked(directory(leases) / "update.lock", _UPDATING, wait=wait, create=True):
         for path in _lease_paths(leases):
             try:
                 with locked(path, _OPEN):
                     pass
             except _Contended:
                 continue
-            # Windows requires the probe handle to close before deletion.
-            path.unlink()
+            try:
+                path.unlink()  # Windows requires the probe handle to close before deletion.
+            except OSError:
+                logging.getLogger(__name__).warning("Could not remove an unheld lease.")
         yield
 
 
