@@ -13,7 +13,7 @@ every edit must come from the download or from an adaptation already in my copy.
 - `<ADAPTED>`: my working copy, already adapted to this PC. This is what you update.
 
 `<DOWNLOAD>/docs/work-pc/README.md` explains the change packs and the tool used below.
-For live Sector RV inputs, follow the [Sector RV setup and acceptance checks](WORK-PC-GO-LIVE-PROMPT.md#research-and-reports) when syncing the adapted copy.
+For live Sector RV inputs, see the [refresh program contract](WORK-PC-GO-LIVE-PROMPT.md#what-the-app-expects) when syncing the adapted copy.
 
 ## 1. Back up and gather
 
@@ -108,10 +108,9 @@ Only when steps 3–6 are done, replace `<ADAPTED>/docs/work-pc/` with
    that are `keep`/`merge` in the plan, plus files adapted in step 6. Explain any others.
 2. Run this PC's usual fast checks or tests on the changed areas. Do not run anything
    that calls a paid model provider.
-3. When the sync changes Coverage's Bloomberg check or the external-PDF worker, run the
-   [native Bloomberg check proof](https://github.com/EricMG13/credit-os2/blob/818037c1131e02af9316ef2d666ba2a5eb21d516/docs/work-pc/checklists/COVERAGE.md#prove-the-bloomberg-coverage-check-on-windows)
-   and the [Windows PDF limit proof](https://github.com/EricMG13/credit-os2/blob/818037c1131e02af9316ef2d666ba2a5eb21d516/docs/work-pc/checklists/PLATFORM.md#prove-windows-pdf-resource-limits)
-   for the affected features.
+3. When the sync changes the RV book reader or the external-PDF worker, verify the affected
+   outcomes under [Coverage](WORK-PC-GO-LIVE-PROMPT.md#coverage)
+   and [Foundation](WORK-PC-GO-LIVE-PROMPT.md#foundation).
 
 ## Report
 

@@ -84,7 +84,7 @@ def test_caps_are_enforced_not_shown() -> None:
     checklist = _read("docs", "work-pc", "WORK-PC-GO-LIVE-PROMPT.md")
     assert "caps shown to bind" not in checklist
     assert "The service enforces its cap." in checklist
-    assert "No role sees a price or cap in Run Start or Run Activity." in checklist
+    assert "No page shows any role a price or cap." in checklist
 
 
 def test_copilot_guide_does_not_claim_a_displayed_cap() -> None:

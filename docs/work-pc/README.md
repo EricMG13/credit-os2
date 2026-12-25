@@ -17,7 +17,7 @@ it only re-checks those places.
 | `../TODO.md` | The open list. Its first table is the items only the work PC can close. |
 | `WORK-PC-PROMPT.md` | The change-pack prompt for updates to adapted source copies. |
 | `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
-| `WORK-PC-PERFORMANCE.md` | Work-PC performance notes: data stays on the local disk, an owner-approval option to mirror the shared release locally, and remaining HTTP serving improvements. |
+| `WORK-PC-PERFORMANCE.md` | Work-PC performance notes on local data storage and remaining HTTP serving improvements. |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
 
 Packs are made by hand (see [Making a pack](#making-a-pack)) and merged to `main`. Read `head`
