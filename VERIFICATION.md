@@ -4,6 +4,26 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Windows release stack (#1382, #1383, #1384, #1387, #1386, #1388–#1393; base `7be6a31ff`, D1610, D1611, D1619, D1623, D1624, D1626, D1627, D1629)
+
+- **Scope:** Eleven stacked PRs: runtime contract and preflight, one OCR choice for both PDF readers, verifiable release ZIP, Windows import and server repairs, start command, one owner per installation, offline update and rollback, Admin diagnostics, maintainer's guide, hosted rehearsal, last repairs. Ledger run `windows-release-20261224-83e9-cloud-r3-fast`, revision 2, no spend. Routes below name the writer from 24 December on (owner's instruction); `gpt-6.1-terra` high and `gpt-6-luna` medium wrote the first drafts of #1382–#1384. #1382 has 1,346 changed lines (owner exception, given at 897); every other PR has at most 800.
+- **Proofs on `9abe98fe2`, hosted Windows:** release rehearsal `51767147284`; guide followed in PowerShell 5.1 and 7 `51769225753`; text and scanned PDF in both readers `51767160162`; Windows tests, with long paths on and off, `51767156978` (358 passed, 1 skipped each time). Full suite on Linux `51767153292`: only the 7 failures of the approved base. The two commits after it change only the guide, its test and this record; the guide run is on `32fabee8d`.
+- **Reviews:** Two independent task reviews per slice (Sol xhigh, Opus 5.5 high or xhigh; the guide's first review had one), combined passes 1 (Astra high) and 2 (Opus 5.5 xhigh), security review (Opus 5.5 xhigh), architecture reviews (Fable high, Astra high: approve). Last High (requirements file without a trusted digest) and Mediums repaired in #1393 and re-reviewed: Opus approves; Sol's remaining Medium (an inherited HTTPS origin setting) is covered by the guide text approved in D1629 and named as a limit. Rewrite tournament: incumbents hold, judged by the coordinator. Sweep discovery: 13 Lows in the end batch.
+- **Fidelity:** Numbers of the text PDF and the scanned page match the hand-labelled values in both readers; in Edge the synthetic Northbridge review recognises its three documents and refuses a direct submission before the update, after it and after rollback. Diagnostics card looked at from hosted Windows screenshots at 1440×900 and 1920×1080.
+- **Accepted limits (D1627):** an update compares database layouts and reads run records, not every stored row; an old copy started again during a first install is not tested.
+- **Not verified:** a workplace computer and its package policy, a real Copilot sign-in, a live model run from an installed release. Rounds above 2 were each allowed by the owner (#1382, #1383: WR-106, WR-111, WR-170, D1610, D1611; #1387: D1623; #1389: D1624).
+- `task=windows-s1-runtime-contract agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=5 gates-first-pass=n` (PR #1382)
+- `task=windows-s2-ocr agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=5 gates-first-pass=n` (PR #1383)
+- `task=windows-s3-release agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1384)
+- `task=windows-server-signal-import agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=3 gates-first-pass=n` (PR #1387)
+- `task=windows-s4-launch agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1386)
+- `task=windows-s5a-ownership agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1388)
+- `task=windows-s5b-update agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=3 gates-first-pass=n` (PR #1389)
+- `task=windows-s6-diagnostics agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1390)
+- `task=windows-s7a-guide agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=2 gates-first-pass=n` (PR #1391)
+- `task=windows-s7b-rehearsal agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n` (PR #1392)
+- `task=windows-live-use agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n` (PR #1393)
+
 ## 2026-12-22 — Remaining #1093 split PRs integrated: PR-B (#1261), PR-G (#1260), PR-F (#1259), PR-C (#1257), PR-E (#1256)
 
 - **Scope:** Single integration PR combining five disjoint reviewed `#1093` split PRs via merge commits (no rebase) onto `#1255` (`adb37740d`), closing originals linked after merge per `docs/rulings/2026-12-02-pr-manager.md`:
