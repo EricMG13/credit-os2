@@ -31,6 +31,8 @@ def main() -> None:
                 proof.library_store.db_path(legacy.engine / "library").unlink()
     roots["context"] = proof._copy(roots["P"], workspace / "context")
     proof._context_path(roots["context"]).unlink()
+    roots["public-claim"] = proof._copy(roots["PUB"], workspace / "public-claim")
+    proof._alter(roots["public-claim"], "public", "primary")
     with ExitStack() as stack:
         urls = {}
         for case, layout in roots.items():

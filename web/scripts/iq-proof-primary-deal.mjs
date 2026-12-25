@@ -61,6 +61,7 @@ function shown(data, folder) {
   const value = proposal.valuation;
   assert.equal(proposal.uncapped_call, "Hold");
   assert.equal(value.valuation_band, "Fair");
+  assert.equal(score.total_factors, 17);
   if (folder === "e") {
     assert.equal(score.status, "Full");
     assert.equal(score.scored_count, 12);
@@ -81,18 +82,20 @@ function shown(data, folder) {
   assert.equal(proposal.instrument_id, "Alder tranche A");
   assert.equal(score.status, "Provisional");
   assert.equal(score.scored_count, 9);
-  if (data.scorecard) assert.equal(data.scorecard.factors.length, 17);
   assert.equal(score.composite_score, "3.00");
   assert.equal(value.peer_issuer_count, 5);
   assert.equal(value.indicative_badge, "Indicative (Talk)");
-  assert.match(value.spread_diff_bps, /^1\.6666/u);
-  assert.match(value.wide_diff_bps, /^43\.3333/u);
+  assert.equal(Number(value.spread_diff_bps).toFixed(6), "1.666667");
+  assert.equal(Number(value.wide_diff_bps).toFixed(6), "43.333333");
   assert.equal(value.wide_band, "Cheap");
 }
 
 function refused(body) {
   assert.doesNotMatch(body, leak);
-  assert.doesNotMatch(body, /trust_strip|tranche_proposals/u);
+  assert.doesNotMatch(
+    body,
+    /trust_strip|tranche_proposals|trust_inputs|valuation_inputs|creditScore|credit_score/u,
+  );
 }
 
 async function checkReplies(context, base, folder, override = "", released = false) {
@@ -275,8 +278,10 @@ try {
         await draw(clean, base, "p", "unproved");
       }
     }
-    await checkReplies(clean, urls.PUB, "pub");
-    await draw(clean, urls.PUB, "pub", false);
+    for (const name of ["PUB", "public-claim"]) {
+      await checkReplies(clean, urls[name], "pub");
+      await draw(clean, urls[name], "pub", false);
+    }
     await draw(clean, urls.OPEN, "open", state === "on");
   }
   await draw(clean, urls.HOLD, "hold", "control");
