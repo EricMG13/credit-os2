@@ -308,6 +308,7 @@ same approved ZIP, digest and revision. In a new window, first repeat
 
 To go back, activate the previous recorded release from its retained archive.
 The updater starts that release on a copy of the databases before switching.
+Run **Find the active release** again before running the rollback block.
 
 ```powershell
 & $python -I -B $updater --home $install rollback
@@ -431,12 +432,12 @@ details that vary by failure.
 | `A release tree failed verification. Ask the maintainer to restore it.` | A release folder failed its check against the approved archive. A file may have been added, changed or removed. | Move files you saved there out of `releases` and retry. Otherwise give the message to the software maintainer. If you have a previous release and its approved archive, you can still try rollback. |
 | No previous release is recorded. Select an approved archive to apply. | The installation has no recorded rollback target. | To install another release, use the update steps with its approved ZIP. |
 | `This installation or release needs separate offline provisioning.` | The installed runtime, release or saved data needs a separate check. | Ask the software maintainer to check runtime compatibility and the data schema against the approved release. |
-| `The startup check failed. Ask the maintainer to check the release and stopped state.` | The release could not start on a copy of your data. A common cause is a different interpreter version or package set. | Check that `python-path.txt` points to managed Python 3.13.17 with the approved packages. If it does, give the message, revision and digest to the software maintainer. The updater omits the check's own output. |
+| `The startup check failed. Ask the maintainer to check the release and stopped state.` | The release could not start on a copy of your data or could not read the run records. A common cause of startup failure is a different interpreter version or package set. | Check that `python-path.txt` points to managed Python 3.13.17 with the approved packages. If it does, give the message, revision and digest to the software maintainer. The updater omits the check's own output. |
 | `The installation folder's path is too long. Use a shorter path.` | The release needs a shorter installation path. | Choose a shorter path for a first install. Ask the software maintainer before moving an existing installation. |
 | `Installation or state storage is redirected. Ask the maintainer.` | A required directory or lock failed the storage checks. Links, junctions, reparse points and short (8.3) paths can cause this. | Use plain local folders and full long paths. Check the workspace and accounts paths in `settings.json`. |
 | `State could not be classified. Ask the maintainer to inspect it before updating.` | The updater could not classify the run records or state files. | Keep the backups and files intact. Give the message to the software maintainer. |
 | `Unknown database or unsupported SQLite sidecar. Ask the maintainer before updating.` | A data folder holds a database or sidecar the updater cannot use, such as a copied database or a `-journal` file. | Leave it in place and give the message to the software maintainer. |
-| Update stopped ({error type}). Check the installation and try again. | Possible causes include a missing folder, a workspace path over 80 characters or on a network, or an accounts path outside your `LOCALAPPDATA`. | Check the folders and settings, then retry. If the error persists, give the full message to the software maintainer. |
+| Update stopped ({error type}). Check the installation and try again. | Possible causes include a missing folder, a folder under `releases` that the updater cannot read, a workspace path over 80 characters or on a network, or an accounts path outside your `LOCALAPPDATA`. | Check the folders and settings, then retry. If the error persists, give the full message to the software maintainer. |
 | **Settings** | | |
 | `Installation settings are missing or invalid. Restore the external settings.` | The settings file is missing or unreadable, or a field is invalid. | Restore `settings.json`. Check the JSON and folder paths. |
 | The managed interpreter is missing or invalid. Restore the interpreter configuration. | The launcher cannot use the configured interpreter path. | Restore the full path to the managed interpreter in `python-path.txt`. |

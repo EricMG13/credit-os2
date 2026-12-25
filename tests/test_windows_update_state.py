@@ -7,13 +7,15 @@ import sqlite3
 import tomllib
 from contextlib import closing
 from dataclasses import fields
+from inspect import formatannotation
 from pathlib import Path
-from typing import get_args
+from typing import get_args, get_type_hints
 
 import pytest
 
 from deploy_workflow.inbox import filing, runs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.run_expectations import Item
 from deploy_workflow.run_start import submissions
 from react_frontend import market
 from windows.ownership import LeaseRefused, locked
@@ -59,6 +61,15 @@ RECORD_FIELDS: dict[int, tuple[str, ...]] = {
         "retained_modules: tuple[str, ...]",
         "signal_authority_required: bool",
         "Status: ('queued', 'running', 'finished', 'failed', 'capped', 'rejected', 'interrupted')",
+        "Item.id: str",
+        "Item.scope: str",
+        "Item.outcome: str",
+        "Item.reason: str",
+        "Item.fix: str",
+        "Item.basis: str",
+        "Item.evidence: Literal['per method', 'observed offline', 'observed live']",
+        "Item.counted: bool",
+        "Item.inherited_from: list[str]",
     ),
 }
 
@@ -70,6 +81,10 @@ def test_run_record_fields_follow_the_declared_version() -> None:
     actual = (
         *(f"{field.name}: {field.type}" for field in fields(runs.Record)),
         f"Status: {get_args(runs.Status)}",
+        *(
+            f"Item.{name}: {formatannotation(hint)}"
+            for name, hint in get_type_hints(Item, include_extras=True).items()
+        ),
     )
     assert actual == RECORD_FIELDS.get(version), "raise run_records and add the fields"
 

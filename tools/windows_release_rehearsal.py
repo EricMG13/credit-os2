@@ -193,6 +193,11 @@ class Release:
     def apply_args(self) -> Command:
         return "apply", str(self.archive), self.digest, self.revision
 
+    def check_folders(self, root: Path) -> None:
+        expected = {parent.as_posix() for name in self.files for parent in Path(name).parents[:-1]}
+        actual = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_dir()}
+        require(actual == expected, "Release folders differ from the archive.")
+
 
 class Rehearsal:
     def __init__(self, evidence: Evidence, scratch: Path, home: Path) -> None:
@@ -376,10 +381,12 @@ class Rehearsal:
         require(pair["source_revision"] == release.revision, "Active revision differs.")
         require(pair["archive_sha256"] == release.digest, "Active archive digest differs.")
         require(tree(root) == release.files, "Active files differ from the archive.")
+        release.check_folders(root)
 
     def kept(self, release: Release) -> None:
         folder = self.home / "releases" / release.digest[:16]
         require(tree(folder) == release.files, "Retained release files differ from the archive.")
+        release.check_folders(folder)
 
     async def install(self, old: Release) -> str:
         self.workspace.mkdir()
@@ -455,10 +462,11 @@ class Rehearsal:
         command = (self.python, "-I", "-B", "-c", HISTORY, str(self.workspace), *args)
         return await self.run(*command, cwd=root, private=bool(args))
 
-    def identities(self) -> list[tuple[int, str, str]]:
+    def identities(self) -> list[tuple[object, ...]]:
+        # Ordinary sign-in leaves accounts unchanged. Invite redemption is a separate step.
         database = (self.accounts / "accounts.db").as_uri()
         with closing(sqlite3.connect(database + "?mode=ro", uri=True)) as db:
-            return list(db.execute("SELECT id, email, profile_type FROM accounts ORDER BY email"))
+            return list(db.execute("SELECT * FROM accounts ORDER BY email"))
 
     async def altered(self, old: Release, new: Release) -> None:
         _, archive, digest, revision = new.apply_args()

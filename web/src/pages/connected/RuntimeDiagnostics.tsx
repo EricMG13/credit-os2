@@ -163,7 +163,8 @@ export function RuntimeDiagnostics() {
       </dl>
       <p className="text-small text-text-small-strong">
         The table shows which packages were loaded when Credit OS started, packages with an issue
-        first. Installed, not loaded is normal: such a package loads when a task needs it.
+        first. Installed, not loaded is normal for rows with no issue. Those packages load when a
+        task needs them.
       </p>
       <DataTable {...packageTable} rows={packages} rowHeight={32} />
     </section>

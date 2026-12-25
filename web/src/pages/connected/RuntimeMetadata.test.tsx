@@ -140,11 +140,12 @@ it("shows startup package observations and combines maintenance actions", async 
   expect(screen.getByText("Tesseract is missing")).toBeVisible();
   expect(screen.getByText("Not available")).toBeVisible();
   const table = screen.getByRole("region", { name: "Packages at startup" });
-  expect(within(table).getAllByRole("row")[1]).toHaveTextContent("pypdfium2 (optional)");
+  expect((await within(table).findAllByRole("row"))[1]).toHaveTextContent("pypdfium2 (optional)");
   expect(
     screen.getByText(
       "The table shows which packages were loaded when Credit OS started, packages with an issue " +
-        "first. Installed, not loaded is normal: such a package loads when a task needs it.",
+        "first. Installed, not loaded is normal for rows with no issue. " +
+        "Those packages load when a task needs them.",
     ),
   ).toBeVisible();
   expect(
