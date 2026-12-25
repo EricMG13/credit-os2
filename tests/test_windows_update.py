@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -19,7 +19,7 @@ from zipfile import ZipFile
 import pytest
 from test_verify_react_windows import _build_release_web, _release_runtime
 
-from deploy_vii.runtime import release_archive as archives
+from deploy_vii.runtime import release_archive as ra
 from deploy_vii.runtime.release_archive import VerifiedRelease, _sha, verify_archive, verify_staged
 from deploy_workflow.accounts import store
 from deploy_workflow.inbox import runs
@@ -27,9 +27,9 @@ from deploy_workflow.inbox.layout import MAX_ROOT, ensure_layout
 from tools import package_react_windows as packager
 from windows import bootstrap
 from windows.ownership import locked
-from windows.update import _ENTRY, Request, _pair, _publish
+from windows.update import _ENTRY, Request, _extract, _pair, _promote, _publish
 
-_TIMEOUT = 120
+_TIMEOUT = 300 if sys.platform == "win32" else 120
 _CMD = "Start Credit OS.cmd"
 _FRONT = "web/dist/front.html"
 _TITLE = b"<title>Credit OS"
@@ -70,12 +70,8 @@ type Releases = tuple[Request, Request, Path]
 def _installed_native(name: str) -> dict[str, str]:
     files = distribution(name).files
     assert files, f"missing installed file inventory for {name}"
-    hashes = {}
-    for file in files:
-        if file.suffix.lower() in {".dll", ".pyd"}:
-            with Path(str(file.locate())).open("rb") as source:
-                hashes[file.as_posix()] = hashlib.file_digest(source, "sha256").hexdigest()
-    return hashes
+    native = (file for file in files if file.suffix.lower() in {".dll", ".pyd"})
+    return {file.as_posix(): _sha(Path(str(file.locate())).read_bytes()) for file in native}
 
 
 def _build_update_web(root: Path) -> None:
@@ -88,7 +84,7 @@ def _build_update_web(root: Path) -> None:
 @pytest.fixture(scope="module")
 def releases(tmp_path_factory: pytest.TempPathFactory) -> Releases:
     out = tmp_path_factory.mktemp("releases")
-    clone = out / "git"
+    clone, runner, runtime = (out / name for name in ("git", "runner", "runtime-manifest.json"))
     git = packager.git
     git(packager.PROJECT, "clone", "--shared", "--no-checkout", str(packager.PROJECT), str(clone))
     first = git(clone, "rev-parse", "HEAD").decode("ascii").strip()
@@ -101,7 +97,6 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Releases:
     git(clone, "add", "--", "web/front.html", _PROMPT)
     git(clone, *identity, "-c", "commit.gpgsign=false", "commit", "-m", "Update fixture B")
     second = git(clone, "rev-parse", "HEAD").decode("ascii").strip()
-    runtime = out / "runtime-manifest.json"
     native = _installed_native if sys.platform == "win32" else None
     runtime.write_bytes(_release_runtime(clone, first, native=native).to_json().encode("ascii"))
     with pytest.MonkeyPatch.context() as patch:
@@ -110,7 +105,6 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Releases:
             Request(path, packager.package(clone, rev, path, runtime), rev)
             for path, rev in ((out / "a.zip", first), (out / "b.zip", second))
         )
-    runner = out / "runner"
     with ZipFile(a.archive) as archive:
         longest = max(len(name.encode("utf-16-le")) // 2 for name in archive.namelist())
         assert MAX_ROOT - len("/.check/w") + len("/releases/") + 16 + 1 + longest <= 259
@@ -121,9 +115,8 @@ def releases(tmp_path_factory: pytest.TempPathFactory) -> Releases:
 @pytest.fixture
 def home(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     with TemporaryDirectory(prefix="S5 é ") as temp:
-        base = Path(temp).resolve()
-        monkeypatch.setenv("LOCALAPPDATA", str(base))
-        install = base / "home"
+        install = Path(temp).resolve() / "home"
+        monkeypatch.setenv("LOCALAPPDATA", str(install.parent))
         workspace, accounts = install / "w", install / "a"
         _record(workspace, "finished")
         with closing(store.open_db(accounts)) as db:
@@ -146,8 +139,7 @@ def _record(workspace: Path, status: runs.Status) -> None:
 
 def _seed(home: Path, request: Request) -> VerifiedRelease:
     receipt = verify_archive(request.archive, request.digest, request.revision)
-    pair = _pair(receipt)
-    tree = home / "releases" / str(pair["release_folder"])
+    tree = home / "releases" / request.digest[:16]
     with ZipFile(request.archive) as bundle:
         bundle.extractall(tree)
     verify_staged(tree, receipt)
@@ -156,21 +148,19 @@ def _seed(home: Path, request: Request) -> VerifiedRelease:
     shutil.copyfile(request.archive, archives / f"{request.digest}.zip")
     for name in ("bootstrap.py", _CMD):
         shutil.copyfile(tree / "windows" / name, home / name)
-    _publish(home, pair)
+    _publish(home, _pair(receipt))
     return receipt
 
 
 def _state(home: Path) -> dict[Path, bytes]:
-    files = [home / "settings.json", home / "python-path.txt"]
-    files.extend(p for folder in ("w", "a") for p in (home / folder).rglob("*") if p.is_file())
-    return {path: path.read_bytes() for path in files}
+    files = (p for folder in ("w", "a") for p in (home / folder).rglob("*") if p.is_file())
+    return {p: p.read_bytes() for p in (home / "settings.json", home / "python-path.txt", *files)}
 
 
 def _args(home: Path, request: Request | None) -> list[str]:
-    prefix = ["--home", str(home)]
     if request is None:
-        return [*prefix, "rollback"]
-    return [*prefix, "apply", str(request.archive), request.digest, request.revision]
+        return ["--home", str(home), "rollback"]
+    return ["--home", str(home), "apply", str(request.archive), request.digest, request.revision]
 
 
 def _run(home: Path, request: Request | None, script: Path) -> subprocess.CompletedProcess[bytes]:
@@ -193,30 +183,42 @@ def _refused(home: Path, req: Request, script: Path, message: bytes) -> None:
 @pytest.mark.parametrize("fault", ["asset", "missing", "exe", "mixed", "digest", "launcher"])
 def test_bad_archive(home: Path, releases: Releases, fault: str) -> None:
     a, b, script = releases
-    receipt = _seed(home, a)
-    before = _state(home)
+    receipt, before = _seed(home, a), _state(home)
     names = {"asset": _FRONT, "mixed": _ENTRY, "launcher": f"windows/{_CMD}"}
-    req = Request(b.archive, a.digest, b.revision)
-    message = b"failed verification"
+    req, message = Request(b.archive, a.digest, b.revision), b"failed verification"
     if fault != "digest":
         bad = home / "bad.zip"
         with ZipFile(b.archive) as source, ZipFile(bad, "w") as dest:
-            manifests = {archives.RELEASE_MANIFEST, archives.RUNTIME_MANIFEST}
-            omitted = {"missing": {_FRONT}, "launcher": manifests}
+            omitted = {"missing": {_FRONT}, "launcher": {ra.RELEASE_MANIFEST, ra.RUNTIME_MANIFEST}}
             for name in sorted(set(source.namelist()) - omitted.get(fault, set())):
                 extra = b"\n" if name == names.get(fault) else b""
                 dest.writestr(name, source.read(name) + extra)
             if fault == "exe":
                 dest.writestr("unexpected.exe", b"MZ")
         if fault == "launcher":
-            packager.add_release_metadata(
-                bad, script.parents[1] / archives.RUNTIME_MANIFEST, b.revision
-            )
+            packager.add_release_metadata(bad, script.parents[1] / ra.RUNTIME_MANIFEST, b.revision)
             message = b"separate offline provisioning"
         req = Request(bad, _sha(bad.read_bytes()), b.revision)
     _refused(home, req, script, message)
     verify_staged(_active(home, a), receipt)
     assert _state(home) == before
+
+
+def test_promote_repairs(home: Path, releases: Releases, monkeypatch: pytest.MonkeyPatch) -> None:
+    a, synced = releases[0], set[int]()
+    receipt = _seed(home, a)
+    root, kept = home / "releases" / a.digest[:16], home / f"releases/.archives/{a.digest}.zip"
+    (root / _FRONT).unlink()
+    kept.write_bytes(bytes(kept.stat().st_size))
+
+    def record_sync(fd: int) -> None:
+        synced.add(os.fstat(fd).st_ino)
+
+    monkeypatch.setattr(os, "fsync", record_sync)
+    assert _promote(home, _extract(home, a, receipt, home), receipt) == root
+    verify_staged(root, receipt)
+    assert verify_archive(kept, a.digest, a.revision) == receipt
+    assert {p.stat().st_ino for p in (kept, *root.rglob("*")) if p.is_file()} <= synced
 
 
 def test_first_refusals_and_busy(home: Path, releases: Releases) -> None:
@@ -236,15 +238,16 @@ def test_first_refusals_and_busy(home: Path, releases: Releases) -> None:
         with locked(home / ".leases" / name, "test owner", create=True):
             _refused(home, b, script, message)
     slot, check, other = (home / name for name in (".s5-stale", ".check", ".s5-other"))
-    for folder in (slot, check, other):
-        folder.mkdir()
+    other.mkdir()
     for folder in (slot, check):
+        folder.mkdir()
         (folder / ".owner").write_bytes(b"Credit OS S5 staging\n")
     _record(home / "w", "queued")
     _refused(home, b, script, b"Work is queued")
     assert not slot.exists() and not check.exists() and other.is_dir()
     check.mkdir()
     (check / ".owner").write_bytes(b"Credit OS S5 staging")
+    (home / "releases" / a.digest[:16] / _FRONT).unlink()
     _refused(home, b, script, b"Work is queued")
     assert not check.exists()
     _active(home, a)
@@ -257,10 +260,9 @@ def test_first_refusals_and_busy(home: Path, releases: Releases) -> None:
 def test_interrupted_marker(home: Path, releases: Releases) -> None:
     old, new = (_pair(verify_archive(r.archive, r.digest, r.revision)) for r in releases[:2])
     final = new | {"previous": old}
-    states = ((old, old), (final | {"pending": old}, old), (old, old), (final, final))
-    for marker, expected in states:
-        _publish(home, marker)
-        assert bootstrap.read_pair(home) == expected
+    for pair, active in ((old, old), (final | {"pending": old}, old), (old, old), (final, final)):
+        _publish(home, pair)
+        assert bootstrap.read_pair(home) == active
 
 
 @contextmanager
@@ -315,8 +317,7 @@ def test_first_apply_repeat_and_rollback(home: Path, releases: Releases) -> None
     a, b, script = releases
     before = _state(home)
     assert _run(home, a, script).returncode == 0
-    root = _active(home, a)
-    shortcut = (home / _CMD).read_bytes()
+    root, shortcut = _active(home, a), (home / _CMD).read_bytes()
     assert b"\r\n" in shortcut and shortcut == (root / "windows" / _CMD).read_bytes()
     with _paused(home, b, script, "pending") as (process, resume):
         (slot,) = home.glob(".s5-*")
@@ -331,6 +332,8 @@ def test_first_apply_repeat_and_rollback(home: Path, releases: Releases) -> None
     assert _run(home, b, script).stdout.strip() == b"Already active."
     assert not slot.exists() and marker.read_bytes() == saved and _state(home) == before
     assert _TITLE + b" B</title>" in (root / _FRONT).read_bytes()
+    (root / _FRONT).unlink()
+    _refused(home, b, script, b"failed verification")
     assert _run(home, None, script).returncode == 0
     assert _TITLE + b"</title>" in (_active(home, a) / _FRONT).read_bytes()
     assert (home / _CMD).read_bytes() == shortcut

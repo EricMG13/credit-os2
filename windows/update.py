@@ -80,42 +80,37 @@ def _verify_tree(root: Path, receipt: VerifiedRelease) -> None:
 
 def _retained(home: Path, pair: dict[str, object]) -> Request:
     digest = cast(str, pair["archive_sha256"])
-    archive = home / "releases" / ".archives" / f"{digest}.zip"
-    directory(archive.parent)
+    archive = directory(home / "releases" / ".archives") / f"{digest}.zip"
     return Request(archive, digest, cast(str, pair["source_revision"]))
 
 
 def _same_launchers(left: Path, right: Path, *, partial: bool = False) -> bool:
     for name in _LAUNCHERS:
-        path = left / name
+        path, other = left / name, right / name
         if partial and not os.path.lexists(path):
             continue
-        other = right / name
         if not path.is_file(follow_symlinks=False) or path.read_bytes() != other.read_bytes():
             return False
     return True
 
 
-def _installed(home: Path, current: dict[str, object]) -> None:
+def _installed(home: Path, current: dict[str, object]) -> dict[str, object]:
     bootstrap._interpreter(home, current)
-    root = home / "releases" / cast(str, current["release_folder"])
     receipt = _verified(_retained(home, current))
-    _verify_tree(root, receipt)
+    digests = {name: digest for name, _, digest in receipt.inventory}
     if (
         receipt.runtime_identity != current["runtime_identity"]
         or not _same_launchers(home, _HERE)
-        or not _same_launchers(root / "windows", home)
+        or any(_sha((home / n).read_bytes()) != digests.get(f"windows/{n}") for n in _LAUNCHERS)
     ):
         raise UpdateRefused(_PROVISION)
+    return current
 
 
 def _current(home: Path) -> dict[str, object] | None:
     if os.path.lexists(home / _MARKER):
-        current = bootstrap.read_pair(home)
-        _installed(home, current)
-        return current
-    releases = home / "releases"
-    if os.path.lexists(releases):
+        return _installed(home, bootstrap.read_pair(home))
+    if os.path.lexists(releases := home / "releases"):
         for path in directory(releases).iterdir():
             if not re.fullmatch(r"\.archives|[0-9a-f]{16}", path.name):
                 raise UpdateRefused(_PROVISION)
@@ -178,28 +173,27 @@ def _extract(home: Path, request: Request, receipt: VerifiedRelease, launchers: 
         for name in _LAUNCHERS:
             if bundle.read(f"windows/{name}") != (launchers / name).read_bytes():
                 raise UpdateRefused(_PROVISION)
-        slot = Path(mkdtemp(prefix=".s5-", dir=home))
-        (slot / ".owner").write_bytes(_OWNED)
-        (slot / "release.zip").write_bytes(data)
-        tree = slot / "tree"
+        tree = Path(mkdtemp(prefix=".s5-", dir=home)) / "tree"
+        (tree.parent / ".owner").write_bytes(_OWNED)
+        (tree.parent / "release.zip").write_bytes(data)
         bundle.extractall(tree)
     _verify_tree(tree, receipt)
     return tree
 
 
 def _promote(home: Path, tree: Path, receipt: VerifiedRelease) -> Path:
+    for path in (tree.parent / "release.zip", *(tree / name for name, _, _ in receipt.inventory)):
+        with path.open("r+b") as handle:
+            os.fsync(handle.fileno())
     releases = home / "releases"
     releases.mkdir(exist_ok=True)
-    destination = directory(releases) / receipt.archive_sha256[:16]
-    if not os.path.lexists(destination):
-        platform_io.replace(tree, destination)
+    if os.path.lexists(destination := directory(releases) / receipt.archive_sha256[:16]):
+        platform_io.replace(directory(destination), tree.parent / "replaced")
+    platform_io.replace(tree, destination)
     archive = releases / ".archives" / f"{receipt.archive_sha256}.zip"
     archive.parent.mkdir(exist_ok=True)
     directory(archive.parent)
-    if os.path.lexists(archive):
-        _verified(Request(archive, receipt.archive_sha256, receipt.revision))
-    else:
-        platform_io.replace(tree.parent / "release.zip", archive)
+    platform_io.replace(tree.parent / "release.zip", archive)
     platform_io.fsync_directory(archive.parent)
     platform_io.fsync_directory(releases)
     return destination
@@ -250,9 +244,8 @@ def _activate(
     settings: dict[str, object],
     current: dict[str, object] | None,
 ) -> str:
-    pair = _pair(receipt)
+    pair, check = _pair(receipt), home / _CHECK_FOLDER
     bootstrap._interpreter(home, pair)
-    check = home / _CHECK_FOLDER
     tree = _extract(home, request, receipt, _HERE if current is None else home)
     _probe(tree, check, pair, settings)
     _discard(check)
@@ -260,9 +253,11 @@ def _activate(
     _verify_tree(root, receipt)
     if current is None:
         for name in _LAUNCHERS:
-            staged = tree.parent / name
-            shutil.copyfile(root / "windows" / name, staged)
-            platform_io.replace(staged, home / name)
+            with open(shutil.copyfile(root / "windows" / name, tree.parent / name), "r+b") as copy:
+                if copy.read() != (root / "windows" / name).read_bytes():
+                    raise UpdateRefused(_PROVISION)
+                os.fsync(copy.fileno())
+            platform_io.replace(tree.parent / name, home / name)
     else:
         pair["previous"] = {key: value for key, value in current.items() if key != "previous"}
         _publish(home, pair | {"pending": current})
@@ -312,14 +307,17 @@ def apply(home: Path, request: Request | None) -> str:
             root = home / "releases" / receipt.archive_sha256[:16]
             if len(str(root).encode("utf-16-le", "surrogatepass")) // 2 + 1 + longest > 259:
                 raise UpdateRefused(_PATH_TOO_LONG)
-            names = {name for name, _, _ in receipt.inventory}
             needed = {_ENTRY, "windows/ownership.py", *(f"windows/{name}" for name in _LAUNCHERS)}
-            if not needed <= names:
+            if not needed <= {name for name, _, _ in receipt.inventory}:
                 raise UpdateRefused(_PROVISION)
-            if current is not None and receipt.runtime_identity != current["runtime_identity"]:
-                raise UpdateRefused(_PROVISION)
-            if current is not None and receipt.archive_sha256 == current["archive_sha256"]:
-                return "Already active."
+            if current is not None:
+                if receipt.runtime_identity != current["runtime_identity"]:
+                    raise UpdateRefused(_PROVISION)
+                if receipt.archive_sha256 == current["archive_sha256"]:
+                    _verify_tree(home / "releases" / cast(str, current["release_folder"]), receipt)
+                    return "Already active."
+                if root == root.with_name(cast(str, current["release_folder"])):
+                    raise UpdateRefused(_PROVISION)
             return _activate(home, request, receipt, settings, current)
 
 
@@ -335,9 +333,7 @@ def main() -> int:
     args = parser.parse_args()
     if not (sys.flags.isolated and sys.dont_write_bytecode):
         parser.exit(2, "Run the updater with the managed interpreter and -I -B.\n")
-    request = (
-        Request(args.archive, args.sha256, args.revision) if args.operation == "apply" else None
-    )
+    request = Request(args.archive, args.sha256, args.revision) if "archive" in args else None
     refusals = (UpdateRefused, LeaseRefused, update_state.StateRefused, bootstrap.StartRefused)
     try:
         print(apply(Path(os.path.abspath(args.home)), request))
