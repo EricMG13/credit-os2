@@ -108,55 +108,64 @@ Set-Content -LiteralPath "$install\python-path.txt" -Value $python -Encoding UTF
 ### Check the approved ZIP
 
 Enter the ZIP path and the digest and full revision from the approval
-channel. Check the digest before opening the ZIP. Keep the ZIP and the
-approval details for later use.
+channel. Copying the ZIP to your own temporary folder keeps changes to the
+delivered ZIP from affecting what you extract or apply. Keep the delivered
+ZIP and approval details for later use. You can delete the temporary ZIP
+at `$archive` after apply succeeds.
 
 ```powershell
 . {
-    $archive = (Resolve-Path -LiteralPath (Read-Host 'Approved ZIP file').Trim().Trim('"') `
+    $archive = $null
+    $stage = $null
+    $sourceArchive = (Resolve-Path -LiteralPath (Read-Host 'Approved ZIP file').Trim().Trim('"') `
         -ErrorAction Stop).Path
     $digest = (Read-Host 'Independently approved SHA-256').Trim().ToLowerInvariant()
     $revision = (Read-Host 'Independently approved full revision').Trim().ToLowerInvariant()
-    $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    $archiveCopy = Join-Path $env:TEMP "$([guid]::NewGuid().ToString('N')).zip" -ErrorAction Stop
+    Copy-Item -LiteralPath $sourceArchive -Destination $archiveCopy -ErrorAction Stop
+    $archiveHash = (Get-FileHash -LiteralPath $archiveCopy -Algorithm SHA256 -ErrorAction Stop).Hash
+    $archiveHash = ([string]$archiveHash).ToLowerInvariant()
     if ($digest -cnotmatch '^[0-9a-f]{64}$' -or $digest -cne $archiveHash -or
         $revision -cnotmatch '^[0-9a-f]{40}$') {
         throw 'Check the approved digest and full revision before continuing.'
     }
+    $archive = $archiveCopy
 }
 ```
 
 ### Extract and apply
 
-Extract the approved ZIP to a short temporary path and note the folder
+Extract the verified copy to a short temporary path and note the folder
 it prints.
 
 ```powershell
-$stage = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N').Substring(0, 8))
-Expand-Archive -LiteralPath $archive -DestinationPath $stage -ErrorAction Stop
-"Extraction folder: $stage"
+. {
+    if (-not $archive) { throw 'Complete the approved ZIP check in this window first.' }
+    $stage = $null
+    $stagePath = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N').Substring(0, 8)) -ErrorAction Stop
+    Expand-Archive -LiteralPath $archive -DestinationPath $stagePath -ErrorAction Stop
+    $stage = $stagePath
+    "Extraction folder: $stage"
+}
 ```
 
 Run the extracted updater to verify the archive and activate the release.
 
 ```powershell
-& $python -I -B "$stage\windows\update.py" --home $install apply $archive $digest $revision
-if ($LASTEXITCODE -ne 0) { throw 'Apply was refused. Read the updater output.' }
+. {
+    if (-not $archive) { throw 'Complete the approved ZIP check in this window first.' }
+    if (-not $stage) { throw 'Extract the approved ZIP in this window before continuing.' }
+    & $python -I -B "$stage\windows\update.py" --home $install apply $archive $digest $revision
+    if ($LASTEXITCODE -ne 0) { throw 'Apply was refused. Read the updater output.' }
+}
 ```
 
 ### Resume an interrupted first install
 
-Keep the extraction. In the same window, rerun the apply block under
-**Extract and apply**. In a new window, run **Read the installation
-settings**, repeat **Check the approved ZIP**, and restore `$stage` below.
-Then rerun the apply block. If the extraction is gone, repeat the
-extraction block in **Extract and apply** before applying.
-
-```powershell
-. {
-    $stage = (Resolve-Path -LiteralPath (Read-Host 'Extraction folder').Trim().Trim('"') `
-        -ErrorAction Stop).Path
-}
-```
+In the same window, rerun the apply block under **Extract and apply**.
+If the extraction is gone, rerun the extraction block first. In a new
+window, run **Read the installation settings** and **Check the approved ZIP**,
+then run both blocks under **Extract and apply**.
 
 ### Create an Admin and sign in
 
@@ -245,8 +254,11 @@ same approved ZIP, digest and revision. In a new window, first repeat
 **Check the approved ZIP**.
 
 ```powershell
-& $python -I -B $updater --home $install apply $archive $digest $revision
-if ($LASTEXITCODE -ne 0) { throw 'Apply was refused. Read the updater output.' }
+. {
+    if (-not $archive) { throw 'Complete the approved ZIP check in this window first.' }
+    & $python -I -B $updater --home $install apply $archive $digest $revision
+    if ($LASTEXITCODE -ne 0) { throw 'Apply was refused. Read the updater output.' }
+}
 ```
 
 To go back, activate the previous recorded release from its retained archive.
