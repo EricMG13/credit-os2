@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — The Saved views focus test no longer fails by chance (#1398, one web test)
+
+- **Cause.** `react-aria` 3.53.1 blurs and refocuses a dialog 500 ms after it opens (a VoiceOver workaround). In this test the refocus takes one animation frame, and the last check of "D1587 returns focus to Delete after Cancel while busy" looked once, so it failed when it landed in that frame. The app is right.
+- **Proof on the old test.** Forcing that step just before the check [fails it](https://github.com/EricMG13/credit-os2/actions/runs/51792430108). Of 80 runs that reach the check 6 ms apart, 5 fail with the CI error, and 3 in [a second series](https://github.com/EricMG13/credit-os2/actions/runs/51793255398); with the step held back, none does.
+- **Proof on the fix** at `65362ad85`. The check now waits for focus to return. The forced case and all 80 timed runs [pass](https://github.com/EricMG13/credit-os2/actions/runs/51793025224), and it still fails when the app is changed so that Delete takes the focus.
+- **Review.** Codex (`gpt-6.2-sol`, xhigh): approved, no findings.
+- `task=saved-views-focus agent=mx-scaffold route=claude/claude-sonnet-5-5/low/default fix-rounds=0 gates-first-pass=y`
+- **Not verified:** no browser run, because no app code changes. The open D1587 point on focus after a failed delete in Chrome is untouched.
+
 ## 2026-12-25 — The AK-DG9 cost check no longer fails on a random hash (#1397, one answer-key test)
 
 - **Cause.** The resume reply ends with a SHA-256 approval digest that changes on every run. About 1.5% of them contain `999`, the figure `test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text` looks for. The owner approved this answer-key edit.
@@ -967,27 +976,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Gates:** lint, typecheck, quality gate (no Python changed) and `tests/test_repo_rules.py` exit 0. Named web tests: 91 of 92 passed. `ql-F-WCV-040` ran out of time waiting for a page in the parallel run, as it does on `main` `20f9173ad`; alone it passed twice (5 of 5).
 - **Ledger:** task=RV-N agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
 - **Not verified:** the desk's real workbook; the full web suite (CI).
-
-## 2026-12-13 — /dev routing v2: S2 Gemini reviewer stack (#632 `e1244231e`, #633 `fd42ae798`, #639 `60ba1a784`)
-
-- **Scope:** `tools/dev_dispatch.py`, `tools/dev_ledger.py` and their tests. Covers Gemini (`agy`) reviewer admission and the usage proof, the launch running outside every checkout, process-group cleanup, and the ledger's overrun refusal. The stack was split three ways because of the 800-line cap (D755).
-- **Reviews:**
-  - Pre-merge triad on round 3: Fable PASS and Neon PASS. Astra FAIL, with one Medium: killpg after an auto-reap when SIGCHLD is ignored.
-  - `/code-review` (high) found 2 Medium and 5 nits, all fixed in #639. Astra's re-check of that change passed.
-  - `/security-review` (`mx-adversary`) found nothing High or Medium at confidence 8 or above.
-  - Rulings: D747 (finding F withdrawn), R-2 and D753 (no worktree listing or post-run status check; `_check_candidate` is the post-run check).
-- **Gates:**
-  - #633 (`3c933a18`) and #639 (`51220534`) were updated from `main` by merge commits, and their gates re-ran there: pytest (dispatch, ledger and route) passed 291 and 297, and `quality_gate.py` with and without `--checks security` found 0.
-  - #632 merged at its reviewed head `bcbe9285` without that update. Its base was `4c94c372`, and `main` had gained only #630 (web) and #634 (VERIFICATION.md). Its gates ran on `bcbe9285`, not on the merge result.
-  - Every Fable and Astra probe exits 0.
-  - CI on #639 had one flaky web shard, which passed on re-run.
-- **Ledger:** these coordinator lines replace the cloud session's lines in the #632 and #633 bodies (S2.2 and S2.3, written before rounds 2–4). Fix rounds are above 2. Round 3 was owner-directed (D732) and round 4 owner-authorised (D753).
-  - task=S2.632 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
-  - task=S2.633 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
-  - task=S2.s2d agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=4 gates-first-pass=n
-- **Not verified:**
-  - The real agy CLI: the envelope shape, whether `model` is ever emitted, and what `--mode plan --sandbox` enforces.
-  - killpg and EPERM behaviour on Linux.
-  - A real SIGCHLD=SIG_IGN review run.
-  - The slow and live suites.
-  - Lows parked for the end batch.
