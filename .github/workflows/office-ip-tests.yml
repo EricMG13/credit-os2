@@ -1,0 +1,19 @@
+name: Office IP address tests
+on:
+  push: { branches: ["ci/office-ip-tests-*"] }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "0.12.5" }
+      - run: uv sync --locked --group dev --extra work-pc
+      - run: uv run --locked pytest -q tests/test_office_proxy_origin.py tests/test_auth_startup.py tests/test_passcode_cutover.py tests/test_passcode_routes.py tests/test_http_base.py tests/test_windows_release_guide.py
+      - if: always()
+        run: uv run --locked python tools/quality_gate.py --base 818037c1131e02af9316ef2d666ba2a5eb21d516
+      - if: always()
+        run: uv run --locked python tools/quality_gate.py --checks security --base 818037c1131e02af9316ef2d666ba2a5eb21d516
