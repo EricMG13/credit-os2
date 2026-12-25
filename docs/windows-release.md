@@ -14,11 +14,14 @@ folder outside the workspace and inside your own `LOCALAPPDATA`. Its
 parent must already exist. Anyone running a separate service needs their
 own installation. Colleagues using the shared host only need its address.
 
-For shared access, arrange HTTPS in front of the service with a certificate
-colleagues' browsers trust for the address. Set `CREDIT_OS_HTTPS_ORIGIN` in
-the host's launch environment to the address colleagues open. The host
-uses that same address. Use a dedicated hostname or IPv4 address, such as
-`https://10.20.30.40` or `https://10.20.30.40:8443`. Omit the port for 443.
+For shared access, arrange an HTTPS front on the host with a certificate
+colleagues' browsers trust for the address. It must pass the browser's
+`Host` header, including any port, and any `Origin` header unchanged.
+Set `CREDIT_OS_HTTPS_ORIGIN` in the host's launch environment to the
+address colleagues open. The host uses that same address. Use a dedicated
+hostname or IPv4 address, such as
+`https://10.20.30.40` or `https://10.20.30.40:8443`. Only the IPv4 form
+accepts an explicit port. Omit the port for 443.
 Browsers send the session cookie to every HTTPS port on that host, so
 colleagues should have no other HTTPS service at that address. Leave the
 setting unset for use on the host alone.
@@ -462,7 +465,7 @@ details that vary by failure.
 | `Credit OS could not start. See credit-os-start.log in your temporary folder for details.` | The launcher could not start Credit OS or Python stopped unexpectedly. | Keep the start log if present and give it to the software maintainer. |
 | `Copilot could not be verified. Offline review is available without Submit.` | The enabled startup check found no verified Copilot choices. Review stays available. | Check the runtime path, authentication for this Windows account and the network. Restart Credit OS and check the start log if needed. |
 | Offline preflight refused {capability}. Restore the verified runtime. | An interpreter, package or SQLite check failed before startup. | Restore the managed interpreter and approved packages. Give the full message to the software maintainer if it recurs. |
-| `this address is not the one the service was started on` | The service refused the address with HTTP 403. | For shared access, use the HTTPS address set in `CREDIT_OS_HTTPS_ORIGIN` on the host and on colleague PCs. For use on the host alone, leave the variable unset and use the configured localhost URL. If you change the setting, stop Credit OS and start again from a fresh window. |
+| `this address is not the one the service was started on` | The request failed the `Host` check (HTTP 403). If the correct address is already open, the HTTPS front may have changed `Host` or its port. | For shared access, open the HTTPS address from `CREDIT_OS_HTTPS_ORIGIN` on both the host and colleague PCs. Check that the HTTPS front passes `Host` and `Origin` unchanged. For use on the host alone, leave the variable unset and use the configured localhost URL. If you change the setting, stop Credit OS and start again from a fresh window. |
 | **Updater** | | |
 | `Credit OS or a run is still open. Let the run finish, then close Credit OS.` | A process still holds the installation. | Let the run finish, close Credit OS and retry. |
 | `An update is in progress. Try again when it exits.` | Another updater holds the installation. | Wait for it to exit, then retry. |
