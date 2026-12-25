@@ -25,14 +25,16 @@ maintainer supplies an approved wheelhouse for that list. Record the
 lowercase SHA-256 digest printed for `requirements.txt`.
 
 ```powershell
-$revision = git rev-parse HEAD
-if ($LASTEXITCODE -ne 0) { throw 'Could not read the source revision.' }
-$global:LASTEXITCODE = $null
-cmd.exe --% /d /c uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt"
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not write the runtime requirements.'
-} else {
-    (Get-FileHash -LiteralPath 'requirements.txt' -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+. {
+    $revision = git rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the source revision.' }
+    $global:LASTEXITCODE = $null
+    cmd.exe --% /d /c uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt"
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not write the runtime requirements.'
+    } else {
+        (Get-FileHash -LiteralPath 'requirements.txt' -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    }
 }
 ```
 
@@ -103,7 +105,8 @@ If the folder exists, use a different unused name in the block.
     $requirementsCopy = Join-Path $env:TEMP "$([guid]::NewGuid().ToString('N')).txt" -ErrorAction Stop
     try {
         Copy-Item -LiteralPath $requirements -Destination $requirementsCopy -ErrorAction Stop
-        $requirementsHash = (Get-FileHash -LiteralPath $requirementsCopy -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        $requirementsHash = (Get-FileHash -LiteralPath $requirementsCopy -Algorithm SHA256 -ErrorAction Stop).Hash
+        $requirementsHash = ([string]$requirementsHash).ToLowerInvariant()
         if ($requirementsDigest -cnotmatch '^[0-9a-f]{64}$' -or $requirementsDigest -cne $requirementsHash) {
             throw 'Check the approved requirements file and its SHA-256 digest before continuing.'
         }
@@ -116,10 +119,10 @@ If the folder exists, use a different unused name in the block.
         uv --no-config pip install --python "$managed\Scripts\python.exe" --offline --no-index --no-deps `
             --link-mode copy --require-hashes --find-links $wheelhouse -r $requirementsCopy
         if ($LASTEXITCODE -ne 0) { throw 'Could not install the approved packages.' }
+        "$managed\Scripts\python.exe"
     } finally {
         Remove-Item -LiteralPath $requirementsCopy -Force -ErrorAction SilentlyContinue
     }
-    "$managed\Scripts\python.exe"
 }
 ```
 
@@ -406,8 +409,8 @@ for `--root` and `--accounts-dir`. If the accounts option is absent,
 check `CREDIT_OS_ACCOUNTS_DIR` in the old launch environment. Remove
 `CREDIT_OS_HTTPS_ORIGIN` from **User variables** in **Edit environment
 variables for your account** and from **System variables** if set there
-(administrator rights required for system changes). Then use a fresh
-window to start Credit OS.
+(administrator rights required for system changes). The change takes
+effect in windows opened afterwards.
 
 Finish work and stop the old service, then back up both data folders in
 full. Remove or rename the old copy's shortcuts and saved launch command

@@ -75,11 +75,12 @@ def test_approved_digest_is_lowercase_at_build_and_apply() -> None:
     assert re.search(r"(?m)^\s*\$digest = .*\.ToLowerInvariant\(\)$", approval)
     assert "$digest -cnotmatch '^[0-9a-f]{64}$'" in approval
     assert "$digest -cne $archiveHash" in approval
+    assert requirements.startswith(". {\n")
     assert re.search(
-        r"(?m)^if \(\$LASTEXITCODE -ne 0\) \{\n"
-        r"    throw 'Could not write the runtime requirements\.'\n"
-        r"\} else \{\n"
-        r"    \(Get-FileHash -LiteralPath 'requirements\.txt' .*\.Hash\.ToLowerInvariant\(\)$",
+        r"(?m)^    if \(\$LASTEXITCODE -ne 0\) \{\n"
+        r"        throw 'Could not write the runtime requirements\.'\n"
+        r"    \} else \{\n"
+        r"        \(Get-FileHash -LiteralPath 'requirements\.txt' .*\.Hash\.ToLowerInvariant\(\)$",
         requirements,
     )
 
@@ -91,10 +92,12 @@ def test_offline_setup_checks_requirements_before_installing() -> None:
     assert (
         offline.index("Copy-Item -LiteralPath $requirements -Destination $requirementsCopy")
         < offline.index("Get-FileHash -LiteralPath $requirementsCopy -Algorithm SHA256")
-        < offline.index("$requirementsDigest -cne $requirementsHash")
+        < offline.index("$requirementsDigest -cne $requirementsHash) {\n            throw '")
         < offline.index("& $base -I -B -m venv --without-pip $managed")
         < offline.index("uv --no-config pip install")
         < offline.index("-r $requirementsCopy")
+        < offline.index("if ($LASTEXITCODE -ne 0) { throw 'Could not install")
+        < offline.index('\n        "$managed\\Scripts\\python.exe"\n    } finally {')
     )
 
 
