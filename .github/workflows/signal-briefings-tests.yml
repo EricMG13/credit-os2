@@ -1,0 +1,21 @@
+name: Signal page-size test on the base
+on:
+  push: { branches: ["ci/signal-briefings-tests-*"] }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: { ref: ["818037c1131e02af9316ef2d666ba2a5eb21d516", "5c43090c0a7650c595e988071b0e84aa654a427e"] }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, ref: "${{ matrix.ref }}" }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "0.12.5" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - run: npm --prefix web ci
+      - run: uv sync --locked --group dev --extra work-pc
+      - run: uv run --locked pytest -q tests/test_signal_formats.py -k worst_store_with_issuers
