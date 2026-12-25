@@ -11,7 +11,22 @@ The installation path can be at most 71 characters and must be outside
 both the workspace and accounts folders. The resolved workspace path can
 be at most 80 characters and must be on a local disk. Put the accounts
 folder outside the workspace and inside your own `LOCALAPPDATA`. Its
-parent must already exist. A second person needs their own installation.
+parent must already exist. Anyone running a separate service needs their
+own installation. Colleagues using the shared host only need its address.
+
+For shared access, arrange an HTTPS front on the host with a certificate
+colleagues' browsers trust for the address. It must pass the browser's
+`Host` header, including any port, and any `Origin` header unchanged.
+It must also limit connections per client, close idle connections and
+forward replies without caching.
+Set `CREDIT_OS_HTTPS_ORIGIN` in the host's launch environment to the
+address colleagues open. The host uses that same address. Use a dedicated
+hostname or IPv4 address, such as
+`https://10.20.30.40` or `https://10.20.30.40:8443`. Only the IPv4 form
+accepts an explicit port. Omit the port for 443.
+Browsers send the session cookie to every HTTPS port on that host, so
+colleagues should have no other HTTPS service at that address. Leave the
+setting unset for use on the host alone.
 
 Paste one PowerShell block at a time. If a block stops with an error,
 resolve it and rerun the block before continuing.
@@ -265,7 +280,9 @@ Run the installed start command.
 & "$install\Start Credit OS.cmd"
 ```
 
-Open `http://localhost:8765`, using your configured port if it differs.
+For shared access, open the HTTPS address you set in `CREDIT_OS_HTTPS_ORIGIN`.
+For use on the host alone, leave it unset and open `http://localhost:8765`,
+using your configured port if it differs.
 Choose **I have an invite**, enter the code and set your passcode.
 
 To stop Credit OS, press Ctrl+C in its console and wait for it to exit.
@@ -406,11 +423,12 @@ PATH. Scanned pages are marked as not configured and **OCR** shows
 Find the old workspace and accounts paths in its `settings.json`, if it
 has one. For a checkout launch, inspect its shortcut or launch command
 for `--root` and `--accounts-dir`. If the accounts option is absent,
-check `CREDIT_OS_ACCOUNTS_DIR` in the old launch environment. Remove
-`CREDIT_OS_HTTPS_ORIGIN` from **User variables** in **Edit environment
-variables for your account** and from **System variables** if set there
-(administrator rights required for system changes). The change takes
-effect in windows opened afterwards.
+check `CREDIT_OS_ACCOUNTS_DIR` in the old launch environment. For shared
+access, set `CREDIT_OS_HTTPS_ORIGIN` to the HTTPS address colleagues will
+open. For use on the host alone, remove it from **User variables** in
+**Edit environment variables for your account** and from **System variables**
+if set there (administrator rights required for system changes). Changes
+made in those settings take effect in windows opened afterwards.
 
 Finish work and stop the old service, then back up both data folders in
 full. Remove or rename the old copy's shortcuts and saved launch command
@@ -445,11 +463,11 @@ details that vary by failure.
 | **Start command** | | |
 | `Credit OS may already be open. Use the open window, or close it and start again.` | Another Credit OS console for this Windows account may hold the start log, or the configured port is in use. | Use the open console or press Ctrl+C there and wait for it to exit. If none is open, set a free `port` in `settings.json` and start again. |
 | `The configured port is not available. Ask the installation maintainer to check it.` | The service could not bind to the configured port. | Check `port` in `settings.json` and retry with a free port. |
-| `The application could not open its configured service. Ask the installation maintainer to check the service settings.` | Startup could not open the configured service or its data. | Check that both data folders exist and are accessible. Read the start log. If it names `CREDIT_OS_ENTRA_TENANT` or `CREDIT_OS_ENTRA_CLIENT`, remove those user environment variables and start again. |
+| `The application could not open its configured service. Ask the installation maintainer to check the service settings.` | Startup could not open the configured service or its data. | Check that both data folders exist and are accessible. Read the start log. If it names `CREDIT_OS_ENTRA_TENANT` or `CREDIT_OS_ENTRA_CLIENT`, remove those user environment variables and start again. If the log names `CREDIT_OS_HTTPS_ORIGIN`, correct the address or remove the setting after returning to a release that accepts only hostnames. |
 | `Credit OS could not start. See credit-os-start.log in your temporary folder for details.` | The launcher could not start Credit OS or Python stopped unexpectedly. | Keep the start log if present and give it to the software maintainer. |
 | `Copilot could not be verified. Offline review is available without Submit.` | The enabled startup check found no verified Copilot choices. Review stays available. | Check the runtime path, authentication for this Windows account and the network. Restart Credit OS and check the start log if needed. |
 | Offline preflight refused {capability}. Restore the verified runtime. | An interpreter, package or SQLite check failed before startup. | Restore the managed interpreter and approved packages. Give the full message to the software maintainer if it recurs. |
-| `this address is not the one the service was started on` | The service refused the address with HTTP 403. An old `CREDIT_OS_HTTPS_ORIGIN` can cause this on localhost. | Use the configured localhost URL. If the variable is set, stop Credit OS, remove it from **User variables** and **System variables** wherever it is set (administrator rights for system changes), and start again from a fresh window. |
+| `this address is not the one the service was started on` | The request failed the `Host` check (HTTP 403). If the correct address is already open, the HTTPS front may have changed `Host` or its port. | For shared access, open the HTTPS address from `CREDIT_OS_HTTPS_ORIGIN` on both the host and colleague PCs. Check that the HTTPS front passes `Host` and `Origin` unchanged. For use on the host alone, leave the variable unset and use the configured localhost URL. If you change the setting, stop Credit OS and start again from a fresh window. |
 | **Updater** | | |
 | `Credit OS or a run is still open. Let the run finish, then close Credit OS.` | A process still holds the installation. | Let the run finish, close Credit OS and retry. |
 | `An update is in progress. Try again when it exits.` | Another updater holds the installation. | Wait for it to exit, then retry. |
