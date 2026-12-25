@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Office address as an IPv4 address (#1400; base `818037c11`, D1649, D1652)
+
+- **Scope:** `CREDIT_OS_HTTPS_ORIGIN` accepts `https://<IPv4>` with an optional port; the start line prints the address people open; README and Windows guide follow. The service still listens on loopback only.
+- **Checked:** Tests written first by a separate Sol session, 33 failing on the old code (`51809874780`), 203 passed with the affected suites and gates on `b0cf4b6a8` (`51811394995`). Edge on hosted Windows, behind an encrypted front at the runner's own IP address, ports 443 and 8443: invite, reload, Signal, diagnostics, sign-out and sign-in again work; the loopback address gets 403 (`51811398524`; screens looked at). Reviews of the code: Opus 5.5 xhigh approves; Sol xhigh had one Medium, unusable addresses such as `0.0.0.1` accepted, ruled Low by the coordinator (the app is only unreachable, as with any mistyped address). Two guide gaps both reviewers named are fixed. Rewrite tournament: incumbent holds.
+- **Not verified:** a certificate and a colleague's PC on an office network.
+- `task=office-ip-origin agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
+
 ## 2026-12-25 — Windows release stack (#1382, #1383, #1384, #1387, #1386, #1388–#1393; base `7be6a31ff`, D1610, D1611, D1619, D1623, D1624, D1626, D1627, D1629)
 
 - **Scope:** Eleven stacked PRs: runtime contract and preflight, one OCR choice for both PDF readers, verifiable release ZIP, Windows import and server repairs, start command, one owner per installation, offline update and rollback, Admin diagnostics, maintainer's guide, hosted rehearsal, last repairs. Ledger run `windows-release-20261224-83e9-cloud-r3-fast`, revision 2, no spend. Routes below name the writer from 24 December on (owner's instruction); `gpt-6.1-terra` high and `gpt-6-luna` medium wrote the first drafts of #1382–#1384. #1382 has 1,346 changed lines (owner exception, given at 897); every other PR has at most 800.
