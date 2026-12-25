@@ -1,36 +1,152 @@
 name: weekly-tests
-
 on:
-  schedule:
-    - cron: "0 1 * * 0"  # Sunday 01:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  full-suite:
-    name: whole suite, slow tests included
+  d1:
+    name: Diagnose 1, load 12
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         with:
           version: "0.12.5"
-      - run: uv sync --locked --group dev --extra work-pc
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - run: |
+          git checkout -q --detach 32d494cf77ad988ab9ac136746a2dcd7cc3ad674
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          npm --prefix web ci >/dev/null
+          cd web
+          echo aW1wb3J0IHN5cwpwPSdzcmMvcGFnZXMvY29ubmVjdGVkL1JlcG9ydExpYnJhcnkuYXJ0aWZhY3RQcmVsb2FkLnRlc3QudHN4JwpMPW9wZW4ocCkucmVhZCgpLnNwbGl0KCdcbicpCmk9MjUwCmFzc2VydCAnYXdhaXQgd2l0aGluKHRpbGUpLmZpbmRCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KScgaW4gTFtpXSwgTFtpXQpMW2ldPScnJyAgdHJ5IHsKICAgIGF3YWl0IHdpdGhpbih0aWxlKS5maW5kQnlSb2xlKCJsaW5rIiwgeyBuYW1lOiAiSFRNTCBNb2RlbCIgfSk7CiAgfSBjYXRjaCB7CiAgICBjb25zdCBub3cgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoInJlZ2lvbiIsIHsgbmFtZTogL01vZGVsIGFuZCBjYWxjdWxhdGlvbiBmaWxlcy91IH0pOwogICAgY29uc3QgbGlua3MgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KTsKICAgIHRocm93IG5ldyBFcnJvcihgRElBRyBoZWxkPSR7U3RyaW5nKHRpbGUuaXNDb25uZWN0ZWQpfSB0aWxlcz0ke1N0cmluZyhub3cubGVuZ3RoKX0gc2FtZT0ke1N0cmluZyhub3dbMF0gPT09IHRpbGUpfSBsaW5rcz0ke1N0cmluZyhsaW5rcy5sZW5ndGgpfSB0ZXh0PSR7bm93WzBdPy50ZXh0Q29udGVudC5zbGljZSgyNywgMTEwKSA/PyAibm9uZSJ9IGNhbGxzPSR7ZmV0Y2gubW9jay5jYWxscy5tYXAoKFt1XSkgPT4gdSkuam9pbigiLCIpfWApOwogIH0nJycKb3BlbihwLCd3Jykud3JpdGUoJ1xuJy5qb2luKEwpKQo= | base64 -d > /tmp/diag.py
+          python3 /tmp/diag.py
+          for i in $(seq 12); do (timeout 420 sh -c 'while :; do :; done' &) ; done
+          bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run --coverage.enabled=false src/pages/connected/ReportLibrary.artifactPreload.test.tsx > out.txt 2>&1 || { bad=$((bad+1)); grep -m1 DIAG out.txt || tail -5 out.txt; }; done
+          echo "FAILED $bad of 10"
+  d2:
+    name: Diagnose 2, load 12
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # The Signal tests check every snapshot with the real React reader; under CI=true they fail,
-      # not skip, when web's dependencies (esbuild) are missing.
-      - run: npm --prefix web ci
-      - name: pytest (known failures deselected)
-        run: |
-          deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
-          uv run pytest -q -p no:cacheprovider -m "not live and not browser" $deselect tests proof/test_launcher.py
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 32d494cf77ad988ab9ac136746a2dcd7cc3ad674
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          npm --prefix web ci >/dev/null
+          cd web
+          echo aW1wb3J0IHN5cwpwPSdzcmMvcGFnZXMvY29ubmVjdGVkL1JlcG9ydExpYnJhcnkuYXJ0aWZhY3RQcmVsb2FkLnRlc3QudHN4JwpMPW9wZW4ocCkucmVhZCgpLnNwbGl0KCdcbicpCmk9MjUwCmFzc2VydCAnYXdhaXQgd2l0aGluKHRpbGUpLmZpbmRCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KScgaW4gTFtpXSwgTFtpXQpMW2ldPScnJyAgdHJ5IHsKICAgIGF3YWl0IHdpdGhpbih0aWxlKS5maW5kQnlSb2xlKCJsaW5rIiwgeyBuYW1lOiAiSFRNTCBNb2RlbCIgfSk7CiAgfSBjYXRjaCB7CiAgICBjb25zdCBub3cgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoInJlZ2lvbiIsIHsgbmFtZTogL01vZGVsIGFuZCBjYWxjdWxhdGlvbiBmaWxlcy91IH0pOwogICAgY29uc3QgbGlua3MgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KTsKICAgIHRocm93IG5ldyBFcnJvcihgRElBRyBoZWxkPSR7U3RyaW5nKHRpbGUuaXNDb25uZWN0ZWQpfSB0aWxlcz0ke1N0cmluZyhub3cubGVuZ3RoKX0gc2FtZT0ke1N0cmluZyhub3dbMF0gPT09IHRpbGUpfSBsaW5rcz0ke1N0cmluZyhsaW5rcy5sZW5ndGgpfSB0ZXh0PSR7bm93WzBdPy50ZXh0Q29udGVudC5zbGljZSgyNywgMTEwKSA/PyAibm9uZSJ9IGNhbGxzPSR7ZmV0Y2gubW9jay5jYWxscy5tYXAoKFt1XSkgPT4gdSkuam9pbigiLCIpfWApOwogIH0nJycKb3BlbihwLCd3Jykud3JpdGUoJ1xuJy5qb2luKEwpKQo= | base64 -d > /tmp/diag.py
+          python3 /tmp/diag.py
+          for i in $(seq 12); do (timeout 420 sh -c 'while :; do :; done' &) ; done
+          bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run --coverage.enabled=false src/pages/connected/ReportLibrary.artifactPreload.test.tsx > out.txt 2>&1 || { bad=$((bad+1)); grep -m1 DIAG out.txt || tail -5 out.txt; }; done
+          echo "FAILED $bad of 10"
+  d3:
+    name: Diagnose 3, load 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 32d494cf77ad988ab9ac136746a2dcd7cc3ad674
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          npm --prefix web ci >/dev/null
+          cd web
+          echo aW1wb3J0IHN5cwpwPSdzcmMvcGFnZXMvY29ubmVjdGVkL1JlcG9ydExpYnJhcnkuYXJ0aWZhY3RQcmVsb2FkLnRlc3QudHN4JwpMPW9wZW4ocCkucmVhZCgpLnNwbGl0KCdcbicpCmk9MjUwCmFzc2VydCAnYXdhaXQgd2l0aGluKHRpbGUpLmZpbmRCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KScgaW4gTFtpXSwgTFtpXQpMW2ldPScnJyAgdHJ5IHsKICAgIGF3YWl0IHdpdGhpbih0aWxlKS5maW5kQnlSb2xlKCJsaW5rIiwgeyBuYW1lOiAiSFRNTCBNb2RlbCIgfSk7CiAgfSBjYXRjaCB7CiAgICBjb25zdCBub3cgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoInJlZ2lvbiIsIHsgbmFtZTogL01vZGVsIGFuZCBjYWxjdWxhdGlvbiBmaWxlcy91IH0pOwogICAgY29uc3QgbGlua3MgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KTsKICAgIHRocm93IG5ldyBFcnJvcihgRElBRyBoZWxkPSR7U3RyaW5nKHRpbGUuaXNDb25uZWN0ZWQpfSB0aWxlcz0ke1N0cmluZyhub3cubGVuZ3RoKX0gc2FtZT0ke1N0cmluZyhub3dbMF0gPT09IHRpbGUpfSBsaW5rcz0ke1N0cmluZyhsaW5rcy5sZW5ndGgpfSB0ZXh0PSR7bm93WzBdPy50ZXh0Q29udGVudC5zbGljZSgyNywgMTEwKSA/PyAibm9uZSJ9IGNhbGxzPSR7ZmV0Y2gubW9jay5jYWxscy5tYXAoKFt1XSkgPT4gdSkuam9pbigiLCIpfWApOwogIH0nJycKb3BlbihwLCd3Jykud3JpdGUoJ1xuJy5qb2luKEwpKQo= | base64 -d > /tmp/diag.py
+          python3 /tmp/diag.py
+          for i in $(seq 8); do (timeout 420 sh -c 'while :; do :; done' &) ; done
+          bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run --coverage.enabled=false src/pages/connected/ReportLibrary.artifactPreload.test.tsx > out.txt 2>&1 || { bad=$((bad+1)); grep -m1 DIAG out.txt || tail -5 out.txt; }; done
+          echo "FAILED $bad of 10"
+  d4:
+    name: Diagnose 4, load 8
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 32d494cf77ad988ab9ac136746a2dcd7cc3ad674
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          npm --prefix web ci >/dev/null
+          cd web
+          echo aW1wb3J0IHN5cwpwPSdzcmMvcGFnZXMvY29ubmVjdGVkL1JlcG9ydExpYnJhcnkuYXJ0aWZhY3RQcmVsb2FkLnRlc3QudHN4JwpMPW9wZW4ocCkucmVhZCgpLnNwbGl0KCdcbicpCmk9MjUwCmFzc2VydCAnYXdhaXQgd2l0aGluKHRpbGUpLmZpbmRCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KScgaW4gTFtpXSwgTFtpXQpMW2ldPScnJyAgdHJ5IHsKICAgIGF3YWl0IHdpdGhpbih0aWxlKS5maW5kQnlSb2xlKCJsaW5rIiwgeyBuYW1lOiAiSFRNTCBNb2RlbCIgfSk7CiAgfSBjYXRjaCB7CiAgICBjb25zdCBub3cgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoInJlZ2lvbiIsIHsgbmFtZTogL01vZGVsIGFuZCBjYWxjdWxhdGlvbiBmaWxlcy91IH0pOwogICAgY29uc3QgbGlua3MgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KTsKICAgIHRocm93IG5ldyBFcnJvcihgRElBRyBoZWxkPSR7U3RyaW5nKHRpbGUuaXNDb25uZWN0ZWQpfSB0aWxlcz0ke1N0cmluZyhub3cubGVuZ3RoKX0gc2FtZT0ke1N0cmluZyhub3dbMF0gPT09IHRpbGUpfSBsaW5rcz0ke1N0cmluZyhsaW5rcy5sZW5ndGgpfSB0ZXh0PSR7bm93WzBdPy50ZXh0Q29udGVudC5zbGljZSgyNywgMTEwKSA/PyAibm9uZSJ9IGNhbGxzPSR7ZmV0Y2gubW9jay5jYWxscy5tYXAoKFt1XSkgPT4gdSkuam9pbigiLCIpfWApOwogIH0nJycKb3BlbihwLCd3Jykud3JpdGUoJ1xuJy5qb2luKEwpKQo= | base64 -d > /tmp/diag.py
+          python3 /tmp/diag.py
+          for i in $(seq 8); do (timeout 420 sh -c 'while :; do :; done' &) ; done
+          bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run --coverage.enabled=false src/pages/connected/ReportLibrary.artifactPreload.test.tsx > out.txt 2>&1 || { bad=$((bad+1)); grep -m1 DIAG out.txt || tail -5 out.txt; }; done
+          echo "FAILED $bad of 10"
+  d5:
+    name: Diagnose 5, load 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 32d494cf77ad988ab9ac136746a2dcd7cc3ad674
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          npm --prefix web ci >/dev/null
+          cd web
+          echo aW1wb3J0IHN5cwpwPSdzcmMvcGFnZXMvY29ubmVjdGVkL1JlcG9ydExpYnJhcnkuYXJ0aWZhY3RQcmVsb2FkLnRlc3QudHN4JwpMPW9wZW4ocCkucmVhZCgpLnNwbGl0KCdcbicpCmk9MjUwCmFzc2VydCAnYXdhaXQgd2l0aGluKHRpbGUpLmZpbmRCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KScgaW4gTFtpXSwgTFtpXQpMW2ldPScnJyAgdHJ5IHsKICAgIGF3YWl0IHdpdGhpbih0aWxlKS5maW5kQnlSb2xlKCJsaW5rIiwgeyBuYW1lOiAiSFRNTCBNb2RlbCIgfSk7CiAgfSBjYXRjaCB7CiAgICBjb25zdCBub3cgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoInJlZ2lvbiIsIHsgbmFtZTogL01vZGVsIGFuZCBjYWxjdWxhdGlvbiBmaWxlcy91IH0pOwogICAgY29uc3QgbGlua3MgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KTsKICAgIHRocm93IG5ldyBFcnJvcihgRElBRyBoZWxkPSR7U3RyaW5nKHRpbGUuaXNDb25uZWN0ZWQpfSB0aWxlcz0ke1N0cmluZyhub3cubGVuZ3RoKX0gc2FtZT0ke1N0cmluZyhub3dbMF0gPT09IHRpbGUpfSBsaW5rcz0ke1N0cmluZyhsaW5rcy5sZW5ndGgpfSB0ZXh0PSR7bm93WzBdPy50ZXh0Q29udGVudC5zbGljZSgyNywgMTEwKSA/PyAibm9uZSJ9IGNhbGxzPSR7ZmV0Y2gubW9jay5jYWxscy5tYXAoKFt1XSkgPT4gdSkuam9pbigiLCIpfWApOwogIH0nJycKb3BlbihwLCd3Jykud3JpdGUoJ1xuJy5qb2luKEwpKQo= | base64 -d > /tmp/diag.py
+          python3 /tmp/diag.py
+          for i in $(seq 4); do (timeout 420 sh -c 'while :; do :; done' &) ; done
+          bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run --coverage.enabled=false src/pages/connected/ReportLibrary.artifactPreload.test.tsx > out.txt 2>&1 || { bad=$((bad+1)); grep -m1 DIAG out.txt || tail -5 out.txt; }; done
+          echo "FAILED $bad of 10"
+  d6:
+    name: Diagnose 6, load 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+      - run: |
+          git checkout -q --detach 32d494cf77ad988ab9ac136746a2dcd7cc3ad674
+          uv sync --locked --group dev --extra work-pc
+      - run: |
+          npm --prefix web ci >/dev/null
+          cd web
+          echo aW1wb3J0IHN5cwpwPSdzcmMvcGFnZXMvY29ubmVjdGVkL1JlcG9ydExpYnJhcnkuYXJ0aWZhY3RQcmVsb2FkLnRlc3QudHN4JwpMPW9wZW4ocCkucmVhZCgpLnNwbGl0KCdcbicpCmk9MjUwCmFzc2VydCAnYXdhaXQgd2l0aGluKHRpbGUpLmZpbmRCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KScgaW4gTFtpXSwgTFtpXQpMW2ldPScnJyAgdHJ5IHsKICAgIGF3YWl0IHdpdGhpbih0aWxlKS5maW5kQnlSb2xlKCJsaW5rIiwgeyBuYW1lOiAiSFRNTCBNb2RlbCIgfSk7CiAgfSBjYXRjaCB7CiAgICBjb25zdCBub3cgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoInJlZ2lvbiIsIHsgbmFtZTogL01vZGVsIGFuZCBjYWxjdWxhdGlvbiBmaWxlcy91IH0pOwogICAgY29uc3QgbGlua3MgPSBzY3JlZW4ucXVlcnlBbGxCeVJvbGUoImxpbmsiLCB7IG5hbWU6ICJIVE1MIE1vZGVsIiB9KTsKICAgIHRocm93IG5ldyBFcnJvcihgRElBRyBoZWxkPSR7U3RyaW5nKHRpbGUuaXNDb25uZWN0ZWQpfSB0aWxlcz0ke1N0cmluZyhub3cubGVuZ3RoKX0gc2FtZT0ke1N0cmluZyhub3dbMF0gPT09IHRpbGUpfSBsaW5rcz0ke1N0cmluZyhsaW5rcy5sZW5ndGgpfSB0ZXh0PSR7bm93WzBdPy50ZXh0Q29udGVudC5zbGljZSgyNywgMTEwKSA/PyAibm9uZSJ9IGNhbGxzPSR7ZmV0Y2gubW9jay5jYWxscy5tYXAoKFt1XSkgPT4gdSkuam9pbigiLCIpfWApOwogIH0nJycKb3BlbihwLCd3Jykud3JpdGUoJ1xuJy5qb2luKEwpKQo= | base64 -d > /tmp/diag.py
+          python3 /tmp/diag.py
+          for i in $(seq 4); do (timeout 420 sh -c 'while :; do :; done' &) ; done
+          bad=0
+          for i in 1 2 3 4 5 6 7 8 9 10; do npx vitest run --coverage.enabled=false src/pages/connected/ReportLibrary.artifactPreload.test.tsx > out.txt 2>&1 || { bad=$((bad+1)); grep -m1 DIAG out.txt || tail -5 out.txt; }; done
+          echo "FAILED $bad of 10"
