@@ -5147,7 +5147,8 @@ def test_only_the_first_three_pages_of_each_source_reach_the_guess(tmp_path, mon
     assert seen["short.md"] == ["Notes mature in 2030."]
 
 
-# Secondary prompts each carry the readiness blockers rule. Once it is removed, the CP-4 source
+# Secondary prompts each carry the readiness blockers rule, and a live-deal run also carries the
+# two Trust Strip requests, in CP-0 and CP-5. Once they and the rule are removed, the CP-4 source
 # gate for legal documents `none` is the only byte difference from the research prompts.
 def test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate(tmp_path):
     def instructions(legal: str, run_type: str) -> dict[str, bytes]:
@@ -5169,6 +5170,12 @@ def test_the_declarations_change_no_instruction_byte_but_cp4s_source_gate(tmp_pa
     rule = cpos_launch.readiness_blockers_block("secondary", "none").encode()
     assert all(text.count(rule) == 1 for text in none.values())
     none = {m: text.replace(rule, b"") for m, text in none.items()}
+    for module, block in (
+        ("CP-0", cpos_launch.document_coverage_block("secondary").encode()),
+        ("CP-5", cpos_launch.GROUNDING_REVIEW_BLOCK.encode()),
+    ):
+        assert block not in executed[module] and none[module].count(block) == 1
+        none[module] = none[module].replace(block, b"")
     assert {**none, "CP-4": none["CP-4"].replace(gate, b"")} == executed
 
 
