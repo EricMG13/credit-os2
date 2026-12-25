@@ -1,5 +1,6 @@
 import ast
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,12 +111,14 @@ def test_guide_paths() -> None:
         )
     }
     generated = {
+        "Scripts/python.exe": "tools/windows_release_rehearsal.py",
         "Start Credit OS.cmd": "windows/update.py",
         "active-pair.json": "windows/bootstrap.py",
         "credit-os-start.log": "windows/Start Credit OS.cmd",
         "delivery/credit-os2-react.zip": "tools/package_react_windows.py",
         "python-path.txt": "windows/bootstrap.py",
         "releases": "windows/update.py",
+        "requirements.txt": "tools/windows_release_rehearsal.py",
         "runtime-manifest.json": "src/deploy_vii/runtime/release_archive.py",
         "settings.json": "windows/bootstrap.py",
     }
@@ -126,6 +129,9 @@ def test_guide_paths() -> None:
             assert (ROOT / path).exists(), path
 
     for module in re.findall(r"(?<!\S)-m ([\w.]+)", shell):
+        if module == "venv":
+            assert module in sys.stdlib_module_names
+            continue
         path = module.replace(".", "/")
         top_level = ROOT / f"{path}.py"
         package_main = ROOT / "src" / path / "__main__.py"
@@ -142,7 +148,9 @@ def test_guide_options() -> None:
     external = (
         "--% --locked /d /v:on /c -Algorithm -B -I -P -s -m -ItemType -Path -PathType -Force "
         "-Raw -LiteralPath -Encoding -Value -Destination -DestinationPath -ErrorAction -Depth "
-        "-NotePropertyName -NotePropertyValue -notlike -ne -cne -cnotmatch -or"
+        "-NotePropertyName -NotePropertyValue -notlike -ne -cne -cnotmatch -or "
+        "--without-pip --python --offline --no-index --no-deps --link-mode --require-hashes "
+        "--find-links -r"
     )
     parsers = (
         "react_frontend/__main__.py",

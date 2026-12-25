@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from deploy_vii.ocr_runtime import OcrComponent, OcrReadiness
+from deploy_vii.ocr_runtime import OcrReadiness
 from deploy_vii.runtime.readiness import PackageReadiness, RuntimeReadiness
 from deploy_workflow import http_base
 from deploy_workflow.accounts import store
@@ -63,19 +63,14 @@ def test_projection(
     assert "secret" not in str(result)
 
 
-@pytest.mark.parametrize(
-    ("first", "missing"), [("pdftoppm", "tesseract"), ("tesseract", "pdftoppm")]
-)
-def test_ocr_discovers_both_tools_on_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, missing: OcrComponent
+def test_ocr_ignores_tools_on_path_without_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     suffix = ".exe" if sys.platform == "win32" else ""
+    for name in ("pdftoppm", "tesseract"):
+        shutil.copy(sys.executable, tmp_path / f"{name}{suffix}")
     assert diagnostics.observe_ocr({}) == OcrReadiness("unconfigured", "pdftoppm")
-    shutil.copy(sys.executable, tmp_path / f"{first}{suffix}")
-    assert diagnostics.observe_ocr({}) == OcrReadiness("missing", missing)
-    shutil.copy(sys.executable, tmp_path / f"{missing}{suffix}")
-    assert diagnostics.observe_ocr({}).state == "path"
 
 
 def test_refusal_precedes_projection_and_method_is_restricted() -> None:

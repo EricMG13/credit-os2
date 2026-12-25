@@ -89,6 +89,7 @@ async function review(page) {
   assert.equal(refused.status(), 400);
   assert.match((await refused.json()).error, /unavailable on the Copilot seat/u);
   await page.screenshot({ path: shot(`review-${phase}`), fullPage: true });
+  return digest;
 }
 
 async function diagnostics(page) {
@@ -140,6 +141,10 @@ async function openPage() {
       external.push(url.href);
     }
   });
+  page.on("websocket", (socket) => {
+    const url = new URL(socket.url());
+    if (url.origin.replace(/^ws/u, "http") !== origin) external.push(url.href);
+  });
   page.setDefaultTimeout(15000);
   return page;
 }
@@ -153,9 +158,10 @@ try {
   await page.goto(`${origin}/start`);
   await role(page, "heading", "Start a run").waitFor();
   await role(page, "list", "Steps in this run", false).waitFor();
-  await review(page);
+  const digest = await review(page);
   if (phase === "new") await diagnostics(page);
   if (phase === "rollback") await auth(await openPage(), 1);
+  console.log(JSON.stringify({ digest }));
 } finally {
   await browser.close();
   assert.deepEqual(external, [], "Browser requested resources outside the application origin.");

@@ -180,7 +180,9 @@ def _refused(home: Path, req: Request, script: Path, message: bytes) -> None:
     assert str(home).encode() not in result.stderr
 
 
-@pytest.mark.parametrize("fault", ["asset", "missing", "exe", "mixed", "digest", "launcher"])
+@pytest.mark.parametrize(
+    "fault", ["asset", "missing", "exe", "mixed", "digest", "launcher", "updater", "state"]
+)
 def test_bad_archive(home: Path, releases: Releases, fault: str) -> None:
     a, b, script = releases
     receipt, before = _seed(home, a), _state(home)
@@ -188,14 +190,22 @@ def test_bad_archive(home: Path, releases: Releases, fault: str) -> None:
     req, message = Request(b.archive, a.digest, b.revision), b"failed verification"
     if fault != "digest":
         bad = home / "bad.zip"
+        missing = {
+            "missing": {_FRONT},
+            "updater": {"windows/update.py"},
+            "state": {"windows/update_state.py"},
+        }
+        omitted = missing.get(fault, set())
+        rebuild = fault in {"launcher", "updater", "state"}
+        if rebuild:
+            omitted.update({ra.RELEASE_MANIFEST, ra.RUNTIME_MANIFEST})
         with ZipFile(b.archive) as source, ZipFile(bad, "w") as dest:
-            omitted = {"missing": {_FRONT}, "launcher": {ra.RELEASE_MANIFEST, ra.RUNTIME_MANIFEST}}
-            for name in sorted(set(source.namelist()) - omitted.get(fault, set())):
+            for name in sorted(set(source.namelist()) - omitted):
                 extra = b"\n" if name == names.get(fault) else b""
                 dest.writestr(name, source.read(name) + extra)
             if fault == "exe":
                 dest.writestr("unexpected.exe", b"MZ")
-        if fault == "launcher":
+        if rebuild:
             packager.add_release_metadata(bad, script.parents[1] / ra.RUNTIME_MANIFEST, b.revision)
             message = b"separate offline provisioning"
         req = Request(bad, _sha(bad.read_bytes()), b.revision)
@@ -230,6 +240,29 @@ def test_promote_repairs(home: Path, releases: Releases, monkeypatch: pytest.Mon
     verify_staged(root, receipt)
     assert verify_archive(kept, a.digest, a.revision) == receipt
     assert {p.stat().st_ino for p in (kept, *root.rglob("*")) if p.is_file()} <= synced
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="requires POSIX directory permissions and a non-root user",
+)
+def test_promote_stops_at_an_unreadable_folder(home: Path, releases: Releases) -> None:
+    a = releases[0]
+    receipt = _seed(home, a)
+    tree = _extract(home, a, receipt, home)
+    folder = _active(home, a) / "private"
+    folder.mkdir()
+    notes = folder / "notes.txt"
+    notes.write_bytes(b"local notes")
+    mode = folder.stat().st_mode
+    folder.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            _promote(home, tree, receipt)
+    finally:
+        original = folder if folder.exists() else tree.parent / "replaced/private"
+        original.chmod(mode)
+    assert notes.read_bytes() == b"local notes"
 
 
 def test_first_refusals_and_busy(home: Path, releases: Releases) -> None:

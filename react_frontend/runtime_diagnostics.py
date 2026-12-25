@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import re
-import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import get_args
 
 from deploy_vii.ocr_runtime import OcrComponent, OcrReadiness, OcrState
 from deploy_vii.ocr_selection import check_ocr
-from deploy_vii.runtime.ocr_environment import OCR_ENVIRONMENT, settings_from_environment
+from deploy_vii.runtime.ocr_environment import settings_from_environment
 from deploy_vii.runtime.readiness import PackageIssue, PackageReadiness, RuntimeReadiness
 from deploy_workflow import http_base
 
@@ -57,14 +56,6 @@ def _package(name: str, report: PackageReadiness) -> dict[str, object]:
 
 
 def observe_ocr(environment: Mapping[str, str]) -> OcrReadiness:
-    configured = any(name in environment for name in OCR_ENVIRONMENT.values())
-    if not configured:
-        pdftoppm = shutil.which("pdftoppm")
-        tesseract = shutil.which("tesseract")
-        if pdftoppm and tesseract:
-            return OcrReadiness("path")
-        if pdftoppm or tesseract:
-            return OcrReadiness("missing", "tesseract" if pdftoppm else "pdftoppm")
     return check_ocr(settings_from_environment(environment))
 
 

@@ -28,6 +28,7 @@ from deploy_vii.runtime.release_archive import (
     MAX_ARCHIVE_BYTES,
     RUNTIME_MANIFEST,
     VerifiedRelease,
+    _raise_walk_error,
     _sha,
     verify_archive,
     verify_staged,
@@ -193,9 +194,9 @@ def _promote(home: Path, tree: Path, receipt: VerifiedRelease) -> Path:
     releases.mkdir(exist_ok=True)
     if os.path.lexists(destination := directory(releases) / receipt.archive_sha256[:16]):
         existing_files = {
-            path.relative_to(destination).as_posix()
-            for path in directory(destination).rglob("*")
-            if not path.is_dir(follow_symlinks=False)
+            (folder / name).relative_to(destination).as_posix()
+            for folder, _, names in directory(destination).walk(on_error=_raise_walk_error)
+            for name in names
         }
         if existing_files - {name for name, _, _ in receipt.inventory}:
             raise UpdateRefused(_EXTRA_FILES)
@@ -318,7 +319,8 @@ def apply(home: Path, request: Request | None) -> str:
             root = home / "releases" / receipt.archive_sha256[:16]
             if len(str(root).encode("utf-16-le", "surrogatepass")) // 2 + 1 + longest > 259:
                 raise UpdateRefused(_PATH_TOO_LONG)
-            needed = {_ENTRY, "windows/ownership.py", *(f"windows/{name}" for name in _LAUNCHERS)}
+            scripts = (*_LAUNCHERS, "ownership.py", "update.py", "update_state.py")
+            needed = {_ENTRY, *(f"windows/{name}" for name in scripts)}
             if not needed <= {name for name, _, _ in receipt.inventory}:
                 raise UpdateRefused(_PROVISION)
             if current is not None:

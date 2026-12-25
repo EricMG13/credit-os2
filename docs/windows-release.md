@@ -20,14 +20,14 @@ resolve it and rerun the block before continuing.
 
 Use the repository's locked uv and Node.js toolchain. From the repository
 root with the chosen commit checked out, record the full revision and
-print the locked Windows package list. The software maintainer supplies
-an approved wheelhouse for that list.
+write the locked Windows package list to `requirements.txt`. The software
+maintainer supplies an approved wheelhouse for that list.
 
 ```powershell
 $revision = git rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the source revision.' }
-uv run --locked python -m tools.windows_runtime --requirements
-if ($LASTEXITCODE -ne 0) { throw 'Could not read the runtime requirements.' }
+cmd.exe --% /d /c uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt"
+if ($LASTEXITCODE -ne 0) { throw 'Could not write the runtime requirements.' }
 ```
 
 Choose the wheelhouse and verify its contents. Use `cmd.exe` to redirect
@@ -63,14 +63,51 @@ $revision
 ```
 
 Send the installer the approved full revision and lowercase digest
-through a trusted channel separate from the ZIP. Keep the packager's
-`.zip.sha256` file out of the ZIP delivery.
+through a trusted channel separate from the ZIP. For offline Python setup,
+also supply the checked wheelhouse and the generated requirements file.
+Keep the packager's `.zip.sha256` file out of the ZIP delivery.
 
 ## Install for the first time
 
+### Prepare the managed Python offline
+
+If you already have the approved managed interpreter, use its path in
+the next step. Otherwise, have uv on PATH and use a 64-bit Python 3.13.17
+installation as the base. Use the approved wheelhouse checked in **Build
+and approve a release** and the requirements file generated there.
+
+The block creates a new managed Python folder under your local app data.
+If that folder exists, use a different unused name in the block.
+
+```powershell
+. {
+    $base = (Resolve-Path -LiteralPath (Read-Host 'Python executable (3.13.17 x64)').Trim().Trim('"') `
+        -ErrorAction Stop).Path
+    $wheelhouse = (Resolve-Path -LiteralPath (Read-Host 'Approved wheelhouse folder').Trim().Trim('"') `
+        -ErrorAction Stop).Path
+    $requirements = (Resolve-Path -LiteralPath (Read-Host 'Requirements file (requirements.txt)').Trim().Trim('"') `
+        -ErrorAction Stop).Path
+    $managed = Join-Path $env:LOCALAPPDATA 'Credit OS Python' -ErrorAction Stop
+    if (Test-Path -LiteralPath $managed -ErrorAction Stop) {
+        throw 'Choose an unused folder name for managed Python.'
+    }
+
+    $global:LASTEXITCODE = $null
+    & $base -m venv --without-pip $managed
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create managed Python.' }
+
+    $global:LASTEXITCODE = $null
+    uv pip install --python "$managed\Scripts\python.exe" --offline --no-index --no-deps `
+        --link-mode copy --require-hashes --find-links $wheelhouse -r $requirements
+    if ($LASTEXITCODE -ne 0) { throw 'Could not install the approved packages.' }
+    "$managed\Scripts\python.exe"
+}
+```
+
 ### Create the folders and settings
 
-Enter the full path to the managed `python.exe`. You can paste a path
+Enter the full path to the managed `python.exe` printed above, or the path
+to the approved managed interpreter you already have. You can paste a path
 copied with **Copy as path**. The prompts remove the surrounding quotes.
 
 ```powershell
@@ -87,7 +124,9 @@ copied with **Copy as path**. The prompts remove the surrounding quotes.
 Edit the example paths if needed. Use new workspace and accounts folders
 for a fresh installation. The launcher and bootstrap accept a UTF-8 byte
 order mark. Leave `copilot_preflight` set to `false` until Copilot is set
-up for the Windows account that starts Credit OS. See **Turn on paid Submit**.
+up for the Windows account that starts Credit OS. While it is `false`,
+Signal shows its saved items but runs no background updates. See **Turn
+on paid Submit**.
 
 ```powershell
 $install = Join-Path $env:LOCALAPPDATA 'Credit OS'
@@ -231,6 +270,12 @@ the Admin invite.
 
 ## Update or return to the previous release
 
+A release with another data layout cannot take existing data until the
+software maintainer supplies a checked migration. An update compares
+database layouts and runs a quick database integrity check. Before the
+switch, the release you are entering reads the run records. The update
+does not verify the contents of every stored row.
+
 Finish any work and stop Credit OS. Run **Read the installation
 settings**, then **Find the active release**.
 
@@ -262,6 +307,7 @@ same approved ZIP, digest and revision. In a new window, first repeat
 ```
 
 To go back, activate the previous recorded release from its retained archive.
+The updater starts that release on a copy of the databases before switching.
 
 ```powershell
 & $python -I -B $updater --home $install rollback
@@ -300,9 +346,13 @@ $settings | ConvertTo-Json -Depth 4 |
 Start Credit OS. Startup queries the seat's model and effort catalogue.
 Submit offers supported choices from that catalogue. As Admin, open
 **Account & settings** and look at **Copilot** under **Runtime diagnostics**.
-It shows **Ready** or **Could not be verified** after a check, and
-**Not checked** when the check is off. To turn it off, repeat these steps
-with `$false` and restart.
+It shows **Not available** if the Copilot package did not load, **Not checked**
+when the check is off, and **Ready** or **Could not be verified** after a
+check. The card does not test live runs. To turn the startup check off,
+repeat these steps with `$false` and restart.
+
+Live runs keep Copilot working folders in `.copilot-home` in the installation
+folder. Leave it there.
 
 ## Set up OCR for scanned PDFs
 
@@ -323,8 +373,10 @@ $settings | Add-Member -NotePropertyName ocr -NotePropertyValue ([ordered]@{
 Start Credit OS and sign in as Admin. Open **Account & settings** and
 look at **OCR** under **Runtime diagnostics**. Refresh if the check is
 pending. **Ready** means the sample passed. If the check names a failed
-component, check its path and access. **Uses the tools on PATH, not checked**
-means the tools were found without running the sample check.
+component, check its path and access. An installed Credit OS uses only the OCR
+tools named in its settings. Without `ocr`, it does not look for tools on
+PATH. Scanned pages are marked as not configured and **OCR** shows
+**Poppler is not configured**.
 
 ## Move from an older copy
 
@@ -334,18 +386,23 @@ for `--root` and `--accounts-dir`. If the accounts option is absent,
 check `CREDIT_OS_ACCOUNTS_DIR` in the old launch environment.
 
 Finish work and stop the old service, then back up both data folders in
-full. Follow **Install for the first time** in a separate installation
-folder. Reuse the data paths if they meet **What you need**, or copy the
-data to suitable folders and use those paths. Existing databases must
-match the schema versions the release expects. A mismatch stops apply
-with `This installation or release needs separate offline provisioning.`
+full. Remove or rename the old copy's shortcuts and saved launch command
+so you do not start it against the same data by mistake. The updater can
+miss an old service that starts during the first install if it does not
+already hold the workspace lock when the updater checks it.
+
+Follow **Install for the first time** in a separate installation folder.
+Reuse the data paths if they meet **What you need**, or copy the data to
+suitable folders and use those paths. A release with another data layout
+cannot take existing data until the software maintainer supplies a checked
+migration. A mismatch stops apply with
+`This installation or release needs separate offline provisioning.`
 Keep the backups and give the message to the software maintainer. Do
 not open the data with a newer checkout to upgrade it yourself.
 
 Create an Admin only if there is no usable Admin. Sign in and check that
-the expected workspace and accounts are present. Remove or rename the old
-copy's shortcuts and saved launch command. For recovery with the old copy,
-use separate copies of the backups.
+the expected workspace and accounts are present. For recovery with the old
+copy, use separate copies of the backups.
 
 ## When something goes wrong
 
@@ -371,6 +428,7 @@ details that vary by failure.
 | `A workflow service still holds the workspace. Close it first.` | Another service holds the workspace lock. | Stop that service before retrying. |
 | `Work is queued, running, sealed or staged. Reopen Credit OS and resolve it first.` | Work is still pending in the workspace. | Reopen Credit OS and resolve the work. Close it before retrying. |
 | `The release archive failed verification. Obtain the approved archive again.` | The supplied ZIP or a retained ZIP failed verification. | For a supplied ZIP, repeat **Check the approved ZIP** with the approved digest and revision. Try a fresh approved ZIP if needed. If only the previous ZIP is missing, apply that release's approved ZIP using the update steps. If a retained ZIP is damaged or the refusal recurs, ask the software maintainer to inspect the retained archives. |
+| `A release tree failed verification. Ask the maintainer to restore it.` | A release folder failed its check against the approved archive. A file may have been added, changed or removed. | Move files you saved there out of `releases` and retry. Otherwise give the message to the software maintainer. If you have a previous release and its approved archive, you can still try rollback. |
 | No previous release is recorded. Select an approved archive to apply. | The installation has no recorded rollback target. | To install another release, use the update steps with its approved ZIP. |
 | `This installation or release needs separate offline provisioning.` | The installed runtime, release or saved data needs a separate check. | Ask the software maintainer to check runtime compatibility and the data schema against the approved release. |
 | `The startup check failed. Ask the maintainer to check the release and stopped state.` | The release could not start on a copy of your data. A common cause is a different interpreter version or package set. | Check that `python-path.txt` points to managed Python 3.13.17 with the approved packages. If it does, give the message, revision and digest to the software maintainer. The updater omits the check's own output. |

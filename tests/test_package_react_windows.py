@@ -1,10 +1,10 @@
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
 from tools import package_react_windows
-
 from tools.package_react_windows import PROJECT, SOURCE_PATHS, git, validate_source, write_bundle
 
 
@@ -227,14 +227,31 @@ def test_write_bundle_rejects_post_build_case_fold_collisions(tmp_path, monkeypa
             write_bundle(source, tmp_path, tmp_path / "dist-unsafe.zip")
 
 
-def test_package_rejects_corrupt_zip_before_writing_sha256(tmp_path, monkeypatch):
-    def build(workspace):
-        (workspace / "web/dist").mkdir(parents=True)
-        (workspace / "web/dist/index.html").write_text("<html></html>")
-        (workspace / "proof-artifacts").mkdir()
-        (workspace / "proof-artifacts/connected-build-manifest.json").write_bytes(b"retained")
+def _build_test_web(workspace: Path) -> None:
+    (workspace / "web/dist").mkdir(parents=True)
+    (workspace / "web/dist/index.html").write_text("<html></html>")
+    (workspace / "proof-artifacts").mkdir()
+    (workspace / "proof-artifacts/connected-build-manifest.json").write_bytes(b"retained")
 
-    monkeypatch.setattr(package_react_windows, "build_web", build)
+
+def test_package_keeps_commit_bytes_with_crlf_git_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
+    settings = (("core.autocrlf", "true"), ("core.eol", "crlf"))
+    for index, (key, value) in enumerate(settings):
+        monkeypatch.setenv(f"GIT_CONFIG_KEY_{index}", key)
+        monkeypatch.setenv(f"GIT_CONFIG_VALUE_{index}", value)
+    monkeypatch.setattr(package_react_windows, "build_web", _build_test_web)
+    output = tmp_path / "candidate.zip"
+    package_react_windows.package(PROJECT, "HEAD", output)
+    with ZipFile(output) as archive:
+        for name in ("windows/bootstrap.py", "react_frontend/windows_entry.py"):
+            assert archive.read(name) == git(PROJECT, "cat-file", "blob", f"HEAD:{name}")
+
+
+def test_package_rejects_corrupt_zip_before_writing_sha256(tmp_path, monkeypatch):
+    monkeypatch.setattr(package_react_windows, "build_web", _build_test_web)
     monkeypatch.setattr(ZipFile, "testzip", lambda _self: "web/dist/index.html")
     output = tmp_path / "candidate.zip"
     with pytest.raises(ValueError, match=r"corrupt package archive entry: web/dist/index\.html"):

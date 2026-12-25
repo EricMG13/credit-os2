@@ -1,4 +1,4 @@
-"""Inspect stopped workflow state and copy the SQLite stores used by startup."""
+"""Inspect stopped workflow state and copy the stores and run records used by startup."""
 
 from __future__ import annotations
 
@@ -183,7 +183,7 @@ def _settings_directory(settings: dict[str, object], key: str) -> Path:
 
 
 def copy_state(target: Path, settings: dict[str, object]) -> dict[str, object]:
-    """Copy stopped SQLite stores into private staging and return its settings."""
+    """Copy stopped SQLite stores and run records into private staging and return its settings."""
     workspace = _settings_directory(settings, "workspace_root")
     accounts = _settings_directory(settings, "accounts_directory")
     directory(target)
@@ -205,6 +205,12 @@ def copy_state(target: Path, settings: dict[str, object]) -> dict[str, object]:
             path = dest / source.relative_to(root)
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, path)
+    records = target / "w" / layout.state.relative_to(workspace)
+    records.mkdir(parents=True, exist_ok=True)
+    for record in runs._record_files(layout):
+        if record.name.startswith("summary-") and record.is_dir():
+            continue
+        shutil.copyfile(record, records / record.name)
     return settings | {
         "workspace_root": str(target / "w"),
         "accounts_directory": str(target / "a"),

@@ -7,14 +7,41 @@ import { RunProgress } from "./RunProgress";
 import { copilotStatus, packageStatus, RuntimeDiagnostics, summary } from "./RuntimeDiagnostics";
 
 it("describes a failed Copilot check", () => {
-  expect(copilotStatus("unavailable")).toBe("Could not be verified");
+  expect(copilotStatus("unavailable", "ready")).toBe("Could not be verified");
+  expect(copilotStatus("ready", "ready")).toBe("Ready");
+  expect(copilotStatus("ready", "unavailable")).toBe("Not available");
   const report = {
+    interpreter: "ready",
     offline: "ready",
     cli: "unavailable",
+    sdk_import: "ready",
     ocr: { state: "path", component: null },
     packages: [],
   };
-  expect(summary(report)).toMatch(/check the Copilot installation and sign-in\.$/);
+  expect(summary(report)).toBe(
+    "Offline review can run, and the maintainer can check the Copilot installation and sign-in. " +
+      "Live runs are not checked.",
+  );
+});
+
+it("advises Python repair only when the interpreter does not match the release", () => {
+  const report = {
+    offline: "unavailable",
+    cli: "not_checked",
+    sdk_import: "unknown",
+    ocr: { state: "ready", component: null },
+    packages: [],
+  };
+  expect(summary({ ...report, interpreter: "unavailable" })).toBe(
+    "Ask the installation maintainer to repair Python before running offline review. " +
+      "Live runs are not checked.",
+  );
+  for (const interpreter of ["ready", "unknown"]) {
+    expect(summary({ ...report, interpreter })).toBe(
+      "Ask the installation maintainer to restore the verified runtime before running offline review. " +
+        "Live runs are not checked.",
+    );
+  }
 });
 
 it("shows the recorded package load state alongside its issue", () => {
@@ -81,11 +108,22 @@ it("shows startup package observations and combines maintenance actions", async 
     release: null,
     python: "3.13.17",
     architecture: "64-bit",
+    interpreter: "ready",
     offline: "ready",
     cli: "unavailable",
+    sdk_import: "unavailable",
     ocr: { state: "missing", component: "tesseract" },
     rollback: "ready",
     packages: [
+      {
+        name: "annotated-types",
+        required: true,
+        declared: "0.7.0",
+        installed: "0.7.0",
+        loaded: null,
+        load_state: "installed_only",
+        issue: null,
+      },
       {
         name: "pypdfium2",
         required: false,
@@ -100,14 +138,20 @@ it("shows startup package observations and combines maintenance actions", async 
   render(<RuntimeDiagnostics />);
   expect(await screen.findByText("Previous release kept, checked at rollback")).toBeVisible();
   expect(screen.getByText("Tesseract is missing")).toBeVisible();
+  expect(screen.getByText("Not available")).toBeVisible();
+  const table = screen.getByRole("region", { name: "Packages at startup" });
+  expect(within(table).getAllByRole("row")[1]).toHaveTextContent("pypdfium2 (optional)");
   expect(
-    screen.getByText("The table shows which packages were loaded when Credit OS started."),
+    screen.getByText(
+      "The table shows which packages were loaded when Credit OS started, packages with an issue " +
+        "first. Installed, not loaded is normal: such a package loads when a task needs it.",
+    ),
   ).toBeVisible();
   expect(
     screen.getByText(
-      "Offline review can run despite a package issue, and you can ask the installation " +
-        "maintainer to restore the verified runtime, check the Copilot installation and sign-in, " +
-        "and set up OCR for scanned PDFs.",
+      "Offline review can run despite an issue with pypdfium2, and the maintainer can restore " +
+        "the verified runtime, check the Copilot installation and sign-in, and set up OCR for " +
+        "scanned PDFs. Live runs are unavailable because the Copilot package did not load.",
     ),
   ).toBeVisible();
 });

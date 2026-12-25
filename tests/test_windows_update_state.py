@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import tomllib
 from contextlib import closing
+from dataclasses import fields
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
@@ -19,6 +22,56 @@ from windows.update_state import check_work, copy_state, database_shapes, watche
 _RUN_ID = "20261221-120000-01"
 _CONTEXT = Path(__file__).resolve().parents[1] / "cases/context/research-minimal.json"
 _BUSY = "Reopen Credit OS and resolve it first"
+RECORD_FIELDS: dict[int, tuple[str, ...]] = {
+    1: (
+        "id: str",
+        "pathway: str",
+        "folder: str",
+        "status: Status",
+        "claimed_at: str",
+        "issuer_id: str",
+        "issuer_name: str",
+        "as_of: str",
+        "files: tuple[str, ...]",
+        "started_at: str",
+        "ended_at: str",
+        "pid: int",
+        "reason: str",
+        "report: str",
+        "name_differs: bool",
+        "prepared: bool",
+        "submission: str",
+        "modules: tuple[str, ...]",
+        "preset_modules: tuple[str, ...] | None",
+        "max_turns: int",
+        "level: str",
+        "model: str",
+        "effort: str",
+        "submitted_by: str",
+        "account_id: int | None",
+        "digest: str",
+        "prior: str",
+        "cap: str",
+        "approved_summary_limits: list[Item] | None",
+        "newest_document_date: str",
+        "config: str",
+        "resumed_from: str",
+        "retained_modules: tuple[str, ...]",
+        "signal_authority_required: bool",
+        "Status: ('queued', 'running', 'finished', 'failed', 'capped', 'rejected', 'interrupted')",
+    ),
+}
+
+
+def test_run_record_fields_follow_the_declared_version() -> None:
+    project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    metadata = tomllib.loads(project.read_text(encoding="utf-8"))
+    version = metadata["tool"]["credit-os"]["windows-runtime"]["data_schema"]["run_records"]
+    actual = (
+        *(f"{field.name}: {field.type}" for field in fields(runs.Record)),
+        f"Status: {get_args(runs.Status)}",
+    )
+    assert actual == RECORD_FIELDS.get(version), "raise run_records and add the fields"
 
 
 @pytest.fixture
@@ -134,6 +187,9 @@ def test_idle_history_is_unchanged_and_copy_omits_workflow_files(
     (submissions.files_folder(layout, sid) / "notes.txt").write_bytes(b"Draft notes")
     watcher = layout.engine / "watcher.lock"
     watcher.write_bytes(b"watcher\n")
+    summary = layout.state / "summary-retained.json"
+    summary.mkdir()
+    (summary / "notes.txt").write_bytes(b"Local summary")
     before = _files(layout.root)
     target, settings = copy_locations
     if not accounts_exist:
@@ -149,7 +205,8 @@ def test_idle_history_is_unchanged_and_copy_omits_workflow_files(
             "workspace_root": str(target / "w"),
             "accounts_directory": str(target / "a"),
         }
-    assert list((target / "w").iterdir()) == []
+    record_path = Path("_engine/state", f"{record.id}.json")
+    assert _files(target / "w") == {record_path: before[record_path]}
     assert list((target / "a").iterdir()) == []
     assert _files(layout.root) == before
 

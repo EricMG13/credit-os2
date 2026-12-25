@@ -295,8 +295,10 @@ it("shows observed loaded and installed-only package versions for a desktop Admi
         release: "0123456789abcdef0123456789abcdef01234567",
         python: "3.13.17",
         architecture: "64-bit",
+        interpreter: "ready",
         offline: "ready",
         cli: "not_checked",
+        sdk_import: "ready",
         rollback: "ready",
         unlisted_packages: 0,
         ocr: { state: "missing", component: "tesseract" },
@@ -320,8 +322,14 @@ it("shows observed loaded and installed-only package versions for a desktop Admi
   expect(table).toHaveAttribute("tabindex", "0");
   expect(screen.getByText(/Offline review can run.*set up OCR/)).toBeVisible();
   expect(screen.getByText("0123456789ab")).toBeVisible();
-  expect(screen.getByText("3.13.17 64-bit")).toBeVisible();
+  expect(screen.getByText("3.13.17 64-bit, matches the release")).toBeVisible();
   expect(screen.getByText("Not checked")).toBeVisible();
+  expect(
+    screen.getByText(
+      "Offline review can run, and the maintainer can set up OCR for scanned PDFs. " +
+        "Live runs are not checked.",
+    ),
+  ).toBeVisible();
   expect(screen.getByText("Tesseract is missing")).toBeVisible();
   expect(screen.getByText("Previous release kept, checked at rollback")).toBeVisible();
   expect(within(table).getByRole("columnheader", { name: "Required version" })).toBeVisible();

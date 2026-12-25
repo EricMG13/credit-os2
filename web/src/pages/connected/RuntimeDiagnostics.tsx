@@ -17,8 +17,10 @@ type Diagnostic = {
   release: string | null;
   python: string | null;
   architecture: string | null;
+  interpreter: string;
   offline: string;
   cli: string;
+  sdk_import: string;
   rollback: string;
   ocr: { state: string; component: string | null };
   packages: Package[];
@@ -81,25 +83,41 @@ const ocrIssues: Record<string, string> = {
   probe_failed: "failed its check",
 };
 
-export function copilotStatus(cli: string) {
+const interpreterStates: Record<string, string> = {
+  ready: "matches the release",
+  unavailable: "does not match the release",
+};
+
+export function copilotStatus(cli: string, sdkImport: string) {
+  if (sdkImport === "unavailable") return "Not available";
   if (cli === "ready") return "Ready";
   return cli === "not_checked" ? "Not checked" : "Could not be verified";
 }
 
-export function summary(report: Pick<Diagnostic, "offline" | "ocr" | "cli" | "packages">) {
-  if (report.offline !== "ready")
-    return "Ask the installation maintainer to repair Python before running offline review.";
+export function summary(
+  report: Pick<Diagnostic, "interpreter" | "offline" | "ocr" | "cli" | "sdk_import" | "packages">,
+) {
+  const first = report.packages.find((row) => row.issue);
+  const live =
+    report.sdk_import === "unavailable"
+      ? "Live runs are unavailable because the Copilot package did not load."
+      : "Live runs are not checked.";
+  if (report.interpreter === "unavailable")
+    return `Ask the installation maintainer to repair Python before running offline review. ${live}`;
+  if (report.offline !== "ready") {
+    const startingWith = first ? `, starting with ${first.name},` : "";
+    return `Ask the installation maintainer to restore the verified runtime${startingWith} before running offline review. ${live}`;
+  }
   const needsOcr = !["ready", "unchecked", "path"].includes(report.ocr.state);
-  const packageIssue = report.packages.some((row) => row.issue);
   const actions = [
-    packageIssue && "restore the verified runtime",
+    Boolean(first) && "restore the verified runtime",
     report.cli === "unavailable" && "check the Copilot installation and sign-in",
     needsOcr && "set up OCR for scanned PDFs",
   ].filter((action) => action !== false);
-  if (!actions.length) return "Offline review can run.";
+  if (!actions.length) return `Offline review can run. ${live}`;
   const work = new Intl.ListFormat("en-US").format(actions);
-  const issue = packageIssue ? " despite a package issue" : "";
-  return `Offline review can run${issue}, and you can ask the installation maintainer to ${work}.`;
+  const issue = first ? ` despite an issue with ${first.name}` : "";
+  return `Offline review can run${issue}, and the maintainer can ${work}. ${live}`;
 }
 
 export function RuntimeDiagnostics() {
@@ -112,16 +130,18 @@ export function RuntimeDiagnostics() {
       </p>
     );
   }
-  const { cli, ocr, rollback } = report;
+  const { cli, interpreter, ocr, rollback, sdk_import } = report;
   const component = components[ocr.component ?? ""] ?? "OCR";
   const ocrIssue = ocrIssues[ocr.state];
   const ocrLabel = ocrIssue ? `${component} ${ocrIssue}` : "Ready";
   const missingArchive = "The previous release's archive is missing";
   const noArchive = rollback === "archive_missing" ? missingArchive : "No previous release";
+  const machine = [report.python, report.architecture].filter(Boolean).join(" ") || "Unknown";
+  const packages = [...report.packages].sort((a, b) => Number(!a.issue) - Number(!b.issue));
   const facts = {
     Release: report.release?.slice(0, 12) ?? "Unknown",
-    Python: [report.python, report.architecture].filter(Boolean).join(" ") || "Unknown",
-    Copilot: copilotStatus(cli),
+    Python: `${machine}, ${interpreterStates[interpreter] ?? "match not known"}`,
+    Copilot: copilotStatus(cli, sdk_import),
     OCR: ocr.state === "path" ? "Uses the tools on PATH, not checked" : ocrLabel,
     Rollback: rollback === "ready" ? "Previous release kept, checked at rollback" : noArchive,
   };
@@ -142,9 +162,10 @@ export function RuntimeDiagnostics() {
         ))}
       </dl>
       <p className="text-small text-text-small-strong">
-        The table shows which packages were loaded when Credit OS started.
+        The table shows which packages were loaded when Credit OS started, packages with an issue
+        first. Installed, not loaded is normal: such a package loads when a task needs it.
       </p>
-      <DataTable {...packageTable} rows={report.packages} rowHeight={32} />
+      <DataTable {...packageTable} rows={packages} rowHeight={32} />
     </section>
   );
 }

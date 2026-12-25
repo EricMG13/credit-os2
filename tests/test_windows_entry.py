@@ -25,9 +25,14 @@ from test_windows_update import Releases, _active, _seed
 from test_windows_update import _run as _run_update
 
 import react_frontend
-from deploy_vii.ocr_runtime import OcrSettings
+from deploy_vii.ocr_runtime import OcrReadiness, OcrSettings
+from deploy_vii.ocr_selection import check_ocr
 from deploy_vii.runtime import manifest
-from deploy_vii.runtime.ocr_environment import OCR_ENVIRONMENT, settings_from_environment
+from deploy_vii.runtime.ocr_environment import (
+    OCR_ENVIRONMENT,
+    configured_ocr_options,
+    settings_from_environment,
+)
 from deploy_workflow.inbox import runs
 from react_frontend import __main__ as frontend_main
 from react_frontend import windows_entry
@@ -223,7 +228,10 @@ def test_copilot_preflight_handoff(
     preflight: bool | None,
     available: bool | str,
 ) -> None:
+    monkeypatch.chdir(ROOT)
+
     def assert_lease(*_args: object, **_kwargs: object) -> None:
+        assert Path.cwd().samefile(installation)
         with pytest.raises(ownership.LeaseRefused, match="still open"):
             ownership.prove_idle(installation)
 
@@ -393,6 +401,48 @@ print(json.dumps([m.__file__, dont_write_bytecode, str(m.settings_from_environme
         settings_from_environment({OCR_ENVIRONMENT["tesseract"]: "tesseract.exe"})
 
 
+def test_installed_release_without_ocr_settings_is_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (*OCR_ENVIRONMENT.values(), ownership._PAIR_ENV):
+        monkeypatch.delenv(name, raising=False)
+    assert configured_ocr_options() == {}
+
+    monkeypatch.setenv(ownership._PAIR_ENV, DIGEST)
+    options = configured_ocr_options()
+    assert options == {"settings": OcrSettings(None, None, None)}
+    assert check_ocr(options["settings"]) == OcrReadiness("unconfigured", "pdftoppm")
+    assert runs.child_environment()[ownership._PAIR_ENV] == DIGEST
+
+
+def test_update_check_refuses_records_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path.resolve())
+    workspace, accounts = Path.cwd() / "w", Path.cwd() / "a"
+    settings: windows_entry._Settings = {
+        "version": bootstrap.BOOTSTRAP_VERSION,
+        "workspace_root": str(workspace),
+        "accounts_directory": str(accounts),
+    }
+    state = workspace / "_engine/state"
+    state.mkdir(parents=True)
+    run_id = "20261221-120000-01"
+    _write_json(
+        state / f"{run_id}.json",
+        {
+            "id": run_id,
+            "pathway": "credit_snapshot",
+            "folder": "Synthetic Group",
+            "status": "finished",
+            "claimed_at": "2026-12-21T12:00:00Z",
+            "later": True,
+        },
+    )
+    with pytest.raises(windows_entry.StartRefused, match="run records"):
+        windows_entry._update_check(ROOT, settings)
+
+
 @contextmanager
 def _installed_server(
     home: Path, root: Path, ocr: Path
@@ -414,10 +464,20 @@ def _installed_server(
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=10)
+            # A Windows venv launcher can exit before its interpreter releases the lease.
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    with ownership.update_owner(home):
+                        ownership.prove_idle(home)
+                    break
+                except ownership.LeaseRefused:
+                    assert time.monotonic() < deadline, "The stopped service kept its lease."
+                    time.sleep(0.05)
 
 
-def _installed_get(port: int, path: str, token: str) -> tuple[int, bytes]:
-    with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as client:
+def _installed_get(port: int, path: str, token: str, timeout: float = 5) -> tuple[int, bytes]:
+    with closing(HTTPConnection("127.0.0.1", port, timeout=timeout)) as client:
         headers = {"Host": f"localhost:{port}", "Cookie": f"{COOKIE}={token}"}
         client.request("GET", path, headers=headers)
         with client.getresponse() as response:
@@ -430,7 +490,8 @@ def _read_diagnostics(
     deadline = time.monotonic() + 45
     while process.poll() is None and time.monotonic() < deadline:
         try:
-            status, raw = _installed_get(port, DIAGNOSTICS_PATH, token)
+            remaining = max(deadline - time.monotonic(), 0.1)
+            status, raw = _installed_get(port, DIAGNOSTICS_PATH, token, timeout=remaining)
         except ConnectionRefusedError:
             time.sleep(0.05)
             continue

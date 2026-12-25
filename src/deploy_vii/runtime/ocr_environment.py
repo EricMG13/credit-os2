@@ -9,6 +9,8 @@ from typing import TypedDict
 
 from deploy_vii.ocr_runtime import OcrSettings
 
+# hold_writer sets this in the installed server, and run children inherit it.
+INSTALLED_VARIABLE = "CREDIT_OS_INSTALL_LEASE_PAIR"
 OCR_ENVIRONMENT = {
     "pdftoppm": "CREDIT_OS_OCR_PDFTOPPM",
     "tesseract": "CREDIT_OS_OCR_TESSERACT",
@@ -40,7 +42,7 @@ class OcrOptions(TypedDict, total=False):
 
 
 def configured_ocr_options() -> OcrOptions:
-    """Supply explicit reader settings only when an OCR variable is present."""
-    if any(name in os.environ for name in OCR_ENVIRONMENT.values()):
+    """Require explicit OCR paths in installed releases or when an OCR variable is set."""
+    if any(name in os.environ for name in (*OCR_ENVIRONMENT.values(), INSTALLED_VARIABLE)):
         return {"settings": settings_from_environment()}
     return {}

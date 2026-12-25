@@ -1,7 +1,14 @@
 """Rehearse A1, A2, A3, the A6 service and rollback cases, and A7 on Windows.
 
 A2 requires a pair with both prompt and built UI changes to count as proof.
-The offline checks cover managed Python and browser page requests. Other programs are outside them.
+The offline checks cover managed Python, browser page requests and WebSocket connections.
+Other programs are outside them. Development tools stay installed and are hidden by a clean PATH.
+The guide's install commands are skipped, and no live run is started. The A6 rollback check
+uses a file placed where a live run would write in the installation's Copilot home.
+
+Updates compare database layouts and read run records without comparing every stored row.
+The older-copy refusal covers a service already running when the updater starts.
+Restarting an older copy during a first install is outside the rehearsal.
 
 A3 missing, extra EXE, mixed and launcher: tests/test_windows_update.py::test_bad_archive.
 A4 Core and requirements/schema: tests/test_windows_entry.py::test_native_core_refuses and
@@ -370,6 +377,10 @@ class Rehearsal:
         require(pair["archive_sha256"] == release.digest, "Active archive digest differs.")
         require(tree(root) == release.files, "Active files differ from the archive.")
 
+    def kept(self, release: Release) -> None:
+        folder = self.home / "releases" / release.digest[:16]
+        require(tree(folder) == release.files, "Retained release files differ from the archive.")
+
     async def install(self, old: Release) -> str:
         self.workspace.mkdir()
         self.accounts.mkdir()
@@ -429,11 +440,15 @@ class Rehearsal:
             expected = 255 if older is None else 0
             require(child.returncode == expected, "Unexpected service exit code.")
 
-    async def browser(self, phase: str, release: Release) -> None:
+    async def browser(self, phase: str, release: Release) -> str:
         paths = (release.revision, str(release.extracted / "proof"), str(self.evidence.folder))
         accounts = (ADMIN, READER), self.invites, self.passcodes
         data = json.dumps((phase, f"http://localhost:{PORT}", *paths, *accounts)).encode()
-        await self.run("node", "web/scripts/windows-release-rehearsal.mjs", data=data, seconds=150)
+        output = await self.run(
+            "node", "web/scripts/windows-release-rehearsal.mjs", data=data, seconds=150
+        )
+        digest: str = json.loads(output.splitlines()[-1])["digest"]
+        return digest
 
     async def history(self, *args: str) -> str:
         root, _ = self.active_pair()
@@ -464,23 +479,41 @@ class Rehearsal:
             async with self.service():
                 self.active(old)
 
+    async def refuse_while_serving(
+        self, new: Release, history: str, *, older: Release | None = None
+    ) -> None:
+        identities = self.identities()
+        message = BUSY if older is None else WATCHER
+        async with self.service(older):
+            await self.update(new.apply_args(), (2, message), serving=True)
+        require(await self.history() == history, "The refused update changed run history.")
+        require(self.identities() == identities, "The refused update changed the accounts.")
+
     async def journey(self, old: Release, new: Release) -> None:
         with self.evidence.record("A1 Install, start and review offline"):
             tools = ("py", "python", "uv", "node", "git", "cl")
             await self.run(self.where, *tools, cwd=self.scratch, expected=1)
+            require(
+                self.evidence.rows[-1]["stdout"] == "",
+                "A development tool is reachable on the clean PATH.",
+            )
             runtime = tree(self.env)
             history = await self.install(old)
             stable = self.settings()
             async with self.service():
-                await self.browser("previous", old)
+                reviewed = await self.browser("previous", old)
                 require(await self.history() == history, "Direct submission changed run history.")
         with self.evidence.record("A6 Refuse an update while Credit OS is running"):
-            async with self.service():
-                await self.update(new.apply_args(), (2, BUSY), serving=True)
+            await self.refuse_while_serving(new, history)
         await self.altered(old, new)
         with self.evidence.record("A2/A7 Upgrade, repeat, review and check diagnostics"):
+            # Place a file where a live run would write after the working directory change.
+            state = self.home / ".copilot-home/rehearsal-digest/rehearsal-call/state.json"
+            state.parent.mkdir(parents=True)
+            state.write_bytes(b"{}\n")
             await self.update(new.apply_args())
             self.active(new)
+            self.kept(old)
             await self.update(new.apply_args(), (0, ALREADY_ACTIVE))
             async with self.service():
                 await self.browser("new", new)
@@ -490,16 +523,21 @@ class Rehearsal:
             self.rollback = {"result": "Failed"}
             await self.update(("rollback",))
             self.active(old)
+            self.kept(new)
+            require(state.read_bytes() == b"{}\n", "Rollback changed the Copilot home file.")
             async with self.service():
-                await self.browser("rollback", old)
+                require(
+                    await self.browser("rollback", old) == reviewed,
+                    "The Review digest changed after the rollback.",
+                )
             require(await self.history() == history, "Rollback changed run history.")
             require(self.identities() == identities, "Rollback changed the accounts.")
             self.rollback = {"result": ACTIVATED, "restored_revision": old.revision}
         with self.evidence.record("A6 Refuse the older service, then apply"):
-            async with self.service(old):
-                await self.update(new.apply_args(), (2, WATCHER), serving=True)
+            await self.refuse_while_serving(new, history, older=old)
             await self.update(new.apply_args())
             self.active(new)
+            self.kept(old)
             require(tree(self.env) == runtime, "The managed Python environment changed.")
             require(self.settings() == stable, "The launcher or settings changed.")
             require(await self.history() == history, "Reapplying B changed run history.")

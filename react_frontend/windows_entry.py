@@ -154,6 +154,8 @@ def _serve(root: Path, launch: _Launch, runtime: RuntimeReadiness | None = None)
     listener = _listen(port)
     try:
         set_child_environment(root, settings.get("ocr", {}))
+        # Keep the Copilot homes created by live runs and Signal outside the release.
+        os.chdir(root.parents[1])
         from react_frontend import _check_accounts_folder, _server_settings, serve
         from react_frontend.__main__ import _seat_models
         from react_frontend.runtime_diagnostics import Snapshot
@@ -214,6 +216,8 @@ def _get(port: int, path: str) -> bytes:
 def _update_check(root: Path, settings: _Settings) -> None:
     from deploy_workflow.accounts import screens
     from deploy_workflow.credit_os import library_store
+    from deploy_workflow.inbox import runs
+    from deploy_workflow.inbox.layout import Layout
     from deploy_workflow.signal import store
     from react_frontend import make_server, market
     from react_frontend.passcode_routes import front_assets, read_front_page
@@ -224,6 +228,11 @@ def _update_check(root: Path, settings: _Settings) -> None:
         accounts,
     ):
         raise StartRefused("The startup check requires a disposable copy. Run the updater.")
+    try:
+        runs.load_all(Layout(workspace))
+    except ValueError as error:
+        message = "This release cannot read the run records. Ask the maintainer."
+        raise StartRefused(message) from error
     web = root / "web/dist"
     page, assets = read_front_page(web), front_assets(web)
     if not page or not assets:
