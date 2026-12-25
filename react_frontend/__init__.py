@@ -32,6 +32,7 @@ from deploy_workflow import (
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.cost_visibility import (
+    may_hold_working_route_spend,
     may_see_costs,
     strip_working_route_spend,
     without_costs,
@@ -915,7 +916,11 @@ def _working_json_reply(reply: http_base.Reply, *, path: str = "") -> http_base.
     content_type = next(
         (value for key, value in reply.headers.items() if key.lower() == "content-type"), ""
     )
-    if content_type.split(";", 1)[0].strip().lower() != "application/json":
+    # Coverage bodies are encoded by the server itself (always valid UTF-8 JSON), so a byte
+    # search is exact there; other encoded replies may come from files and are parsed in full.
+    if content_type.split(";", 1)[0].strip().lower() != "application/json" or (
+        http_routes.is_coverage_v2_path(path) and not may_hold_working_route_spend(reply.body)
+    ):
         return reply
     try:
         value = json.loads(reply.body, parse_constant=routes_admin._reject_json_constant)

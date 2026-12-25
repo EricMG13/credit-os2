@@ -4,10 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Coverage replies without a spend field are no longer unpacked (#1396)
+
+- **Cause.** The R-F5 filter (#1319) decoded, copied and compared every Coverage reply, about 17 ms on each table request. [`main` against `iq/all`](https://github.com/EricMG13/credit-os2/actions/runs/51778631600) on six runners: `test_perf_budgets` passed 18 of 18 and 8 of 18. [With the filter switched off](https://github.com/EricMG13/credit-os2/actions/runs/51779735005) it passed 8 of 8.
+- **Change.** A Coverage body is encoded by the server itself, so its bytes are searched for the spend key names and for `\u00` escapes, and only a body that could hold one takes the full path. Every other route is unchanged, and R-F5 still holds.
+- **Timing at `2b9cf8a41`**, medians in ms for `main`, old `iq/all`, fix, on [four runners](https://github.com/EricMG13/credit-os2/actions/runs/51780350196): 150 issuers, new view 15.7, 37.0, 20.7; repeated view 8.9, 29.4, 13.1; 1,000 issuers, 95th percentile 73.7, 159.6, 74.6. `test_perf_budgets` passed 12 of 12, 4 of 12, 12 of 12. About 4 to 5 ms per request remains.
+- **Tests.** The no-unpacking test fails on the old code for the measured cause. [Fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51780366445) at `2b9cf8a41`: every shard passes. At `f4f70e54b`, which only adds tests: [149 affected tests pass, and all five weakened versions of the check are caught](https://github.com/EricMG13/credit-os2/actions/runs/51781469145).
+- **Reviews.** Codex (`gpt-6.2-sol`, xhigh): approved, one Low. Security (`mx-adversary`): PASS, two Low. All were test gaps and are closed. Its Info notes describe bodies no Coverage handler produces (UTF-16, malformed JSON).
+- `task=coverage-reply-filter agent=mx-feature route=claude/claude-sonnet-5-5/medium/default fix-rounds=0 gates-first-pass=y`
+- **Not verified:** no browser run, since the reply bytes do not change; timing was measured on Actions runners only.
+
 ## 2026-12-25 — Three outdated instruction expectations on `iq/all` (#1395, tests only)
 
 - **Causes.** AK-39's fingerprints for the two pathways that hold CP-2G were not refreshed when #1385 changed CP-2G's instructions on purpose (D1620). [Comparing both revisions](https://github.com/EricMG13/credit-os2/actions/runs/51772710108) shows only CP-2G's text moved, and in `workflow.json` only its hash. The declarations test did not know that primary and secondary runs, unlike research runs, ask CP-0 for document coverage and CP-5 for a grounding review; it now expects each once and compares every other byte as before.
-- **Evidence.** [Fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51772894338) at `ed4935d7d`: the three tests pass. Two others failed in shard 2: `test_perf_budgets`, a timing limit on a shared runner that also failed at the base, and `test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text`, which looks for `999` anywhere in a reply and met it inside a random run ID. Neither reads a changed file, and neither is repaired here. Codex inspection (`gpt-6.2-sol`, xhigh): approved, no findings.
+- **Evidence.** [Fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51772894338) at `ed4935d7d`: the three tests pass. Two others failed in shard 2: `test_perf_budgets`, which also failed at the base (a real slowdown, not the runner; repaired in #1396), and `test_ak_dg9_non_gpt_resume_and_cap_of_error_hide_monetary_text`, which looks for `999` anywhere in a reply and met it inside a random run ID. Neither reads a changed file, and neither is repaired here. Codex inspection (`gpt-6.2-sol`, xhigh): approved, no findings.
 - `task=iq-all-stale-expectations agent=mx-scaffold route=claude/claude-sonnet-5-5/low/default fix-rounds=0 gates-first-pass=y`
 - **Not verified:** no live model run.
 
@@ -973,26 +983,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - A real SIGCHLD=SIG_IGN review run.
   - The slow and live suites.
   - Lows parked for the end batch.
-
-## 2026-12-12 — /dev routing v2: S1 (#627, merged `f58d3cc07`) and S2.1 (#628, merged `80259451d`)
-
-- **Scope:**
-  - S1 is docs and config only: one routing table in the dev-coordinator spec, the D623–D637 and D688 ruling, and xloop removed from the live rule files.
-  - S2.1 is the ledger's `valid_route` change for D625 and D499, in 30 lines.
-  - Ledger run `dev-routing-v2-*`. The plan and spec are kept in the coordinator's ignored folder.
-- **Reviews:**
-  - S1: Codex `gpt-6.2-sol` high docs review. It passed on `3e884931`. On the D688 change it failed `2ea6ede7` with one Medium, and the fix passed a scoped re-review on `f57c21d9`.
-  - S2.1: reviewed with the S2 stack; its single assertion change (D649) is named in the PR body.
-  - `/code-review` was not run on either; a session cannot start `/ship`.
-- **Gates:**
-  - S1: `tests/test_repo_rules.py`, 33 passed; quality gate, 0 lines in scope.
-  - S2.1: the S2 targeted suite.
-  - CI: 20 of 20 check runs passed on both merged heads, `f57c21d9` (#627) and `0010838b` (#628).
-- **Ledger:**
-  - task=S1.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
-  - task=S1.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
-  - task=S1.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y (D688, owner answer applied after the S1.1 and S1.2 caps)
-  - task=S2.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
-- **Not verified:**
-  - S1's links were checked with a slug script, not GitHub's renderer.
-  - The S1 cloud build's own route was not recorded beyond the PR body.

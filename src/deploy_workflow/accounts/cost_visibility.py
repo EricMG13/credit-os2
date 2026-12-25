@@ -67,3 +67,11 @@ def strip_working_route_spend(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [strip_working_route_spend(item) for item in value]
     return value
+
+
+_SPEND_KEY_BYTES = tuple(key.encode() for key in sorted(WORKING_ROUTE_SPEND_KEYS))
+
+
+def may_hold_working_route_spend(body: bytes) -> bool:
+    r"""Whether UTF-8 JSON could hold a spend key: by name, or spelled with a `\u00xx` escape."""
+    return b"\\u00" in body or any(key in body for key in _SPEND_KEY_BYTES)
