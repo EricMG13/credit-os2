@@ -31,6 +31,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - `task=windows-s7b-rehearsal agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n` (PR #1392)
 - `task=windows-live-use agent=mx-feature route=codex-cloud/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=n` (PR #1393)
 
+## 2026-12-25 — Work PC init checklist (#1399; base `818037c11`, D1649, D1652)
+
+- **Scope:** One init checklist replaces the staged go-live prompt and its five checklists: what the owner provides, what people can do when each function is live, what the app reads. Ruling, `TODO.md`, work-PC README and two docs tests follow. No product code. Over 800 changed lines by the owner's exception (D1652): most are deletions.
+- **Checked:** Every row and setting was read against the code by an independent Opus 5.5 xhigh review: 2 High, 6 Medium and a Low list, all fixed; its re-check approves. The review found four functions this release cannot turn live (Signal briefings, AI issuer matching, scheduled Bloomberg refresh, refresh of a Loans-layout book for paid runs), now named as such. Docs tests run in CI on the PR.
+- **Not verified:** the checklist used on a work PC.
+- `task=work-pc-init-checklist agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
+
 ## 2026-12-22 — Remaining #1093 split PRs integrated: PR-B (#1261), PR-G (#1260), PR-F (#1259), PR-C (#1257), PR-E (#1256)
 
 - **Scope:** Single integration PR combining five disjoint reviewed `#1093` split PRs via merge commits (no rebase) onto `#1255` (`adb37740d`), closing originals linked after merge per `docs/rulings/2026-12-02-pr-manager.md`:
@@ -836,7 +843,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 ## 2026-12-14 — The desk's updated RV sheet (PR #740, one PR on the owner's instruction)
 
 - **Scope:** the `Loans` + `Index & Sector RV` reader and its consumers (S1), the desk's RV columns on Coverage instruments (S2), and the run text of an RV workbook (S3), to [spec](docs/superpowers/specs/2026-12-14-rv-sheet-update.md) AK-V, AK-C and AK-T. Ledger runs `rv-sheet-v4-r3` to `-r7`, base `46b8fb5d0`.
-- **Fidelity:** expected values are the spec's invented figures, written as tests before the code by a separate agent. The frozen legacy, v2 and v3 reader keys pass unedited. Fixture only: the desk's own workbook is a work-PC check (`docs/work-pc/checklists/COVERAGE.md`).
+- **Fidelity:** expected values are the spec's invented figures, written as tests before the code by a separate agent. The frozen legacy, v2 and v3 reader keys pass unedited. Fixture only: the desk's own workbook is a work-PC check ([Coverage](docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md#coverage)).
 - **Gates:** on `450801eb0`, merged with `main` `20f9173ad`: 2,432 Python tests in 75 named files passed, 1 skipped (Linux only); `quality_gate.py` with and without `--checks security`, and `lint-imports`, exit 0. On `0f288f339`, before that merge and with the same web code from this PR: web lint and typecheck exit 0; 13,784 web tests passed and 2 failed on an overloaded machine (one a 20-second timeout), then passed twice alone.
 - **Browser (seeded service, `0f288f339`):** AK-C2 holds; the issuer drawer shows 3Y DM and YTM rounded with the stored value as title, the fidelity check for that rounding. Impeccable critique: no P0 or P1. The connected proof passed 27 of 28 stages on the earlier `b2db0494a`; Edge's S1 selection marker stage missed its animation frame and is left to CI.
 - **Mutation (mutmut):** `rv_run_text.py` 164 mutants, 148 killed, 1 timeout, 15 survived: 3 gaps now tested, 12 judged equivalent. Ten functions of `rv_book.py`, 372 mutants, 350 killed, 22 survived: 10 gaps now tested, the rest judged equivalent or older. The rewritten `_parse_loans` 57 of 57 killed. The consumers (`issuer_field`, `_metric_fields`, `_recommendation_instrument`, `_present`): 97 of 227 survived a narrow test set, 84 on lines this PR left as they were. Of the 13 on rewritten lines, 4 are killed by wider tests, 1 is now tested (R10) and 8 are kept older behaviour with no test of its own: the name fallback to Loan Type, borrower or key (6) and text columns in comparisons (2). After the review fixes, 14 hand mutants of the new lines were all killed.
