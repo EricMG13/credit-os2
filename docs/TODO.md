@@ -19,7 +19,7 @@ no other entry. The detail of each stays in its own table or ruling.
 | Open decisions | The accounts folder on the work PC | [What the owner provides](work-pc/WORK-PC-GO-LIVE-PROMPT.md#what-the-owner-provides) | |
 | 13 | First live fetch by the hosted loop and first paid AI pass, each watched | [Signal](work-pc/WORK-PC-GO-LIVE-PROMPT.md#signal) | |
 | 14 (Credit Snapshot) | Retired: the `.xlsx` Credit Snapshot workbook is replaced by the interactive HTML Credit Snapshot (`docs/rulings/2026-12-14-interactive-html-credit-snapshot.md`); no Bloomberg-formula workbook to build | [Research and reports](work-pc/WORK-PC-GO-LIVE-PROMPT.md#research-and-reports) | |
-| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure | [Research and reports](work-pc/WORK-PC-GO-LIVE-PROMPT.md#research-and-reports) | |
+| 26 | Bloomberg refresh of the maintained RV workbook: witnessed refreshes and a controlled failure. For a Loans-layout book, this waits for a later release. | [Not available in this release](work-pc/WORK-PC-GO-LIVE-PROMPT.md#not-available-in-this-release) | |
 | W1 | Tavily is the sole web search provider. [Tavily-only ruling](rulings/2026-12-21-tavily-only-web-search.md) | [What the app expects](work-pc/WORK-PC-GO-LIVE-PROMPT.md#what-the-app-expects) | Done |
 | W2 | Copilot Fusion as the default run model | [Init checklist ruling](rulings/2026-12-25-work-pc-init-checklist.md) | Dropped by the owner on 25 December 2026, including former Platform P8. |
 | W3 | The owner's work-PC answers for the RV refresh (D414, `docs/rulings/2026-12-07-last-items.md`) | [What the owner provides](work-pc/WORK-PC-GO-LIVE-PROMPT.md#what-the-owner-provides) | |
