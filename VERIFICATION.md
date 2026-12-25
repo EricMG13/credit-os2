@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-25 — Signal briefings allowed (#1405; on #1399, base `818037c11`, D1654)
+
+- **Scope:** A new dated Signal AI ruling adds briefings to story labels and digests under the same USD 25 monthly cap; AI issuer matching stays off. The init checklist gains a Briefings row. No product code: the gate reads the newest ruling. One new test asks the gate about the real rulings folder.
+- **Checked:** Opus 5.5 xhigh review against the code: one Medium (a focused web search can send Tavily issuer names from a private watchlist or fund, and the ruling did not say so) and four Lows, all fixed and checked line by line by the coordinator. On `9b472172e` all Signal, ruling and documentation tests, 2,730 passed, 1 failed (`51852318729`); that one, `test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap`, fails the same way on the unchanged `818037c11` (`51853536360`). Gates and security check: 0 findings.
+- **Not verified:** a briefing written by a live model, and a live Tavily search for one.
+- `task=signal-briefings-ruling agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
+
 ## 2026-12-25 — Windows release stack (#1382, #1383, #1384, #1387, #1386, #1388–#1393; base `7be6a31ff`, D1610, D1611, D1619, D1623, D1624, D1626, D1627, D1629)
 
 - **Scope:** Eleven stacked PRs: runtime contract and preflight, one OCR choice for both PDF readers, verifiable release ZIP, Windows import and server repairs, start command, one owner per installation, offline update and rollback, Admin diagnostics, maintainer's guide, hosted rehearsal, last repairs. Ledger run `windows-release-20261224-83e9-cloud-r3-fast`, revision 2, no spend. Routes below name the writer from 24 December on (owner's instruction); `gpt-6.1-terra` high and `gpt-6-luna` medium wrote the first drafts of #1382–#1384. #1382 has 1,346 changed lines (owner exception, given at 897); every other PR has at most 800.
@@ -966,26 +973,3 @@ Docs only. `.agents/skills/pr-manager/SKILL.md` and `docs/rulings/2026-12-02-pr-
 - task=D600-skill agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
 
 - 2026-12-12 Factory gaps S8 xloop per-role routing (global repo ~/.agents, a39e6ed, landed by owner O8): 8 tasks, max fix-rounds=1, gate.sh 0, 213 tests; ledger in ~/.agents/VERIFICATION.md; O5 (model-matrix, ~/.codex/agents/mx-precise.toml, memory notes) still with owner (D607).
-
-## 2026-12-12 — Factory gaps Plan 3, PR D (T4): model routes, record contracts, Codex agent fields (#619)
-
-Branch `claude/fg3-d-routing-prose`, base main `cbe62512d`. Docs and config only. Commits: `83b13b425` build; `e18396718` fix round 1; `1fccd0e41` PR-manager ledger wording and `mx-advisor` at medium (D601); `38f13875c` and `f0ec0771d` root-cause round (Luna); `1e80b8f7f` M13 (Sonnet).
-
-Writing method (D602, D603): a hook blocks Edit and Write into another worktree. The Sonnet edits in `83b13b425` (the two `.codex/agents` TOMLs, the PR-manager SKILL ledger text, the restored CLAUDE.md lines, the spec rows and the AGENTS.md Gemini id) and all of `1fccd0e41` (SKILL.md and the `mx-advisor.toml` effort) were written by Python and Bash replaces from the coordinator's worktree, around that hook. Their content was reviewed and kept by owner decision D603. From `38f13875c` on, every edit came from a session rooted in this worktree, through the writers' own edit tools.
-
-Reviews:
-- First head: Claude `mx-feature` and Astra high FAIL; fix round 1 (Sol).
-- Claude scoped re-review PASS; `mx-adversary` on the TOML model fields PASS (three Lows, owner items or fixed); `/security-review` clean.
-- Astra re-review of `1fccd0e41`: M13 open, H7 closed. `/code-review` there: two important findings and six nits.
-- Root-cause round (`mx-autonomous` plan; Luna for the prose, Sonnet for M13 because Codex's sandbox refuses `.agents/`): Astra high on M13 PASS; Claude `mx-feature` on Luna's files PASS, two Lows to the end batch (AGENTS.md:151 and CLAUDE.md:10 still say "Codex unavailable" where the spec says capacity or a refused dispatch; AGENTS.md:152 omits the D601 Codex-hosted advisor route).
-- `/code-review` on the final head and CI: recorded in the PR body.
-
-Gates on `1e80b8f7f`: `tests/test_repo_rules.py` 33 passed; `git diff --check` 0; both drift checks 0.
-
-Ledger:
-- `task=T4 agent=mx-scaffold route=codex/gpt-6-luna/medium/fast fix-rounds=2 gates-first-pass=n` (round 1 by Sol, `codex/gpt-6.2-sol/high/ultrafast`; round 2, the root-cause round, by Luna, not the fresh Sol writer CLAUDE.md names: a deviation on the run coordinator's routing instruction, "Luna and Sol write"; inside Codex's sandbox `test_tracked_raises_outside_a_checkout` fails; it passes outside the sandbox)
-- `task=T4-fallback agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=y` (fallback: Codex's sandbox refuses writes under `.codex/` and `.agents/`)
-
-Parked: the D-06 auto-switch example nit and the two Lows above (end batch). Owner items: PR-manager SKILL.md lines 17, 57 and 73–75 (D600 follow-up); the two TOMLs' read-only rule is prose only.
-
-Not verified: no test covers the prose beyond `tests/test_repo_rules.py`; cloud sessions' reading of CLAUDE.md; xloop per-role routes until O8; the global `~/.claude` and `~/.codex` copies keep the old routes until O5.
