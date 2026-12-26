@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — V4-00C-offline, part 2: browser proof of the hold (#1406, on #1404)
+
+- **Evidence** at `c64ade4da`: [the proof](https://github.com/EricMG13/credit-os2/actions/runs/51873421871) passes and fails on the old code because the spread is in the reply. With the decision off nothing is shown or sent; with it on inside the proof's own process the same run shows the frozen values. No product code changes. Reviews and fix rounds are those of #1404.
+- `task=V4-00C-offline-2b agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** nothing beyond #1404's line.
+
+## 2026-12-26 — V4-00C-offline, part 2: deal fields of new-issue runs are held back (#1404, on #1401)
+
+- **Scope.** Run `connected-research-v4-p0-00b-00c`. Frozen rows V4-K3-18, C6-1 to C6-4, C12-1 to C12-8, A3-1 and A3-2. One constant, `RELEASE_PRIMARY_DEALS`, is off; no setting, request or page reaches it. The Overview, the Library reply and the Credit Snapshot give a reason in place of the fields and the score. It holds only together with #1406 to #1408: later reviews of all four corrected it in #1407.
+- **Evidence** at `815fe54ab`: [tests, failing on the old code for the stated causes](https://github.com/EricMG13/credit-os2/actions/runs/51870266306), checks and the Overview with Snapshot proof pass; [fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51871825472) show no new failure.
+- **Owner rulings.** The Snapshot answer key stays as it was and its two test files run with the decision on (D1664). The score average leaves the reply (D1667, done in #1407). Older runs that cannot prove their type: D1675.
+- **Reviews.** Four task rounds by Astra, Gemini and Claude, with a root-cause review after the second. The two Medium findings left were closed in part 3 on the owner's word (D1668).
+- `task=V4-00C-offline-2 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** a real new-issue run, which stays closed.
+
 ## 2026-12-25 — V4-00B, 2 of 2: web search can be chosen only where the server allows it (#1403, on #1402)
 
 - **Scope.** The rest of the frozen web search example, V4-G4-01 to 47. A stale choice is dropped and does not return, and an old chat reply cannot replace a newer one after a change of chat.
@@ -19,6 +34,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Reviews,** both pull requests as one diff. Task: Astra, Gemini and Claude, two rounds; at the end Gemini and Claude pass, and Astra holds one Medium that is also on the base, which the owner put in a separate change (D1661). Sensitive review with the security method, combined passes 1 and 2, final challenge and `/code-review`: pass. Later commits change tests only. Impeccable on the rendered states: nothing above P3.
 - `task=V4-00B-1 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=1 gates-first-pass=n`
 - **Not verified:** publication with an approved policy, and web search with its gate on in a real service. Both stay closed.
+
+## 2026-12-25 — Connected research V4, slice V4-00C-offline, part 1: frozen synthetic inputs (data only)
+
+- **What.** `proof/syn-k3/` holds the 20 input files of an invented new-issue loan: sources, market extracts, contexts, module answers and the edits for five variants. Nothing reads them yet. Parts 2 and 3 do.
+- **Review.** Written by Claude; Codex (`gpt-6.3-astra`, high) and Gemini (`gemini-4-neon-xhigh`) recomputed or checked them and have no objection. Manifest sha256 `71dbeed7bf4fc79b81387eeb838120acb8db8231c8eacdd0bc91605e1b48dc5c`.
+- `task=V4-00C-offline-1 agent=mx-adversary route=claude/claude-opus-5-6/xhigh/standard fix-rounds=2 gates-first-pass=n/a`
+- **Not verified:** the unchanged proof launcher still refuses this case; part 3 admits it. The issuer, loan and figures are invented and prove nothing about a real one.
 
 ## 2026-12-25 — The Saved views focus test no longer fails by chance (#1398, one web test)
 
@@ -958,37 +980,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger** (the first gate run is not shown to have passed, so `n`):
   - task=SWR-T7 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
 - **Not verified:** the Resume panel in a browser; the skip for an unsealed older answer; a Signal store under real load.
-
-## 2026-12-14 — The desk's updated RV sheet (PR #740, one PR on the owner's instruction)
-
-- **Scope:** the `Loans` + `Index & Sector RV` reader and its consumers (S1), the desk's RV columns on Coverage instruments (S2), and the run text of an RV workbook (S3), to [spec](docs/superpowers/specs/2026-12-14-rv-sheet-update.md) AK-V, AK-C and AK-T. Ledger runs `rv-sheet-v4-r3` to `-r7`, base `46b8fb5d0`.
-- **Fidelity:** expected values are the spec's invented figures, written as tests before the code by a separate agent. The frozen legacy, v2 and v3 reader keys pass unedited. Fixture only: the desk's own workbook is a work-PC check (`docs/work-pc/checklists/COVERAGE.md`).
-- **Gates:** on `450801eb0`, merged with `main` `20f9173ad`: 2,432 Python tests in 75 named files passed, 1 skipped (Linux only); `quality_gate.py` with and without `--checks security`, and `lint-imports`, exit 0. On `0f288f339`, before that merge and with the same web code from this PR: web lint and typecheck exit 0; 13,784 web tests passed and 2 failed on an overloaded machine (one a 20-second timeout), then passed twice alone.
-- **Browser (seeded service, `0f288f339`):** AK-C2 holds; the issuer drawer shows 3Y DM and YTM rounded with the stored value as title, the fidelity check for that rounding. Impeccable critique: no P0 or P1. The connected proof passed 27 of 28 stages on the earlier `b2db0494a`; Edge's S1 selection marker stage missed its animation frame and is left to CI.
-- **Mutation (mutmut):** `rv_run_text.py` 164 mutants, 148 killed, 1 timeout, 15 survived: 3 gaps now tested, 12 judged equivalent. Ten functions of `rv_book.py`, 372 mutants, 350 killed, 22 survived: 10 gaps now tested, the rest judged equivalent or older. The rewritten `_parse_loans` 57 of 57 killed. The consumers (`issuer_field`, `_metric_fields`, `_recommendation_instrument`, `_present`): 97 of 227 survived a narrow test set, 84 on lines this PR left as they were. Of the 13 on rewritten lines, 4 are killed by wider tests, 1 is now tested (R10) and 8 are kept older behaviour with no test of its own: the name fallback to Loan Type, borrower or key (6) and text columns in comparisons (2). After the review fixes, 14 hand mutants of the new lines were all killed.
-- **Task reviews:** Gemini `gemini-4-neon-xhigh` approved S1 (task and sensitive), S2 and S3 (after one Medium, fixed). Codex, task review A, was out of usage: a named gap.
-- **PR reviews** (no High or Medium in the code): `/code-review`, `mx-architect` pre-merge and `mx-adversary` security on `876c4fdcf`; Gemini combined pass 2 in two parts on `0f288f339`, after the Lows were fixed. Codex combined pass 1 was out of usage: a named gap.
-- **Ledger** (headless Claude in the Codespace; routes as requested):
-  - task=RV-S0.1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=y
-  - task=RV-S1.T0 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
-  - task=RV-S1.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
-  - task=RV-S1.2 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y
-  - task=RV-S1.3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
-  - task=RV-S2.T0 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
-  - task=RV-S2.1 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=2 gates-first-pass=n (both fix rounds by mx-feature, medium)
-  - task=RV-S2.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y (names test)
-  - task=RV-S3.T0 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y
-  - task=RV-S3.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
-  - task=RV-PR.1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n (Lows from the PR reviews: reader and Coverage)
-  - task=RV-PR.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y (Lows from the PR reviews: run text)
-  - task=RV-PR.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y (two outdated Coverage expectations; the R10 test)
-- **Not verified:** the desk's own workbook; a live model run over an RV workbook; the slow and live suites. CI results are on the PR.
-
-## 2026-12-14 — RV book notices on the Market file section
-
-- **Scope:** `MarketFileSettings.tsx` lists the RV book reader's notices under `Header changes`, as sent. No reader or service change.
-- **Fidelity:** in a browser at 1440 and 1920 px, the three notices of an invented book matched the service's reply word for word, with no console error. Answer key: the RV-N tests, written first; three of the four failed before the change (the fourth checks that an empty list draws nothing).
-- **Reviews:** Gemini `gemini-4-neon-xhigh`, task review and combined pass 2 in one: approved; its one Low was already covered by the file's `afterEach`. Task review A and combined pass 1 (Codex): no usage left.
-- **Gates:** lint, typecheck, quality gate (no Python changed) and `tests/test_repo_rules.py` exit 0. Named web tests: 91 of 92 passed. `ql-F-WCV-040` ran out of time waiting for a page in the parallel run, as it does on `main` `20f9173ad`; alone it passed twice (5 of 5).
-- **Ledger:** task=RV-N agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
-- **Not verified:** the desk's real workbook; the full web suite (CI).

@@ -479,6 +479,7 @@ export type PublishedRun = {
   forecastReplay?: ForecastReplay;
   /** Why the run withheld its forward model, as its completion record states it. */
   forecastWithheld?: string;
+  deal_hold?: string;
   trust_strip?: TrustStripData | null;
   tranche_proposals?: readonly TrancheProposal[] | null;
   scope?: string;

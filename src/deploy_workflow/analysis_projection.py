@@ -255,14 +255,27 @@ def _trust_sources(
     return _Sources(inputs.folder, inputs.workflow, tuple(requests)), qa
 
 
+RELEASE_PRIMARY_DEALS = False
+UNVERIFIED_DEAL = "The sealed run could not be verified."
+
+
 def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dict[str, object]:
     """Produce display fields from trusted inputs. An incomplete projection withholds its claims."""
+    run = inputs.context.run
+    if run.run_type == "primary" and not (RELEASE_PRIMARY_DEALS and run.case_kind == "synthetic"):
+        return {"deal_hold": "Deal fields for new-issue runs are not released yet."}
+    if inputs.delivery.get("report_sha256"):
+        return {}
     result: dict[str, object] = {}
     sources, qa = _trust_sources(inputs, handoffs)
     if trust := projection_trust.trust_projection(inputs.context, handoffs, sources, qa):
         result["trust_strip"] = trust.to_dict()
     raw = _read_pin(inputs.folder, inputs.workflow.get("valuation_market"))
-    if raw is None or _cp3_held(handoffs.get("CP-3")):
+    if reason := _cp3_reason(handoffs.get("CP-3")):
+        if run.run_type == "primary":
+            result["deal_hold"] = reason
+        return result
+    if raw is None:
         return result
     proposals = projection_market.valuation_projection(inputs.context, handoffs, raw)
     if proposals is not None:
@@ -270,15 +283,15 @@ def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dic
     return result
 
 
-def _cp3_held(raw: bytes | None) -> bool:
+def _cp3_reason(raw: bytes | None) -> str | None:
     if raw is None:
-        return False
+        return None
     try:
         text = raw.decode("utf-8-sig")
         if method_scripts.blocked(text):
-            return True
+            return "The instrument assessment was stopped before completion."
         parsed = report_fields(parse_source(text), None)
     except ValueError:
         _LOG.warning("Run projection withheld for an unreadable CP-3 handoff")
-        return True
-    return owner_hold(parsed["state"]["declared"]) is not None
+        return "The instrument assessment could not be read."
+    return owner_hold(parsed["state"]["declared"])

@@ -30,7 +30,7 @@ const thesis = (page) => page.getByRole("textbox", { name: "Investment thesis", 
 const shot = (page, outDir, name, fullPage = false) =>
   page.screenshot({ path: path.join(outDir, name), fullPage, animations: "disabled" });
 
-async function startSeed(resources, workspace) {
+async function startSeed(resources, workspace, publicCase = false) {
   const pythonBin = process.platform === "win32" ? "Scripts/python.exe" : "bin/python";
   const python = path.join(project, ".venv", pythonBin);
   const env = {
@@ -39,11 +39,11 @@ async function startSeed(resources, workspace) {
     LOCALAPPDATA: process.env.LOCALAPPDATA,
     SystemRoot: process.env.SystemRoot,
   };
-  const args = [SEED];
+  const args = publicCase ? [SEED, "--public-case"] : [SEED];
   for (const dir of ["root", "accounts-dir", "host-private-dir", "shared-catalog-dir"]) {
     args.push(`--${dir}`, path.join(workspace, dir));
   }
-  const child = spawn(python, args, { cwd: project, env, stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(python, args, { cwd: project, env, stdio: ["pipe", "pipe", "inherit"] });
   const exited = new Promise((resolve, reject) => {
     child.once("error", reject).once("close", resolve);
   });
@@ -64,7 +64,15 @@ async function startSeed(resources, workspace) {
         deadline = setTimeout(() => reject(new Error("Snapshot seed timed out")), 60000);
       }),
     ]);
-    return parseSeed(line);
+    const seed = parseSeed(line);
+    if (publicCase) {
+      seed.release = async () => {
+        const ready = new Promise((resolve) => child.stdout.once("data", resolve));
+        child.stdin.write("1");
+        assert.equal(String(await ready).trim(), "ready");
+      };
+    }
+    return seed;
   } finally {
     clearTimeout(deadline);
     lines.close();
@@ -417,6 +425,7 @@ await rm(receipt, { force: true });
 const workspace = await mkdtemp(path.join(tmpdir(), "iq-p4-08-"));
 resources.defer(() => rm(workspace, { recursive: true, force: true }));
 const seed = await startSeed(resources, workspace);
+const publicSeed = await startSeed(resources, path.join(workspace, "public"), true);
 const proxy = await createOfflineProxy();
 resources.defer(() => proxy.close());
 const channel = process.env.CREDIT_OS_PROOF_BROWSER ?? "chrome";
@@ -443,8 +452,80 @@ guards.push({
   },
 });
 
+async function verifyPublicHold() {
+  const context = await browser.newContext(options);
+  const guard = await installOfflineGuard(context);
+  await context.addCookies([
+    { name: "credit_os_session", value: publicSeed.tokens.owner, url: publicSeed.endpoint },
+  ]);
+  const page = await context.newPage();
+  const folder = publicSeed.folder;
+  const snapshot = `/connected/deliverables/${folder}/credit-snapshot.html`;
+  const reason = "Deal fields for new-issue runs are not released yet.";
+  for (const enabled of [false, true]) {
+    if (enabled) {
+      await publicSeed.release();
+    }
+    for (const route of [
+      "/connected/library",
+      "/connected/snapshot",
+      `/connected/snapshot?run=${folder}`,
+    ]) {
+      const reply = await context.request.get(new URL(route, publicSeed.endpoint).href);
+      assert.equal(reply.status(), 200);
+      const rows = Object.values((await reply.json()).workspace.runs);
+      const row = rows.find((run) => run.folder === folder);
+      assert.equal(row.deal_hold, reason);
+      assert.ok(!row.trust_strip && !row.tranche_proposals);
+    }
+    for (const route of [snapshot, `${snapshot}?download=1`]) {
+      const reply = await context.request.get(new URL(route, publicSeed.endpoint).href);
+      assert.equal(reply.status(), 200);
+      const pattern = /id="credit-snapshot-data" type="application\/json">(.*?)<\/script>/u;
+      const data = JSON.parse((await reply.text()).match(pattern)[1]);
+      assert.equal(data.deal_hold, reason);
+      assert.ok(!data.trust_strip && !data.tranche_proposals);
+      assert.equal(data.kpis.creditScore.value, null);
+      assert.equal(data.recommendations.creditScore.score, null);
+      assert.equal(data.recommendations.creditScore.mean, null);
+      assert.equal(data.recommendations.creditScore.scoredCount, 0);
+      assert.equal(data.sources.traceById[data.kpis.creditScore.traceId].reason, reason);
+      const entries = data.sources.register.filter(
+        (entry) =>
+          entry.block === "Credit Score" &&
+          entry.row === "Credit Score" &&
+          entry.column === "Value",
+      );
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].kind, "gap");
+      assert.equal(entries[0].written, reason);
+      for (const trace of Object.values(data.sources.traceById)) {
+        for (const operand of trace.operands) {
+          if (operand.label === "Credit Score") assert.equal(operand.value, null);
+        }
+      }
+    }
+    for (const route of [`/report/${folder}#overview`, snapshot]) {
+      assert.equal((await page.goto(new URL(route, publicSeed.endpoint).href))?.status(), 200);
+      await text(page, reason).waitFor();
+      if (route === snapshot) {
+        const score = page.getByTestId("kpi-creditScore");
+        await score.waitFor();
+        assert.equal(await score.innerText(), "–");
+      }
+      for (const label of ["Legacy Archive", "Proposed call", "Indicative (Talk)"]) {
+        assert.equal(await text(page, label).count(), 0);
+      }
+      assert.equal(await page.getByRole("group", { name: "Trust strip" }).count(), 0);
+    }
+  }
+  guard.assertOffline();
+  await context.close();
+}
+
 let editionSha256;
 await runGuarded(async () => {
+  await verifyPublicHold();
   const route = new URL(`/report/${seed.folder}#overview`, seed.endpoint);
   await proveOverview(owner, route, outDir);
   editionSha256 = await proveSnapshots(owner, other, portable, seed, outDir, workspace);

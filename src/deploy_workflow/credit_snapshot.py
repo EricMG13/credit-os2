@@ -59,7 +59,12 @@ from deploy_workflow import library_index as li
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow import sector_rv_refresh as srv
-from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, SealedInputs, project_analysis
+from deploy_workflow.analysis_projection import (
+    ANALYSIS_APPLICABLE,
+    UNVERIFIED_DEAL,
+    SealedInputs,
+    project_analysis,
+)
 from deploy_workflow.cp2_scorecard import (
     ASSESSMENTS,
     FACTORS,
@@ -1687,6 +1692,9 @@ def _credit_score(run: _Run, mk: _Maker) -> list[SnapshotCell]:
 
 
 def _credit(run: _Run) -> rec.CreditScore | None:
+    reason = run.run.analysis.get("deal_hold")
+    if isinstance(reason, str):
+        return rec.CreditScore(None, 0, None, (), False, reason)
     scorecard = run.score.scorecard
     return None if scorecard is None else rec.credit_score(scorecard)
 
@@ -2967,9 +2975,9 @@ def _run_analysis(
     context: RunContext | ContextGap | None,
     handoffs: Mapping[str, bytes],
 ) -> dict[str, object]:
-    if not delivered.get("delivery_sha256") or isinstance(workflow, str):
-        return {}
-    if not isinstance(context, RunContext):
+    if isinstance(workflow, str) or isinstance(context, ContextGap):
+        return {"deal_hold": UNVERIFIED_DEAL}
+    if context is None:
         return {}
     return project_analysis(SealedInputs(folder, workflow, delivered, context), handoffs)
 
@@ -2985,7 +2993,9 @@ def delivery_analysis(
     if completion is None:
         completion = li.report_completion(folder)
     receipt = delivered.get("delivery_sha256")
-    if not receipt or completion.get("delivery_sha256") != receipt:
+    if (receipt and completion.get("delivery_sha256") != receipt) or (
+        not receipt and completion.get("report_sha256") != delivered.get("report_sha256")
+    ):
         return {}
     if completion.get("delivery_manifest_sha256") != delivered.get("manifest_sha256"):
         return {}
@@ -2995,15 +3005,17 @@ def delivery_analysis(
     identity = li.run_identity(run)
     workflow = _trusted_workflow(folder, completion, identity)
     if isinstance(workflow, str):
-        return {}
+        return {"deal_hold": UNVERIFIED_DEAL}
     market = mark_applicable and workflow.get("valuation_market") is not None
     sources = _workflow_sources(workflow)
     context = _context(folder, sources, identity)
-    if not isinstance(context, RunContext):
-        retry = mark_applicable and isinstance(context, ContextGap)
-        return {ANALYSIS_APPLICABLE: True} if market or retry else {}
-    inputs = SealedInputs(folder, workflow, delivered, context)
-    analysis = project_analysis(inputs, inputs.handoffs())
+    if isinstance(context, ContextGap):
+        analysis: dict[str, object] = {"deal_hold": UNVERIFIED_DEAL}
+    elif context is None or not receipt:
+        return {ANALYSIS_APPLICABLE: True} if market and receipt else {}
+    else:
+        inputs = SealedInputs(folder, workflow, delivered, context)
+        analysis = project_analysis(inputs, inputs.handoffs())
     if mark_applicable and (analysis or market):
         analysis[ANALYSIS_APPLICABLE] = True
     return analysis

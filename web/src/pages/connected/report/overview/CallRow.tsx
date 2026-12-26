@@ -551,6 +551,13 @@ function ConfidenceTile({ run, view }: Pick<RowProps, "run" | "view">) {
       </Tile>
     );
 
+  if (run.deal_hold)
+    return (
+      <Tile span={12} label="Confidence" title="Confidence">
+        <GapNote>{run.deal_hold}</GapNote>
+      </Tile>
+    );
+
   const lead = view.lead;
   const score = scoreOf(lead);
   if (!lead || !score)
