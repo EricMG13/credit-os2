@@ -134,9 +134,7 @@ def _stated_gaps(
     stated-gap chart cells (`Not supplied:`, `Not calculable:`, `Not applicable:`), and the
     entries of its `## Gaps` section."""
     count = len(output.get("chartGaps") or [])
-    # A held run's scorecard levels and charts are withheld; its module-written text stays.
-    withheld = hold is not None and code == "CP-2"
-    charts = [] if withheld else output.get("charts") or []
+    charts = output.get("charts") or []
     table_map = (_table_index(sections) if tables is None else tables) if charts else {}
     for chart in charts:
         table = table_map.get(chart.get("table"))
@@ -387,7 +385,9 @@ def _output_facts(
         found = _summary_facts(code, output["summary"])
     else:
         found = _section_facts(code, output, sections)
-    charts = output.get("charts") or []
+    # A held run's scorecard levels and charts are withheld; its module-written text stays.
+    withheld = hold is not None and code == "CP-2"
+    charts = [] if withheld else output.get("charts") or []
     table_map = (_table_index(sections) if tables is None else tables) if charts else {}
     for chart in charts:
         table = table_map.get(chart.get("table"))
