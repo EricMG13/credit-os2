@@ -65,6 +65,7 @@ async function startSeed(resources, workspace, publicCase = false) {
       }),
     ]);
     const seed = parseSeed(line);
+    assert.equal(seed.caseKind, publicCase ? "public" : "synthetic");
     if (publicCase) {
       seed.release = async () => {
         const ready = new Promise((resolve) => child.stdout.once("data", resolve));
@@ -547,6 +548,7 @@ await runGuarded(async () => {
   editionSha256 = await proveSnapshots(owner, other, portable, seed, outDir, workspace);
 }, guards);
 const evidence = {
+  case: { kind: seed.caseKind, runDigest: seed.runDigest },
   revision: proofRevision(project),
   scope: "Synthetic sealed publication, AE-1 Overview and both Snapshot modes, AE-4 editions",
   browser: { channel, version: browser.version() },

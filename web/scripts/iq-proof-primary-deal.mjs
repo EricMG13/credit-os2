@@ -31,6 +31,8 @@ function server(args) {
 }
 
 const unproved = "The sealed run could not be verified.";
+const liveClaim =
+  /^(?:live(?: (?:run|provider))?|real(?: run)?|model provider|proved on an issuer)$/iu;
 const missingScore =
   /No Credit Score: the run has no credit scorecard\.|The scorecard is not available\./u;
 
@@ -41,6 +43,7 @@ function withheld(data) {
   const body = JSON.stringify(data);
   assert.doesNotMatch(body, leak);
   assert.doesNotMatch(body, missingScore);
+  assert.ok(!body.includes(noScore));
   if (data.kpis) {
     const { traceId, ...fields } = data.kpis.creditScore;
     assert.deepEqual(fields, {
@@ -246,6 +249,7 @@ async function draw(context, base, folder, shown, query = "") {
     } else {
       const reason = shown ? unproved : hold;
       await text(reason).waitFor();
+      assert.equal(await text(noScore).count(), 0);
       assert.equal(await list.count(), 0);
       assert.equal(await page.getByRole("group", { name: "Trust strip" }).count(), 0);
       assert.equal(await text("Legacy Archive").count(), 0);
@@ -465,10 +469,15 @@ async function drawK3(page, overview, name) {
     assert.equal(await mode.getAttribute("content"), "synthetic");
     const facts = page.getByRole("list", { name: "Run facts" });
     await facts.getByText("Synthetic test", { exact: true }).waitFor();
+    for (const item of await facts.getByRole("listitem").allTextContents()) {
+      assert.doesNotMatch(item.trim(), liveClaim);
+    }
   } else {
     const header = page.locator("header").getByText("Synthetic test");
     await header.waitFor();
-    assert.ok((await header.innerText()).split(" · ").includes("Synthetic test"));
+    const parts = (await header.innerText()).split(" · ");
+    assert.ok(parts.includes("Synthetic test"));
+    for (const part of parts) assert.doesNotMatch(part.trim(), liveClaim);
   }
   assert.equal(await text(hold).count(), 0);
   if (name === "N2") {
@@ -500,7 +509,10 @@ async function drawK3(page, overview, name) {
     await text("Evidence · Preliminary").waitFor();
     await text("Core documents 4/4 · Supporting 0/4").waitFor();
   }
-  if (name === "C") await label("Unscored core factors: Maturity profile");
+  if (name === "C") {
+    await label("Unscored core factors: Maturity profile");
+    assert.doesNotMatch(await row.innerText(), /Full|Not Scored/u);
+  }
   if (name === "W") {
     await label("A provisional score needs at least 8 scored factors.");
     assert.deepEqual(await row.locator("p").allTextContents(), [
@@ -516,7 +528,7 @@ async function drawK3(page, overview, name) {
     await label("Provisional credit score · 3.00");
   }
   if (name === "N") {
-    await label(noSpread);
+    assert.deepEqual(await row.locator("p").allTextContents(), [counts.N, noSpread]);
     await text("Core documents 3/4 · Supporting 0/4").waitFor();
     await text(`Missing documents · ${missing.join(", ")}`).waitFor();
     assert.equal(await row.getByText("Hold", { exact: true }).count(), 0);
