@@ -48,6 +48,7 @@ from tools.dev_ledger import (
     policy_allows_route,
     remote_termination_block,
     settle_run,
+    subscription_billing_pending,
     unreconciled_overrun,
     writer_route,
 )
@@ -357,11 +358,15 @@ def rpc_send(
 
 
 def rpc_read(
-    process: subprocess.Popen[bytes], deadline: float, buffer: bytearray
+    process: subprocess.Popen[bytes], deadline: float, buffer: bytearray, limit: int | None = None
 ) -> dict[str, Any]:
     if process.stdout is None:
         raise RuntimeError("app-server stdout is unavailable")
+    oversized = False
     while b"\n" not in buffer:
+        if limit is not None and len(buffer) > limit:
+            oversized = True
+            buffer.clear()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise subprocess.TimeoutExpired("codex app-server", 0)
@@ -370,10 +375,14 @@ def rpc_read(
             raise subprocess.TimeoutExpired("codex app-server", remaining)
         chunk = os.read(process.stdout.fileno(), 4096)
         if not chunk:
-            raise ConnectionError("Codex app-server exited before replying")
+            if limit is None or not (buffer or oversized):
+                raise ConnectionError("Codex app-server exited before replying")
+            break  # Claude may omit the delimiter on its final JSON object.
         buffer.extend(chunk)
     line, _, remainder = buffer.partition(b"\n")
     buffer[:] = remainder
+    if oversized or (limit is not None and len(line) > limit):
+        raise ValueError("CLI frame exceeds the size limit")
     message = json.loads(line)
     if not isinstance(message, dict):
         raise TypeError("Codex app-server returned a non-object message")
@@ -449,6 +458,7 @@ class DispatchOutcome:
     result: dict[str, Any]
     returncode: int
     elapsed_seconds: float
+    deadline: float | None = None
 
 
 def _initialize(process: subprocess.Popen[bytes], deadline: float, buffer: bytearray) -> None:
@@ -893,7 +903,7 @@ def check_run(db: sqlite3.Connection, approval: RunApproval) -> tuple[int, int]:
 
 
 def _run_git(
-    cwd: Path, *args: str, check: bool, timeout: int | None = None
+    cwd: Path, *args: str, check: bool, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-C", str(cwd), *args], check=check, capture_output=True, text=True, timeout=timeout
@@ -1092,7 +1102,8 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
     if route_data.client != args.client or environment not in cloud.SUPPORTED_ENVIRONMENTS:
         raise ValueError("dispatch client or environment differs from the supported cohort")
     remote = _remote_target(args, environment)
-    _check_candidate(None if remote else args.cwd, route_data.role, args.candidate)
+    if args.client != "claude":
+        _check_candidate(None if remote else args.cwd, route_data.role, args.candidate)
     if args.registry.resolve() != args.db.resolve():
         raise ValueError("route registry and coordinator ledger must share one database")
     resolved = cast(dict[str, Any], resolve_for_dispatch(args.registry, route_data))
@@ -1157,6 +1168,8 @@ def authorize_dispatch(
     db: sqlite3.Connection, context: DispatchContext
 ) -> tuple[dict[str, Any], int]:
     args = context.args
+    if getattr(args, "claude_config_dir", None) is not None and args.client != "claude":
+        raise ValueError("--claude-config-dir requires --client claude")
     policy_row = db.execute(
         "SELECT policy FROM dispatch_policies WHERE run=?", (args.run,)
     ).fetchone()
@@ -1168,12 +1181,12 @@ def authorize_dispatch(
         raise ValueError("resolved client or route is outside the approved policy") from exc
     if not policy_allows_client(policy, args.client):
         raise ValueError("resolved client or route is outside the approved policy")
+    if args.client == "claude" and (context.remote or context.cohort.role != "reviewer"):
+        raise ValueError("Claude effort attestation supports only local reviewer dispatch")
     host, root, _ = context.remote or (None, None, None)
     location = (host, str(root), args.publish_mode) if root else (None, None, None)
     if not policy_allows_cloud(policy, context.cohort.environment, *location):
         raise ValueError("execution location or publication is outside the approved cloud policy")
-    if args.client not in ("codex", "gemini"):
-        raise ValueError("Claude effort identity is not exposed by its local CLI protocol")
     if policy.get("unmetered") is not True or args.reserve != 0:
         raise ValueError("only an explicitly approved unmetered native route is supported")
     if args.timeout < 1 or args.timeout > policy.get("max_attempt_seconds", 0):
@@ -1244,6 +1257,11 @@ def _check_selected_route(context: DispatchContext, route: dict[str, Any]) -> No
         check_gemini_route(route)
     tier = context.args.service_tier
     model = route["model"]
+    if context.args.client == "claude":
+        if not re.fullmatch(r"claude-[a-z]+(?:-[0-9]+)+", model):
+            raise ValueError("Claude review requires an exact versioned model ID")
+        if route["effort"] not in ("low", "medium", "high", "xhigh"):
+            raise ValueError("Claude effort is unsupported")
     parts = model_name_parts(model)
     if "sol" in parts and tier != "ultrafast":
         raise ValueError("Sol requires ultrafast dispatch")
@@ -1290,7 +1308,7 @@ def admit_dispatch(
         _verify_remote_docs(context)
         remote["remote_worktree"] = remote.pop("worktree")
         remote["publish_mode"] = args.publish_mode
-    elif getattr(args, "service_tier", None) is not None or args.client == "gemini":
+    elif getattr(args, "service_tier", None) is not None or args.client in ("claude", "gemini"):
         coordinator = validate_worktree(context.cwd, args.base)
         verify_worktree_documents(coordinator, context.cwd, context.approved_documents)
         if (
@@ -1361,6 +1379,7 @@ def admit_dispatch(
                 "task_family": route_data.task_family,
                 "risk": route_data.risk,
                 "policy_epoch": route_data.policy_epoch,
+                **_claude_account(args, policy),
                 **candidate,
                 **proof,
                 **remote,
@@ -1904,15 +1923,23 @@ def finish_dispatch(
 ) -> dict[str, Any]:
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if context.remote:
+        if context.remote or context.args.client == "claude":
             if outcome.returncode == 0:
                 try:
-                    _dispatch_time(db, context, require_active=True)
+                    _dispatch_time(
+                        db, context, require_active=True, attempt_deadline=outcome.deadline
+                    )
                 except (OSError, ValueError) as exc:
-                    outcome.result["error"] = _sanitize_remote_error("completion", exc)
+                    outcome.result["error"] = (
+                        _sanitize_remote_error("completion", exc)
+                        if context.remote
+                        else "Claude result refused by approval or deadline check"
+                    )
                     outcome = replace(outcome, returncode=125)
             if outcome.returncode != 0:
                 _clear_remote_output(outcome.result, context.args.client)
+                if context.args.client == "claude":
+                    outcome.result["effort"] = None
         response = _record_dispatch(db, context, selected, outcome)
     if settle:
         _settle_attempt(db, context.args)
@@ -1933,7 +1960,7 @@ def _record_dispatch(
         "requested_service_tier": result["requested_service_tier"],
         "observed_service_tier": result["observed_service_tier"],
     }
-    for key in ("cleanup_error", "remote_terminated"):
+    for key in ("cleanup_error", "remote_terminated", "subscription_check"):
         if key in result:
             tier_evidence[key] = result[key]
     gemini_proof: dict[str, object] = (
@@ -2077,6 +2104,409 @@ def _run_admitted_gemini(
         return finished
 
 
+_CLAUDE_SETTINGS = {
+    "disableAllHooks": True,
+    "autoContinueAtUsageLimit": False,
+    "fastMode": False,
+    "autoMemoryEnabled": False,
+}
+_CLAUDE_ENV = ("HOME", "PATH", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME", "SHELL")
+_CLAUDE_MAX_FRAME = 2 * 1024 * 1024
+
+
+class ClaudeRefused(ValueError):
+    """A fixed Claude dispatch diagnostic safe to retain in the ledger."""
+
+
+def _claude_argv(model: str, effort: str) -> list[str]:
+    flags = (
+        "claude --print --input-format stream-json --output-format stream-json --verbose "
+        "--no-session-persistence --restricted --no-chrome --strict-mcp-config "
+        "--disable-slash-commands --permission-mode dontAsk --max-turns 1"
+    )
+    options = {
+        "--mcp-config": '{"mcpServers":{}}',
+        "--tools": "",
+        "--setting-sources": "",
+        "--settings": json.dumps(_CLAUDE_SETTINGS),
+        "--system-prompt": "Review the supplied material as plain text. You have no tools.",
+        "--model": model,
+        "--effort": effort,
+    }
+    return flags.split() + [item for pair in options.items() for item in pair]
+
+
+def _claude_profile(alternate: Path | None) -> Path:
+    try:
+        home = Path.home()
+        profile = alternate if alternate is not None else home / ".claude"
+        allowed = alternate is None or (
+            profile in (home / ".claude-b", home / ".claude-c") and profile.is_dir()
+        )
+        if allowed and profile.resolve() == profile and _checkout_root(profile) is None:
+            return profile
+    except (OSError, RuntimeError) as exc:
+        raise ClaudeRefused("Claude home profile could not be verified") from exc
+    raise ClaudeRefused("Claude account must use an approved home profile")
+
+
+def _claude_account(args: argparse.Namespace, policy: Mapping[str, object]) -> dict[str, str]:
+    if args.client != "claude":
+        return {}
+    profile = _claude_profile(args.claude_config_dir)
+    slot = "primary" if args.claude_config_dir is None else f"alternate-{profile.name[-1]}"
+    if slot not in cast(list[str], policy.get("claude_account_slots", ["primary"])):
+        raise ValueError("Claude account slot is outside the approved run policy")
+    return {"account_slot": slot}
+
+
+def _claude_env(config_dir: Path) -> dict[str, str]:
+    env = {key: os.environ[key] for key in _CLAUDE_ENV if key in os.environ}
+    if config_dir.name != ".claude":
+        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    env.update(
+        CLAUDE_CODE_DISABLE_FAST_MODE="1",
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS="1",
+        CLAUDE_CODE_MAX_OUTPUT_TOKENS="16384",
+        DISABLE_AUTOUPDATER="1",
+        DISABLE_ERROR_REPORTING="1",
+        DISABLE_FEEDBACK_COMMAND="1",
+        DISABLE_TELEMETRY="1",
+        XLOOP_CHILD="1",
+    )
+    return env
+
+
+def _verify_claude_subscription(admission: _ClaudeAdmission, cwd: Path, env: dict[str, str]) -> str:
+    with tempfile.TemporaryFile() as out:
+        with admission.child("auth", ["claude", "auth", "status", "--json"], cwd, env, out) as auth:
+            pass
+        out.seek(0)
+        raw = out.read(_CLAUDE_MAX_FRAME + 1)
+    account = json.loads(raw) if len(raw) <= _CLAUDE_MAX_FRAME else None
+    if isinstance(account, dict) and auth.returncode == 0 and _claude_first_party(account):
+        match account:
+            case {"loggedIn": True, "authMethod": "claude.ai", "email": str(email)} if email:
+                if account.get("apiKeySource") in (None, "none", "oauth"):
+                    return email
+    raise ClaudeRefused("Claude first-party subscription is not verified")
+
+
+@dataclass
+class _ClaudeStream:
+    process: subprocess.Popen[bytes]
+    deadline: float
+    buffer: bytearray = field(default_factory=bytearray)
+
+    def control(self, name: str) -> dict[str, Any]:
+        request = {"type": "control_request", "request_id": name, "request": {"subtype": name}}
+        rpc_send(self.process, request, self.deadline)
+        while True:
+            message = rpc_read(self.process, self.deadline, self.buffer, _CLAUDE_MAX_FRAME)
+            kind = (message.get("type"), message.get("subtype"))
+            if kind not in (("system", "ui_invalidate"), ("keep_alive", None), ("ping", None)):
+                break
+        reply = message.get("response", {})
+        data = reply.get("response")
+        actual = (message.get("type"), reply.get("request_id"), reply.get("subtype"))
+        if actual != ("control_response", name, "success") or not isinstance(data, dict):
+            raise ClaudeRefused(f"Claude CLI did not confirm {name}")
+        return data
+
+
+def _claude_first_party(account: dict[str, Any]) -> bool:
+    plan = account.get("subscriptionType")
+    return account.get("apiProvider") == "firstParty" and isinstance(plan, str) and bool(plan)
+
+
+def _claude_attest(stream: _ClaudeStream, model: str, effort: str, email: str) -> dict[str, float]:
+    init = stream.control("initialize")
+    account = init.get("account", {})
+    if not _claude_first_party(account) or account.get("email") != email:
+        raise ClaudeRefused("Claude session does not match its authenticated account")
+    if (init.get("fast_mode_state"), init.get("current_permission_mode")) != ("off", "dontAsk"):
+        raise ClaudeRefused("Claude session lacks subscription or standard-speed evidence")
+    settings = stream.control("get_settings")
+    applied, effective = settings.get("applied", {}), settings.get("effective", {})
+    route = {"model": model, "effort": effort, "apiProvider": "firstParty"}
+    if (
+        any(applied.get(key) != value for key, value in route.items())
+        or applied.get("ultracode") is not False
+        or any(effective.get(key) is not value for key, value in _CLAUDE_SETTINGS.items())
+        or any(effective.get(key) for key in ("apiKeyHelper", "env", "fallbackModel"))
+    ):
+        raise ClaudeRefused("Claude applied settings differ from the requested review")
+    return _claude_usage_windows(stream.control("get_usage"))
+
+
+def _claude_usage_windows(usage: dict[str, Any]) -> dict[str, float]:
+    limits = usage.get("rate_limits")
+    if usage.get("rate_limits_available") is not True or not isinstance(limits, dict):
+        raise ClaudeRefused("Claude did not report subscription limits and usage-credit state")
+    credits = limits.get("extra_usage", {})
+    if credits.get("is_enabled") is not False:
+        raise ClaudeRefused("Claude account must report usage credits disabled before dispatch")
+    values = []
+    for key, window in limits.items():
+        if key in ("model_scoped", "limits"):
+            if not isinstance(window, list):
+                raise ClaudeRefused("Claude reported an invalid subscription scope")
+            values.extend(window)
+        elif key != "extra_usage" and isinstance(window, dict) and "utilization" in window:
+            values.append(window)
+    largest: float | None = None
+    for window in values:
+        if window is not None and not isinstance(window, dict):
+            raise ClaudeRefused("Claude reported an invalid subscription scope")
+        if window is None or (percent := window.get("utilization")) is None:
+            continue
+        if type(percent) not in (int, float) or not 0 <= percent <= 100:
+            raise ClaudeRefused("Claude reported an invalid subscription utilization")
+        largest = max(largest or 0.0, float(percent))
+    return {} if largest is None else {"maximum_window": largest}
+
+
+def _claude_verify_turn(message: dict[str, Any], model: str, effort: str, prior: str) -> str:
+    route = {"model": model, "tools": [], "mcp_servers": [], "fast_mode_state": "off"}
+    if (
+        any(message.get(key) != value for key, value in route.items())
+        or message.get("effort", effort) != effort
+        or message.get("apiKeySource") not in ("none", "oauth")
+        or not (isinstance(session := message.get("session_id"), str) and session)
+        or prior not in ("", session)
+    ):
+        raise ClaudeRefused("Claude turn lacks verified route and tool isolation")
+    return session
+
+
+def _claude_result(
+    stream: _ClaudeStream, model: str, effort: str, admission: _ClaudeAdmission
+) -> dict[str, Any]:
+    session, pieces, message = _claude_transcript(stream, admission, model, effort)
+    expected = {"session_id": session, "subtype": "success", "fast_mode_state": "off"}
+    models = message.get("modelUsage")
+    if not (isinstance(models, dict) and len(models) == 1 and isinstance(models.get(model), dict)):
+        raise ClaudeRefused("Claude did not report only the attested review model")
+    text = message.get("result")
+    stripped = text.strip() if isinstance(text, str) else ""
+    matches_text = bool(stripped) and "".join(pieces).strip() == stripped
+    matching_turn = all(message.get(key) == value for key, value in expected.items())
+    if not matches_text or not matching_turn or message.get("is_error") is not False:
+        raise ClaudeRefused("Claude did not return a successful attested review")
+    usage = message.get("usage", {})
+    speed, tier = usage.get("speed"), usage.get("service_tier")
+    tokens = "input_tokens output_tokens cache_read_input_tokens cache_creation_input_tokens"
+    admission.evidence["usage"] = {
+        key: usage[key] for key in tokens.split() if type(usage.get(key)) is int and usage[key] >= 0
+    } | {
+        key: value
+        for key, value in (("speed", speed), ("service_tier", tier))
+        if value in ("standard", "fast", "priority", "auto", "batch")
+    }
+    if speed != "standard" or tier != "standard":
+        raise ClaudeRefused("Claude inference did not report standard speed and service tier")
+    return {"final_text": text, "observed_service_tier": "default"}
+
+
+def _claude_transcript(
+    stream: _ClaudeStream, admission: _ClaudeAdmission, model: str, effort: str
+) -> tuple[str, list[str], dict[str, Any]]:
+    session = ""
+    result: dict[str, Any] = {}
+    failure: ClaudeRefused | None = None
+    pieces: list[str] = []
+    while True:
+        try:
+            message = admission.read(stream)
+            kind = message.get("type")
+            if kind == "result" and stream.process.stdin:
+                stream.process.stdin.close()
+            if failure is not None:
+                continue  # billing events remain relevant until EOF
+            if kind == "system" and message.get("subtype") == "init":
+                session = _claude_verify_turn(message, model, effort, session)
+            elif kind in ("assistant", "result") and (not session or result):
+                raise ClaudeRefused("Claude returned review output outside its attested turn")
+            elif kind == "assistant":
+                pieces.extend(_claude_text(message, model, session))
+            elif kind == "result":
+                result = message
+        except ConnectionError:
+            if admission.evidence.get("billing_state") == "open":
+                admission.evidence.pop("billing_state")
+            break
+        except ClaudeRefused as exc:
+            failure = failure or exc
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            failure = failure or ClaudeRefused("Claude review returned an invalid frame")
+    if failure is not None:
+        raise failure
+    return session, pieces, result
+
+
+@dataclass(frozen=True)
+class _ClaudeAdmission:
+    db: sqlite3.Connection
+    context: DispatchContext
+    deadline: float
+    evidence: dict[str, Any]
+
+    @contextmanager
+    def child(
+        self, phase: str, cmd: list[str], cwd: Path, env: dict[str, str], out: Any = subprocess.PIPE
+    ) -> Iterator[subprocess.Popen[bytes]]:
+        if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+            raise ClaudeRefused("Claude child tracking requires default SIGCHLD handling")
+        stdin = subprocess.DEVNULL if phase == "auth" else subprocess.PIPE
+        self.evidence["cleanup_phase"] = phase
+        owned = True
+        try:
+            process = _spawn(cmd, cwd, env=env, stdin=stdin, stdout=out, stderr=subprocess.DEVNULL)
+        except (FileNotFoundError, PermissionError):
+            self.evidence.pop("cleanup_phase")
+            raise
+        try:
+            yield process
+            remaining = self.deadline - time.monotonic()
+            _wait_unreaped(process, min(15, remaining) if phase == "auth" else remaining)
+        except ChildProcessError as exc:
+            owned = False
+            raise ClaudeRefused("Claude child ownership was lost") from exc
+        finally:
+            if owned:
+                try:
+                    # Reaps only after checking group ownership, including macOS zombie leaders.
+                    cloud._reap_ssh_child(process)
+                except (OSError, RuntimeError, AttributeError) as exc:
+                    reason = type(exc.__cause__ or exc).__name__
+                    raise ClaudeRefused(f"Claude group cleanup failed ({reason})") from exc
+                self.evidence.pop("cleanup_phase")
+
+    def submit(self, stream: _ClaudeStream) -> None:
+        _recheck_claude_candidate(self.context, self.deadline)
+        prompt = json.loads(self.context.prompt)
+        prompt["requested_outcome"] = _gemini_review_outcome(
+            self.context.args, prompt["requested_outcome"]
+        )
+        user = {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}
+        request = {"type": "user", "message": user, "parent_tool_use_id": None, "session_id": ""}
+        with self.db:
+            # Bound the write while it is serialized with owner pauses and revisions.
+            self.db.execute("BEGIN IMMEDIATE")
+            _dispatch_time(
+                self.db, self.context, require_active=True, attempt_deadline=self.deadline
+            )
+            if unreconciled_overrun(self.db):
+                raise ClaudeRefused(OVERRUN_REFUSAL)
+            self.evidence["billing_state"] = "open"
+            rpc_send(stream.process, request, min(self.deadline, time.monotonic() + 2))
+
+    def read(self, stream: _ClaudeStream) -> dict[str, Any]:
+        try:
+            message = rpc_read(stream.process, self.deadline, stream.buffer, _CLAUDE_MAX_FRAME)
+            rate_limit = message.get("rate_limit_info", {})
+            overage = message.get("type") == "rate_limit_event" and rate_limit.get("isUsingOverage")
+        except (ValueError, TypeError, AttributeError, RecursionError) as exc:
+            self.evidence["billing_state"] = "unconfirmed"
+            raise ClaudeRefused("Claude review returned an unreadable billing frame") from exc
+        if overage is True:
+            _record_claude_billing(self.db, self.context.args, "subscription-overage")
+            raise ClaudeRefused("Claude reported subscription overage; reconcile actual billing")
+        return message
+
+
+def _record_claude_billing(db: sqlite3.Connection, args: argparse.Namespace, kind: str) -> None:
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not subscription_billing_pending(db, args.run, args.attempt):
+            event(db, args.run, f"subscription-overage:{args.attempt}", kind, {})
+
+
+def _claude_text(message: dict[str, Any], model: str, session: str) -> list[str]:
+    reply = message.get("message", {})
+    if message.get("session_id") != session or reply.get("model") != model or message.get("error"):
+        raise ClaudeRefused("Claude assistant response reported an error or a different route")
+    pieces = []
+    for block in reply.get("content", []):
+        kind = block.get("type")
+        if kind in ("tool_use", "server_tool_use", "mcp_tool_use"):
+            raise ClaudeRefused("Claude review contained a tool-use block")
+        if kind == "text" and isinstance(text := block.get("text"), str):
+            pieces.append(text)
+    return pieces
+
+
+def _run_claude_process(admission: _ClaudeAdmission, route: dict[str, Any]) -> dict[str, Any]:
+    context, deadline, evidence = admission.context, admission.deadline, admission.evidence
+    model, effort = route["model"], route["effort"]
+    env = _claude_env(_claude_profile(context.args.claude_config_dir))
+    with _outside_dir(context.cwd) as cwd:
+        email = _verify_claude_subscription(admission, cwd, env)
+        _claude_profile(context.args.claude_config_dir)
+        with admission.child("review", _claude_argv(model, effort), cwd, env) as process:
+            stream = _ClaudeStream(process, deadline)
+            usage = _claude_attest(stream, model, effort, email)
+            evidence.update(model=model, effort=effort, model_provider="anthropic")
+            evidence["account_type"] = "subscription"
+            evidence["subscription_check"] = {"usage_percent": usage or "unknown"}
+            if usage.get("maximum_window", 0) > 90:
+                raise ClaudeRefused("Claude subscription has less than 10% remaining")
+            admission.submit(stream)
+            result = _claude_result(stream, model, effort, admission)
+        if process.returncode != 0:
+            raise ClaudeRefused("Claude review process did not exit successfully")
+        return result
+
+
+def _recheck_claude_candidate(context: DispatchContext, stop: float) -> None:
+    def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        return _run_git(context.cwd, *args, check=check, timeout=min(10, stop - time.monotonic()))
+
+    head = git("rev-parse", "HEAD", "origin/main").stdout.splitlines()
+    if head != [context.args.candidate, context.args.base]:
+        raise ValueError("Claude candidate or base moved")
+    if git("symbolic-ref", "-q", "HEAD", check=False).returncode != 1:
+        raise ValueError("Claude review worktree must remain detached")
+    if git("status", "--porcelain", "--untracked-files=all").stdout.strip():
+        raise ValueError("Claude review worktree is dirty")
+    verify_worktree_documents(context.coordinator, context.cwd, context.approved_documents)
+    if any(digest(path) != expected for path, expected in context.approved_documents.items()):
+        raise ValueError("approved documents changed during Claude dispatch")
+
+
+def _run_admitted_claude(
+    db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
+) -> dict[str, Any]:
+    start = time.monotonic()
+    result: dict[str, Any] = {"requested_service_tier": None, "observed_service_tier": None}
+    code = 0
+    deadline = None
+    try:
+        deadline = start + _dispatch_time(db, context, require_active=True)
+        admission = _ClaudeAdmission(db, context, deadline, result)
+        result.update(_run_claude_process(admission, selected["route"]))
+        _recheck_claude_candidate(context, deadline)
+    except subprocess.TimeoutExpired:
+        result["error"], code = "Claude review timed out", 124
+    except KeyboardInterrupt:
+        result["error"], code = "Claude review interrupted", 130
+    except ClaudeRefused as exc:
+        result["error"], code = str(exc), 125
+    except (*_REMOTE_ERRORS, AttributeError, RecursionError):
+        # CLI responses and errors may contain private account or workspace data.
+        result["error"], code = "Claude review failed attestation, execution or isolation", 125
+    args = context.args
+    if result.pop("billing_state", None):
+        _record_claude_billing(db, args, "subscription-billing-unconfirmed")
+    if phase := result.pop("cleanup_phase", None):
+        with db:
+            diagnostic = {"phase": phase, "reason": result["error"]}
+            event(db, args.run, f"cleanup:{args.attempt}", "worker-cleanup-unconfirmed", diagnostic)
+        raise ValueError(f"Claude {phase} process exit was not confirmed; attempt remains active")
+    outcome = DispatchOutcome(result, code, round(time.monotonic() - start, 3), deadline)
+    return finish_dispatch(db, context, selected, outcome)
+
+
 def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     context = prepare_dispatch(args)
     with connect(args.db) as db:
@@ -2110,6 +2540,8 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             selected = admit_dispatch(db, context, policy, subscription=subscription)
             return _run_admitted_gemini(db, context, selected)
         selected = admit_dispatch(db, context, policy)
+        if args.client == "claude":
+            return _run_admitted_claude(db, context, selected)
         outcome = execute_dispatch(context, selected, remaining_seconds)
         return finish_dispatch(db, context, selected, outcome)
 
@@ -2131,6 +2563,7 @@ def main() -> int:
     parser.add_argument("--cwd", type=Path, required=True)
     parser.add_argument("--client", choices=("codex", "claude", "gemini"), required=True)
     parser.add_argument("--service-tier", choices=("priority", "ultrafast"))
+    parser.add_argument("--claude-config-dir", type=Path)
     parser.add_argument("--candidate")
     parser.add_argument("--codespace")
     parser.add_argument("--remote-root")

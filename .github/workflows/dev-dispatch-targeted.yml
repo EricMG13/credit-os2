@@ -1,0 +1,23 @@
+name: Development dispatch targeted
+on:
+  pull_request:
+    paths: ["tools/dev_*.py", "tests/test_dev_*.py", ".github/workflows/dev-dispatch-targeted.yml"]
+permissions: {contents: read}
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: {version: "0.12.5", enable-cache: false}
+      - run: |
+          uv sync --locked --group dev --extra work-pc
+          timeout 300 uv run --no-sync pytest -q \
+            tests/test_dev_dispatch.py tests/test_dev_dispatch_codespace.py \
+            tests/test_dev_dispatch_codespace_extra.py tests/test_dev_ledger.py \
+            tests/test_dev_meter.py tests/test_sweep_t1_settle_metered.py
+      - if: always()
+        env: {BASE: "${{ github.event.pull_request.base.sha }}"}
+        run: uv run --no-sync python tools/quality_gate.py --checks code --base "$BASE"
