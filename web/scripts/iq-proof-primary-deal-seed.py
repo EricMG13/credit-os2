@@ -12,7 +12,7 @@ from threading import Thread
 from unittest.mock import patch
 
 from deploy_vii.context import load_context
-from deploy_workflow import analysis_projection, library_index, projection_market
+from deploy_workflow import analysis_projection, credit_os_chips, library_index, projection_market
 from deploy_workflow.inbox.layout import Layout
 from proof import launcher_command, serve
 from react_frontend import make_server
@@ -103,7 +103,11 @@ def serve_case(workspace: Path, case: str) -> None:
         folder = sys.stdin.readline().strip()
         if folder:
             analysis_projection.RELEASE_PRIMARY_DEALS = True
-            print(json.dumps(check_run(layout, case, layout.runs / folder)), flush=True)
+            result = {
+                "sealed": check_run(layout, case, layout.runs / folder),
+                "names": credit_os_chips.module_names("custom"),
+            }
+            print(json.dumps(result), flush=True)
 
     Thread(target=release, daemon=True).start()
     serve.main(["--root", str(layout.root)])

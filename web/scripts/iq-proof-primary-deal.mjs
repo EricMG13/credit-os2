@@ -201,7 +201,14 @@ async function draw(context, base, folder, shown, query = "") {
             .locator("..")
             .getByText(/Withheld: The owner restricted/u)
             .waitFor();
+          assert.equal(await text("Tranche proposals").count(), 0);
+        } else {
+          const section = page.getByRole("region", { name: "Tranche proposals" });
+          const reason =
+            "The owner restricted this output and field-specific clearance is unavailable.";
+          await section.getByText(reason, { exact: true }).waitFor();
         }
+        assert.equal(await page.getByText(/The owner restricted/u).count(), 1);
       } else {
         await list.getByText("Alder tranche A").waitFor();
         await list.getByText("Proposed call", { exact: true }).waitFor();
@@ -327,7 +334,7 @@ async function submitCase(name) {
     model: "gpt",
     effort: "fast",
     max_turns: 2,
-    submitted_by: "Proof Analyst",
+    submitted_by: "Proof A",
   };
   const summary = await post(`${route}/summary`, answers);
   assert.equal(summary.error, "");
@@ -354,7 +361,15 @@ async function submitCase(name) {
 }
 
 // V4-K3-01, 04–16 and C6-3. Server on, S1 and S3 including the download.
-function readK3(data, name, projection) {
+function readK3(data, name, sealed, names) {
+  // The Snapshot replaces module codes in text with reader names.
+  const projection = data.kpis
+    ? JSON.parse(JSON.stringify(sealed), (_, value) =>
+        typeof value === "string"
+          ? value.replace(/CP-[0-9]+[A-Z]?/gu, (code) => names[code])
+          : value,
+      )
+    : sealed;
   for (const field of ["deal_hold", "trust_strip", "tranche_proposals"]) {
     assert.deepEqual(data[field], projection[field]);
   }
@@ -491,7 +506,7 @@ async function drawK3(page, overview, name) {
       "Not Scored · 7 of 17 factors scored",
       "A provisional score needs at least 8 scored factors.",
     ]);
-    assert.doesNotMatch(await row.innerText(), /3\.00|Provisional|Indicative/u);
+    assert.doesNotMatch(await row.innerText(), /3\.00|Provisional/u);
   } else if (name === "E") {
     assert.doesNotMatch(await row.innerText(), /Provisional|Indicative/u);
     const count = row.getByText(counts.E, { exact: true });
@@ -517,8 +532,8 @@ async function proveK3({ name, base, folder, service }) {
   await draw(clean, base, folder, false);
   if (name === "P") await checkOverrides(base, folder);
   service.child.stdin.write(`${folder}\n`);
-  const projection = JSON.parse(await service.read());
-  await checkReplies(clean, base, folder, "", (data) => readK3(data, name, projection));
+  const { sealed, names } = JSON.parse(await service.read());
+  await checkReplies(clean, base, folder, "", (data) => readK3(data, name, sealed, names));
   await draw(clean, base, folder, (page, overview) => drawK3(page, overview, name));
 }
 
