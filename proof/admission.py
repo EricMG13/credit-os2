@@ -1,6 +1,7 @@
 """Eligibility for the local, canned-response walkthroughs."""
 
 import hashlib
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -90,6 +91,8 @@ def verify_upload(sources: Path, context: Path, *, walkthrough: RunContext | Non
 def _verify_k3(
     sources: Path, context_path: Path, context: RunContext, modules: Sequence[str]
 ) -> str:
+    if not os.environ.get("CREDIT_OS_PROOF_HANDOFFS"):
+        raise ValueError("The primary-deal walkthrough requires its frozen handoffs.")
     files = {
         p.relative_to(sources) for p in sources.rglob("*") if p.is_file() and p != context_path
     }

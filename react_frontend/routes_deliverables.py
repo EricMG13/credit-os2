@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_vii.live.schema import payload_document
-from deploy_workflow import analysis_projection, credit_snapshot_html, http_base, library_index
+from deploy_workflow import credit_snapshot_html, http_base, library_index
 from deploy_workflow.accounts import entitlements, store
 from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE
 from deploy_workflow.credit_os import library_store
@@ -391,8 +391,7 @@ def _visible_scope(
         workspace["inputs"] = sources.inputs_for_runs(workspace, workspace["runs"])
     for key, record in workspace["runs"].items():
         record.update(_report_metadata(workspace, record, key))
-        if not analysis_projection.RELEASE_PRIMARY_DEALS or record.get("deal_hold"):
-            _strip_history_scores(record)
+        _strip_history_scores(record)
         record.pop("trust_inputs", None)
         record.pop("valuation_inputs", None)
         record.pop(ANALYSIS_APPLICABLE, None)

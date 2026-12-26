@@ -43,7 +43,7 @@ from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import is_audit_id, plan
 from deploy_workflow import credit_snapshot, library_index, method_specs, public_origin
-from deploy_workflow.analysis_projection import owner_hold
+from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, owner_hold
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import direction_verdict, page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
@@ -312,6 +312,8 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
         delivered = library.deliveries.get(folder)
         receipt_verified = False
         if delivered is not None and (digest := delivered["delivery_sha256"]):
+            if run.get("publicationVerified") is True:
+                run[ANALYSIS_APPLICABLE] = True
             try:
                 receipt = read_pinned(
                     workspace / "runs" / folder, f"{delivered['folder']}/delivery.json", digest
@@ -342,6 +344,7 @@ def _attach_analysis(
             f"{directory.name}: analysis projection inputs changed before publication"
         )
         return
+    run.pop(ANALYSIS_APPLICABLE, None)
     if run.get("actionTreatment", {}).get("CP-3") is not None:
         analysis.pop("tranche_proposals", None)
     run.update(analysis)

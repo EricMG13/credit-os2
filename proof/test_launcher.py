@@ -48,7 +48,10 @@ MODULES = (
         ("02 11 12 13", "15", "E"),
     ],
 )
-def test_k3_admission(tmp_path: Path, numbers: str, market: str, stage: str) -> None:
+def test_k3_admission(
+    tmp_path: Path, numbers: str, market: str, stage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CREDIT_OS_PROOF_HANDOFFS", str(PROJECT / "proof" / "syn-k3"))
     frozen = PROJECT / "proof" / "syn-k3"
     for number in numbers.split():
         shutil.copy(frozen / f"SYN-K3-{number}.txt", tmp_path)
@@ -81,6 +84,9 @@ def test_k3_admission(tmp_path: Path, numbers: str, market: str, stage: str) -> 
         with pytest.raises(ValueError):
             admit(stage, modules)
         file.write_bytes(raw)
+    monkeypatch.delenv("CREDIT_OS_PROOF_HANDOFFS")
+    with pytest.raises(ValueError, match="requires its frozen handoffs"):
+        admit(stage, modules)
     (tmp_path / "extra.txt").write_bytes(b"extra")
     with pytest.raises(ValueError):
         admit(stage, modules)
