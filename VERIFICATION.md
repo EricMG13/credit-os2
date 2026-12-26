@@ -34,6 +34,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - `task=V4-00C-offline-2 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
 - **Not verified:** a real new-issue run, which stays closed.
 
+## 2026-12-25 — V4-00B, 2 of 2: web search can be chosen only where the server allows it (#1403, on #1402)
+
+- **Scope.** The rest of the frozen web search example, V4-G4-01 to 47. A stale choice is dropped and does not return, and an old chat reply cannot replace a newer one after a change of chat.
+- **Evidence** at `b18a03693`: [checks](https://github.com/EricMG13/credit-os2/actions/runs/51860822742) and [the Research notes proof](https://github.com/EricMG13/credit-os2/actions/runs/51860822675) pass. The 31 web search tests [fail on #1402's code](https://github.com/EricMG13/credit-os2/actions/runs/51852062272), because the control is not disabled. The fast tests are recorded under #1402.
+- **Reviews.** The same as #1402, on one diff. The last test corrections close the three points of combined pass 1 and the final challenge.
+- `task=V4-00B-2 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=1 gates-first-pass=n`
+- **Not verified:** a real web search. A new chat says "not enabled" until its first reply (ruling C-13), which slice 20A must settle before it turns the gate on.
+
 ## 2026-12-25 — V4-00B, 1 of 2: Snapshot and publication wording, and the server's web search answer (#1402, base `iq/all` `f4d816a4b`)
 
 - **Scope.** Run `connected-research-v4-p0-00b-00c`. Frozen rows V4-K4-22, V4-K7-09, V4-G4-25 to 29, 44 and 45. The web search example as a whole holds only with #1403. No refusal, gate, setting or permission changes; web search stays off. `tests/test_iq_workbench_titles.py`, the W1a answer key, gains the new reply field and three stricter checks, confirmed by the owner (D1665).
