@@ -116,7 +116,7 @@ it("keeps the published baseline and preserves sandbox edits until a reset is co
   expect(comparisonFigures("Revenue")).toEqual(["110", "110"]);
   change(REVENUE, "10");
   expect(screen.getByText("Unsaved sandbox edits")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Save to Research Note / Snapshot" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Open Snapshot" })).toBeDisabled();
   // +10 pp growth gives 100 × 1.20 = 120 in Y1 and 120 × 1.20 = 144 in Y2.
   expect(comparisonFigures("Revenue")).toEqual(["110", "120.0"]);
   expect(comparisonFigures("Revenue", 1)).toEqual(["121", "144.0"]);
@@ -170,9 +170,10 @@ it("opens Credit Snapshot for a verified publication from the matching run", () 
   choose(SANDBOX);
   change(CAPEX, "5");
 
-  const save = screen.getByRole("button", { name: "Save to Research Note / Snapshot" });
-  expect(save).toBeEnabled();
-  fireEvent.click(save);
+  const snapshot = screen.getByRole("button", { name: "Open Snapshot" });
+  expect(snapshot).toBeEnabled();
+  expect(snapshot).not.toHaveAccessibleDescription(/save|transfer/i);
+  fireEvent.click(snapshot);
   const url = "/connected/deliverables/current/credit-snapshot.html";
   expect(open).toHaveBeenCalledExactlyOnceWith(url, "_blank", "noopener,noreferrer");
 });

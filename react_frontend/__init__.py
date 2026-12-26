@@ -1586,6 +1586,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         clock=iq_chat._now,
         desk=iq_deps.desk,
         signal_root=signal_root,
+        web_search_enabled=partial(iq_chat_v2.web_search_enabled, iq_deps.layout, host_private_dir),
     )
 
     runner.on_complete = partial(iq_admission.drain_next, chat_deps)
