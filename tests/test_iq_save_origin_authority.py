@@ -8,9 +8,11 @@ from urllib.parse import urlsplit
 
 import pytest
 from test_screens_v2_http import OWNER, V2, WATCHLIST
+from test_screens_v2_put_answer_key import ADMIN, _hidden_desk, _put, _store, _World
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import screens, watchlists
+from deploy_workflow.storage_core.host_private import open_host_private
 from react_frontend import screens as screen_routes
 from react_frontend.coverage_engine import watchlist_routes
 
@@ -89,14 +91,64 @@ def test_save_authority(save_case, influence):
     assert edited["revision"] == 2
     assert send("POST", body=body) == (status, original)
     generation(11)
+    assert send("POST", body=body) == (status, original)
     _, restored = send("GET", path)
     assert restored["revision"] == 2 and restored["revisionToken"] != edited["revisionToken"]
     assert send("PUT", path, plain | {"expectedSourceRevision": edited["revisionToken"]})[0] == 409
     if kind == "screens":
-        assert send("GET")[1]["screens"][0]["selectionCreateOperationId"] != op
+        assert "selectionCreateOperationId" not in send("GET")[1]["screens"][0]
     create = send("POST", "/save-capability")[1]["createOperationId"]
     token = restored["revisionToken"]
     provenance = {"copiedFromId": original["id"], "copiedFromRevisionToken": token}
     assert send("POST", body=plain | provenance | {"createOperationId": create})[0] == status
     with closing(sqlite3.connect(database)) as db:
         assert db.execute(f"SELECT DISTINCT origin_state FROM {kind}").fetchall() == [("derived",)]
+
+
+def test_unattested_display_cannot_establish_neutral_origin(save_case):
+    kind, send, database, _, plain = save_case
+    op = send("POST", "/save-capability")[1]["createOperationId"]
+    display = {"columns": ["rv.Peer 3Y DM"]} if kind == "screens" else {"columns": []}
+    status, _ = send("POST", body=plain | {"displayedView": display, "createOperationId": op})
+    assert status in (200, 201)
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute(f"SELECT origin_state FROM {kind}").fetchall() == [("derived",)]
+
+
+def test_same_save_recovers_pending_binding_after_generation_bump(save_case):
+    kind, send, database, generation, plain = save_case
+    folder = database.parent.parent / "host"
+    op = send("POST", "/save-capability")[1]["createOperationId"]
+    body = plain | {"createOperationId": op}
+    status, saved = send("POST", body=body)
+    generation(11)
+    with closing(open_host_private(folder)) as host:
+        assert send("POST", body=body) == (status, saved)
+        with closing(sqlite3.connect(database)) as db:
+            marker, revision = db.execute(
+                f"SELECT pending_marker, revision_id FROM {kind}"
+            ).fetchone()
+        assert marker is None
+        proof = host.execute(
+            "SELECT value FROM schema_meta WHERE key=?", (f"iq_save_binding:{kind}:{saved['id']}",)
+        ).fetchone()
+        assert json.loads(proof[0]) | {"digest": None} == {
+            "objectId": saved["id"],
+            "objectRevision": revision,
+            "originState": "derived",
+            "operationId": op,
+            "bindingState": "confirmed",
+            "digest": None,
+        }
+
+
+def test_admin_can_clear_hidden_desk_default_without_a_token(tmp_path):
+    account_files = tmp_path / "accounts"
+    account_files.mkdir(mode=0o700)
+    lists = watchlists.WatchlistStore(account_files)
+    store = _store(tmp_path, lists, _World())
+    saved = _hidden_desk(store, lists)
+    before = store.get(1, saved["id"], schema=2)["revision"]
+    reply = _put(store, ADMIN, saved["id"], {"deskDefault": False})
+    assert reply.status == 200
+    assert reply.body == {"id": saved["id"], "deskDefault": False, "revision": before + 1}

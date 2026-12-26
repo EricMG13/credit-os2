@@ -177,6 +177,7 @@ def _queue_session(db: sqlite3.Connection, account: Account, sid: str) -> chat.S
 
 def _queue_item(handler: http_base.Handler) -> queue.NewItem:
     body = _read_json(handler)
+    iq_chat._check_body_model(body)
     raw = body.get("text")
     text = iq._text(raw, iq_chat.MAX_TEXT)
     topics, accept = body.get("topicIds", []), body.get("acceptPrivate", False)
@@ -190,6 +191,7 @@ def _queue_item(handler: http_base.Handler) -> queue.NewItem:
             "selectionRef",
             "selectionVersion",
             "starterHandle",
+            "model",
         }
         or body.get("skillIds", []) != []
         or text is None
@@ -551,6 +553,15 @@ def _post_fork(
     )
 
 
+def _poll_queue(db: sqlite3.Connection, sid: str, leaf: str | None) -> http_base.Reply:
+    if leaf is None:
+        return http_base.Reply(200, queue.list_payload(db, sid))
+    receipt = queue.refused_receipt(db, sid, _positive_id(leaf))
+    if receipt is None:
+        raise _error("not_found")
+    return http_base.Reply(200, receipt)
+
+
 def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
@@ -559,8 +570,8 @@ def _dispatch(
         sid = match[1]
         with deps.chats.read() as db:
             _queue_session(db, account, sid)
-            if handler.command == "GET" and match[2] is None:
-                return http_base.Reply(200, queue.list_payload(db, sid))
+            if handler.command == "GET":
+                return _poll_queue(db, sid, match[2])
         return _mutate_queue(handler, deps, account, sid, match[2])
     if url.path == _MEMORY_PREFIX or url.path.startswith(f"{_MEMORY_PREFIX}/"):
         return _dispatch_memory(handler, path, deps, account)

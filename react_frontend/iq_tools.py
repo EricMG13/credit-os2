@@ -623,11 +623,27 @@ def neutral_lists(
         raise AuthorityUnavailableError(_LIBRARY_UNAVAILABLE) from None
 
 
-def eligible_pins(deps: ToolDeps, actor: int, pins: tuple[Pin, ...]) -> tuple[Pin, ...]:
+def eligible_run_folders(deps: ToolDeps, actor: int) -> frozenset[str]:
+    refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
+    if refs is None:
+        return frozenset()
+    try:
+        auth = read_authority(outside=(deps.accounts, deps.layout.root))
+    except AuthorityUnavailableError:
+        return frozenset()
+    issuers = iq_topics.entitled_issuers(refs, actor, auth)
+    return frozenset(run.folder for issuer in issuers.values() for run in issuer.runs)
+
+
+def eligible_pins(
+    deps: ToolDeps, actor: int, pins: tuple[Pin, ...], *, strict: bool = False
+) -> tuple[Pin, ...]:
     if not pins:
         return ()
     refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
     if refs is None:
+        if strict:
+            raise AuthorityUnavailableError(_LIBRARY_UNAVAILABLE)
         return ()
     try:
         auth = read_authority(outside=(deps.accounts, deps.layout.root))
@@ -637,6 +653,8 @@ def eligible_pins(deps: ToolDeps, actor: int, pins: tuple[Pin, ...]) -> tuple[Pi
             else []
         )
     except AuthorityUnavailableError:
+        if strict:
+            raise
         return ()
     allowed = iq_topics.entitled_issuers(refs, actor, auth)
     known = {(r.folder, r.digest) for r in refs}

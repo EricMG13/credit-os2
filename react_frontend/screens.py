@@ -43,8 +43,15 @@ from deploy_workflow.iq.selections import SelectionStore
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
-from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
-from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.external_authority import (
+    AuthorityUnavailableError,
+    read_authority,
+)
+from deploy_workflow.storage_core.host_private import (
+    HOST_PRIVATE_FILE,
+    iq_workspace_flags,
+    open_host_private,
+)
 from deploy_workflow.storage_core.protocols import StoreError as StorageError
 
 from . import coverage_typed
@@ -1354,7 +1361,7 @@ def _put_v2(
     account: account_store.Account,
     screen_id: str,
 ) -> http_base.Reply:
-    record, save = _save_body(handler, create=False)
+    record, save = _save_body(handler, create=False, admin=account.profile_type == "admin")
     _spec_guard(lambda: _check_v2_levels(record), "check levels")
     done = _spec_guard(
         lambda: store.update(
@@ -1368,6 +1375,7 @@ def _put_v2(
         ),
         f"PUT screens/{screen_id} (schema 2)",
     )
+    _confirm_save(handler, store, screen_id, save)
     return http_base.Reply(200, done)
 
 
@@ -1448,12 +1456,14 @@ def _selection_capabilities(
 ) -> None:
     folder = getattr(getattr(handler, "_routes", None), "host_private_dir", None)
     eligible = [screen for screen in listed if "revisionToken" in screen]
-    if not isinstance(folder, Path) or not eligible:
+    if not isinstance(folder, Path) or not eligible or not (folder / HOST_PRIVATE_FILE).exists():
         return
     try:
-        auth = store.save_journal.authority()
         root = getattr(getattr(handler, "_layout", None), "root", None)
         with closing(open_host_private(folder, shared_root=root)) as db:
+            if not iq_workspace_flags(db, actor)[2]:
+                return
+            auth = read_authority(outside=(store.save_journal.folder,))
             selections = SelectionStore(db, auth, lambda *_: None)
             for screen in eligible:
                 screen["selectionCreateOperationId"] = selections.capability(
@@ -1465,10 +1475,14 @@ def _selection_capabilities(
         ) from None
 
 
-def _save_body(handler: http_base.Handler, *, create: bool) -> tuple[dict[str, Any], SaveInput]:
+def _save_body(
+    handler: http_base.Handler, *, create: bool, admin: bool = False
+) -> tuple[dict[str, Any], SaveInput | None]:
     body = handler.json_body(_MAX_BODY)
     if not isinstance(body, dict):
         raise _spec_error(400, "invalid_screen", "Send a JSON object.")
+    if not create and admin and body == {"deskDefault": False}:
+        return body, None
     return SaveInput.split(body, create=create)
 
 
@@ -1490,6 +1504,7 @@ def _create_screen(
             ),
             "POST screens (schema 2)",
         )
+        _confirm_save(handler, store, created["id"], save)
         return http_base.Reply(200, created)
     _check_levels(body)
     created = _guard(
@@ -1498,6 +1513,7 @@ def _create_screen(
         ),
         "POST screens",
     )
+    _confirm_save(handler, store, created["id"], save)
     return http_base.Reply(200, created)
 
 
@@ -1551,9 +1567,9 @@ def _update_screen(
     account = request.account
     if request.v2:
         return cast(dict[str, Any], _put_v2(handler, store, account, screen_id).body)
-    body, save = _save_body(handler, create=False)
+    body, save = _save_body(handler, create=False, admin=admin)
     _check_levels(body)
-    return cast(
+    updated = cast(
         dict[str, Any],
         _guard(
             lambda: store.update(
@@ -1568,6 +1584,19 @@ def _update_screen(
             f"PUT screens/{screen_id}",
         ),
     )
+
+    _confirm_save(handler, store, screen_id, save)
+    return updated
+
+
+def _confirm_save(
+    handler: http_base.Handler, store: store_mod.Store, key: str, save: SaveInput | None
+) -> None:
+    if save is None:
+        return
+    folder = getattr(getattr(handler, "_routes", None), "host_private_dir", None)
+    root = getattr(getattr(handler, "_layout", None), "root", None)
+    store.save_journal.confirm(store._write, folder, root, key, save.operation)
 
 
 def _screens_reply(

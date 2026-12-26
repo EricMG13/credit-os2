@@ -144,6 +144,15 @@ class Wave:
         with self.deps.store.read() as db:
             return [tuple(row) for row in db.execute(sql, args)]
 
+    def retained_neutral(self, table, key, *, pending=False):
+        # Seed a retained host-verified view/list. The save API cannot attest a browser display.
+        with closing(sqlite3.connect(self.accounts / f"{table}.db")) as db, db:
+            db.execute(
+                f"UPDATE {table} SET origin_state='neutral', origin_cause='independent', "
+                "pending_marker=CASE WHEN ? THEN '{}' END WHERE id=?",
+                (pending, key),
+            )
+
 
 @pytest.fixture
 def wave(tmp_path, monkeypatch):
@@ -209,18 +218,102 @@ def test_http_selection_capabilities_and_unchanged_refresh(wave):
         ).fetchall() == [("create", 1), ("refresh", 1)]
 
 
+def test_chooser_omits_unlinked_and_refuses_mixed_create(wave, monkeypatch):
+    monkeypatch.setitem(
+        iq_seed._SCENARIOS, "unlinked", (*iq_seed._BASE, iq_seed._Run("Unlinked", None, "Dogwood"))
+    )
+    wave.start("unlinked")
+    wave.flags(writes=True)
+    offer = wave.post("/selections/chooser", {"query": ""})
+    assert "name:Dogwood" not in {entry["issuerId"] for entry in offer["entries"]}
+    body = CHOICE | {
+        "sourceRef": offer["chooserRef"],
+        "operationId": offer["operationId"],
+        "memberChoices": [MEMBER, {"issuerId": "name:Dogwood", "instrumentIds": []}],
+    }
+    assert wave.post("/selections/create", body, status=400)["error"] == "unknown_topic"
+
+
+def test_resolve_expiry_also_purges_working_payload(wave, monkeypatch):
+    from dataclasses import replace
+
+    from react_frontend import iq_selections
+
+    wave.start("base")
+    wave.flags(writes=True)
+    offer = wave.post("/selections/chooser", {"query": "xp"})
+    body = CHOICE | {"sourceRef": offer["chooserRef"], "operationId": offer["operationId"]}
+    selected = wave.post("/selections/create", body)
+    read = iq_selections.read_authority
+
+    def future(**options):
+        authority = read(**options)
+        return replace(authority, now=authority.now + timedelta(days=8))
+
+    monkeypatch.setattr(iq_selections, "read_authority", future)
+    ref = {"selectionRef": selected["selectionRef"]}
+    assert wave.post("/selections/resolve", ref, status=404) == NOT_FOUND
+    with closing(open_host_private(wave.host)) as db:
+        assert db.execute("SELECT payload FROM iq_selection_versions").fetchall() == []
+
+
+def test_starters_follow_explicit_scope_then_stable_recent_ids(wave, monkeypatch):
+    monkeypatch.setitem(
+        iq_seed._SCENARIOS,
+        "starters",
+        (
+            iq_seed._Run("R10", "10", "Issuer Ten"),
+            iq_seed._Run("R20old", "20", "Issuer Twenty", iq_seed.JUNE, iq_seed.JULY),
+            iq_seed._Run("R20", "20", "Issuer Twenty"),
+        ),
+    )
+    wave.start("starters")
+    wave.flags(writes=True)
+    assert wave.call("GET", "/iq/starters") == {"starters": []}
+    offer = wave.post("/selections/chooser", {"query": ""})
+    selected = wave.post(
+        "/selections/create",
+        CONTEXT
+        | {
+            "sourceRef": offer["chooserRef"],
+            "operationId": offer["operationId"],
+            "subjectIssuerId": "20",
+            "memberChoices": [{"issuerId": key, "instrumentIds": []} for key in ("20", "10")],
+        },
+    )
+    sid = wave.session()
+    binding = {key: selected[key] for key in ("selectionRef", "selectionVersion")}
+    wave.send(sid, "Explicit comparison", **binding)
+    complete(wave, sid)
+    starters = wave.call("GET", "/iq/starters")["starters"]
+    assert [s["text"] for s in starters] == [
+        "Compare the selected peers",
+        "Which evidence is missing?",
+        "What changed?",
+    ]
+    assert [s["topic"]["issuerId"] for s in starters[1:]] == ["id:10", "id:20"]
+
+
 def test_http_return_saved_view_and_changed_resolve(wave):
     wave.start("base")
     wave.flags(writes=True)
     op = wave.call("POST", "/screens/save-capability")["createOperationId"]
     screen = wave.call("POST", "/screens?schema=2", V2 | {"createOperationId": op})
     listed = wave.call("GET", "/screens?schema=2")["screens"][0]
+    assert listed["selectionCreateOperationId"] != op
     handoff = {
         "sourceRef": screen["id"],
         "operationId": listed["selectionCreateOperationId"],
         "expectedSourceRevision": screen["revisionToken"],
         "returnContext": {"originatingRoute": "/coverage"},
     }
+    assert (
+        wave.post("/selections/create", CHOICE | handoff)["outcome"] == "needsIndependentSelection"
+    )
+    wave.retained_neutral("screens", screen["id"])
+    handoff["operationId"] = wave.call("GET", "/screens?schema=2")["screens"][0][
+        "selectionCreateOperationId"
+    ]
     selected = wave.post("/selections/create", CHOICE | handoff)
     assert selected["outcome"] == "ready"
     ref = {"selectionRef": selected["selectionRef"]}
@@ -236,6 +329,15 @@ def test_http_return_saved_view_and_changed_resolve(wave):
     current = wave.post("/selections/return", ref)
     assert current["viewChanged"] and current["viewLabel"] == "Revised"
     assert current["returnView"]["selectedRows"] == []
+    offer = wave.post("/selections/chooser", {"query": "xp"})
+    continued = CHOICE | {
+        "sourceRef": offer["chooserRef"],
+        "operationId": offer["operationId"],
+        "continuesRef": selected["selectionRef"],
+    }
+    assert wave.post("/selections/create", continued)["outcome"] == "changed"
+    wave.call("DELETE", f"/screens/{screen['id']}")
+    assert wave.post("/selections/create", CHOICE | handoff, status=404) == NOT_FOUND
 
 
 @pytest.mark.parametrize("preview", [False, True], ids=["current", "preview"])
@@ -267,6 +369,9 @@ def test_ch_old_and_ch_n(wave, monkeypatch, preview):
     op = wave.call("POST", "/watchlists/save-capability")["createOperationId"]
     body = {"name": "Dogwood Tiles", "kind": "issuers", "items": [f"id:d{n}" for n in range(6)]}
     watch = wave.call("POST", "/watchlists", body | {"createOperationId": op}, status=201)
+    wave.retained_neutral("watchlists", watch["id"], pending=True)
+    wave.send(sid, "Pending scope", status=400, topicIds=["watchlist:" + watch["id"]])
+    wave.retained_neutral("watchlists", watch["id"])
     wave.send(sid, "First authorised question", topicIds=["watchlist:" + watch["id"]])
     complete(wave, sid)
     read = f"/iq/sessions/{sid}"
@@ -282,7 +387,9 @@ def test_ch_old_and_ch_n(wave, monkeypatch, preview):
         )
     with closing(sqlite3.connect(wave.accounts / "iq.db")) as db:
         db.row_factory = sqlite3.Row
-        memory.add(db, memory.SessionWriter(wave.owner.id, sid), "Dogwood private context", now=NOW)
+        memory.add(
+            db, memory.SessionWriter(wave.owner.id, sid), "Dogwood Tiles named context", now=NOW
+        )
     old = wave.call("GET", read)["messages"]
     assert old[0]["body"] == "First authorised question"
     assert not any(m["pins"] for m in old)
@@ -299,6 +406,76 @@ def test_ch_old_and_ch_n(wave, monkeypatch, preview):
     continuation = wave.post(f"/sessions/{sid}/continue", {"rev": rev}, status=201)
     assert not wave.call("GET", "/iq/sessions/" + continuation["id"])["messages"]
     assert wave.arrivals == ["First authorised question", "Fresh follow-up"]
+    wave.send(continuation["id"], "Q")
+    complete(wave, continuation["id"])
+    assert wave.arrivals[-1] == "Q"
+    with wave.deps.store.write() as db:
+        descendant = chat.continue_into(
+            db,
+            continuation["id"],
+            model=holds.DEFAULT_MODEL,
+            base_bytes=0,
+            opening="Restricted ancestor summary",
+            now=NOW,
+        )
+    wave.send(descendant.id, "New question")
+    complete(wave, descendant.id)
+    assert wave.arrivals[-1] == "New question"
+    assert not wave.clients[0].sessions[-1].resumed
+
+
+@pytest.mark.parametrize("phase", ["direct", "followup", "queue", "unavailable"])
+def test_revocation_rechecks_before_delivery_and_queue_drain(wave, phase):
+    wave.start("base")
+    sid = wave.session()
+    if phase == "followup":
+        wave.send(sid, "Basis", topicIds=["id:xp"])
+        complete(wave, sid)
+    wave.scripts["Pending"] = sdk.Script(
+        [
+            sdk.TurnStart("t"),
+            sdk.Delta("Retained answer"),
+            sdk.Barrier("pending"),
+            sdk.Idle(),
+        ]
+    )
+    wave.send(sid, "Pending", topicIds=["id:xp"] if phase in ("direct", "unavailable") else [])
+    until(lambda: wave.clients and "pending" in wave.clients[0]._barriers)
+    if phase == "queue":
+        qid = wave.send(sid, "Queued basis", queued=True, topicIds=["id:xp"])["item"]["id"]
+    if phase == "unavailable":
+        wave.authority.unlink()
+    else:
+        wave.grants("xp")
+    wave.clients[0].release("pending")
+    if phase == "unavailable":
+        complete(wave, sid)
+        assert wave.call("GET", f"/iq/sessions/{sid}")["messages"][-1]["body"] == "Retained answer"
+    elif phase == "queue":
+        until(lambda: wave.rows("SELECT id FROM queued_messages WHERE state='refused'"))
+        assert wave.call("GET", f"/iq/sessions/{sid}/queue/{qid}") == {
+            "id": qid,
+            "state": "refused",
+            "message": "Couldn’t send",
+        }
+        assert wave.arrivals == ["Pending"]
+    else:
+        mid = complete(wave, sid, "failed")
+        assert wave.call("GET", f"/iq/sessions/{sid}")["messages"][-1] == {
+            "id": mid,
+            "state": "refused",
+            "message": "Couldn’t send",
+        }
+
+
+def test_flags_off_saving_needs_no_selection_authority(wave, monkeypatch):
+    wave.start("base")
+    monkeypatch.delenv("CREDIT_OS_IQ_AUTHORITY")
+    op = wave.call("POST", "/screens/save-capability")["createOperationId"]
+    screen = wave.call("POST", "/screens?schema=2", V2 | {"createOperationId": op})
+    listed = wave.call("GET", "/screens?schema=2")["screens"][0]
+    assert listed["revisionToken"] == screen["revisionToken"]
+    assert "selectionCreateOperationId" not in listed
 
 
 @pytest.mark.parametrize("user_title", [False, True])
@@ -323,7 +500,7 @@ def test_http_refusal_after_restart(wave, user_title):
         wave.call("PATCH", f"/iq/sessions/{sid}", {"title": "My own title"})
     wave.grants("xp")
     wave.clients[0].release("refuse")
-    assert complete(wave, sid, "refused") == mid
+    assert complete(wave, sid, "failed") == mid
     wave.start()
     item = wave.call("GET", "/iq/sessions")["sessions"][0]
     assert item["title"] == ("My own title" if user_title else "New research")
@@ -364,3 +541,63 @@ def test_late_usage_stays_with_refused_turn(tmp_path):
             ]
             assert rig.spend.cumulative(db, hold_id) == Decimal("1.00")
             assert rig.spend.unattributed(db) == 0
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_send_rejects_forbidden_context_and_model_before_hold(wave, queued):
+    wave.start("base")
+    sid = wave.session()
+    wave.send(sid, "Q", queued=queued, status=400, termsVersionId="client")
+    reply = wave.send(sid, "Q", queued=queued, status=409, model="copilot-sol-high")
+    assert reply["error"] == "model_unavailable"
+    assert wave.rows("SELECT id FROM holds") == []
+
+
+def test_resolve_rejects_forbidden_context(wave):
+    wave.start("base")
+    wave.post("/selections/resolve", {"selectionRef": "A" * 43, "termsVersionId": "x"}, status=400)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_refusal_with_recorded_charge_keeps_hold_unknown(tmp_path, restart):
+    from deploy_workflow.iq.runner import _End
+
+    rig = Rig(tmp_path, {})
+    with closing(rig.host):
+        answer = rig.ask("Revoked after dispatch")
+        sid, mid = answer.session_id, answer.id
+        with rig.store.write() as db:
+            assert chat.acquire_generation(db, mid) == 1
+            assert chat.begin_send(db, mid, 1, 8, now=NOW)
+            usage = Usage("first", Decimal("0.40"), None, 1, 1, "stop")
+            assert rig.spend.record_usage(db, sid, usage, generation=1, now=NOW) == "charge"
+        rig.runner.valid_binding = lambda _db, _mid: False
+        if restart:
+            rig.runner.recover()
+        else:
+            rig.runner._last_act(mid, sid, _End("stopped", forced_unknown=True))
+        with rig.store.read() as db:
+            assert tuple(db.execute("SELECT state, message_id FROM holds").fetchone()) == (
+                "unknown",
+                mid,
+            )
+            assert Decimal(db.execute("SELECT usd FROM charges").fetchone()[0]) == Decimal("0.40")
+
+
+def test_queue_refusal_and_restart_scrub_protected_topics(tmp_path):
+    from deploy_workflow.accounts.store import utc_text
+    from deploy_workflow.iq import install, queue, queue_schema
+
+    rig = Rig(tmp_path, {})
+    with closing(rig.host):
+        install.ensure(tmp_path, queue_schema.FAMILY)
+        install.ensure(tmp_path, queue_schema.ACTIVE_FAMILY)
+        sid = rig.ask("First question").session_id
+        with rig.store.write() as db:
+            item = queue.NewItem("Protected prompt", ("id:xp",), False)
+            qid = queue.enqueue(db, sid, 1, item, now=NOW).id
+            assert queue.mark_refused(db, qid, "refused", now=NOW)
+            queue.enqueue(db, sid, 1, item, now=NOW)
+            queue.recover_all(db, now=NOW)
+            rows = db.execute("SELECT state,body,topic_ids,binding,purged_at FROM queued_messages")
+            assert [tuple(row) for row in rows] == [("refused", "", "[]", None, utc_text(NOW))] * 2

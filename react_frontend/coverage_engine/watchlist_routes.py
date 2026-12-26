@@ -101,6 +101,7 @@ def _collection_reply(
             raise _error(400, "invalid_watchlist", "Send a JSON object.")
         payload, save = _guard(lambda: SaveInput.split(body, create=True))
         created = _guard(lambda: store.create(account, payload, now=_now(), save=save))
+        _confirm_save(handler, store, created["id"], save.operation)
         return http_base.Reply(201, created)
     raise _method_not_allowed("GET, POST")
 
@@ -115,7 +116,14 @@ def _update(
     updated = _guard(
         lambda: store.update(account, raw_id, payload, expected_revision=save, now=_now())
     )
+    _confirm_save(handler, store, raw_id, save.operation)
     return http_base.Reply(200, updated)
+
+
+def _confirm_save(handler: http_base.Handler, store: WatchlistStore, key: str, op: str) -> None:
+    folder = getattr(getattr(handler, "_routes", None), "host_private_dir", None)
+    root = getattr(getattr(handler, "_layout", None), "root", None)
+    store._saves.confirm(store._write, folder, root, key, op)
 
 
 def _item_reply(

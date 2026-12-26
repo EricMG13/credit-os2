@@ -151,7 +151,11 @@ class Projection:
     def name(self, _actor: int, key: str, instruments: tuple[str, ...]) -> str | None:
         key = self.key(key)
         issuer = self.issuers.get(key)
-        if issuer and all(i in self.instruments.get(key, {}) for i in instruments):
+        if (
+            key.startswith("id:")
+            and issuer
+            and all(i in self.instruments.get(key, {}) for i in instruments)
+        ):
             return issuer.name
         return None
 
@@ -187,7 +191,7 @@ def _search_text(value: str) -> str:
 
 
 def _chooser_entries(p: Projection, query: str) -> tuple[list[Payload], bool]:
-    names = {key: _search_text(issuer.name) for key, issuer in p.issuers.items()}
+    names = {key: _search_text(i.name) for key, i in p.issuers.items() if key.startswith("id:")}
     counts = Counter(names.values())
     matches = [
         key
@@ -345,6 +349,8 @@ def _current_view(
     original = saved["returnView"]
     if original is None:
         return saved["view"], None
+    if "listId" in original:
+        _view_list(p, original["listId"])
     current, _ = _saved_view(p, views, original["screenId"])
     prior = {
         key: row
@@ -364,7 +370,12 @@ def _current_view(
 def _return_context(body: Payload) -> Payload:
     context = body.get("returnContext")
     routes = ("/coverage", "/coverage/")
-    if not isinstance(context, dict) or context.get("originatingRoute") not in routes:
+    fields = {"originatingRoute", "focusColumn", "focusTarget", "scrollPosition"}
+    if (
+        not isinstance(context, dict)
+        or context.keys() - fields
+        or context.get("originatingRoute") not in routes
+    ):
         raise SelectionError("invalid_request")
     scroll = context.get("scrollPosition", {"anchorRowKey": None, "anchorOffsetPx": 0})
     if not isinstance(scroll, dict) or set(scroll) != {"anchorRowKey", "anchorOffsetPx"}:
@@ -377,7 +388,7 @@ def _return_context(body: Payload) -> Payload:
     focus = context.get("focusTarget")
     clean_focus = None
     if "focusTarget" in context:
-        if not isinstance(focus, dict):
+        if not isinstance(focus, dict) or focus.keys() != {"role", "rowId"}:
             raise SelectionError("invalid_request")
         clean_focus = {key: _string(focus, key) for key in ("role", "rowId")}
     position: Payload = {
@@ -420,24 +431,29 @@ def _return_projection(view: Payload, rows: list[str]) -> Payload:
 
 
 def _chooser_source(
-    p: Projection, body: Payload, context: dict[str, str], source: str
+    p: Projection, views: CoverageViews, body: Payload, context: dict[str, str], source: str
 ) -> SelectionSource:
     if not body.get("memberChoices") or {"returnContext", "expectedSourceRevision"} & body.keys():
         raise SelectionError("invalid_request")
     offered = p.handle(source, "chooser")[0]["offered"]
-    original = None
+    original, pinned, view = None, None, source
     if "continuesRef" in body:
         saved, _ = p.store._read(p.actor, _ref(body["continuesRef"]))
         p.store._display(p.actor, saved["members"], "not_found")
-        original = saved["returnView"]
+        original, pinned = saved["returnView"], saved["view"]
+        view, _ = _current_view(p, views, saved)
 
     def identify(issuer: str, instruments: tuple[str, ...]) -> Choice | None:
-        key = p.key(issuer).removeprefix("id:")
-        return (
-            (key, instruments) if key in offered and set(instruments) <= set(offered[key]) else None
-        )
+        key = p.key(issuer)
+        wire_id = key.removeprefix("id:")
+        if (
+            key.startswith("id:")
+            and wire_id in offered
+            and set(instruments) <= set(offered[wire_id])
+        ):
+            return wire_id, instruments
+        return None
 
-    view = _view_revision(original) if original is not None else source
     return SelectionSource(
         view,
         context,
@@ -445,6 +461,7 @@ def _chooser_source(
         ("chooser", source, None),
         ("neutral", "independent"),
         return_view=original,
+        pinned_view_revision=pinned,
     )
 
 
@@ -463,7 +480,11 @@ def _screen_source(
 
     def identify(issuer: str, instruments: tuple[str, ...]) -> Choice | None:
         key = p.key(issuer)
-        if key not in available or (available[key] and not set(instruments) <= available[key]):
+        if (
+            not key.startswith("id:")
+            or key not in available
+            or (available[key] and not set(instruments) <= available[key])
+        ):
             return None
         return key.removeprefix("id:"), instruments
 
@@ -502,9 +523,11 @@ def _create(p: Projection, views: CoverageViews, body: Payload) -> Payload:
     def read_source() -> SelectionSource:
         if is_screen:
             return _screen_source(p, views, body, {} if desk else context, source)
-        return _chooser_source(p, body, context, source)
+        return _chooser_source(p, views, body, context, source)
 
-    return p.store.create(p.actor, body, _LIMIT, read_source)
+    return p.store.create(
+        p.actor, body, _LIMIT, read_source, revalidate=lambda saved: _current_view(p, views, saved)
+    )
 
 
 def _selection(p: Projection, views: CoverageViews, action: str, body: Payload) -> Payload:
@@ -514,6 +537,12 @@ def _selection(p: Projection, views: CoverageViews, action: str, body: Payload) 
         return _chooser(p, body)
     if action == "create":
         return _create(p, views, body)
+    fields = {"selectionRef"}
+    if action == "refresh":
+        fields |= {"operationId", "expectedSelectionVersion", "expectedViewRevision"}
+    if body.keys() - fields:
+        raise SelectionError("invalid_request")
+    p.store.purge()
     ref = _ref(body.get("selectionRef"))
     saved, _ = p.store._read(p.actor, ref)
     if action == "refresh":
@@ -549,47 +578,84 @@ def _starters(p: Projection) -> Payload:
             for pin in p.deps.runner.readable_pins(db, session)
             if pin.sourceKind in ("issuer", "selection") and pin.key in p.issuers
         ]
-    picks: list[tuple[str, str, Payload | None]] = [
-        ("What changed?", pin.key, None) for pin in sorted(recent, key=lambda pin: pin.key)[:1]
-    ]
+        explicit = next(
+            (keys for s in sessions if len(keys := _comparison_scope(p, db, s)) > 1), ()
+        )
+    picks: dict[str, tuple[tuple[str, ...], Payload | None]] = {}
+    if explicit:
+        picks["Compare the selected peers"] = (explicit, None)
+    for key in sorted({pin.key for pin in recent}, key=str.encode):
+        picks.setdefault(_recent_action(p, key), ((key,), None))
+    for watch in _lists(p):
+        for key in sorted(watch["issuerKeys"], key=str.encode):
+            picks.setdefault(_recent_action(p, key), ((key,), watch))
     with p.store._transaction():
         starters = []
-        for text, key, watch in picks:
-            basis = "list" if watch else "independent"
-            rev = p.issuers[key].runs[0].digest
-            handle = p.issue(
-                {
-                    "kind": "starter",
-                    "key": key,
-                    "revision": rev,
-                    "listId": watch["id"] if watch else None,
-                    "listRevision": watch["revisionToken"] if watch else None,
-                }
-            )
-            topic = {"issuerId": key, "displayName": p.issuers[key].name}
-            starters.append(
-                {"text": text, "topic": topic, "basisKind": basis, "starterHandle": handle}
-            )
+        for text, (keys, basis) in picks.items():
+            revisions = {key: p.issuers[key].runs[0].digest for key in keys}
+            origin = [basis["id"], basis["revisionToken"]] if basis else None
+            handle = p.issue({"kind": "starter", "revisions": revisions, "listBasis": origin})
+            starter: Payload = {
+                "text": text,
+                "basisKind": "list" if basis else "independent",
+                "starterHandle": handle,
+            }
+            if len(keys) == 1:
+                issuer = p.issuers[keys[0]]
+                starter["topic"] = {"issuerId": issuer.key, "displayName": issuer.name}
+            starters.append(starter)
         return {"starters": starters}
 
 
-def _starter_key(p: Projection, handle: object) -> str:
+def _recent_action(p: Projection, key: str) -> str:
+    return "What changed?" if len(p.issuers[key].runs) > 1 else "Which evidence is missing?"
+
+
+def _comparison_scope(p: Projection, db: sqlite3.Connection, sess: chat.Session) -> tuple[str, ...]:
+    allowed = set(p.deps.runner.readable_pins(db, sess))
+    for message in reversed(chat.transcript(db, sess.id)):
+        pins = message.pins
+        if pins and all(pin in allowed and pin.sourceKind == "selection" for pin in pins):
+            return tuple(dict.fromkeys(pin.key for pin in pins))
+    return ()
+
+
+def _starter_pins(p: Projection, handle: object) -> tuple[chat.Pin, ...]:
     try:
         data, _ = p.handle(handle, "starter")
-        issuer = p.issuers.get(data["key"])
-        if issuer is None or issuer.runs[0].digest != data["revision"]:
+        revisions = data.get("revisions")
+        if not revisions or any(
+            key not in p.issuers or p.issuers[key].runs[0].digest != rev
+            for key, rev in revisions.items()
+        ):
             raise SelectionError("not_found")
-        if data["listId"] and not any(
-            w["id"] == data["listId"] and w["revisionToken"] == data["listRevision"]
+        origin = data.get("listBasis")
+        if origin and not any(
+            [w["id"], w["revisionToken"]] == origin and revisions.keys() <= set(w["issuerKeys"])
             for w in _lists(p)
         ):
             raise SelectionError("not_found")
-        return issuer.key
+        return tuple(
+            chat.Pin(
+                key,
+                run.folder,
+                run.digest,
+                run.label,
+                "watchlist" if origin else "issuer",
+                origin[0] if origin else key,
+                origin[1] if origin else None,
+            )
+            for key in revisions
+            for run in (p.issuers[key].runs[0],)
+        )
     except SelectionError:
         raise _error("invalid_request", LOST_STARTER) from None
 
 
 def _activate(p: Projection, action: str, body: Payload) -> Payload:
+    fields = {"sessionId", "starterHandle"} if action == "activate" else {"sessionId"}
+    if body.keys() - fields:
+        raise SelectionError("invalid_request")
     sid = _string(body, "sessionId")
     with p.deps.store.write() as db:
         iq_chat._access(db, p.account, sid, "write")
@@ -598,7 +664,7 @@ def _activate(p: Projection, action: str, body: Payload) -> Payload:
             db.execute("DELETE FROM meta WHERE key = ?", (key,))
             return {"discarded": True}
         handle = body.get("starterHandle")
-        _starter_key(p, handle)
+        _starter_pins(p, handle)
         db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, handle))
         return {"starterHandle": handle}
 
@@ -669,11 +735,15 @@ def _bound_pins(
     p: Projection, binding: turn_prepare.SelectionBinding, *, admission: bool
 ) -> tuple[chat.Pin, ...]:
     ref, version, starter = binding
-    keys = [_starter_key(p, starter)] if starter is not None else []
+    pins = _starter_pins(p, starter) if starter is not None else ()
+    keys: list[str] = []
     if ref is not None:
         value, _ = p.store._read(p.actor, _ref(ref), None if admission else version)
         if admission and value["selectionVersion"] != version:
             raise SelectionError("revision_conflict")
+        original = value["returnView"]
+        if original and "listId" in original:
+            _view_list(p, original["listId"])
         if value["sourceKind"] == "view":
             try:
                 with screens.Store(p.deps.tools.accounts)._db() as db:
@@ -685,9 +755,9 @@ def _bound_pins(
                 raise SelectionError("not_found") from None
         resolved = p.store._reply(p.actor, value, "ready", value["view"])
         if resolved["outcome"] == "needsIndependentSelection":
-            raise http_base.Reply(200, resolved)
+            raise http_base.Reply(409, resolved)
         keys.extend(p.key(member["issuerId"]) for member in value["members"])
-    return tuple(
+    return tuple(pin for pin in pins if pin.key not in keys) + tuple(
         chat.Pin(
             key,
             (run := p.issuers[key].runs[0]).folder,
@@ -733,9 +803,13 @@ def admit(
     return pins
 
 
-def valid_turn(deps: iq_chat.Deps, db: sqlite3.Connection, mid: int) -> bool:
+def valid_turn(deps: iq_chat.Deps, db: sqlite3.Connection, mid: int) -> bool | None:
     binding = turn_prepare.turn_binding(db, mid)
-    pins = tuple(pin for pin in chat.turn_pins(db, mid) if pin.sourceKind == "watchlist")
+    pins = tuple(
+        pin
+        for pin in chat.turn_pins(db, mid)
+        if pin.sourceKind in ("issuer", "watchlist", "selection")
+    )
     if not any(binding) and not pins:
         return True
     actor = db.execute(
@@ -743,7 +817,7 @@ def valid_turn(deps: iq_chat.Deps, db: sqlite3.Connection, mid: int) -> bool:
         (mid,),
     ).fetchone()[0]
     try:
-        if pins != iq_tools.eligible_pins(deps.tools, actor, pins):
+        if pins != iq_tools.eligible_pins(deps.tools, actor, pins, strict=True):
             return False
         if any(binding):
             owner = iq_tools._read_active_account(deps.tools.accounts, actor)
@@ -752,5 +826,8 @@ def valid_turn(deps: iq_chat.Deps, db: sqlite3.Connection, mid: int) -> bool:
             with _host(deps) as host:
                 _bound_pins(Projection(host, deps, owner), binding, admission=False)
         return True
-    except (SelectionError, http_base.Reply, *_UNAVAILABLE):
-        return False
+    except (SelectionError, http_base.Reply) as error:
+        code = error.body.get("error") if isinstance(error, http_base.Reply) else str(error)
+        return None if code == "library_unavailable" else False
+    except _UNAVAILABLE:
+        return None

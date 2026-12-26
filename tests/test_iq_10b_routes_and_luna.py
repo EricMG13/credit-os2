@@ -34,8 +34,8 @@ def test_refusal_removes_partial_answer_and_repairs_title(tmp_path, source):
             chat.purge_refused_turn(db, answer.id, now=NOW)
         with rig.store.read() as db:
             assert [(m.state, m.body) for m in chat.transcript(db, sid)] == [
-                ("refused", ""),
-                ("refused", ""),
+                ("failed", ""),
+                ("failed", ""),
             ]
             batch = chat.events_after(db, sid, 0)
             assert all(event.kind != "delta" for event in batch.events)

@@ -640,7 +640,11 @@ def _post_continue(
                 _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=tv_id)
             req = cp.AdvanceRequest(cid, a.id, rev, pins, priv_pick, ap, seat, ci, sp, flags)
             req = replace(
-                req, system=d.runner.system, base_bytes=d.runner.base_bytes, topic_label=label
+                req,
+                system=d.runner.system,
+                base_bytes=d.runner.base_bytes,
+                topic_label=label,
+                memory_allowed=lambda source: d.runner.memory_allowed(db, source),
             )
             res = chains.advance_next_step(db, d.spend, req, now=now)
             drift = chains.thesis_status(db, res.chain)

@@ -13,6 +13,7 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal, NamedTuple, cast
@@ -45,7 +46,6 @@ from deploy_workflow.iq import (
     workbench_schema,
 )
 from deploy_workflow.iq.chat import Session, Waiters
-from deploy_workflow.iq.chat_schema import REFUSED_CAUSE
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runner import Runner
 from deploy_workflow.iq.runtime import (
@@ -284,7 +284,7 @@ def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
 def _message_reply(
     message: chat.Message, metadata: tuple[list[str], bool, str | None] | None = None
 ) -> dict[str, object]:
-    if message.cause == REFUSED_CAUSE:
+    if message.cause == chat.REFUSED_CAUSE:
         return {"id": message.id, "state": "refused", "message": chat.REFUSAL_MESSAGE}
     reply: dict[str, object] = {
         "id": message.id,
@@ -378,11 +378,18 @@ def _session_reply(
     deps: Deps,
     now: datetime,
     *,
-    owner: bool,
+    reader: int | None = None,
 ) -> dict[str, object]:
+    owner = reader is None
     budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
     pins = frozenset(deps.runner.readable_pins(db, s))
+    messages = chat.transcript(db, s.id)
+    folders = (
+        iq_tools.eligible_run_folders(deps.tools, s.owner_id if reader is None else reader)
+        if any(m.cites for m in messages)
+        else frozenset()
+    )
     payload: dict[str, object] = {
         "id": s.id,
         "label": s.label,
@@ -391,10 +398,14 @@ def _session_reply(
         "lastSeq": chat.last_seq(db, s.id),
         "messages": [
             _message_reply(
-                replace(m, pins=tuple(pin for pin in m.pins if pin in pins)),
+                replace(
+                    m,
+                    pins=tuple(pin for pin in m.pins if pin in pins),
+                    cites=tuple(c for c in m.cites if c.run is None or c.run in folders),
+                ),
                 metadata.get(m.id) or (([], False, None) if owner else None),
             )
-            for m in chat.transcript(db, s.id)
+            for m in messages
         ],
         "files": [
             {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
@@ -565,7 +576,7 @@ def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Rep
     now = deps.clock()
     with deps.store.read() as db:
         found = _access(db, account, session_id, "read")
-        payload = _session_reply(db, found, deps, now, owner=True)
+        payload = _session_reply(db, found, deps, now)
     return http_base.Reply(200, payload)
 
 
@@ -598,7 +609,7 @@ def _post_session_read(
     with deps.store.write() as db:
         found = _access(db, account, session_id, "admin_read")
         chat.log_admin_read(db, account.id, found.id, reason, now=now)
-        payload = _session_reply(db, found, deps, now, owner=False)
+        payload = _session_reply(db, found, deps, now, reader=account.id)
     return http_base.Reply(200, payload)
 
 
@@ -645,6 +656,22 @@ def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
 
 def _parse_message_body(raw: bytes | None) -> _MessageBody:
     body = _parse_json_object(raw)
+    if body.keys() - {
+        "rev",
+        "text",
+        "topicIds",
+        "acceptPrivate",
+        "acknowledgePrivateWarning",
+        "cosEnabled",
+        "webEnabled",
+        "skillIds",
+        "selectionRef",
+        "selectionVersion",
+        "starterHandle",
+        "model",
+    }:
+        raise iq_selections._error("invalid_request", "Check the selection")
+    _check_body_model(body)
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
     accept_private = body.get("acceptPrivate", False)
     ack_warn = body.get("acknowledgePrivateWarning", False)
@@ -764,7 +791,7 @@ def resolve_topic_picks(
             picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
             continue
         elif tid.startswith("name:"):
-            _unlinked_name_pick(tid, sr, groups, unlinked_box)
+            _unlinked_name_pick(tid, sr, inputs.issuers(lib.runs), unlinked_box)
             unlinked_picks.append(tid)
             continue
         else:
@@ -801,6 +828,14 @@ def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
         raise _error("runtime_unavailable") from None
 
 
+def _check_body_model(body: dict[str, Any]) -> None:
+    if "model" in body:
+        model = body["model"]
+        if not isinstance(model, str):
+            raise _error("model_unavailable")
+        _require_model(model)
+
+
 def _require_model(model: str) -> None:
     try:
         holds.require_admitted_model(model)
@@ -812,7 +847,7 @@ def _conflict_reply(
     db: sqlite3.Connection, deps: Deps, account: Account, session_id: str, now: datetime
 ) -> http_base.Reply:
     current = _access(db, account, session_id, "write")
-    cur = _session_reply(db, current, deps, now, owner=True)
+    cur = _session_reply(db, current, deps, now)
     msg = CODES["revision_conflict"][1]
     return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
 
@@ -877,6 +912,7 @@ def _send_in_tx(
         current_system=deps.runner.system,
         current_base_bytes=deps.runner.base_bytes,
         include_memory=not any(body.binding) and not deps.runner.unproven_history(db, found),
+        memory_allowed=partial(deps.runner.memory_allowed, db),
     )
     result = deps.spend.send(
         db,

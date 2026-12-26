@@ -1482,7 +1482,7 @@ def _open_iq(
         chat_store = ChatStore(accounts)
         install.ensure(accounts, schema_1b.FAMILY)
         install.ensure(accounts, iq_forks.FAMILY)
-        install.ensure(accounts, iq_queue_schema.FAMILY)
+        install.ensure(accounts, iq_queue_schema.ACTIVE_FAMILY)
         install.ensure(accounts, iq_thesis.FAMILY)
         install.ensure(accounts, workflows_schema.FAMILY)
         install.ensure(accounts, workbench_schema.FAMILY)
@@ -1591,6 +1591,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
     )
 
     runner.filter_pins = partial(iq_tools.eligible_pins, tool_deps)
+    runner.check_pins = partial(iq_tools.eligible_pins, tool_deps, strict=True)
     runner.valid_binding = partial(iq_selections.valid_turn, chat_deps)
     runner.recover()
     iq_forks.fail_pending(chat_store, now=iq_chat._now())
