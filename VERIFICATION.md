@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — V4-00C-offline, part 3: browser proof of the packages (#1408, on #1407)
+
+- **Evidence** at `97d21f7be`: the [package](https://github.com/EricMG13/credit-os2/actions/runs/51893342989), [Overview with Snapshot](https://github.com/EricMG13/credit-os2/actions/runs/51893343031) and [Forecast](https://github.com/EricMG13/credit-os2/actions/runs/51893343043) proofs pass. Six packages go through the ordinary form, run and publication, first held and then shown in one process, and are compared with the frozen values. No product code changes. Reviews are those of #1407.
+- `task=V4-00C-offline-3b agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** the drawer timing check in the shared proof fails by chance on slow runners (`motion-proof-s7a.mjs:260`); it is not part of this change.
+
 ## 2026-12-26 — V4-00C-offline, part 3: six synthetic new-issue packages and what the reader sees (#1407, on #1406)
 
 - **Scope.** Frozen rows V4-K3-01 and 04 to 17, and the last correction of parts 2 and 3 (D1672). The proof service admits only the six frozen packages. The tranche row shows status and count, and every missing call or unreadable file has a plain reason. The score average leaves every Overview reply.
