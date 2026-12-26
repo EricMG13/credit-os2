@@ -29,6 +29,6 @@ jobs:
         run: |
           copy /b ".github\follow_guide.py" "%RUNNER_TEMP%\follow-work-pc-cmd.py"
           if errorlevel 1 exit /b 1
-          git checkout --detach b2e50dabcdc928e3ca75cd40e3dc864001cb6663
+          git checkout --detach 0c3a2f252507cbd92e01f1b70dd88551acce15e5
           if errorlevel 1 exit /b 1
           uv run --locked --python 3.13.17 python "%RUNNER_TEMP%\follow-work-pc-cmd.py"

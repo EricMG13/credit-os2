@@ -61,7 +61,9 @@ async def main():
         home = appdata / "Credit OS"
         accounts = appdata / "Credit Accounts"
         workspace = appdata / "Credit Data"
-        check = Rehearsal(Evidence(scratch / "evidence"), scratch, home)
+        evidence = scratch / "evidence"
+        evidence.mkdir()
+        check = Rehearsal(Evidence(evidence), scratch, home)
         check.accounts, check.workspace = accounts, workspace
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         # Package the previous release using the retained release rehearsal's wheelhouse.
@@ -100,11 +102,14 @@ async def main():
         }, reject="Check the approved ZIP digest and full revision.")
         assert not (home / "active-pair.json").exists()
         first = blocks("Extract and apply")[0]
+        blocked = run_cmd(scratch, "extraction-blocked", prefix + 'set "ARCHIVE="\n' + first)
+        assert "Complete the approved ZIP check first." in blocked
+        assert not (home / "active-pair.json").exists()
         stage = scratch / "old"
         run_cmd(scratch, "install", prefix + verify + first, old | {"STAGE": stage})
         check.active(previous)
         admin_source, invite = blocks("Create an Admin and sign in")
-        run_cmd(scratch, "admin", prefix + f'set "STAGE={stage}"\n' + admin_source + invite, private=True)
+        run_cmd(scratch, "admin", prefix + f'set "EXTRACTED={stage / "release"}"\n' + admin_source + invite, private=True)
         async with check.service():
             print("installed CMD launcher answered locally", flush=True)
         before = tree(accounts)
