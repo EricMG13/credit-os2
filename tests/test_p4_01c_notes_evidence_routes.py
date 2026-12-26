@@ -63,9 +63,14 @@ def test_note_read_audience(stores: routes.NoteStores, actor: Account, private: 
     if private:
         publish = routes.handle_note_publish_post
         assert publish(_OWNER, 1, stores=stores, payload={"rev": 1}, policy=_POLICY)[0] == 200
-    with pytest.raises(http_base.Reply) as refusal:
-        routes.handle_note_get(actor, 1, stores=stores)
-    assert refusal.value.status == 403
+    with stores.host as db:
+        entitlements.grant_feature(
+            db, dto.UserFeatureGrantDto(actor.id, "iq_research_notes", True, _ADMIN.id, _AT)
+        )
+    for note_id in (1, 2):
+        with pytest.raises(http_base.Reply) as refusal:
+            routes.handle_note_get(actor, note_id, stores=stores)
+        assert (refusal.value.status, refusal.value.body) == (404, {"error": "not_found"})
 
 
 def test_patch_publish_and_admin_withdraw(stores: routes.NoteStores) -> None:
@@ -74,6 +79,14 @@ def test_patch_publish_and_admin_withdraw(stores: routes.NoteStores) -> None:
     with pytest.raises(http_base.Reply) as refusal:
         patch(_OTHER, 2, stores=stores, payload={"rev": 1})
     assert (refusal.value.status, refusal.value.body) == (403, {"error": "forbidden"})
+    with stores.host as db:
+        entitlements.grant_feature(
+            db, dto.UserFeatureGrantDto(_OTHER.id, "iq_research_notes", True, _ADMIN.id, _AT)
+        )
+    for note_id in (1, 2):
+        with pytest.raises(http_base.Reply) as refusal:
+            patch(_OTHER, note_id, stores=stores, payload={"rev": 1})
+        assert (refusal.value.status, refusal.value.body) == (404, {"error": "not_found"})
     status, private = patch(_OWNER, 1, stores=stores, payload={"rev": 1, "mnpi_label": "private"})
     assert (status, private["rev"], private["mnpi_label"]) == (200, 2, "private")
     with pytest.raises(http_base.Reply) as refusal:
