@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { Dialog, Heading, Modal } from "react-aria-components";
 import { useResource } from "../connected/useResource";
 import { chooseSelection, createSelection } from "./apiV2";
-import { LIBRARY_UNAVAILABLE, selectionMessage } from "./selectionAdapter";
+import { LIBRARY_UNAVAILABLE, PICKER_FIELDS, selectionMessage } from "./selectionAdapter";
 import type { SelectionNeedsIndependentReply, SelectionOutcomeReply } from "./selectionTypes";
 
 type Props = {
@@ -20,11 +20,19 @@ export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props
   function pick(issuerId: string, instrumentId: string) {
     if (!writesEnabled || !options.value || busy) return;
     const { operationId, chooserRef: sourceRef } = options.value;
+    const dimensions = Object.fromEntries(
+      PICKER_FIELDS.flatMap(([field]) => {
+        const value = context?.[field];
+        return field !== "termsDescription" && value ? [[field, value]] : [];
+      }),
+    );
     setBusy(true);
     void createSelection({
       operationId,
       sourceRef,
       continuesRef: selection.selectionRef,
+      ...dimensions,
+      subjectIssuerId: issuerId,
       memberChoices: [{ issuerId, instrumentIds: instrumentId ? [instrumentId] : [] }],
     })
       .then(onPick, (error: unknown) => {
@@ -45,9 +53,14 @@ export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props
         <Heading slot="title" className="font-display text-h4">
           Choose an independent selection
         </Heading>
-        {context && (
-          <p className="tabular-nums">{Object.values(context).filter(Boolean).join(" · ")}</p>
-        )}
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-small tabular-nums">
+          {PICKER_FIELDS.map(([field, label]) => (
+            <div key={field} className="contents">
+              <dt className="text-text-small-strong">{label}</dt>
+              <dd className="wrap-anywhere">{context?.[field]}</dd>
+            </div>
+          ))}
+        </dl>
         <input
           aria-label="Search issuers"
           placeholder="Search issuers"

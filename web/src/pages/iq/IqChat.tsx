@@ -41,11 +41,21 @@ import { BlankPicker } from "./BlankPicker";
 import {
   COULD_NOT_SEND,
   LIBRARY_UNAVAILABLE,
+  SAVE_VIEW_FIRST,
+  createFromSavedView,
+  refreshChangedSelection,
   refusedPoll,
+  selectionReturnPath,
   selectionMessage,
+  selectionDetails,
   turnBinding,
 } from "./selectionAdapter";
-import type { SelectionOutcomeReply, StarterItem, WorkspaceFlagsReply } from "./selectionTypes";
+import type {
+  SelectionCreateRequest,
+  SelectionOutcomeReply,
+  StarterItem,
+  WorkspaceFlagsReply,
+} from "./selectionTypes";
 import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
@@ -59,6 +69,7 @@ import { MessageList } from "./MessageList";
 import type CompareMatrixMode from "./modes/CompareMatrixMode";
 import type { default as NoteEditorMode, Promotion } from "./modes/NoteEditorMode";
 import type { ClaimCheck } from "./PrePublishInspector";
+import { QueueTray } from "./QueueTray";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
 import type {
@@ -103,6 +114,11 @@ const NOTE_MODES = [
 ] as const;
 const ASK_PANEL = "flex min-h-0 min-w-0 flex-1";
 const PANE_CONTROL = "cs-util-btn min-h-8 text-text-small-strong";
+const WORK_OBJECTS = [
+  ["context", "Note", "aria-pressed:bg-pastel-plum-fill"],
+  ["sources", "Evidence", "aria-pressed:bg-pastel-teal-fill"],
+  ["activity", "Tasks", "aria-pressed:bg-pastel-amber-fill"],
+] as const;
 const NOTES_URL = "/connected/iq/notes?optional=1";
 const WEB_LOCK_MESSAGES = new Map([
   ["private_session", "Web search is locked in private chats"],
@@ -300,6 +316,15 @@ function RefusalBanner({ notice }: { notice: Notice }) {
   );
 }
 
+function activeTrigger() {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : undefined;
+}
+
+function SelectionButton(props: ComponentProps<"button">) {
+  return <button type="button" className="cs-util-btn min-h-9" {...props} />;
+}
+
 function SessionPoller(p: {
   session: SessionReply;
   retryReload: boolean;
@@ -334,11 +359,13 @@ export function IqChat({
   sessionId,
   readOnly = false,
   selectionRef,
+  savedView,
   flags,
   navigate = defaultNavigate,
 }: {
   sessionId?: string;
   selectionRef?: string;
+  savedView?: { request: SelectionCreateRequest; savedRevision?: string };
   flags?: WorkspaceFlagsReply;
   readOnly?: boolean;
   navigate?: (path: string) => void;
@@ -347,7 +374,7 @@ export function IqChat({
   const sendBlocked = workspace?.previewSendEnabled === false;
   const [replacement, setReplacement] = useState<{
     route?: string;
-    reply: SelectionOutcomeReply;
+    reply: SelectionOutcomeReply | null;
   }>();
   const [lookup, setLookup] = useState<{ ref?: string; route?: string }>();
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -362,10 +389,34 @@ export function IqChat({
       [workspace, selectionRef, lookup],
     ),
   );
-  const selected = replacement?.route === selectionRef ? replacement?.reply : undefined;
-  const selection = workspace ? (selected ?? resolution.value) : undefined;
+  const selection = workspace
+    ? replacement && replacement.route === selectionRef
+      ? replacement.reply
+      : resolution.value
+    : undefined;
+  const [usePinned, setUsePinned] = useState<SelectionOutcomeReply>();
+  const handoff = workspace && !selection && selectionRef === undefined ? savedView : undefined;
+  const selectionScope = useMemo(
+    () => ({ selection, handoff, sessionId }),
+    [selection, handoff, sessionId],
+  );
+  const selectionRequest = useRef<typeof selectionScope | null>(null);
+  const [selectionAction, setSelectionAction] = useState<{
+    scope: typeof selectionScope;
+    error: string;
+  }>();
+  useLayoutEffect(
+    () => () => {
+      selectionRequest.current = null;
+    },
+    [selectionScope],
+  );
+  const actionState = selectionAction?.scope === selectionScope ? selectionAction : undefined;
+  const selectionBusy = actionState?.error === "";
   const selectionPending =
-    (selection !== undefined && selection?.outcome !== "ready") ||
+    selectionBusy ||
+    Boolean(handoff) ||
+    (selection !== undefined && selection?.outcome !== "ready" && selection !== usePinned) ||
     (Boolean(workspace) && (selectionRef !== undefined || !!lookup?.ref) && !selection);
   const [sidebar, setSidebar] = useState<boolean>();
   const wideRail = useWide("(min-width: 1280px)");
@@ -376,6 +427,9 @@ export function IqChat({
   const sidebarId = useId();
   const navigationTrigger = useRef<HTMLButtonElement>(null);
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
+  const workTrigger = useRef<HTMLElement | null>(null);
+  const researchSearch = useRef<HTMLInputElement>(null);
+  const returnNavigationFocus = useRef(false);
   const inspectorFrame = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const prefersReduced = useReducedMotionConfig();
@@ -412,15 +466,51 @@ export function IqChat({
   const sidebarOpen =
     (sidebar ?? (workspace ? wideCanvas : wideRail && !split)) &&
     (!workspace || wideCanvas || !inspector?.tab || lastPane === "nav");
+  const compactNav = Boolean(workspace && wideRail && !sidebarOpen);
+  const workVisible = !!workspace && !!inspector?.tab && (wideCanvas || !sidebarOpen);
+  const searchResearch = useCallback(() => {
+    setLastPane("nav");
+    if (sidebarOpen) researchSearch.current?.focus();
+    else setSidebar(true);
+  }, [sidebarOpen]);
+  useLayoutEffect(() => {
+    if (workspace && sidebarOpen && sidebar === true) researchSearch.current?.focus();
+    if (!sidebarOpen && returnNavigationFocus.current) navigationTrigger.current?.focus();
+    returnNavigationFocus.current = false;
+  }, [sidebarOpen, sidebar, workspace]);
+  useEffect(() => {
+    if (!workspace || noteMode !== "ask") return;
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      const slash = event.key === "/" && !event.ctrlKey && !event.metaKey;
+      const command = event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey);
+      if (
+        slash &&
+        event.target instanceof Element &&
+        event.target.closest('input,textarea,select,[contenteditable],[role="dialog"]')
+      )
+        return;
+      if ((!slash && !command) || document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      searchResearch();
+    }
+    document.addEventListener("keydown", shortcut);
+    return () => {
+      document.removeEventListener("keydown", shortcut);
+    };
+  }, [workspace, noteMode, searchResearch]);
   const [session, setSession] = useState<SessionReply | null>(null);
   const [cosChoice, setCosChoice] = useState<boolean>();
   const [webChoice, setWebChoice] = useState(false);
   const webAvailabilityVersion = useRef(0);
   const [attachmentRefresh, setAttachmentRefresh] = useState(false);
   const [promotion, setPromotion] = useState<Promotion | null>(null);
-  const clearPromotion = useCallback((applied: Promotion) => {
-    setPromotion((current) => (current === applied ? null : current));
-  }, []);
+  const clearPromotion = useCallback(
+    (applied: Promotion) => {
+      setPromotion((current) => (current === applied ? null : current));
+    },
+    [setPromotion],
+  );
   const [syncedValue, setSyncedValue] = useState<SessionLoad | null>(null);
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
   const [sending, setSending] = useState(false);
@@ -564,7 +654,10 @@ export function IqChat({
 
   const activeId = session?.id ?? sessionId;
   const noteId = selectedNoteId ?? session?.ideaId ?? queryNoteId;
-  const requestedNoteId = !readOnly && visitedModes.has("note") ? noteId : null;
+  const requestedNoteId =
+    !readOnly && (visitedModes.has("note") || (workVisible && inspector.tab === "context"))
+      ? noteId
+      : null;
   const noteResource = useResource(
     useCallback(
       (signal: AbortSignal): Promise<ResearchNote | null> =>
@@ -624,12 +717,17 @@ export function IqChat({
     [notes, readOnly],
   );
   useLayoutEffect(() => {
-    if (inspector?.focus) {
+    if (!inspector?.focus) return;
+    if (workspace && inspector.tab === null) {
+      const trigger = workTrigger.current;
+      if (trigger?.isConnected && !trigger.closest("[hidden]")) trigger.focus();
+      else (researchSearch.current ?? navigationTrigger.current)?.focus();
+    } else {
       inspectorFrame.current
-        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.querySelector<HTMLElement>(workspace ? "h2" : '[role="tab"][aria-selected="true"]')
         ?.focus();
     }
-  }, [inspector]);
+  }, [inspector, workspace]);
 
   const savedTools = session?.toolEvents;
   const { toolEventsByMessageId, evidenceBreakdowns, latestComparison } = useMemo(() => {
@@ -774,7 +872,7 @@ export function IqChat({
   );
   const handleReload = useCallback(() => {
     if (activeId) setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
-  }, [activeId]);
+  }, [activeId, setReloadReq]);
   const handleEventError = useCallback((failure: Failure) => {
     if (failure.error === "iq_unavailable") {
       setIqOff({ reason: failure.reason });
@@ -787,9 +885,14 @@ export function IqChat({
     setNotice(immediateNotice(failure));
   }, []);
 
-  function handleRefused(id: number) {
+  function reloadSelection() {
     setLookup({ route: selectionRef, ref: selection?.selectionRef });
     setReplacement(undefined);
+    setUsePinned(undefined);
+  }
+
+  function handleRefused(id: number) {
+    reloadSelection();
     setNotice({ kind: "message", text: COULD_NOT_SEND });
     setDeltas((items) => items.filter((item) => item.messageId !== id));
     setSession(
@@ -807,6 +910,31 @@ export function IqChat({
     setPendingPrivate(null);
     setReplacement({ route: selectionRef, reply });
     setPickerOpen(reply.outcome === "needsIndependentSelection");
+  }
+
+  async function actOnSelection(action: () => Promise<SelectionOutcomeReply | string>) {
+    if (selectionRequest.current) return;
+    selectionRequest.current = selectionScope;
+    setSelectionAction({ scope: selectionScope, error: "" });
+    try {
+      const reply = await action();
+      if (selectionRequest.current !== selectionScope) return;
+      setSelectionAction(undefined);
+      if (typeof reply === "string") navigate(reply);
+      else applySelection(reply);
+    } catch (error: unknown) {
+      if (selectionRequest.current !== selectionScope) return;
+      if (isFailure(error) && error.status === 404) {
+        setReplacement({ route: selectionRef, reply: null });
+      } else {
+        setSelectionAction({
+          scope: selectionScope,
+          error: selectionMessage(error, LIBRARY_UNAVAILABLE),
+        });
+      }
+    } finally {
+      if (selectionRequest.current === selectionScope) selectionRequest.current = null;
+    }
   }
 
   async function applySendFailure(
@@ -1570,9 +1698,14 @@ export function IqChat({
     : inspector && inspector.basis === autoTab
       ? inspector.tab
       : autoTab;
-  function selectInspector(tab: InspectorTab | null = null) {
-    setLastPane("work");
-    setInspector({ basis: autoTab, tab });
+  function selectInspector(tab: InspectorTab | null = null, trigger?: HTMLElement) {
+    if (trigger) workTrigger.current = trigger;
+    if (tab !== null) setLastPane("work");
+    setInspector({
+      basis: autoTab,
+      tab,
+      focus: Boolean(workspace && (trigger || tab === null || workVisible)),
+    });
   }
   function selectMode(mode: Key) {
     const canRefreshNotes = noteMode === "note" && mode !== "note" && !readOnly;
@@ -1582,7 +1715,9 @@ export function IqChat({
   }
   function focusSources() {
     if (noteMode !== "ask" && !split) selectMode("ask");
-    setInspector({ basis: autoTab, tab: "sources", focus: true });
+    if (workspace) {
+      selectInspector("sources", activeTrigger());
+    } else setInspector({ basis: autoTab, tab: "sources", focus: true });
   }
   const canPromote = !readOnly && noteId !== null;
   function promoteToNote(text: string) {
@@ -1641,8 +1776,8 @@ export function IqChat({
     void runWfAct({ kind: single && skill.mode === "draft_run" ? "draft" : "plan" }, false);
   }
   function closeNavigation() {
+    if (workspace) returnNavigationFocus.current = true;
     setSidebar(false);
-    if (workspace) navigationTrigger.current?.focus();
   }
   function paneToggle(label: "Chats" | "Inspector") {
     const chats = label === "Chats";
@@ -1657,13 +1792,35 @@ export function IqChat({
           if (chats) {
             setLastPane("nav");
             setSidebar(!sidebarOpen);
-          } else selectInspector(tab === null ? (autoTab ?? "activity") : null);
+          } else
+            setInspector({ basis: autoTab, tab: tab === null ? (autoTab ?? "activity") : null });
         }}
       >
-        {workspace ? (chats ? "Research navigation" : "Work area") : label}
+        {workspace && chats ? "Research navigation" : label}
       </button>
     );
   }
+  const workControls = (
+    <div role="group" aria-label="Work area objects" className="flex flex-wrap gap-1">
+      {WORK_OBJECTS.map(([object, label, accent]) => (
+        <button
+          key={object}
+          type="button"
+          className={`${PANE_CONTROL} min-h-9 ${accent}`}
+          aria-controls={inspectorId}
+          aria-pressed={workVisible && tab === object}
+          onClick={(event) => {
+            const trigger = event.currentTarget;
+            const inside = trigger.closest("[data-iq-work]");
+            if (!inside && workVisible && tab === object) selectInspector();
+            else selectInspector(object, inside ? undefined : trigger);
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
   const header = (
     <div className="shrink-0 border-b border-border-subtle">
       <header className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
@@ -1680,7 +1837,7 @@ export function IqChat({
             <BudgetMeter budget={session.budget} />
           </div>
         )}
-        {paneToggle("Inspector")}
+        {workspace ? workControls : paneToggle("Inspector")}
       </header>
     </div>
   );
@@ -1710,7 +1867,11 @@ export function IqChat({
               onNote={
                 workspace
                   ? () => {
-                      selectMode("note");
+                      const trigger = document.activeElement;
+                      selectInspector(
+                        "context",
+                        trigger instanceof HTMLElement ? trigger : undefined,
+                      );
                     }
                   : undefined
               }
@@ -1833,7 +1994,75 @@ export function IqChat({
           </p>
         )}
         {resolution.error && <p role="alert">{LIBRARY_UNAVAILABLE}</p>}
-        {selection?.outcome === "changed" && <p role="status">This changed elsewhere.</p>}
+        {handoff &&
+          (handoff.savedRevision ? (
+            <SelectionButton
+              disabled={selectionBusy || !workspace?.selectionWritesEnabled}
+              onClick={() => {
+                void actOnSelection(() =>
+                  createFromSavedView(handoff.request, handoff.savedRevision),
+                );
+              }}
+            >
+              Create selection
+            </SelectionButton>
+          ) : (
+            <p role="status">{SAVE_VIEW_FIRST}</p>
+          ))}
+        {actionState?.error && (
+          <div role="alert">
+            {actionState.error}
+            {selection && (
+              <SelectionButton onClick={reloadSelection}>Reload selection</SelectionButton>
+            )}
+          </div>
+        )}
+        {selection && (
+          <section aria-label="Selection context" className="grid gap-1 text-small wrap-anywhere">
+            {selection.outcome !== "needsIndependentSelection" && (
+              <>
+                <ul className="flex flex-wrap gap-x-3" aria-label="Pinned members">
+                  {selection.summary.members.map(({ issuerId, displayName, instrumentIds }) => (
+                    <li key={issuerId}>{[displayName, ...instrumentIds].join(" · ")}</li>
+                  ))}
+                </ul>
+                <p>{selectionDetails(selection.summary)}</p>
+              </>
+            )}
+            <fieldset disabled={selectionBusy} className="flex flex-wrap gap-2">
+              {selection.outcome === "changed" && (
+                <>
+                  <span role="status" className="self-center">
+                    This changed elsewhere.
+                  </span>
+                  <SelectionButton
+                    aria-pressed={selection === usePinned}
+                    onClick={() => {
+                      setUsePinned(selection);
+                    }}
+                  >
+                    Use pinned
+                  </SelectionButton>
+                  <SelectionButton
+                    disabled={!workspace?.selectionWritesEnabled || !selection.refreshOperationId}
+                    onClick={() => {
+                      void actOnSelection(() => refreshChangedSelection(selection));
+                    }}
+                  >
+                    Refresh
+                  </SelectionButton>
+                </>
+              )}
+              <SelectionButton
+                onClick={() => {
+                  void actOnSelection(() => selectionReturnPath(selection.selectionRef));
+                }}
+              >
+                Return
+              </SelectionButton>
+            </fieldset>
+          </section>
+        )}
         {sendBlocked && <p role="status">Sending is disabled in this preview.</p>}
         {starter && (
           <Button
@@ -1897,7 +2126,11 @@ export function IqChat({
           }}
           attachment={attachment ? attachProps : undefined}
           onQueue={canQueue && !sendBlocked && !selectionPending ? queueMessage : undefined}
-          queueTray={queue && { queue, disabled: queueBusy || sendBlocked, onCancel, onResume }}
+          queueTray={
+            !workspace && queue
+              ? { queue, disabled: queueBusy || sendBlocked, onCancel, onResume }
+              : undefined
+          }
         />
         <CommandMenus
           listId={menuListId}
@@ -1965,6 +2198,15 @@ export function IqChat({
       )}
     </>
   );
+  const noteStatus = noteId === null ? "No note selected." : "Loading note…";
+  const notePreview = note ? (
+    <article>
+      <h3 className="font-semibold">{note.title}</h3>
+      <p className="whitespace-pre-wrap">{note.text}</p>
+    </article>
+  ) : (
+    <p>{noteResource.error ? "Could not load note." : noteStatus}</p>
+  );
   const railLayout = split || workspace ? "" : "min-[1280px]:static";
   const dockInspector =
     split || workspace ? "" : "min-[1360px]:static min-[1360px]:w-[min(340px,40%)]";
@@ -1976,15 +2218,20 @@ export function IqChat({
         data-iq-nav=""
         role="presentation"
         className={`absolute inset-y-0 start-0 z-20 bg-surface-card [&>nav]:h-full ${railLayout}`}
-        hidden={!sidebarOpen}
+        data-compact={compactNav || undefined}
+        hidden={!sidebarOpen && !compactNav}
         onKeyDown={(event) => {
-          if (workspace && event.key === "Escape" && !event.defaultPrevented) closeNavigation();
+          if (workspace && sidebarOpen && event.key === "Escape" && !event.defaultPrevented)
+            closeNavigation();
         }}
       >
         <SessionSidebar
           id={sidebarId}
           open={sidebarOpen}
           workspace={Boolean(workspace)}
+          compact={compactNav}
+          onSearch={searchResearch}
+          workspaceSearchRef={workspace ? researchSearch : undefined}
           activeId={activeId}
           session={session}
           notes={sidebarNotes}
@@ -1992,14 +2239,21 @@ export function IqChat({
           onSelectNote={(id) => {
             if (id !== noteId) setPromotion(null);
             setSelectedNoteId(id);
-            selectMode("note");
+            if (workspace) selectInspector("context", activeTrigger());
+            else selectMode("note");
           }}
           onRenamed={renameChat}
-          onNavigate={navigate}
+          onNavigate={(path) => {
+            if (workspace && !wideCanvas) closeNavigation();
+            navigate(path);
+          }}
           onClose={closeNavigation}
         />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col bg-[var(--cs-surface)]">
+      <div
+        className="flex min-w-0 flex-1 flex-col bg-[var(--cs-surface)]"
+        inert={Boolean(workspace && !wideRail && (sidebarOpen || workVisible))}
+      >
         {header}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
           {transcript}
@@ -2017,21 +2271,37 @@ export function IqChat({
         )}
       </div>
       <div
-        data-iq-work=""
+        data-iq-work={workspace ? "" : undefined}
         ref={inspectorFrame}
-        role="presentation"
-        hidden={
-          tab === null || Boolean(workspace && sidebarOpen && !wideCanvas && lastPane === "nav")
-        }
+        role={workspace ? "region" : "presentation"}
+        aria-label={workspace ? "Work area" : undefined}
+        hidden={workspace ? !workVisible : tab === null}
         className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card
-          [&>aside]:h-full [&>aside]:w-full ${dockInspector}`}
+          [&>aside]:w-full ${workspace ? "overflow-y-auto" : "[&>aside]:h-full"} ${dockInspector}`}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.stopPropagation();
           selectInspector();
-          inspectorTrigger.current?.focus();
+          if (!workspace) inspectorTrigger.current?.focus();
         }}
       >
+        {workspace && (
+          <header className="flex flex-wrap items-center justify-between gap-2 p-3 pb-0">
+            <h2 tabIndex={-1} className="font-display text-h4">
+              {WORK_OBJECTS.find(([object]) => tab === object)?.[1]}
+            </h2>
+            <button
+              type="button"
+              className={PANE_CONTROL}
+              onClick={() => {
+                selectInspector();
+              }}
+            >
+              Return to conversation
+            </button>
+            {!wideRail && workControls}
+          </header>
+        )}
         <InspectorPane
           id={inspectorId}
           tab={tab}
@@ -2040,6 +2310,15 @@ export function IqChat({
           onActivity={setActivity}
           workflow={
             <>
+              {workspace && running && <p role="status">IQ is working on this question.</p>}
+              {workspace && queue && (
+                <QueueTray
+                  queue={queue}
+                  disabled={queueBusy || sendBlocked}
+                  onCancel={onCancel}
+                  onResume={onResume}
+                />
+              )}
               {renderWorkflow()}
               {workflowEvidence?.dimensions && (
                 <EvidenceBreakdownCard
@@ -2051,7 +2330,12 @@ export function IqChat({
               )}
             </>
           }
-          files={files}
+          files={
+            <>
+              {workspace && notePreview}
+              {files}
+            </>
+          }
           onNavigate={navigate}
           onClose={selectInspector}
           returnFocusRef={inspectorTrigger}

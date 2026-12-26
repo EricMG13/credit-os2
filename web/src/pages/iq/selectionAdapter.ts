@@ -1,10 +1,12 @@
 import { isFailure } from "./refusals";
 import type {
+  SelectionChangedReply,
+  PickerContext,
   SelectionWireBinding,
   SelectionCreateRequest,
   TerminalRefusalPoll,
 } from "./selectionTypes";
-import { createSelection } from "./apiV2";
+import { createSelection, refreshSelection, returnSelection } from "./apiV2";
 
 export type TurnBinding = (
   SelectionWireBinding | { selectionRef?: never; selectionVersion?: never }
@@ -18,6 +20,7 @@ export function turnBinding(selection?: SelectionWireBinding, starterHandle?: st
 
 export const LIBRARY_UNAVAILABLE = "The library cannot be read right now.";
 export const COULD_NOT_SEND = "Couldn’t send";
+export const SAVE_VIEW_FIRST = "Save this view before creating a selection.";
 const SAFE_MESSAGES = new Set([
   LIBRARY_UNAVAILABLE,
   COULD_NOT_SEND,
@@ -49,6 +52,42 @@ export function refusedPoll(
 }
 
 export function createFromSavedView(request: SelectionCreateRequest, savedRevision?: string) {
-  if (!savedRevision) throw new Error("Save this view before creating a selection.");
+  if (!savedRevision) throw new Error(SAVE_VIEW_FIRST);
   return createSelection({ ...request, expectedSourceRevision: savedRevision });
+}
+
+export function refreshChangedSelection(reply: SelectionChangedReply) {
+  if (!reply.refreshOperationId || !reply.viewRevisionRef) throw new Error(LIBRARY_UNAVAILABLE);
+  return refreshSelection({
+    operationId: reply.refreshOperationId,
+    selectionRef: reply.selectionRef,
+    expectedSelectionVersion: reply.selectionVersion,
+    expectedViewRevision: reply.viewRevisionRef,
+  });
+}
+
+export async function selectionReturnPath(selectionRef: string) {
+  const { returnView } = await returnSelection({ selectionRef });
+  const path = returnView.originatingRoute;
+  if (!path.startsWith("/") || path.startsWith("//") || /[\\\s]/u.test(path))
+    throw new Error(LIBRARY_UNAVAILABLE);
+  return path;
+}
+
+export const PICKER_FIELDS = [
+  ["metric", "Metric"],
+  ["basis", "Basis"],
+  ["periodKind", "Period"],
+  ["periodEnd", "Period end"],
+  ["valuationDate", "Valuation date"],
+  ["cutOff", "Cut-off"],
+  ["unit", "Unit"],
+  ["currency", "Currency"],
+  ["termsDescription", "Terms"],
+] as const satisfies readonly (readonly [keyof PickerContext, string])[];
+
+export function selectionDetails(summary: PickerContext) {
+  return PICKER_FIELDS.map(([key]) => summary[key])
+    .filter(Boolean)
+    .join(" · ");
 }

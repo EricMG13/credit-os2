@@ -166,6 +166,9 @@ type SessionSidebarProps = {
   id?: string;
   open: boolean;
   workspace?: boolean;
+  compact?: boolean;
+  onSearch?: () => void;
+  workspaceSearchRef?: RefObject<HTMLInputElement | null>;
   activeId?: string | null;
   session: SessionReply | null;
   onClose: () => void;
@@ -265,7 +268,8 @@ function SidebarNotes({
 export function SessionSidebar(p: SessionSidebarProps) {
   const { activeId, refreshKey, session, onNavigate } = p;
   const [search, setSearch] = useState("");
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const localSearchRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = p.workspaceSearchRef ?? localSearchRef;
   const { value, error, retry } = useResource(listSessions, { keepPreviousValue: true });
   const last = useRef({ activeId, refreshKey });
   useEffect(() => {
@@ -301,12 +305,64 @@ export function SessionSidebar(p: SessionSidebarProps) {
     groups.get(day)?.push({ ...row, title });
   }
   const visible = [...groups].filter(([, items]) => items.length > 0);
+  const pinned = p.workspace && p.notes?.find((note) => note.id === session?.ideaId);
+  const notes = pinned ? p.notes?.filter((note) => note.id !== pinned.id) : p.notes;
+  if (p.compact) {
+    const active = value?.sessions.find(({ id }) => id === activeId);
+    const title = session?.title ?? active?.title ?? active?.preview ?? "Current research";
+    const target =
+      "relative flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
+      "before:pointer-events-none before:absolute before:start-full before:z-30 before:ms-1 " +
+      "before:hidden before:w-max before:max-w-48 before:rounded before:bg-zinc-900 before:px-2 " +
+      "before:py-1 before:text-caption before:text-white before:content-[attr(aria-label)] " +
+      "hover:before:block focus-visible:before:block " +
+      NOTE_FOCUS;
+    return (
+      <nav
+        id={p.id}
+        aria-label="Chat sessions"
+        className="grid content-start justify-items-center gap-2 border-r border-border-subtle py-3"
+      >
+        <button
+          type="button"
+          className={target}
+          aria-label="Expand research navigation"
+          onClick={p.onSearch}
+        >
+          IQ
+        </button>
+        <a href="/iq" className={target} aria-label="New research" onClick={openChat}>
+          <Plus aria-hidden="true" className="size-4" />
+        </a>
+        <button
+          type="button"
+          className={target}
+          aria-label="Search research"
+          aria-keyshortcuts="Control+K Meta+K /"
+          onClick={p.onSearch}
+        >
+          <SearchLg aria-hidden="true" className="size-4" />
+        </button>
+        {activeId && (
+          <a
+            href={`/iq/s/${encodeURIComponent(activeId)}`}
+            aria-current="page"
+            aria-label={title}
+            className={`${target} ${ACTIVE_ROW}`}
+            onClick={openChat}
+          >
+            <MessageSquare01 aria-hidden="true" className="size-4" />
+          </a>
+        )}
+      </nav>
+    );
+  }
 
   return (
     <nav
       id={p.id}
       aria-label="Chat sessions"
-      className={p.open ? (p.workspace ? `${OPEN} w-56! [&_button]:min-h-9` : OPEN) : "hidden"}
+      className={p.open ? (p.workspace ? `${OPEN} w-full!` : OPEN) : "hidden"}
       hidden={!p.open}
     >
       <div className="flex items-center justify-between gap-2">
@@ -314,7 +370,7 @@ export function SessionSidebar(p: SessionSidebarProps) {
           {p.workspace ? "New research" : "+ New chat"}
         </a>
         <button type="button" className="cs-util-btn" onClick={p.onClose}>
-          {p.workspace ? "Return" : "Close chats"}
+          {p.workspace ? "Return to conversation" : "Close chats"}
         </button>
       </div>
       <input
@@ -323,17 +379,23 @@ export function SessionSidebar(p: SessionSidebarProps) {
         aria-label={p.workspace ? "Search research" : "Search chats"}
         className={SIDEBAR_INPUT}
         placeholder={p.workspace ? "Search research" : "Search chats"}
+        value={search}
         onChange={(event) => {
           setSearch(event.target.value);
         }}
       />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-        {p.notes && p.notes.length > 0 && (
-          <SidebarNotes
-            notes={p.notes}
-            activeNoteId={p.activeNoteId}
-            onSelectNote={p.onSelectNote}
-          />
+        {pinned && (
+          <button
+            type="button"
+            className="cs-util-btn max-w-full wrap-anywhere"
+            onClick={p.onSelectNote?.bind(null, pinned.id)}
+          >
+            Pinned note · {pinned.title}
+          </button>
+        )}
+        {notes && notes.length > 0 && (
+          <SidebarNotes notes={notes} activeNoteId={p.activeNoteId} onSelectNote={p.onSelectNote} />
         )}
         {error && <p role="alert">Could not load chats.</p>}
         {!error && value && visible.length === 0 && (
@@ -375,3 +437,4 @@ export function SessionSidebar(p: SessionSidebarProps) {
     </nav>
   );
 }
+import { MessageSquare01, Plus, SearchLg } from "@untitledui/icons";
