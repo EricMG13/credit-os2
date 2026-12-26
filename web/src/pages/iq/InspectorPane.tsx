@@ -37,6 +37,7 @@ function sourceGroups(messages: readonly MessageReply[]) {
 
 export function InspectorPane(p: {
   id?: string;
+  preview?: boolean;
   tab: InspectorTab | null;
   setTab: (tab: InspectorTab) => void;
   session: SessionTranscriptReply | null;
@@ -81,17 +82,27 @@ export function InspectorPane(p: {
   const reads = session?.adminReads ?? [];
   const reloadKey = (session?.rev ?? 0) + (session?.lastSeq ?? 0);
   return (
-    <aside id={p.id} aria-label="Chat inspector" hidden={tab === null} className={PANE}>
-      <button type="button" className="cs-util-btn mb-2" onClick={close}>
-        Close inspector
-      </button>
+    <aside
+      id={p.id}
+      aria-label={p.preview ? undefined : "Chat inspector"}
+      hidden={tab === null}
+      className={p.preview ? "p-3" : PANE}
+    >
+      {!p.preview && (
+        <button type="button" className="cs-util-btn mb-2" onClick={close}>
+          Close inspector
+        </button>
+      )}
       <Tabs
         selectedKey={tab ?? "activity"}
         onSelectionChange={(key) => {
           if (key === "activity" || key === "context" || key === "sources") p.setTab(key);
         }}
       >
-        <TabList aria-label="Inspector views" className="mb-3 flex gap-1 overflow-x-auto p-1">
+        <TabList
+          aria-label="Inspector views"
+          className={p.preview ? "hidden" : "mb-3 flex gap-1 overflow-x-auto p-1"}
+        >
           {TABS.map(([key, label]) => (
             <Tab key={key} id={key} className={TAB}>
               {label}

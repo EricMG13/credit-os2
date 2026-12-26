@@ -10,8 +10,7 @@ const LAYOUT =
   "[&>[data-iq-work]]:w-[min(376px,100%)] max-[1280px]:[&>[data-iq-work]]:w-full " +
   "min-[1360px]:[&>[data-iq-work]]:static [&>[data-iq-work]]:shadow-xl " +
   "min-[1360px]:[&>[data-iq-work]]:shadow-none [&>[data-iq-work]]:motion-safe:transition-opacity " +
-  "[&>[data-iq-work]]:motion-safe:duration-150 motion-safe:starting:[&>[data-iq-work]]:opacity-0 " +
-  "[&>[data-iq-work]>aside>button]:hidden [&>[data-iq-work]>aside>div>[role=tablist]]:hidden";
+  "[&>[data-iq-work]]:motion-safe:duration-150 motion-safe:starting:[&>[data-iq-work]]:opacity-0";
 
 export function IqWorkspacePreview({
   className,

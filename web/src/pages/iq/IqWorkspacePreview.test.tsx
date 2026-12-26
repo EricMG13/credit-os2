@@ -39,11 +39,23 @@ test("private preview gates send and rolls back to current IQ", async () => {
   const { rerender } = await mount(<IqChat flags={flags} />);
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   expect(screen.getByRole("button", { name: flags.activeModel.label })).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: "Composer" })).getByText(
+      "Sending is disabled in this preview.",
+    ),
+  ).toHaveAttribute("role", "status");
+  await screen.findByRole("button", { name: "Ask a question" });
+  await press("Ask a question");
+  expect(question()).toHaveFocus();
   await flush(() => {
     rerender(<IqChat flags={{ ...flags, workspacePreview: false }} />);
   });
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: flags.activeModel.label })).toBeNull();
+  expect(screen.queryByText("Sending is disabled in this preview.")).toBeNull();
+  await press("Inspector");
+  expect(action("Close inspector")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Close panel" })).toBeNull();
 });
 
 test("O-04 resolves from the body and focuses the unavailable heading", async () => {
@@ -79,6 +91,27 @@ const press = (name: string) =>
     fireEvent.click(button);
   });
 
+test("shows the selected model and groups disabled alternatives by their host reason", async () => {
+  mockFetch(() => jsonReply(EMPTY));
+  const catalogAlternatives = ["Sol Medium", "Sol High", "Opus Medium", "Opus High"].map(
+    (label) => ({
+      id: label,
+      label,
+      vendor: label.startsWith("Sol") ? "OpenAI" : "Anthropic",
+      route: "via Copilot",
+      disabledReason: "Admin approval required" as const,
+    }),
+  );
+  await mount(<IqChat flags={{ ...flags, catalogAlternatives }} />);
+  await press(flags.activeModel.label);
+  const model = within(screen.getByRole("dialog", { name: "Model selector" }));
+  expect(model.getByText("GPT-6 Luna")).toBeVisible();
+  expect(model.getByText("OpenAI via Copilot · Extra high thinking")).toBeVisible();
+  expect(model.getAllByText("Requires admin approval")).toHaveLength(1);
+  for (const { label } of catalogAlternatives)
+    expect(model.getByText(label)).toHaveAttribute("aria-disabled", "true");
+});
+
 test("compact IQ rail shows active work and Ctrl+K focuses the filter", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query === "(min-width: 1280px)",
@@ -87,7 +120,12 @@ test("compact IQ rail shows active work and Ctrl+K focuses the filter", async ()
   }));
   mockFetch(sessionServer(makeSession({ title: "North review" })));
   await mount(<IqChat flags={flags} sessionId={TEST_SID} />);
-  expect(action("Expand research navigation")).toHaveTextContent("IQ");
+  expect(screen.getByRole("progressbar", { name: "Budget used 0%" })).toBeVisible();
+  expect(action("Expand research navigation")).toHaveAttribute(
+    "title",
+    "Expand research navigation",
+  );
+  expect(action("Expand research navigation")).not.toHaveTextContent("IQ");
   expect(screen.getByRole("link", { name: "New research" })).toBeVisible();
   const active = screen.getByRole("link", { name: "North review" });
   expect(active).toHaveAttribute("aria-current", "page");
@@ -116,11 +154,35 @@ test("Note, Evidence and Tasks open directly and Escape preserves the question",
     await press(name);
     const work = within(screen.getByRole("region", { name: "Work area" }));
     expect(work.getByText(content)).toBeVisible();
-    fireEvent.keyDown(work.getByRole("heading", { name }), { key: "Escape" });
+    expect(work.getAllByRole("button", { name: /close|return to conversation/i })).toEqual([
+      work.getByRole("button", { name: "Close panel" }),
+    ]);
+    if (name === "Note") await press("Close panel");
+    else
+      await flush(() => fireEvent.keyDown(work.getByRole("heading", { name }), { key: "Escape" }));
     expect(action(name)).toHaveFocus();
     expect(question).toHaveValue("Keep this question");
     expect([question.selectionStart, question.selectionEnd]).toEqual([4, 8]);
   }
+});
+
+test("returns focus to the work area when closing navigation on a narrow screen", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  mockFetch(() => jsonReply(EMPTY));
+  await mount(<IqChat flags={flags} />);
+  await press("Evidence");
+  const heading = () => screen.getByRole("heading", { name: "Evidence" });
+  expect(heading()).toHaveFocus();
+  await flush(() => fireEvent.keyDown(heading(), { key: "k", metaKey: true }));
+  expect(screen.getByRole("searchbox", { name: "Search research" })).toHaveFocus();
+  await press("Collapse research navigation");
+  expect(heading()).toHaveFocus();
+  await press("Close panel");
+  expect(action("Evidence")).toHaveFocus();
 });
 
 test("IF-44 requires an explicit choice and sends the exact refresh capability", async () => {
@@ -235,11 +297,16 @@ const postBodies = (path: string) =>
 
 test("reloads a cause-free refusal receipt and can send a later turn", async () => {
   const receipt = { id: 9, state: "refused", message: "Couldn’t send" } as const;
-  const server = sessionServer(
-    makeSession({ messages: [makeMessage({ body: "Prior answer" }), receipt] }),
-  );
+  const answer = makeMessage({ body: "Prior answer" });
+  const unexpectedMessage = "Rejected material from a malformed response";
+  const server = sessionServer(makeSession({ messages: [answer, receipt] }));
   mockFetch((url, init) => {
     const path = urlOf(url);
+    if (path === sessionPath)
+      return jsonReply({
+        ...makeSession(),
+        messages: [answer, { ...receipt, message: unexpectedMessage }],
+      });
     if (path === messagePath) return jsonReply({ rev: 2, messageId: 11, lastSeq: 2 }, 202);
     if (path.includes("/events?after=1&"))
       return jsonReply({
@@ -251,8 +318,12 @@ test("reloads a cause-free refusal receipt and can send a later turn", async () 
   });
   await mount(<IqChat flags={allowed} sessionId={TEST_SID} />);
   expect(screen.getByText("Prior answer")).toBeVisible();
-  expect(screen.getByText("Couldn’t send")).toBeVisible();
-  expect(within(screen.getByRole("list", { name: "Messages" })).getByText("IQ")).toBeVisible();
+  const list = within(screen.getByRole("list", { name: "Messages" }));
+  const status = list.getByText(/^Couldn’t send$/);
+  expect(status).toHaveAttribute("role", "status");
+  expect(status).toHaveAttribute("aria-live", "polite");
+  expect(list.queryByText(unexpectedMessage)).toBeNull();
+  expect(list.getByText("IQ")).toBeVisible();
   await typeQuestion("A separate question");
   await press("Send");
   expect(postBodies(messagePath)).toEqual([{ rev: 1, text: "A separate question" }]);
@@ -444,10 +515,10 @@ test("stacks expanded rail actions and returns focus on collapse", async () => {
   mockFetch(() => jsonReply(EMPTY));
   await mount(<IqChat flags={flags} />);
   expect(action("Research navigation")).toHaveAttribute("aria-expanded", "true");
-  const close = action("Return to conversation");
+  const close = action("Collapse research navigation");
   expect(close.parentElement).toHaveClass("flex-col");
   expect(close.parentElement).toContainElement(screen.getByRole("link", { name: "New research" }));
-  await press("Return to conversation");
+  await press("Collapse research navigation");
   expect(action("Research navigation")).toHaveFocus();
   expect(screen.queryByRole("searchbox", { name: "Search research" })).toBeNull();
 });

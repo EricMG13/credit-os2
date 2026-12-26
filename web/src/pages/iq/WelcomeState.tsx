@@ -1,3 +1,4 @@
+import { Button } from "@/components/base/buttons/button";
 import { useResource } from "../connected/useResource";
 import { getStarters } from "./apiV2";
 import { LIBRARY_UNAVAILABLE } from "./selectionAdapter";
@@ -17,15 +18,19 @@ export function WelcomeState({
   return (
     <section className="m-auto grid w-full max-w-lg justify-items-center gap-4 py-6 text-center">
       <h2 className="font-display text-h2 font-semibold">What are you researching?</h2>
-      {onAsk && (
-        <button type="button" className="cs-primary-cta min-h-9" onClick={onAsk}>
-          Ask
-        </button>
-      )}
-      {onNote && (
-        <button type="button" className="cs-util-btn min-h-9" onClick={onNote}>
-          Start a note
-        </button>
+      {(onAsk || onNote) && (
+        <div className="flex flex-wrap justify-center gap-2">
+          {onAsk && (
+            <Button size="sm" color="secondary" className="min-h-9" onPress={onAsk}>
+              Ask a question
+            </Button>
+          )}
+          {onNote && (
+            <Button size="sm" color="secondary" className="min-h-9" onPress={onNote}>
+              Start a note
+            </Button>
+          )}
+        </div>
       )}
       {error ? (
         <p role="alert">
@@ -35,7 +40,11 @@ export function WelcomeState({
           </button>
         </p>
       ) : !starters.length ? (
-        <p>Ask a question below, or type / for skills and @ for topics.</p>
+        onAsk ? (
+          <p className="text-small text-text-small-strong">Type / for skills or @ for topics.</p>
+        ) : (
+          <p>Ask a question below, or type / for skills and @ for topics.</p>
+        )
       ) : (
         <div className="flex flex-wrap justify-center gap-2">
           {starters.map((item) => (

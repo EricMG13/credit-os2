@@ -17,9 +17,11 @@ function remedyText(remedy: BudgetReply["remedy"]): string | null {
 export function BudgetMeter({
   budget,
   className,
+  showLabel = false,
 }: {
   budget: BudgetReply | null;
   className?: string;
+  showLabel?: boolean;
 }) {
   if (budget === null) {
     return (
@@ -51,7 +53,7 @@ export function BudgetMeter({
         <ProgressBar
           value={clamped}
           max={100}
-          label={`${String(budget.percent)}%`}
+          label={`${showLabel ? "Budget used " : ""}${String(budget.percent)}%`}
           className="w-24"
         />
       )}

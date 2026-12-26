@@ -1,4 +1,4 @@
-import { MessageSquare01, Plus, SearchLg } from "@untitledui/icons";
+import { Edit03, LayoutLeft, MessageSquare01, Plus, SearchLg } from "@untitledui/icons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 import { useResource } from "../connected/useResource";
@@ -37,6 +37,7 @@ type TitleProps = {
   title: string;
   onRename: Rename;
   inline?: true;
+  revealRename?: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
 };
 
@@ -44,7 +45,7 @@ export function SessionTitle(p: TitleProps) {
   return <TitleEditor key={p.id} {...p} />;
 }
 
-function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps) {
+function TitleEditor({ id, title, onRename, inline, revealRename, searchInputRef }: TitleProps) {
   const [state, setState] = useState<EditState>("idle");
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -156,14 +157,22 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
     <button
       ref={trigger}
       type="button"
-      className="cs-util-btn"
+      className={
+        revealRename
+          ? `absolute end-0 top-0 grid size-9 place-items-center rounded-md text-text-small-strong opacity-0 hover:bg-surface-subtle group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:transition-opacity pointer-coarse:opacity-100 ${NOTE_FOCUS}`
+          : "cs-util-btn"
+      }
       aria-label={inline ? "Rename chat" : undefined}
       title="Rename chat"
       onClick={() => {
         setState("edit");
       }}
     >
-      <span className="truncate">{inline ? "Rename" : title}</span>
+      {revealRename ? (
+        <Edit03 aria-hidden="true" className="size-4" />
+      ) : (
+        <span className="truncate">{inline ? "Rename" : title}</span>
+      )}
     </button>
   );
 }
@@ -333,9 +342,10 @@ export function SessionSidebar(p: SessionSidebarProps) {
           type="button"
           className={target}
           aria-label="Expand research navigation"
+          title="Expand research navigation"
           onClick={p.onSearch}
         >
-          IQ
+          <LayoutLeft aria-hidden="true" className="size-4" />
         </button>
         <a href="/iq" className={target} aria-label="New research" onClick={openChat}>
           <Plus aria-hidden="true" className="size-4" />
@@ -377,8 +387,14 @@ export function SessionSidebar(p: SessionSidebarProps) {
         <a href="/iq" className="cs-primary-cta" onClick={openChat}>
           {p.workspace ? "New research" : "+ New chat"}
         </a>
-        <button type="button" className="cs-util-btn" onClick={p.onClose}>
-          {p.workspace ? "Return to conversation" : "Close chats"}
+        <button
+          type="button"
+          className={p.workspace ? "cs-util-btn justify-center gap-1.5" : "cs-util-btn"}
+          aria-label={p.workspace ? "Collapse research navigation" : undefined}
+          onClick={p.onClose}
+        >
+          {p.workspace && <LayoutLeft aria-hidden="true" className="size-4" />}
+          {p.workspace ? "Collapse" : "Close chats"}
         </button>
       </div>
       <input
@@ -417,17 +433,33 @@ export function SessionSidebar(p: SessionSidebarProps) {
             <h2 className="px-2 text-caption font-semibold text-text-small-strong">{day}</h2>
             <ul>
               {items.map(({ id, title, label }) => (
-                <li key={id} className="flex flex-wrap items-center gap-1.5">
-                  <a
-                    href={`/iq/s/${encodeURIComponent(id)}`}
-                    aria-current={id === activeId ? "page" : undefined}
-                    className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
-                    onClick={openChat}
+                <li
+                  key={id}
+                  className={`flex flex-wrap items-center gap-1.5 ${p.workspace ? "group relative" : ""}`}
+                >
+                  <div
+                    className={
+                      p.workspace
+                        ? "flex min-w-0 flex-1 items-center gap-1.5 group-hover:pe-10 group-focus-within:pe-10 pointer-coarse:pe-10"
+                        : "contents"
+                    }
                   >
-                    {title}
-                  </a>
-                  {label === "private" && <span className="shrink-0 text-caption">Private</span>}
-                  <SessionTitle {...{ id, title, searchInputRef }} inline onRename={renamed} />
+                    <a
+                      href={`/iq/s/${encodeURIComponent(id)}`}
+                      aria-current={id === activeId ? "page" : undefined}
+                      className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
+                      onClick={openChat}
+                    >
+                      {title}
+                    </a>
+                    {label === "private" && <span className="shrink-0 text-caption">Private</span>}
+                  </div>
+                  <SessionTitle
+                    {...{ id, title, searchInputRef }}
+                    inline
+                    revealRename={p.workspace}
+                    onRename={renamed}
+                  />
                 </li>
               ))}
             </ul>

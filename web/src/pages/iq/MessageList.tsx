@@ -1,7 +1,9 @@
+import { AlertCircle } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { isRefusedTurn, type MessageReply, type TranscriptEntry } from "./api";
 import type { ForkRequest } from "./iq1bApi";
+import { COULD_NOT_SEND } from "./selectionAdapter";
 import { CopyTextButton, StructuredBody } from "./StructuredBody";
 import { ToolTimeline } from "./ToolTimeline";
 import type { MessageListProps, ProvenancePill } from "./workbenchTypes";
@@ -183,8 +185,14 @@ export function MessageList({
         if (isRefusedTurn(message))
           return (
             <li key={message.id} className="min-w-0">
-              <p role="status" className={MODEL_TURN}>
-                {message.message}
+              <p
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-2 rounded-lg border border-border-subtle
+                  bg-surface-subtle px-3 py-2 text-small text-text-small-strong"
+              >
+                <AlertCircle aria-hidden="true" className="size-4 shrink-0 text-pastel-amber-ink" />
+                {COULD_NOT_SEND}
               </p>
             </li>
           );

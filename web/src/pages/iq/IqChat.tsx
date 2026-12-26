@@ -1,3 +1,4 @@
+import { LayoutLeft, XClose } from "@untitledui/icons";
 import {
   Suspense,
   useCallback,
@@ -482,9 +483,14 @@ export function IqChat({
   }, [sidebarOpen]);
   useLayoutEffect(() => {
     if (workspace && sidebarOpen && sidebar === true) researchSearch.current?.focus();
-    if (!sidebarOpen && returnNavigationFocus.current) navigationTrigger.current?.focus();
-    returnNavigationFocus.current = false;
   }, [sidebarOpen, sidebar, workspace]);
+  useLayoutEffect(() => {
+    if (!sidebarOpen && returnNavigationFocus.current) {
+      if (workVisible && !wideRail) inspectorFrame.current?.querySelector("h2")?.focus();
+      else navigationTrigger.current?.focus();
+    }
+    returnNavigationFocus.current = false;
+  }, [sidebarOpen, sidebar, wideRail, workVisible]);
   useEffect(() => {
     if (!workspace || noteMode !== "ask") return;
     function shortcut(event: KeyboardEvent) {
@@ -733,7 +739,7 @@ export function IqChat({
     if (!inspector?.focus) return;
     if (workspace && inspector.tab === null) {
       const trigger = workTrigger.current;
-      if (trigger?.isConnected && !trigger.closest("[hidden]")) trigger.focus();
+      if (trigger?.isConnected && !trigger.closest("[hidden], [inert]")) trigger.focus();
       else (researchSearch.current ?? navigationTrigger.current)?.focus();
     } else {
       inspectorFrame.current
@@ -1797,7 +1803,11 @@ export function IqChat({
       <button
         type="button"
         ref={chats ? navigationTrigger : inspectorTrigger}
-        className={PANE_CONTROL}
+        className={
+          workspace && chats
+            ? "inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border-control bg-surface-card px-2.5 text-small font-medium whitespace-nowrap text-text-small-strong hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-focus motion-safe:transition-colors"
+            : PANE_CONTROL
+        }
         aria-controls={chats ? sidebarId : inspectorId}
         aria-expanded={chats ? sidebarOpen : tab !== null}
         onClick={() => {
@@ -1808,12 +1818,23 @@ export function IqChat({
             setInspector({ basis: autoTab, tab: tab === null ? (autoTab ?? "activity") : null });
         }}
       >
-        {workspace && chats ? "Research navigation" : label}
+        {workspace && chats ? (
+          <>
+            <LayoutLeft aria-hidden="true" className="size-4" />
+            Research navigation
+          </>
+        ) : (
+          label
+        )}
       </button>
     );
   }
   const workControls = (
-    <div role="group" aria-label="Work area objects" className="flex flex-wrap gap-1">
+    <div
+      role="group"
+      aria-label="Work area objects"
+      className="ml-auto flex shrink-0 flex-wrap gap-1"
+    >
       {WORK_OBJECTS.map(([object, label, accent]) => (
         <button
           key={object}
@@ -1846,7 +1867,7 @@ export function IqChat({
             <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
               {session.label === "private" ? "Private" : "Public"}
             </Badge>
-            <BudgetMeter budget={session.budget} />
+            <BudgetMeter budget={session.budget} showLabel={Boolean(workspace)} />
           </div>
         )}
         {workspace ? workControls : paneToggle("Inspector")}
@@ -2080,7 +2101,6 @@ export function IqChat({
             </fieldset>
           </section>
         )}
-        {sendBlocked && <p role="status">Sending is disabled in this preview.</p>}
         {starter && (
           <Button
             size="sm"
@@ -2299,7 +2319,7 @@ export function IqChat({
         aria-label={workspace ? "Work area" : undefined}
         hidden={workspace ? !workVisible : tab === null}
         className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card
-          [&>aside]:w-full ${workspace ? "overflow-y-auto" : "[&>aside]:h-full"} ${dockInspector}`}
+          [&>aside]:w-full ${workspace ? "self-stretch overflow-y-auto border-l border-border-subtle" : "[&>aside]:h-full"} ${dockInspector}`}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.stopPropagation();
@@ -2314,18 +2334,21 @@ export function IqChat({
             </h2>
             <button
               type="button"
-              className={PANE_CONTROL}
+              aria-label="Close panel"
+              className={`${PANE_CONTROL} gap-1.5`}
               onClick={() => {
                 selectInspector();
               }}
             >
-              Return to conversation
+              <XClose aria-hidden="true" className="size-4" />
+              Close
             </button>
             {!wideRail && workControls}
           </header>
         )}
         <InspectorPane
           id={inspectorId}
+          preview={Boolean(workspace)}
           tab={tab}
           setTab={selectInspector}
           session={session?.adminReads.length ? { ...session, adminReads: [] } : session}

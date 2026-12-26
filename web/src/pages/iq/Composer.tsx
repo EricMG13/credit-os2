@@ -26,6 +26,10 @@ type ExtendedComposerProps = WorkbenchComposerProps & {
 
 const SPACE = /\s/;
 const WORKFLOW_WORDS = /\b(?:stage|idea|issuer|publish|view[- ]first|plan|evidence|chain|draft)\b/i;
+const MODEL_AVAILABILITY = {
+  "Admin approval required": "Requires admin approval",
+  "Unavailable on this connection": "Unavailable on this connection",
+} as const;
 const BOX_CLS =
   "max-h-48 min-h-12 w-full resize-none overflow-y-auto [field-sizing:content] px-1 py-2 " +
   "text-body text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] focus:outline-none";
@@ -35,6 +39,63 @@ function lockMessage(reason?: string | null) {
   const message = reason?.trim();
   if (!message) return "Private — web locked";
   return WORKFLOW_WORDS.test(message) ? "Web search locked" : message;
+}
+
+function ModelSelector({ activeModel, catalogAlternatives }: WorkspaceFlagsReply) {
+  return (
+    <DialogTrigger>
+      <Button size="sm" color="tertiary" className="min-h-9">
+        {activeModel.label}
+      </Button>
+      <Popover
+        placement="top end"
+        className="min-w-[280px] rounded-xl border border-border-control bg-surface-card p-2 shadow-2"
+      >
+        <Dialog aria-label="Model selector" className="grid gap-2 text-small outline-none">
+          <div>
+            <p className="px-2.5 pb-1 text-xs font-medium text-text-small-strong">Active model</p>
+            <div className="rounded-lg border border-success-edge bg-action-subtle px-2.5 py-2">
+              <p className="flex items-center justify-between gap-2 font-semibold text-text-primary">
+                {activeModel.family}
+                <Check aria-hidden="true" className="size-4 text-pastel-blue-ink" />
+              </p>
+              <p className="mt-0.5 text-xs text-pastel-blue-ink">
+                {activeModel.vendor} {activeModel.route} · {activeModel.thinking} thinking
+              </p>
+            </div>
+          </div>
+          {Object.entries(MODEL_AVAILABILITY).map(([reason, title]) => {
+            const models = catalogAlternatives.filter((model) => model.disabledReason === reason);
+            if (!models.length) return null;
+            return (
+              <div key={reason} className="border-t border-border-subtle pt-2">
+                <p className="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-text-small-strong">
+                  <Lock01 aria-hidden="true" className="size-3.5" />
+                  {title}
+                </p>
+                <ul aria-label={title}>
+                  {models.map(({ id, label }) => (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        className="flex w-full cursor-not-allowed items-center justify-between gap-2
+                          rounded-md px-2.5 py-1.5 whitespace-nowrap text-text-disabled"
+                      >
+                        {label}
+                        <Lock01 aria-hidden="true" className="size-3.5 shrink-0" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+  );
 }
 
 export function Composer({
@@ -193,6 +254,16 @@ export function Composer({
         onDropFile(file);
       }}
     >
+      {workspace && !workspace.previewSendEnabled && (
+        <p
+          role="status"
+          className="-mx-3 -mt-3 flex items-center gap-1.5 rounded-t-[15px] border-b
+            border-border-subtle bg-surface-subtle px-3 py-1.5 text-xs text-text-small-strong"
+        >
+          <Lock01 aria-hidden="true" className="size-3.5 shrink-0" />
+          Sending is disabled in this preview.
+        </p>
+      )}
       <TextField
         value={text}
         onChange={update}
@@ -332,30 +403,7 @@ export function Composer({
             <option value="grill">Grill</option>
           </select>
         )}
-        {workspace && (
-          <DialogTrigger>
-            <Button size="sm" color="tertiary" className="min-h-9">
-              {workspace.activeModel.label}
-            </Button>
-            <Popover
-              placement="top end"
-              className="w-72 rounded-xl border border-border-control bg-surface-card p-4 shadow-lg"
-            >
-              <Dialog aria-label="Model selector" className="grid gap-3 text-small">
-                <p>Model · {workspace.activeModel.family}</p>
-                <p>
-                  Provider · {workspace.activeModel.vendor} · {workspace.activeModel.route}
-                </p>
-                <p>Thinking · {workspace.activeModel.thinking}</p>
-                {workspace.catalogAlternatives.map(({ id, label, disabledReason }) => (
-                  <p key={id} aria-disabled="true" className="border-t border-border-subtle pt-2">
-                    {label} · {disabledReason}
-                  </p>
-                ))}
-              </Dialog>
-            </Popover>
-          </DialogTrigger>
-        )}
+        {workspace && <ModelSelector {...workspace} />}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {busy && onStop && (
             <Button size="sm" color="secondary" isDisabled={stopping} onPress={onStop}>
