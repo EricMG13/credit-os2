@@ -98,9 +98,7 @@ export interface SelectionNeedsIndependentReply {
   pickerContext?: PickerContext;
 }
 export type SelectionOutcomeReply =
-  | SelectionReadyReply
-  | SelectionChangedReply
-  | SelectionNeedsIndependentReply;
+  SelectionReadyReply | SelectionChangedReply | SelectionNeedsIndependentReply;
 export interface SelectionResolveRequest {
   selectionRef: string;
 }

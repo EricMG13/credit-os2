@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import logging
 import ntpath
 import os
 import re
@@ -21,12 +22,14 @@ from deploy_workflow.iq.install import CopyFailed, _require_writable, table_dige
 from deploy_workflow.platform_io import flags, regular_open
 from deploy_workflow.storage_core import _check_entry
 from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
     AuthorityUnavailableError,
     advance_generation,
 )
 from deploy_workflow.storage_core.host_private import _check_windows_folder, _is_inside
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
+_LOG = logging.getLogger(__name__)
 _HOST_ONLY = frozenset({"accounts.db", "watchlists.db", "screens.db", "iq.db", "host_private.db"})
 _SHARED_DEPTH = {
     "signal.db": 2,
@@ -373,13 +376,53 @@ def _stage_restore(source: Path, target: Path, scratch: ExitStack, *, private: b
     return stage
 
 
-def _reconcile(paths: Mapping[str, Path], destination: Path) -> None:
+def _host_private_has_iq_selection_state(path: Path) -> bool:
+    with closing(_open(path, "ro")) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        if "adm_settings" in tables:
+            flag = db.execute(
+                "SELECT value_json FROM adm_settings WHERE key='iq_selection_writes_enabled'"
+            ).fetchone()
+            if flag == ("true",):
+                return True
+        return any(
+            db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+            for table in tables & {"iq_selections", "iq_selection_receipts", "host_restore_state"}
+        )
+
+
+def _reconcile(
+    paths: Mapping[str, Path],
+    destination: Path | None = None,
+    *,
+    authority_path: Path | None = None,
+    require_authority: bool = False,
+) -> None:
+    needs_authority = (
+        require_authority
+        or authority_path is not None
+        or bool(os.environ.get(AUTHORITY_ENV))
+        or _host_private_has_iq_selection_state(paths["host_private.db"])
+    )
     try:
         reconcile = importlib.import_module(_RECONCILER).reconcile
     except (ImportError, AttributeError) as error:
-        raise AuthorityUnavailableError("The library cannot be read right now.") from error
-    authority = advance_generation({destination, *(path.parent for path in paths.values())})
-    reconcile(paths, authority)
+        if needs_authority:
+            raise AuthorityUnavailableError("The library cannot be read right now.") from error
+        if not isinstance(error, ModuleNotFoundError) or error.name != _RECONCILER:
+            raise
+        _LOG.warning(
+            "Post-restore reconciler not installed yet (deferred to P2-16); "
+            "skipping reconciliation."
+        )
+        return
+    if needs_authority:
+        outside = {path.parent for path in paths.values()}
+        if destination is not None:
+            outside.add(destination)
+        reconcile(paths, advance_generation(outside, authority_path=authority_path))
+    else:
+        reconcile(paths)
 
 
 def _discard_restored(target: Path) -> None:
@@ -408,10 +451,13 @@ def _stage_editions(
 
 def _restore_verified(
     paths: Mapping[str, Path],
-    entries: Mapping[str, tuple[Path, str]],
     destination: Path,
-    editions: list[tuple[str, str, int]],
+    contents: tuple[Mapping[str, tuple[Path, str]], list[tuple[str, str, int]]],
+    *,
+    authority_path: Path | None = None,
+    require_authority: bool = False,
 ) -> None:
+    entries, editions = contents
     with ExitStack() as scratch, ExitStack() as rollback:
         staged = {}
         for name, target in paths.items():
@@ -434,13 +480,21 @@ def _restore_verified(
             os.rename(edition_stage, edition_target)
             rollback.callback(shutil.rmtree, edition_target)
         scratch.close()
-        _reconcile(paths, destination)
+        _reconcile(
+            paths, destination, authority_path=authority_path, require_authority=require_authority
+        )
         for parent in {path.parent for path in paths.values()}:
             _sync_directory(parent)
         rollback.pop_all()
 
 
-def restore(destination: Path, files: Mapping[str, Path]) -> dict[str, Any]:
+def restore(
+    destination: Path,
+    files: Mapping[str, Path],
+    *,
+    authority_path: Path | None = None,
+    require_authority: bool = False,
+) -> dict[str, Any]:
     """Verify a complete backup before installing it into an offline restore target."""
     try:
         destination = destination.resolve()
@@ -456,7 +510,13 @@ def restore(destination: Path, files: Mapping[str, Path]) -> dict[str, Any]:
             source, digest = _entry(destination, stores.get(name))
             _verify_copy(source, digest, iq=name == "iq.db")
             entries[name] = (source, digest)
-        _restore_verified(paths, entries, destination, _edition_entries(manifest))
+        _restore_verified(
+            paths,
+            destination,
+            (entries, _edition_entries(manifest)),
+            authority_path=authority_path,
+            require_authority=require_authority,
+        )
     except (ImportError, OSError, ValueError, sqlite3.Error) as error:
         raise StoreError("The nine-store restore could not be completed.") from error
     return manifest

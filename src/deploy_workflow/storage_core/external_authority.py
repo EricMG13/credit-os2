@@ -37,9 +37,10 @@ def read_authority(
 def _read(
     clock: Callable[[], datetime] | None,
     outside: Iterable[Path],
+    path: Path | None = None,
 ) -> tuple[Path, dict[str, object], Authority]:
     try:
-        path = Path(os.environ[AUTHORITY_ENV])
+        path = Path(os.environ[AUTHORITY_ENV]) if path is None else path
         if not path.is_absolute() or path.is_symlink():
             raise ValueError
         path = path.resolve(strict=True)
@@ -71,14 +72,14 @@ def _grant(grant: object) -> tuple[int, str]:
     return actor, issuer.removeprefix("id:")
 
 
-def advance_generation(outside: Iterable[Path]) -> Authority:
+def advance_generation(outside: Iterable[Path], *, authority_path: Path | None = None) -> Authority:
     outside = tuple(outside)
-    path, _, _ = _read(None, outside)
+    path, _, _ = _read(None, outside, authority_path)
     lock = path.with_suffix(path.suffix + ".restore-lock")
     try:
         lock.mkdir(mode=0o700)
         try:
-            _, raw, current = _read(None, outside)
+            _, raw, current = _read(None, outside, path)
             if current.generation == _MAX_GENERATION:
                 raise AuthorityUnavailableError("The library cannot be read right now.")
             raw["restore_generation"] = current.generation + 1
@@ -98,7 +99,7 @@ def advance_generation(outside: Iterable[Path]) -> Authority:
                     os.fsync(directory)
                 finally:
                     os.close(directory)
-            return read_authority(outside=outside)
+            return _read(None, outside, path)[2]
         finally:
             lock.rmdir()
     except OSError as error:
