@@ -188,11 +188,20 @@ def test_owner_title_and_capabilities_stay_out_of_admin_audit(
         "webLockReason",
     }
     assert detail["toolEvents"] == []
-    assert detail["capabilities"] == {"fork": False, "memory": True, "queue": True}
+    assert detail["capabilities"] == {
+        "fork": False,
+        "memory": True,
+        "queue": True,
+        "webSearch": False,
+    }
+    assert detail["webLocked"] is False and detail["webLockReason"] is None
+    dependencies = case.server.RequestHandlerClass._routes.iq_chat
+    assert all(tool.name != "web_search" for tool in dependencies.runner.tools)
     stale, conflict, _ = case.call(
         "POST", f"{path}/messages", {"rev": 0, "text": "Question"}, who="admin"
     )
     assert (stale, conflict["error"], conflict["current"]) == (409, "revision_conflict", detail)
+    assert conflict["current"]["capabilities"]["webSearch"] is False
     status, listing, listed = case.call("GET", "/sessions", who="admin")
     assert status == 200 and listing["sessions"][0]["title"] == title
     status, audit, audited = case.call("POST", f"{path}/read", {"reason": "Review"}, who="admin2")
