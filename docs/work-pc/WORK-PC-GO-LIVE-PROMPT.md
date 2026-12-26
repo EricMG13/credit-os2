@@ -2,7 +2,7 @@
 
 ## What this is
 
-This checklist covers first use of the installed release. It tells the owner what to provide and the assistant what people should be able to do. The work PC may use whatever it has to reach the same outcome. If something is unavailable, note what served in its place, or say what is missing and who can supply it.
+This checklist covers first use of the installed release. It tells the owner what to provide and the assistant what people should be able to do. Use CMD when the work needs a shell. The [Windows release guide](../windows-release.md) covers installation, updates and rollback. The work PC may use other available tools to reach the same outcome. If something is unavailable, note what served in its place, or say what is missing and who can supply it.
 
 ## What any approach must respect
 

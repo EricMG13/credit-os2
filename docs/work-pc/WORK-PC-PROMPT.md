@@ -13,6 +13,7 @@ every edit must come from the download or from an adaptation already in my copy.
 - `<ADAPTED>`: my working copy, already adapted to this PC. This is what you update.
 
 `<DOWNLOAD>/docs/work-pc/README.md` explains the change packs and the tool used below.
+Run the commands below in Windows Command Prompt (CMD).
 For live Sector RV inputs, see the [refresh program contract](WORK-PC-GO-LIVE-PROMPT.md#what-the-app-expects) when syncing the adapted copy.
 
 ## 1. Back up and gather
@@ -23,7 +24,7 @@ For live Sector RV inputs, see the [refresh program contract](WORK-PC-GO-LIVE-PR
    ([Making a pack](README.md#making-a-pack)). Never use a later `main` or a branch ZIP.
    Confirm that `<DOWNLOAD>/docs/work-pc/manifest.json` `head` equals the newest pack's
    `SYNC.json` `head` before running anything from it.
-   Then run `python "<DOWNLOAD>/tools/work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
+   Then run `python "<DOWNLOAD>\tools\work_pc_delta.py" check "<DOWNLOAD>"`. Continue only if it
    prints `identical`. Otherwise, stop and ask.
 3. Read `head` and `last_pack` from `<ADAPTED>/docs/work-pc/manifest.json`. On the first sync,
    if that file is missing, use the bundled baseline named in step 2. It has no `last_pack` cutoff.
@@ -41,15 +42,15 @@ For live Sector RV inputs, see the [refresh program contract](WORK-PC-GO-LIVE-PR
 
 ## 2. Plan
 
-Run:
+Replace the placeholders with the actual folder paths and keep the quotes.
 
-```
-python <DOWNLOAD>/tools/work_pc_delta.py plan --new <DOWNLOAD> --adapted <ADAPTED>
+```bat
+python "<DOWNLOAD>\tools\work_pc_delta.py" plan --new "<DOWNLOAD>" --adapted "<ADAPTED>"
 ```
 
-If it says `manifest.json not found` (the first sync only), add
-`--base-manifest <DOWNLOAD>/docs/work-pc/baselines/04e7221.json`: my copy was adapted
-from commit `04e7221` (the visuals stack, PR #41).
+If it says `manifest.json not found` on the first sync, add
+`--base-manifest "<DOWNLOAD>\docs\work-pc\baselines\04e7221.json"`. That is the
+baseline for my copy from commit `04e7221` (the visuals stack, PR #41).
 
 Each line is an action for one file:
 - `copy`: changed upstream, never adapted here. Take the download's version.
@@ -104,7 +105,7 @@ Only when steps 3–6 are done, replace `<ADAPTED>/docs/work-pc/` with
 
 ## 8. Verify
 
-1. `python <DOWNLOAD>/tools/work_pc_delta.py check <ADAPTED>` must list only files
+1. `python "<DOWNLOAD>\tools\work_pc_delta.py" check "<ADAPTED>"` must list only files
    that are `keep`/`merge` in the plan, plus files adapted in step 6. Explain any others.
 2. Run this PC's usual fast checks or tests on the changed areas. Do not run anything
    that calls a paid model provider.

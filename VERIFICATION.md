@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — CMD instructions for the Work PC
+
+- **Scope:** Windows release guide, Work PC setup and change-pack docs, and the guide's documentation checks. Base `b58fdcf7d`.
+- **Checked by inspection:** The requirements copy is verified before offline install. The approved ZIP is copied and checked before extraction, then verified again by the updater. First apply resumes with the staged or freshly verified copy. Update and rollback use the active release's Python updater, including recovery through `pending`. The settings and interpreter files use the existing launcher and startup contracts. `git diff --check` passed.
+- **Not verified:** The updated documentation tests and a Windows CMD rehearsal were not run. The previous hosted PowerShell rehearsal covers the earlier instructions.
+- **First hosted candidate:** [Combined check](https://github.com/EricMG13/credit-os2/actions/runs/51958295783) on `cd0cdc49d` passed 157 tests without skips and reported guide test formatting issues. The follow-up formats those assertions.
+- **Review repairs:** Claude Fable found that CMD could print a digest after a failed build or extract a ZIP after a failed approval check. The guide now gates both commands on success and reads the Admin invite's account path from the installation settings.
+- `task=work-pc-cmd-docs agent=codex route=codex/gpt-6/unknown/unknown fix-rounds=2 gates-first-pass=n`
+
 ## 2026-12-25 — Office address as an IPv4 address (#1400; base `818037c11`, D1649, D1652)
 
 - **Scope:** `CREDIT_OS_HTTPS_ORIGIN` accepts `https://<IPv4>` with an optional port; the start line prints the address people open; README and Windows guide follow. The service still listens on loopback only.

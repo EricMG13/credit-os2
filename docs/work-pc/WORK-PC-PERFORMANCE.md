@@ -1,23 +1,17 @@
-# Work-PC Performance Optimisations (Shared-Drive Release and HTTP Serving)
-
-> The [25 December 2026 ruling](../rulings/2026-12-25-work-pc-init-checklist.md) supersedes the shared-drive release layout in the introduction and §1 and the local mirror and its approval in §2. The host now keeps the installed release and live data on its own disk.
+# Work-PC Performance Optimisations
 
 This guide complements the [go-live prompt](WORK-PC-GO-LIVE-PROMPT.md) and the
-[change-pack guide](README.md). It summarises performance notes for a Windows work PC that keeps
-live run data on its local disk while the release sits on a shared network drive (`X:` / SMB),
-and the remaining server-side HTTP optimisations.
+[change-pack guide](README.md). It covers local storage on the Windows host
+and remaining server-side HTTP optimisations.
 
 > **Status note:** This document is an operational and engineering reference (not an owner ruling)
 > and changes no runtime behaviour.
 
 ## 1. Storage Boundary — Keep Run Data, Stores and Accounts Off the Share
 
-- **[Go-live rule 1](https://github.com/EricMG13/credit-os2/blob/818037c1131e02af9316ef2d666ba2a5eb21d516/docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md#rules-that-hold-throughout) decides this.** `<SHARE>`
-  holds a read-only release of the runtime. Run data, the SQLite stores and the accounts stay on
-  the host's local disk, never on `<SHARE>`. This guide proposes no copy of any of them to the
-  share: not `runs/`, not `library/downloads/`, not a database or a snapshot of one, and never
-  `accounts.db` or `signal.db`. The
-  [25 December 2026 ruling](../rulings/2026-12-25-work-pc-init-checklist.md) links to the current checklist for backup and restore.
+- Keep run data, the SQLite stores and the accounts on the host's local disk.
+  This includes `runs/`, `library/downloads/`, the database files and their
+  snapshots. The [init checklist](WORK-PC-GO-LIVE-PROMPT.md) covers backup and restore.
 - **Where they are.** In the connected service, `runs/`, `state/`, `library/downloads/` and
   `market.sqlite` live under `<root>/_engine/` (standalone
   `src/deploy_workflow/update_library.py --workspace` writes directly under `--workspace`),
@@ -28,27 +22,13 @@ and the remaining server-side HTTP optimisations.
   a mapped drive letter passes it. PR #717 (not merged) adds a mapped-drive refusal for the
   library folder only. Check that [`<root>` is on a local disk](WORK-PC-GO-LIVE-PROMPT.md#what-any-approach-must-respect).
 
-## 2. Option: Run the Release From a Local `C:` Mirror (Needs Owner Approval)
+## 2. Installed release on the host's local disk
 
-In [WORK-PC-GO-LIVE-PROMPT.md](https://github.com/EricMG13/credit-os2/blob/818037c1131e02af9316ef2d666ba2a5eb21d516/docs/work-pc/WORK-PC-GO-LIVE-PROMPT.md) (Step 10), the host launches the service
-from the release on `<SHARE>`. Python imports and `web/dist/` files are then read over SMB; the
-cost of that has not been measured.
-
-- **This changes a ruled outcome.** Running from a local copy departs from go-live rule 1 (the
-  host launches the service from the release on `<SHARE>`) and changes the outcome of
-  former [Platform row P25, superseded on 25 December 2026](../rulings/2026-12-25-work-pc-init-checklist.md). Do not do it without the owner's written
-  approval.
-- **If approved**, stop the service, then mirror:
-
-  ```powershell
-  robocopy X:\release C:\local-release /MIR /MT:8 /FFT /NP /NDL /NFL
-  ```
-
-  **Warning:** `/MIR` deletes every file and folder in the destination that is not in the source.
-  Point it only at a folder that holds nothing but this release copy, never at the workflow root,
-  the accounts folder, logs or `<ADAPTED>`. A `robocopy` exit code of 8 or higher means the copy
-  failed. Check every file's SHA-256 against `RELEASE-MANIFEST.md` (go-live step 9) before
-  starting the service; do not start it if the copy failed or a hash differs.
+The [25 December 2026 ruling](../rulings/2026-12-25-work-pc-init-checklist.md)
+places the installed release on the host's local disk. Use the
+[Windows release guide](../windows-release.md) to apply and verify the
+approved ZIP from CMD. The shared drive carries the ZIP, issuer documents
+and exports.
 
 ## 3. Remaining Server and HTTP Optimisations (Checked Against `main`; PR #717 Items Are Unmerged)
 
