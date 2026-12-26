@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — V4-00C-offline, part 2: deal fields of new-issue runs are held back (#1404, on #1401)
+
+- **Scope.** Run `connected-research-v4-p0-00b-00c`. Frozen rows V4-K3-18, C6-1 to C6-4, C12-1 to C12-8, A3-1 and A3-2. One constant, `RELEASE_PRIMARY_DEALS`, is off; no setting, request or page reaches it. The Overview, the Library reply and the Credit Snapshot give a reason in place of the fields and the score. It holds only together with #1406 to #1408: later reviews of all four corrected it in #1407.
+- **Evidence** at `815fe54ab`: [tests, failing on the old code for the stated causes](https://github.com/EricMG13/credit-os2/actions/runs/51870266306), checks and the Overview with Snapshot proof pass; [fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51871825472) show no new failure.
+- **Owner rulings.** The Snapshot answer key stays as it was and its two test files run with the decision on (D1664). The score average leaves the reply (D1667, done in #1407). Older runs that cannot prove their type: D1675.
+- **Reviews.** Four task rounds by Astra, Gemini and Claude, with a root-cause review after the second. The two Medium findings left were closed in part 3 on the owner's word (D1668).
+- `task=V4-00C-offline-2 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** a real new-issue run, which stays closed.
+
 ## 2026-12-25 — Connected research V4, slice V4-00C-offline, part 1: frozen synthetic inputs (data only)
 
 - **What.** `proof/syn-k3/` holds the 20 input files of an invented new-issue loan: sources, market extracts, contexts, module answers and the edits for five variants. Nothing reads them yet. Parts 2 and 3 do.
