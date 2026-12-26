@@ -535,10 +535,10 @@ def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> s
     row: sqlite3.Row | None = db.execute(
         """SELECT h.id, h.account_id, h.month, h.usd, h.state AS hold_state, h.first_settled_at,
                   m.id AS message_id, m.state AS message_state, m.session_id
-           FROM sessions AS s JOIN messages AS m
-               ON m.session_id = s.id AND m.generation = s.generation
-           JOIN holds AS h ON h.id = m.hold_id AND h.message_id = m.id
-           WHERE s.id = ? AND s.generation = ? AND m.state <> 'saved'""",
+           FROM sessions AS s JOIN messages AS m ON m.session_id = s.id
+           JOIN holds AS h ON h.message_id = m.id
+           WHERE s.id = ? AND m.generation = ? AND m.state <> 'saved'
+             AND (m.state = 'refused' OR (s.generation = m.generation AND h.id = m.hold_id))""",
         (session_id, generation),
     ).fetchone()
     return row

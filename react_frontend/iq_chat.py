@@ -382,6 +382,7 @@ def _session_reply(
 ) -> dict[str, object]:
     budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
+    pins = frozenset(deps.runner.readable_pins(db, s))
     payload: dict[str, object] = {
         "id": s.id,
         "label": s.label,
@@ -389,7 +390,10 @@ def _session_reply(
         "rev": s.rev,
         "lastSeq": chat.last_seq(db, s.id),
         "messages": [
-            _message_reply(m, metadata.get(m.id) or (([], False, None) if owner else None))
+            _message_reply(
+                replace(m, pins=tuple(pin for pin in m.pins if pin in pins)),
+                metadata.get(m.id) or (([], False, None) if owner else None),
+            )
             for m in chat.transcript(db, s.id)
         ],
         "files": [
@@ -1740,7 +1744,11 @@ def _dispatch(
         expected = "GET" if path in ("/workspace-flags", "/starters") else "POST"
         if method != expected:
             return http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": expected})
-        return iq_selections.reply(deps, account, path, _parse_json_object(raw) if raw else {})
+        if url.query or url.fragment:
+            raise _error("not_found")
+        return iq_selections.reply(
+            handler, deps, account, path, _parse_json_object(raw) if raw else {}
+        )
     out: http_base.Reply | None = None
     if path == "/sessions" and method == "GET":
         out = _get_sessions(deps, account)
