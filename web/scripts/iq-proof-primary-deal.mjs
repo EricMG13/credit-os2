@@ -50,9 +50,7 @@ function withheld(data) {
     assert.equal(score.scoredCount, 0);
     const entries = data.sources.register.filter(
       (entry) =>
-        entry.block === "Credit Score" &&
-        entry.row === "Credit Score" &&
-        entry.column === "Value",
+        entry.block === "Credit Score" && entry.row === "Credit Score" && entry.column === "Value",
     );
     assert.equal(entries.length, 1);
     assert.equal(entries[0].kind, "gap");
