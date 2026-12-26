@@ -840,3 +840,88 @@ def test_queue_refusal_and_restart_scrub_protected_topics(tmp_path):
             queue.recover_all(db, now=NOW)
             rows = db.execute("SELECT state,body,topic_ids,binding,purged_at FROM queued_messages")
             assert [tuple(row) for row in rows] == [("refused", "", "[]", None, utc_text(NOW))] * 2
+
+
+def test_refresh_degrades_saved_view_when_desk_field_or_member_missing(wave):
+    wave.start("base")
+    wave.flags(writes=True)
+    op = wave.call("POST", "/screens/save-capability")["createOperationId"]
+    screen = wave.call("POST", "/screens?schema=2", V2 | {"createOperationId": op})
+    wave.retained_neutral("screens", screen["id"])
+    listed = wave.call("GET", "/screens?schema=2")["screens"][0]
+    handoff = {
+        "sourceRef": screen["id"],
+        "operationId": listed["selectionCreateOperationId"],
+        "expectedSourceRevision": screen["revisionToken"],
+        "returnContext": {"originatingRoute": "/coverage"},
+    }
+    selected = wave.post("/selections/create", CHOICE | handoff)
+    assert selected["outcome"] == "ready"
+    edit = V2 | {
+        "columns": ["rv.Peer 3Y DM"],
+        "expectedSourceRevision": screen["revisionToken"],
+    }
+    wave.call("PUT", f"/screens/{screen['id']}?schema=2", edit)
+    ref = {"selectionRef": selected["selectionRef"]}
+    changed = wave.post("/selections/resolve", ref)
+    assert changed["outcome"] == "changed" and changed["canReturn"] is True
+    refresh = ref | {
+        "operationId": changed["refreshOperationId"],
+        "expectedSelectionVersion": 1,
+        "expectedViewRevision": changed["viewRevisionRef"],
+    }
+    degraded = wave.post("/selections/refresh", refresh)
+    assert degraded["outcome"] == "needsIndependentSelection"
+    assert degraded["selectionVersion"] == 2
+    assert wave.post("/selections/resolve", ref)["outcome"] == "needsIndependentSelection"
+
+
+def test_bound_pins_uses_deps_screens_and_starters_ignore_revoked(wave, monkeypatch):
+    from dataclasses import replace
+
+    from react_frontend import iq_selections, iq_tools
+
+    wave.start("base")
+    wave.flags(writes=True)
+    assert wave.deps.screens is not None
+    outside = iq_tools.authority_outside(wave.deps.tools)
+    assert wave.host in outside
+    op = wave.call("POST", "/screens/save-capability")["createOperationId"]
+    screen = wave.call("POST", "/screens?schema=2", V2 | {"createOperationId": op})
+    wave.retained_neutral("screens", screen["id"])
+    listed = wave.call("GET", "/screens?schema=2")["screens"][0]
+    handoff = {
+        "sourceRef": screen["id"],
+        "operationId": listed["selectionCreateOperationId"],
+        "expectedSourceRevision": screen["revisionToken"],
+        "returnContext": {"originatingRoute": "/coverage"},
+    }
+    selected = wave.post("/selections/create", CHOICE | handoff)
+    sid = wave.session()
+    binding = {key: selected[key] for key in ("selectionRef", "selectionVersion")}
+    wave.send(sid, "Bound question", **binding)
+    mid = complete(wave, sid)
+    with wave.deps.store.read() as db:
+        assert iq_selections.valid_turn(replace(wave.deps, screens=None), db, mid) is None
+    monkeypatch.setattr(wave.deps.screens, "_may_see", lambda *_args: False)
+    with wave.deps.store.read() as db:
+        assert iq_selections.valid_turn(wave.deps, db, mid) is False
+    wave.grants("xp")
+    assert wave.call("GET", "/iq/starters") == {"starters": []}
+
+
+def test_fork_respects_preview_send_gate(wave, monkeypatch):
+    from deploy_workflow.iq import gates
+
+    wave.start("base")
+    wave.flags(preview=True)
+    with closing(open_host_private(wave.host, shared_root=wave.root)) as db, db:
+        db.execute(
+            "UPDATE adm_settings SET value_json = 'false' WHERE key = 'iq_preview_send_enabled'"
+        )
+    monkeypatch.setattr(gates, "enabled", lambda part: part == "fork")
+    sid = wave.session()
+    reply = wave.post(
+        f"/sessions/{sid}/fork", {"kind": "regenerate", "sourceMessageId": 1}, status=409
+    )
+    assert reply["error"] == "model_unavailable"

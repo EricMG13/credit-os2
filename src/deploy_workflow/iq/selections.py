@@ -47,6 +47,17 @@ class SelectionSource:
     return_view: Payload | None = None
 
 
+@dataclass(frozen=True)
+class RefreshedView:
+    """Revalidated state of a saved view during selection refresh."""
+
+    revision: str
+    projection: Payload | None
+    origin: tuple[Literal["neutral", "derived"], str] | None = None
+    source_revision: str | None = None
+    members_present: bool = True
+
+
 def new_selection_ref() -> str:
     return secrets.token_urlsafe(32)
 
@@ -56,9 +67,16 @@ def _json(value: object) -> str:
 
 
 def _contains_terms(value: object) -> bool:
-    if isinstance(value, dict):
-        return "termsVersionId" in value or any(_contains_terms(v) for v in value.values())
-    return isinstance(value, list) and any(_contains_terms(v) for v in value)
+    stack: list[object] = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            if "termsVersionId" in current:
+                return True
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return False
 
 
 def _nonblank(value: object) -> TypeGuard[str]:
@@ -193,7 +211,12 @@ class SelectionStore:
         if not members or not _neutral(value) or outcome == "needsIndependentSelection":
             return dict(reply, outcome="needsIndependentSelection", pickerContext=value["context"])
         summary = dict(value["context"], subjectIssuerId=members[0]["issuerId"], members=members)
-        reply.update(outcome=outcome, summary=summary, viewRevisionRef=view)
+        reply.update(
+            outcome=outcome,
+            summary=summary,
+            viewRevisionRef=view,
+            canReturn=value.get("returnView") is not None,
+        )
         if outcome == "changed":
             reply["offers"] = ["usePinned", "refresh", "return"]
         return reply
@@ -222,16 +245,35 @@ class SelectionStore:
             actor, "create", body, lambda _: self._create(actor, source(), choices), revalidate
         )
 
-    def refresh(self, actor: int, body: Payload, current_view: ViewReader) -> Payload:
+    def refresh(
+        self,
+        actor: int,
+        body: Payload,
+        current_view: ViewReader | None = None,
+        *,
+        for_saved: Callable[[Payload], RefreshedView] | None = None,
+    ) -> Payload:
         version, view = body.get("expectedSelectionVersion"), body.get("expectedViewRevision")
         if type(version) is not int or not isinstance(view, str):
+            raise SelectionError("invalid_request")
+        if (current_view is None) == (for_saved is None):
+            raise SelectionError("invalid_request")
+        if for_saved is not None:
+            read = for_saved
+        elif current_view is not None:
+
+            def read(_saved: Payload) -> RefreshedView:
+                rev, proj = current_view()
+                return RefreshedView(rev, proj)
+
+        else:
             raise SelectionError("invalid_request")
         return self._operate(
             actor,
             "refresh",
             body,
-            lambda ref: self._refresh(actor, ref, body, current_view),
-            lambda _: current_view(),
+            lambda ref: self._refresh(actor, ref, body, read),
+            read,
         )
 
     def _operate(
@@ -291,6 +333,8 @@ class SelectionStore:
         reply = self._reply(actor, value, outcome, view)
         if previous_digest != digest:
             raise SelectionError("revision_conflict")
+        if reply["outcome"] == "changed":
+            reply["refreshOperationId"] = self._issue_capability(actor, "refresh", ref)
         return reply
 
     def _create(self, actor: int, source: SelectionSource, choices: list[Choice]) -> StoredReply:
@@ -316,25 +360,78 @@ class SelectionStore:
         value["termsVersionId"] = source.terms_version_id if eligible else None
         outcome = "ready" if pinned_view == source.view_revision else "changed"
         reply = self._reply(actor, value, outcome, source.view_revision)
+        if reply["outcome"] == "changed":
+            reply["refreshOperationId"] = self._issue_capability(actor, "refresh", ref)
         self.db.execute("INSERT INTO iq_selections VALUES (?, ?, ?, ?)", (ref, actor, 1, expiry))
         self._save_version(value)
         return reply, expiry
 
-    def _refresh(self, actor: int, ref: str, body: Payload, read_view: ViewReader) -> StoredReply:
+    @staticmethod
+    def _update_origin_binding(
+        value: Payload,
+        source_revision: str | None,
+        origin: tuple[Literal["neutral", "derived"], str] | None,
+    ) -> None:
+        binding = value.get("originBinding")
+        if not isinstance(binding, dict):
+            if origin is None:
+                return
+            binding = {"bindingState": "confirmed"}
+        identity = [value.get("sourceKind"), value.get("sourceId"), source_revision]
+        updated = dict(binding, source=identity)
+        if origin is not None:
+            updated["originState"], updated["originCause"] = origin
+        value["originBinding"] = updated
+
+    def _save_refreshed(
+        self, ref: str, value: Payload, refreshed: RefreshedView, *, degrade: bool
+    ) -> int:
+        version = int(value["selectionVersion"]) + 1
+        value.update(
+            selectionVersion=version, view=refreshed.revision, returnView=refreshed.projection
+        )
+        source_revision = value.get("sourceRevision")
+        if value.get("sourceKind") == "view" and refreshed.source_revision is not None:
+            source_revision = refreshed.source_revision
+            value["sourceRevision"] = source_revision
+        if degrade:
+            value.update(members=[], termsVersionId=None)
+            if refreshed.origin is not None:
+                origin: tuple[Literal["neutral", "derived"], str] = (
+                    "derived",
+                    refreshed.origin[1],
+                )
+                self._update_origin_binding(value, source_revision, origin)
+        elif value.get("sourceKind") == "view" and refreshed.source_revision is not None:
+            self._update_origin_binding(value, source_revision, None)
+        self.db.execute("UPDATE iq_selections SET version=? WHERE ref=?", (version, ref))
+        self._save_version(value)
+        return version
+
+    def _refresh(
+        self,
+        actor: int,
+        ref: str,
+        body: Payload,
+        read_view: Callable[[Payload], RefreshedView],
+    ) -> StoredReply:
         value, expiry = self._read(actor, ref)
         self._display(actor, value["members"], "not_found")
-        view, projection = read_view()
+        refreshed = read_view(value)
         version = value["selectionVersion"]
         expected = body.get("expectedSelectionVersion"), body.get("expectedViewRevision")
-        if expected != (version, view):
+        if expected != (version, refreshed.revision):
             raise SelectionError("revision_conflict")
-        reply = self._reply(actor, value, "ready", view)
-        if reply["outcome"] == "ready" and view != value["view"]:
-            version += 1
-            value.update(selectionVersion=version, view=view, returnView=projection)
-            self.db.execute("UPDATE iq_selections SET version=? WHERE ref=?", (version, ref))
-            self._save_version(value)
-            reply["selectionVersion"] = version
+        reply = self._reply(actor, value, "ready", refreshed.revision)
+        degraded = (
+            refreshed.origin is not None and refreshed.origin[0] != "neutral"
+        ) or not refreshed.members_present
+        if reply["outcome"] == "ready" and degraded:
+            self._save_refreshed(ref, value, refreshed, degrade=True)
+            replied = self._reply(actor, value, "needsIndependentSelection", refreshed.revision)
+            return replied, expiry
+        if reply["outcome"] == "ready" and refreshed.revision != value["view"]:
+            reply["selectionVersion"] = self._save_refreshed(ref, value, refreshed, degrade=False)
         return reply, expiry
 
     def _save_version(self, value: Payload) -> None:

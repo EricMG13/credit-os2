@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import uuid
@@ -82,6 +83,69 @@ class RevisionConflict(ValueError):
 
 _CHANGED = "This changed elsewhere."
 _DESK = {"peer_3y_dm", "peer_basis", "dm_vs_peer", "rv_signal"}
+_DESK_SEP = re.compile(r"[\s_-]+")
+_JOURNAL_FIELDS = (
+    "origin_state",
+    "origin_cause",
+    "revision_id",
+    "restore_generation",
+    "pending_marker",
+    "create_result",
+)
+_TABLE_INFO_SQL: dict[str, str] = {
+    "screens": "PRAGMA table_info(screens)",
+    "watchlists": "PRAGMA table_info(watchlists)",
+}
+_ADD_COLUMN_SQL: dict[tuple[str, str], str] = {
+    ("screens", "origin_state"): (
+        "ALTER TABLE screens ADD COLUMN origin_state TEXT"
+        " CHECK(origin_state IN ('neutral', 'derived'))"
+    ),
+    ("screens", "origin_cause"): "ALTER TABLE screens ADD COLUMN origin_cause TEXT",
+    ("screens", "revision_id"): "ALTER TABLE screens ADD COLUMN revision_id TEXT",
+    ("screens", "restore_generation"): (
+        "ALTER TABLE screens ADD COLUMN restore_generation INTEGER"
+    ),
+    ("screens", "pending_marker"): "ALTER TABLE screens ADD COLUMN pending_marker TEXT",
+    ("screens", "create_result"): "ALTER TABLE screens ADD COLUMN create_result TEXT",
+    ("watchlists", "origin_state"): (
+        "ALTER TABLE watchlists ADD COLUMN origin_state TEXT"
+        " CHECK(origin_state IN ('neutral', 'derived'))"
+    ),
+    ("watchlists", "origin_cause"): "ALTER TABLE watchlists ADD COLUMN origin_cause TEXT",
+    ("watchlists", "revision_id"): "ALTER TABLE watchlists ADD COLUMN revision_id TEXT",
+    ("watchlists", "restore_generation"): (
+        "ALTER TABLE watchlists ADD COLUMN restore_generation INTEGER"
+    ),
+    ("watchlists", "pending_marker"): "ALTER TABLE watchlists ADD COLUMN pending_marker TEXT",
+    ("watchlists", "create_result"): "ALTER TABLE watchlists ADD COLUMN create_result TEXT",
+}
+_KEEP_CREATE_SQL: dict[str, str] = {
+    "screens": "UPDATE screens SET create_result=? WHERE id=?",
+    "watchlists": "UPDATE watchlists SET create_result=? WHERE id=?",
+}
+_STAMP_SQL: dict[str, str] = {
+    "screens": (
+        "UPDATE screens SET origin_state=?1, origin_cause=?2, revision_id=?3,"
+        " restore_generation=?4, pending_marker=CASE WHEN ?5 IS NOT NULL THEN json_object("
+        " 'objectId', id, 'objectRevision', ?3, 'originState', ?1, 'operationId', ?5) END"
+        " WHERE id=?6 RETURNING *"
+    ),
+    "watchlists": (
+        "UPDATE watchlists SET origin_state=?1, origin_cause=?2, revision_id=?3,"
+        " restore_generation=?4, pending_marker=CASE WHEN ?5 IS NOT NULL THEN json_object("
+        " 'objectId', id, 'objectRevision', ?3, 'originState', ?1, 'operationId', ?5) END"
+        " WHERE id=?6 RETURNING *"
+    ),
+}
+_PENDING_SELECT_SQL: dict[str, str] = {
+    "screens": "SELECT * FROM screens WHERE id=? AND pending_marker IS NOT NULL",
+    "watchlists": "SELECT * FROM watchlists WHERE id=? AND pending_marker IS NOT NULL",
+}
+_CLEAR_PENDING_SQL: dict[str, str] = {
+    "screens": "UPDATE screens SET pending_marker=NULL WHERE id=?",
+    "watchlists": "UPDATE watchlists SET pending_marker=NULL WHERE id=?",
+}
 _SAVE_FIELDS = {
     "createOperationId",
     "copiedFromId",
@@ -93,7 +157,8 @@ _SAVE_FIELDS = {
 
 
 def _desk_field(value: str) -> bool:
-    return value.startswith("rv.") or value.casefold().replace(" ", "_") in _DESK
+    normalized = value.strip().casefold()
+    return normalized.startswith("rv.") or _DESK_SEP.sub("_", normalized) in _DESK
 
 
 def desk_fields(value: object, *, columns: bool = False) -> bool:
@@ -172,23 +237,16 @@ class SaveJournal:
             return None  # Keep legacy Coverage reads available without save authority.
 
     def migrate(self, db: sqlite3.Connection) -> None:
-        fields = {
-            "origin_state": "TEXT CHECK(origin_state IN ('neutral', 'derived'))",
-            "origin_cause": "TEXT",
-            "revision_id": "TEXT",
-            "restore_generation": "INTEGER",
-            "pending_marker": "TEXT",
-            "create_result": "TEXT",
-        }
+        required = set(_JOURNAL_FIELDS)
         receipt_columns = "PRAGMA table_info(save_operations)"
-        if fields.keys() <= self._columns(db) and any(
+        if required <= self._columns(db) and any(
             row[1] == "binding_digest" for row in db.execute(receipt_columns)
         ):
             return
         db.execute("BEGIN IMMEDIATE")
         with db:
-            for field in fields.keys() - self._columns(db):
-                db.execute(f"ALTER TABLE {self.table} ADD COLUMN {field} {fields[field]}")
+            for field in required - self._columns(db):
+                db.execute(_ADD_COLUMN_SQL[(self.table, field)])
             db.execute(
                 "CREATE TABLE IF NOT EXISTS save_operations (operation_id TEXT PRIMARY KEY,"
                 " actor_account_id INTEGER, action TEXT, target TEXT, generation INTEGER,"
@@ -199,11 +257,10 @@ class SaveJournal:
                 db.execute("ALTER TABLE save_operations ADD COLUMN binding_digest TEXT")
 
     def _columns(self, db: sqlite3.Connection) -> set[str]:
-        return {row[1] for row in db.execute(f"PRAGMA table_info({self.table})")}
+        return {row[1] for row in db.execute(_TABLE_INFO_SQL[self.table])}
 
     def keep_create_result(self, db: sqlite3.Connection, created: dict[str, Any]) -> None:
-        sql = f"UPDATE {self.table} SET create_result=? WHERE id=?"
-        db.execute(sql, (json.dumps(created), created["id"]))
+        db.execute(_KEEP_CREATE_SQL[self.table], (json.dumps(created), created["id"]))
 
     def issue(self, db: sqlite3.Connection, actor: int) -> dict[str, str]:
         auth = self.authority()
@@ -261,10 +318,7 @@ class SaveJournal:
         generation = auth.generation if auth else None
         operation = save.operation if save else None
         row = db.execute(
-            f"UPDATE {self.table} SET origin_state=?1, origin_cause=?2, revision_id=?3,"
-            " restore_generation=?4, pending_marker=CASE WHEN ?5 IS NOT NULL THEN json_object("
-            " 'objectId', id, 'objectRevision', ?3, 'originState', ?1, 'operationId', ?5) END"
-            " WHERE id=?6 RETURNING *",
+            _STAMP_SQL[self.table],
             (state, cause, revision_id, generation, operation, object_id),
         ).fetchone()
         if save and auth:
@@ -285,7 +339,8 @@ class SaveJournal:
                     _binding_digest(row),
                 ),
             )
-        assert isinstance(row, sqlite3.Row)
+        if not isinstance(row, sqlite3.Row):
+            raise Missing(f"Missing {self.table} row.")
         return row
 
     def confirm(
@@ -295,6 +350,8 @@ class SaveJournal:
         root: Path | None,
         object_id: str,
         operation: str | None,
+        *,
+        outside: Iterable[Path] = (),
     ) -> None:
         if (
             folder is None
@@ -304,12 +361,9 @@ class SaveJournal:
             return
         try:
             with write() as db:
-                row = db.execute(
-                    f"SELECT * FROM {self.table} WHERE id=? AND pending_marker IS NOT NULL",
-                    (object_id,),
-                ).fetchone()
+                row = db.execute(_PENDING_SELECT_SQL[self.table], (object_id,)).fetchone()
                 if row is not None:
-                    self._confirm_row(db, row, folder, root, operation)
+                    self._confirm_row(db, row, (folder, root, tuple(outside)), operation)
         except (sqlite3.Error, OSError, StorageError, ValueError, KeyError, TypeError) as error:
             # The committed marker and receipt survive a failed second transaction.
             _LOG.warning("IQ save binding remains pending (%s).", type(error).__name__)
@@ -318,10 +372,10 @@ class SaveJournal:
         self,
         db: sqlite3.Connection,
         row: sqlite3.Row,
-        folder: Path,
-        root: Path | None,
+        location: tuple[Path, Path | None, tuple[Path, ...]],
         operation: str | None,
     ) -> None:
+        folder, root, extra_outside = location
         marker = json.loads(row["pending_marker"])
         op = marker["operationId"]
         expected = (row["id"], row["revision_id"], row["origin_state"])
@@ -336,14 +390,25 @@ class SaveJournal:
             return
         if receipt is None or receipt[0] != _binding_digest(row):
             return
+        outside = tuple(p for p in (self.folder, folder, root, *extra_outside) if p is not None)
+        auth = read_authority(outside=outside)
+        if row["restore_generation"] is None or row["restore_generation"] > auth.generation:
+            return
         key = f"iq_save_binding:{self.table}:{row['id']}"
         with closing(open_host_private(folder, shared_root=root)) as host, host:
             host.execute("BEGIN IMMEDIATE")
+            if (
+                host.execute(
+                    "SELECT 1 FROM host_restore_state WHERE generation <> ?", (auth.generation,)
+                ).fetchone()
+                is not None
+            ):
+                return
             host.execute(
                 "INSERT OR REPLACE INTO schema_meta VALUES (?, ?)",
                 (key, json.dumps(dict(marker, bindingState="confirmed", digest=receipt[0]))),
             )
-        db.execute(f"UPDATE {self.table} SET pending_marker=NULL WHERE id=?", (row["id"],))
+        db.execute(_CLEAR_PENDING_SQL[self.table], (row["id"],))
 
 
 def _binding_digest(row: sqlite3.Row) -> str:

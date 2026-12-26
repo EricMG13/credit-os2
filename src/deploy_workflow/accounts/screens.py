@@ -640,7 +640,9 @@ class Store:
             cause = save_origin(source, save, desk=desk_fields(clean))
             row = self.save_journal.stamp(db, screen_id, cause, (account, save, auth))
             created = _save_projection(
-                row, _public(row, account, schema=schema), auth.generation if auth else None
+                row,
+                _public(row, account, schema=schema),
+                auth.generation if auth else self.save_journal.generation(),
             )
             if save is not None:
                 self.save_journal.keep_create_result(db, created)
@@ -726,7 +728,9 @@ class Store:
             cause = save_origin(row, save, desk=desk_fields(clean), copied=source)
             row = self.save_journal.stamp(db, screen_id, cause, (account, save, auth))
             return _save_projection(
-                row, _public(row, account, schema=schema), auth.generation if auth else None
+                row,
+                _public(row, account, schema=schema),
+                auth.generation if auth else self.save_journal.generation(),
             )
 
     def _check_expected(self, row: sqlite3.Row, context: _UpdateContext) -> SaveEpoch | None:
@@ -735,8 +739,6 @@ class Store:
             if revision_token(row, auth.generation) != context.save.expected_token:
                 raise SaveConflict("This changed elsewhere.")
             return auth
-        if context.record == {"deskDefault": False}:
-            raise SaveConflict("This changed elsewhere.")
         if context.schema == 2 and (
             type(context.expected) is not int or context.expected != row["revision"]
         ):
@@ -783,14 +785,13 @@ class Store:
         if record["deskDefault"] is not False:
             raise Missing("no such screen")
         save = context.save
-        if save is None:
-            raise SaveConflict("This changed elsewhere.")
         with self._write() as db:
             self._unchanged(db, account, row)
             auth = self._check_expected(row, context)
-            assert auth is not None
+            if save is not None and auth is None:
+                raise SaveConflict("This changed elsewhere.")
             _public(row, schema=context.schema)
-            source = self._copy_source(db, account, save, auth)
+            source = self._copy_source(db, account, save, auth) if save and auth else None
             self._set_desk(db, row["id"], 0)
             cause = save_origin(row, save, desk=False, copied=source)
             self.save_journal.stamp(db, row["id"], cause, (account, save, auth))

@@ -174,8 +174,25 @@ function failureFor(status: number, body: unknown): IqApiError {
   return new IqApiError(failure);
 }
 
+export function isNeedsIndependentReply(
+  status: number,
+  body: unknown,
+): body is SelectionNeedsIndependentReply {
+  if (status !== 409 || body === null || typeof body !== "object") return false;
+  const reply = body as Record<string, unknown>;
+  return (
+    reply.outcome === "needsIndependentSelection" &&
+    typeof reply.selectionRef === "string" &&
+    typeof reply.selectionVersion === "number"
+  );
+}
+
 type Reply<T> = { status: number; body: T };
-export async function callStatus<T>(path: string, init?: RequestInit): Promise<Reply<T>> {
+export async function callStatus<T>(
+  path: string,
+  init?: RequestInit,
+  acceptBody?: (status: number, body: unknown) => boolean,
+): Promise<Reply<T>> {
   let response: Response;
   try {
     response = await fetch(path, { cache: "no-store", ...init });
@@ -187,7 +204,7 @@ export async function callStatus<T>(path: string, init?: RequestInit): Promise<R
     });
   }
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok || body === null) {
+  if ((!response.ok || body === null) && !acceptBody?.(response.status, body)) {
     throw failureFor(response.status, body);
   }
   return { status: response.status, body: body as T };
@@ -220,7 +237,7 @@ export function readSession(id: string, reason: string): Promise<AuditReply> {
 export function renameSession(id: string, title: string): Promise<{ id: string; title: string }> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}`, json("PATCH", { title }));
 }
-export function sendMessage(
+export async function sendMessage(
   id: string,
   {
     cosEnabled,
@@ -237,14 +254,19 @@ export function sendMessage(
     webEnabled?: boolean;
   } & TurnBinding,
 ): Promise<{ rev: number; messageId: number; lastSeq: number } | SelectionNeedsIndependentReply> {
-  return call(
-    `/connected/iq/sessions/${encodeURIComponent(id)}/messages`,
-    json("POST", {
-      ...message,
-      ...((cosEnabled ?? true) ? {} : { cosEnabled: false }),
-      ...(webEnabled ? { webEnabled } : {}),
-    }),
-  );
+  return (
+    await callStatus<
+      { rev: number; messageId: number; lastSeq: number } | SelectionNeedsIndependentReply
+    >(
+      `/connected/iq/sessions/${encodeURIComponent(id)}/messages`,
+      json("POST", {
+        ...message,
+        ...((cosEnabled ?? true) ? {} : { cosEnabled: false }),
+        ...(webEnabled ? { webEnabled } : {}),
+      }),
+      isNeedsIndependentReply,
+    )
+  ).body;
 }
 export function stopAnswer(id: string): Promise<{ stopped: boolean }> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}/stop`, json("POST"));

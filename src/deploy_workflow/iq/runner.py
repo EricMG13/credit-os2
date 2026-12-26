@@ -524,6 +524,7 @@ class Runner:
     filter_pins: Callable[[int, tuple[Pin, ...]], tuple[Pin, ...]] | None = None
     valid_binding: Callable[[sqlite3.Connection, int], bool | None] | None = None
     check_pins: Callable[[int, tuple[Pin, ...]], tuple[Pin, ...]] | None = None
+    admit_model: Callable[[str], None] = holds.require_admitted_model
     _connected: dict[str, _Connected] = field(init=False, default_factory=dict)
     _watched: WeakKeyDictionary[Any, set[_Live]] = field(
         init=False, default_factory=WeakKeyDictionary
@@ -646,9 +647,12 @@ class Runner:
             with self._lock:
                 self._running.discard(message_id)
 
-    def readable_pins(self, db: sqlite3.Connection, sess: chat.Session) -> tuple[Pin, ...]:
+    def readable_pins(
+        self, db: sqlite3.Connection, sess: chat.Session, *, actor: int | None = None
+    ) -> tuple[Pin, ...]:
         pins = chat.pins(db, sess.id)
-        return pins if self.filter_pins is None else self.filter_pins(sess.owner_id, pins)
+        viewer = sess.owner_id if actor is None else actor
+        return pins if self.filter_pins is None else self.filter_pins(viewer, pins)
 
     def unproven_history(
         self, db: sqlite3.Connection, sess: chat.Session, *, strict: bool = False
@@ -712,8 +716,8 @@ class Runner:
                 if row is None:
                     raise chat.Missing("The message has no hold.")
                 try:
-                    holds.require_admitted_model(row["session_model"])
-                    holds.require_admitted_model(row["model"])
+                    self.admit_model(row["session_model"])
+                    self.admit_model(row["model"])
                 except holds.ModelUnavailable:
                     return _End("failed", "ModelUnavailable")
                 if failure := _invalid_basis(self._valid_turn(db, message_id)):
@@ -793,11 +797,7 @@ class Runner:
                         self._record_identity(live)
                     finally:
                         committed = self._last_act(
-                            live.message_id,
-                            live.session_id,
-                            live.outcome(),
-                            live.send_id,
-                            staged="".join(live.parts) if live.protected else "",
+                            live.message_id, live.session_id, live.outcome(), live.send_id
                         )
                 finally:
                     _cancel_all(live.held)
@@ -857,6 +857,9 @@ class Runner:
             await self._beside_terminated(live, self._send(live, session))
         except RuntimeDied:
             live.latch(live.death())
+        except holds.ModelUnavailable:
+            _LOG.warning("IQ send failed (ModelUnavailable).")
+            self._latch_failed_or_stop(live, _End("failed", "ModelUnavailable"))
         except SdkFailure as failure:
             _LOG.warning("IQ send failed (%s).", failure.type_name)
             self._latch_failed_or_stop(live, _End("failed", _safe_cause(failure.type_name)))
@@ -878,7 +881,7 @@ class Runner:
             live.latch(fallback)
 
     async def _send(self, live: _Live, session: IqSession) -> None:
-        holds.require_admitted_model(live.model)
+        self.admit_model(live.model)
         if live.protected and not self._begin(live):
             live.latch(_End("stopped"))
             return
@@ -901,7 +904,7 @@ class Runner:
                 return False
 
     async def _client_for(self, live: _Live) -> Any:
-        holds.require_admitted_model(live.model)
+        self.admit_model(live.model)
         if (failure := self._basis_failure(live)) is not None:
             live.latch(failure)
             return None
@@ -952,18 +955,21 @@ class Runner:
                 if live.end.done():
                     return None
                 connected = await self._open_session(live, client)
+        except holds.ModelUnavailable:
+            _LOG.warning("IQ set-up failed (ModelUnavailable).")
+            live.latch(_End("failed", "ModelUnavailable"))
         except runtime.SessionNotFound:
             _LOG.warning("IQ set-up failed (SessionNotFound).")
             live.latch(_End("failed", CONTINUE))
-            return None
         except (RuntimeDied, SdkFailure) as error:
             _LOG.warning("IQ set-up failed (%s).", _category(error))
             live.latch(_End("failed", NOT_SENT, dead=isinstance(error, RuntimeDied)))
-            return None
-        return None if live.end.done() else (connected, created)
+        else:
+            return None if live.end.done() else (connected, created)
+        return None
 
     async def _cached_session(self, live: _Live, client: Any) -> _Connected | None:
-        holds.require_admitted_model(live.model)
+        self.admit_model(live.model)
         connected = self._connected.get(live.session_id)
         if connected is None:
             return None
@@ -1015,7 +1021,7 @@ class Runner:
         tools: tuple[ToolDef, ...],
         hooks: dict[str, Any],
     ) -> tuple[IqSession, list[_Live | None]]:
-        holds.require_admitted_model(live.model)
+        self.admit_model(live.model)
         sdk_session_id = live.sdk_session_id
         if sdk_session_id is None or not sdk_session_id.strip():
             raise SdkFailure("InvalidSessionId")
@@ -1853,55 +1859,72 @@ class Runner:
         if row is not None and db.execute(e_q, (aid := int(row[0]),)).fetchone() is None:
             forks.record_message_event(db, aid, send_id)
 
-    def _last_act(
+    def _settle_running(
         self,
-        message_id: int,
-        session_id: str,
+        db: sqlite3.Connection,
+        target: tuple[int, str],
         end: _End,
-        send_id: str | None = None,
-        *,
-        staged: str = "",
+        running_and_now: tuple[str, datetime],
+    ) -> _End:
+        message_id, session_id = target
+        running_state, now = running_and_now
+        live = self._latest_of(session_id)
+        current = live if live is not None and live.message_id == message_id else None
+        valid = (
+            self._live_basis(db, current)
+            if current is not None
+            else self._valid_turn(db, message_id)
+        )
+        if valid is not True or end.state == "refused":
+            end = replace(
+                end,
+                state="refused",
+                cause=REFUSED_CAUSE,
+                forced_unknown=end.forced_unknown or running_state != "saved",
+            )
+        staged = "".join(current.parts) if current is not None and current.protected else ""
+        self._finish_turn(db, message_id, end, staged, now)
+        return end
+
+    def _commit_last_act(
+        self, message_id: int, session_id: str, end: _End, send_id: str | None
+    ) -> tuple[_End, bool, str | None, set[str]]:
+        dest_id: str | None = None
+        with self.store.write() as db:
+            was_running = db.execute(
+                "SELECT stop_requested, state FROM messages WHERE id = ? AND state IN (?, ?, ?)",
+                (message_id, *chat.RUNNING),
+            ).fetchone()
+            now = self.clock()
+            touched = _reconcile_open_tool_events(db, (message_id,), now)
+            if was_running is not None:
+                end = self._settle_running(
+                    db, (message_id, session_id), end, (str(was_running["state"]), now)
+                )
+            q = "SELECT 1 FROM messages WHERE id = ? AND state = ?"
+            stored_state = "failed" if end.state == "refused" else end.state
+            finished = db.execute(q, (message_id, stored_state)).fetchone()
+            committed = was_running is not None and finished is not None
+            cause = "stopped" if was_running and was_running["stop_requested"] else end.state
+            if committed and cause != "complete" and queue.head(db, session_id) is not None:
+                queue.set_paused(db, session_id, cause, now=now)
+            if end.state == "failed" and end.cause == CONTINUE:
+                chat.archive(db, session_id)
+            if was_running is not None:
+                dest_id = self._finish_summary(db, message_id, end.state, now=now)
+            self._record_send_event(db, message_id, session_id, send_id)
+            if _has_iq_chains(db):
+                chains.on_step_finished(db, message_id, end.state, now=now)
+        return end, committed, dest_id, touched
+
+    def _last_act(
+        self, message_id: int, session_id: str, end: _End, send_id: str | None = None
     ) -> str | None:
         """The only writer of a terminal state: one `Spend.finish`, after the SDK calls returned."""
-        dest_id: str | None = None
         try:
-            with self.store.write() as db:
-                was_running = db.execute(
-                    "SELECT stop_requested, state FROM messages "
-                    "WHERE id = ? AND state IN (?, ?, ?)",
-                    (message_id, *chat.RUNNING),
-                ).fetchone()
-                now = self.clock()
-                touched = _reconcile_open_tool_events(db, (message_id,), now)
-                if was_running is not None:
-                    live = self._latest_of(session_id)
-                    valid = (
-                        self._live_basis(db, live)
-                        if live and live.message_id == message_id
-                        else self._valid_turn(db, message_id)
-                    )
-                    if valid is not True or end.state == "refused":
-                        end = replace(
-                            end,
-                            state="refused",
-                            cause=REFUSED_CAUSE,
-                            forced_unknown=end.forced_unknown or was_running["state"] != "saved",
-                        )
-                self._finish_turn(db, message_id, end, staged, now)
-                q = "SELECT 1 FROM messages WHERE id = ? AND state = ?"
-                stored_state = "failed" if end.state == "refused" else end.state
-                finished = db.execute(q, (message_id, stored_state)).fetchone()
-                committed = was_running is not None and finished is not None
-                cause = "stopped" if was_running and was_running["stop_requested"] else end.state
-                if committed and cause != "complete" and queue.head(db, session_id) is not None:
-                    queue.set_paused(db, session_id, cause, now=now)
-                if end.state == "failed" and end.cause == CONTINUE:
-                    chat.archive(db, session_id)
-                if was_running is not None:
-                    dest_id = self._finish_summary(db, message_id, end.state, now=now)
-                self._record_send_event(db, message_id, session_id, send_id)
-                if _has_iq_chains(db):
-                    chains.on_step_finished(db, message_id, end.state, now=now)
+            end, committed, dest_id, touched = self._commit_last_act(
+                message_id, session_id, end, send_id
+            )
         except (sqlite3.Error, ValueError, TypeError, LookupError) as error:
             # The transaction rolled back; start-up recovery ends the message.
             error_frames(_LOG, "IQ last act failed", error)

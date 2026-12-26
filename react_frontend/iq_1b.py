@@ -210,7 +210,7 @@ def _write_queue_change(
     with deps.locks.hold(sid), deps.chats.write() as db:
         found = _queue_session(db, account, sid)
         if item is not None or leaf == "resume":
-            iq_chat._require_model(found.model)
+            iq_chat._require_model(deps.chat_deps, found.model)
         if item is not None:
             if found.state != "open":
                 raise iq_chat._error("session_closed")
@@ -530,9 +530,10 @@ def _post_fork(
         iq_forks.validate_request(req)
         with deps.chats.read() as db:
             found = _owned_session(db, account, sid)
-            iq_chat._require_model(found.model)
+            iq_chat._require_model(deps.chat_deps, found.model)
             if deps.chat_deps.runner.unproven_history(db, found):
                 raise iq_chat._error("library_unavailable")
+        iq_selections.allow_send(deps.chat_deps, account.id)
         rec = iq_forks.fork(deps.forks, account, req, now=deps.clock())
     except chat.Missing:
         raise _error("not_found") from None

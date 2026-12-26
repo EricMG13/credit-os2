@@ -76,6 +76,7 @@ from deploy_workflow.run_start.submissions import DraftActor, RunActor
 from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
 from deploy_workflow.storage_core import _is_macos_system_link
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
@@ -1530,12 +1531,14 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
     *,
     host_private_dir: Path | None = None,
     shared_catalog_dir: Path | None = None,
+    screens: screen_store.Store | None = None,
 ) -> iq_chat.Deps | iq_routes.Off | None:
     if not isinstance(iq_deps, iq_routes.Deps):
         return iq_deps
     if chat_store is None:
         return None
     factory, environment, signal_root = runtime_cfg
+    luna_only = host_private_dir is not None or AUTHORITY_ENV in os.environ
     rt = resources.enter_context(
         closing(iq_runtime.Runtime(factory, iq_deps.accounts, environment))
     )
@@ -1548,6 +1551,8 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         inputs=iq_deps.store,
         chats=chat_store,
         files=iq_deps.accounts,
+        host_private_dir=host_private_dir,
+        shared_catalog_dir=shared_catalog_dir,
     )
     s2_tool_deps = iq_tools_s2.Slice2ToolDeps(iq_deps.layout, chat_store, iq_chat._now)
     runner = iq_runner.Runner(
@@ -1571,6 +1576,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         ),
         files=iq_deps.accounts,
         hook_policy_for=outbound_policy.policy_for,
+        admit_model=iq_holds.require_admitted_model if luna_only else iq_holds._require_model,
     )
     if runner.hook_policy_for is None:
         raise RuntimeError("IQ requires the outbound policy")
@@ -1588,6 +1594,8 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         web_search_enabled=partial(iq_chat_v2.web_search_enabled, iq_deps.layout, host_private_dir),
         host_private_dir=host_private_dir,
         shared_catalog_dir=shared_catalog_dir,
+        screens=screens,
+        luna_only=luna_only,
     )
 
     runner.filter_pins = partial(iq_tools.eligible_pins, tool_deps)
@@ -1680,6 +1688,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             cfg,
             host_private_dir=host_private_dir,
             shared_catalog_dir=shared_catalog_dir,
+            screens=screen_db,
         )
         iq_1b_deps = _iq_1b_deps(iq_deps, iq_chat_deps)
         # A proof run and the read-only preview open no feed store and run no background loop.

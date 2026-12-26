@@ -369,3 +369,63 @@ it("D1587 returns focus to Delete after Cancel while busy when activeElement is 
     expect(dialog).toHaveFocus();
   });
 });
+
+it("updates and clears copiedFrom metadata after editing or deleting an applied view under saveAuthority", async () => {
+  const v1 = { ...view, revisionToken: "tok-1" };
+  const v1Edited = { ...v1, revision: 4, revisionToken: "tok-2" };
+  const posts: Record<string, unknown>[] = [];
+  let opCount = 0;
+  setup((url, init) => {
+    const method = init?.method ?? "GET";
+    if (url === "/connected/screens/save-capability" && method === "POST") {
+      opCount += 1;
+      return json({
+        createOperationId: `op-${String(opCount)}`,
+        expiresAt: "2026-12-31T00:00:00Z",
+      });
+    }
+    if (method === "GET") return json({ screens: [v1], saveAuthority: true });
+    if (method === "PUT") {
+      expect(body(init)).toMatchObject({ expectedSourceRevision: "tok-1" });
+      expect(body(init)).not.toHaveProperty("revision");
+      return json(v1Edited);
+    }
+    if (method === "POST") {
+      const sent = body(init) as Record<string, unknown>;
+      posts.push(sent);
+      const idx = String(posts.length);
+      return json(
+        { ...v1, id: `v-copy-${idx}`, name: sent.name, revisionToken: `tok-c-${idx}` },
+        201,
+      );
+    }
+    if (method === "DELETE") return json({ deleted: v1.id });
+    throw new Error(`Unexpected ${method} ${url}`);
+  });
+  click(v1.name, await menu());
+  await screen.findByText("No issuers match current filters");
+  const q = await menu();
+  click("Edit", q);
+  click("Save changes", q);
+  await q.findByRole("button", { name: "Save view" });
+  saveCopy(q);
+  await q.findByRole("button", { name: "Copy" });
+  expect(posts[0]).toMatchObject({
+    copiedFromId: "v1",
+    copiedFromRevisionToken: "tok-2",
+    createOperationId: "op-1",
+  });
+  const deskRow = q.getByRole("button", { name: v1.name }).closest("li");
+  if (!deskRow) throw new Error("Expected v1 row");
+  click("Delete", within(deskRow));
+  click("Confirm delete", within(deskRow));
+  await waitFor(() => {
+    expect(q.queryByRole("button", { name: v1.name })).toBeNull();
+  });
+  fireEvent.change(q.getByLabelText("Saved view name"), { target: { value: "Fresh" } });
+  click("Save view", q);
+  await q.findByRole("button", { name: "Fresh" });
+  expect(posts[1]).not.toHaveProperty("copiedFromId");
+  expect(posts[1]).not.toHaveProperty("copiedFromRevisionToken");
+  expect(posts[1]).toMatchObject({ createOperationId: "op-2" });
+});

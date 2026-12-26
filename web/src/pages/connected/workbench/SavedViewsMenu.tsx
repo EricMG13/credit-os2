@@ -23,7 +23,7 @@ import { useResource } from "../useResource";
 import {
   CoverageHttpError,
   deleteView,
-  listViews,
+  listViewsCollection,
   saveView,
   useSaveCapability,
   type CopySource,
@@ -43,14 +43,31 @@ const NAME_INPUT = {
 };
 type SavedView = SavedViewV2 & SaveRevision;
 type Snapshot = Omit<SavedViewWritePayload, "name" | "shared" | "deskDefault"> & CopySource;
-type MenuProps = { snapshot: Snapshot; onApplyView: (v: SavedView) => void };
+type SourceSync =
+  | { kind: "saved"; view: SavedView }
+  | { kind: "deleted"; id: string }
+  | { kind: "reloaded"; views: SavedView[] | null };
+type MenuProps = {
+  snapshot: Snapshot;
+  onApplyView: (v: SavedView) => void;
+  onSyncSource: (action: SourceSync) => void;
+};
 function SavedViewsMenu(p: MenuProps) {
-  const { error, value } = useResource(listViews);
+  const { error, value } = useResource(listViewsCollection);
   if (error) return <p role="alert">Saved views could not be loaded.</p>;
-  return value && <ViewEditor {...p} initial={value} />;
+  return (
+    value && <ViewEditor {...p} initial={value.views} initialSaveAuthority={value.saveAuthority} />
+  );
 }
-function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: SavedView[] }) {
+function ViewEditor({
+  initial,
+  initialSaveAuthority,
+  snapshot,
+  onApplyView,
+  onSyncSource,
+}: MenuProps & { initial: SavedView[]; initialSaveAuthority: boolean }) {
   const [items, setItems] = useState<SavedView[] | null>(initial);
+  const [saveAuthority, setSaveAuthority] = useState(initialSaveAuthority);
   const { value: account } = useResource(readAccount);
   const [target, setTarget] = useState<SavedView>();
   const capability = useSaveCapability("screens");
@@ -65,9 +82,11 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
   };
   const write = (body: SavedViewWritePayload, current?: SavedView, done?: () => void) =>
     void run(async () => {
-      const saved = await saveView(body, current, current ? undefined : await capability.get());
-      if (!current) capability.clear();
+      const op = !current && saveAuthority ? await capability.get() : undefined;
+      const saved = await saveView(body, current, op, saveAuthority);
+      if (!current && saveAuthority) capability.clear();
       setItems(current ? items.map((v) => (v.id === saved.id ? saved : v)) : [...items, saved]);
+      if (current) onSyncSource({ kind: "saved", view: saved });
       done?.();
     });
   const remove = (id: string) => {
@@ -75,14 +94,18 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
     void run(async () => {
       await deleteView(id);
       setItems(items.filter((item) => item.id !== id));
+      onSyncSource({ kind: "deleted", id });
       if (target?.id === id) edit();
     });
   };
   const reload = () =>
     void run(async () => {
-      const views = await listViews();
+      const collection = await listViewsCollection();
+      const views = collection?.views ?? null;
       capability.clear();
+      setSaveAuthority(collection?.saveAuthority ?? false);
       setItems(views);
+      onSyncSource({ kind: "reloaded", views });
       edit(views?.find((v) => v.id === target?.id));
     });
   const save = (event: SubmitEvent<HTMLFormElement>) => {
@@ -105,13 +128,13 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
       edit();
     });
   };
-  const key = target ? [target.id, target.revision].join(":") : "new";
+  const key = target ? [target.id, target.revision, target.revisionToken ?? ""].join(":") : "new";
   const title = conflict ? "This view changed elsewhere." : (issue?.message ?? "");
   const reloadAction = conflict && action("Reload latest", busy, reload);
   return (
     <DialogTrigger
       onOpenChange={(open) => {
-        if (open && !target) void capability.get();
+        if (open && !target && saveAuthority) void capability.get();
         if (!open) setConfirming(undefined);
       }}
     >
@@ -263,6 +286,14 @@ export function useSavedViewState(
     const order = next === "monitor" ? DEFAULT_SORT : sort;
     setHeld({ ...held, lens: next, subView, trend: undefined, sort: order });
   };
+  const syncSource = useCallback((sync: SourceSync) => {
+    setSource((current) => {
+      if (!current) return current;
+      if (sync.kind === "saved") return current.id === sync.view.id ? sync.view : current;
+      if (sync.kind === "deleted") return current.id === sync.id ? undefined : current;
+      return sync.views?.find((view) => view.id === current.id);
+    });
+  }, []);
   const apply = (saved: SavedView) => {
     setSource(saved);
     const mode = saved.subView === "instruments" ? saved.subView : "issuers";
@@ -335,7 +366,7 @@ export function useSavedViewState(
       },
       toolbarExtra: !disabled && (
         <>
-          <SavedViewsMenu snapshot={snapshot} onApplyView={apply} />
+          <SavedViewsMenu snapshot={snapshot} onApplyView={apply} onSyncSource={syncSource} />
           <WatchlistManager onWatchlists={onWatchlists} displayedView={snapshot} />
         </>
       ),

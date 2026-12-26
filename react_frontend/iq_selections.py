@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import unicodedata
@@ -10,6 +11,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from datetime import timedelta
+from functools import cached_property
 from hashlib import sha256
 from typing import Literal, NamedTuple
 
@@ -24,12 +26,14 @@ from deploy_workflow.iq.selections import (
     _REQUIRED_CONTEXT,
     Choice,
     Payload,
+    RefreshedView,
     SelectionError,
     SelectionSource,
     SelectionStore,
     new_selection_ref,
 )
 from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
     AuthorityUnavailableError,
     read_authority,
 )
@@ -101,8 +105,7 @@ def _host(deps: iq_chat.Deps) -> Iterator[sqlite3.Connection]:
         yield db
 
 
-def _flags(db: sqlite3.Connection, actor: int) -> Payload:
-    preview, send, writes = iq_workspace_flags(db, actor)
+def _flags_payload(preview: bool, send: bool, writes: bool) -> Payload:
     return {
         "workspacePreview": preview,
         "previewSendEnabled": send,
@@ -129,35 +132,44 @@ def _flags(db: sqlite3.Connection, actor: int) -> Payload:
     }
 
 
+def _flags(db: sqlite3.Connection, actor: int) -> Payload:
+    return _flags_payload(*iq_workspace_flags(db, actor))
+
+
 class Projection:
     def __init__(self, db: sqlite3.Connection, deps: iq_chat.Deps, account: Account) -> None:
         self.deps, self.account = deps, account
         self.actor = account.id
-        self.auth = read_authority(outside=(deps.tools.accounts, deps.tools.layout.root))
+        self.auth = read_authority(outside=iq_tools.authority_outside(deps.tools))
         lib = iq._library(deps.tools.layout)
         if lib.status != "ready":
             raise AuthorityUnavailableError("The library cannot be read right now.")
         self.runs = lib.runs
         self.issuers = iq_topics.entitled_issuers(self.runs, self.actor, self.auth)
         self.store = SelectionStore(db, self.auth, self.name)
-        self.instruments: dict[str, dict[str, str]] = {}
-        if deps.shared_catalog_dir is not None:
-            with closing(open_shared_catalog(deps.shared_catalog_dir, read_only=True)) as catalog:
+
+    @cached_property
+    def instruments(self) -> dict[str, dict[str, str]]:
+        found: dict[str, dict[str, str]] = {}
+        if self.deps.shared_catalog_dir is not None:
+            with closing(
+                open_shared_catalog(self.deps.shared_catalog_dir, read_only=True)
+            ) as catalog:
                 for issuer, figi, name in catalog.execute(
                     "SELECT issuer_id, figi, coalesce(isin, ticker, figi) FROM instrument_figi_map"
                 ):
-                    self.instruments.setdefault(f"id:{issuer}", {})[figi] = name
+                    found.setdefault(f"id:{issuer}", {})[figi] = name
+        return found
 
     def name(self, _actor: int, key: str, instruments: tuple[str, ...]) -> str | None:
         key = self.key(key)
         issuer = self.issuers.get(key)
-        if (
-            key.startswith("id:")
-            and issuer
-            and all(i in self.instruments.get(key, {}) for i in instruments)
-        ):
+        if not key.startswith("id:") or issuer is None:
+            return None
+        if not instruments:
             return issuer.name
-        return None
+        known = self.instruments.get(key, {})
+        return issuer.name if all(i in known for i in instruments) else None
 
     def key(self, issuer: str) -> str:
         return issuer if issuer in self.issuers else f"id:{issuer}"
@@ -343,15 +355,42 @@ def _view_revision(view: object) -> str:
     return sha256(json.dumps(view, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _current_view(
-    p: Projection, views: CoverageViews, saved: Payload
-) -> tuple[str, Payload | None]:
+def _available_instruments(view: Payload) -> dict[str, set[str]]:
+    available: dict[str, set[str]] = {}
+    for key, instrument, _ in view["rowRevisions"].values():
+        instruments = available.setdefault(key, set())
+        if instrument:
+            instruments.add(instrument)
+    return available
+
+
+def _member_available(
+    p: Projection, available: dict[str, set[str]], issuer: str, instruments: tuple[str, ...]
+) -> Choice | None:
+    key = p.key(issuer)
+    if (
+        not key.startswith("id:")
+        or key not in available
+        or (available[key] and not set(instruments) <= available[key])
+    ):
+        return None
+    return key.removeprefix("id:"), instruments
+
+
+def _current_view(p: Projection, views: CoverageViews, saved: Payload) -> RefreshedView:
     original = saved["returnView"]
     if original is None:
-        return saved["view"], None
+        return RefreshedView(saved["view"], None)
     if "listId" in original:
         _view_list(p, original["listId"])
-    current, _ = _saved_view(p, views, original["screenId"])
+    current, cause = _saved_view(p, views, original["screenId"])
+    origin_state: Literal["neutral", "derived"] = "neutral" if cause == "independent" else "derived"
+    available = _available_instruments(current)
+    members_present = all(
+        _member_available(p, available, member["issuerId"], tuple(member["instrumentIds"]))
+        is not None
+        for member in saved["members"]
+    )
     prior = {
         key: row
         for key, row in original["rowRevisions"].items()
@@ -360,11 +399,20 @@ def _current_view(
     old_rows = [row for row in original["rowOrder"] if row in prior]
     fields = ("screenRevision", "listRevision")
     same = (
-        all(original.get(key) == current.get(key) for key in fields)
+        origin_state == "neutral"
+        and members_present
+        and all(original.get(key) == current.get(key) for key in fields)
         and old_rows == current["rowOrder"]
         and prior == current["rowRevisions"]
     )
-    return (saved["view"], original) if same else (_view_revision(current), current)
+    source_rev = current["screenRevision"] if saved.get("sourceKind") == "view" else None
+    return RefreshedView(
+        saved["view"] if same else _view_revision(current),
+        original if same else current,
+        origin=(origin_state, cause),
+        source_revision=source_rev,
+        members_present=members_present,
+    )
 
 
 def _return_context(body: Payload) -> Payload:
@@ -441,7 +489,7 @@ def _chooser_source(
         saved, _ = p.store._read(p.actor, _ref(body["continuesRef"]))
         p.store._display(p.actor, saved["members"], "not_found")
         original, pinned = saved["returnView"], saved["view"]
-        view, _ = _current_view(p, views, saved)
+        view = _current_view(p, views, saved).revision
 
     def identify(issuer: str, instruments: tuple[str, ...]) -> Choice | None:
         key = p.key(issuer)
@@ -472,21 +520,10 @@ def _screen_source(
     expected = _string(body, "expectedSourceRevision")
     if expected != view["screenRevision"]:
         raise SelectionError("revision_conflict")
-    available: dict[str, set[str]] = {}
-    for key, instrument, _ in view["rowRevisions"].values():
-        instruments = available.setdefault(key, set())
-        if instrument:
-            instruments.add(instrument)
+    available = _available_instruments(view)
 
     def identify(issuer: str, instruments: tuple[str, ...]) -> Choice | None:
-        key = p.key(issuer)
-        if (
-            not key.startswith("id:")
-            or key not in available
-            or (available[key] and not set(instruments) <= available[key])
-        ):
-            return None
-        return key.removeprefix("id:"), instruments
+        return _member_available(p, available, issuer, instruments)
 
     selected = {
         p.key(choice["issuerId"]): choice["instrumentIds"] for choice in body["memberChoices"]
@@ -546,9 +583,12 @@ def _selection(p: Projection, views: CoverageViews, action: str, body: Payload) 
     ref = _ref(body.get("selectionRef"))
     saved, _ = p.store._read(p.actor, ref)
     if action == "refresh":
-        return p.store.refresh(p.actor, body, lambda: _current_view(p, views, saved))
+        return p.store.refresh(
+            p.actor, body, for_saved=lambda fresh: _current_view(p, views, fresh)
+        )
     p.store._display(p.actor, saved["members"], "not_found")
-    revision, view = _current_view(p, views, saved)
+    refreshed = _current_view(p, views, saved)
+    revision, view = refreshed.revision, refreshed.projection
     if action == "resolve":
         return p.store.resolve(p.actor, ref, revision)
     if view is None:
@@ -570,16 +610,19 @@ def _lists(p: Projection) -> list[Payload]:
 
 
 def _starters(p: Projection) -> Payload:
+    known = {(r.folder, r.digest) for r in p.runs}
     with p.deps.store.read() as db:
         sessions = chat.sessions_of(db, p.actor)[:10]
         recent = [
             pin
             for session in sessions
-            for pin in p.deps.runner.readable_pins(db, session)
-            if pin.sourceKind in ("issuer", "selection") and pin.key in p.issuers
+            for pin in chat.pins(db, session.id)
+            if pin.sourceKind in ("issuer", "selection")
+            and pin.key in p.issuers
+            and (pin.run, pin.digest) in known
         ]
         explicit = next(
-            (keys for s in sessions if len(keys := _comparison_scope(p, db, s)) > 1), ()
+            (keys for s in sessions if len(keys := _comparison_scope(p, db, s, known)) > 1), ()
         )
     picks: dict[str, tuple[tuple[str, ...], Payload | None]] = {}
     if explicit:
@@ -611,11 +654,17 @@ def _recent_action(p: Projection, key: str) -> str:
     return "What changed?" if len(p.issuers[key].runs) > 1 else "Which evidence is missing?"
 
 
-def _comparison_scope(p: Projection, db: sqlite3.Connection, sess: chat.Session) -> tuple[str, ...]:
-    allowed = set(p.deps.runner.readable_pins(db, sess))
+def _comparison_scope(
+    p: Projection, db: sqlite3.Connection, sess: chat.Session, known: set[tuple[str, str]]
+) -> tuple[str, ...]:
     for message in reversed(chat.transcript(db, sess.id)):
         pins = message.pins
-        if pins and all(pin in allowed and pin.sourceKind == "selection" for pin in pins):
+        if pins and all(
+            pin.sourceKind == "selection"
+            and pin.key in p.issuers
+            and (pin.run, pin.digest) in known
+            for pin in pins
+        ):
             return tuple(dict.fromkeys(pin.key for pin in pins))
     return ()
 
@@ -674,6 +723,10 @@ def reply(
 ) -> http_base.Reply:
     if not iq_chat.may_open_iq(account):
         raise _error("forbidden")
+    if path == "/workspace-flags" and deps.host_private_dir is None:
+        return http_base.Reply(200, _flags_payload(False, False, False))
+    if path == "/starters" and deps.host_private_dir is None and AUTHORITY_ENV not in os.environ:
+        return http_base.Reply(200, {"starters": []})
     try:
         with _host(deps) as db:
             if path == "/workspace-flags":
@@ -731,6 +784,24 @@ def wire(body: Payload) -> turn_prepare.SelectionBinding:
     return turn_prepare.SelectionBinding(ref, version, starter)
 
 
+def _check_bound_view(p: Projection, source_id: str) -> None:
+    store = p.deps.screens
+    if store is None:
+        raise SelectionError("library_unavailable")
+    try:
+        with store._db() as db:
+            row = store._visible(db, p.actor, source_id)
+        if not store._may_see(row, p.actor):
+            raise SelectionError("not_found")
+        scope, _ = screens._selectors(json.loads(row["record"]))
+        if scope.get("kind") == "watchlist":
+            _view_list(p, scope["watchlistId"])
+    except (screens.Missing, screens.Forbidden):
+        raise SelectionError("not_found") from None
+    except (screens.AccessUnavailable, screens.ScreenError):
+        raise SelectionError("library_unavailable") from None
+
+
 def _bound_pins(
     p: Projection, binding: turn_prepare.SelectionBinding, *, admission: bool
 ) -> tuple[chat.Pin, ...]:
@@ -745,14 +816,7 @@ def _bound_pins(
         if original and "listId" in original:
             _view_list(p, original["listId"])
         if value["sourceKind"] == "view":
-            try:
-                with screens.Store(p.deps.tools.accounts)._db() as db:
-                    row = screens.Store._visible(db, p.actor, value["sourceId"])
-                    scope, _ = screens._selectors(json.loads(row["record"]))
-                    if scope.get("kind") == "watchlist":
-                        _view_list(p, scope["watchlistId"])
-            except screens.Missing:
-                raise SelectionError("not_found") from None
+            _check_bound_view(p, value["sourceId"])
         resolved = p.store._reply(p.actor, value, "ready", value["view"])
         if resolved["outcome"] == "needsIndependentSelection":
             raise http_base.Reply(409, resolved)

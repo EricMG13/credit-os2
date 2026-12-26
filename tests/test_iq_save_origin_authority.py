@@ -165,3 +165,89 @@ def test_hidden_desk_clear_requires_current_opaque_revision(tmp_path):
         ).fetchone()
         receipt = db.execute("SELECT operation_id FROM save_operations WHERE action='update'")
         assert [row[0] for row in receipt] == [json.loads(marker[0])["operationId"]]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["peer-3y-dm", "PEER__BASIS", "  dm - vs _ peer  ", "RV.Signal"],
+)
+def test_desk_fields_normalizes_separators_and_case(field):
+    assert watchlists.desk_fields({"field": field})
+
+
+def test_confirm_refuses_stale_authority_or_host_generation(save_case):
+    kind, send, database, _, plain = save_case
+    folder = database.parent.parent / "host"
+    op = send("POST", "/save-capability")[1]["createOperationId"]
+    _, saved = send("POST", body=plain | {"createOperationId": op})
+    journal = watchlists.SaveJournal(database.parent, kind)
+    store = (
+        screens.Store(database.parent)
+        if kind == "screens"
+        else watchlists.WatchlistStore(database.parent)
+    )
+    open_host_private(folder).close()
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(f"UPDATE {kind} SET restore_generation=99 WHERE id=?", (saved["id"],))
+    journal.confirm(store._write, folder, None, saved["id"], op)
+    with closing(sqlite3.connect(database)) as db:
+        assert (
+            db.execute(
+                f"SELECT pending_marker FROM {kind} WHERE id=?", (saved["id"],)
+            ).fetchone()[0]
+            is not None
+        )
+    with closing(open_host_private(folder)) as host, host:
+        assert (
+            host.execute("SELECT 1 FROM schema_meta WHERE key LIKE 'iq_save_binding:%'").fetchall()
+            == []
+        )
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute(f"UPDATE {kind} SET restore_generation=10 WHERE id=?", (saved["id"],))
+        host.execute("INSERT OR REPLACE INTO host_restore_state VALUES (1, 11, 'fixture')")
+    journal.confirm(store._write, folder, None, saved["id"], op)
+    with closing(sqlite3.connect(database)) as db:
+        assert (
+            db.execute(
+                f"SELECT pending_marker FROM {kind} WHERE id=?", (saved["id"],)
+            ).fetchone()[0]
+            is not None
+        )
+    with closing(open_host_private(folder)) as host:
+        assert (
+            host.execute("SELECT 1 FROM schema_meta WHERE key LIKE 'iq_save_binding:%'").fetchall()
+            == []
+        )
+
+
+def test_direct_update_returns_revision_token_and_clears_hidden_desk(tmp_path, monkeypatch):
+    account_files = tmp_path / "accounts"
+    account_files.mkdir(mode=0o700)
+    authority = tmp_path / "authority.json"
+    record = {"restore_generation": 4, "authority_revision": "r1", "revoked_grants": []}
+    authority.write_text(json.dumps(record | {"dated_at": "2026-01-01T00:00:00+00:00"}))
+    monkeypatch.setenv("CREDIT_OS_IQ_AUTHORITY", str(authority))
+    lists = watchlists.WatchlistStore(account_files)
+    store = _store(tmp_path, lists, _World())
+    made = _hidden_desk(store, lists)
+    done = store.update(
+        9,
+        admin=True,
+        screen_id=made["id"],
+        record={"deskDefault": False},
+        now=screen_routes._now(),
+        schema=2,
+        expected_revision=2,
+    )
+    assert done == {"id": made["id"], "deskDefault": False, "revision": 3}
+    visible = store.create(1, admin=False, record=V2, now=screen_routes._now(), schema=2)
+    updated = store.update(
+        1,
+        admin=False,
+        screen_id=visible["id"],
+        record=V2 | {"name": "Updated"},
+        now=screen_routes._now(),
+        schema=2,
+        expected_revision=1,
+    )
+    assert "revisionToken" in updated

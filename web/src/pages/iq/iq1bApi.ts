@@ -1,6 +1,7 @@
 import type { TurnBinding } from "./selectionAdapter";
 import type { SelectionNeedsIndependentReply } from "./selectionTypes";
 import { useEffect, useState } from "react";
+import { isNeedsIndependentReply } from "./api";
 import type { QueuedItemReply, QueueStateReply } from "./api";
 
 export type IqLabel = "public" | "private";
@@ -55,7 +56,11 @@ export class Iq1bError extends Error {
   }
 }
 
-async function call1b<T>(path: string, init?: RequestInit): Promise<T> {
+async function call1b<T>(
+  path: string,
+  init?: RequestInit,
+  acceptBody?: (status: number, body: unknown) => boolean,
+): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, { cache: "no-store", ...init });
@@ -63,7 +68,7 @@ async function call1b<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Iq1bError(0, "network", "The connection to the server failed.");
   }
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok || body === null) {
+  if ((!response.ok || body === null) && !acceptBody?.(response.status, body)) {
     const r = body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
     const err = typeof r.error === "string" ? r.error : "request_failed";
     const msg =
@@ -116,9 +121,10 @@ export const enqueueMessage = (
   sid: string,
   body: { text: string; topicIds?: string[]; acceptPrivate?: boolean } & TurnBinding,
 ) =>
-  send1b<{ item: QueuedItemReply; queue: QueueStateReply } | SelectionNeedsIndependentReply>(
+  call1b<{ item: QueuedItemReply; queue: QueueStateReply } | SelectionNeedsIndependentReply>(
     sess(sid, "queue"),
-    body,
+    { method: "POST", headers: JSON_CT, body: JSON.stringify(body) },
+    isNeedsIndependentReply,
   );
 export const cancelQueued = (sid: string, qid: number) =>
   call1b<QueueStateReply>(sess(sid, `queue/${encodeURIComponent(String(qid))}`), {

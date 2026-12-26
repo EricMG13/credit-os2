@@ -595,3 +595,81 @@ test("edits missing picker fields and retries a debounced issuer search", async 
     },
   ]);
 });
+
+test.each(["send", "queue"] as const)(
+  "opens BlankPicker on HTTP 409 needsIndependentSelection from %s",
+  async (mode) => {
+    const needsPicker = {
+      selectionRef: "needs-ref",
+      selectionVersion: 2,
+      outcome: "needsIndependentSelection",
+      pickerContext: { metric: "Leverage" },
+    };
+    const running = makeSession({
+      rev: 1,
+      capabilities: { queue: true, memory: true, fork: false },
+      messages: mode === "queue" ? [makeMessage({ draft: true, state: "streaming" })] : [],
+      queued: mode === "queue" ? { items: [], paused: false, pauseCause: null } : undefined,
+    });
+    const server = sessionServer(running);
+    mockFetch((url, init) => {
+      const path = urlOf(url);
+      if (path === messagePath && mode === "send") return jsonReply(needsPicker, 409);
+      if (path === `${sessionPath}/queue` && mode === "queue") return jsonReply(needsPicker, 409);
+      if (path.endsWith("/chooser")) return jsonReply({ entries: [] });
+      return server(url, init);
+    });
+    await mount(<IqChat flags={allowed} sessionId={TEST_SID} />);
+    await typeQuestion("Compare leverage");
+    await press(mode === "send" ? "Send" : "Queue");
+    const picker = await screen.findByRole("dialog", { name: "Choose an independent selection" });
+    expect(picker).toBeVisible();
+    expect(within(picker).getByText("Leverage")).toBeVisible();
+  },
+);
+
+test("hides Return for chooser-only selections and preserves workspace on Return 404", async () => {
+  let canReturn = false;
+  mockFetch((url) => {
+    const path = urlOf(url);
+    if (path.endsWith("/selections/resolve"))
+      return jsonReply({ ...changed, outcome: "ready", canReturn });
+    if (path.endsWith("/selections/return"))
+      return jsonReply({ error: "not_found", message: "Missing return view." }, 404);
+    return jsonReply(EMPTY);
+  });
+  const first = await mount(<IqChat flags={flags} selectionRef="opaque" />);
+  expect(await screen.findByText("North Credit")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Return" })).toBeNull();
+  first.unmount();
+
+  canReturn = true;
+  await mount(<IqChat flags={flags} selectionRef="saved-ref" />);
+  expect(await screen.findByText("North Credit")).toBeVisible();
+  await press("Return");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The library cannot be read right now.",
+  );
+  expect(screen.queryByRole("heading", { name: "Unavailable" })).toBeNull();
+  expect(screen.getByText("North Credit")).toBeVisible();
+});
+
+test("does not fetch starters when workspacePreview is false", async () => {
+  mockFetch(() => jsonReply(EMPTY));
+  await mount(<IqChat flags={{ ...flags, workspacePreview: false }} />);
+  await screen.findByRole("heading", { name: "What are you researching?" });
+  const starterCalls = vi
+    .mocked(fetch)
+    .mock.calls.filter(([url]) => urlOf(url).endsWith("/connected/iq/starters"));
+  expect(starterCalls).toEqual([]);
+});
+
+test("readOnly ResearchRoute renders without fetching workspace flags", async () => {
+  await ResearchRoute.ask();
+  mockFetch(() => jsonReply(EMPTY));
+  await mount(<ResearchRoute readOnly />);
+  await screen.findByRole("heading", { name: "What are you researching?" });
+  const calls = vi.mocked(fetch).mock.calls.map(([url]) => urlOf(url));
+  expect(calls.some((url) => url.endsWith("/connected/iq/workspace-flags"))).toBe(false);
+  expect(calls.some((url) => url.endsWith("/connected/iq/starters"))).toBe(false);
+});

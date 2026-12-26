@@ -28,9 +28,12 @@ class Authority:
 
 
 def read_authority(
-    *, clock: Callable[[], datetime] | None = None, outside: Iterable[Path] = ()
+    *,
+    clock: Callable[[], datetime] | None = None,
+    outside: Iterable[Path] = (),
+    authority_path: Path | None = None,
 ) -> Authority:
-    return _read(clock, outside)[2]
+    return _read(clock, outside, authority_path)[2]
 
 
 def _read(
@@ -64,9 +67,12 @@ def _grant(grant: object) -> tuple[int, str]:
     if not isinstance(grant, dict):
         raise TypeError
     actor, issuer = grant["actor_id"], grant["issuer_id"]
-    if type(actor) is not int or not isinstance(issuer, str) or not issuer:
+    if type(actor) is not int or not isinstance(issuer, str):
         raise ValueError
-    return actor, issuer.removeprefix("id:")
+    normalized = issuer.removeprefix("id:")
+    if not normalized:
+        raise ValueError
+    return actor, normalized
 
 
 def advance_generation(outside: Iterable[Path], *, authority_path: Path | None = None) -> Authority:

@@ -44,9 +44,10 @@ export function refusedPoll(
   try {
     const poll = JSON.parse(body) as Partial<TerminalRefusalPoll> | null;
     const id = poll?.id ?? messageId;
-    if (poll?.state === "refused" && typeof id === "number")
+    if (poll?.state === "refused" && typeof id === "number" && Number.isSafeInteger(id) && id > 0)
       return { id, state: "refused", message: COULD_NOT_SEND };
-  } catch {
+  } catch (error) {
+    console.warn("Ignoring malformed refusal event payload", error);
     return undefined;
   }
 }
@@ -66,11 +67,22 @@ export function refreshChangedSelection(reply: SelectionChangedReply) {
   });
 }
 
+const SAFE_SCREEN_ID = /^[a-zA-Z0-9_-]{1,64}$/u;
+
 export async function selectionReturnPath(selectionRef: string) {
   const { returnView } = await returnSelection({ selectionRef });
   const path = returnView.originatingRoute;
   if (!path.startsWith("/") || path.startsWith("//") || /[\\\s]/u.test(path))
     throw new Error(LIBRARY_UNAVAILABLE);
+  const { screenId } = returnView;
+  if (
+    typeof screenId === "string" &&
+    SAFE_SCREEN_ID.test(screenId) &&
+    !path.includes("?view=") &&
+    !path.includes("&view=")
+  ) {
+    return `${path}${path.includes("?") ? "&" : "?"}view=${encodeURIComponent(screenId)}`;
+  }
   return path;
 }
 

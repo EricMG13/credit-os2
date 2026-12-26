@@ -13,6 +13,7 @@ type Options = {
   watchlists: LibraryReply["watchlists"];
   readOnly: boolean;
   preview: boolean;
+  saveAuthority?: boolean;
 };
 type Intent = "pin" | "unpin";
 
@@ -41,22 +42,23 @@ const isConflict = (error: unknown) =>
 const isNotFound = (error: unknown) =>
   error instanceof CoverageHttpError && error.status === 404 && error.code === "not_found";
 
-async function reloadPins() {
-  const watchlists = await watchlistsApi.list();
-  if (watchlists === null) {
+async function reloadPins(saveAuthorityRef: { current: boolean }) {
+  const collection = await watchlistsApi.listCollection();
+  if (collection === null) {
     throw new CoverageHttpError(404, "not_available", UNAVAILABLE_ERROR);
   }
-  return findPinnedWatchlists(watchlists);
+  saveAuthorityRef.current = collection.saveAuthority;
+  return findPinnedWatchlists(collection.items);
 }
 
-function buildWatchlistBody(items: string[], primary?: PinList) {
+function buildWatchlistBody(items: string[], primary?: PinList, saveAuthority = false) {
   if (items.length > 2000) throw new PinRuleError("Watchlists hold at most 2,000 items.");
   if (items.some((item) => Array.from(item).length > 120)) {
     throw new PinRuleError("Each item must be at most 120 characters.");
   }
   const body = watchlistBody(
     { name: NAME, kind: "issuers", items, shared: false },
-    primary?.revisionToken,
+    saveAuthority ? primary?.revisionToken : primary?.revision,
   );
   if (new TextEncoder().encode(body).byteLength > 65_536) {
     throw new PinRuleError(
@@ -72,17 +74,21 @@ async function savePins(
   intent: Intent,
   showOptimistic: (items: string[]) => void,
   capability: ReturnType<typeof useSaveCapability>,
+  saveAuthority: boolean,
 ) {
   const [primary] = matches;
   const items = orderedKeys(matches).filter((item) => item !== key);
   if (intent === "pin") items.unshift(key);
   if (!primary && items.length === 0) return null;
-  if (primary && primary.revisionToken === undefined) {
+  if (
+    primary &&
+    (saveAuthority ? primary.revisionToken === undefined : primary.revision === undefined)
+  ) {
     throw new Error("Watchlist revision could not be read.");
   }
-  const body = buildWatchlistBody(items, primary);
+  const body = buildWatchlistBody(items, primary, saveAuthority);
   showOptimistic(items);
-  const op = primary ? undefined : await capability.get();
+  const op = !primary && saveAuthority ? await capability.get() : undefined;
   return watchlistsApi.save(body, primary?.id, op);
 }
 
@@ -117,10 +123,11 @@ function collectAdditions(currentPrimary: PinList, extras: PinList[], before: Pi
 async function reconcileDuplicates(
   written: PinList,
   before: PinList[],
+  saveAuthorityRef: { current: boolean },
 ): Promise<{ saved: PinList[]; error: string | null }> {
   let latest: PinList[];
   try {
-    latest = await reloadPins();
+    latest = await reloadPins(saveAuthorityRef);
   } catch {
     // Primary write succeeded; preserve it and report cleanup error without deleting duplicates.
     return { saved: [written], error: DUPLICATE_ERROR };
@@ -134,7 +141,11 @@ async function reconcileDuplicates(
   let targetPrimary = currentPrimary;
   if (additions.length > 0) {
     try {
-      const body = buildWatchlistBody([...currentPrimary.items, ...additions], currentPrimary);
+      const body = buildWatchlistBody(
+        [...currentPrimary.items, ...additions],
+        currentPrimary,
+        saveAuthorityRef.current,
+      );
       targetPrimary = await watchlistsApi.save(body, currentPrimary.id);
     } catch {
       // Abort DELETEs if concurrent additions could not be merged into the primary list.
@@ -170,8 +181,9 @@ type WriteState = {
   error: string | null;
 };
 
-export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
+export function usePinnedIssuers({ watchlists, readOnly, preview, saveAuthority }: Options) {
   const capability = useSaveCapability("watchlists");
+  const saveAuthorityRef = useRef(Boolean(saveAuthority));
   const hydrated = useMemo(() => findPinnedWatchlists(watchlists), [watchlists]);
   const [prevWatchlists, setPrevWatchlists] = useState(watchlists);
   const [state, setState] = useState<WriteState>({ status: "idle", error: null });
@@ -195,6 +207,11 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
       current.current = state;
     }
   }, [state]);
+  useLayoutEffect(() => {
+    if (current.current.status !== "pending") {
+      saveAuthorityRef.current = Boolean(saveAuthority);
+    }
+  }, [saveAuthority, watchlists]);
   const update = useCallback((patch: Partial<WriteState>) => {
     const prev = current.current;
     const next = { ...prev, ...patch };
@@ -242,29 +259,48 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
       };
       try {
         const [initialPrimary] = matches;
-        if (intent === "pin" && capability.started()) matches = [];
-        else if (!initialPrimary || initialPrimary.revisionToken === undefined) {
+        if (intent === "pin" && saveAuthorityRef.current && capability.started()) matches = [];
+        else if (
+          !initialPrimary ||
+          (saveAuthorityRef.current
+            ? initialPrimary.revisionToken === undefined
+            : initialPrimary.revision === undefined)
+        ) {
           if (intent === "pin") {
             if (Array.from(key).length > 120) {
               throw new PinRuleError("Each item must be at most 120 characters.");
             }
             if (!initialPrimary) showOptimistic([key]);
           }
-          matches = await reloadPins();
+          matches = await reloadPins(saveAuthorityRef);
           update({ saved: matches });
         }
         let written: PinList | null;
         try {
-          written = await savePins(matches, key, intent, showOptimistic, capability);
+          written = await savePins(
+            matches,
+            key,
+            intent,
+            showOptimistic,
+            capability,
+            saveAuthorityRef.current,
+          );
         } catch (error) {
           if (!isConflict(error) && !isNotFound(error)) throw error;
-          matches = await reloadPins();
+          matches = await reloadPins(saveAuthorityRef);
           update({ saved: matches, optimistic: undefined });
-          written = await savePins(matches, key, intent, showOptimistic, capability);
+          written = await savePins(
+            matches,
+            key,
+            intent,
+            showOptimistic,
+            capability,
+            saveAuthorityRef.current,
+          );
         }
-        if (written) capability.clear();
+        if (written && saveAuthorityRef.current) capability.clear();
         if (written && matches.length > 1) {
-          const reconciled = await reconcileDuplicates(written, matches);
+          const reconciled = await reconcileDuplicates(written, matches, saveAuthorityRef);
           update({
             saved: reconciled.saved,
             optimistic: undefined,
@@ -281,7 +317,7 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
         }
         return true;
       } catch (error) {
-        if (isConflict(error)) capability.clear();
+        if (isConflict(error) && saveAuthorityRef.current) capability.clear();
         const unavailable =
           error instanceof CoverageHttpError &&
           (error.status === 401 || (error.status === 404 && error.code !== "not_found"));

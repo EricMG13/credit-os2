@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import SplitResult
 
@@ -22,12 +24,18 @@ from deploy_workflow.accounts.watchlists import (
     WatchlistError,
     WatchlistStore,
 )
-from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
+from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
+    AuthorityUnavailableError,
+)
 
 PREFIX = "/connected/watchlists"
 ITEM = re.compile(r"/connected/watchlists/([0-9A-Za-z]{1,64})")
 MAX_BODY = 64 * 1024
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+_LEGACY_SAVE_CREATE_KEYS = frozenset(
+    {"createOperationId", "copiedFromId", "copiedFromRevisionToken", "displayedView"}
+)
 
 
 def is_watchlist_path(path: str) -> bool:
@@ -89,7 +97,9 @@ def _collection_reply(
 ) -> http_base.Reply:
     if handler.command == "GET":
         revision, items = _guard(lambda: store.snapshot_for(account, max_bytes=MAX_RESPONSE_BYTES))
-        payload = {"watchlists": items, "revision": revision}
+        payload: dict[str, Any] = {"watchlists": items, "revision": revision}
+        if AUTHORITY_ENV in os.environ:
+            payload["saveAuthority"] = True
         encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         if len(encoded) > MAX_RESPONSE_BYTES:
             raise _error(413, "response_too_large", RESPONSE_LIMIT_MESSAGE)
@@ -99,9 +109,12 @@ def _collection_reply(
         body = _read_json(handler)
         if not isinstance(body, dict):
             raise _error(400, "invalid_watchlist", "Send a JSON object.")
-        payload, save = _guard(lambda: SaveInput.split(body, create=True))
-        created = _guard(lambda: store.create(account, payload, now=_now(), save=save))
-        _confirm_save(handler, store, created["id"], save.operation)
+        if AUTHORITY_ENV in os.environ or _LEGACY_SAVE_CREATE_KEYS & body.keys():
+            payload, save = _guard(lambda: SaveInput.split(body, create=True))
+            created = _guard(lambda: store.create(account, payload, now=_now(), save=save))
+            _confirm_save(handler, store, created["id"], save.operation)
+            return http_base.Reply(201, created)
+        created = _guard(lambda: store.create(account, body, now=_now(), save=None))
         return http_base.Reply(201, created)
     raise _method_not_allowed("GET, POST")
 
@@ -112,18 +125,31 @@ def _update(
     body = _read_json(handler)
     if not isinstance(body, dict):
         raise _error(400, "invalid_watchlist", "Send a JSON object.")
-    payload, save = _guard(lambda: SaveInput.split(body, create=False))
+    if AUTHORITY_ENV in os.environ or "expectedSourceRevision" in body:
+        payload, save = _guard(lambda: SaveInput.split(body, create=False))
+        updated = _guard(
+            lambda: store.update(account, raw_id, payload, expected_revision=save, now=_now())
+        )
+        _confirm_save(handler, store, raw_id, save.operation)
+        return http_base.Reply(200, updated)
+    if type(expected_revision := body.get("revision")) is not int:
+        raise _error(400, "invalid_watchlist", "Expected revision must be an integer.")
+    payload = {key: value for key, value in body.items() if key != "revision"}
     updated = _guard(
-        lambda: store.update(account, raw_id, payload, expected_revision=save, now=_now())
+        lambda: store.update(
+            account, raw_id, payload, expected_revision=expected_revision, now=_now()
+        )
     )
-    _confirm_save(handler, store, raw_id, save.operation)
     return http_base.Reply(200, updated)
 
 
 def _confirm_save(handler: http_base.Handler, store: WatchlistStore, key: str, op: str) -> None:
-    folder = getattr(getattr(handler, "_routes", None), "host_private_dir", None)
+    routes = getattr(handler, "_routes", None)
+    folder = getattr(routes, "host_private_dir", None)
     root = getattr(getattr(handler, "_layout", None), "root", None)
-    store._saves.confirm(store._write, folder, root, key, op)
+    catalog = getattr(routes, "shared_catalog_dir", None)
+    outside = (catalog,) if isinstance(catalog, Path) else ()
+    store._saves.confirm(store._write, folder, root, key, op, outside=outside)
 
 
 def _item_reply(

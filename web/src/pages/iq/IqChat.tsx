@@ -937,7 +937,10 @@ export function IqChat({
     setPickerOpen(reply.outcome === "needsIndependentSelection");
   }
 
-  async function actOnSelection(action: () => Promise<SelectionOutcomeReply | string>) {
+  async function actOnSelection(
+    action: () => Promise<SelectionOutcomeReply | string>,
+    keepOnMissing = false,
+  ) {
     if (selectionRequest.current) return;
     selectionRequest.current = selectionScope;
     setSelectionAction({ scope: selectionScope, error: "" });
@@ -949,7 +952,7 @@ export function IqChat({
       else applySelection(reply);
     } catch (error: unknown) {
       if (selectionRequest.current !== selectionScope) return;
-      if (isFailure(error) && error.status === 404) {
+      if (isFailure(error) && error.status === 404 && !keepOnMissing) {
         setReplacement({ route: selectionRef, reply: null });
       } else {
         setSelectionAction({
@@ -1895,6 +1898,7 @@ export function IqChat({
         >
           <Suspense fallback={<Skeleton lines={3} />}>
             <AskModeChunk.Loaded
+              loadStarters={Boolean(workspace)}
               onSelectStarter={(item) => void setStartingPoint(item)}
               onAsk={workspace ? focusQuestion : undefined}
               onNote={
@@ -2067,38 +2071,42 @@ export function IqChat({
                 <p>{selectionDetails(selection.summary)}</p>
               </>
             )}
-            <fieldset disabled={selectionBusy} className="flex flex-wrap gap-2">
-              {selection.outcome === "changed" && (
-                <>
-                  <span role="status" className="self-center">
-                    This changed elsewhere.
-                  </span>
+            {(selection.outcome === "changed" || selection.canReturn !== false) && (
+              <fieldset disabled={selectionBusy} className="flex flex-wrap gap-2">
+                {selection.outcome === "changed" && (
+                  <>
+                    <span role="status" className="self-center">
+                      This changed elsewhere.
+                    </span>
+                    <SelectionButton
+                      aria-pressed={selection === usePinned}
+                      onClick={() => {
+                        setUsePinned(selection);
+                      }}
+                    >
+                      Use pinned
+                    </SelectionButton>
+                    <SelectionButton
+                      disabled={!selectionWritesEnabled || !selection.refreshOperationId}
+                      onClick={() => {
+                        void actOnSelection(() => refreshChangedSelection(selection));
+                      }}
+                    >
+                      Refresh
+                    </SelectionButton>
+                  </>
+                )}
+                {selection.canReturn !== false && (
                   <SelectionButton
-                    aria-pressed={selection === usePinned}
                     onClick={() => {
-                      setUsePinned(selection);
+                      void actOnSelection(() => selectionReturnPath(selection.selectionRef), true);
                     }}
                   >
-                    Use pinned
+                    Return
                   </SelectionButton>
-                  <SelectionButton
-                    disabled={!selectionWritesEnabled || !selection.refreshOperationId}
-                    onClick={() => {
-                      void actOnSelection(() => refreshChangedSelection(selection));
-                    }}
-                  >
-                    Refresh
-                  </SelectionButton>
-                </>
-              )}
-              <SelectionButton
-                onClick={() => {
-                  void actOnSelection(() => selectionReturnPath(selection.selectionRef));
-                }}
-              >
-                Return
-              </SelectionButton>
-            </fieldset>
+                )}
+              </fieldset>
+            )}
           </section>
         )}
         {starter && (

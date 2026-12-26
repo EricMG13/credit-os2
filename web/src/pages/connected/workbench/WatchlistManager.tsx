@@ -35,9 +35,11 @@ export function WatchlistManager({
   displayedView?: object;
 }) {
   const itemsId = useId();
-  const { value, error } = useResource(watchlistsApi.list);
+  const { value, error } = useResource(watchlistsApi.listCollection);
   const [updated, setUpdated] = useState<SaveWatchlist[] | null>();
-  const items = updated === undefined ? value : updated;
+  const [reloadedAuthority, setReloadedAuthority] = useState<boolean>();
+  const items = updated === undefined ? (value === null ? null : value?.items) : updated;
+  const saveAuthority = reloadedAuthority ?? value?.saveAuthority ?? false;
   useEffect(() => {
     if (items !== undefined) onWatchlists(items ?? []);
   }, [items, onWatchlists]);
@@ -75,16 +77,18 @@ export function WatchlistManager({
   const name = draft.name.trim();
   const own = (item: Watchlist) => account?.id === item.ownerId;
   const fields = { name, kind, items: parsed, shared };
-  const body = watchlistBody(
-    {
-      ...fields,
-      deskDefault: canDesk ? desk : undefined,
-      copiedFromId: source?.id,
-      copiedFromRevisionToken: source?.revisionToken,
-    },
-    target?.revisionToken,
-    displayedView,
-  );
+  const baseFields = canDesk ? { ...fields, deskDefault: desk } : fields;
+  const body = saveAuthority
+    ? watchlistBody(
+        {
+          ...baseFields,
+          copiedFromId: source?.id,
+          copiedFromRevisionToken: source?.revisionToken,
+        },
+        target?.revisionToken,
+        displayedView,
+      )
+    : watchlistBody(baseFields, target?.revision);
   const itemError =
     parsed.length > 2000
       ? "Watchlists hold at most 2,000 items."
@@ -103,7 +107,7 @@ export function WatchlistManager({
       const flags = copy ? { shared: false, desk: false } : { shared, desk };
       setDraft({ name, kind, text: items.join("\n"), ...flags });
     } else setDraft(EMPTY);
-    if (copy) {
+    if (copy && saveAuthority) {
       capability.clear();
       void capability.get();
     }
@@ -115,9 +119,9 @@ export function WatchlistManager({
         setIssue(new Error(SIZE_ERROR));
         return;
       }
-      const op = current ? undefined : await capability.get();
+      const op = !current && saveAuthority ? await capability.get() : undefined;
       const saved = await watchlistsApi.save(request, current?.id, op);
-      if (!current) capability.clear();
+      if (!current && saveAuthority) capability.clear();
       setUpdated(
         current ? items.map((item) => (item.id === saved.id ? saved : item)) : [...items, saved],
       );
@@ -133,17 +137,18 @@ export function WatchlistManager({
   };
   const reload = () =>
     void run(async () => {
-      const latest = await watchlistsApi.list();
+      const collection = await watchlistsApi.listCollection();
       capability.clear();
-      setUpdated(latest);
-      edit(latest?.find((item) => item.id === target?.id));
+      setSaveAuthority(collection?.saveAuthority ?? false);
+      setUpdated(collection ? collection.items : null);
+      edit(collection?.items.find((item) => item.id === target?.id));
     });
 
   const toggleDesk = (item: SaveWatchlist) => {
-    const { name, kind, items, shared, deskDefault, revisionToken } = item;
+    const { name, kind, items, shared, deskDefault, revision, revisionToken } = item;
     const request = watchlistBody(
       { name, kind, items, shared, deskDefault: !deskDefault },
-      revisionToken,
+      saveAuthority ? revisionToken : revision,
     );
     write(request, item);
   };
@@ -151,7 +156,7 @@ export function WatchlistManager({
   return (
     <DialogTrigger
       onOpenChange={(open) => {
-        if (open && !target) void capability.get();
+        if (open && !target && saveAuthority) void capability.get();
         if (!open) setConfirming(undefined);
       }}
     >
@@ -184,7 +189,9 @@ export function WatchlistManager({
                       : shared && viewBadge("Shared", "gray")}
                     {viewBadge(`${String(item.items.length)} ${kind}`, "gray")}
                     {owner && rowAction("Edit", busy, edit.bind(null, item))}
-                    {item.revisionToken && rowAction("Copy", busy, edit.bind(null, item, true))}
+                    {saveAuthority &&
+                      item.revisionToken &&
+                      rowAction("Copy", busy, edit.bind(null, item, true))}
                     {owner && (
                       <DeleteControl
                         name={name}

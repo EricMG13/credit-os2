@@ -140,7 +140,10 @@ async def _prepare(deps: iq_chat.Deps, candidate: _Candidate) -> _SendArgs | str
         return owner
     found = candidate.session
     try:
-        holds.require_admitted_model(found.model)
+        if deps.luna_only:
+            holds.require_admitted_model(found.model)
+        else:
+            holds._require_model(found.model)
     except holds.ModelUnavailable:
         return "model_unavailable"
     try:

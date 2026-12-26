@@ -217,15 +217,22 @@ def parse_iq_expiry(value: str) -> datetime | None:
     return expiry if expiry.utcoffset() == timedelta(0) else None
 
 
+_PURGE_IQ_SQL: Final = (
+    ("DELETE FROM iq_selections WHERE iq_expired(expires_at, ?)", 0),
+    ("DELETE FROM iq_selection_receipts WHERE iq_expired(expires_at, ?)", 30),
+    ("DELETE FROM iq_operation_capabilities WHERE iq_expired(expires_at, ?)", 0),
+    ("DELETE FROM iq_starter_handles WHERE iq_expired(expires_at, ?)", 0),
+)
+
+
 def purge_iq_retention(db: sqlite3.Connection, now: datetime) -> None:
     def expired(value: str, days: int) -> bool:
         expiry = parse_iq_expiry(value)
         return expiry is None or expiry <= now - timedelta(days=days)
 
     db.create_function("iq_expired", 2, expired, deterministic=True)
-    for table in ("selections", "selection_receipts", "operation_capabilities", "starter_handles"):
-        days = 30 if table == "selection_receipts" else 0
-        db.execute(f"DELETE FROM iq_{table} WHERE iq_expired(expires_at, ?)", (days,))
+    for sql, days in _PURGE_IQ_SQL:
+        db.execute(sql, (days,))
 
 
 def iq_workspace_flags(db: sqlite3.Connection, actor: int) -> tuple[bool, bool, bool]:

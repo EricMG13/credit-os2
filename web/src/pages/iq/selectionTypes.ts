@@ -33,12 +33,12 @@ export interface PickerContext {
   currency?: string;
   termsDescription?: string;
 }
-export interface SelectionMember {
+interface SelectionMember {
   issuerId: string;
   displayName: string;
   instrumentIds: readonly string[];
 }
-export interface SelectionSummary {
+interface SelectionSummary {
   subjectIssuerId: string;
   members: readonly SelectionMember[];
   metric: string;
@@ -51,7 +51,7 @@ export interface SelectionSummary {
   currency?: string;
   termsDescription?: string;
 }
-export interface ReturnContextInput {
+interface ReturnContextInput {
   originatingRoute: string;
   focusColumn?: string;
   focusTarget?: { role: string; rowId: string };
@@ -74,13 +74,14 @@ export interface SelectionCreateRequest {
   returnContext?: ReturnContextInput;
   continuesRef?: string;
 }
-export interface SelectionReadyReply {
+interface SelectionReadyReply {
   selectionRef: string;
   selectionVersion: number;
   outcome: "ready";
   summary: SelectionSummary;
   viewRevisionRef?: string;
   refreshOperationId?: string;
+  canReturn?: boolean;
 }
 export interface SelectionChangedReply {
   selectionRef: string;
@@ -90,18 +91,17 @@ export interface SelectionChangedReply {
   offers: readonly ["usePinned", "refresh", "return"];
   viewRevisionRef: string;
   refreshOperationId?: string;
+  canReturn?: boolean;
 }
 export interface SelectionNeedsIndependentReply {
   selectionRef: string;
   selectionVersion: number;
   outcome: "needsIndependentSelection";
   pickerContext?: PickerContext;
+  canReturn?: boolean;
 }
 export type SelectionOutcomeReply =
   SelectionReadyReply | SelectionChangedReply | SelectionNeedsIndependentReply;
-export interface SelectionResolveRequest {
-  selectionRef: string;
-}
 export interface SelectionRefreshRequest {
   operationId: string;
   selectionRef: string;
@@ -111,7 +111,7 @@ export interface SelectionRefreshRequest {
 export interface SelectionReturnRequest {
   selectionRef: string;
 }
-export interface ReturnViewProjection {
+interface ReturnViewProjection {
   originatingRoute: string;
   screenId?: string;
   listId?: string;
@@ -135,7 +135,7 @@ export interface SelectionChooserRequest {
   query: string;
   chooserRef?: string;
 }
-export interface SelectionChooserEntry {
+interface SelectionChooserEntry {
   issuerId: string;
   displayName: string;
   distinguisher?: string;

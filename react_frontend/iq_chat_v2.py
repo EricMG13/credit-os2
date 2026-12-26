@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sqlite3
 from collections import Counter
@@ -37,6 +38,7 @@ from deploy_workflow.iq import (
     runner,
     sec_fetch,
     spend,
+    topic_keys,
     view_first,
     web_search,
 )
@@ -47,6 +49,7 @@ from deploy_workflow.research import weblookup
 from deploy_workflow.run_start import public_sources
 from deploy_workflow.storage_core import host_private
 from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
     AuthorityUnavailableError,
     read_authority,
 )
@@ -385,16 +388,46 @@ def _qhit(q: str, *vals: object) -> bool:
     return not q or any(q in str(v).casefold() for v in vals if v)
 
 
+def _topic_sources(
+    deps: Deps, acct: Account, runs: Any, pub: iq_topics.Publication
+) -> tuple[dict[str, inputs.Issuer], list[dict[str, Any]], iq_topics.Membership | None]:
+    if AUTHORITY_ENV in os.environ:
+        try:
+            auth = read_authority(outside=iq_tools.authority_outside(deps.tools))
+            groups = iq_topics.entitled_issuers(runs, acct.id, auth)
+            lists = iq_tools.neutral_lists(deps.tools, acct.id, runs)
+        except AuthorityUnavailableError:
+            raise _e("library_unavailable") from None
+        return groups, lists, None
+    groups = inputs.issuers(runs)
+    mem = iq_topics.members(groups, deps.desk, pub, deps.signal_root)
+    return groups, iq_tools._active_watchlists(deps.tools, acct.id) or [], mem
+
+
+def _taxonomy_sections(q: str, mem: iq_topics.Membership | None) -> dict[str, Any]:
+    if mem is None:
+        return {k: {"status": "unavailable", "items": []} for k in ("sectors", "industries")}
+    cat = mem.catalogue
+    sections: dict[str, Any] = {}
+    groups_by_kind = (
+        ("sectors", "sector", cat.sectors),
+        ("industries", "industry", cat.industries),
+    )
+    for ok, kd, ns in groups_by_kind:
+        its = [
+            {"key": k, "name": n, "count": len(mem.by_topic.get(k, ()))}
+            for n in sorted(ns, key=str.casefold)
+            if _qhit(q, n) and (k := topic_keys.key_for(kd, n))
+        ]
+        sections[ok] = {"status": mem.status, "items": its}
+    return sections
+
+
 def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
     if (lib := iq._library(deps.tools.layout)).status != "ready":
         raise _e("library_unavailable")
     pub = cast("iq_topics.Publication", iq_chat.read_publication(deps.tools.layout))
-    try:
-        auth = read_authority(outside=(deps.tools.accounts, deps.tools.layout.root))
-        groups = iq_topics.entitled_issuers(lib.runs, acct.id, auth)
-        lists = iq_tools.neutral_lists(deps.tools, acct.id, lib.runs)
-    except AuthorityUnavailableError:
-        raise _e("library_unavailable") from None
+    groups, lists, mem = _topic_sources(deps, acct, lib.runs, pub)
     latest = inputs.latest_runs(lib.runs)
     q = parse_qs(url.query, keep_blank_values=True).get("q", [""])[0].strip().casefold()
     bf = {r.folder: r for r in lib.runs}
@@ -409,16 +442,18 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
         for k, i in sorted(groups.items(), key=lambda x: (x[1].name.casefold(), x[0]))
     ] + [_irow(f"name:{i.name}", i.name, None, (None, i.aliases)) for i in unlinked]
     iss = [x for x in rows if _qhit(q, x["name"], x["key"], x["ticker"], *x["aliases"])]
-    wl: list[dict[str, Any]] = []
-    for w in lists:
-        if _qhit(q, w["name"]):
-            row = {"key": f"watchlist:{w['id']}", "name": w["name"], "kind": w["kind"]}
-            wl.append(row | {"count": len(w["items"])})
+    wl = [
+        {
+            "key": f"watchlist:{w['id']}",
+            "name": w["name"],
+            "kind": w["kind"],
+            "count": len(w["items"]),
+        }
+        for w in lists
+        if _qhit(q, w["name"])
+    ]
     mk = {"available": False, "reason": "market_topics_disabled", "items": []}
-    out: dict[str, Any] = {"issuers": iss, "watchlists": wl, "markets": mk}
-    for key in ("sectors", "industries"):
-        out[key] = {"status": "unavailable", "items": []}
-    return _r(200, out)
+    return _r(200, {"issuers": iss, "watchlists": wl, "markets": mk, **_taxonomy_sections(q, mem)})
 
 
 def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
@@ -466,7 +501,7 @@ def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_b
 
 
 def _spec(db: sqlite3.Connection, d: Deps, aid: int, mod: str, b: dict[str, Any]) -> cp.ChainSpec:
-    holds.require_admitted_model(mod)
+    iq_chat._require_model(d, mod)
     if (md := _str(b, "mode", lim=20)) not in {"auto", "guided", "grill"}:
         raise _e("invalid_request")
     m, sp = spend.month_of(d.clock()), d.spend
@@ -540,7 +575,10 @@ def _topic_label(d: Deps, account: Account, chain: cp.Chain) -> str | None:
     if kind in ("name", "industry", "sector"):
         return name
     if kind == "watchlist":
-        return "Selected watchlist"
+        if AUTHORITY_ENV in os.environ:
+            return "Selected watchlist"
+        lists = iq_tools._active_watchlists(d.tools, account.id) or ()
+        return next((str(w["name"]) for w in lists if w["id"] == name), "Selected watchlist")
     group = inputs.issuers(iq._library(d.tools.layout).runs).get(key)
     return group.name if group else "Selected issuer"
 
@@ -627,7 +665,7 @@ def _post_continue(
                 raise LookupError("Not found.")
             if cur.rev != rev:
                 raise cp.ChainRevisionConflict(cur.rev)
-            holds.require_admitted_model(chat.session(db, sid).model)
+            iq_chat._require_model(d, chat.session(db, sid).model)
             if (
                 paused
                 and sp is not None

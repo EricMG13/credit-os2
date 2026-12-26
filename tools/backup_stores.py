@@ -15,6 +15,7 @@ import stat
 import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
     AuthorityUnavailableError,
     advance_generation,
+    read_authority,
 )
 from deploy_workflow.storage_core.host_private import (
     IQ_SELECTION_TABLES,
@@ -46,7 +48,16 @@ _SIDECARS = ("-journal", "-wal", "-shm")
 _MANIFEST = "manifest.json"
 _EDITIONS = "editions"
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
+_MAX_RESTORE_GENERATION = 2**63 - 1
 _RestoreAuthority = tuple[Path | None, bool]
+_IQ_STATE_TABLE_SQL: dict[str, str] = {
+    "iq_selections": "SELECT 1 FROM iq_selections LIMIT 1",
+    "iq_selection_versions": "SELECT 1 FROM iq_selection_versions LIMIT 1",
+    "iq_selection_receipts": "SELECT 1 FROM iq_selection_receipts LIMIT 1",
+    "iq_operation_capabilities": "SELECT 1 FROM iq_operation_capabilities LIMIT 1",
+    "iq_starter_handles": "SELECT 1 FROM iq_starter_handles LIMIT 1",
+    "host_restore_state": "SELECT 1 FROM host_restore_state LIMIT 1",
+}
 
 
 def _shared_roots(files: Mapping[str, Path]) -> set[Path]:
@@ -387,8 +398,15 @@ def _host_private_has_iq_selection_state(path: Path) -> bool:
         sql = "SELECT value_json FROM adm_settings WHERE key='iq_selection_writes_enabled'"
         if "adm_settings" in tables and db.execute(sql).fetchone() == ("true",):
             return True
+        if (
+            "schema_meta" in tables
+            and db.execute(
+                "SELECT 1 FROM schema_meta WHERE key LIKE 'iq_save_binding:%' LIMIT 1"
+            ).fetchone()
+        ):
+            return True
         relevant = tables & IQ_SELECTION_TABLES
-        return any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in relevant)
+        return any(db.execute(_IQ_STATE_TABLE_SQL[table]).fetchone() for table in relevant)
 
 
 def _reconcile(
@@ -415,7 +433,13 @@ def _reconcile(
         outside = {path.parent for path in paths.values()}
         if destination is not None:
             outside.add(destination)
-        reconcile(paths, advance_generation(outside, authority_path=authority_path), restoring=True)
+        current = read_authority(outside=outside, authority_path=authority_path)
+        if current.generation == _MAX_RESTORE_GENERATION:
+            raise AuthorityUnavailableError("The library cannot be read right now.")
+        reconcile(paths, replace(current, generation=current.generation + 1), restoring=True)
+        advanced = advance_generation(outside, authority_path=authority_path)
+        if advanced.generation != current.generation + 1:
+            reconcile(paths, advanced, restoring=True)
     else:
         reconcile(paths)
 

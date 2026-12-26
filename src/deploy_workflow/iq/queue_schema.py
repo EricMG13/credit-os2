@@ -140,7 +140,50 @@ _REFUSAL_GUARD = _GUARD.replace(
     "id = OLD.message_id AND state = 'refused'",
     "id = OLD.message_id AND state = 'failed' AND cause = 'selection_refused'",
 )
-_SQL = _QUEUE.rstrip(";").replace("'", "''")
+_V1_REWRITE_SQL: Final = (
+    "UPDATE sqlite_schema SET sql = 'CREATE TABLE queued_messages (\n"
+    "    id INTEGER PRIMARY KEY NOT NULL,\n"
+    "    session_id TEXT NOT NULL REFERENCES sessions(id) CHECK (\n"
+    "        typeof(session_id) = ''text'' AND length(session_id) = 32\n"
+    "        AND session_id NOT GLOB ''*[^0-9a-f]*'' AND instr(session_id, char(0)) = 0\n"
+    "    ),\n"
+    "    owner_id INTEGER NOT NULL CHECK (typeof(owner_id) = ''integer'' AND owner_id > 0),\n"
+    "    position INTEGER NOT NULL CHECK (typeof(position) = ''integer'' AND position > 0),\n"
+    "    body TEXT NOT NULL CHECK (\n"
+    "        typeof(body) = ''text'' AND (length(body) BETWEEN 1 AND 32000"
+    " OR (body = '''' AND purged_at IS NOT NULL))\n"
+    "        AND instr(body, char(0)) = 0\n"
+    "    ),\n"
+    "    topic_ids TEXT NOT NULL CHECK (\n"
+    "        typeof(topic_ids) = ''text'' AND instr(topic_ids, char(0)) = 0\n"
+    "        AND json_valid(topic_ids) AND json_type(topic_ids) = ''array''\n"
+    "    ),\n"
+    "    accept_private INTEGER NOT NULL CHECK (\n"
+    "        typeof(accept_private) = ''integer'' AND accept_private IN (0, 1)\n"
+    "    ),\n"
+    "    state TEXT NOT NULL CHECK (state IN (''queued'', ''dispatched'', ''refused'',"
+    " ''cancelled'')),\n"
+    "    message_id INTEGER REFERENCES messages(id) CHECK (\n"
+    "        message_id IS NULL OR (typeof(message_id) = ''integer'' AND message_id > 0)\n"
+    "    ),\n"
+    "    error_code TEXT CHECK (\n"
+    "        (state = ''refused'' AND typeof(error_code) = ''text''\n"
+    "            AND length(error_code) BETWEEN 1 AND 64 AND instr(error_code, char(0)) = 0)\n"
+    "        OR (state <> ''refused'' AND error_code IS NULL)\n"
+    "    ),\n"
+    "    created_at TEXT NOT NULL,\n"
+    "    updated_at TEXT NOT NULL,\n"
+    "    purged_at TEXT,\n"
+    "    binding TEXT,\n"
+    "    UNIQUE (session_id, position),\n"
+    "    CHECK (\n"
+    "        (state = ''queued'' AND message_id IS NULL)\n"
+    "        OR (state = ''dispatched'' AND message_id IS NOT NULL)\n"
+    "        OR (state = ''cancelled'' AND message_id IS NULL)\n"
+    "        OR state = ''refused''\n"
+    "    )\n"
+    ")' WHERE name = 'queued_messages'"
+)
 FAMILY: Final[install.Family] = install.Family(name="iq1bqueue", version=1, ddl=DDL)
 ACTIVE_FAMILY: Final[install.Family] = install.Family(
     name="iq1bqueue",
@@ -152,7 +195,7 @@ ACTIVE_FAMILY: Final[install.Family] = install.Family(
             DDL,
             (
                 "PRAGMA writable_schema = ON",
-                f"UPDATE sqlite_schema SET sql = '{_SQL}' WHERE name = 'queued_messages'",
+                _V1_REWRITE_SQL,
                 "PRAGMA writable_schema = RESET",
                 "DROP TRIGGER queued_messages_guard_update",
                 _REFUSAL_GUARD,
