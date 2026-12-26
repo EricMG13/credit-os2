@@ -20,7 +20,15 @@ import {
 } from "./screenerPacks";
 import { FOCUS } from "./ScreenerControls";
 import { useResource } from "../useResource";
-import { CoverageHttpError, deleteView, listViews, saveView } from "./workbenchApi";
+import {
+  CoverageHttpError,
+  deleteView,
+  listViews,
+  saveView,
+  useSaveCapability,
+  type CopySource,
+  type SaveRevision,
+} from "./workbenchApi";
 import { useCollectionTask, WatchlistManager } from "./WatchlistManager";
 import type { MetaPayload, SavedViewV2, SavedViewWritePayload, SortSpec } from "./workbenchTypes";
 const POP =
@@ -33,29 +41,32 @@ const NAME_INPUT = {
   className: `min-h-8 w-full rounded-ds-sm border border-border-control bg-surface-card px-2.5 py-1.5 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`,
   required: true,
 };
-type Snapshot = Omit<SavedViewWritePayload, "name" | "shared" | "deskDefault">;
-type MenuProps = { snapshot: Snapshot; onApplyView: (v: SavedViewV2) => void };
+type SavedView = SavedViewV2 & SaveRevision;
+type Snapshot = Omit<SavedViewWritePayload, "name" | "shared" | "deskDefault"> & CopySource;
+type MenuProps = { snapshot: Snapshot; onApplyView: (v: SavedView) => void };
 function SavedViewsMenu(p: MenuProps) {
   const { error, value } = useResource(listViews);
   if (error) return <p role="alert">Saved views could not be loaded.</p>;
   return value && <ViewEditor {...p} initial={value} />;
 }
-function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: SavedViewV2[] }) {
-  const [items, setItems] = useState<SavedViewV2[] | null>(initial);
+function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: SavedView[] }) {
+  const [items, setItems] = useState<SavedView[] | null>(initial);
   const { value: account } = useResource(readAccount);
-  const [target, setTarget] = useState<SavedViewV2>();
+  const [target, setTarget] = useState<SavedView>();
+  const capability = useSaveCapability("screens");
   const [confirming, setConfirming] = useState<string>();
   const { busy, issue, setIssue, run } = useCollectionTask("Saved views request failed.");
   const canDesk = account?.profile_type === "admin";
   if (!items) return null;
   const conflict = issue instanceof CoverageHttpError && issue.status === 409;
-  const edit = (v?: SavedViewV2) => {
+  const edit = (v?: SavedView) => {
     setTarget(v);
     setIssue(undefined);
   };
-  const write = (body: SavedViewWritePayload, current?: SavedViewV2, done?: () => void) =>
+  const write = (body: SavedViewWritePayload, current?: SavedView, done?: () => void) =>
     void run(async () => {
-      const saved = await saveView(body, current);
+      const saved = await saveView(body, current, current ? undefined : await capability.get());
+      if (!current) capability.clear();
       setItems(current ? items.map((v) => (v.id === saved.id ? saved : v)) : [...items, saved]);
       done?.();
     });
@@ -70,6 +81,7 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
   const reload = () =>
     void run(async () => {
       const views = await listViews();
+      capability.clear();
       setItems(views);
       edit(views?.find((v) => v.id === target?.id));
     });
@@ -99,6 +111,7 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
   return (
     <DialogTrigger
       onOpenChange={(open) => {
+        if (open && !target) void capability.get();
         if (!open) setConfirming(undefined);
       }}
     >
@@ -195,7 +208,7 @@ export function useSavedViewState(
   linkedIssuer?: string,
   disabled = false,
   search?: URLSearchParams,
-  initialView?: SavedViewV2,
+  initialView?: SavedView,
 ) {
   const [watchlists, setWatchlists] = useState<MetaPayload["watchlists"]>();
   const meta = disabled || !watchlists ? initialMeta : { ...initialMeta, watchlists };
@@ -223,6 +236,7 @@ export function useSavedViewState(
   }, []);
   const pack = SCREENER_PACKS.find(({ id }) => id === search?.get("pack"));
   const metric = availableColumnsForMode("issuers").find(({ id }) => id === search?.get("metric"));
+  const [source, setSource] = useState(initialView);
   const [held, setHeld] = useState<Partial<Snapshot> & { seq?: number; mode?: ScreenerMode }>(
     () => {
       if (initialView)
@@ -249,7 +263,8 @@ export function useSavedViewState(
     const order = next === "monitor" ? DEFAULT_SORT : sort;
     setHeld({ ...held, lens: next, subView, trend: undefined, sort: order });
   };
-  const apply = (saved: SavedViewV2) => {
+  const apply = (saved: SavedView) => {
+    setSource(saved);
     const mode = saved.subView === "instruments" ? saved.subView : "issuers";
     setHeld((current) => ({ ...saved, seq: (current.seq ?? 0) + 1, mode }));
     setSelection(selectionFromSavedView(saved, meta));
@@ -258,6 +273,8 @@ export function useSavedViewState(
   const period = selection.period.selector;
   const reference = selection.reference.selector;
   const snapshot: Snapshot = {
+    copiedFromId: source?.id,
+    copiedFromRevisionToken: source?.revisionToken,
     trend: held.trend,
     schemaVersion: 2,
     lens,
@@ -319,7 +336,7 @@ export function useSavedViewState(
       toolbarExtra: !disabled && (
         <>
           <SavedViewsMenu snapshot={snapshot} onApplyView={apply} />
-          <WatchlistManager onWatchlists={onWatchlists} />
+          <WatchlistManager onWatchlists={onWatchlists} displayedView={snapshot} />
         </>
       ),
     },

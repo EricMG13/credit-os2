@@ -33,14 +33,19 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
-from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.accounts.watchlists import RevisionConflict as SaveConflict
+from deploy_workflow.accounts.watchlists import SaveInput, WatchlistStore
 from deploy_workflow.coverage_vocabulary import fields
 from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+from deploy_workflow.iq.selections import SelectionStore
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
+from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
+from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.protocols import StoreError as StorageError
 
 from . import coverage_typed
 from .coverage_engine import screens_v2_eval, statements
@@ -1349,14 +1354,8 @@ def _put_v2(
     account: account_store.Account,
     screen_id: str,
 ) -> http_base.Reply:
-    """A v2 write. `revision` leaves the body and is the store's `expected_revision` as sent (a
-    missing or non-int one is the store's 409). Notify levels face the v1 field rule; every
-    refusal is the spec envelope."""
-    body = handler.json_body(_MAX_BODY)
-    if not isinstance(body, dict):
-        raise _spec_error(400, "invalid_screen", "Send a JSON object.")
-    _spec_guard(lambda: _check_v2_levels(body), "check levels")
-    record = {key: value for key, value in body.items() if key != "revision"}
+    record, save = _save_body(handler, create=False)
+    _spec_guard(lambda: _check_v2_levels(record), "check levels")
     done = _spec_guard(
         lambda: store.update(
             account.id,
@@ -1365,7 +1364,7 @@ def _put_v2(
             record=record,
             now=_now(),
             schema=2,
-            expected_revision=body.get("revision"),
+            save=save,
         ),
         f"PUT screens/{screen_id} (schema 2)",
     )
@@ -1431,8 +1430,10 @@ def _collection_reply(
                         ) from None
                     raise
                 listed.append(screen)
+            _selection_capabilities(handler, store, request.account.id, listed)
             return http_base.Reply(200, {"screens": listed})
         screens, omitted = _v1_listing(store, request.account)
+        _selection_capabilities(handler, store, request.account.id, screens)
         body: dict[str, Any] = {"screens": screens}
         if omitted:
             body["omittedV2Only"] = omitted
@@ -1442,18 +1443,50 @@ def _collection_reply(
     raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
 
 
+def _selection_capabilities(
+    handler: http_base.Handler, store: store_mod.Store, actor: int, listed: list[dict[str, Any]]
+) -> None:
+    folder = getattr(getattr(handler, "_routes", None), "host_private_dir", None)
+    eligible = [screen for screen in listed if "revisionToken" in screen]
+    if not isinstance(folder, Path) or not eligible:
+        return
+    try:
+        auth = store.save_journal.authority()
+        root = getattr(getattr(handler, "_layout", None), "root", None)
+        with closing(open_host_private(folder, shared_root=root)) as db:
+            selections = SelectionStore(db, auth, lambda *_: None)
+            for screen in eligible:
+                screen["selectionCreateOperationId"] = selections.capability(
+                    actor, "create", screen["id"]
+                )
+    except (StorageError, OSError, sqlite3.Error):
+        raise _spec_error(
+            409, "library_unavailable", "The library cannot be read right now."
+        ) from None
+
+
+def _save_body(handler: http_base.Handler, *, create: bool) -> tuple[dict[str, Any], SaveInput]:
+    body = handler.json_body(_MAX_BODY)
+    if not isinstance(body, dict):
+        raise _spec_error(400, "invalid_screen", "Send a JSON object.")
+    return SaveInput.split(body, create=create)
+
+
 def _create_screen(
     handler: http_base.Handler, store: store_mod.Store, request: _ScreenRequest
 ) -> http_base.Reply:
     account = request.account
-    body = handler.json_body(_MAX_BODY)
+    body, save = _save_body(handler, create=True)
     if request.v2:
-        if not isinstance(body, dict):
-            raise _spec_error(400, "invalid_screen", "Send a JSON object.")
         _spec_guard(lambda: _check_v2_levels(body), "check levels")
         created = _spec_guard(
             lambda: store.create(
-                account.id, admin=account.profile_type == "admin", record=body, now=_now(), schema=2
+                account.id,
+                admin=account.profile_type == "admin",
+                record=body,
+                now=_now(),
+                schema=2,
+                save=save,
             ),
             "POST screens (schema 2)",
         )
@@ -1461,7 +1494,7 @@ def _create_screen(
     _check_levels(body)
     created = _guard(
         lambda: store.create(
-            account.id, admin=account.profile_type == "admin", record=body, now=_now()
+            account.id, admin=account.profile_type == "admin", record=body, now=_now(), save=save
         ),
         "POST screens",
     )
@@ -1518,7 +1551,7 @@ def _update_screen(
     account = request.account
     if request.v2:
         return cast(dict[str, Any], _put_v2(handler, store, account, screen_id).body)
-    body = handler.json_body(_MAX_BODY)
+    body, save = _save_body(handler, create=False)
     _check_levels(body)
     return cast(
         dict[str, Any],
@@ -1530,6 +1563,7 @@ def _update_screen(
                 record=body,
                 now=_now(),
                 project_v1=_project_v1,
+                save=save,
             ),
             f"PUT screens/{screen_id}",
         ),
@@ -1544,6 +1578,10 @@ def _screens_reply(
 ) -> http_base.Reply:
     if path == PREFIX:
         return _collection_reply(handler, store, request)
+    if path == PREFIX + "/save-capability":
+        if handler.command != "POST":
+            raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
+        return http_base.Reply(200, store.save_capability(request.account.id))
     screen_id = path[len(PREFIX) + 1 :]
     return _individual_reply(handler, store, request, screen_id)
 
@@ -1596,7 +1634,12 @@ def reply(
         changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
         return http_base.Reply(200, {"marked": changed})
     request = _ScreenRequest(person, v2)
-    return _screens_reply(handler, path, store, request)
+    try:
+        return _screens_reply(handler, path, store, request)
+    except SaveConflict as error:
+        raise _spec_error(409, "revision_conflict", str(error)) from None
+    except AuthorityUnavailableError as error:
+        raise _spec_error(409, "library_unavailable", str(error)) from None
 
 
 # ---------------------------------------------------------------- Signal links (admin)

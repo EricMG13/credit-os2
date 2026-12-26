@@ -1,0 +1,102 @@
+import json
+import sqlite3
+from contextlib import closing
+from http.client import parse_headers
+from io import BytesIO
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+
+import pytest
+from test_screens_v2_http import OWNER, V2, WATCHLIST
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts import screens, watchlists
+from react_frontend import screens as screen_routes
+from react_frontend.coverage_engine import watchlist_routes
+
+
+@pytest.fixture(params=["screens", "watchlists"])
+def save_case(request, tmp_path, monkeypatch):
+    kind = request.param
+    folder = tmp_path / "accounts"
+    folder.mkdir(mode=0o700)
+    authority = tmp_path / "authority.json"
+    monkeypatch.setenv("CREDIT_OS_IQ_AUTHORITY", str(authority))
+
+    def generation(value):
+        record = {
+            "restore_generation": value,
+            "authority_revision": "fixture",
+            "revoked_grants": [],
+        }
+        authority.write_text(json.dumps(record | {"dated_at": "2026-01-01T00:00:00+00:00"}))
+
+    generation(10)
+    is_screen = kind == "screens"
+    store = screens.Store(folder) if is_screen else watchlists.WatchlistStore(folder)
+    route = screen_routes.reply if is_screen else watchlist_routes.reply
+
+    def send(method, suffix="", body=None):
+        raw = json.dumps(body).encode()
+        handler = http_base.Handler.__new__(http_base.Handler)
+        handler.command, handler.rfile = method, BytesIO(raw)
+        handler.headers = parse_headers(BytesIO(f"Content-Length: {len(raw)}\r\n\r\n".encode()))
+        handler._routes = SimpleNamespace(host_private_dir=tmp_path / "host")
+        schema = "?schema=2" if is_screen and suffix != "/save-capability" else ""
+        try:
+            reply = route(handler, urlsplit(f"/connected/{kind}{suffix}{schema}"), store, OWNER)
+        except http_base.Reply as error:
+            reply = error
+        data = json.loads(reply.body) if isinstance(reply.body, bytes) else reply.body
+        return reply.status, data
+
+    return kind, send, folder / f"{kind}.db", generation, V2 if is_screen else WATCHLIST
+
+
+@pytest.mark.parametrize(
+    "influence",
+    [
+        {"columns": ["rv.Peer 3Y DM"]},
+        {"filter": {"op": "is_missing", "field": "peer_basis"}},
+        {"sort": [{"field": "rv_signal", "dir": "asc"}]},
+    ],
+)
+def test_save_authority(save_case, influence):
+    kind, send, database, generation, plain = save_case
+    supplied = influence if kind == "screens" else {"displayedView": influence}
+    op = send("POST", "/save-capability")[1]["createOperationId"]
+    body = plain | supplied | {"createOperationId": op}
+    status, original = send("POST", body=body)
+    assert send("POST", body=body | {"name": "different"})[1]["error"] == "revision_conflict"
+    assert not {"originState", "originCause", "origin_state", "origin_cause"} & original.keys()
+    with closing(sqlite3.connect(database)) as db:
+        state, revision_id, marker = db.execute(
+            f"SELECT origin_state, revision_id, pending_marker FROM {kind}"
+        ).fetchone()
+        assert state == "derived"
+        assert json.loads(marker) == {
+            "objectId": original["id"],
+            "objectRevision": revision_id,
+            "originState": "derived",
+            "operationId": op,
+        }
+        assert db.execute(
+            "SELECT operation_id, result_ref FROM save_operations WHERE committed_at IS NOT NULL"
+        ).fetchall() == [(op, original["id"])]
+    path = "/" + original["id"]
+    assert send("PUT", path, plain | {"revision": 1})[1]["error"] == "revision_conflict"
+    _, edited = send("PUT", path, plain | {"expectedSourceRevision": original["revisionToken"]})
+    assert edited["revision"] == 2
+    assert send("POST", body=body) == (status, original)
+    generation(11)
+    _, restored = send("GET", path)
+    assert restored["revision"] == 2 and restored["revisionToken"] != edited["revisionToken"]
+    assert send("PUT", path, plain | {"expectedSourceRevision": edited["revisionToken"]})[0] == 409
+    if kind == "screens":
+        assert send("GET")[1]["screens"][0]["selectionCreateOperationId"] != op
+    create = send("POST", "/save-capability")[1]["createOperationId"]
+    token = restored["revisionToken"]
+    provenance = {"copiedFromId": original["id"], "copiedFromRevisionToken": token}
+    assert send("POST", body=plain | provenance | {"createOperationId": create})[0] == status
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute(f"SELECT DISTINCT origin_state FROM {kind}").fetchall() == [("derived",)]

@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import sqlite3
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple, cast
 
 from deploy_workflow.accounts import store
 from deploy_workflow.accounts.store import Account
+from deploy_workflow.storage_core.external_authority import (
+    Authority,
+    AuthorityUnavailableError,
+    read_authority,
+)
+from deploy_workflow.storage_core.host_private import parse_iq_expiry
 
 FILE = "watchlists.db"
 MAX_NAME = 80
@@ -61,6 +69,209 @@ class Forbidden(PermissionError):
 
 class RevisionConflict(ValueError):
     """The watchlist changed since the caller read it."""
+
+
+_CHANGED = "This changed elsewhere."
+_DESK = {"peer_3y_dm", "peer_basis", "dm_vs_peer", "rv_signal"}
+_SAVE_FIELDS = {
+    "createOperationId",
+    "copiedFromId",
+    "copiedFromRevisionToken",
+    "displayedView",
+    "expectedSourceRevision",
+    "revision",
+}
+
+
+def _desk_field(value: str) -> bool:
+    return value.removeprefix("rv.").casefold().replace(" ", "_") in _DESK
+
+
+def desk_fields(value: object, *, columns: bool = False) -> bool:
+    """Check field positions and skip filter operands."""
+    if isinstance(value, str):
+        return columns and _desk_field(value)
+    if isinstance(value, list):
+        return any(desk_fields(item, columns=columns) for item in value)
+    if isinstance(value, dict):
+        return any(
+            _desk_field(key) or desk_fields(item, columns=key in {"field", "columns"})
+            for key, item in value.items()
+            if key not in {"value", "values"}
+        )
+    return False
+
+
+def revision_token(row: sqlite3.Row, generation: int) -> str:
+    identity = (row["id"], row["revision_id"], row["revision"], generation)
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class SaveInput:
+    operation: str
+    digest: str
+    source: str | None
+    source_token: str | None
+    displayed_desk: bool
+    expected_token: object
+
+    @classmethod
+    def split(cls, body: dict[str, Any], *, create: bool) -> tuple[dict[str, Any], SaveInput]:
+        operation = body.get("createOperationId") if create else secrets.token_urlsafe(32)
+        source, token = body.get("copiedFromId"), body.get("copiedFromRevisionToken")
+        expected = None if create else body.get("expectedSourceRevision")
+        if not create and not isinstance(expected, str):
+            raise RevisionConflict(_CHANGED)
+        if not isinstance(operation, str) or len(operation) != 43:
+            raise RevisionConflict(_CHANGED)
+        if (source, token) != (None, None) and (
+            not isinstance(source, str) or not isinstance(token, str)
+        ):
+            raise RevisionConflict(_CHANGED)
+        payload = {key: value for key, value in body.items() if key not in _SAVE_FIELDS}
+        try:
+            digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+            desk = desk_fields(body.get("displayedView"))
+        except RecursionError:
+            raise RevisionConflict(_CHANGED) from None
+        return payload, cls(operation, digest, source, token, desk, expected)
+
+
+class SaveJournal:
+    """The owning store's save authority. All journal changes use its write transaction."""
+
+    def __init__(self, folder: Path, table: Literal["screens", "watchlists"]) -> None:
+        self.folder, self.table = folder, table
+
+    def authority(self) -> Authority:
+        return read_authority(outside=(self.folder,))
+
+    def generation(self) -> int | None:
+        try:
+            return self.authority().generation
+        except AuthorityUnavailableError:
+            return None  # Keep legacy Coverage reads available without save authority.
+
+    def migrate(self, db: sqlite3.Connection) -> None:
+        fields = {
+            "origin_state": "TEXT CHECK(origin_state IN ('neutral', 'derived'))",
+            "origin_cause": "TEXT",
+            "revision_id": "TEXT",
+            "restore_generation": "INTEGER",
+            "pending_marker": "TEXT",
+            "create_result": "TEXT",
+        }
+        if fields.keys() <= self._columns(db):
+            return
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            for field in fields.keys() - self._columns(db):
+                db.execute(f"ALTER TABLE {self.table} ADD COLUMN {field} {fields[field]}")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS save_operations (operation_id TEXT PRIMARY KEY,"
+                " actor_account_id INTEGER, action TEXT, target TEXT, generation INTEGER,"
+                " expires_at TEXT, body_digest TEXT, result_ref TEXT, committed_at TEXT)"
+            )
+
+    def _columns(self, db: sqlite3.Connection) -> set[str]:
+        return {row[1] for row in db.execute(f"PRAGMA table_info({self.table})")}
+
+    def keep_create_result(self, db: sqlite3.Connection, created: dict[str, Any]) -> None:
+        sql = f"UPDATE {self.table} SET create_result=? WHERE id=?"
+        db.execute(sql, (json.dumps(created), created["id"]))
+
+    def issue(self, db: sqlite3.Connection, actor: int) -> dict[str, str]:
+        auth = self.authority()
+        operation = secrets.token_urlsafe(32)
+        expiry = (auth.now + timedelta(hours=1)).isoformat()
+        db.execute(
+            "DELETE FROM save_operations WHERE expires_at <= ? AND committed_at IS NULL",
+            (auth.now.isoformat(),),
+        )
+        db.execute(
+            "INSERT INTO save_operations VALUES (?, ?, 'create', ?, ?, ?, NULL, NULL, NULL)",
+            (operation, actor, self.table, auth.generation, expiry),
+        )
+        return {"createOperationId": operation, "expiresAt": expiry}
+
+    def replay(
+        self, db: sqlite3.Connection, actor: int, save: SaveInput, auth: Authority
+    ) -> str | None:
+        row = db.execute(
+            "SELECT body_digest, result_ref, expires_at FROM save_operations"
+            " WHERE actor_account_id=? AND action='create' AND target=?"
+            " AND operation_id=? AND generation=?",
+            (actor, self.table, save.operation, auth.generation),
+        ).fetchone()
+        if row is not None and row[1] is not None:
+            if row[0] != save.digest:
+                raise RevisionConflict(_CHANGED)
+            return str(row[1])
+        expiry = None if row is None else parse_iq_expiry(row[2])
+        if expiry is None or auth.now >= expiry:
+            raise RevisionConflict(_CHANGED)
+        return None
+
+    @staticmethod
+    def copy_source(
+        save: SaveInput, auth: Authority, visible: Callable[[str], sqlite3.Row]
+    ) -> sqlite3.Row | None:
+        if save.source is None:
+            return None
+        source = visible(save.source)
+        if revision_token(source, auth.generation) != save.source_token:
+            raise RevisionConflict(_CHANGED)
+        return source
+
+    def stamp(
+        self,
+        db: sqlite3.Connection,
+        object_id: str,
+        cause: str,
+        context: tuple[int, SaveInput | None, Authority | None],
+    ) -> sqlite3.Row:
+        actor, save, auth = context
+        state = "neutral" if cause == "independent" else "derived"
+        revision_id = uuid.uuid4().hex
+        generation = auth.generation if auth else None
+        operation = save.operation if save else None
+        row = db.execute(
+            f"UPDATE {self.table} SET origin_state=?1, origin_cause=?2, revision_id=?3,"
+            " restore_generation=?4, pending_marker=CASE WHEN ?5 IS NOT NULL THEN json_object("
+            " 'objectId', id, 'objectRevision', ?3, 'originState', ?1, 'operationId', ?5) END"
+            " WHERE id=?6 RETURNING *",
+            (state, cause, revision_id, generation, operation, object_id),
+        ).fetchone()
+        if save and auth:
+            action, target = (
+                ("create", self.table) if save.expected_token is None else ("update", object_id)
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO save_operations VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)",
+                (
+                    operation,
+                    actor,
+                    action,
+                    target,
+                    generation,
+                    save.digest,
+                    object_id,
+                    auth.now.isoformat(),
+                ),
+            )
+        assert isinstance(row, sqlite3.Row)
+        return row
+
+
+def origin_cause(previous: sqlite3.Row | None, *, desk: bool) -> str:
+    if previous is not None and (previous["origin_state"], previous["origin_cause"]) != (
+        "neutral",
+        "independent",
+    ):
+        cause = previous["origin_cause"]
+        return cause if isinstance(cause, str) and cause and cause != "independent" else "unproven"
+    return "displayed_desk_field" if desk else "independent"
 
 
 class ResponseTooLarge(ValueError):
@@ -119,7 +330,7 @@ def _validate(payload: Mapping[str, Any], defaults: tuple[bool, bool] = (False, 
     return _Values(name, kind, _items(payload.get("items")), shared, desk_default, preset)
 
 
-def _public(row: sqlite3.Row) -> dict[str, Any]:
+def _public(row: sqlite3.Row, generation: int | None = None) -> dict[str, Any]:
     return {
         "id": row["id"],
         "ownerId": row["owner"],
@@ -132,6 +343,7 @@ def _public(row: sqlite3.Row) -> dict[str, Any]:
         "revision": row["revision"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
+        **({"revisionToken": revision_token(row, generation)} if generation is not None else {}),
     }
 
 
@@ -152,11 +364,12 @@ def _check_budget(
         rows = db.execute(
             "SELECT * FROM watchlists WHERE shared = 0 AND owner = ?", (written["ownerId"],)
         )
-    total = sum(_wire_bytes(row) for row in rows)  # includes the written row
+    token_bytes = len(', "revisionToken": ""') + 64 if "revisionToken" in written else 0
+    total = sum(_wire_bytes(row) + token_bytes for row in rows)
     grown = (
         previous is None
         or bool(previous["shared"]) != bool(written["shared"])
-        or _wire_bytes(written) > _wire_bytes(previous)
+        or _wire_bytes(written) > _wire_bytes(previous) + token_bytes
     )
     if total > limit and grown:
         raise BudgetExceeded(code, f"{label} would exceed their {limit // 1024} KiB budget.")
@@ -220,9 +433,11 @@ class WatchlistStore:
 
     def __init__(self, folder: Path) -> None:
         self._path = folder / FILE
+        self._saves = SaveJournal(folder, "watchlists")
         with self._db(create=True) as db:
             store._enable_wal(db)
             db.executescript(_SCHEMA)
+            self._saves.migrate(db)
 
     @contextmanager
     def _db(self, *, create: bool = False) -> Iterator[sqlite3.Connection]:
@@ -251,6 +466,7 @@ class WatchlistStore:
         self, account: Account, *, max_bytes: int | None = None
     ) -> tuple[str, list[dict[str, Any]]]:
         _check_active(account)
+        generation = self._saves.generation()
         with self._db() as db, db:
             if max_bytes is not None:
                 # Use one SQLite snapshot. Legacy item escapes can triple the wire size.
@@ -269,7 +485,7 @@ class WatchlistStore:
             items: list[dict[str, Any]] = []
             encoded_bytes = _SNAPSHOT_OVERHEAD
             for row in rows:
-                item = _public(row)
+                item = _public(row, generation)
                 # Count the wire bytes before retaining each decoded row.
                 if max_bytes is not None:
                     encoded_bytes += len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
@@ -292,10 +508,20 @@ class WatchlistStore:
     def get(self, account: Account, watchlist_id: str) -> dict[str, Any]:
         _check_active(account)
         with self._db() as db:
-            return _public(_visible(db, account, watchlist_id))
+            return _public(_visible(db, account, watchlist_id), self._saves.generation())
+
+    def save_capability(self, account: Account) -> dict[str, str]:
+        _check_active(account)
+        with self._write() as db:
+            return self._saves.issue(db, account.id)
 
     def create(
-        self, account: Account, payload: Mapping[str, Any], *, now: datetime
+        self,
+        account: Account,
+        payload: Mapping[str, Any],
+        *,
+        now: datetime,
+        save: SaveInput | None = None,
     ) -> dict[str, Any]:
         _check_active(account)
         values = _validate(payload)
@@ -307,6 +533,13 @@ class WatchlistStore:
         watchlist_id = uuid.uuid4().hex
         stamp = store.utc_text(now)
         with self._write() as db:
+            auth = self._saves.authority() if save is not None else None
+            source = None
+            if save is not None and auth is not None:
+                if ref := self._saves.replay(db, account.id, save, auth):
+                    replay = _visible(db, account, ref)
+                    return cast(dict[str, Any], json.loads(replay["create_result"]))
+                source = self._saves.copy_source(save, auth, lambda key: _visible(db, account, key))
             count = db.execute(
                 "SELECT COUNT(*) FROM watchlists WHERE owner = ?", (account.id,)
             ).fetchone()[0]
@@ -317,8 +550,13 @@ class WatchlistStore:
                 " preset, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (watchlist_id, account.id, *values, stamp, stamp),
             )
-            created = _public(_visible(db, account, watchlist_id))
+            cause = origin_cause(source, desk=save is not None and save.displayed_desk)
+            row = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
+            generation = auth.generation if auth else self._saves.generation()
+            created = _public(row, generation)
             _check_budget(db, created, None)
+            if save is not None:
+                self._saves.keep_create_result(db, created)
             return created
 
     def update(
@@ -327,7 +565,7 @@ class WatchlistStore:
         watchlist_id: str,
         payload: Mapping[str, Any],
         *,
-        expected_revision: int,
+        expected_revision: int | SaveInput,
         now: datetime,
     ) -> dict[str, Any]:
         _check_active(account)
@@ -335,10 +573,21 @@ class WatchlistStore:
             row = _visible(db, account, watchlist_id)
             if row["owner"] != account.id and account.profile_type != "admin":
                 raise Forbidden("Only the owner or an Admin can change a shared watchlist.")
-            if type(expected_revision) is not int:
+            save = expected_revision if isinstance(expected_revision, SaveInput) else None
+            auth = self._saves.authority() if save is not None else None
+            if save and auth and revision_token(row, auth.generation) != save.expected_token:
+                raise RevisionConflict(_CHANGED)
+            if save:
+                expected_revision = int(row["revision"])
+            if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
                 raise WatchlistError("Expected revision must be an integer.")
             if not 1 <= expected_revision < 2**63 or row["revision"] != expected_revision:
                 raise RevisionConflict("Watchlist revision has changed.")
+            source = (
+                self._saves.copy_source(save, auth, lambda key: _visible(db, account, key))
+                if save and auth
+                else None
+            )
             values = _update_values(account, payload, row)
             result = db.execute(
                 "UPDATE watchlists SET name = ?, kind = ?, items = ?, shared = ?, desk_default = ?,"
@@ -348,7 +597,13 @@ class WatchlistStore:
             )
             if result.rowcount == 0:
                 raise RevisionConflict("Watchlist revision has changed.")
-            updated = _public(_visible(db, account, watchlist_id))
+            desk = (save is not None and save.displayed_desk) or (
+                source is not None and origin_cause(source, desk=False) != "independent"
+            )
+            cause = origin_cause(row, desk=desk)
+            stamped = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
+            generation = auth.generation if auth else self._saves.generation()
+            updated = _public(stamped, generation)
             _check_budget(db, updated, row)
             return updated
 

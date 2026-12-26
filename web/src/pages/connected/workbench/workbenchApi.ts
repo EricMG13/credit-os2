@@ -1,3 +1,5 @@
+import { useMemo, useRef } from "react";
+import type { SaveCapabilityReply } from "../../iq/selectionTypes";
 import { requestAhead } from "../ahead";
 import { sessionEndedStore } from "../api";
 import type {
@@ -24,20 +26,57 @@ export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
 const schemaHeaders = { "X-Coverage-Schema": "2" };
 const screens = "/connected/screens";
 const screenUrl = (id?: string) => `${screens}${id ? `/${encodeURIComponent(id)}` : ""}?schema=2`;
+export type SaveRevision = { revisionToken?: string };
+type SavedView = SavedViewV2 & SaveRevision & { selectionCreateOperationId?: string };
+export type SaveWatchlist = Watchlist & SaveRevision;
+export type CopySource = { copiedFromId?: string; copiedFromRevisionToken?: string };
+
+export function useSaveCapability(collection: "screens" | "watchlists") {
+  const pending = useRef<Promise<string> | undefined>(undefined);
+  return useMemo(() => {
+    const issue = async () => {
+      const res = await fetch(`/connected/${collection}/save-capability`, { method: "POST" });
+      return (await readJson<SaveCapabilityReply>(res)).createOperationId;
+    };
+    const clear = () => {
+      pending.current = undefined;
+    };
+    const get = () => {
+      if (pending.current) return pending.current;
+      const request = issue();
+      pending.current = request;
+      void request.catch(() => {
+        if (pending.current === request) clear();
+      });
+      return request;
+    };
+    return { get, clear, started: () => pending.current !== undefined };
+  }, [collection]);
+}
+
 export async function listViews(signal?: AbortSignal) {
   const res = await fetch(screenUrl(), { headers: schemaHeaders, signal, cache: "no-store" });
   if (res.status === 404) return null;
-  const { screens: views } = await readJson<{ screens: SavedViewV2[] }>(res, signal);
+  const { screens: views } = await readJson<{ screens: SavedView[] }>(res, signal);
   if (!Array.isArray(views)) throw new Error("Invalid saved views response.");
   return views;
 }
-export async function saveView(view: SavedViewWritePayload, edit?: SavedViewV2) {
+export async function saveView(
+  view: SavedViewWritePayload & CopySource,
+  edit?: SavedView,
+  createOperationId?: string,
+) {
+  const body = { ...view, revisionToken: undefined, selectionCreateOperationId: undefined };
   const res = await fetch(screenUrl(edit?.id), {
     method: edit ? "PUT" : "POST",
     headers: { ...schemaHeaders, "Content-Type": "application/json" },
-    body: JSON.stringify(edit ? { ...view, revision: edit.revision } : view),
+    body: JSON.stringify(
+      edit
+        ? { ...body, expectedSourceRevision: edit.revisionToken }
+        : { ...body, createOperationId },
+    ),
   });
-  return readJson<SavedViewV2>(res);
+  return readJson<SavedView>(res);
 }
 export async function deleteView(id: string) {
   const res = await fetch(screenUrl(id), { method: "DELETE", headers: schemaHeaders });
@@ -45,8 +84,11 @@ export async function deleteView(id: string) {
 }
 const watchlists = "/connected/watchlists";
 const watchlistItem = (id: string) => `${watchlists}/${encodeURIComponent(id)}`;
-export const watchlistBody = (body: WatchlistWritePayload, revision?: number) =>
-  JSON.stringify(revision === undefined ? body : { ...body, revision });
+export const watchlistBody = (
+  body: WatchlistWritePayload & CopySource,
+  expectedSourceRevision?: string,
+  displayedView?: object,
+) => JSON.stringify({ ...body, expectedSourceRevision, displayedView });
 export const watchlistsApi = {
   list: async (signal?: AbortSignal) => {
     const res = await fetch(watchlists, { cache: "no-store", signal });
@@ -54,17 +96,18 @@ export const watchlistsApi = {
       await res.body?.cancel();
       return null;
     }
-    const { watchlists: items } = await readJson<{ watchlists: Watchlist[] }>(res, signal);
+    const { watchlists: items } = await readJson<{ watchlists: SaveWatchlist[] }>(res, signal);
     if (!Array.isArray(items)) throw new Error("Invalid watchlist collection.");
     return items;
   },
-  async save(body: string, id?: string) {
+  async save(body: string, id?: string, createOperationId?: string) {
+    if (!id) body = JSON.stringify({ ...JSON.parse(body), createOperationId });
     const res = await fetch(id ? watchlistItem(id) : watchlists, {
       method: id ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body,
     });
-    return readJson<Watchlist>(res);
+    return readJson<SaveWatchlist>(res);
   },
   async remove(id: string) {
     const res = await fetch(watchlistItem(id), { method: "DELETE" });

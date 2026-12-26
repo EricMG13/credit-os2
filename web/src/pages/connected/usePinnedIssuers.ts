@@ -1,8 +1,14 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LibraryReply } from "./libraryTable/adapter";
-import { CoverageHttpError, watchlistBody, watchlistsApi } from "./workbench/workbenchApi";
+import {
+  CoverageHttpError,
+  useSaveCapability,
+  watchlistBody,
+  watchlistsApi,
+  type SaveRevision,
+} from "./workbench/workbenchApi";
 
-type PinList = NonNullable<LibraryReply["watchlists"]>[number];
+type PinList = NonNullable<LibraryReply["watchlists"]>[number] & SaveRevision;
 type Options = {
   watchlists: LibraryReply["watchlists"];
   readOnly: boolean;
@@ -21,7 +27,7 @@ const COVERAGE_FALLBACKS = new Set([
   "Coverage is busy. Retry shortly.",
   "Watchlists are unavailable here.",
 ]);
-const findPinnedWatchlists = (watchlists: Options["watchlists"]) =>
+const findPinnedWatchlists = (watchlists: Options["watchlists"]): PinList[] =>
   (watchlists ?? []).filter(
     ({ name, kind, shared, deskDefault, preset }) =>
       name === NAME && kind === "issuers" && !shared && !deskDefault && !preset,
@@ -50,7 +56,7 @@ function buildWatchlistBody(items: string[], primary?: PinList) {
   }
   const body = watchlistBody(
     { name: NAME, kind: "issuers", items, shared: false },
-    primary?.revision,
+    primary?.revisionToken,
   );
   if (new TextEncoder().encode(body).byteLength > 65_536) {
     throw new PinRuleError(
@@ -60,22 +66,24 @@ function buildWatchlistBody(items: string[], primary?: PinList) {
   return body;
 }
 
-function savePins(
+async function savePins(
   matches: PinList[],
   key: string,
   intent: Intent,
   showOptimistic: (items: string[]) => void,
+  capability: ReturnType<typeof useSaveCapability>,
 ) {
   const [primary] = matches;
   const items = orderedKeys(matches).filter((item) => item !== key);
   if (intent === "pin") items.unshift(key);
   if (!primary && items.length === 0) return null;
-  if (primary && primary.revision === undefined) {
+  if (primary && primary.revisionToken === undefined) {
     throw new Error("Watchlist revision could not be read.");
   }
   const body = buildWatchlistBody(items, primary);
   showOptimistic(items);
-  return watchlistsApi.save(body, primary?.id);
+  const op = primary ? undefined : await capability.get();
+  return watchlistsApi.save(body, primary?.id, op);
 }
 
 async function removeDuplicates(duplicates: PinList[]) {
@@ -163,6 +171,7 @@ type WriteState = {
 };
 
 export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
+  const capability = useSaveCapability("watchlists");
   const hydrated = useMemo(() => findPinnedWatchlists(watchlists), [watchlists]);
   const [prevWatchlists, setPrevWatchlists] = useState(watchlists);
   const [state, setState] = useState<WriteState>({ status: "idle", error: null });
@@ -233,7 +242,8 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
       };
       try {
         const [initialPrimary] = matches;
-        if (!initialPrimary || initialPrimary.revision === undefined) {
+        if (intent === "pin" && capability.started()) matches = [];
+        else if (!initialPrimary || initialPrimary.revisionToken === undefined) {
           if (intent === "pin") {
             if (Array.from(key).length > 120) {
               throw new PinRuleError("Each item must be at most 120 characters.");
@@ -245,13 +255,14 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
         }
         let written: PinList | null;
         try {
-          written = await savePins(matches, key, intent, showOptimistic);
+          written = await savePins(matches, key, intent, showOptimistic, capability);
         } catch (error) {
           if (!isConflict(error) && !isNotFound(error)) throw error;
           matches = await reloadPins();
           update({ saved: matches, optimistic: undefined });
-          written = await savePins(matches, key, intent, showOptimistic);
+          written = await savePins(matches, key, intent, showOptimistic, capability);
         }
+        if (written) capability.clear();
         if (written && matches.length > 1) {
           const reconciled = await reconcileDuplicates(written, matches);
           update({
@@ -270,6 +281,7 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
         }
         return true;
       } catch (error) {
+        if (isConflict(error)) capability.clear();
         const unavailable =
           error instanceof CoverageHttpError &&
           (error.status === 401 || (error.status === 404 && error.code !== "not_found"));
@@ -281,7 +293,7 @@ export function usePinnedIssuers({ watchlists, readOnly, preview }: Options) {
         return false;
       }
     },
-    [hydrated, preview, readOnly, update],
+    [capability, hydrated, preview, readOnly, update],
   );
 
   return {

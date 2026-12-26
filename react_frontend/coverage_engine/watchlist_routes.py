@@ -18,9 +18,11 @@ from deploy_workflow.accounts.watchlists import (
     Missing,
     ResponseTooLarge,
     RevisionConflict,
+    SaveInput,
     WatchlistError,
     WatchlistStore,
 )
+from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
 
 PREFIX = "/connected/watchlists"
 ITEM = re.compile(r"/connected/watchlists/([0-9A-Za-z]{1,64})")
@@ -47,6 +49,8 @@ def _guard[T](call: Callable[[], T]) -> T:
         raise _error(404, "not_found", str(error)) from None
     except RevisionConflict as error:
         raise _error(409, "revision_conflict", str(error)) from None
+    except AuthorityUnavailableError as error:
+        raise _error(409, "library_unavailable", str(error)) from None
     except BudgetExceeded as error:
         raise _error(409, error.code, str(error)) from None
     except ResponseTooLarge as error:
@@ -93,7 +97,10 @@ def _collection_reply(
         return http_base.Reply(200, encoded, headers)
     if handler.command == "POST":
         body = _read_json(handler)
-        created = _guard(lambda: store.create(account, body, now=_now()))
+        if not isinstance(body, dict):
+            raise _error(400, "invalid_watchlist", "Send a JSON object.")
+        payload, save = _guard(lambda: SaveInput.split(body, create=True))
+        created = _guard(lambda: store.create(account, payload, now=_now(), save=save))
         return http_base.Reply(201, created)
     raise _method_not_allowed("GET, POST")
 
@@ -102,13 +109,11 @@ def _update(
     handler: http_base.Handler, store: WatchlistStore, account: Account, raw_id: str
 ) -> http_base.Reply:
     body = _read_json(handler)
-    if not isinstance(body, dict) or type(expected_revision := body.get("revision")) is not int:
-        raise _error(400, "invalid_watchlist", "Expected revision must be an integer.")
-    payload = {key: value for key, value in body.items() if key != "revision"}
+    if not isinstance(body, dict):
+        raise _error(400, "invalid_watchlist", "Send a JSON object.")
+    payload, save = _guard(lambda: SaveInput.split(body, create=False))
     updated = _guard(
-        lambda: store.update(
-            account, raw_id, payload, expected_revision=expected_revision, now=_now()
-        )
+        lambda: store.update(account, raw_id, payload, expected_revision=save, now=_now())
     )
     return http_base.Reply(200, updated)
 
@@ -154,4 +159,8 @@ def reply(
         raise _error(400, "invalid_request", "Invalid request.")
     if url.path == PREFIX:
         return _collection_reply(handler, store, account)
+    if url.path == PREFIX + "/save-capability":
+        if handler.command != "POST":
+            raise _method_not_allowed("POST")
+        return http_base.Reply(200, _guard(lambda: store.save_capability(account)))
     return _item_reply(handler, store, account, url.path)

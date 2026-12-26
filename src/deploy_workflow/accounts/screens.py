@@ -25,6 +25,18 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict, Unpack, cast
 
+from deploy_workflow.accounts.watchlists import (
+    RevisionConflict as SaveConflict,
+)
+from deploy_workflow.accounts.watchlists import (
+    SaveInput,
+    SaveJournal,
+    desk_fields,
+    origin_cause,
+    revision_token,
+)
+from deploy_workflow.storage_core.external_authority import Authority
+
 _LOG = logging.getLogger(__name__)
 FILE = "screens.db"
 MAX_NAME = 80
@@ -123,8 +135,12 @@ def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[st
     return record.get("scope", _ALL), record.get("recommendationReference", _NONE)
 
 
-class _UpdateOptions(TypedDict, total=False):
+class _CreateOptions(TypedDict, total=False):
     schema: int
+    save: SaveInput
+
+
+class _UpdateOptions(_CreateOptions, total=False):
     expected_revision: int | None
     project_v1: V1Projection | None
 
@@ -135,6 +151,7 @@ class _UpdateContext:
     record: object
     schema: int
     expected: int | None
+    save: SaveInput | None
 
 
 # ---------------------------------------------------------------- validation
@@ -423,6 +440,14 @@ def _public(
     return result
 
 
+def _save_projection(
+    row: sqlite3.Row, result: dict[str, Any], generation: int | None
+) -> dict[str, Any]:
+    if generation is not None:
+        result.update(revision=row["revision"], revisionToken=revision_token(row, generation))
+    return result
+
+
 def _validate(record: object, schema: int, *, stored_period: object = None) -> dict[str, Any]:
     from deploy_workflow.accounts.screens_v2 import validate_v2
 
@@ -439,6 +464,7 @@ class Store:
 
     def __init__(self, folder: Path, access: ScreenAccess | None = None) -> None:
         self._path = folder / FILE
+        self.save_journal = SaveJournal(folder, "screens")
         # Spec 4.2's share and background-alert rule, judged for the screen's owner. Without one
         # (a store opened by a tool or a test) no scope or reference is judged.
         self._access = access
@@ -455,6 +481,7 @@ class Store:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
             db.executescript(_SCHEMA)
+            self.save_journal.migrate(db)
             yield db
         finally:
             db.close()
@@ -507,9 +534,11 @@ class Store:
         rows = [row for row in rows if self._may_see(row, account)]
         screens = []
         omitted = 0
+        generation = self.save_journal.generation()
         for row in rows:
             try:
-                screens.append(_public(row, account, schema=schema, project_v1=project_v1))
+                item = _public(row, account, schema=schema, project_v1=project_v1)
+                screens.append(_save_projection(row, item, generation))
             except V2SchemaRequired:
                 omitted += 1
             except ScreenError as error:
@@ -562,7 +591,8 @@ class Store:
             row = self._visible(db, account, screen_id)
         if not self._may_see(row, account):
             raise Missing("no such screen")
-        return _public(row, account, schema=schema, project_v1=project_v1)
+        item = _public(row, account, schema=schema, project_v1=project_v1)
+        return _save_projection(row, item, self.save_journal.generation())
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -575,8 +605,15 @@ class Store:
         return cast(sqlite3.Row, row)
 
     def create(
-        self, account: int, *, admin: bool, record: object, now: datetime, schema: int = 1
+        self,
+        account: int,
+        *,
+        admin: bool,
+        record: object,
+        now: datetime,
+        **options: Unpack[_CreateOptions],
     ) -> dict[str, Any]:
+        schema, save = options.get("schema", 1), options.get("save")
         _check_schema(schema)
         clean = _validate(record, schema)
         if schema == 2 and not clean["shared"]:
@@ -584,12 +621,40 @@ class Store:
         _desk(clean, admin=admin, stored=False)
         self._check_share(account, clean)
         with self._write() as db:
+            auth = self.save_journal.authority() if save is not None else None
+            source = None
+            if save is not None and auth is not None:
+                if ref := self.save_journal.replay(db, account, save, auth):
+                    result = self._visible(db, account, ref)
+                    return cast(dict[str, Any], json.loads(result["create_result"]))
+                source = self._copy_source(db, account, save, auth)
             count = db.execute("SELECT COUNT(*) FROM screens WHERE owner = ?", (account,))
             if count.fetchone()[0] >= MAX_SCREENS:
                 raise ScreenError(f"an account keeps at most {MAX_SCREENS} screens")
             screen_id = uuid.uuid4().hex
             self._insert(db, screen_id, account, clean, now)
-            return _public(self._visible(db, account, screen_id), account, schema=schema)
+            cause = origin_cause(source, desk=desk_fields(clean))
+            row = self.save_journal.stamp(db, screen_id, cause, (account, save, auth))
+            created = _save_projection(
+                row, _public(row, account, schema=schema), auth.generation if auth else None
+            )
+            if save is not None:
+                self.save_journal.keep_create_result(db, created)
+            return created
+
+    def save_capability(self, account: int) -> dict[str, str]:
+        with self._write() as db:
+            return self.save_journal.issue(db, account)
+
+    def _copy_source(
+        self, db: sqlite3.Connection, account: int, save: SaveInput, auth: Authority
+    ) -> sqlite3.Row | None:
+        source = self.save_journal.copy_source(
+            save, auth, lambda key: self._visible(db, account, key)
+        )
+        if source is not None and not self._may_see(source, account):
+            raise Missing("no such screen")
+        return source
 
     @staticmethod
     def _insert(
@@ -618,11 +683,11 @@ class Store:
         """Read the stored screen, judge access and the change outside the write transaction (the
         policy reads other stores), then write under the lock only if the screen is the revision
         and owner that was judged; `RevisionConflict` otherwise."""
-        if unknown := options.keys() - {"schema", "expected_revision", "project_v1"}:
+        if unknown := options.keys() - {"schema", "expected_revision", "project_v1", "save"}:
             raise TypeError(f"unexpected update options: {sorted(unknown)}")
         schema, expected = options.get("schema", 1), options.get("expected_revision")
         _check_schema(schema)
-        context = _UpdateContext(admin, record, schema, expected)
+        context = _UpdateContext(admin, record, schema, expected, options.get("save"))
         row = self._update_row(account, screen_id, context)
         if isinstance(row, dict):
             return row
@@ -631,8 +696,7 @@ class Store:
             raise Forbidden("only the owner may change a shared screen")
         if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
             raise Forbidden("only the owner may change a shared screen")
-        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
-            raise RevisionConflict("screen revision changed", current=row["revision"])
+        self._check_expected(row, context)
         stored = _public(row, schema=schema, project_v1=options.get("project_v1"))
         clean = _validate(record, schema, stored_period=stored.get("period"))
         if owns_screen:
@@ -647,12 +711,32 @@ class Store:
         desk = int(clean["deskDefault"] and clean["shared"])
         with self._write() as db:
             self._unchanged(db, account, row)
+            auth = self._check_expected(row, context)
+            save = context.save
+            source = self._copy_source(db, account, save, auth) if save and auth else None
             if not owns_screen or _content(clean) == _content(stored):
                 if desk != row["desk_default"]:
                     self._set_desk(db, screen_id, desk)
             else:
                 self._replace(db, screen_id, clean, desk, now)
-            return _public(self._visible(db, account, screen_id), account, schema=schema)
+            derived = source is not None and origin_cause(source, desk=False) != "independent"
+            cause = origin_cause(row, desk=derived or desk_fields(clean))
+            row = self.save_journal.stamp(db, screen_id, cause, (account, save, auth))
+            return _save_projection(
+                row, _public(row, account, schema=schema), auth.generation if auth else None
+            )
+
+    def _check_expected(self, row: sqlite3.Row, context: _UpdateContext) -> Authority | None:
+        if context.save is not None:
+            auth = self.save_journal.authority()
+            if revision_token(row, auth.generation) != context.save.expected_token:
+                raise SaveConflict("This changed elsewhere.")
+            return auth
+        if context.schema == 2 and (
+            type(context.expected) is not int or context.expected != row["revision"]
+        ):
+            raise RevisionConflict("screen revision changed", current=row["revision"])
+        return None
 
     def _update_row(
         self, account: int, screen_id: str, context: _UpdateContext
@@ -664,22 +748,21 @@ class Store:
         if state == "shareable":
             return row
         if context.admin and row["desk_default"] and state == "denied":
-            return self._clear_hidden_desk(
-                account, row, context.record, context.schema, context.expected
-            )
+            return self._clear_hidden_desk(account, row, context)
         raise Missing("no such screen")
 
     @staticmethod
     def _unchanged(db: sqlite3.Connection, account: int, judged: sqlite3.Row) -> None:
         """The screen is still the revision and owner whose access was judged."""
         current = Store._visible(db, account, judged["id"])
-        if current["revision"] != judged["revision"] or current["owner"] != judged["owner"]:
+        columns = ("revision", "revision_id", "owner")
+        if any(current[key] != judged[key] for key in columns):
             raise RevisionConflict(
                 "screen changed while it was being checked", current=current["revision"]
             )
 
     def _clear_hidden_desk(
-        self, account: int, row: sqlite3.Row, record: object, schema: int, expected: int | None
+        self, account: int, row: sqlite3.Row, context: _UpdateContext
     ) -> dict[str, Any]:
         """An Admin may un-default a desk default that is no longer shareable (its watchlist was
         unshared, say), though the screen is hidden from them. Only a body that is exactly
@@ -689,16 +772,18 @@ class Store:
         A schema-1 request is refused (409) when v1 cannot express the screen, as on the visible
         path; that check comes after the body check, so it too is shown only for the one request
         this path serves."""
+        record = context.record
         if not isinstance(record, dict) or list(record) != ["deskDefault"]:
             raise Missing("no such screen")
         if record["deskDefault"] is not False:
             raise Missing("no such screen")
-        _public(row, schema=schema)  # raises V2SchemaRequired for schema 1 on a v2-only screen
-        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
-            raise RevisionConflict("screen revision changed", current=row["revision"])
+        _public(row, schema=context.schema)
         with self._write() as db:
             self._unchanged(db, account, row)
+            auth = self._check_expected(row, context)
             self._set_desk(db, row["id"], 0)
+            cause = origin_cause(row, desk=False)
+            self.save_journal.stamp(db, row["id"], cause, (account, context.save, auth))
         return {"id": row["id"], "deskDefault": False, "revision": row["revision"] + 1}
 
     @staticmethod
