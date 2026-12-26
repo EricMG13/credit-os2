@@ -182,7 +182,33 @@ BEGIN SELECT RAISE(ABORT, 'update refused'); END;""",
     """CREATE TRIGGER queue_pause_no_delete BEFORE DELETE ON queue_pause
 BEGIN SELECT RAISE(ABORT, 'delete refused'); END;""",
 )
-FAMILY: Final[install.Family] = install.Family(name="iq2workbench", version=1, ddl=DDL)
+_TURN_FIELDS = "purged_at TEXT"
+_TURN_GUARD = DDL[9].replace(
+    "\nBEGIN",
+    """
+WHEN NOT (
+    OLD.purged_at IS NULL AND NEW.purged_at IS NOT NULL
+    AND NEW.model_prompt = '[purged]' AND NEW.memory_revs = '[]'
+    AND OLD.message_id IS NEW.message_id AND OLD.skill_ids IS NEW.skill_ids
+    AND OLD.chain_step_ref IS NEW.chain_step_ref AND OLD.created_at IS NEW.created_at
+    AND OLD.input_bytes IS NEW.input_bytes
+    AND OLD.system_delta_bytes IS NEW.system_delta_bytes
+    AND EXISTS (SELECT 1 FROM messages WHERE id = OLD.message_id
+                AND role = 'assistant' AND state = 'refused')
+)
+BEGIN""",
+)
+_TURN_MIGRATE = (
+    f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}",
+    "DROP TRIGGER turn_inputs_no_update",
+    _TURN_GUARD,
+)
+FAMILY: Final[install.Family] = install.Family(
+    name="iq2workbench",
+    version=2,
+    ddl=(*DDL[:7], DDL[7].replace("\n);", f"\n, {_TURN_FIELDS});"), DDL[8], _TURN_GUARD, *DDL[10:]),
+    migrations=(install.Migration(1, DDL, _TURN_MIGRATE),),
+)
 
 
 def has_table(db: sqlite3.Connection, name: str) -> bool:

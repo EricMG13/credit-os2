@@ -22,7 +22,7 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.outbound import Label, unique_json_object
 
-from . import iq, iq_admission, iq_chat
+from . import iq, iq_admission, iq_chat, iq_selections
 
 MAX_BODY = 64 * 1024
 _MAX_SQLITE_INT = 2**63 - 1
@@ -181,7 +181,16 @@ def _queue_item(handler: http_base.Handler) -> queue.NewItem:
     text = iq._text(raw, iq_chat.MAX_TEXT)
     topics, accept = body.get("topicIds", []), body.get("acceptPrivate", False)
     if (
-        set(body) - {"text", "topicIds", "acceptPrivate", "skillIds"}
+        set(body)
+        - {
+            "text",
+            "topicIds",
+            "acceptPrivate",
+            "skillIds",
+            "selectionRef",
+            "selectionVersion",
+            "starterHandle",
+        }
         or body.get("skillIds", []) != []
         or text is None
         or (isinstance(raw, str) and len(raw) > iq_chat.MAX_TEXT)
@@ -189,7 +198,7 @@ def _queue_item(handler: http_base.Handler) -> queue.NewItem:
         or not isinstance(accept, bool)
     ):
         raise _error("invalid_request")
-    return queue.NewItem(text, tuple(topics), accept)
+    return queue.NewItem(text, tuple(topics), accept, iq_selections.wire(body))
 
 
 def _write_queue_change(
@@ -198,11 +207,19 @@ def _write_queue_change(
     now = deps.clock()
     with deps.locks.hold(sid), deps.chats.write() as db:
         found = _queue_session(db, account, sid)
+        if item is not None or leaf == "resume":
+            iq_chat._require_model(found.model)
         if item is not None:
             if found.state != "open":
                 raise iq_chat._error("session_closed")
             try:
-                return queue.enqueue(db, sid, account.id, item, now=now)
+                iq_selections.admit(
+                    db, deps.chat_deps, found, (item.binding, item.body), queued=False
+                )
+                created = queue.enqueue(db, sid, account.id, item, now=now)
+                if item.binding.starter_handle:
+                    db.execute("DELETE FROM meta WHERE key = ?", (f"chat_pending_starter:{sid}",))
+                return created
             except queue.InvalidItem:
                 raise _error("invalid_request") from None
         elif leaf == "resume":
@@ -510,7 +527,10 @@ def _post_fork(
     try:
         iq_forks.validate_request(req)
         with deps.chats.read() as db:
-            _owned_session(db, account, sid)
+            found = _owned_session(db, account, sid)
+            iq_chat._require_model(found.model)
+            if deps.chat_deps.runner.unproven_history(db, found):
+                raise iq_chat._error("library_unavailable")
         rec = iq_forks.fork(deps.forks, account, req, now=deps.clock())
     except chat.Missing:
         raise _error("not_found") from None

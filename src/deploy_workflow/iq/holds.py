@@ -13,6 +13,7 @@ ALLOWANCE = 2
 CONTEXT_HELD = 1_050_000
 OUTPUT_HELD = 128_000
 DEFAULT_MODEL = "copilot-luna-xhigh"
+ALLOWED_IQ_MODELS = (DEFAULT_MODEL,)
 MODELS = (
     "copilot-luna-xhigh",
     "copilot-sol-medium",
@@ -36,7 +37,12 @@ _EXACT_CONTEXT = decimal.Context(
 
 
 class ModelUnavailable(ValueError):
-    """The model has no IQ hold price."""
+    """The model cannot be priced or admitted."""
+
+
+def require_admitted_model(config: str) -> None:
+    if config not in ALLOWED_IQ_MODELS:
+        raise ModelUnavailable("The selected model is not available.")
 
 
 def _require_model(config: str) -> None:

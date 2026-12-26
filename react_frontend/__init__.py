@@ -89,6 +89,7 @@ from . import (
     iq_admission,
     iq_chat,
     iq_chat_v2,
+    iq_selections,
     iq_tools,
     iq_tools_s2,
     market,
@@ -1573,8 +1574,6 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
     )
     if runner.hook_policy_for is None:
         raise RuntimeError("IQ requires the outbound policy")
-    runner.recover()
-    iq_forks.fail_pending(chat_store, now=iq_chat._now())
     chat_deps = iq_chat.Deps(
         store=chat_store,
         spend=spend,
@@ -1587,8 +1586,14 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         desk=iq_deps.desk,
         signal_root=signal_root,
         web_search_enabled=partial(iq_chat_v2.web_search_enabled, iq_deps.layout, host_private_dir),
+        host_private_dir=host_private_dir,
+        shared_catalog_dir=shared_catalog_dir,
     )
 
+    runner.filter_pins = partial(iq_tools.eligible_pins, tool_deps)
+    runner.valid_binding = partial(iq_selections.valid_turn, chat_deps)
+    runner.recover()
+    iq_forks.fail_pending(chat_store, now=iq_chat._now())
     runner.on_complete = partial(iq_admission.drain_next, chat_deps)
     return chat_deps
 

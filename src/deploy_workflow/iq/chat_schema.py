@@ -2,7 +2,7 @@
 
 import hashlib
 
-CHAT_VERSION = "1"
+CHAT_VERSION = "2"
 
 # GLOB can stop at a NUL in text, so check for it separately.
 _MONEY_TEXT = """typeof({column}) = 'text' AND instr({column}, char(0)) = 0
@@ -12,7 +12,7 @@ _MONTH = """typeof(month) = 'text' AND instr(month, char(0)) = 0
             AND month GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'"""
 
 # Execute each statement separately so the installer can hold one transaction.
-DDL: tuple[str, ...] = (
+V1_DDL: tuple[str, ...] = (
     """CREATE TABLE iq_settings (
         cap INTEGER NOT NULL CHECK (typeof(cap) = 'integer' AND cap >= 2),
         allowance INTEGER NOT NULL CHECK (typeof(allowance) = 'integer' AND allowance >= 1),
@@ -195,4 +195,18 @@ DDL: tuple[str, ...] = (
     )""",
 )
 
+REFUSED_CAUSE = "selection or starter refused"
+_MESSAGES = V1_DDL[2].replace(
+    "'charge above its hold', 'too long for its model'",
+    f"'charge above its hold', 'too long for its model', '{REFUSED_CAUSE}'",
+)
+# The messages and holds foreign keys form a cycle. This only expands a CHECK,
+# so keep every row and referencing index in place and reload the parsed schema.
+_SQL = _MESSAGES.replace("'", "''")
+MIGRATE = (
+    "PRAGMA writable_schema = ON",
+    f"UPDATE sqlite_schema SET sql = '{_SQL}' WHERE name = 'messages'",
+    "PRAGMA writable_schema = RESET",
+)
+DDL = (*V1_DDL[:2], _MESSAGES, *V1_DDL[3:])
 DDL_SHA256: str = hashlib.sha256("\n".join(DDL).encode()).hexdigest()

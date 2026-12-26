@@ -103,4 +103,54 @@ BEGIN
     SELECT RAISE(ABORT, 'delete refused');
 END;""",
 )
-FAMILY: Final[install.Family] = install.Family(name="iq1bqueue", version=1, ddl=DDL)
+_QUEUE = (
+    DDL[0]
+    .replace(
+        "    UNIQUE (session_id, position),",
+        "    purged_at TEXT,\n    binding TEXT,\n    UNIQUE (session_id, position),",
+    )
+    .replace(
+        "length(body) BETWEEN 1 AND 32000",
+        "(length(body) BETWEEN 1 AND 32000 OR (body = '' AND purged_at IS NOT NULL))",
+    )
+)
+_GUARD = (
+    DDL[5]
+    .replace(
+        "    AND OLD.body IS NEW.body\n    AND OLD.topic_ids IS NEW.topic_ids\n",
+        "",
+    )
+    .replace(
+        "    AND OLD.state = 'queued'\n    AND NEW.state IN ('dispatched', 'refused', 'cancelled')",
+        """    AND (
+        (OLD.state = 'queued' AND NEW.state IN ('dispatched', 'refused', 'cancelled')
+         AND OLD.body IS NEW.body AND OLD.topic_ids IS NEW.topic_ids
+         AND OLD.binding IS NEW.binding AND OLD.purged_at IS NEW.purged_at)
+        OR (OLD.state IN ('queued', 'dispatched') AND NEW.state = 'refused'
+            AND OLD.message_id IS NEW.message_id AND OLD.purged_at IS NULL
+            AND NEW.purged_at IS NOT NULL AND NEW.body = '' AND NEW.topic_ids = '[]'
+            AND NEW.binding IS NULL AND (OLD.state = 'queued' OR EXISTS (
+                SELECT 1 FROM messages WHERE id = OLD.message_id AND state = 'refused'
+            )))
+    )""",
+    )
+)
+_SQL = _QUEUE.rstrip(";").replace("'", "''")
+FAMILY: Final[install.Family] = install.Family(
+    name="iq1bqueue",
+    version=2,
+    ddl=(_QUEUE, *DDL[1:5], _GUARD, DDL[6]),
+    migrations=(
+        install.Migration(
+            1,
+            DDL,
+            (
+                "PRAGMA writable_schema = ON",
+                f"UPDATE sqlite_schema SET sql = '{_SQL}' WHERE name = 'queued_messages'",
+                "PRAGMA writable_schema = RESET",
+                "DROP TRIGGER queued_messages_guard_update",
+                _GUARD,
+            ),
+        ),
+    ),
+)

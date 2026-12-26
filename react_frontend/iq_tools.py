@@ -24,8 +24,12 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat import Cite, Label, Labelled, Pin
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.inputs import RunRef
+from deploy_workflow.storage_core.external_authority import (
+    AuthorityUnavailableError,
+    read_authority,
+)
 
-from . import admission, coverage
+from . import admission, coverage, iq_topics
 
 NOT_PINNED = "That run is not pinned to this chat."
 NO_TEXT = "That file type cannot be read as text."
@@ -605,13 +609,51 @@ def _read_active_account(accounts_dir: Path, account_id: int) -> account_store.A
         return account_store.account_by_id(db, account_id)
 
 
-def _active_watchlists(deps: ToolDeps, account_id: int) -> list[dict[str, Any]] | None:
+def neutral_lists(
+    deps: ToolDeps, account_id: int, refs: tuple[RunRef, ...]
+) -> list[dict[str, Any]]:
     try:
         account = _read_active_account(deps.accounts, account_id)
-        return None if account is None or account.disabled else deps.watchlists.list_for(account)
-    except _WATCHLIST_ERRORS as error:
+        if account is None or account.disabled:
+            return []
+        auth = read_authority(outside=(deps.accounts, deps.layout.root))
+        return iq_topics.neutral_watchlists(deps.watchlists, account, refs, auth)
+    except (*_WATCHLIST_ERRORS, account_store.StoreError) as error:
         _LOG.warning("IQ watchlists unavailable (%s).", type(error).__name__)
-        return None
+        raise AuthorityUnavailableError(_LIBRARY_UNAVAILABLE) from None
+
+
+def eligible_pins(deps: ToolDeps, actor: int, pins: tuple[Pin, ...]) -> tuple[Pin, ...]:
+    if not pins:
+        return ()
+    refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
+    if refs is None:
+        return ()
+    try:
+        auth = read_authority(outside=(deps.accounts, deps.layout.root))
+        lists = (
+            neutral_lists(deps, actor, refs)
+            if any(p.sourceKind == "watchlist" for p in pins)
+            else []
+        )
+    except AuthorityUnavailableError:
+        return ()
+    allowed = iq_topics.entitled_issuers(refs, actor, auth)
+    known = {(r.folder, r.digest) for r in refs}
+    neutral = {(w["id"], w.get("revisionToken")): w["issuerKeys"] for w in lists}
+    return tuple(
+        p
+        for p in pins
+        if p.key in allowed
+        and (p.run, p.digest) in known
+        and (
+            p.sourceKind in ("issuer", "selection")
+            or (
+                p.sourceKind == "watchlist"
+                and p.key in neutral.get((p.sourceId, p.sourceRevision), ())
+            )
+        )
+    )
 
 
 def _my_watchlists_run(
@@ -619,11 +661,12 @@ def _my_watchlists_run(
 ) -> Labelled:
     if not isinstance(args, Mapping):
         return Labelled("Invalid arguments.", "public")
-    raw_lists = _active_watchlists(deps, ctx.account_id)
-    if raw_lists is None:
-        return Labelled(_WATCHLISTS_UNAVAILABLE, "public")
     refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
     if refs is None:
+        return Labelled(_LIBRARY_UNAVAILABLE, "public")
+    try:
+        raw_lists = neutral_lists(deps, ctx.account_id, refs)
+    except AuthorityUnavailableError:
         return Labelled(_LIBRARY_UNAVAILABLE, "public")
     pub_map, priv_map = _watchlist_index(refs, include_private=ctx.label == "private")
     result_label: Label = "public"
@@ -634,11 +677,11 @@ def _my_watchlists_run(
         omitted = 0
         for raw_item in w["items"]:
             entry, flag = _match_watchlist_item(raw_item, pub_map, priv_map)
-            if entry is None:
-                omitted += 1
-            else:
+            if entry is not None and entry["issuer"] is not None:
                 result_label = "private" if flag else result_label
                 items.append(entry)
+        if len(items) != len(w["items"]):
+            continue
         total_omitted += omitted
         row = {"id": w["id"], "name": w["name"], "kind": w["kind"], "shared": bool(w["shared"])}
         projected.append({**row, "items": items, "omittedPrivate": omitted})

@@ -49,6 +49,19 @@ class TurnTools(NamedTuple):
     web_enabled: bool = False
 
 
+class SelectionBinding(NamedTuple):
+    selection_ref: str | None = None
+    selection_version: int | None = None
+    starter_handle: str | None = None
+
+
+def turn_binding(db: sqlite3.Connection, mid: int) -> SelectionBinding:
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (f"chat_turn_binding:{mid}",)
+    ).fetchone()
+    return SelectionBinding(*json.loads(row[0])) if row else SelectionBinding()
+
+
 def turn_tools(db: sqlite3.Connection, message_id: int) -> TurnTools:
     row = db.execute(
         "SELECT value FROM meta WHERE key = ?", (f"chat_turn_tools:{message_id}",)
