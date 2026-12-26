@@ -104,7 +104,9 @@ def _held(row: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("case_kind", CASE_KINDS)
 def test_primary_run_is_held_with_the_release_off(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch, case_kind: str  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    case_kind: str,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", False)
     _mark(standing_case[0], run_type="primary", case_kind=case_kind)
@@ -112,7 +114,8 @@ def test_primary_run_is_held_with_the_release_off(
 
 
 def test_released_synthetic_primary_matches_a_secondary_run(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
     _mark(standing_case[0], run_type="primary", case_kind="synthetic")
@@ -124,7 +127,9 @@ def test_released_synthetic_primary_matches_a_secondary_run(
 
 @pytest.mark.parametrize("case_kind", ["public", "private"])
 def test_release_never_reaches_a_public_or_private_primary(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch, case_kind: str  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    case_kind: str,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
     _mark(standing_case[0], run_type="primary", case_kind=case_kind)
@@ -133,7 +138,9 @@ def test_release_never_reaches_a_public_or_private_primary(
 
 @pytest.mark.parametrize("run_type", ["secondary", "earnings", "research", None])
 def test_other_run_types_are_unchanged(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch, run_type: str | None  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    run_type: str | None,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", False)
     fields = {} if run_type is None else {"run_type": run_type, "case_kind": "public"}
@@ -143,7 +150,9 @@ def test_other_run_types_are_unchanged(
 
 @pytest.mark.parametrize("run_type", ["secondary", "earnings", "research"])
 def test_other_run_types_match_an_unmarked_run(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch, run_type: str  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    run_type: str,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", False)
     baseline = _issuer(standing_case)
@@ -153,7 +162,8 @@ def test_other_run_types_match_an_unmarked_run(
 
 
 def test_unverifiable_context_withholds_every_score(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
     _mark(standing_case[0], contextUnverified=True)
@@ -163,7 +173,8 @@ def test_unverifiable_context_withholds_every_score(
 
 
 def test_unverifiable_context_is_held(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
     _mark(standing_case[0], contextUnverified=True)
@@ -173,7 +184,8 @@ def test_unverifiable_context_is_held(
 
 
 def test_warm_cache_follows_the_release_flag(
-    standing_case: StandingCase, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _mark(standing_case[0], run_type="primary", case_kind="synthetic")
     cache = _JsonCache()
@@ -183,7 +195,8 @@ def test_warm_cache_follows_the_release_flag(
 
 
 def test_sqlite_warm_cache_follows_the_release_flag(
-    published: Any, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    published: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     layout, snapshot = published
     snapshot["workspace"]["runs"]["alpha"].update(run_type="primary", case_kind="synthetic")
