@@ -7,19 +7,27 @@ import shutil
 import socket
 from collections.abc import Iterator
 from contextlib import closing
+from dataclasses import replace
 from decimal import Decimal
 from hashlib import sha256
+from itertools import product
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
-from library_fixtures import with_changes
+from library_fixtures import make_run, rewrite_completion, with_changes
 from test_credit_snapshot_html import assets as snapshot_assets
 from test_p4_01d_snapshot_library_payloads import _analysis_run
 
 from deploy_vii.context import load_context
-from deploy_workflow import analysis_projection, changes, library_index, update_library
+from deploy_workflow import (
+    analysis_projection,
+    changes,
+    credit_snapshot,
+    library_index,
+    update_library,
+)
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from proof import DUMMY_KEY
@@ -32,16 +40,17 @@ UNPROVED = "The sealed run could not be verified."
 FIELDS = ("trust_strip", "tranche_proposals")
 LEAKS = ("1.6666", "43.3333", "Indicative (Talk)")
 CASES = ("P", "E", "SEC", "RES", "EARN", "HOLD", "PUB", "OPEN", "N2", "PUBLIC_SEC")
+FINAL_CASES = {"E", "SEC", "RES", "EARN", "PUBLIC_SEC", "PLAIN"}
 
 
 def _package(work: Path, case: str) -> list[str]:
-    final = case in {"E", "SEC", "RES", "EARN", "PUBLIC_SEC"}
+    final = case in FINAL_CASES
     name = "K3-E" if final else "K3-P"
     context = json.loads((FROZEN / f"context-{name}.json").read_bytes())
     run = context["run"]
     if case in {"SEC", "PUBLIC_SEC"}:
         run.update(run_type="secondary", deal_stage="secondary")
-    if case in {"RES", "EARN"}:
+    if case in {"RES", "EARN", "PLAIN"}:
         run.update(run_type="earnings" if case == "EARN" else "research", deal_stage="")
     if case == "EARN":
         run.update(current_period="fy-2025", prior_period="fy-2024")
@@ -55,14 +64,16 @@ def _package(work: Path, case: str) -> list[str]:
     numbers = ("02", "11", "12", "13") if final else ("01", "02", "03", "04")
     for number in numbers:
         shutil.copy(FROZEN / f"SYN-K3-{number}.txt", sources)
-    shutil.copy(FROZEN / ("SYN-K3-15" if final else "SYN-K3-05"), sources / "valuation-market.json")
+    if case != "PLAIN":
+        market = "SYN-K3-15" if final else "SYN-K3-05"
+        shutil.copy(FROZEN / market, sources / "valuation-market.json")
     lead = ["CP-1A"] if case == "N2" else ["CP-2", "CP-3"]
     return [*lead, "CP-4", "CP-4B", "CP-5"]
 
 
 def _answers(work: Path, case: str) -> None:
     edits = json.loads((FROZEN / "package-edits.json").read_bytes())
-    overlay = edits["K3-E" if case in {"E", "SEC", "RES", "EARN", "PUBLIC_SEC"} else "K3-P"]
+    overlay = edits["K3-E" if case in FINAL_CASES else "K3-P"]
     if case == "N2":
         overlay = edits["K3-N2"]
     if case in {"SEC", "PUBLIC_SEC"}:
@@ -214,7 +225,7 @@ def _held(data: dict[str, Any], reason: str) -> None:
 
 @pytest.mark.parametrize("case", ["E", "SEC"])
 def test_comparison_hides_both_scores(
-    published: dict[str, Layout], tmp_path: Path, case: str
+    published: dict[str, Layout], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     layout = _copy(published[case], tmp_path)
     current = layout.runs / case.lower()
@@ -260,11 +271,12 @@ def test_comparison_hides_both_scores(
             "No Credit Score: 9 of 17 factors are scored and 12 are needed."
         )
         assert current_row["scorecard_avg"] == "3.00"
-    for target in (current.name, None):
+    for enabled, target in product((False, True), (current.name, None)):
+        monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled)
         encoded, _ = routes_deliverables._visible_scope(layout, target)
         rows = json.loads(encoded)["workspace"]["runs"].values()
         (record,) = [row for row in rows if row["folder"] == current.name]
-        if case == "E":
+        if case == "E" and not enabled:
             assert record["deal_hold"] == HOLD
         else:
             assert "deal_hold" not in record
@@ -394,15 +406,27 @@ def test_receipted_routes(
             _shown(data, case)
 
 
+@pytest.mark.parametrize("stopped", ["CP-3", "CP-2", "market"])
 def test_method_stop_keeps_strip_and_withholds_tranches(
-    published: dict[str, Layout], monkeypatch: pytest.MonkeyPatch
+    published: dict[str, Layout], monkeypatch: pytest.MonkeyPatch, stopped: str
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
     inputs = _sealed_inputs(published["P"].runs / "p")
     handoffs = inputs.handoffs()
-    handoffs["CP-3"] = b"---\nmodule_status: Blocked\n---\n"
+    if stopped == "market":
+        workflow = dict(inputs.workflow)
+        del workflow["valuation_market"]
+        inputs = replace(inputs, workflow=workflow)
+    else:
+        handoffs[stopped] = b"---\nmodule_status: Blocked\n---\n"
     result = analysis_projection.project_analysis(inputs, handoffs)
-    assert result["deal_hold"] == "The instrument assessment was stopped before completion."
+    if stopped == "CP-3":
+        assert result["deal_hold"] == "The instrument assessment was stopped before completion."
+    else:
+        assert result["deal_hold"] == (
+            "The credit scorecard or the market prices for this run are missing or could "
+            "not be used, so no score or call is given."
+        )
     assert result["trust_strip"]
     assert "tranche_proposals" not in result
 
@@ -504,13 +528,21 @@ def _context_path(layout: Layout) -> Path:
     return folder / "inputs" / workflow["sources"]["context"]["sha256"]
 
 
+@pytest.mark.parametrize("source", ["context", "market"])
 @pytest.mark.parametrize("damage", ["missing", "changed"])
 def test_unreadable_context(
-    published: dict[str, Layout], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+    published: dict[str, Layout],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+    source: str,
 ) -> None:
     layout = _copy(published["P"], tmp_path)
     assets = snapshot_assets(tmp_path, js="", css="")
     path = _context_path(layout)
+    if source == "market":
+        inputs = _sealed_inputs(layout.runs / "p")
+        path = inputs.folder / inputs.workflow["valuation_market"]["path"]
     original = path.read_bytes()
     if damage == "missing":
         path.unlink()
@@ -518,12 +550,87 @@ def test_unreadable_context(
         path.write_bytes(b" " + original[1:])
     for enabled in (False, True):
         monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", enabled, raising=False)
+        reason = HOLD if source == "market" and not enabled else UNPROVED
         for data in _rows(layout, "p"):
-            _held(data, UNPROVED)
+            _held(data, reason)
         for query in ("", "download=1"):
-            _held(_snapshot(layout, "p", assets, query), UNPROVED)
+            _held(_snapshot(layout, "p", assets, query), reason)
     path.write_bytes(original)
     for data in _rows(layout, "p"):
         _shown(data, "P")
     for query in ("", "download=1"):
         _shown(_snapshot(layout, "p", assets, query), "P")
+
+
+def _stored_run(layout: Layout, folder: str) -> dict[str, Any]:
+    with closing(library_store.open_db(layout.engine / "library")) as db:
+        payload = library_store.get_run_payload(db, folder)
+        assert payload is not None
+        record: dict[str, Any] = payload["run"]
+        return record
+
+
+def test_lost_context_without_extract(tmp_path: Path) -> None:
+    layout = packages(tmp_path, ("PLAIN",))["PLAIN"]
+    assets = snapshot_assets(tmp_path, js="", css="")
+    inputs = _sealed_inputs(layout.runs / "plain")
+    path = inputs.folder / "inputs" / inputs.workflow["sources"]["context"]["sha256"]
+    original = path.read_bytes()
+    for data in _rows(layout, "plain"):
+        assert not any(field in data for field in (*FIELDS, "deal_hold"))
+    path.unlink()
+    for data in _rows(layout, "plain"):
+        _held(data, UNPROVED)
+    _held(_snapshot(layout, "plain", assets), UNPROVED)
+    path.write_bytes(original)
+    for data in _rows(layout, "plain"):
+        assert "deal_hold" not in data
+    assert "deal_hold" not in _snapshot(layout, "plain", assets)
+
+    other = Layout(tmp_path / "other")
+    run = make_run(other.engine, "legacy", report_page=False)
+    digest = sha256((run / "workflow.json").read_bytes()).hexdigest()
+    rewrite_completion(run, lambda record: record.update(workflow_sha256=digest))
+    update_library.update_library(other.engine)
+    assert "_analysis_applicable" not in _stored_run(other, "legacy")
+
+
+@pytest.mark.parametrize("failure", ["receipt", "analysis"])
+def test_failed_publication_is_checked_again(
+    published: dict[str, Layout], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    layout = _copy(published["P"], tmp_path)
+
+    def read(folder: Path, relative: str, digest: object) -> bytes:
+        if relative.endswith("/delivery.json"):
+            raise OSError
+        return library_index.read_pinned(folder, relative, digest)
+
+    with monkeypatch.context() as patcher:
+        if failure == "receipt":
+            patcher.setattr(update_library, "read_pinned", read)
+        else:
+            patcher.setattr(credit_snapshot, "delivery_analysis", Mock(side_effect=OSError))
+        update_library.update_library(layout.engine, rebuild=True)
+    assert "deal_hold" not in _stored_run(layout, "p")
+    update_library.update_library(layout.engine)
+    for data in _rows(layout, "p"):
+        _held(data, HOLD)
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
+    for data in _rows(layout, "p"):
+        _shown(data, "P")
+
+    inputs = _sealed_inputs(layout.runs / "p")
+    changed = {**inputs.delivery, "manifest_sha256": "0" * 64}
+    with pytest.raises(library_index.Refused):
+        credit_snapshot.delivery_analysis(inputs.folder, changed)
+
+
+def test_held_run_gives_one_score_reason(published: dict[str, Layout]) -> None:
+    run = credit_snapshot.load_run(published["P"].runs / "p", ())
+    handoffs = dict(run.handoffs)
+    handoffs["CP-2"] = handoffs["CP-2"].replace(b"| Liquidity |", b"| Liquidty |", 1)
+    snapshot = credit_snapshot.gather(replace(run, handoffs=handoffs))
+    (block,) = [block for block in snapshot.blocks if block.name == "Credit Score"]
+    (cell,) = block.cells
+    assert cell.text == HOLD
