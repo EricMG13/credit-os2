@@ -129,6 +129,10 @@ def _capability_enabled(part: str, layout: Layout, folder: Path | None) -> bool:
         return False
 
 
+def web_search_enabled(layout: Layout, settings: Path | None) -> bool:
+    return _capability_enabled(_WEB_PART, layout, settings)
+
+
 def _calculation_tool(layout: Layout, settings: Path | None) -> runner.Tool:
     decimal_input = {"anyOf": [{"type": "integer"}, {"type": "string", "maxLength": 128}]}
     schema = iq_tools._obj_schema(

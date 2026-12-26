@@ -11,7 +11,7 @@ export type SandboxControlsProps = {
   dirty: boolean;
   onModeChange: (mode: SandboxMode) => void;
   onReset: () => void;
-  onSaveToDeliverable?: () => void;
+  onOpenSnapshot?: () => void;
 };
 
 const ACTION =
@@ -20,8 +20,8 @@ const COPY = "max-w-[74ch] text-small text-text-small-strong";
 
 function SandboxEdits({
   onReset,
-  onSaveToDeliverable,
-}: Pick<SandboxControlsProps, "onReset" | "onSaveToDeliverable">) {
+  onOpenSnapshot,
+}: Pick<SandboxControlsProps, "onReset" | "onOpenSnapshot">) {
   const [confirming, setConfirming] = useState(false);
   const confirmationId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -36,11 +36,11 @@ function SandboxEdits({
         </span>
         <button
           type="button"
-          disabled={!onSaveToDeliverable}
-          onClick={onSaveToDeliverable}
+          disabled={!onOpenSnapshot}
+          onClick={onOpenSnapshot}
           className={`${ACTION} enabled:text-pastel-blue-ink`}
         >
-          Save to Research Note / Snapshot
+          Open Snapshot
         </button>
         <button
           type="button"
@@ -95,7 +95,7 @@ export function SandboxControls({
   dirty,
   onModeChange,
   onReset,
-  onSaveToDeliverable,
+  onOpenSnapshot,
 }: SandboxControlsProps) {
   const sandboxButton = useRef<HTMLButtonElement>(null);
   return (
@@ -133,7 +133,7 @@ export function SandboxControls({
             sandboxButton.current?.focus();
             onReset();
           }}
-          onSaveToDeliverable={onSaveToDeliverable}
+          onOpenSnapshot={onOpenSnapshot}
         />
       ) : null}
     </div>

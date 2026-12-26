@@ -184,6 +184,14 @@ class Deps:
     clock: Callable[[], datetime]
     desk: market.Desk | None = None
     signal_root: Path | None = None
+    web_search_enabled: Callable[[], bool] | None = None
+
+    def web_search_available(self) -> bool:
+        return (
+            self.web_search_enabled is not None
+            and any(tool.name == "web_search" for tool in self.runner.tools)
+            and self.web_search_enabled()
+        )
 
 
 def _now() -> datetime:
@@ -352,16 +360,15 @@ def _web_lock_payload(db: sqlite3.Connection, session_id: str) -> dict[str, obje
     return {"webLocked": reason is not None, "webLockReason": reason}
 
 
-def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
+def _session_reply(
     db: sqlite3.Connection,
     s: Session,
-    spend: Spend,
-    accounts: Path,
+    deps: Deps,
     now: datetime,
     *,
     owner: bool,
 ) -> dict[str, object]:
-    budget = spend.state(db, s.owner_id, now=now)
+    budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
     payload: dict[str, object] = {
         "id": s.id,
@@ -390,9 +397,14 @@ def _session_reply(  # noqa: PLR0913 - signature fixed by plan Task 31
         payload["toolEvents"] = _session_tool_events(db, s.id)
         payload["memoryNotice"] = memory.notice_ro(db, s.owner_id, s.label)
         payload["queued"] = queue.list_payload(db, s.id)
-        payload["capabilities"] = {"fork": gates.enabled("fork"), "memory": True, "queue": True}
+        payload["capabilities"] = {
+            "fork": gates.enabled("fork"),
+            "memory": True,
+            "queue": True,
+            "webSearch": deps.web_search_available(),
+        }
         reads = chat.admin_reads(db, s.id)
-        names = _account_names_ro(accounts) if reads else {}
+        names = _account_names_ro(deps.tools.accounts) if reads else {}
         payload["adminReads"] = [
             {
                 "name": names.get(item.admin_id, f"Account {item.admin_id}"),
@@ -537,7 +549,7 @@ def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Rep
     now = deps.clock()
     with deps.store.read() as db:
         found = _access(db, account, session_id, "read")
-        payload = _session_reply(db, found, deps.spend, deps.tools.accounts, now, owner=True)
+        payload = _session_reply(db, found, deps, now, owner=True)
     return http_base.Reply(200, payload)
 
 
@@ -570,7 +582,7 @@ def _post_session_read(
     with deps.store.write() as db:
         found = _access(db, account, session_id, "admin_read")
         chat.log_admin_read(db, account.id, found.id, reason, now=now)
-        payload = _session_reply(db, found, deps.spend, deps.tools.accounts, now, owner=False)
+        payload = _session_reply(db, found, deps, now, owner=False)
     return http_base.Reply(200, payload)
 
 
@@ -752,7 +764,7 @@ def _conflict_reply(
     db: sqlite3.Connection, deps: Deps, account: Account, session_id: str, now: datetime
 ) -> http_base.Reply:
     current = _access(db, account, session_id, "write")
-    cur = _session_reply(db, current, deps.spend, deps.tools.accounts, now, owner=True)
+    cur = _session_reply(db, current, deps, now, owner=True)
     msg = CODES["revision_conflict"][1]
     return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
 
