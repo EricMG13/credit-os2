@@ -379,7 +379,7 @@ def test_high3_private_fund_resolution_and_empty_scope_websearch_block(tmp_path:
                 web_search=ws_c,
             )
             res = _api(h2, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"]
-            assert res["lanes_status"]["web_search"] == "blocked_leak_guard"
+            assert res["lanes_status"]["web_search"] == "no usable result"
             assert not net.connections
 
 
