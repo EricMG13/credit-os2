@@ -110,10 +110,10 @@ def test_first_apply_can_resume_in_a_new_window() -> None:
     settings = _section("Read the installation settings")
     assert (
         first_install.index('set "EXTRACTED="')
-        < first_install.index('if defined ARCHIVE (mkdir')
+        < first_install.index("if defined ARCHIVE (mkdir")
         < first_install.index('-m zipfile -e "%ARCHIVE%"')
         < first_install.index('&& set "EXTRACTED=%STAGE%\\release"')
-        < first_install.index('if defined ARCHIVE if defined EXTRACTED')
+        < first_install.index("if defined ARCHIVE if defined EXTRACTED")
         < first_install.index(
             r'windows\update.py" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"'
         )
