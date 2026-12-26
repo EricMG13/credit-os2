@@ -1,7 +1,7 @@
 import { Check, File05, Lock01 } from "@untitledui/icons";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, SyntheticEvent } from "react";
-import { Label, TextArea, TextField } from "react-aria-components";
+import { Dialog, DialogTrigger, Label, Popover, TextArea, TextField } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
 import { AttachPopover } from "./AttachPopover";
 import { activeTrigger } from "./CommandMenus";
@@ -9,6 +9,8 @@ import { QueueTray } from "./QueueTray";
 import type { ComposerProps as WorkbenchComposerProps, QueueTrayProps } from "./workbenchTypes";
 
 export type { MenuAction } from "./workbenchTypes";
+
+import type { WorkspaceFlagsReply } from "./selectionTypes";
 
 type DockProps = { attachment?: Parameters<typeof AttachPopover>[0]; queueTray?: QueueTrayProps };
 type ExtendedComposerProps = WorkbenchComposerProps & {
@@ -19,6 +21,7 @@ type ExtendedComposerProps = WorkbenchComposerProps & {
   webLocked?: boolean;
   webLockReason?: string | null;
   queuedCount?: number;
+  workspace?: WorkspaceFlagsReply;
 };
 
 const SPACE = /\s/;
@@ -63,6 +66,7 @@ export function Composer({
   webLocked = false,
   webLockReason,
   queuedCount = 0,
+  workspace,
 }: ExtendedComposerProps & DockProps) {
   const [draft, setDraft] = useState("");
   const composingRef = useRef(false);
@@ -327,6 +331,30 @@ export function Composer({
             <option value="guided">Guided</option>
             <option value="grill">Grill</option>
           </select>
+        )}
+        {workspace && (
+          <DialogTrigger>
+            <Button size="sm" color="tertiary" className="min-h-9">
+              {workspace.activeModel.label}
+            </Button>
+            <Popover
+              placement="top end"
+              className="w-72 rounded-xl border border-border-control bg-surface-card p-4 shadow-lg"
+            >
+              <Dialog aria-label="Model selector" className="grid gap-3 text-small">
+                <p>Model · {workspace.activeModel.family}</p>
+                <p>
+                  Provider · {workspace.activeModel.vendor} · {workspace.activeModel.route}
+                </p>
+                <p>Thinking · {workspace.activeModel.thinking}</p>
+                {workspace.catalogAlternatives.map(({ id, label, disabledReason }) => (
+                  <p key={id} aria-disabled="true" className="border-t border-border-subtle pt-2">
+                    {label} · {disabledReason}
+                  </p>
+                ))}
+              </Dialog>
+            </Popover>
+          </DialogTrigger>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {busy && onStop && (

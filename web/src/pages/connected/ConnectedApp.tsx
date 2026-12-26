@@ -147,6 +147,7 @@ function routeTitle(route: Route) {
 
 function CurrentPage({
   route,
+  selectionRef,
   prior,
   draftIssuer,
   startKey,
@@ -161,6 +162,7 @@ function CurrentPage({
   accessPending,
 }: {
   route: Route;
+  selectionRef?: string;
   prior: string | null;
   draftIssuer: string | null;
   startKey: string;
@@ -223,6 +225,7 @@ function CurrentPage({
     return (
       <IqChat
         sessionId={route.kind === "iq-session" ? route.id : undefined}
+        selectionRef={selectionRef}
         readOnly={readOnly}
         navigate={navigate}
       />
@@ -428,6 +431,7 @@ export function ConnectedApp({
             <Suspense fallback={<LoadingPage bleed={bleed} />}>
               <CurrentPage
                 route={route}
+                selectionRef={params.get("selectionRef") ?? undefined}
                 prior={prior}
                 draftIssuer={draftIssuer}
                 startKey={startKey}

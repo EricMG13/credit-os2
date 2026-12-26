@@ -1,3 +1,5 @@
+import type { TurnBinding } from "./selectionAdapter";
+import type { SelectionNeedsIndependentReply, WorkspaceFlagsReply } from "./selectionTypes";
 import { useEffect, useRef } from "react";
 import type { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
@@ -178,13 +180,16 @@ export async function callStatus<T>(path: string, init?: RequestInit): Promise<R
 }
 export const call = async <T>(p: string, i?: RequestInit) => (await callStatus<T>(p, i)).body;
 
-function json(method: string, value?: unknown): RequestInit {
+export function json(method: string, value?: unknown): RequestInit {
   return {
     method,
     headers: { "Content-Type": "application/json" },
     ...(value === undefined ? {} : { body: JSON.stringify(value) }),
   };
 }
+
+export const getWorkspaceFlags = (signal?: AbortSignal) =>
+  call<WorkspaceFlagsReply>("/connected/iq/workspace-flags", { signal });
 
 export function createSession(): Promise<{ id: string; label: Label; rev: number }> {
   return call("/connected/iq/sessions", json("POST"));
@@ -216,8 +221,8 @@ export function sendMessage(
     acknowledgePrivateWarning?: boolean;
     cosEnabled?: boolean;
     webEnabled?: boolean;
-  },
-): Promise<{ rev: number; messageId: number; lastSeq: number }> {
+  } & TurnBinding,
+): Promise<{ rev: number; messageId: number; lastSeq: number } | SelectionNeedsIndependentReply> {
   return call(
     `/connected/iq/sessions/${encodeURIComponent(id)}/messages`,
     json("POST", {

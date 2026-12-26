@@ -1,3 +1,5 @@
+import type { TurnBinding } from "./selectionAdapter";
+import type { SelectionNeedsIndependentReply } from "./selectionTypes";
 import { useEffect, useState } from "react";
 import type { QueuedItemReply, QueueStateReply } from "./api";
 
@@ -112,8 +114,12 @@ export const listQueue = (sid: string, signal?: AbortSignal) =>
   get1b<QueueStateReply>(sess(sid, "queue"), signal);
 export const enqueueMessage = (
   sid: string,
-  body: { text: string; topicIds?: string[]; acceptPrivate?: boolean },
-) => send1b<{ item: QueuedItemReply; queue: QueueStateReply }>(sess(sid, "queue"), body);
+  body: { text: string; topicIds?: string[]; acceptPrivate?: boolean } & TurnBinding,
+) =>
+  send1b<{ item: QueuedItemReply; queue: QueueStateReply } | SelectionNeedsIndependentReply>(
+    sess(sid, "queue"),
+    body,
+  );
 export const cancelQueued = (sid: string, qid: number) =>
   call1b<QueueStateReply>(sess(sid, `queue/${encodeURIComponent(String(qid))}`), {
     method: "DELETE",

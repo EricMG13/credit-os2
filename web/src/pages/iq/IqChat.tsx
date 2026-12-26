@@ -35,6 +35,17 @@ import {
 } from "./api";
 import type { EventReply, ToolEventReply } from "./api";
 import * as V2 from "./apiV2";
+import { IqWorkspacePreview } from "./IqWorkspacePreview";
+import { SelectionUnavailable } from "./SelectionUnavailable";
+import { BlankPicker } from "./BlankPicker";
+import {
+  COULD_NOT_SEND,
+  LIBRARY_UNAVAILABLE,
+  refusedPoll,
+  selectionMessage,
+  turnBinding,
+} from "./selectionAdapter";
+import type { SelectionOutcomeReply, StarterItem, WorkspaceFlagsReply } from "./selectionTypes";
 import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
@@ -223,8 +234,7 @@ function sessionFromCreated(created: CreatedSession): SessionReply {
 
 function initialQuestion() {
   const query = new URLSearchParams(window.location.search);
-  const issuer = query.get("issuer")?.trim();
-  return query.get("prompt") ?? (issuer ? `Ask about ${issuer}` : "");
+  return query.get("prompt") ?? "";
 }
 
 function initialNoteId() {
@@ -297,6 +307,7 @@ function SessionPoller(p: {
   onDelta: (seq: number, messageId: number, body: string) => void;
   onNotice: (body: string) => void;
   onReload: () => void;
+  onRefused: (id: number) => void;
   onError: (failure: Failure) => void;
 }) {
   const { id, lastSeq, queued, toolEvents } = p.session;
@@ -304,6 +315,10 @@ function SessionPoller(p: {
     onEvent: (ev: EventReply) => {
       if (ev.kind === "delta" && ev.messageId !== null) p.onDelta(ev.seq, ev.messageId, ev.body);
       if (ev.kind === "notice") p.onNotice(ev.body);
+      if (ev.kind === "state") {
+        const refused = refusedPoll(ev.body, ev.messageId);
+        if (refused) p.onRefused(refused.id);
+      }
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
@@ -318,12 +333,40 @@ function SessionPoller(p: {
 export function IqChat({
   sessionId,
   readOnly = false,
+  selectionRef,
+  flags,
   navigate = defaultNavigate,
 }: {
   sessionId?: string;
+  selectionRef?: string;
+  flags?: WorkspaceFlagsReply;
   readOnly?: boolean;
   navigate?: (path: string) => void;
 }) {
+  const workspace = !readOnly && flags?.workspacePreview === true ? flags : undefined;
+  const sendBlocked = workspace?.previewSendEnabled === false;
+  const [replacement, setReplacement] = useState<{
+    route?: string;
+    reply: SelectionOutcomeReply;
+  }>();
+  const [lookup, setLookup] = useState<{ ref?: string; route?: string }>();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [starter, setStarter] = useState<string>();
+  const [lastPane, setLastPane] = useState("nav");
+  const resolution = useResource(
+    useCallback(
+      (signal) => {
+        const ref = lookup?.route === selectionRef ? (lookup?.ref ?? selectionRef) : selectionRef;
+        return V2.resolveSelection(workspace ? ref : undefined, signal);
+      },
+      [workspace, selectionRef, lookup],
+    ),
+  );
+  const selected = replacement?.route === selectionRef ? replacement?.reply : undefined;
+  const selection = workspace ? (selected ?? resolution.value) : undefined;
+  const selectionPending =
+    (selection !== undefined && selection?.outcome !== "ready") ||
+    (Boolean(workspace) && (selectionRef !== undefined || !!lookup?.ref) && !selection);
   const [sidebar, setSidebar] = useState<boolean>();
   const wideRail = useWide("(min-width: 1280px)");
   const wideCanvas = useWide("(min-width: 1440px)");
@@ -331,6 +374,7 @@ export function IqChat({
   const [activity, setActivity] = useState<string | null>(null);
   const inspectorId = useId();
   const sidebarId = useId();
+  const navigationTrigger = useRef<HTMLButtonElement>(null);
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
   const inspectorFrame = useRef<HTMLDivElement>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -364,8 +408,10 @@ export function IqChat({
   const [noteMode, setNoteMode] = useState<Key>(initialMode);
   const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
   const [splitEnabled, setSplitEnabled] = useState(false);
-  const split = wideCanvas && splitEnabled && noteMode === "note";
-  const sidebarOpen = sidebar ?? (wideRail && !split);
+  const split = !workspace && wideCanvas && splitEnabled && noteMode === "note";
+  const sidebarOpen =
+    (sidebar ?? (workspace ? wideCanvas : wideRail && !split)) &&
+    (!workspace || wideCanvas || !inspector?.tab || lastPane === "nav");
   const [session, setSession] = useState<SessionReply | null>(null);
   const [cosChoice, setCosChoice] = useState<boolean>();
   const [webChoice, setWebChoice] = useState(false);
@@ -423,6 +469,10 @@ export function IqChat({
     if (!sessionId || sessionId !== justCreatedId) {
       const nextNoteId = sessionId === undefined ? initialNoteId() : null;
       const nextMode = nextNoteId === null ? "ask" : "note";
+      setStarter(undefined);
+      setReplacement(undefined);
+      setLookup(undefined);
+      setPickerOpen(false);
       setSelectedNoteId(null);
       setQueryNoteId(nextNoteId);
       setNoteMode(nextMode);
@@ -737,6 +787,28 @@ export function IqChat({
     setNotice(immediateNotice(failure));
   }, []);
 
+  function handleRefused(id: number) {
+    setLookup({ route: selectionRef, ref: selection?.selectionRef });
+    setReplacement(undefined);
+    setNotice({ kind: "message", text: COULD_NOT_SEND });
+    setDeltas((items) => items.filter((item) => item.messageId !== id));
+    setSession(
+      (current) =>
+        current && {
+          ...current,
+          messages: current.messages.filter(
+            (item, i, rows) => item.id !== id && rows[i + 1]?.id !== id,
+          ),
+        },
+    );
+  }
+
+  function applySelection(reply: SelectionOutcomeReply) {
+    setPendingPrivate(null);
+    setReplacement({ route: selectionRef, reply });
+    setPickerOpen(reply.outcome === "needsIndependentSelection");
+  }
+
   async function applySendFailure(
     error: unknown,
     token: number,
@@ -807,7 +879,11 @@ export function IqChat({
     if (error.error === "will_not_fit" || error.error === "session_closed") {
       setContinueRefused(true);
     }
-    setNotice(immediateNotice(error));
+    setNotice(
+      workspace || starter
+        ? { kind: "message", text: selectionMessage(error) }
+        : immediateNotice(error),
+    );
     return true;
   }
 
@@ -840,6 +916,7 @@ export function IqChat({
     setPendingPrivate(null);
     setContinueRefused(false);
     if (opts.navigateToCreated) {
+      if (selection?.outcome === "ready") setReplacement({ reply: selection });
       inflightRef.current = null;
       setSending(false);
       setJustCreatedId(nextId);
@@ -883,7 +960,15 @@ export function IqChat({
   }
 
   async function sendTurn(text: string, picks: MessageRetryPayload, clearComposer = true) {
-    if (inflightRef.current !== null || sending || wf.busy || sessionPending) return;
+    if (
+      sendBlocked ||
+      selectionPending ||
+      inflightRef.current !== null ||
+      sending ||
+      wf.busy ||
+      sessionPending
+    )
+      return;
     const token = epochRef.current;
     const webVersion = webAvailabilityVersion.current;
     inflightRef.current = "send";
@@ -902,15 +987,18 @@ export function IqChat({
         rev,
         text,
         ...sendPicks(picks),
+        ...turnBinding(selection ?? undefined, starter),
         cosEnabled,
         webEnabled,
       });
       if (epochRef.current !== token) return;
-      applySentTurn(nextId, text, sent, {
-        clearComposer,
-        createdLabel: created?.label,
-        navigateToCreated: created !== null,
-      });
+      if ("outcome" in sent) applySelection(sent);
+      else
+        applySentTurn(nextId, text, sent, {
+          clearComposer,
+          createdLabel: created?.label,
+          navigateToCreated: created !== null,
+        });
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       const fallbackSession = created ? sessionFromCreated(created) : undefined;
@@ -964,7 +1052,15 @@ export function IqChat({
   }
 
   async function confirmPrivate() {
-    if (!pendingPrivate || inflightRef.current !== null || sending || wf.busy) return;
+    if (
+      sendBlocked ||
+      selectionPending ||
+      !pendingPrivate ||
+      inflightRef.current !== null ||
+      sending ||
+      wf.busy
+    )
+      return;
     const current = pendingPrivate;
     if (current.clearComposer && composerText.trim() !== current.text.trim()) {
       setPendingPrivate(null);
@@ -981,16 +1077,19 @@ export function IqChat({
         rev: current.rev,
         text: current.text,
         ...sendPicks(current.picks),
+        ...turnBinding(selection ?? undefined, starter),
         cosEnabled: current.search.cosEnabled,
         webEnabled: isWarn && current.search.webEnabled && webAvailable && !webLocked,
         ...(isWarn ? { acknowledgePrivateWarning: true } : { acceptPrivate: true }),
       });
       if (epochRef.current !== token) return;
-      applySentTurn(current.sessionId, current.text, sent, {
-        clearComposer: current.clearComposer,
-        ...(!isWarn ? { forcePrivate: true } : {}),
-        navigateToCreated: !isWarn && current.created,
-      });
+      if ("outcome" in sent) applySelection(sent);
+      else
+        applySentTurn(current.sessionId, current.text, sent, {
+          clearComposer: current.clearComposer,
+          ...(!isWarn ? { forcePrivate: true } : {}),
+          navigateToCreated: !isWarn && current.created,
+        });
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       setPendingPrivate(null);
@@ -1027,7 +1126,8 @@ export function IqChat({
   }
 
   async function runWfAct(a: WorkflowAction, accept: boolean, acknowledge = false) {
-    if (inflightRef.current !== null || wf.busy || sending) return;
+    if (sendBlocked || selectionPending || inflightRef.current !== null || wf.busy || sending)
+      return;
     const tok = epochRef.current;
     const selVer = topicVerRef.current;
     const selTopics = pickedTopicsRef.current;
@@ -1289,7 +1389,7 @@ export function IqChat({
   }
 
   async function handleContinue() {
-    if (!session || continuing || summarising || running || stopping) return;
+    if (sendBlocked || !session || continuing || summarising || running || stopping) return;
     const token = epochRef.current;
     setContinuing(true);
     setNotice(null);
@@ -1353,17 +1453,22 @@ export function IqChat({
   function handleWorkbenchError(error: unknown, token: number) {
     if (epochRef.current !== token) return;
     console.warn("IQ workbench action failed", error);
-    const text = isFailure(error) ? error.message : "The request could not be completed.";
+    const text =
+      workspace || starter
+        ? selectionMessage(error)
+        : isFailure(error)
+          ? error.message
+          : "The request could not be completed.";
     setNotice({ kind: "message", text });
     handleReload();
   }
-  async function runQueue(request: (sid: string) => Promise<NonNullable<SessionReply["queued"]>>) {
+  async function runQueue(request: (sid: string) => Promise<SessionReply["queued"]>) {
     if (!session || queueBusy) return;
     const token = epochRef.current;
     setQueueBusy(true);
     try {
       const queued = await request(session.id);
-      if (epochRef.current !== token) return;
+      if (epochRef.current !== token || !queued) return;
       setSession((prev) => prev && { ...prev, queued });
       handleReload();
     } catch (error: unknown) {
@@ -1373,28 +1478,38 @@ export function IqChat({
     }
   }
   function queueMessage(text: string) {
-    if (!text || !running || stopping || pickedSkills.length) return;
+    if (sendBlocked || selectionPending || !text || !running || stopping || pickedSkills.length)
+      return;
     const token = epochRef.current;
     const topicVer = topicVerRef.current;
     void runQueue(async (sid) => {
       const topicIds = pickedTopicsRef.current.map((topic) => topic.key);
-      const { queue } = await enqueueMessage(sid, { text, topicIds });
+      const reply = await enqueueMessage(sid, {
+        text,
+        topicIds,
+        ...turnBinding(selection ?? undefined, starter),
+      });
+      if ("outcome" in reply) {
+        if (epochRef.current === token) applySelection(reply);
+        return;
+      }
       const sameDraft = composerTextRef.current.trim() === text && topicVerRef.current === topicVer;
       if (epochRef.current === token && sameDraft) {
         setComposerText("");
         updatePickedTopics((prev) => (prev.length ? [] : prev));
       }
-      return queue;
+      return reply.queue;
     });
   }
   function onCancel(id: number) {
     void runQueue((sid) => cancelQueued(sid, id));
   }
   function onResume() {
+    if (sendBlocked) return;
     void runQueue(async (sid) => (await resumeQueue(sid)).queue);
   }
   function forkFrom(request: ForkRequest) {
-    if (!session || forkBusy.current) return;
+    if (sendBlocked || !session || forkBusy.current) return;
     forkBusy.current = true;
     const epoch = epochRef.current;
     void forkSession(session.id, request)
@@ -1432,6 +1547,9 @@ export function IqChat({
       </div>
     );
   }
+  if ((selectionRef !== undefined && !workspace) || selection === null)
+    return <SelectionUnavailable />;
+
   if (adminReadNeeded && sessionId) {
     return <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
   }
@@ -1447,8 +1565,13 @@ export function IqChat({
       : session?.files.length || session?.adminReads.length
         ? "context"
         : null;
-  const tab = inspector && inspector.basis === autoTab ? inspector.tab : autoTab;
+  const tab = workspace
+    ? (inspector?.tab ?? null)
+    : inspector && inspector.basis === autoTab
+      ? inspector.tab
+      : autoTab;
   function selectInspector(tab: InspectorTab | null = null) {
+    setLastPane("work");
     setInspector({ basis: autoTab, tab });
   }
   function selectMode(mode: Key) {
@@ -1476,6 +1599,36 @@ export function IqChat({
     );
     selectMode("ask");
   }
+  function focusQuestion() {
+    document.querySelector<HTMLTextAreaElement>('section[aria-label="Composer"] textarea')?.focus();
+  }
+
+  async function setStartingPoint(item?: StarterItem) {
+    if (inflightRef.current || queueBusy) return;
+    const token = epochRef.current;
+    inflightRef.current = "send";
+    setSending(true);
+    try {
+      const sessionId = activeId ?? (await ensureProvisionalSession()).id;
+      if (token !== epochRef.current) return;
+      const reply = item
+        ? await V2.activateStarter({ sessionId, starterHandle: item.starterHandle })
+        : await V2.discardStarter({ sessionId });
+      if (token !== epochRef.current) return;
+      setStarter("starterHandle" in reply ? reply.starterHandle : undefined);
+      if (item) setComposerText(item.text);
+      setNotice(null);
+    } catch (failure) {
+      if (token === epochRef.current)
+        setNotice({ kind: "message", text: selectionMessage(failure) });
+    } finally {
+      if (token === epochRef.current) {
+        inflightRef.current = null;
+        setSending(false);
+      }
+    }
+  }
+
   function submit(text: string) {
     const [skill] = pickedSkills;
     const single = pickedSkills.length === 1;
@@ -1487,21 +1640,27 @@ export function IqChat({
     selectInspector("activity");
     void runWfAct({ kind: single && skill.mode === "draft_run" ? "draft" : "plan" }, false);
   }
+  function closeNavigation() {
+    setSidebar(false);
+    if (workspace) navigationTrigger.current?.focus();
+  }
   function paneToggle(label: "Chats" | "Inspector") {
     const chats = label === "Chats";
     return (
       <button
         type="button"
-        ref={chats ? undefined : inspectorTrigger}
+        ref={chats ? navigationTrigger : inspectorTrigger}
         className={PANE_CONTROL}
         aria-controls={chats ? sidebarId : inspectorId}
         aria-expanded={chats ? sidebarOpen : tab !== null}
         onClick={() => {
-          if (chats) setSidebar(!sidebarOpen);
-          else selectInspector(tab === null ? (autoTab ?? "activity") : null);
+          if (chats) {
+            setLastPane("nav");
+            setSidebar(!sidebarOpen);
+          } else selectInspector(tab === null ? (autoTab ?? "activity") : null);
         }}
       >
-        {label}
+        {workspace ? (chats ? "Research navigation" : "Work area") : label}
       </button>
     );
   }
@@ -1546,12 +1705,15 @@ export function IqChat({
         >
           <Suspense fallback={<Skeleton lines={3} />}>
             <AskModeChunk.Loaded
-              onSelectStarter={(prompt, topic) => {
-                setComposerText(prompt);
-                setCursorPos(prompt.length);
-                if (topic)
-                  updatePickedTopics((prev) => [...prev.filter((p) => p.key !== topic.key), topic]);
-              }}
+              onSelectStarter={(item) => void setStartingPoint(item)}
+              onAsk={workspace ? focusQuestion : undefined}
+              onNote={
+                workspace
+                  ? () => {
+                      selectMode("note");
+                    }
+                  : undefined
+              }
             />
           </Suspense>
         </TabLoadBoundary>
@@ -1575,9 +1737,9 @@ export function IqChat({
                 }
               : undefined
           }
-          onRetry={(prompt, meta) => {
-            void sendTurn(prompt, meta ?? {}, false);
-          }}
+          onRetry={
+            sendBlocked ? undefined : (prompt, meta) => void sendTurn(prompt, meta ?? {}, false)
+          }
         />
       )}
       {summarising && (
@@ -1591,7 +1753,7 @@ export function IqChat({
   function renderWorkflow() {
     return (
       <WorkflowCards
-        busy={sending || wf.busy}
+        busy={sendBlocked || sending || wf.busy}
         locked={locked || attachment !== null || sessionPending}
         evidence={wf.ev?.reply}
         plan={activePlan?.reply}
@@ -1622,7 +1784,7 @@ export function IqChat({
         <div className="flex flex-wrap items-center gap-2">
           <Button
             color="secondary"
-            isDisabled={continuing || summarising || running || stopping}
+            isDisabled={sendBlocked || continuing || summarising || running || stopping}
             onPress={() => {
               void handleContinue();
             }}
@@ -1658,6 +1820,7 @@ export function IqChat({
   const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
   const canQueue = session?.capabilities?.queue && !customSearch;
+  const needsPicker = selection?.outcome === "needsIndependentSelection";
   const dock = (
     <section
       aria-label="Composer"
@@ -1669,11 +1832,38 @@ export function IqChat({
             Custom search settings can’t be queued. Send after the current turn finishes.
           </p>
         )}
+        {resolution.error && <p role="alert">{LIBRARY_UNAVAILABLE}</p>}
+        {selection?.outcome === "changed" && <p role="status">This changed elsewhere.</p>}
+        {sendBlocked && <p role="status">Sending is disabled in this preview.</p>}
+        {starter && (
+          <Button
+            size="sm"
+            color="tertiary"
+            isDisabled={sending}
+            onPress={() => {
+              void setStartingPoint();
+            }}
+          >
+            Discard starting point
+          </Button>
+        )}
+        {(needsPicker || resolution.error) && (
+          <Button
+            size="sm"
+            color="secondary"
+            onPress={resolution.error ? resolution.retry : setPickerOpen.bind(null, true)}
+          >
+            {resolution.error ? "Retry" : "Choose an independent selection"}
+          </Button>
+        )}
         <Composer
+          workspace={workspace}
           running={running}
           stopping={stopping}
           disabled={composerDisabled}
-          sendDisabled={wf.busy || attachment !== null || sessionPending}
+          sendDisabled={
+            sendBlocked || selectionPending || wf.busy || attachment !== null || sessionPending
+          }
           value={composerText}
           onChange={setComposerText}
           menuOpen={attachment === null && menuState.open}
@@ -1706,8 +1896,8 @@ export function IqChat({
             if (!attachBlocked) setAttachment(file);
           }}
           attachment={attachment ? attachProps : undefined}
-          onQueue={canQueue ? queueMessage : undefined}
-          queueTray={queue && { queue, disabled: queueBusy, onCancel, onResume }}
+          onQueue={canQueue && !sendBlocked && !selectionPending ? queueMessage : undefined}
+          queueTray={queue && { queue, disabled: queueBusy || sendBlocked, onCancel, onResume }}
         />
         <CommandMenus
           listId={menuListId}
@@ -1775,18 +1965,26 @@ export function IqChat({
       )}
     </>
   );
-  const railLayout = split ? "" : "min-[1280px]:static";
-  const dockInspector = split ? "" : "min-[1360px]:static min-[1360px]:w-[min(340px,40%)]";
+  const railLayout = split || workspace ? "" : "min-[1280px]:static";
+  const dockInspector =
+    split || workspace ? "" : "min-[1360px]:static min-[1360px]:w-[min(340px,40%)]";
   const workflowEvidence = wf.ev?.reply;
+  const Frame = workspace ? IqWorkspacePreview : "div";
   const ask = (
-    <div className="relative flex min-w-0 flex-1">
+    <Frame className="relative flex min-w-0 flex-1">
       <div
+        data-iq-nav=""
+        role="presentation"
         className={`absolute inset-y-0 start-0 z-20 bg-surface-card [&>nav]:h-full ${railLayout}`}
         hidden={!sidebarOpen}
+        onKeyDown={(event) => {
+          if (workspace && event.key === "Escape" && !event.defaultPrevented) closeNavigation();
+        }}
       >
         <SessionSidebar
           id={sidebarId}
           open={sidebarOpen}
+          workspace={Boolean(workspace)}
           activeId={activeId}
           session={session}
           notes={sidebarNotes}
@@ -1798,9 +1996,7 @@ export function IqChat({
           }}
           onRenamed={renameChat}
           onNavigate={navigate}
-          onClose={() => {
-            setSidebar(false);
-          }}
+          onClose={closeNavigation}
         />
       </div>
       <div className="flex min-w-0 flex-1 flex-col bg-[var(--cs-surface)]">
@@ -1811,11 +2007,22 @@ export function IqChat({
           <div ref={scrollEndRef} />
         </div>
         {(!sessionPending || sessionId === justCreatedId) && dock}
+        {workspace && pickerOpen && selection?.outcome === "needsIndependentSelection" && (
+          <BlankPicker
+            selection={selection}
+            writesEnabled={workspace.selectionWritesEnabled}
+            onClose={setPickerOpen.bind(null, false)}
+            onPick={applySelection}
+          />
+        )}
       </div>
       <div
+        data-iq-work=""
         ref={inspectorFrame}
         role="presentation"
-        hidden={tab === null}
+        hidden={
+          tab === null || Boolean(workspace && sidebarOpen && !wideCanvas && lastPane === "nav")
+        }
         className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card
           [&>aside]:h-full [&>aside]:w-full ${dockInspector}`}
         onKeyDown={(event) => {
@@ -1860,10 +2067,11 @@ export function IqChat({
           onDelta={handleDelta}
           onNotice={handleNotice}
           onReload={handleReload}
+          onRefused={handleRefused}
           onError={handleEventError}
         />
       )}
-    </div>
+    </Frame>
   );
   return (
     <Tabs
@@ -1921,7 +2129,7 @@ export function IqChat({
               isInert ? "hidden" : "col-start-1 row-start-1 min-h-0 min-w-0 flex-1 overflow-y-auto"
             }
           >
-            {id === "note" && (
+            {id === "note" && !workspace && (
               <div className="hidden justify-end px-5 pt-3 min-[1440px]:flex">
                 <button
                   type="button"

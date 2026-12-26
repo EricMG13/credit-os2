@@ -165,6 +165,7 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
 type SessionSidebarProps = {
   id?: string;
   open: boolean;
+  workspace?: boolean;
   activeId?: string | null;
   session: SessionReply | null;
   onClose: () => void;
@@ -302,21 +303,26 @@ export function SessionSidebar(p: SessionSidebarProps) {
   const visible = [...groups].filter(([, items]) => items.length > 0);
 
   return (
-    <nav id={p.id} aria-label="Chat sessions" className={p.open ? OPEN : "hidden"} hidden={!p.open}>
+    <nav
+      id={p.id}
+      aria-label="Chat sessions"
+      className={p.open ? (p.workspace ? `${OPEN} w-56! [&_button]:min-h-9` : OPEN) : "hidden"}
+      hidden={!p.open}
+    >
       <div className="flex items-center justify-between gap-2">
         <a href="/iq" className="cs-primary-cta" onClick={openChat}>
-          + New chat
+          {p.workspace ? "New research" : "+ New chat"}
         </a>
         <button type="button" className="cs-util-btn" onClick={p.onClose}>
-          Close chats
+          {p.workspace ? "Return" : "Close chats"}
         </button>
       </div>
       <input
         ref={searchInputRef}
         type="search"
-        aria-label="Search chats"
+        aria-label={p.workspace ? "Search research" : "Search chats"}
         className={SIDEBAR_INPUT}
-        placeholder="Search chats"
+        placeholder={p.workspace ? "Search research" : "Search chats"}
         onChange={(event) => {
           setSearch(event.target.value);
         }}
@@ -332,6 +338,9 @@ export function SessionSidebar(p: SessionSidebarProps) {
         {error && <p role="alert">Could not load chats.</p>}
         {!error && value && visible.length === 0 && (
           <p className="text-small">{query ? "No matching chats." : "No chats yet."}</p>
+        )}
+        {p.workspace && visible.length > 0 && (
+          <h2 className="text-small font-semibold">Recent sessions</h2>
         )}
         {visible.map(([day, items]) => (
           <section key={day}>
