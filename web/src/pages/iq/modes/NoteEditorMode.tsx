@@ -1,14 +1,18 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { RequestError } from "../../connected/api";
-import { notesApi } from "../../connected/api/notesApi";
+import {
+  notesApi,
+  type NoteOperationReceipt,
+  type StartBoundNoteInput,
+} from "../../connected/api/notesApi";
 import PrePublishInspector, { UncheckedProseBadge } from "../PrePublishInspector";
 import type { ClaimCheck } from "../PrePublishInspector";
 import NoteModeFrame from "./NoteModeFrame";
 
 type Note = Pick<
   Awaited<ReturnType<typeof notesApi.get>>,
-  "id" | "rev" | "status" | "title" | "text" | "mnpi_label"
+  "id" | "rev" | "status" | "title" | "text" | "mnpi_label" | "entries"
 >;
 export type Promotion = { text: string; label: Note["mnpi_label"] };
 
@@ -32,6 +36,9 @@ type Props = {
   mnpiBlocked?: boolean;
   mnpiDetail?: string;
   uncheckedProse?: boolean;
+  noteWritesEnabled?: boolean;
+  onBoundNoteCreated?: (receipt: NoteOperationReceipt) => void;
+  boundSessionId?: string | null;
   pendingPromotion?: Promotion | null;
   onPromotionApplied?: (applied: Promotion) => void;
   staleness?: { deltaBps: string; summary: string };
@@ -82,6 +89,169 @@ function actionError(error: unknown): string {
   return "The research note action failed. Try again.";
 }
 
+function BoundNoteForm({
+  issuerId,
+  boundSessionId,
+  onBoundNoteCreated,
+}: Pick<Props, "issuerId" | "boundSessionId" | "onBoundNoteCreated">) {
+  const attempt = useRef<StartBoundNoteInput | null>(null);
+  const inFlight = useRef(false);
+  const active = useRef(false);
+  const [state, setState] = useState<"ready" | "pending" | "failed" | "created">("ready");
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+
+  async function start(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const fields = new FormData(event.currentTarget);
+    const title = fields.get("title");
+    const text = fields.get("text");
+    if (typeof title !== "string" || !title.trim()) return;
+    const input = (attempt.current ??= {
+      operationId: crypto.randomUUID(),
+      title: title.trim(),
+      text: typeof text === "string" && text ? text : undefined,
+      issuerId,
+      sessionId: boundSessionId ?? undefined,
+    });
+    inFlight.current = true;
+    setState("pending");
+    let receipt: NoteOperationReceipt;
+    try {
+      receipt = await notesApi.startBoundNote(input);
+      if (
+        !receipt.sessionId ||
+        (input.sessionId !== undefined && input.sessionId !== receipt.sessionId)
+      ) {
+        throw new Error("The service did not confirm a bound conversation.");
+      }
+    } catch (failure) {
+      console.warn(
+        "Bound research note could not be confirmed",
+        failure instanceof RequestError ? failure.status : undefined,
+      );
+      inFlight.current = false;
+      if (active.current) setState("failed");
+      return;
+    }
+    if (!active.current) return;
+    setState("created");
+    onBoundNoteCreated?.(receipt);
+  }
+
+  if (state === "created") return <p role="status">Your draft is ready.</p>;
+  const fieldClass = "block w-full rounded-lg border border-border-control bg-surface-card p-2";
+  return (
+    <form
+      className="grid gap-3 text-body text-text-primary"
+      onSubmit={(event) => void start(event)}
+    >
+      <label>
+        Note title
+        <input
+          name="title"
+          className={fieldClass}
+          maxLength={200}
+          required
+          readOnly={state !== "ready"}
+        />
+      </label>
+      <label>
+        Draft text (optional)
+        <textarea
+          name="text"
+          className={fieldClass}
+          rows={4}
+          maxLength={20_000}
+          readOnly={state !== "ready"}
+        />
+      </label>
+      {state === "failed" && <p role="alert">Couldn’t confirm the draft. Try again.</p>}
+      <Button type="submit" className="justify-self-start" isDisabled={state === "pending"}>
+        {state === "failed" ? "Retry" : state === "pending" ? "Starting…" : "Start a bound note"}
+      </Button>
+    </form>
+  );
+}
+
+function DraftRecovery({
+  text,
+  latest,
+  onLoad,
+}: {
+  text: string;
+  latest: Note | null;
+  onLoad: (note: Note) => void;
+}) {
+  const [compare, setCompare] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback("Unsaved edits copied.");
+    } catch {
+      console.warn("Could not copy unsaved research note edits");
+      setFeedback("Select the unsaved text to copy it.");
+    }
+  }
+  return (
+    <section className="grid gap-2 rounded-lg border border-border-hairline bg-surface-subtle p-3">
+      <p role="alert" className="text-small text-text-primary">
+        This note changed while you were editing. Your edits are still here.
+        {latest === null && " The latest revision couldn’t be loaded."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" color="secondary" size="sm" onPress={() => void copy()}>
+          Copy unsaved edits
+        </Button>
+        <Button
+          type="button"
+          color="secondary"
+          size="sm"
+          isDisabled={!latest}
+          aria-expanded={compare}
+          onPress={() => {
+            setCompare(!compare);
+          }}
+        >
+          Compare with latest
+        </Button>
+        <Button
+          type="button"
+          color="secondary"
+          size="sm"
+          isDisabled={!latest}
+          onPress={() => {
+            if (latest) onLoad(latest);
+          }}
+        >
+          Load latest
+        </Button>
+      </div>
+      <p role="status" className="text-small empty:hidden">
+        {feedback}
+      </p>
+      {compare && latest && (
+        <dl className="grid gap-2 text-small text-text-primary sm:grid-cols-2">
+          <div className="min-w-0">
+            <dt className="font-medium">Your unsaved edits</dt>
+            <dd className="whitespace-pre-wrap wrap-break-word">{text}</dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="font-medium">Latest saved revision (rev {latest.rev})</dt>
+            <dd className="whitespace-pre-wrap wrap-break-word">{latest.text}</dd>
+          </div>
+        </dl>
+      )}
+    </section>
+  );
+}
+
 function NoteEdition({
   note,
   issuerId,
@@ -100,6 +270,7 @@ function NoteEdition({
   const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<PublishRefusal | null>(null);
+  const [recovery, setRecovery] = useState<{ latest: Note | null } | null>(null);
   const inFlight = useRef(false);
   const publishLabel = useRef<Note["mnpi_label"] | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -160,12 +331,42 @@ function NoteEdition({
   }
 
   async function saveDraft() {
-    const saved = await notesApi.saveDraft(edition.id, {
-      rev: edition.rev,
-      title: edition.title,
-      text,
-      mnpi_label: mnpiLabel,
-    });
+    setRecovery(null);
+    const saved = await notesApi
+      .saveDraft(edition.id, {
+        rev: edition.rev,
+        title: edition.title,
+        text,
+        mnpi_label: mnpiLabel,
+      })
+      .catch(async (failure: unknown) => {
+        if (
+          !(failure instanceof RequestError) ||
+          failure.status !== 409 ||
+          failure.message !== "revision_conflict"
+        ) {
+          throw failure;
+        }
+        try {
+          const latest = await notesApi.get(edition.id);
+          if (
+            latest.id !== edition.id ||
+            !Number.isSafeInteger(latest.rev) ||
+            latest.rev < edition.rev
+          ) {
+            throw new Error("The service did not confirm the latest research note revision.");
+          }
+          setRecovery({ latest });
+        } catch (readFailure) {
+          console.warn(
+            "Could not read latest research note revision",
+            readFailure instanceof RequestError ? readFailure.status : undefined,
+          );
+          setRecovery({ latest: null });
+        }
+        return null;
+      });
+    if (saved === null) return null;
     if (
       !confirmsEdition(saved, "draft", mnpiLabel) ||
       saved.id !== edition.id ||
@@ -175,6 +376,7 @@ function NoteEdition({
     }
     setEdition(saved);
     setText(saved.text);
+    setRecovery(null);
     setRefusal((current) => (current === "forbidden" ? current : null));
     return saved;
   }
@@ -182,7 +384,7 @@ function NoteEdition({
   async function publish() {
     const current = editable && changed ? await saveDraft() : edition;
     const requiredLabel = publishLabel.current;
-    if (requiredLabel === null) return;
+    if (current === null || requiredLabel === null) return;
     if (requiredLabel === "private" && current.mnpi_label !== "private") {
       setError("The note’s access level changed. Save or reopen it before publishing.");
       return;
@@ -313,6 +515,28 @@ function NoteEdition({
           {ACTION_LABELS[pending]}
         </p>
       )}
+      {recovery && (
+        <DraftRecovery
+          text={text}
+          latest={recovery.latest}
+          onLoad={(latest) => {
+            setEdition(latest);
+            setText(latest.text);
+            setRecovery(null);
+            setRefusal((current) => (current === "forbidden" ? current : null));
+          }}
+        />
+      )}
+      {!!edition.entries?.length && (
+        <ul aria-label="Kept passages" className="grid gap-2">
+          {edition.entries.map((entry) => (
+            <li key={entry.id} className="grid justify-items-start gap-1">
+              <UncheckedProseBadge />
+              <p className="min-w-0 whitespace-pre-wrap wrap-break-word">{entry.body}</p>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && (
         <p role="alert" className="max-w-[74ch] text-small text-error-text">
           {error}
@@ -344,14 +568,18 @@ function NoteEdition({
 }
 
 export default function NoteEditorMode(props: Props = {}) {
-  const { note } = props;
+  const { note, noteWritesEnabled } = props;
   const description =
-    note?.title ?? "Drafting and editing research notes are unavailable in this view.";
+    note?.title ??
+    (noteWritesEnabled === true
+      ? "Create a private draft with a linked conversation."
+      : "Drafting and editing research notes are unavailable in this view.");
   return (
     <NoteModeFrame title="Note editor" description={description}>
       {note && (
         <NoteEdition key={`${String(note.id)}/${String(note.rev)}`} {...props} note={note} />
       )}
+      {!note && noteWritesEnabled === true && <BoundNoteForm {...props} />}
     </NoteModeFrame>
   );
 }
