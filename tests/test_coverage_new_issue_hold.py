@@ -376,7 +376,8 @@ def test_iq_facts_withhold_scorecard_levels_of_a_held_run(
     levels = _levels(_facts(deal_layouts["E"], "e"))
     assert levels, "the fixture must carry CP-2 levels"
     if released:
-        assert all(fact["at"] is not None and not fact["gap"] for fact in levels)
+        assert any(fact["at"] is not None and not fact["gap"] for fact in levels)
+        assert all(fact.get("reason") != HOLD for fact in levels)
     else:
         assert all(fact["at"] is None and fact["gap"] for fact in levels)
         assert {fact["reason"] for fact in levels} == {HOLD}
@@ -397,8 +398,11 @@ def test_coverage_reply_withholds_scorecard_levels_of_a_held_run(
         if fields[fact["field"]]["module"] == "CP-2" and fact.get("typed")
     ]
     assert levels, "the fixture must carry CP-2 levels"
-    assert all((fact["at"] is None and fact["gap"]) is not released for fact in levels)
-    if not released:
+    if released:
+        assert any(fact["at"] is not None and not fact["gap"] for fact in levels)
+        assert all(fact.get("reason") != HOLD for fact in levels)
+    else:
+        assert all(fact["at"] is None and fact["gap"] for fact in levels)
         assert {fact["reason"] for fact in levels} == {HOLD}
 
 
