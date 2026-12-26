@@ -1,4 +1,4 @@
-"""Offline checks for Wave 1 selection storage and the external restore authority."""
+"""Offline checks for IQ selection persistence and restore authority."""
 
 import base64
 import json
@@ -7,162 +7,201 @@ import sqlite3
 import sys
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from functools import partial
 
 import pytest
 from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
 
 from deploy_workflow.iq.selections import SelectionError, SelectionSource, SelectionStore
 from deploy_workflow.storage_core import _open_sqlite
-from deploy_workflow.storage_core.external_authority import (
-    AUTHORITY_ENV,
-    AuthorityUnavailableError,
-    read_authority,
-)
-from deploy_workflow.storage_core.host_private import (
-    _DDL,
-    _TABLES,
-    _TRIGGERS,
-    iq_workspace_flags,
-    open_host_private,
-)
+from deploy_workflow.storage_core import external_authority as authority
+from deploy_workflow.storage_core import host_private as host
 from deploy_workflow.storage_core.protocols import StoreError
-from tools.backup_stores import backup, restore
+from deploy_workflow.storage_core.reconciler import _reconcile_restore
+from tools.backup_stores import _host_private_has_iq_selection_state, backup, restore
 
 _NOW = datetime(2026, 12, 26, tzinfo=UTC)
 _ACTOR = 17
 _TARGET = "authorised-view"
+_CONTEXT = {"metric": "spread", "periodKind": "spot", "cutOff": _NOW.isoformat()}
+_UNAVAILABLE = authority.AuthorityUnavailableError
 
 
 @pytest.fixture
-def external(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def external(tmp_path, monkeypatch):
     path = tmp_path / "external.json"
-    monkeypatch.setenv(AUTHORITY_ENV, str(path))
-    authority = {
-        "authority_revision": "grant-set-7",
-        "restore_generation": 0,
-        "dated_at": "2026-12-01T00:00:00Z",
-        "revoked_grants": [],
-    }
-    path.write_text(json.dumps(authority))
+    monkeypatch.setenv(authority.AUTHORITY_ENV, str(path))
+    record = {"authority_revision": "grants", "restore_generation": 0, "revoked_grants": []}
+    path.write_text(json.dumps(dict(record, dated_at="2026-12-01T00:00:00Z")))
     return path
 
 
-def _create(operation: str, issuers: list[str]) -> dict:
+@pytest.fixture
+def db(tmp_path, external):
+    with closing(host.open_host_private(tmp_path / "store")) as conn:
+        yield conn
+
+
+def _store(db, hours=0, name=lambda _, issuer, __: None if issuer == "blocked" else issuer):
+    auth = authority.read_authority(clock=lambda: _NOW + timedelta(hours=hours))
+    return SelectionStore(db, auth, name)
+
+
+def _body(store, issuers):
     return {
-        "operationId": operation,
+        **_CONTEXT,
+        "operationId": store.capability(_ACTOR, "create", _TARGET),
         "sourceRef": _TARGET,
         "subjectIssuerId": issuers[0],
         "memberChoices": [{"issuerId": key, "instrumentIds": ["20", "2", "10"]} for key in issuers],
     }
 
 
-def _source() -> SelectionSource:
+def _source():
     return SelectionSource(
         "view-1",
-        {"metric": "spread", "termsDescription": "2026 terms"},
+        {**_CONTEXT, "termsDescription": "2026 terms"},
         lambda issuer, instruments: (issuer.removeprefix("id:"), instruments),
-        True,
+        source=("view", _TARGET, "view-1"),
+        confirmed_origin=("neutral", "independent view"),
         terms_version_id="private-terms-id",
     )
 
 
+def _count(db, table):
+    return db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+
+
+def _assert_saved_binding(db):
+    stored = json.loads(db.execute("SELECT payload FROM iq_selection_versions").fetchone()[0])
+    assert stored["termsVersionId"] == "private-terms-id"
+    keys = ("sourceKind", "sourceId", "sourceRevision")
+    assert [stored[key] for key in keys] == ["view", _TARGET, "view-1"]
+    binding = stored["originBinding"]
+    assert binding["originState"] == "neutral" and binding["originCause"] == "independent view"
+
+
 @pytest.mark.parametrize("collision", [False, True])
-def test_v1_upgrade_is_additive_and_atomic(tmp_path: Path, collision: bool) -> None:
+def test_v1_upgrade_is_additive_and_atomic(tmp_path, collision):
     tmp_path.chmod(0o700)
     path = tmp_path / "host_private.db"
     path.touch(mode=0o600)
-    with closing(_open_sqlite(path, (1, _DDL), _TABLES, triggers=_TRIGGERS)) as db, db:
+
+    v1 = partial(_open_sqlite, path, (1, host._DDL), host._TABLES, triggers=host._TRIGGERS)
+    with closing(v1()) as db, db:
         db.execute("INSERT INTO adm_settings VALUES ('existing', 'true', NULL, 'unchanged')")
         if collision:
             db.execute("CREATE TABLE iq_starter_handles (held INTEGER)")
     if collision:
         with pytest.raises(sqlite3.OperationalError, match="already exists"):
-            open_host_private(tmp_path)
-        with closing(
-            _open_sqlite(path, (1, _DDL), _TABLES, triggers=_TRIGGERS, read_only=True)
-        ) as db:
+            host.open_host_private(tmp_path)
+        with closing(v1(read_only=True)) as db:
             assert db.execute("SELECT value FROM schema_meta").fetchall() == [("1",)]
-            table = db.execute("SELECT name FROM sqlite_schema WHERE name='iq_selections'")
-            assert table.fetchone() is None
-    else:
-        for _ in range(2):
-            with closing(open_host_private(tmp_path)) as db:
-                assert db.execute("PRAGMA user_version").fetchone() == (2,)
-                assert db.execute("SELECT key,updated_at FROM adm_settings").fetchall() == [
-                    ("existing", "unchanged"),
-                ]
-                assert iq_workspace_flags(db, _ACTOR) == (False, False, False)
-        with pytest.raises(StoreError, match="unsupported"):
-            _open_sqlite(path, (1, _DDL), _TABLES, triggers=_TRIGGERS, read_only=True)
+            assert not db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='iq_selections'"
+            ).fetchone()
+        return
+    for _ in range(2):
+        with closing(host.open_host_private(tmp_path)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (2,)
+            saved = db.execute("SELECT key,updated_at FROM adm_settings").fetchall()
+            assert saved == [("existing", "unchanged")]
+            assert host.iq_workspace_flags(db, _ACTOR) == (False, False, False)
+    with pytest.raises(StoreError, match="unsupported"):
+        v1(read_only=True)
 
 
-def test_selection_replay_refresh_and_purge(tmp_path: Path, external: Path) -> None:
+def test_selection_replay_refresh_and_purge(db):
     labels = {"10": "Ten", "2": "Two", "20": "Twenty"}
 
-    with closing(open_host_private(tmp_path / "store")) as db:
+    def name(_actor, issuer, _instruments):
+        return labels.get(issuer)
 
-        def at(**delta: int) -> SelectionStore:
-            authority = read_authority(clock=lambda: _NOW + timedelta(**delta))
-            return SelectionStore(db, authority, lambda _, issuer, __: labels.get(issuer))
+    first = _store(db, name=name)
+    body = _body(first, ["20", "2", "10"])
+    reply = first.create(_ACTOR, body, 30, _source)
+    ref = reply["selectionRef"]
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", ref)
+    assert len(base64.urlsafe_b64decode(ref + "=")) == 32
+    members = reply["summary"]["members"]
+    assert [row["issuerId"] for row in members] == ["20", "10", "2"]
+    assert members[0]["instrumentIds"] == ["10", "2", "20"]
+    assert "private-terms-id" not in json.dumps(reply)
+    _assert_saved_binding(db)
 
-        first = at()
-        op = first.capability(_ACTOR, "create", _TARGET)
-        body = _create(op, ["20", "2", "10"])
-        reply = first.create(_ACTOR, body, 30, _source)
-        ref = reply["selectionRef"]
-        assert re.fullmatch(r"[A-Za-z0-9_-]{43}", ref)
-        assert len(base64.urlsafe_b64decode(ref + "=")) == 32
-        assert [row["issuerId"] for row in reply["summary"]["members"]] == ["20", "10", "2"]
-        assert reply["summary"]["members"][0]["instrumentIds"] == ["10", "2", "20"]
-        assert "private-terms-id" not in json.dumps(reply)
-        (stored,) = db.execute("SELECT payload FROM iq_selection_versions").fetchone()
-        assert "private-terms-id" in stored
+    labels["20"] = "Renamed"
+    later = _store(db, 1, name)
+    replay = later.create(_ACTOR, body, 30, lambda: pytest.fail("receipt reopened the source"))
+    assert replay["selectionRef"] == ref
+    assert replay["summary"]["members"][0]["displayName"] == "Renamed"
+    with pytest.raises(SelectionError, match="revision_conflict"):
+        later.create(_ACTOR, {**body, "sourceRef": "another-view"}, 30, _source)
+    with pytest.raises(SelectionError, match="not_found"):
+        later.resolve(_ACTOR + 1, ref, "view-1")
+    with pytest.raises(SelectionError, match="invalid_request"):
+        later.create(_ACTOR, {**body, "termsVersionId": "injected"}, 30, _source)
 
-        labels["20"] = "Renamed"
-        later = at(hours=1)
-        replay = later.create(_ACTOR, body, 30, lambda: pytest.fail("receipt reopened the source"))
-        assert replay["selectionRef"] == ref
-        assert replay["summary"]["members"][0]["displayName"] == "Renamed"
-        with pytest.raises(SelectionError, match="revision_conflict"):
-            later.create(_ACTOR, {**body, "sourceRef": "another-view"}, 30, _source)
+    before = db.execute("SELECT * FROM iq_selection_versions").fetchall()
+    for version, view in enumerate(("view-1", "view-2"), 1):
+        resolved = later.resolve(_ACTOR, ref, view)
+        if version == 2:
+            assert resolved["offers"] == ["usePinned", "refresh", "return"]
+        refresh = {"selectionRef": ref, "expectedSelectionVersion": 1, "expectedViewRevision": view}
+        refresh["operationId"] = resolved["refreshOperationId"]
+        result = later.refresh(_ACTOR, refresh, lambda v=view: (v, None))
+        assert result["selectionVersion"] == version
+        if version == 1:
+            assert db.execute("SELECT * FROM iq_selection_versions").fetchall() == before
+            assert _count(db, "iq_selection_receipts") == (2,)
+    expiry = db.execute("SELECT expires_at FROM iq_selections").fetchone()
+    assert expiry == ("2027-01-02T00:00:00+00:00",)
+    assert _store(db, 167, name).resolve(_ACTOR, ref, "view-2")["outcome"] == "ready"
+    with db:
+        db.execute(
+            "UPDATE iq_selection_versions SET payload=json_remove(payload, '$.originBinding')"
+        )
+    refresh.update(expectedSelectionVersion=2, operationId=later.capability(_ACTOR, "refresh", ref))
+    resolved = later.resolve(_ACTOR, ref, "view-2")
+    replay = later.create(_ACTOR, body, 30, _source)
+    refreshed = later.refresh(_ACTOR, refresh, lambda: ("view-2", None))
+    for result in (resolved, replay, refreshed):
+        assert result["outcome"] == "needsIndependentSelection" and "summary" not in result
+    for hours, receipts in [(168, 4), (38 * 24, 0)]:
+        _store(db, hours).capability(_ACTOR, "create", _TARGET)
+        assert _count(db, "iq_selection_versions") == (0,)
+        assert _count(db, "iq_selection_receipts") == (receipts,)
         with pytest.raises(SelectionError, match="not_found"):
-            later.resolve(_ACTOR + 1, ref, "view-1")
-        with pytest.raises(SelectionError, match="invalid_request"):
-            later.create(_ACTOR, {**body, "termsVersionId": "injected"}, 30, _source)
+            _store(db, hours).create(_ACTOR, body, 30, _source)
 
-        before = db.execute("SELECT * FROM iq_selection_versions").fetchall()
-        ready = later.resolve(_ACTOR, ref, "view-1")
-        refresh = {
-            "operationId": ready["refreshOperationId"],
-            "selectionRef": ref,
-            "expectedSelectionVersion": 1,
-            "expectedViewRevision": "view-1",
-        }
-        assert later.refresh(_ACTOR, refresh, lambda: ("view-1", None))["selectionVersion"] == 1
-        assert db.execute("SELECT * FROM iq_selection_versions").fetchall() == before
-        assert db.execute("SELECT COUNT(*) FROM iq_selection_receipts").fetchone() == (2,)
-        changed = later.resolve(_ACTOR, ref, "view-2")
-        assert changed["offers"] == ["usePinned", "refresh", "return"]
-        moved = {
-            **refresh,
-            "expectedViewRevision": "view-2",
-            "operationId": changed["refreshOperationId"],
-        }
-        assert later.refresh(_ACTOR, moved, lambda: ("view-2", None))["selectionVersion"] == 2
-        expires = db.execute("SELECT expires_at FROM iq_selections").fetchone()
-        assert expires == ("2027-01-02T00:00:00+00:00",)
-        assert at(hours=167, minutes=59).resolve(_ACTOR, ref, "view-2")["outcome"] == "ready"
-        for elapsed, receipts in [(168, 3), (168 + 30 * 24, 0)]:
-            with pytest.raises(SelectionError, match="not_found"):
-                at(hours=elapsed).create(_ACTOR, body, 30, _source)
-            assert db.execute("SELECT COUNT(*) FROM iq_selection_versions").fetchone() == (0,)
-            count = db.execute("SELECT COUNT(*) FROM iq_selection_receipts").fetchone()
-            assert count == (receipts,)
+
+@pytest.mark.parametrize("expiry", ["unreadable", "2028-01-01", _NOW.isoformat()])
+def test_invalid_or_elapsed_expiry(db, expiry):
+    store = _store(db)
+    body = _body(store, ["20"])
+    store.create(_ACTOR, body, 25, _source)
+    with db:
+        db.execute("UPDATE iq_selections SET expires_at=?", (expiry,))
+    with pytest.raises(SelectionError, match="not_found"):
+        store.create(_ACTOR, body, 25, _source)
+
+
+_STARTER = "INSERT INTO iq_starter_handles VALUES ('starter', 17, 0, 'future', '{}')"
+_CAPABILITY = (
+    "INSERT INTO iq_operation_capabilities VALUES ('op', 17, 'create', 'view', 0, 'future')"
+)
+
+
+@pytest.mark.parametrize("sql", [_STARTER, _CAPABILITY])
+def test_preview_state_requires_restore_authority(db, tmp_path, sql):
+    path = tmp_path / "store/host_private.db"
+    assert not _host_private_has_iq_selection_state(path)
+    with db:
+        db.execute(sql)
+    assert _host_private_has_iq_selection_state(path)
 
 
 @pytest.mark.parametrize(
-    "case",
+    "issuers,limit,hours,code",
     [
         (["20", "2", "10"], 2, 0, "invalid_request"),
         (["20", "id:20"], 25, 0, "invalid_request"),
@@ -170,75 +209,73 @@ def test_selection_replay_refresh_and_purge(tmp_path: Path, external: Path) -> N
         (["20"], 25, 1, "not_found"),
     ],
 )
-def test_create_refusals_write_no_selection(
-    tmp_path: Path,
-    external: Path,
-    case: tuple[list[str], int, int, str],
-) -> None:
-    issuers, limit, hours, code = case
-    with closing(open_host_private(tmp_path / "store")) as db:
-
-        def at(offset: int) -> SelectionStore:
-            authority = read_authority(clock=lambda: _NOW + timedelta(hours=offset))
-            return SelectionStore(
-                db, authority, lambda _, key, __: None if key == "blocked" else key
-            )
-
-        op = at(0).capability(_ACTOR, "create", _TARGET)
-        with pytest.raises(SelectionError, match=code):
-            at(hours).create(_ACTOR, _create(op, issuers), limit, _source)
-        assert db.execute("SELECT COUNT(*) FROM iq_selections").fetchone() == (0,)
-        assert db.execute("SELECT COUNT(*) FROM iq_selection_receipts").fetchone() == (0,)
+def test_create_refusals_write_no_selection(db, issuers, limit, hours, code):
+    body = _body(_store(db), issuers)
+    with pytest.raises(SelectionError, match=code):
+        _store(db, hours).create(_ACTOR, body, limit, _source)
+    assert _count(db, "iq_selections") == _count(db, "iq_selection_receipts") == (0,)
 
 
-def test_nine_store_restore_needs_current_authority(
-    tmp_path: Path,
-    external: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.mark.parametrize("key", ("subjectIssuerId", *_CONTEXT))
+def test_member_create_requires_context(db, key):
+    store = _store(db)
+    body = _body(store, ["20"])
+    del body[key]
+    for request in (body, {**body, key: " "}):
+        with pytest.raises(SelectionError, match="invalid_request"):
+            store.create(_ACTOR, request, 25, lambda: pytest.fail("opened source"))
+    assert _count(db, "iq_selections") == _count(db, "iq_selection_receipts") == (0,)
+
+
+def test_nine_store_restore_needs_current_authority(tmp_path, external, monkeypatch):
     live = _make_nine(tmp_path / "live")
-    targets = _zones(tmp_path / "restore")
-    legacy = tmp_path / "legacy"
+    targets = _zones(tmp_path / "restore").files()
+    legacy, destination = tmp_path / "legacy", tmp_path / "backup"
     backup(live.files(), legacy)
-    old_authority = read_authority()
-    with closing(open_host_private(live.private_dir)) as db, db:
-        db.execute("INSERT INTO deal_entitlements VALUES ('id:20', 17, 'private_read', 1, 'prior')")
-        db.execute("INSERT INTO deal_entitlements VALUES ('10', 17, 'private_read', 1, 'prior')")
-    with closing(open_host_private(live.private_dir)) as db:
-        store = SelectionStore(db, old_authority, lambda actor, issuer, instruments: issuer)
-        op = store.capability(_ACTOR, "create", _TARGET)
-        revoked = store.create(_ACTOR, _create(op, ["20"]), 25, _source)
-        unused = store.capability(_ACTOR, "create", _TARGET)
-    destination = tmp_path / "backup"
-    backup(live.files(), destination)
-    current = json.loads(external.read_text())
-    monkeypatch.delenv(AUTHORITY_ENV)
-    for options in ({"require_authority": True}, {"authority_path": tmp_path / "missing.json"}):
-        with pytest.raises(AuthorityUnavailableError, match="library cannot be read"):
-            restore(legacy, targets.files(), **options)
-    with pytest.raises(AuthorityUnavailableError, match="library cannot be read"):
-        restore(destination, targets.files())
-
-    current["revoked_grants"] = [{"actor_id": 17, "issuer_id": "20"}]
-    external.write_text(json.dumps(current))
-    with monkeypatch.context() as absent:
-        absent.setitem(sys.modules, "deploy_workflow.storage_core.reconciler", None)
-        with pytest.raises(AuthorityUnavailableError, match="library cannot be read"):
-            restore(destination, targets.files(), authority_path=external)
-    assert json.loads(external.read_text())["restore_generation"] == 0
-    assert not any(path.exists() for path in targets.files().values())
-    restore(destination, targets.files(), authority_path=external)
-    monkeypatch.setenv(AUTHORITY_ENV, str(external))
-    assert read_authority().generation == 1
-    with closing(open_host_private(targets.private_dir)) as db:
+    with closing(host.open_host_private(live.private_dir)) as db:
+        with db:
+            grants = [("id:20",), ("10",)]
+            sql = "INSERT INTO deal_entitlements VALUES (?, 17, 'private_read', 1, 'prior')"
+            db.executemany(sql, grants)
+        stale = _store(db)
+        body = _body(stale, ["20"])
+        ref = stale.create(_ACTOR, body, 25, _source)["selectionRef"]
+        unused = _body(stale, ["10"])
+        backup(live.files(), destination)
+        current = json.loads(external.read_text())
+        current.update(revoked_grants=[{"actor_id": _ACTOR, "issuer_id": "20"}])
+        external.write_text(json.dumps(current))
+        monkeypatch.delenv(authority.AUTHORITY_ENV)
+        checks = (
+            (legacy, {"require_authority": True}),
+            (legacy, {"authority_path": tmp_path / "missing.json"}),
+            (destination, {}),
+        )
+        for source, options in checks:
+            with pytest.raises(_UNAVAILABLE, match="library cannot be read"):
+                restore(source, targets, **options)
+        with monkeypatch.context() as absent:
+            absent.setitem(sys.modules, "deploy_workflow.storage_core.reconciler", None)
+            with pytest.raises(_UNAVAILABLE, match="library cannot be read"):
+                restore(destination, targets, authority_path=external)
+        assert json.loads(external.read_text())["restore_generation"] == 0
+        assert not any(path.exists() for path in targets.values())
+        restore(destination, targets, authority_path=external)
+        monkeypatch.setenv(authority.AUTHORITY_ENV, str(external))
+        with db:
+            _reconcile_restore(db, authority.read_authority(clock=lambda: _NOW))
+        with pytest.raises(_UNAVAILABLE):
+            stale.create(_ACTOR, body, 25, _source)
+    assert authority.read_authority().generation == 1
+    with closing(host.open_host_private(targets["host_private.db"].parent)) as db:
         assert db.execute("SELECT issuer_id FROM deal_entitlements").fetchall() == [("10",)]
         assert db.execute("SELECT generation FROM host_restore_state").fetchone() == (1,)
-        with pytest.raises(AuthorityUnavailableError):
-            SelectionStore(db, old_authority, lambda actor, issuer, instruments: issuer)
-        restored = SelectionStore(db, read_authority(), lambda actor, issuer, instruments: issuer)
+        with pytest.raises(_UNAVAILABLE):
+            SelectionStore(db, stale.auth, stale.name)
+        restored = _store(db)
         with pytest.raises(SelectionError, match="not_found"):
-            restored.resolve(_ACTOR, revoked["selectionRef"], "view-1")
-        with pytest.raises(SelectionError, match="not_found"):
-            restored.create(_ACTOR, _create(unused, ["10"]), 25, _source)
-        fresh = restored.capability(_ACTOR, "create", _TARGET)
-        assert restored.create(_ACTOR, _create(fresh, ["10"]), 25, _source)["outcome"] == "ready"
+            restored.resolve(_ACTOR, ref, "view-1")
+        for request in (body, unused):
+            with pytest.raises(SelectionError, match="not_found"):
+                restored.create(_ACTOR, request, 25, _source)
+        assert restored.create(_ACTOR, _body(restored, ["10"]), 25, _source)["outcome"] == "ready"

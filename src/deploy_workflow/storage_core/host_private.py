@@ -185,17 +185,17 @@ _DDL = (
 
 _V2 = (
     """CREATE TABLE iq_selections (
-        ref TEXT PRIMARY KEY, actor INTEGER NOT NULL, version INTEGER NOT NULL,
-        expires_at TEXT NOT NULL
+        ref TEXT PRIMARY KEY, actor INTEGER NOT NULL,
+        version INTEGER NOT NULL, expires_at TEXT NOT NULL
     ) WITHOUT ROWID""",
     """CREATE TABLE iq_selection_versions (
         ref TEXT REFERENCES iq_selections ON DELETE CASCADE, version INTEGER,
         payload TEXT NOT NULL CHECK(json_valid(payload)), PRIMARY KEY(ref, version)
     ) WITHOUT ROWID""",
     """CREATE TABLE iq_selection_receipts (
-        actor INTEGER, action TEXT, operation_id TEXT, target TEXT NOT NULL,
-        body_digest TEXT NOT NULL,
-        result_ref TEXT NOT NULL, version INTEGER NOT NULL, outcome TEXT NOT NULL,
+        actor INTEGER, action TEXT, operation_id TEXT,
+        target TEXT NOT NULL, body_digest TEXT NOT NULL, result_ref TEXT NOT NULL,
+        version INTEGER NOT NULL, outcome TEXT NOT NULL,
         view_revision TEXT, expires_at TEXT NOT NULL, committed_at TEXT NOT NULL,
         PRIMARY KEY(actor, action, operation_id)
     ) WITHOUT ROWID""",
@@ -212,17 +212,26 @@ _V2 = (
         authority_revision TEXT NOT NULL
     )""",
 )
-_V2_TABLES = _TABLES | frozenset(statement.split()[2] for statement in _V2)
+IQ_SELECTION_TABLES = frozenset(statement.split()[2] for statement in _V2)
+
+
+def parse_iq_expiry(value: str) -> datetime | None:
+    try:
+        expiry = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return expiry if expiry.utcoffset() == timedelta(0) else None
 
 
 def purge_iq_retention(db: sqlite3.Connection, now: datetime) -> None:
-    db.execute("DELETE FROM iq_selections WHERE expires_at<=?", (now.isoformat(),))
-    db.execute(
-        "DELETE FROM iq_selection_receipts WHERE expires_at<=?",
-        ((now - timedelta(days=30)).isoformat(),),
-    )
-    db.execute("DELETE FROM iq_operation_capabilities WHERE expires_at<=?", (now.isoformat(),))
-    db.execute("DELETE FROM iq_starter_handles WHERE expires_at<=?", (now.isoformat(),))
+    def expired(value: str, days: int) -> bool:
+        expiry = parse_iq_expiry(value)
+        return expiry is None or expiry <= now - timedelta(days=days)
+
+    db.create_function("iq_expired", 2, expired, deterministic=True)
+    for table in ("selections", "selection_receipts", "operation_capabilities", "starter_handles"):
+        days = 30 if table == "selection_receipts" else 0
+        db.execute(f"DELETE FROM iq_{table} WHERE iq_expired(expires_at, ?)", (days,))
 
 
 def iq_workspace_flags(db: sqlite3.Connection, actor: int) -> tuple[bool, bool, bool]:
@@ -357,7 +366,7 @@ def open_host_private(
     return _open_sqlite(
         path,
         (HOST_PRIVATE_SCHEMA_VERSION, _DDL + _V2, (_TABLES, _V2)),
-        _V2_TABLES,
+        _TABLES | IQ_SELECTION_TABLES,
         triggers=_TRIGGERS,
         read_only=read_only,
     )

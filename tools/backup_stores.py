@@ -26,7 +26,11 @@ from deploy_workflow.storage_core.external_authority import (
     AuthorityUnavailableError,
     advance_generation,
 )
-from deploy_workflow.storage_core.host_private import _check_windows_folder, _is_inside
+from deploy_workflow.storage_core.host_private import (
+    IQ_SELECTION_TABLES,
+    _check_windows_folder,
+    _is_inside,
+)
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 _LOG = logging.getLogger(__name__)
@@ -42,6 +46,7 @@ _SIDECARS = ("-journal", "-wal", "-shm")
 _MANIFEST = "manifest.json"
 _EDITIONS = "editions"
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
+_RestoreAuthority = tuple[Path | None, bool]
 
 
 def _shared_roots(files: Mapping[str, Path]) -> set[Path]:
@@ -379,25 +384,19 @@ def _stage_restore(source: Path, target: Path, scratch: ExitStack, *, private: b
 def _host_private_has_iq_selection_state(path: Path) -> bool:
     with closing(_open(path, "ro")) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-        if "adm_settings" in tables:
-            flag = db.execute(
-                "SELECT value_json FROM adm_settings WHERE key='iq_selection_writes_enabled'"
-            ).fetchone()
-            if flag == ("true",):
-                return True
-        return any(
-            db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
-            for table in tables & {"iq_selections", "iq_selection_receipts", "host_restore_state"}
-        )
+        sql = "SELECT value_json FROM adm_settings WHERE key='iq_selection_writes_enabled'"
+        if "adm_settings" in tables and db.execute(sql).fetchone() == ("true",):
+            return True
+        relevant = tables & IQ_SELECTION_TABLES
+        return any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() for table in relevant)
 
 
 def _reconcile(
     paths: Mapping[str, Path],
     destination: Path | None = None,
-    *,
-    authority_path: Path | None = None,
-    require_authority: bool = False,
+    authority: _RestoreAuthority = (None, False),
 ) -> None:
+    authority_path, require_authority = authority
     needs_authority = (
         require_authority
         or authority_path is not None
@@ -453,9 +452,7 @@ def _restore_verified(
     paths: Mapping[str, Path],
     destination: Path,
     contents: tuple[Mapping[str, tuple[Path, str]], list[tuple[str, str, int]]],
-    *,
-    authority_path: Path | None = None,
-    require_authority: bool = False,
+    authority: _RestoreAuthority,
 ) -> None:
     entries, editions = contents
     with ExitStack() as scratch, ExitStack() as rollback:
@@ -480,9 +477,7 @@ def _restore_verified(
             os.rename(edition_stage, edition_target)
             rollback.callback(shutil.rmtree, edition_target)
         scratch.close()
-        _reconcile(
-            paths, destination, authority_path=authority_path, require_authority=require_authority
-        )
+        _reconcile(paths, destination, authority)
         for parent in {path.parent for path in paths.values()}:
             _sync_directory(parent)
         rollback.pop_all()
@@ -510,13 +505,8 @@ def restore(
             source, digest = _entry(destination, stores.get(name))
             _verify_copy(source, digest, iq=name == "iq.db")
             entries[name] = (source, digest)
-        _restore_verified(
-            paths,
-            destination,
-            (entries, _edition_entries(manifest)),
-            authority_path=authority_path,
-            require_authority=require_authority,
-        )
+        contents = entries, _edition_entries(manifest)
+        _restore_verified(paths, destination, contents, (authority_path, require_authority))
     except (ImportError, OSError, ValueError, sqlite3.Error) as error:
         raise StoreError("The nine-store restore could not be completed.") from error
     return manifest
