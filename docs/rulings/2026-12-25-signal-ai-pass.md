@@ -44,6 +44,8 @@ Sources without AI permission are excluded, except for approved filings.
 Briefings run only in the application's background loop. Its launching environment needs
 `CREDIT_OS_SIGNAL_AI=1`. The owner's `signal ai pass` command does not run briefings. Page views
 and requests make no model calls. A request to run a briefing only puts it in the queue.
+Queued requests do not expire. One made before this ruling applied runs once briefings are switched
+on, oldest first, with its web search if one was chosen.
 Briefings use GPT-6 Luna through the GitHub Copilot CLI, as stories and digests do.
 
 The cap stays at USD 25 per UTC calendar month per Signal store for stories, digests and
@@ -56,8 +58,10 @@ briefing calls in one pass.
 ## Optional web search
 
 Public web search is opt-in for each briefing and uses the Tavily key. The limit is 8 searches per run.
-There is no separate daily search limit. Paid briefing quotas still apply. Tavily charges are
-separate from the USD 25. Pulse searches use fixed market labels and dates.
+There is no daily search limit, and the paid briefing quotas do not cap searches: a full quota holds
+runs back, but a run with nothing to summarise uses none of it. One account can have 50 runs
+waiting and queue more as they finish. Each sends up to 1 search (focused) or 8 (Pulse). Tavily
+charges are separate from the USD 25. Pulse searches use fixed market labels and dates.
 Focused search sends Tavily the public issuer's name, using its Signal name if known. For a
 watchlist, portfolio or fund, the app takes up to three distinct Signal issuer names. It uses
 the first matches by name or alias in scope order. If none match, it skips search for that scope.
