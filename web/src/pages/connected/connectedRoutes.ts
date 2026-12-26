@@ -1,4 +1,5 @@
 import { getWorkspaceFlags } from "../iq/api";
+import { LIBRARY_UNAVAILABLE } from "../iq/selectionAdapter";
 import { useResource } from "./useResource";
 import { createContext, createElement, lazy, type ComponentProps, type ComponentType } from "react";
 import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
@@ -66,7 +67,19 @@ export const StartRun = page(() => import("./StartRun").then((file) => file.Star
 const IqChatPage = page(() => import("../iq/IqChat").then((file) => file.IqChat));
 function ResearchRoute(p: Omit<ComponentProps<typeof IqChatPage>, "flags">) {
   const flags = useResource(getWorkspaceFlags);
-  if (flags.value === undefined && !flags.error)
+  if (flags.error)
+    return createElement(
+      "p",
+      { role: "alert" },
+      LIBRARY_UNAVAILABLE,
+      " ",
+      createElement(
+        "button",
+        { type: "button", className: "cs-util-btn", onClick: flags.retry },
+        "Retry",
+      ),
+    );
+  if (flags.value === undefined)
     return createElement("p", { role: "status" }, "Loading research workspace…");
   return createElement(IqChatPage, { ...p, flags: flags.value });
 }

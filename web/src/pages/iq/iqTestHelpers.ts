@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, vi } from "vitest";
-import type { AdminStopsReply, SessionReply } from "./api";
+import type { AdminStopsReply, MessageReply, SessionReply, TranscriptEntry } from "./api";
 
 export const TEST_SID = "0123456789abcdef0123456789abcdef";
 export const NO_SPEND_MONEY = /[$£€]|\bUSD\b/i;
@@ -8,9 +8,7 @@ export const NO_SPEND_MONEY = /[$£€]|\bUSD\b/i;
 export type IqMsgBody = { rev: number; text: string; topicIds?: string[]; acceptPrivate?: boolean };
 export type IqTestEvent = { seq: number; messageId: number | null; kind: string; body: string };
 
-export function makeMessage(
-  over: Partial<SessionReply["messages"][number]> = {},
-): SessionReply["messages"][number] {
+export function makeMessage(over: Partial<MessageReply> = {}): MessageReply {
   return {
     id: 2,
     seq: 1,
@@ -27,7 +25,9 @@ export function makeMessage(
   };
 }
 
-export function makeSession(over: Partial<SessionReply> = {}): SessionReply {
+export function makeSession<Entry extends TranscriptEntry = MessageReply>(
+  over: Partial<SessionReply<Entry>> = {},
+): SessionReply<Entry> {
   return {
     id: TEST_SID,
     label: "public",

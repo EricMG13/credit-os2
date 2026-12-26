@@ -43,7 +43,9 @@ export function WelcomeState({
               key={item.starterHandle}
               type="button"
               className="cs-util-btn min-h-9"
-              onClick={onSelectStarter.bind(null, item)}
+              onClick={() => {
+                onSelectStarter(item);
+              }}
             >
               {item.text}
             </button>

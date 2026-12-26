@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
-import type { SessionReply } from "./api";
+import { isRefusedTurn, type MessageReply, type SessionTranscriptReply } from "./api";
 import { DraftsList } from "./DraftsList";
 import { QueryNotices } from "./QueryNotices";
 import type { InspectorTab } from "./workbenchTypes";
@@ -17,7 +17,7 @@ const TABS = [
   ["sources", "Sources"],
 ] as const;
 
-function sourceGroups(messages: SessionReply["messages"]) {
+function sourceGroups(messages: readonly MessageReply[]) {
   const groups = new Map<string, { href: string; names: Set<string>; metadata: string[] }>();
   for (const message of messages) {
     if (message.role !== "assistant" || message.draft) continue;
@@ -39,7 +39,7 @@ export function InspectorPane(p: {
   id?: string;
   tab: InspectorTab | null;
   setTab: (tab: InspectorTab) => void;
-  session: SessionReply | null;
+  session: SessionTranscriptReply | null;
   workflow?: ReactNode;
   files?: ReactNode;
   onActivity: (activeId: string | null) => void;
@@ -73,7 +73,9 @@ export function InspectorPane(p: {
     p.onClose();
     p.returnFocusRef?.current?.focus();
   }
-  const sources = sourceGroups(session?.messages ?? []);
+  const sources = sourceGroups(
+    (session?.messages ?? []).filter((message): message is MessageReply => !isRefusedTurn(message)),
+  );
   const memory = session?.memoryNotice;
   const hasMemory = memory && (memory.activeCount > 0 || memory.privatePartExists);
   const reads = session?.adminReads ?? [];

@@ -1,7 +1,8 @@
 import type { RefObject } from "react";
 import type {
-  Failure,
+  TranscriptFailure,
   MessageReply,
+  TranscriptEntry,
   QueuedItemReply,
   QueueStateReply,
   SessionCapabilitiesReply,
@@ -48,8 +49,9 @@ export interface StructuredBodyProps {
   body: string;
   viewMode?: ViewMode;
 }
-export interface MessageListProps {
-  messages: readonly MessageReply[];
+export interface MessageListProps<Entry extends TranscriptEntry = MessageReply> {
+  messages: readonly Entry[];
+  assistantLabel?: string;
   busy?: boolean;
   viewMode?: ViewMode;
   toolEventsByMessageId?: ReadonlyMap<number, readonly ToolEventReply[]>;
@@ -99,7 +101,7 @@ export interface CommandMenusProps {
   onMenuStateChange?: (state: { open: boolean; activeOptionId?: string }) => void;
   onPick: (item: PickedTopic | SkillItem, start: number, end: number) => void;
   onRemove: (kind: "topic" | "skill", key: string) => void;
-  onSessionError?: (failure: Failure) => void;
+  onSessionError?: (failure: TranscriptFailure) => void;
   cursorPos?: number;
   debounceMs?: number;
 }

@@ -35,6 +35,14 @@ function openPage(
         Response.json({ run_access: { can_prepare: true, analyst_name: "Ada" } }),
       );
     }
+    if (address === "/connected/iq/workspace-flags")
+      return Promise.resolve(
+        Response.json({
+          workspacePreview: false,
+          previewSendEnabled: false,
+          selectionWritesEnabled: false,
+        }),
+      );
     return Promise.resolve(new Response(null, { status: 404 }));
   });
   vi.stubGlobal("fetch", fetchMock);

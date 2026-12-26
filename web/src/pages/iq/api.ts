@@ -1,5 +1,9 @@
 import type { TurnBinding } from "./selectionAdapter";
-import type { SelectionNeedsIndependentReply, WorkspaceFlagsReply } from "./selectionTypes";
+import type {
+  SelectionNeedsIndependentReply,
+  TerminalRefusalPoll,
+  WorkspaceFlagsReply,
+} from "./selectionTypes";
 import { useEffect, useRef } from "react";
 import type { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
@@ -11,13 +15,13 @@ export type ToolEventReply = ToolEventsReply["toolEvents"][number] & {
   comparison?: CompareResult;
 };
 
-export type Failure = {
+export type Failure<Current = SessionReply> = {
   status: number;
   error: string;
   message: string;
   cause?: string;
   reason?: string;
-  current?: SessionReply;
+  current?: Current;
   matchedCount?: number;
   scanIncomplete?: boolean;
   missingPoints?: readonly string[];
@@ -56,13 +60,14 @@ export type SessionCapabilitiesReply = {
   queue: boolean;
   webSearch?: boolean;
 };
-export type SessionReply = {
+// The original full-message projection remains available to callers that require it.
+export type SessionReply<Entry extends TranscriptEntry = MessageReply> = {
   id: string;
   label: Label;
   state: string;
   rev: number;
   lastSeq: number;
-  messages: MessageReply[];
+  messages: Entry[];
   files: { id: number; name: string; mark: string; state: string }[];
   budget: BudgetReply;
   adminReads: { name: string; at: string; reason: string }[];
@@ -77,6 +82,15 @@ export type SessionReply = {
   webLockReason?: string | null;
   staleness?: Staleness | null;
 };
+export type RefusedTurnReceipt = TerminalRefusalPoll;
+export type TranscriptEntry = MessageReply | RefusedTurnReceipt;
+export type SessionTranscriptReply = SessionReply<TranscriptEntry>;
+export type TranscriptFailure = Failure<SessionTranscriptReply>;
+
+export function isRefusedTurn(entry: TranscriptEntry): entry is RefusedTurnReceipt {
+  return entry.state === "refused" && "message" in entry;
+}
+
 export type MessageReply = {
   id: number;
   seq: number;
@@ -105,19 +119,19 @@ export type BudgetReply = {
 export type EventReply = { seq: number; messageId: number | null; kind: string; body: string };
 export type EventBatch = { events: EventReply[]; lastSeq: number; more: boolean };
 type AuditReply = Pick<
-  SessionReply,
+  SessionTranscriptReply,
   "id" | "label" | "state" | "rev" | "lastSeq" | "messages" | "files" | "budget"
 >;
 type ContinueReply =
   { messageId: number; rev: number; lastSeq: number } | { id: string; label: Label; rev: number };
 
-class IqApiError extends Error implements Failure {
+class IqApiError extends Error implements TranscriptFailure {
   declare readonly status: number;
   declare readonly error: string;
   // ES2022 types Error.cause as unknown; Failure.cause is the 402 text. declare emits no field.
   declare readonly cause?: string;
 
-  constructor(failure: Failure) {
+  constructor(failure: TranscriptFailure) {
     super();
     // Keep Error semantics and expose only the fields in the IQ failure contract.
     Reflect.deleteProperty(this, "stack");
@@ -130,7 +144,7 @@ const REQUEST_FAILED = "The service could not complete this request.";
 function failureFor(status: number, body: unknown): IqApiError {
   const reply = body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const error = typeof reply.error === "string" ? reply.error : "request_failed";
-  const failure: Failure = {
+  const failure: TranscriptFailure = {
     status,
     error,
     message: typeof reply.message === "string" ? reply.message : REQUEST_FAILED,
@@ -140,7 +154,7 @@ function failureFor(status: number, body: unknown): IqApiError {
     failure.reason = reply.reason;
   }
   if (status === 409 && error === "revision_conflict" && reply.current !== undefined) {
-    failure.current = reply.current as SessionReply;
+    failure.current = reply.current as SessionTranscriptReply;
   }
   if (status === 409 && error === "private_figure_warning") {
     if (typeof reply.matchedCount === "number") failure.matchedCount = reply.matchedCount;
@@ -197,7 +211,7 @@ export function createSession(): Promise<{ id: string; label: Label; rev: number
 export function listSessions(): Promise<{ sessions: SessionSummary[] }> {
   return call("/connected/iq/sessions");
 }
-export function getSession(id: string, signal?: AbortSignal): Promise<SessionReply> {
+export function getSession(id: string, signal?: AbortSignal): Promise<SessionTranscriptReply> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}`, { signal });
 }
 export function readSession(id: string, reason: string): Promise<AuditReply> {
@@ -359,7 +373,7 @@ type EventCallbacks = {
   onToolEvents?: (events: readonly ToolEventReply[]) => void;
   onReload?: () => void;
   onIdle?: () => void;
-  onError?: (failure: Failure) => void;
+  onError?: (failure: Failure<never>) => void;
 };
 type EventPoller = { stop: () => void };
 type ToolCursor = { sessionId: string; lastId: number; seen: Set<number> };

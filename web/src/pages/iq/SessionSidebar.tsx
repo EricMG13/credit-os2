@@ -1,7 +1,13 @@
+import { MessageSquare01, Plus, SearchLg } from "@untitledui/icons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 import { useResource } from "../connected/useResource";
-import { listSessions, renameSession, type SessionReply, type SessionSummary } from "./api";
+import {
+  listSessions,
+  renameSession,
+  type SessionTranscriptReply,
+  type SessionSummary,
+} from "./api";
 
 const DAYS = ["Today", "Yesterday", "Previous 7 days", "Older"] as const;
 const OPEN = "flex w-[260px] shrink-0 flex-col gap-3 border-r border-border-subtle p-3";
@@ -170,7 +176,7 @@ type SessionSidebarProps = {
   onSearch?: () => void;
   workspaceSearchRef?: RefObject<HTMLInputElement | null>;
   activeId?: string | null;
-  session: SessionReply | null;
+  session: SessionTranscriptReply | null;
   onClose: () => void;
   onNavigate: (path: string) => void;
   onRenamed: Rename;
@@ -365,7 +371,9 @@ export function SessionSidebar(p: SessionSidebarProps) {
       className={p.open ? (p.workspace ? `${OPEN} w-full!` : OPEN) : "hidden"}
       hidden={!p.open}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div
+        className={p.workspace ? "flex flex-col gap-2" : "flex items-center justify-between gap-2"}
+      >
         <a href="/iq" className="cs-primary-cta" onClick={openChat}>
           {p.workspace ? "New research" : "+ New chat"}
         </a>
@@ -437,4 +445,3 @@ export function SessionSidebar(p: SessionSidebarProps) {
     </nav>
   );
 }
-import { MessageSquare01, Plus, SearchLg } from "@untitledui/icons";

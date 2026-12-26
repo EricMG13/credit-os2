@@ -1,5 +1,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { CleanShell } from "../../clean-sheet/CleanShell";
+import { IqChat as ResearchRoute } from "../connected/connectedRoutes";
+import { sendMessage } from "./api";
 import { IqChat } from "./IqChat";
 import {
   installIqTestCleanup,
@@ -201,4 +204,323 @@ test("IF-104 distinguishes matching names and leaves missing context blank", asy
     expect(picker.getByRole("group", { name })).toBeVisible();
   expect(picker.getByText("Leverage")).toBeVisible();
   expect(picker.getByText("Currency").nextElementSibling).toBeEmptyDOMElement();
+});
+
+const sessionPath = `/connected/iq/sessions/${TEST_SID}`;
+const messagePath = `${sessionPath}/messages`;
+const allowed = { ...flags, previewSendEnabled: true };
+const binding = { selectionRef: "opaque", selectionVersion: 2 };
+const changed: SelectionChangedReply = {
+  ...binding,
+  outcome: "changed",
+  summary: {
+    subjectIssuerId: "north",
+    metric: "Leverage",
+    periodKind: "Fiscal year",
+    cutOff: "2026-12-21",
+    members: [{ issuerId: "north", displayName: "North Credit", instrumentIds: [] }],
+  },
+  offers: ["usePinned", "refresh", "return"],
+  viewRevisionRef: "view",
+};
+const starterItem = { text: "Review liquidity", basisKind: "list", starterHandle: "starter" };
+const question = () => screen.getByRole("textbox", { name: "Question" });
+const typeQuestion = (value: string) =>
+  flush(() => fireEvent.change(question(), { target: { value } }));
+const postBodies = (path: string) =>
+  vi
+    .mocked(fetch)
+    .mock.calls.filter(([url, init]) => urlOf(url) === path && init?.method === "POST")
+    .map(([, init]) => parseRequestBody(init));
+
+test("reloads a cause-free refusal receipt and can send a later turn", async () => {
+  const receipt = { id: 9, state: "refused", message: "Couldn’t send" } as const;
+  const server = sessionServer(
+    makeSession({ messages: [makeMessage({ body: "Prior answer" }), receipt] }),
+  );
+  mockFetch((url, init) => {
+    const path = urlOf(url);
+    if (path === messagePath) return jsonReply({ rev: 2, messageId: 11, lastSeq: 2 }, 202);
+    if (path.includes("/events?after=1&"))
+      return jsonReply({
+        events: [{ seq: 2, messageId: 9, kind: "state", body: JSON.stringify(receipt) }],
+        lastSeq: 2,
+        more: false,
+      });
+    return server(url, init);
+  });
+  await mount(<IqChat flags={allowed} sessionId={TEST_SID} />);
+  expect(screen.getByText("Prior answer")).toBeVisible();
+  expect(screen.getByText("Couldn’t send")).toBeVisible();
+  expect(within(screen.getByRole("list", { name: "Messages" })).getByText("IQ")).toBeVisible();
+  await typeQuestion("A separate question");
+  await press("Send");
+  expect(postBodies(messagePath)).toEqual([{ rev: 1, text: "A separate question" }]);
+});
+
+function withStarter(next: typeof fetch): typeof fetch {
+  return (url, init) => {
+    const path = urlOf(url);
+    if (path.endsWith("/starters")) return jsonReply({ starters: [starterItem] });
+    if (path.endsWith("/starters/activate")) return jsonReply({ starterHandle: "starter" });
+    if (path.endsWith("/sessions") && init?.method === "POST") return jsonReply(makeSession(), 201);
+    return next(url, init);
+  };
+}
+
+test.each(["accepted", "warning", "transient"])(
+  "retains pinned selection and consumes the starter after first-send %s",
+  async (first) => {
+    let sessionId: string | undefined;
+    let rejected = false;
+    const server = sessionServer(makeSession({ rev: 2 }));
+    mockFetch(
+      withStarter((url, init) => {
+        const path = urlOf(url);
+        if (path.endsWith("/selections/resolve")) return jsonReply(changed);
+        if (path === messagePath) {
+          if (first !== "accepted" && !rejected) {
+            rejected = true;
+            return first === "warning"
+              ? jsonReply({ error: "private_figure_warning", matchedCount: 1 }, 409)
+              : jsonReply({ error: "request_failed" }, 503);
+          }
+          return jsonReply({ rev: 2, messageId: 6, lastSeq: 2 }, 202);
+        }
+        if (path === `${sessionPath}/queue`)
+          return jsonReply({ queue: { items: [], paused: false, pauseCause: null } }, 201);
+        return server(url, init);
+      }),
+    );
+    const navigate = (path: string) => {
+      sessionId = path.split("/").at(-1);
+    };
+    const page = () => (
+      <IqChat
+        flags={allowed}
+        selectionRef={sessionId ? undefined : "opaque"}
+        sessionId={sessionId}
+        navigate={navigate}
+      />
+    );
+    const { rerender } = await mount(page());
+    await press("Use pinned");
+    await press(starterItem.text);
+    await typeQuestion("Review liquidity and debt");
+    await press("Send");
+    expect(sessionId).toBe(TEST_SID);
+    await flush(() => {
+      rerender(page());
+    });
+    expect(action("Use pinned")).toHaveAttribute("aria-pressed", "true");
+    if (first === "warning") await press("Send anyway");
+    if (first === "transient") await press("Send");
+    const firstPost = {
+      rev: 1,
+      text: "Review liquidity and debt",
+      ...binding,
+      starterHandle: "starter",
+    };
+    expect(postBodies(messagePath)).toEqual([
+      firstPost,
+      ...(first === "accepted"
+        ? []
+        : [
+            {
+              ...firstPost,
+              ...(first === "warning" ? { acknowledgePrivateWarning: true } : {}),
+            },
+          ]),
+    ]);
+    await typeQuestion("Follow-up");
+    await press("Queue");
+    expect(postBodies(`${sessionPath}/queue`)).toEqual([
+      { text: "Follow-up", topicIds: [], ...binding },
+    ]);
+  },
+);
+
+test("serializes the complete send binding in the POST body", async () => {
+  mockFetch(() => jsonReply({ rev: 2, messageId: 9, lastSeq: 2 }, 202));
+  const body = { rev: 1, text: "Review debt", ...binding, starterHandle: "starter" };
+  await sendMessage(TEST_SID, body);
+  expect(postBodies(messagePath)).toEqual([body]);
+});
+
+test("consumes a starter on queue admission and omits it from the next queued question", async () => {
+  const queuePath = `${sessionPath}/queue`;
+  const queue = { items: [], paused: false, pauseCause: null };
+  const running = makeSession({
+    rev: 2,
+    capabilities: { queue: true, memory: true, fork: false },
+    messages: [makeMessage({ draft: true, state: "streaming" })],
+    queued: queue,
+  });
+  const server = sessionServer(running);
+  mockFetch(
+    withStarter((url, init) => {
+      const path = urlOf(url);
+      if (path === messagePath)
+        return jsonReply({ error: "revision_conflict", current: running }, 409);
+      if (path === queuePath) return jsonReply({ queue }, 201);
+      return server(url, init);
+    }),
+  );
+  await mount(<IqChat flags={allowed} navigate={vi.fn()} />);
+  await press(starterItem.text);
+  await press("Send");
+  await press("Queue");
+  await typeQuestion("Follow-up");
+  await press("Queue");
+  expect(postBodies(queuePath)).toEqual([
+    { text: starterItem.text, topicIds: [], starterHandle: "starter" },
+    { text: "Follow-up", topicIds: [] },
+  ]);
+});
+
+test.each([
+  [undefined, 409],
+  ["opaque", 409],
+  [undefined, 503],
+  ["opaque", 0],
+] as const)("retries workspace flags before opening IQ (%s, %i)", async (selectionRef, status) => {
+  await ResearchRoute.ask();
+  const flagsPath = "/connected/iq/workspace-flags";
+  let calls = 0;
+  mockFetch((url) => {
+    if (urlOf(url) === flagsPath) {
+      calls += 1;
+      if (calls > 1) return jsonReply(flags);
+      if (status === 0) return Promise.reject(new TypeError("Failed to fetch"));
+      return jsonReply({ error: "library_unavailable" }, status);
+    }
+    if (urlOf(url).endsWith("/resolve")) return jsonReply({ ...changed, outcome: "ready" });
+    return jsonReply(EMPTY);
+  });
+  await mount(<ResearchRoute selectionRef={selectionRef} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("The library cannot be read right now.");
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Unavailable" })).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await press("Retry");
+  expect(calls).toBe(2);
+  expect(action("Send")).toBeDisabled();
+  expect(postBodies("/connected/iq/selections/resolve")).toEqual(
+    selectionRef ? [{ selectionRef }] : [],
+  );
+});
+
+test("isolates Cmd+K inside IQ and leaves an open dialog in control", async () => {
+  mockFetch(() => jsonReply(EMPTY));
+  const { container } = await mount(
+    <CleanShell current="iq">
+      <IqChat flags={flags} />
+      <div role="dialog" aria-label="Test dialog" hidden>
+        <button type="button">Dialog control</button>
+      </div>
+    </CleanShell>,
+  );
+  await flush(() => fireEvent.keyDown(question(), { key: "k", metaKey: true }));
+  expect(screen.getByRole("searchbox", { name: "Search research" })).toHaveFocus();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const dialog = container.querySelector<HTMLElement>('[aria-label="Test dialog"]');
+  if (!dialog) throw new Error("Missing test dialog");
+  dialog.hidden = false;
+  const control = within(dialog).getByRole("button");
+  await flush(() => {
+    control.focus();
+    fireEvent.keyDown(control, { key: "k", metaKey: true });
+  });
+  expect(control).toHaveFocus();
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+});
+
+test("stacks expanded rail actions and returns focus on collapse", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  mockFetch(() => jsonReply(EMPTY));
+  await mount(<IqChat flags={flags} />);
+  expect(action("Research navigation")).toHaveAttribute("aria-expanded", "true");
+  const close = action("Return to conversation");
+  expect(close.parentElement).toHaveClass("flex-col");
+  expect(close.parentElement).toContainElement(screen.getByRole("link", { name: "New research" }));
+  await press("Return to conversation");
+  expect(action("Research navigation")).toHaveFocus();
+  expect(screen.queryByRole("searchbox", { name: "Search research" })).toBeNull();
+});
+
+test("starts the note flow from the welcome screen without a selected note", async () => {
+  mockFetch(() => jsonReply(EMPTY));
+  await mount(<IqChat flags={flags} />);
+  await press("Start a note");
+  expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Note editor" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Work area" })).toBeNull();
+});
+
+test("edits missing picker fields and retries a debounced issuer search", async () => {
+  let tries = 0;
+  mockFetch((url) => {
+    const path = urlOf(url);
+    if (path.endsWith("/resolve"))
+      return jsonReply({
+        selectionRef: "opaque",
+        selectionVersion: 2,
+        outcome: "needsIndependentSelection",
+      });
+    if (path.endsWith("/chooser")) {
+      tries += 1;
+      if (tries === 2) return jsonReply({ error: "not_found" }, 404);
+      return jsonReply({
+        operationId: "op",
+        chooserRef: "chooser",
+        more: true,
+        entries: [{ issuerId: "north", displayName: "North Credit", instruments: [] }],
+      });
+    }
+    if (path.endsWith("/create")) return jsonReply({ ...changed, outcome: "ready" });
+    return jsonReply(EMPTY);
+  });
+  await mount(<IqChat flags={{ ...flags, selectionWritesEnabled: true }} selectionRef="opaque" />);
+  await press("Choose an independent selection");
+  const issuer = () => action("Issuer");
+  expect(issuer()).toBeDisabled();
+  const search = screen.getByRole("textbox", { name: "Search issuers" });
+  await flush(() => {
+    fireEvent.change(search, { target: { value: "Nor" } });
+    fireEvent.change(search, { target: { value: "North" } });
+  });
+  expect(tries).toBe(1);
+  await screen.findByRole("button", { name: "Retry" });
+  await press("Retry");
+  expect(postBodies("/connected/iq/selections/chooser")).toEqual([
+    { query: "" },
+    { query: "North" },
+    { query: "North" },
+  ]);
+  expect(screen.getByText("Refine your search to see more issuers.")).toBeVisible();
+  const values = { Metric: "Leverage", Period: "Fiscal year", "Cut-off": "2026-12-21" };
+  for (const [label, value] of Object.entries(values)) {
+    expect(issuer()).toBeDisabled();
+    const field = screen.getByRole("textbox", { name: label });
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value } });
+  }
+  expect(issuer()).toBeEnabled();
+  await press("Issuer");
+  expect(postBodies("/connected/iq/selections/create")).toEqual([
+    {
+      operationId: "op",
+      sourceRef: "chooser",
+      continuesRef: "opaque",
+      subjectIssuerId: "north",
+      memberChoices: [{ issuerId: "north", instrumentIds: [] }],
+      metric: "Leverage",
+      periodKind: "Fiscal year",
+      cutOff: "2026-12-21",
+    },
+  ]);
 });

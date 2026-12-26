@@ -1,9 +1,13 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Dialog, Heading, Modal } from "react-aria-components";
 import { useResource } from "../connected/useResource";
 import { chooseSelection, createSelection } from "./apiV2";
 import { LIBRARY_UNAVAILABLE, PICKER_FIELDS, selectionMessage } from "./selectionAdapter";
-import type { SelectionNeedsIndependentReply, SelectionOutcomeReply } from "./selectionTypes";
+import type {
+  PickerContext,
+  SelectionNeedsIndependentReply,
+  SelectionOutcomeReply,
+} from "./selectionTypes";
 
 type Props = {
   selection: SelectionNeedsIndependentReply;
@@ -11,21 +15,42 @@ type Props = {
   onClose: () => void;
   onPick: (reply: SelectionOutcomeReply) => void;
 };
+const required = ["metric", "periodKind", "cutOff"] as const;
+
 export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props) {
   const [query, setQuery] = useState("");
+  const [search, setSearch] = useState(query);
+  const [input, setInput] = useState<PickerContext>({});
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const options = useResource(useCallback((signal) => chooseSelection({ query }, signal), [query]));
+  useEffect(() => {
+    if (query === search) return;
+    const timer = setTimeout(() => {
+      setSearch(query);
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [query, search]);
+  const options = useResource(
+    useCallback((signal) => chooseSelection({ query: search }, signal), [search]),
+  );
   const context = selection.pickerContext;
+  const dimensions = Object.fromEntries(
+    PICKER_FIELDS.flatMap(([field]) => {
+      if (field === "termsDescription") return [];
+      const resolved = context?.[field];
+      const value = resolved?.trim() ? resolved : input[field]?.trim();
+      return value ? [[field, value]] : [];
+    }),
+  );
+  const canPick =
+    writesEnabled && query === search && !busy && required.every((field) => dimensions[field]);
+
   function pick(issuerId: string, instrumentId: string) {
-    if (!writesEnabled || !options.value || busy) return;
+    if (!canPick || !options.value) return;
     const { operationId, chooserRef: sourceRef } = options.value;
-    const dimensions = Object.fromEntries(
-      PICKER_FIELDS.flatMap(([field]) => {
-        const value = context?.[field];
-        return field !== "termsDescription" && value ? [[field, value]] : [];
-      }),
-    );
+    setNotice("");
     setBusy(true);
     void createSelection({
       operationId,
@@ -57,7 +82,21 @@ export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props
           {PICKER_FIELDS.map(([field, label]) => (
             <div key={field} className="contents">
               <dt className="text-text-small-strong">{label}</dt>
-              <dd className="wrap-anywhere">{context?.[field]}</dd>
+              <dd className="wrap-anywhere">
+                {required.some((key) => key === field) && !context?.[field]?.trim() ? (
+                  <input
+                    aria-label={label}
+                    value={input[field] ?? ""}
+                    disabled={busy}
+                    onChange={({ target }) => {
+                      setInput((previous) => ({ ...previous, [field]: target.value }));
+                    }}
+                    className="min-h-9 w-full rounded border px-2"
+                  />
+                ) : (
+                  context?.[field]
+                )}
+              </dd>
             </div>
           ))}
         </dl>
@@ -72,11 +111,7 @@ export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props
           className="min-h-9 rounded border px-2"
         />
         {options.value?.entries.map(({ issuerId, displayName, distinguisher, instruments }) => (
-          <fieldset
-            key={issuerId}
-            disabled={busy || !writesEnabled}
-            className="flex flex-wrap gap-2"
-          >
+          <fieldset key={issuerId} disabled={!canPick} className="flex flex-wrap gap-2">
             <legend>{[displayName, distinguisher].filter(Boolean).join(" · ")}</legend>
             {[{ instrumentId: "", displayName: "Issuer" }, ...instruments].map((item) => (
               <button
@@ -90,9 +125,18 @@ export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props
             ))}
           </fieldset>
         ))}
-        {(options.error || notice) && (
-          <p role="alert">{options.error ? LIBRARY_UNAVAILABLE : notice}</p>
+        {query === search && options.value?.more && (
+          <p className="text-small">Refine your search to see more issuers.</p>
         )}
+        {query === search && options.error && (
+          <p role="alert">
+            {LIBRARY_UNAVAILABLE}{" "}
+            <button type="button" className="cs-util-btn min-h-9" onClick={options.retry}>
+              Retry
+            </button>
+          </p>
+        )}
+        {notice && <p role="alert">{notice}</p>}
         <button type="button" className="cs-util-btn min-h-9" disabled={busy} onClick={onClose}>
           Cancel
         </button>

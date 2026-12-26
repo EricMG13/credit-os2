@@ -27,11 +27,15 @@ import {
   getBudget,
   getEvents,
   getSession,
+  isRefusedTurn,
   sendMessage,
   stopAnswer,
   useEvents,
-  type Failure,
-  type SessionReply,
+  type TranscriptFailure as Failure,
+  type MessageReply,
+  type RefusedTurnReceipt,
+  type TranscriptEntry,
+  type SessionTranscriptReply as SessionReply,
 } from "./api";
 import type { EventReply, ToolEventReply } from "./api";
 import * as V2 from "./apiV2";
@@ -39,7 +43,6 @@ import { IqWorkspacePreview } from "./IqWorkspacePreview";
 import { SelectionUnavailable } from "./SelectionUnavailable";
 import { BlankPicker } from "./BlankPicker";
 import {
-  COULD_NOT_SEND,
   LIBRARY_UNAVAILABLE,
   SAVE_VIEW_FIRST,
   createFromSavedView,
@@ -130,7 +133,6 @@ const WEB_LOCK_MESSAGES = new Map([
 ]);
 
 type DeltaChunk = { seq: number; messageId: number; body: string };
-type ChatMessage = SessionReply["messages"][number];
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
 type SearchOptions = { cosEnabled: boolean; webEnabled: boolean };
 type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
@@ -223,13 +225,17 @@ const stripToken = (t: string, a: number, b: number) =>
 const selectionKey = (keys: readonly string[]) =>
   [...new Set(keys.filter(Boolean))].sort().join("\0");
 
+function isDraftTurn(message: TranscriptEntry): message is MessageReply & { draft: true } {
+  return !isRefusedTurn(message) && message.draft;
+}
+
 function makeTurn(
   id: number,
   seq: number,
   role: string,
   body: string,
   draft: boolean,
-): ChatMessage {
+): MessageReply {
   const base = { kind: "turn", cause: null, cites: [], pins: [], flags: [] };
   return { ...base, id, seq, role, body, state: draft ? "saved" : "complete", draft };
 }
@@ -332,7 +338,7 @@ function SessionPoller(p: {
   onDelta: (seq: number, messageId: number, body: string) => void;
   onNotice: (body: string) => void;
   onReload: () => void;
-  onRefused: (id: number) => void;
+  onRefused: (receipt: RefusedTurnReceipt) => void;
   onError: (failure: Failure) => void;
 }) {
   const { id, lastSeq, queued, toolEvents } = p.session;
@@ -342,7 +348,7 @@ function SessionPoller(p: {
       if (ev.kind === "notice") p.onNotice(ev.body);
       if (ev.kind === "state") {
         const refused = refusedPoll(ev.body, ev.messageId);
-        if (refused) p.onRefused(refused.id);
+        if (refused) p.onRefused(refused);
       }
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
@@ -371,7 +377,8 @@ export function IqChat({
   navigate?: (path: string) => void;
 }) {
   const workspace = !readOnly && flags?.workspacePreview === true ? flags : undefined;
-  const sendBlocked = workspace?.previewSendEnabled === false;
+  const sendBlocked = Boolean(workspace) && flags?.previewSendEnabled !== true;
+  const selectionWritesEnabled = workspace?.selectionWritesEnabled === true;
   const [replacement, setReplacement] = useState<{
     route?: string;
     reply: SelectionOutcomeReply | null;
@@ -490,8 +497,13 @@ export function IqChat({
         event.target.closest('input,textarea,select,[contenteditable],[role="dialog"]')
       )
         return;
-      if ((!slash && !command) || document.querySelector('[aria-modal="true"]')) return;
+      if (
+        (!slash && !command) ||
+        document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')
+      )
+        return;
       event.preventDefault();
+      event.stopPropagation();
       searchResearch();
     }
     document.addEventListener("keydown", shortcut);
@@ -562,6 +574,7 @@ export function IqChat({
       setStarter(undefined);
       setReplacement(undefined);
       setLookup(undefined);
+      setUsePinned(undefined);
       setPickerOpen(false);
       setSelectedNoteId(null);
       setQueryNoteId(nextNoteId);
@@ -634,8 +647,8 @@ export function IqChat({
         const lastToolId = incoming.toolEvents?.at(-1)?.id ?? 0;
         setLiveTools((prev) => prev.filter(({ id }) => id > lastToolId));
         setAttachmentRefresh(false);
-        if (!incoming.messages.some((msg) => msg.draft)) setStopping(false);
-        if (!incoming.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
+        if (!incoming.messages.some(isDraftTurn)) setStopping(false);
+        if (!incoming.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary")) {
           setSummarisingState(false);
         }
       }
@@ -782,13 +795,15 @@ export function IqChat({
       ac.abort();
     };
   }, [wfSid, wfKey]);
-  const hasOpeningMessage = session?.messages.some((msg) => msg.kind === "opening") ?? false;
+  const hasOpeningMessage =
+    session?.messages.some((msg) => !isRefusedTurn(msg) && msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
   const summarising =
     summarisingState ||
-    (session?.messages.some((msg) => msg.kind === "summary" && msg.draft) ?? false);
+    (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary") ?? false);
   const running =
-    sending || (session?.messages.some((msg) => msg.kind !== "summary" && msg.draft) ?? false);
+    sending ||
+    (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind !== "summary") ?? false);
   const canContinue =
     session !== null &&
     (session.state === "archived" || session.state === "closed" || continueRefused);
@@ -822,6 +837,7 @@ export function IqChat({
   const renderedMessages = useMemo(
     () =>
       (session?.messages ?? []).map((message) => {
+        if (isRefusedTurn(message)) return message;
         const extra = deltas
           .filter((d) => d.messageId === message.id && d.seq > (session?.lastSeq ?? 0))
           .slice()
@@ -837,6 +853,7 @@ export function IqChat({
     const provenance = new Map<string, readonly ProvenancePill[]>();
     const unchecked = new Map<string, boolean>();
     for (const message of renderedMessages) {
+      if (isRefusedTurn(message)) continue;
       if (message.provenance?.length) provenance.set(String(message.id), message.provenance);
       if (message.hasUncheckedProse) unchecked.set(String(message.id), true);
     }
@@ -891,19 +908,21 @@ export function IqChat({
     setUsePinned(undefined);
   }
 
-  function handleRefused(id: number) {
+  function handleRefused(receipt: RefusedTurnReceipt) {
+    const { id } = receipt;
     reloadSelection();
-    setNotice({ kind: "message", text: COULD_NOT_SEND });
     setDeltas((items) => items.filter((item) => item.messageId !== id));
-    setSession(
-      (current) =>
-        current && {
-          ...current,
-          messages: current.messages.filter(
-            (item, i, rows) => item.id !== id && rows[i + 1]?.id !== id,
-          ),
-        },
-    );
+    setSession((current) => {
+      if (!current || current.messages.some((item) => item.id === id && isRefusedTurn(item)))
+        return current;
+      const messages = current.messages.filter(
+        (item, i, rows) =>
+          item.id !== id &&
+          item.id !== -id &&
+          (isRefusedTurn(item) || item.role !== "analyst" || rows[i + 1]?.id !== id),
+      );
+      return { ...current, messages: [...messages, receipt] };
+    });
   }
 
   function applySelection(reply: SelectionOutcomeReply) {
@@ -960,8 +979,8 @@ export function IqChat({
       if (current) {
         setSession(current);
         setDeltas((prev) => prev.filter((item) => item.seq > current.lastSeq));
-        if (!current.messages.some((msg) => msg.draft)) setStopping(false);
-        if (!current.messages.some((msg) => msg.kind === "summary" && msg.draft)) {
+        if (!current.messages.some(isDraftTurn)) setStopping(false);
+        if (!current.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary")) {
           setSummarisingState(false);
         }
       } else {
@@ -1030,6 +1049,15 @@ export function IqChat({
     });
   }
 
+  function openCreatedSession(id: string) {
+    if (selection && selection.outcome !== "needsIndependentSelection")
+      setReplacement({ reply: selection });
+    inflightRef.current = null;
+    setSending(false);
+    setJustCreatedId(id);
+    navigate(`/iq/s/${encodeURIComponent(id)}`);
+  }
+
   function applySentTurn(
     nextId: string,
     text: string,
@@ -1043,12 +1071,7 @@ export function IqChat({
   ) {
     setPendingPrivate(null);
     setContinueRefused(false);
-    if (opts.navigateToCreated) {
-      if (selection?.outcome === "ready") setReplacement({ reply: selection });
-      inflightRef.current = null;
-      setSending(false);
-      setJustCreatedId(nextId);
-    }
+    setStarter(undefined);
     if (opts.clearComposer) {
       setComposerText((prev) => (prev.trim() === text ? "" : prev));
       updatePickedTopics((prev) => (prev.length ? [] : prev));
@@ -1084,7 +1107,7 @@ export function IqChat({
         capabilities: same?.capabilities ?? { queue: true, fork: false, memory: true },
       };
     });
-    if (opts.navigateToCreated) navigate(`/iq/s/${encodeURIComponent(nextId)}`);
+    if (opts.navigateToCreated) openCreatedSession(nextId);
   }
 
   async function sendTurn(text: string, picks: MessageRetryPayload, clearComposer = true) {
@@ -1093,6 +1116,7 @@ export function IqChat({
       selectionPending ||
       inflightRef.current !== null ||
       sending ||
+      queueBusy ||
       wf.busy ||
       sessionPending
     )
@@ -1155,25 +1179,15 @@ export function IqChat({
             warn: isWarn ? { matchedCount, scanIncomplete } : undefined,
           });
           if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
-          if (fallbackSession && isWarn) {
-            inflightRef.current = null;
-            setSending(false);
-            setJustCreatedId(targetId);
-            navigate(`/iq/s/${encodeURIComponent(targetId)}`);
-          }
+          if (fallbackSession && isWarn) openCreatedSession(targetId);
           return;
         }
       }
       const kept = await applySendFailure(error, token, fallbackSession);
-      if (created && kept && epochRef.current === token) {
-        inflightRef.current = null;
-        setSending(false);
-        setJustCreatedId(created.id);
-        navigate(`/iq/s/${encodeURIComponent(created.id)}`);
-      }
+      if (created && kept && epochRef.current === token) openCreatedSession(created.id);
     } finally {
       if (epochRef.current === token) {
-        if (inflightRef.current === "send") inflightRef.current = null;
+        inflightRef.current = null;
         setSending(false);
       }
     }
@@ -1222,15 +1236,11 @@ export function IqChat({
       if (epochRef.current !== token) return;
       setPendingPrivate(null);
       const kept = await applySendFailure(error, token);
-      if (!isWarn && current.created && kept && epochRef.current === token) {
-        inflightRef.current = null;
-        setSending(false);
-        setJustCreatedId(current.sessionId);
-        navigate(`/iq/s/${encodeURIComponent(current.sessionId)}`);
-      }
+      if (!isWarn && current.created && kept && epochRef.current === token)
+        openCreatedSession(current.sessionId);
     } finally {
       if (epochRef.current === token) {
-        if (inflightRef.current === "send") inflightRef.current = null;
+        inflightRef.current = null;
         setSending(false);
       }
     }
@@ -1621,8 +1631,10 @@ export function IqChat({
         if (epochRef.current === token) applySelection(reply);
         return;
       }
+      if (epochRef.current !== token) return;
+      setStarter((current) => (current === starter ? undefined : current));
       const sameDraft = composerTextRef.current.trim() === text && topicVerRef.current === topicVer;
-      if (epochRef.current === token && sameDraft) {
+      if (sameDraft) {
         setComposerText("");
         updatePickedTopics((prev) => (prev.length ? [] : prev));
       }
@@ -1867,11 +1879,8 @@ export function IqChat({
               onNote={
                 workspace
                   ? () => {
-                      const trigger = document.activeElement;
-                      selectInspector(
-                        "context",
-                        trigger instanceof HTMLElement ? trigger : undefined,
-                      );
+                      if (noteId === null) selectMode("note");
+                      else selectInspector("context", activeTrigger());
                     }
                   : undefined
               }
@@ -1882,6 +1891,7 @@ export function IqChat({
         <MessageList
           viewMode="owner"
           messages={renderedMessages}
+          assistantLabel={workspace ? "IQ" : undefined}
           busy={running || stopping || continuing || summarising || wf.busy}
           toolEventsByMessageId={toolEventsByMessageId}
           evidenceBreakdowns={evidenceBreakdowns}
@@ -1922,7 +1932,7 @@ export function IqChat({
         runDrafts={runDrafts}
         topicNames={topicNames}
         viewFirstTarget={wf.vf}
-        privateWarning={warning}
+        privateWarning={workspace ? wf.warning : warning}
         workflowError={wf.err}
         ready={ready}
         onAction={handleWfAction}
@@ -1931,6 +1941,13 @@ export function IqChat({
   }
   const privateActions = (
     <div className="mx-auto w-full max-w-3xl px-5">
+      {workspace && pendingPrivate?.warn && (
+        <WorkflowCards
+          busy={sendBlocked || sending}
+          privateWarning={pendingPrivate.warn}
+          onAction={handleWfAction}
+        />
+      )}
       {((pendingPrivate !== null && !pendingPrivate.warn) || wf.priv !== null) && (
         <PrivateCard
           busy={sending || wf.busy}
@@ -1997,7 +2014,7 @@ export function IqChat({
         {handoff &&
           (handoff.savedRevision ? (
             <SelectionButton
-              disabled={selectionBusy || !workspace?.selectionWritesEnabled}
+              disabled={selectionBusy || !selectionWritesEnabled}
               onClick={() => {
                 void actOnSelection(() =>
                   createFromSavedView(handoff.request, handoff.savedRevision),
@@ -2044,7 +2061,7 @@ export function IqChat({
                     Use pinned
                   </SelectionButton>
                   <SelectionButton
-                    disabled={!workspace?.selectionWritesEnabled || !selection.refreshOperationId}
+                    disabled={!selectionWritesEnabled || !selection.refreshOperationId}
                     onClick={() => {
                       void actOnSelection(() => refreshChangedSelection(selection));
                     }}
@@ -2091,7 +2108,12 @@ export function IqChat({
           stopping={stopping}
           disabled={composerDisabled}
           sendDisabled={
-            sendBlocked || selectionPending || wf.busy || attachment !== null || sessionPending
+            sendBlocked ||
+            selectionPending ||
+            queueBusy ||
+            wf.busy ||
+            attachment !== null ||
+            sessionPending
           }
           value={composerText}
           onChange={setComposerText}
@@ -2264,7 +2286,7 @@ export function IqChat({
         {workspace && pickerOpen && selection?.outcome === "needsIndependentSelection" && (
           <BlankPicker
             selection={selection}
-            writesEnabled={workspace.selectionWritesEnabled}
+            writesEnabled={selectionWritesEnabled}
             onClose={setPickerOpen.bind(null, false)}
             onPick={applySelection}
           />
@@ -2472,7 +2494,9 @@ export function IqChat({
                     onSelectCell={
                       session?.messages.some(
                         (message) =>
-                          message.id === latestComparison?.messageId && message.cites.length,
+                          !isRefusedTurn(message) &&
+                          message.id === latestComparison?.messageId &&
+                          message.cites.length,
                       )
                         ? focusSources
                         : undefined

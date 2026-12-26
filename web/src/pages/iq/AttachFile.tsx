@@ -4,7 +4,7 @@ import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/mod
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { attachFile } from "./api";
-import type { Failure, SessionReply } from "./api";
+import type { TranscriptFailure as Failure, SessionReply } from "./api";
 import { isFailure, LABEL_WOULD_RISE_NOTICE } from "./refusals";
 import type { AttachPopoverProps } from "./workbenchTypes";
 
