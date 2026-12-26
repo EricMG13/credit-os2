@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from deploy_vii.context import load_context
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.runs import Record, cap_of, load_all
@@ -26,6 +27,7 @@ from proof.admission import (
     RECOVERY_MODULES,
     RECOVERY_NOTICE,
     submission_blocker,
+    verify_case,
 )
 from proof.launcher import AGREEMENT, FILING, HANDOFFS, canned_handoff, verify_upload
 
@@ -36,6 +38,52 @@ MODULES = (
     *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-1C", "CP-1D", "CP-2", "CP-2A", "CP-2D", "CP-2E"),
     *("CP-2G", "CP-3", "CP-3C", "CP-4", "CP-5", "CP-6", "CP-DR", "CP-NEWS"),
 )
+
+
+@pytest.mark.parametrize(
+    ("numbers", "market", "stage"),
+    [
+        ("01 02 03 04", "05", "P"),
+        ("01 02 03", "05-no-talk", "P"),
+        ("02 11 12 13", "15", "E"),
+    ],
+)
+def test_k3_admission(tmp_path: Path, numbers: str, market: str, stage: str) -> None:
+    frozen = PROJECT / "proof" / "syn-k3"
+    for number in numbers.split():
+        shutil.copy(frozen / f"SYN-K3-{number}.txt", tmp_path)
+    extract = tmp_path / "valuation-market.json"
+    shutil.copy(frozen / f"SYN-K3-{market}", extract)
+    path = tmp_path / "context.json"
+    modules = ["CP-2", "CP-3", "CP-4", "CP-4B", "CP-5"]
+    reduced = ["CP-1A", "CP-4", "CP-4B", "CP-5"]
+
+    def admit(which: str, selection: list[str]) -> str:
+        path.write_bytes((frozen / f"context-K3-{which}.json").read_bytes())
+        return verify_case(tmp_path, path, load_context(path.read_bytes()), selection, "none")
+
+    digest = hashlib.sha256((frozen / "SYN-K3-02.txt").read_bytes()).hexdigest()
+    assert admit(stage, modules) == digest
+    if market == "05":
+        assert admit(stage, reduced) == digest
+    else:
+        with pytest.raises(ValueError):
+            admit(stage, reduced)
+    with pytest.raises(ValueError):
+        admit("E" if stage == "P" else "P", modules)
+    with pytest.raises(ValueError):
+        admit(stage, modules[:-1])
+    with pytest.raises(ValueError):
+        admit(stage, [m for m in modules if m != "CP-4B"])
+    for file in (*tmp_path.glob("*.txt"), extract):
+        raw = file.read_bytes()
+        file.write_bytes(raw[:-1] + b" ")
+        with pytest.raises(ValueError):
+            admit(stage, modules)
+        file.write_bytes(raw)
+    (tmp_path / "extra.txt").write_bytes(b"extra")
+    with pytest.raises(ValueError):
+        admit(stage, modules)
 
 
 def test_rejects_a_changed_or_additional_upload(tmp_path):
@@ -774,7 +822,6 @@ def capital_structure_of_cp4(handoffs=HANDOFFS):
 def test_replies_differ_from_the_canned_handoffs_only_when_no_legal_documents(legal, gated):
     """With an agreement (or a draft one) every reply is the canned handoff; with none, CP-3 and
     CP-4 differ and no other module does."""
-    from deploy_workflow.context import load_context
     from deploy_workflow.run_expectations import no_legal_documents
 
     data = json.loads((PROJECT / "cases/context/research-minimal.json").read_text())

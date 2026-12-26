@@ -270,6 +270,9 @@ def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dic
     sources, qa = _trust_sources(inputs, handoffs)
     if trust := projection_trust.trust_projection(inputs.context, handoffs, sources, qa):
         result["trust_strip"] = trust.to_dict()
+    if run.run_type == "primary" and "CP-2" not in handoffs:
+        result["deal_hold"] = "This run has no credit scorecard, so no score or call is given."
+        return result
     raw = _read_pin(inputs.folder, inputs.workflow.get("valuation_market"))
     if reason := _cp3_reason(handoffs.get("CP-3")):
         if run.run_type == "primary":

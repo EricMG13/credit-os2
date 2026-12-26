@@ -9,6 +9,13 @@ from deploy_workflow.intel.news_pack import NEWS_PACK_FILENAME, load_sealed_news
 from deploy_workflow.owners import cpos_custom
 from deploy_workflow.run_start import submissions
 
+K3 = Path(__file__).with_name("syn-k3")
+K3_FILING = "SYN-K3-02.txt"
+K3_MARKET = "valuation-market.json"
+K3_PLANS = (
+    ("CP-2", "CP-3", "CP-4", "CP-4B", "CP-5"),
+    ("CP-1A", "CP-4", "CP-4B", "CP-5"),
+)
 FILING = Path(__file__).with_name("northbridge-filing.txt")
 PORTFOLIO = Path(__file__).with_name("northbridge-portfolio.xlsx")
 AGREEMENT = Path(__file__).with_name("northbridge-credit-agreement.txt")
@@ -27,7 +34,7 @@ CUSTOM_CASES = (
     f"Synthetic Group, 2025-04-30, {FILING.name} only with no legal documents. Recovery & "
     "fulcrum: Northbridge Synthetic Group, 2025-04-30, "
     f"{FILING.name}, {AGREEMENT.name} and {RECOVERY_NOTICE.name} with the agreement marked "
-    "executed."
+    "executed. The frozen primary-deal cases use their exact source sets and plans."
 )
 
 
@@ -80,6 +87,37 @@ def verify_upload(sources: Path, context: Path, *, walkthrough: RunContext | Non
     return hashlib.sha256(raw).hexdigest()
 
 
+def _verify_k3(
+    sources: Path, context_path: Path, context: RunContext, modules: Sequence[str]
+) -> str:
+    files = {
+        p.relative_to(sources) for p in sources.rglob("*") if p.is_file() and p != context_path
+    }
+    selection = cpos_custom.complete(modules, owned=())
+    for numbers, market, stage in (
+        ("01 02 03 04", "05", "P"),
+        ("01 02 03", "05-no-talk", "P"),
+        ("02 11 12 13", "15", "E"),
+    ):
+        names = {f"SYN-K3-{number}.txt" for number in numbers.split()}
+        if files != {Path(name) for name in names | {K3_MARKET}}:
+            continue
+        frozen = load_context((K3 / f"context-K3-{stage}.json").read_bytes())
+        plans = K3_PLANS if market == "05" else K3_PLANS[:1]
+        completed = [cpos_custom.complete(plan, owned=()) for plan in plans]
+        if context != frozen or not any(
+            selection.modules == plan.modules and selection.phases == plan.phases
+            for plan in completed
+        ):
+            break
+        if (sources / K3_MARKET).read_bytes() != (K3 / f"SYN-K3-{market}").read_bytes():
+            break
+        if any((sources / name).read_bytes() != (K3 / name).read_bytes() for name in names):
+            break
+        return hashlib.sha256((K3 / K3_FILING).read_bytes()).hexdigest()
+    raise ValueError("The primary-deal walkthrough requires its exact files, context and plan.")
+
+
 def verify_case(
     sources: Path,
     context_path: Path,
@@ -96,6 +134,8 @@ def verify_case(
             "A Full walkthrough supports only the as-of dates "
             f"{FULL_DATES[0]} and {FULL_DATES[1]}; the canned handoffs carry no other period."
         )
+    if (sources / K3_FILING).is_file() and not (sources / FILING.name).is_file():
+        return _verify_k3(sources, context_path, context, modules)
     digest = verify_upload(sources, context_path, walkthrough=context)
     has_recovery_notice = (sources / RECOVERY_NOTICE.name).is_file()
     if has_recovery_notice and context.run.pathway != "custom":

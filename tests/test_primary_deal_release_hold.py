@@ -14,10 +14,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from library_fixtures import with_changes
 from test_credit_snapshot_html import assets as snapshot_assets
 from test_p4_01d_snapshot_library_payloads import _analysis_run
 
-from deploy_workflow import analysis_projection, library_index, update_library
+from deploy_vii.context import load_context
+from deploy_workflow import analysis_projection, changes, library_index, update_library
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from proof import DUMMY_KEY
@@ -160,12 +162,31 @@ def _rows(layout: Layout, folder: str) -> Iterator[dict[str, Any]]:
 
 
 def _no_score(data: dict[str, Any]) -> dict[str, Any]:
-    assert data["kpis"]["creditScore"]["value"] is None
+    card = dict(data["kpis"]["creditScore"])
+    trace = data["sources"]["traceById"][card.pop("traceId")]
+    assert trace["kind"] == "gap"
+    assert trace["reason"] == data["deal_hold"]
+    assert card == {
+        "value": None,
+        "display": "–",
+        "unit": None,
+        "subline": [],
+        "modelRef": None,
+    }
     reply = json.dumps(data)
     assert "No Credit Score: the run has no credit scorecard." not in reply
     assert "The scorecard is not available." not in reply
     score = data["recommendations"]["creditScore"]
-    assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
+    assert score == {
+        "score": None,
+        "scoreName": None,
+        "scoredCount": 0,
+        "totalFactors": 17,
+        "mean": None,
+        "floored": False,
+        "floorReason": None,
+        "gaps": [],
+    }
     sources = data["sources"]
     (entry,) = [
         row
@@ -191,6 +212,66 @@ def _held(data: dict[str, Any], reason: str) -> None:
         assert data["sources"]["traceById"][card["traceId"]]["reason"] == reason
 
 
+def test_held_k3_e_comparison_hides_both_scores(
+    published: dict[str, Layout], tmp_path: Path
+) -> None:
+    layout = _copy(published["E"], tmp_path)
+    current = layout.runs / "e"
+    earlier = Path(shutil.copytree(published["P"].runs / "p", layout.runs / "p"))
+    prior = changes.PriorRun(
+        folder="p",
+        run_id=library_index.workflow_run(earlier)[2]["run_id"],
+        as_of="2026-12-08",
+        pathway="custom",
+        earlier_format=False,
+        issuer_id="syn-0417",
+        case_kind="synthetic",
+        methods_changed=(),
+        started_at=None,
+        modules=("CP-0", "CP-1", "CP-1A", "CP-2", "CP-4", "CP-3", "CP-5"),
+        selection="explicit",
+        phase_selection={"CP-4": ("CP-4B",)},
+    )
+    before = _delivered(earlier)
+    pack = changes.pack_builder(
+        prior,
+        "2026-12-16",
+        "custom",
+        "explicit",
+        history=[changes.history_snapshot(prior, before)],
+        current_run="e",
+        issuer_id="syn-0417",
+        case_kind="synthetic",
+        phase_selection=prior.phase_selection,
+    )({f"prior/{name}.md": raw for name, raw in before.items()}, _delivered(current))
+    with_changes(current, pack=pack)
+    result = update_library.update_library(layout.engine)
+    assert not result.excluded
+    with closing(library_store.open_db(layout.engine / "library")) as db:
+        payload = library_store.get_run_payload(db, "e")
+        assert payload is not None
+        stored = payload["run"]["changes"]["pack"]["run_history"]
+        assert stored[-1]["scorecard_avg"] == "3.00"
+    for target in ("e", None):
+        encoded, _ = routes_deliverables._visible_scope(layout, target)
+        rows = json.loads(encoded)["workspace"]["runs"].values()
+        (record,) = [row for row in rows if row["folder"] == "e"]
+        assert record["deal_hold"] == HOLD
+        history = record["changes"]["pack"]["run_history"]
+        assert [row["run"] for row in history] == ["p", "e"]
+        for row in history:
+            assert "scorecard_avg" not in row
+            assert "scorecard_gap" not in row
+
+
+def _delivered(folder: Path) -> dict[str, bytes]:
+    delivery = library_index.verified_delivery(folder, library_index.report_completion(folder))
+    return {
+        name: library_index.read_pinned(folder, pin["path"], pin["sha256"])
+        for name, pin in delivery["handoffs"].items()
+    }
+
+
 def _check_strip(strip: dict[str, Any], case: str, primary: bool) -> None:
     evidence = strip["evidence"]
     assert evidence["band"] == ("Preliminary" if primary else "Sparse")
@@ -207,6 +288,8 @@ def _check_strip(strip: dict[str, Any], case: str, primary: bool) -> None:
 
 def _shown(data: dict[str, Any], case: str) -> None:
     assert data.get("deal_hold") != HOLD
+    if case in {"SEC", "PUBLIC_SEC", "RES", "EARN"}:
+        assert "deal_hold" not in data
     primary = case in {"P", "OPEN", "HOLD"}
     if case == "E":
         assert data["trust_strip"]
@@ -298,6 +381,18 @@ def test_receipted_routes(
         _alter(copy, "copy", "primary")
         for data in _rows(copy, folder):
             _shown(data, case)
+
+
+def test_secondary_without_scorecard_has_no_deal_hold(published: dict[str, Layout]) -> None:
+    folder = published["SEC"].runs / "sec"
+    _, workflow, _ = library_index.workflow_run(folder)
+    digest = workflow["sources"]["context"]["sha256"]
+    context = load_context(library_index.read_pinned(folder, f"inputs/{digest}", digest))
+    delivery = library_index.verified_delivery(folder, library_index.report_completion(folder))
+    inputs = analysis_projection.SealedInputs(folder, workflow, delivery, context)
+    handoffs = {name: raw for name, raw in inputs.handoffs().items() if name != "CP-2"}
+    assert context.run.run_type == "secondary"
+    assert "deal_hold" not in analysis_projection.project_analysis(inputs, handoffs)
 
 
 def test_public_claim(

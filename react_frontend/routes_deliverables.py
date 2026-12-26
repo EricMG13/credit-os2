@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_vii.live.schema import payload_document
-from deploy_workflow import credit_snapshot_html, http_base, library_index
+from deploy_workflow import analysis_projection, credit_snapshot_html, http_base, library_index
 from deploy_workflow.accounts import entitlements, store
 from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE
 from deploy_workflow.credit_os import library_store
@@ -350,6 +350,22 @@ def _strip_snapshot_costs(runs: Mapping[str, Any]) -> None:
         evidence["record"] = visible
 
 
+def _strip_history_scores(record: dict[str, Any]) -> None:
+    changes = record.get("changes")
+    if not isinstance(changes, dict) or not isinstance(pack := changes.get("pack"), dict):
+        return
+    history = pack.get("run_history")
+    if not isinstance(history, list):
+        return
+    rows = [
+        {key: value for key, value in row.items() if key not in {"scorecard_avg", "scorecard_gap"}}
+        if isinstance(row, dict)
+        else row
+        for row in history
+    ]
+    record["changes"] = {**changes, "pack": {**pack, "run_history": rows}}
+
+
 def _visible_publication(layout: Layout) -> tuple[bytes, dict[str, Any] | None]:
     return _visible_scope(layout, None)
 
@@ -375,6 +391,8 @@ def _visible_scope(
         workspace["inputs"] = sources.inputs_for_runs(workspace, workspace["runs"])
     for key, record in workspace["runs"].items():
         record.update(_report_metadata(workspace, record, key))
+        if not analysis_projection.RELEASE_PRIMARY_DEALS or record.get("deal_hold"):
+            _strip_history_scores(record)
         record.pop("trust_inputs", None)
         record.pop("valuation_inputs", None)
         record.pop(ANALYSIS_APPLICABLE, None)

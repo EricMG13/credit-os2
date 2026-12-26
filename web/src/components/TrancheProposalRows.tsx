@@ -1,6 +1,9 @@
 import type { TrancheProposal } from "@/pages/connected/publishedReport";
 import { Badge } from "./base/badges/badges";
 
+// Matches _MIN_PROVISIONAL_SCORED in recommendation.py.
+const MIN_PROVISIONAL_SCORED = 8;
+
 export function TrancheProposalRows({ proposals }: { proposals: readonly TrancheProposal[] }) {
   const badge = "bg-surface-subtle text-caption text-text-small-strong";
   return (
@@ -12,6 +15,7 @@ export function TrancheProposalRows({ proposals }: { proposals: readonly Tranche
         const { credit_score: score, mandate_adjusted_call: adjusted, valuation } = proposal;
         const indicative = proposal.indicative_badge ?? valuation.indicative_badge;
         const provisionalScore = score.status === "Provisional";
+        const total = score.total_factors === undefined ? "" : ` of ${String(score.total_factors)}`;
         const scoreValue = score.composite_score ? ` · ${score.composite_score}` : "";
         const provisionalLabel = provisionalScore
           ? `Provisional credit score${scoreValue}`
@@ -45,6 +49,18 @@ export function TrancheProposalRows({ proposals }: { proposals: readonly Tranche
                 </div>
               ) : null}
             </dl>
+            <p className="text-caption text-text-small-strong">
+              <span>
+                {score.status} · {score.scored_count}
+                {total} factors scored
+              </span>
+              {score.status === "Full" ? scoreValue : null}
+            </p>
+            {score.status === "Not Scored" ? (
+              <p className="text-caption text-text-small-strong">
+                A provisional score needs at least {MIN_PROVISIONAL_SCORED} scored factors.
+              </p>
+            ) : null}
             {proposal.mandate_cap_reason ? (
               <p className="text-caption text-text-small-strong">
                 Mandate cap: {proposal.mandate_cap_reason}
@@ -52,7 +68,10 @@ export function TrancheProposalRows({ proposals }: { proposals: readonly Tranche
             ) : null}
             {valuation.withheld_reason ? (
               <p className="text-caption text-text-small-strong">
-                Valuation withheld: {valuation.withheld_reason}
+                Valuation withheld:{" "}
+                {valuation.withheld_reason === "Missing Spread"
+                  ? "No price talk or spread was supplied for this tranche."
+                  : valuation.withheld_reason}
               </p>
             ) : null}
             {score.missing_core_factors?.length ? (

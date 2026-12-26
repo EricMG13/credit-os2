@@ -105,6 +105,11 @@ export function TrustStrip({
           {evidence.supp_present}/{evidence.supp_due}
         </p>
       )}
+      {!compact && evidence?.missing_due?.length ? (
+        <p className="text-caption text-text-small-strong">
+          Missing documents · {evidence.missing_due.join(", ")}
+        </p>
+      ) : null}
       {blockers.length > 0 ? (
         <div
           id={detailId}

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { trustStripOf } from "@/pages/connected/publishedReport";
 import type { PublishedRun, Snapshot, TrustStripData } from "@/pages/connected/publishedReport";
-import { CallRow } from "@/pages/connected/report/overview/CallRow";
+import { CallRow, TrancheCalls } from "@/pages/connected/report/overview/CallRow";
 import { buildReportView } from "@/pages/connected/reportView";
 import { ConfidenceGauge } from "./kit/ConfidenceGauge";
 import { TrustStrip } from "./TrustStrip";
@@ -50,6 +50,36 @@ const strip: TrustStripData = {
     ],
   },
 };
+
+it("names missing price talk only on the full strip", () => {
+  const data: TrustStripData = {
+    ...strip,
+    evidence: {
+      deal_stage: "marketed",
+      core_due: 4,
+      supp_present: 0,
+      supp_due: 4,
+      solvency_core_ok: true,
+      band: "Sparse",
+      core_present: 3,
+      missing_due: ["Price talk"],
+    },
+  };
+  const { rerender } = render(<TrustStrip data={data} />);
+  expect(screen.getByText("Missing documents · Price talk")).toBeVisible();
+  rerender(<TrustStrip data={data} compact />);
+  expect(screen.queryByText("Missing documents · Price talk")).toBeNull();
+});
+
+it("puts the missing scorecard reason beside the strip under tranche proposals", () => {
+  const reason = "This run has no credit scorecard, so no score or call is given.";
+  render(
+    <TrancheCalls run={{ publicationVerified: true, trust_strip: strip, deal_hold: reason }} />,
+  );
+  expect(screen.getByText("Tranche proposals")).toBeVisible();
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.queryByRole("list", { name: "Tranche proposals" })).toBeNull();
+});
 
 it("shows the three AE-1 bands and due-document counts", () => {
   render(<TrustStrip data={strip} />);
