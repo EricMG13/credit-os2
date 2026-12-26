@@ -38,12 +38,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Not verified:** the checklist used on a work PC.
 - `task=work-pc-init-checklist agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
 
-## 2026-12-25 — Signal briefings allowed (#1405; on #1399, base `818037c11`, D1654)
+## 2026-12-26 — Signal briefings allowed (#1405; on #1399 and `main` `4ce0ed0dd`, D1654, D1663, D1669)
 
-- **Scope:** A new dated Signal AI ruling adds briefings to story labels and digests under the same USD 25 monthly cap; AI issuer matching stays off. The init checklist gains a Briefings row. No product code: the gate reads the newest ruling. One new test asks the gate about the real rulings folder.
-- **Checked:** Opus 5.5 xhigh review against the code: one Medium (a focused web search can send Tavily issuer names from a private watchlist or fund, and the ruling did not say so) and four Lows, all fixed and checked line by line by the coordinator. On `9b472172e` all Signal, ruling and documentation tests, 2,730 passed, 1 failed (`51852318729`); that one, `test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap`, fails the same way on the unchanged `818037c11` (`51853536360`). Gates and security check: 0 findings.
-- **Not verified:** a briefing written by a live model, and a live Tavily search for one.
+- **Scope:** A new dated Signal AI ruling adds briefings to story labels and digests under the same USD 25 monthly cap; AI issuer matching stays off. The init checklist gains a Briefings row. The gate reads the newest ruling; one new test asks it about the real rulings folder. One product change in `signal/briefing_prep.py` (D1663): a focused web search that gives nothing usable always shows `no usable result`, whatever the cause; the cause goes to the server log, and the daily quota is read first.
+- **Checked:** Opus 5.5 xhigh review against the code: one Medium (a focused web search can send Tavily issuer names from a private watchlist or fund, and the ruling did not say so) and four Lows, all fixed and checked line by line by the coordinator. On `9b472172e` all Signal, ruling and documentation tests, 2,730 passed, 1 failed (`51852318729`); that one, `test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap`, fails the same way on the unchanged `818037c11` (`51853536360`). Gates and security check: 0 findings. D1663: the changed tests fail on the old code for the reported cause and pass on `946ea3e2e`; all Signal, ruling and documentation tests there, 2,804 passed and the same 1 failed (`51886287816`); gates and security check 0 findings. An Opus 5.5 xhigh security review of the change passes with two Lows, both fixed.
+- **Not verified:** a briefing written by a live model, a live Tavily search for one, and the changed wording on the page in a browser (the page prints the value it is given).
 - `task=signal-briefings-ruling agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=1 gates-first-pass=y`
+- `task=signal-search-outcome agent=mx-feature route=codex/gpt-6.2-sol/xhigh/ultrafast fix-rounds=0 gates-first-pass=n` (one older expectation still named the old value; it and the two Lows were fixed in one pass)
 
 ## 2026-12-22 — Remaining #1093 split PRs integrated: PR-B (#1261), PR-G (#1260), PR-F (#1259), PR-C (#1257), PR-E (#1256)
 
