@@ -23,8 +23,8 @@ def _literals(path: Path) -> set[str]:
     }
 
 
-def _powershell(text: str) -> list[str]:
-    return re.findall(r"(?ms)^```powershell\n(.*?)^```$", text)
+def _cmd_blocks(text: str) -> list[str]:
+    return re.findall(r"(?ms)^```bat\n(.*?)^```$", text)
 
 
 def _section(heading: str) -> str:
@@ -68,71 +68,80 @@ def test_troubleshooting_includes_required_rows() -> None:
     assert required <= rows, sorted(required - rows)
 
 
-def test_approved_digest_is_lowercase_at_build_and_apply() -> None:
-    requirements, _, builder = _powershell(_section("Build and approve a release"))
-    (approval,) = _powershell(_section("Check the approved ZIP"))
-    assert re.search(r"(?m)^\(Get-FileHash .*\.Hash\.ToLowerInvariant\(\)$", builder)
-    assert re.search(r"(?m)^\s*\$digest = .*\.ToLowerInvariant\(\)$", approval)
-    assert "$digest -cnotmatch '^[0-9a-f]{64}$'" in approval
-    assert "$digest -cne $archiveHash" in approval
-    assert requirements.startswith(". {\n")
-    assert re.search(
-        r"(?m)^    if \(\$LASTEXITCODE -ne 0\) \{\n"
-        r"        throw 'Could not write the runtime requirements\.'\n"
-        r"    \} else \{\n"
-        r"        \(Get-FileHash -LiteralPath 'requirements\.txt' .*\.Hash\.ToLowerInvariant\(\)$",
-        requirements,
+def test_archive_digest_and_revision_are_checked_before_extraction() -> None:
+    requirements, wheelhouse, builder = _cmd_blocks(_section("Build and approve a release"))
+    (approval,) = _cmd_blocks(_section("Check the approved ZIP"))
+    assert (
+        requirements.index('--requirements > "requirements.txt"')
+        < requirements.index("hashlib.file_digest")
+        and '--wheelhouse "%WHEELHOUSE%" > "runtime-manifest.json"' in wheelhouse
+    )
+    assert builder.index("--output") < builder.index("hashlib.file_digest")
+    assert requirements.count(".hexdigest()") == builder.count(".hexdigest()") == 1
+    assert (
+        approval.index('mkdir "%STAGE%" && copy /b "%DELIVERED_ZIP%" "%ARCHIVE%" &&')
+        < approval.index("hashlib.file_digest")
+        < approval.index("actual == sys.argv[2]")
+        < approval.index("re.fullmatch('[0-9a-f]{40}',sys.argv[3])")
+        < approval.index('"%ARCHIVE%" "%DIGEST%" "%REVISION%" && echo Approved ZIP verified.')
     )
 
 
 def test_offline_setup_checks_requirements_before_installing() -> None:
-    (offline,) = _powershell(_section("Prepare the managed Python offline"))
-    assert re.search(r"(?m)^\s*\$requirementsDigest = .*\.ToLowerInvariant\(\)$", offline)
-    assert "$requirementsDigest -cnotmatch '^[0-9a-f]{64}$'" in offline
+    (offline,) = _cmd_blocks(_section("Prepare the managed Python offline"))
     assert (
-        offline.index("Copy-Item -LiteralPath $requirements -Destination $requirementsCopy")
-        < offline.index("Get-FileHash -LiteralPath $requirementsCopy -Algorithm SHA256")
-        < offline.index("$requirementsDigest -cne $requirementsHash) {\n            throw '")
-        < offline.index("& $base -I -B -m venv --without-pip $managed")
-        < offline.index("uv --no-config pip install")
-        < offline.index("-r $requirementsCopy")
-        < offline.index("if ($LASTEXITCODE -ne 0) { throw 'Could not install")
-        < offline.index('\n        "$managed\\Scripts\\python.exe"\n    } finally {')
+        offline.index('copy /b "%REQUIREMENTS%" "%SETUP%\\requirements.txt"')
+        < offline.index("hashlib.file_digest")
+        < offline.index("actual == sys.argv[2]")
+        < offline.index('"%REQUIREMENTS_DIGEST%" && mkdir "%MANAGED%"')
+        < offline.index('&& "%BASE%" -I -B -m venv --without-pip "%MANAGED%"')
+        < offline.index("&& uv --no-config pip install")
+        < offline.index('--require-hashes --find-links "%WHEELHOUSE%" -r "%SETUP%\\requirements.txt"')
     )
 
 
 def test_first_apply_can_resume_in_a_new_window() -> None:
-    extraction, apply = _powershell(_section("Extract and apply"))
+    (first_install,) = _cmd_blocks(_section("Extract and apply"))
     recovery = _section("Resume an interrupted first install")
-    (settings,) = _powershell(_section("Read the installation settings"))
-    assert '"Extraction folder: $stage"' in extraction
-    assert "Expand-Archive" not in apply
-    assert "--home $install apply $archive $digest $revision" in apply
-    assert "run both blocks under **Extract and apply**" in recovery
-    assert "Read the installation settings" in " ".join(recovery.split())
+    settings = _section("Read the installation settings")
+    assert first_install.index('-m zipfile -e "%ARCHIVE%"') < first_install.index(
+        r'windows\update.py" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"'
+    )
+    assert "run both commands under **Extract and apply**" in recovery
+    assert "Read the installation settings" in recovery
     assert "Check the approved ZIP" in recovery
-    assigned = set(re.findall(r"(?m)^\s*\$(\w+) =", settings))
-    assert {"install", "python", "accounts"} <= assigned
+    assigned = set(re.findall(r'(?m)^set "(\w+)=', settings))
+    assert {"INSTALL", "PYTHON", "ACCOUNTS"} <= assigned
 
 
-def test_prompts_can_be_pasted() -> None:
-    for block in _powershell(GUIDE):
-        if "Read-Host" in block:
-            assert re.findall(r"(?m)^\S.*$", block) == [". {", "}"], block
+def test_cmd_examples_and_embedded_python() -> None:
+    languages = set(re.findall(r"(?m)^```(\w+)", GUIDE))
+    assert languages == {"bat", "json"}
+    shell = "\n".join(_cmd_blocks(GUIDE))
+    assert "powershell" not in GUIDE.casefold()
+    assert "pwsh" not in GUIDE.casefold()
+    python_commands = re.findall(r' -c "([^"]+)"', shell)
+    assert python_commands
+    for command in python_commands:
+        ast.parse(command)
 
 
 def _guide_tokens(shell: str) -> list[str]:
     prose = re.sub(r"(?ms)^```[^\n]*\n.*?^```$", "", GUIDE)
     tokens = re.findall(r"`([^`\n]+)`", prose)
-    tokens.extend(token for _, token in re.findall(r"""(['"])(.*?)\1""", shell))
+    tokens.extend(re.findall(r'"([^"\n]+)"', shell))
     return tokens
 
 
 def test_guide_paths() -> None:
-    shell = "\n".join(_powershell(GUIDE))
-    paths = {
-        re.sub(r"^\$(?:env:)?\w+[\\/]", "", token).replace("\\", "/")
+    shell = "\n".join(_cmd_blocks(GUIDE))
+    candidates = [
+        re.sub(r"^%\w+%[\\/](?:release[\\/])?", "", token)
         for token in _guide_tokens(shell)
+    ]
+    paths = {
+        token.replace("\\", "/")
+        for token in candidates
         if not re.match(r"^[A-Za-z]:[\\/]", token)
         and (
             re.fullmatch(r"[\w $:/\\-][\w $.:/\\-]*\.[A-Za-z][A-Za-z0-9]*", token)
@@ -151,14 +160,14 @@ def test_guide_paths() -> None:
         "runtime-manifest.json": "src/deploy_vii/runtime/release_archive.py",
         "settings.json": "windows/bootstrap.py",
     }
-    for path in paths - {"cmd.exe", "python.exe"}:
+    for path in paths - {"approved.zip", "cmd.exe", "python.exe"}:
         if path in generated:
             assert path in (ROOT / generated[path]).read_text(encoding="utf-8"), path
         else:
             assert (ROOT / path).exists(), path
 
     for module in re.findall(r"(?<!\S)-m ([\w.]+)", shell):
-        if module == "venv":
+        if module in {"venv", "zipfile"}:
             assert module in sys.stdlib_module_names
             continue
         path = module.replace(".", "/")
@@ -166,20 +175,16 @@ def test_guide_paths() -> None:
         package_main = ROOT / "src" / path / "__main__.py"
         assert top_level.is_file() or package_main.is_file(), module
 
-    for target in re.findall(r"\]\(([^()\s]+\.md)\)", GUIDE):
+    for target in re.findall(r"\]\(([^()\s]+\.md)(?:#[^()\s]+)?\)", GUIDE):
         assert (ROOT / "docs" / target).is_file(), target
 
 
 def test_guide_options() -> None:
-    shell = "\n".join(_powershell(GUIDE))
+    shell = "\n".join(_cmd_blocks(GUIDE))
     assert shell
-    assert "utf8nobom" not in shell.casefold()
     external = (
-        "--% --locked /d /v:on /c -Algorithm -B -I -P -s -m -ItemType -Path -PathType -Force "
-        "-Raw -LiteralPath -Encoding -Value -Destination -DestinationPath -ErrorAction -Depth "
-        "-NotePropertyName -NotePropertyValue -notlike -ne -cne -cnotmatch -or "
-        "--without-pip --python --offline --no-index --no-deps --link-mode --require-hashes "
-        "--find-links --no-config -r"
+        "/b -B -I -P -s -m -c -e -r --without-pip --python --offline --no-index "
+        "--no-deps --link-mode --require-hashes --find-links --no-config --locked"
     )
     parsers = (
         "react_frontend/__main__.py",
@@ -190,6 +195,6 @@ def test_guide_options() -> None:
     )
     options = set(external.split())
     options.update(option for source in parsers for option in _literals(ROOT / source))
-    used = set(re.findall(r"(?<!\S)(--%|--?[A-Za-z][\w-]*|/[a-z:]+)(?=[\s`]|$)", shell))
+    used = set(re.findall(r"(?<!\S)(--?[A-Za-z][\w-]*|/[a-z:]+)(?=[\s`]|$)", shell))
     used.update(token for token in _guide_tokens(shell) if token.startswith("--"))
     assert used <= options, sorted(used - options)

@@ -20,9 +20,11 @@ established in [2026-11-29-work-pc-pdf-stack.md](../rulings/2026-11-29-work-pc-p
 
 ## Installing on the Work PC
 
-From the adapted repository root:
+For a packaged installation, use the [Windows release guide's OCR
+settings](../windows-release.md#set-up-ocr-for-scanned-pdfs). For an
+adapted source copy, open CMD at the repository root and run
 
-```powershell
+```bat
 uv sync --locked --extra work-pc
 ```
 

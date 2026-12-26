@@ -55,7 +55,8 @@ manifest and `<commit>` from the download.
 ## On the work PC, after downloading
 
 Use the [init checklist](WORK-PC-GO-LIVE-PROMPT.md) for first use of an installed release.
-The [Windows release guide](../windows-release.md) covers updates to an installed release.
+Use Windows Command Prompt (CMD) for Work PC commands. The
+[Windows release guide](../windows-release.md) covers installation, updates and rollback.
 
 The historical 2026-11-16 audit-handoff prompt is kept at
 [docs/audit/2026-11-16-final/work-pc-init-prompt.md](../audit/2026-11-16-final/work-pc-init-prompt.md). Do not start from it.
@@ -124,19 +125,12 @@ not published: the previous pack and `manifest.json` are left untouched.
 
 ### Reassemble and verify on a Windows work PC (no Git)
 
-In PowerShell, from the pack folder, in filename order:
-
-```powershell
-Get-Content changes.patch.1, changes.patch.2, changes.patch.3 -Raw -Encoding Byte |
-  Set-Content -Path changes.patch -AsByteStream -NoNewline
-(Get-FileHash changes.patch -Algorithm SHA256).Hash.ToLower()   # matches changes.patch.json "sha256"
-```
-
-Or in `cmd`, concatenate the parts in index order with `copy /b`:
+In CMD, from the pack folder, concatenate the parts in index order with
+`copy /b`. Compare the displayed SHA-256 with `sha256` in
+`changes.patch.json` before using the patch.
 
 ```bat
-copy /b changes.patch.1+changes.patch.2+changes.patch.3 changes.patch
-certutil -hashfile changes.patch SHA256
+copy /b changes.patch.1+changes.patch.2+changes.patch.3 changes.patch && python -I -B -c "import hashlib; print(hashlib.file_digest(open('changes.patch','rb'),'sha256').hexdigest())"
 ```
 
 Then apply `changes.patch` as usual (`git apply` or a patch tool) and check the folder with

@@ -2,10 +2,9 @@
 
 ## What you need
 
-Use Windows PowerShell 5.1 or PowerShell 7. Ask the software maintainer
-for managed 64-bit Python 3.13.17 with the packages from the approved
-requirements list. Keep that interpreter and its packages for routine
-updates and rollback.
+Use Windows Command Prompt (CMD). Ask the software maintainer for managed
+64-bit Python 3.13.17 with the packages from the approved requirements
+list. Keep that interpreter and its packages for routine updates and rollback.
 
 The installation path can be at most 71 characters and must be outside
 both the workspace and accounts folders. The resolved workspace path can
@@ -28,61 +27,41 @@ Browsers send the session cookie to every HTTPS port on that host, so
 colleagues should have no other HTTPS service at that address. Leave the
 setting unset for use on the host alone.
 
-Paste one PowerShell block at a time. If a block stops with an error,
-resolve it and rerun the block before continuing.
+Run each command at the prompt and continue only after it succeeds.
+Replace example paths and values with yours. Keep the quotes shown and
+enter folder paths without a trailing backslash. Use the same CMD window
+for each procedure because its variables are local to that window. Use
+`cmd.exe /v:off` if delayed expansion is enabled in your terminal.
 
 ## Build and approve a release
 
 Use the repository's locked uv and Node.js toolchain. From the repository
-root with the chosen commit checked out, record the full revision and
-write the locked Windows package list to `requirements.txt`. The software
-maintainer supplies an approved wheelhouse for that list. Record the
-lowercase SHA-256 digest printed for `requirements.txt`.
+root with the chosen commit checked out, print the full revision and
+write the locked Windows package list to `requirements.txt`. Send the
+list to the software maintainer for an approved wheelhouse. Record the
+lowercase SHA-256 digest printed for the list.
 
-```powershell
-. {
-    $revision = git rev-parse HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Could not read the source revision.' }
-    $global:LASTEXITCODE = $null
-    cmd.exe --% /d /c uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt"
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Could not write the runtime requirements.'
-    } else {
-        (Get-FileHash -LiteralPath 'requirements.txt' -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-    }
-}
+```bat
+git rev-parse HEAD
+uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt"
+uv run --locked python -I -B -c "import hashlib; print(hashlib.file_digest(open('requirements.txt','rb'),'sha256').hexdigest())"
 ```
 
-Choose the wheelhouse and verify its contents. Use `cmd.exe` to redirect
-the runtime tool's exact UTF-8 bytes into the manifest. A PowerShell
-text pipeline can write CRLF and cause the packager to refuse it.
+Set `REVISION` to the full revision printed above. Set `WHEELHOUSE` to the
+approved wheelhouse. Redirect the runtime tool's output straight into the
+manifest to preserve the exact bytes the packager expects.
 
-```powershell
-. {
-    $wheelhouse = (Resolve-Path -LiteralPath (Read-Host 'Approved wheelhouse folder').Trim().Trim('"') `
-        -ErrorAction Stop).Path
-    $env:CREDIT_OS_WHEELHOUSE = Join-Path $wheelhouse '.'
-    try {
-        cmd.exe --% /d /v:on /c uv run --locked python -m tools.windows_runtime --wheelhouse "!CREDIT_OS_WHEELHOUSE!" > "runtime-manifest.json"
-        if ($LASTEXITCODE -ne 0) { throw 'Wheelhouse verification failed.' }
-    } finally {
-        Remove-Item Env:CREDIT_OS_WHEELHOUSE
-    }
-}
+```bat
+set "REVISION=FULL_SOURCE_REVISION"
+set "WHEELHOUSE=C:\Path\To\Approved Wheelhouse"
+uv run --locked python -m tools.windows_runtime --wheelhouse "%WHEELHOUSE%" > "runtime-manifest.json"
 ```
 
-Pass the manifest directly to the packager. Print the ZIP's lowercase
-SHA-256 digest and the full source revision for review. The updater
-requires a lowercase digest.
+Pass the manifest to the packager and print the ZIP's lowercase digest.
 
-```powershell
-$manifest = Join-Path (Get-Location) 'runtime-manifest.json'
-$archive = Join-Path (Get-Location) 'delivery\credit-os2-react.zip'
-uv run --locked python tools/package_react_windows.py --revision "$revision" `
-    --runtime-manifest "$manifest" --output "$archive"
-if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
-(Get-FileHash -LiteralPath "$archive" -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-$revision
+```bat
+uv run --locked python tools/package_react_windows.py --revision "%REVISION%" --runtime-manifest "runtime-manifest.json" --output "delivery\credit-os2-react.zip"
+uv run --locked python -I -B -c "import hashlib; from pathlib import Path; print(hashlib.file_digest(Path('delivery','credit-os2-react.zip').open('rb'),'sha256').hexdigest())"
 ```
 
 Send the installer the approved full revision and lowercase SHA-256 digests
@@ -94,190 +73,129 @@ Keep the packager's `.zip.sha256` file out of the ZIP delivery.
 
 ### Prepare the managed Python offline
 
-If you already have the approved managed interpreter, use its path in
-the next step. Otherwise, have uv on PATH and use a 64-bit Python 3.13.17
-installation as the base. Use the approved wheelhouse checked in **Build
-and approve a release** and the requirements file generated there.
+If you already have the approved managed interpreter, go to **Create the
+folders and settings**. Otherwise, have uv on PATH and use a 64-bit Python
+3.13.17 installation as the base. Use the approved wheelhouse and
+requirements file from **Build and approve a release**.
 
-The block checks a temporary copy of the requirements file against the
-trusted digest before creating managed Python under your local app data.
-If the folder exists, use a different unused name in the block.
+Set `REQUIREMENTS_DIGEST` to the independently approved lowercase SHA-256.
+Use an unused temporary folder and an unused managed Python folder. The
+commands copy and check the requirements before creating the interpreter or
+installing packages. If the digest check fails, stop and obtain the approved
+file or digest.
 
-```powershell
-. {
-    $base = (Resolve-Path -LiteralPath (Read-Host 'Python executable (3.13.17 x64)').Trim().Trim('"') `
-        -ErrorAction Stop).Path
-    $wheelhouse = (Resolve-Path -LiteralPath (Read-Host 'Approved wheelhouse folder').Trim().Trim('"') `
-        -ErrorAction Stop).Path
-    $requirements = (Resolve-Path -LiteralPath (Read-Host 'Requirements file (requirements.txt)').Trim().Trim('"') `
-        -ErrorAction Stop).Path
-    $managed = Join-Path $env:LOCALAPPDATA 'Credit OS Python' -ErrorAction Stop
-    if (Test-Path -LiteralPath $managed -ErrorAction Stop) {
-        throw 'Choose an unused folder name for managed Python.'
-    }
-
-    $requirementsDigest = (Read-Host 'Independently approved requirements SHA-256').Trim().ToLowerInvariant()
-    $requirementsCopy = Join-Path $env:TEMP "$([guid]::NewGuid().ToString('N')).txt" -ErrorAction Stop
-    try {
-        Copy-Item -LiteralPath $requirements -Destination $requirementsCopy -ErrorAction Stop
-        $requirementsHash = (Get-FileHash -LiteralPath $requirementsCopy -Algorithm SHA256 -ErrorAction Stop).Hash
-        $requirementsHash = ([string]$requirementsHash).ToLowerInvariant()
-        if ($requirementsDigest -cnotmatch '^[0-9a-f]{64}$' -or $requirementsDigest -cne $requirementsHash) {
-            throw 'Check the approved requirements file and its SHA-256 digest before continuing.'
-        }
-
-        $global:LASTEXITCODE = $null
-        & $base -I -B -m venv --without-pip $managed
-        if ($LASTEXITCODE -ne 0) { throw 'Could not create managed Python.' }
-
-        $global:LASTEXITCODE = $null
-        uv --no-config pip install --python "$managed\Scripts\python.exe" --offline --no-index --no-deps `
-            --link-mode copy --require-hashes --find-links $wheelhouse -r $requirementsCopy
-        if ($LASTEXITCODE -ne 0) { throw 'Could not install the approved packages.' }
-        "$managed\Scripts\python.exe"
-    } finally {
-        Remove-Item -LiteralPath $requirementsCopy -Force -ErrorAction SilentlyContinue
-    }
-}
+```bat
+set "BASE=C:\Path\To\Python313\python.exe"
+set "WHEELHOUSE=C:\Path\To\Approved Wheelhouse"
+set "REQUIREMENTS=C:\Path\To\requirements.txt"
+set "REQUIREMENTS_DIGEST=APPROVED_LOWERCASE_SHA256"
+set "SETUP=%TEMP%\co-python-1"
+set "MANAGED=%LOCALAPPDATA%\Credit OS Python"
+mkdir "%SETUP%" && copy /b "%REQUIREMENTS%" "%SETUP%\requirements.txt"
+"%BASE%" -I -B -c "import hashlib, sys; actual=hashlib.file_digest(open(sys.argv[1],'rb'),'sha256').hexdigest(); sys.exit(None if actual == sys.argv[2] else 'Requirements SHA-256 mismatch')" "%SETUP%\requirements.txt" "%REQUIREMENTS_DIGEST%" && mkdir "%MANAGED%" && "%BASE%" -I -B -m venv --without-pip "%MANAGED%" && uv --no-config pip install --python "%MANAGED%\Scripts\python.exe" --offline --no-index --no-deps --link-mode copy --require-hashes --find-links "%WHEELHOUSE%" -r "%SETUP%\requirements.txt"
 ```
+
+After installation succeeds, the managed interpreter is
+`%MANAGED%\Scripts\python.exe`. The temporary folder contains only the
+requirements copy and can be deleted.
 
 ### Create the folders and settings
 
-Enter the full path to the managed `python.exe` printed above, or the path
-to the approved managed interpreter you already have. You can paste a path
-copied with **Copy as path**. The prompts remove the surrounding quotes.
+Set `PYTHON` to the approved managed interpreter. Adjust the example
+folders first. Use new folders for a fresh install. Stop if creating any
+of them fails. Keep `copilot_preflight` set to `false` until Copilot is
+set up for the Windows account that starts Credit OS. While it is
+`false`, Signal shows its saved items with background updates paused.
 
-```powershell
-. {
-    $python = (Resolve-Path -LiteralPath (Read-Host 'Managed interpreter path').Trim().Trim('"') `
-        -ErrorAction Stop).Path
-    if ($python -notlike '*\python.exe' -or
-        !(Test-Path -LiteralPath $python -PathType Leaf)) {
-        throw 'Enter the full path to the managed python.exe.'
-    }
-}
-```
-
-Edit the example paths if needed. Use new workspace and accounts folders
-for a fresh installation. The launcher and bootstrap accept a UTF-8 byte
-order mark. Leave `copilot_preflight` set to `false` until Copilot is set
-up for the Windows account that starts Credit OS. While it is `false`,
-Signal shows its saved items but runs no background updates. See **Turn
-on paid Submit**.
-
-```powershell
-$install = Join-Path $env:LOCALAPPDATA 'Credit OS'
-$workspace = Join-Path $env:LOCALAPPDATA 'Credit Data'
-$accounts = Join-Path $env:LOCALAPPDATA 'Credit Accounts'
-New-Item -ItemType Directory -Path $install, $workspace, $accounts -Force -ErrorAction Stop |
-    Out-Null
-@{
-    version = 1
-    workspace_root = $workspace
-    accounts_directory = $accounts
-    port = 8765
-    copilot_preflight = $false
-} | ConvertTo-Json | Set-Content -LiteralPath "$install\settings.json" -Encoding UTF8 -ErrorAction Stop
-Set-Content -LiteralPath "$install\python-path.txt" -Value $python -Encoding UTF8 -ErrorAction Stop
+```bat
+set "PYTHON=C:\Path\To\Credit OS Python\Scripts\python.exe"
+set "INSTALL=%LOCALAPPDATA%\Credit OS"
+set "WORKSPACE=%LOCALAPPDATA%\Credit Data"
+set "ACCOUNTS=%LOCALAPPDATA%\Credit Accounts"
+mkdir "%INSTALL%"
+mkdir "%WORKSPACE%"
+mkdir "%ACCOUNTS%"
+"%PYTHON%" -I -B -c "import json, os, sys; settings=dict(version=1, workspace_root=os.environ['WORKSPACE'], accounts_directory=os.environ['ACCOUNTS'], port=8765, copilot_preflight=False); json.dump(settings,open(sys.argv[1],'x',encoding='utf-8'),indent=2)" "%INSTALL%\settings.json"
+"%PYTHON%" -I -B -c "import os, sys; open(sys.argv[1],'x',encoding='utf-8').write(os.environ['PYTHON']+'\n')" "%INSTALL%\python-path.txt"
 ```
 
 ### Check the approved ZIP
 
-Enter the ZIP path and the digest and full revision from the approval
-channel. Copying the ZIP to your own temporary folder keeps changes to the
-delivered ZIP from affecting what you extract or apply. Keep the delivered
-ZIP and approval details for later use. You can delete the temporary ZIP
-at `$archive` after apply succeeds.
+Set the ZIP path, lowercase SHA-256 and full source revision from the
+approval channel. Use an unused, short staging folder on your local disk.
+Copy the ZIP there so later changes to the delivered ZIP do not affect the
+archive you extract or apply. Keep the delivered ZIP and approval details
+for later use. Continue only when CMD prints `Approved ZIP verified.`.
 
-```powershell
-. {
-    $archive = $null
-    $stage = $null
-    $sourceArchive = (Resolve-Path -LiteralPath (Read-Host 'Approved ZIP file').Trim().Trim('"') `
-        -ErrorAction Stop).Path
-    $digest = (Read-Host 'Independently approved SHA-256').Trim().ToLowerInvariant()
-    $revision = (Read-Host 'Independently approved full revision').Trim().ToLowerInvariant()
-    $archiveCopy = Join-Path $env:TEMP "$([guid]::NewGuid().ToString('N')).zip" -ErrorAction Stop
-    Copy-Item -LiteralPath $sourceArchive -Destination $archiveCopy -ErrorAction Stop
-    $archiveHash = (Get-FileHash -LiteralPath $archiveCopy -Algorithm SHA256 -ErrorAction Stop).Hash
-    $archiveHash = ([string]$archiveHash).ToLowerInvariant()
-    if ($digest -cnotmatch '^[0-9a-f]{64}$' -or $digest -cne $archiveHash -or
-        $revision -cnotmatch '^[0-9a-f]{40}$') {
-        throw 'Check the approved digest and full revision before continuing.'
-    }
-    $archive = $archiveCopy
-}
+```bat
+set "DELIVERED_ZIP=C:\Path\To\credit-os2-react.zip"
+set "DIGEST=APPROVED_LOWERCASE_SHA256"
+set "REVISION=APPROVED_FULL_SOURCE_REVISION"
+set "STAGE=%TEMP%\co-release-1"
+set "ARCHIVE=%STAGE%\approved.zip"
+mkdir "%STAGE%" && copy /b "%DELIVERED_ZIP%" "%ARCHIVE%" && "%PYTHON%" -I -B -c "import hashlib, re, sys; actual=hashlib.file_digest(open(sys.argv[1],'rb'),'sha256').hexdigest(); sys.exit(None if actual == sys.argv[2] and re.fullmatch('[0-9a-f]{40}',sys.argv[3]) else 'Check the approved ZIP digest and full revision.')" "%ARCHIVE%" "%DIGEST%" "%REVISION%" && echo Approved ZIP verified.
 ```
 
 ### Extract and apply
 
-Extract the verified copy to a short temporary path and note the folder
-it prints.
+Extract the verified copy into its own new folder, then run the updater
+from that folder. The updater checks the source revision and verifies the
+archive before activating the release.
 
-```powershell
-. {
-    if (-not $archive) { throw 'Complete the approved ZIP check in this window first.' }
-    $stage = $null
-    $stagePath = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N').Substring(0, 8)) -ErrorAction Stop
-    Expand-Archive -LiteralPath $archive -DestinationPath $stagePath -ErrorAction Stop
-    $stage = $stagePath
-    "Extraction folder: $stage"
-}
+```bat
+mkdir "%STAGE%\release" && "%PYTHON%" -I -B -m zipfile -e "%ARCHIVE%" "%STAGE%\release"
+"%PYTHON%" -I -B "%STAGE%\release\windows\update.py" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"
 ```
 
-Run the extracted updater to verify the archive and activate the release.
-
-```powershell
-. {
-    if (-not $archive) { throw 'Complete the approved ZIP check in this window first.' }
-    if (-not $stage) { throw 'Extract the approved ZIP in this window before continuing.' }
-    & $python -I -B "$stage\windows\update.py" --home $install apply $archive $digest $revision
-    if ($LASTEXITCODE -ne 0) { throw 'Apply was refused. Read the updater output.' }
-}
-```
+You can delete the staging folder after apply succeeds and you have
+created the first Admin.
 
 ### Resume an interrupted first install
 
-In the same window, rerun the apply block under **Extract and apply**.
-If the extraction is gone, rerun the extraction block first. In a new
-window, run **Read the installation settings** and **Check the approved ZIP**,
-then run both blocks under **Extract and apply**.
+If extraction and verification succeeded, rerun the updater command
+under **Extract and apply**. If the staging folder is gone or extraction
+failed, repeat **Check the approved ZIP** with an unused staging folder,
+then run both commands under **Extract and apply**. In a new CMD window,
+first follow **Read the installation settings** and then use a fresh
+staging folder.
 
 ### Create an Admin and sign in
 
-After first apply, run `$adminSource = $stage` in the same window. To
-create an Admin later, stop Credit OS, run **Read the installation
-settings** and **Find the active release**, then run `$adminSource = $release`.
+After first apply, set `ADMIN_SOURCE` to the extracted release.
 
-Run the invite block in an interactive terminal. If the email belongs
-to an existing account, read the confirmation carefully. Typing `yes`
-makes it an enabled Admin, ends its sessions and resets its passcode.
-
-```powershell
-. {
-    $adminName = Read-Host 'Admin full name'
-    $adminEmail = Read-Host 'Admin email'
-    $previousPythonPath = $env:PYTHONPATH
-    try {
-        $env:PYTHONPATH = Join-Path $adminSource 'src'
-        & $python -B -P -s -m deploy_workflow.accounts --accounts-dir $accounts accounts invite-admin `
-            --name $adminName --email $adminEmail
-        if ($LASTEXITCODE -ne 0) { throw 'The Admin invite command failed.' }
-    } finally {
-        $env:PYTHONPATH = $previousPythonPath
-    }
-}
+```bat
+set "ADMIN_SOURCE=%STAGE%\release"
 ```
 
-The command restores the earlier `PYTHONPATH` and shows the invite once
-on the `Code:` line. Keep the code out of transcripts and screenshots.
+To create an Admin later, stop Credit OS, follow **Read the installation
+settings** and **Find the active release**, then set
+`ADMIN_SOURCE` to `%RELEASE%`.
+
+Enter the Admin's name and email and run the invite command in CMD.
+If the email belongs to an existing account, read the confirmation
+carefully. Typing `yes` makes it an enabled Admin, ends its sessions
+and resets its passcode.
+
+```bat
+set "ADMIN_NAME=First Last"
+set "ADMIN_EMAIL=first.last@example.com"
+set "SAVED_PYTHONPATH=%PYTHONPATH%"
+set "PYTHONPATH=%ADMIN_SOURCE%\src"
+"%PYTHON%" -B -P -s -m deploy_workflow.accounts --accounts-dir "%ACCOUNTS%" accounts invite-admin --name "%ADMIN_NAME%" --email "%ADMIN_EMAIL%"
+set "PYTHONPATH=%SAVED_PYTHONPATH%"
+set "SAVED_PYTHONPATH="
+```
+
+Restore `PYTHONPATH` using the last two lines even if the invite command
+fails. The command shows the invite once on the `Code:` line. Keep it
+out of transcripts and screenshots.
 
 ### Start and stop Credit OS
 
-Run the installed start command.
+Run the installed start command directly from CMD.
 
-```powershell
-& "$install\Start Credit OS.cmd"
+```bat
+"%INSTALL%\Start Credit OS.cmd"
 ```
 
 For shared access, open the HTTPS address you set in `CREDIT_OS_HTTPS_ORIGIN`.
@@ -291,20 +209,23 @@ start command refuses startup, it waits for a key press before closing.
 
 ## Read the installation settings
 
-Use this block to recover the installation variables in a new window
-or before changing settings. It also reads the accounts directory for
-the Admin invite.
+In a new CMD window, set `INSTALL` to the existing installation folder.
+Open the settings files to find the managed interpreter and, if needed
+for an Admin invite, the accounts directory.
 
-```powershell
-. {
-    $install = (Resolve-Path -LiteralPath (Read-Host 'Installation folder').Trim().Trim('"') `
-        -ErrorAction Stop).Path.TrimEnd('\')
-    $python = (Get-Content -LiteralPath "$install\python-path.txt" -Encoding UTF8 -Raw -ErrorAction Stop).Trim()
-    $settingsPath = Join-Path $install 'settings.json'
-    $settings = Get-Content -LiteralPath $settingsPath -Encoding UTF8 -Raw -ErrorAction Stop |
-        ConvertFrom-Json -ErrorAction Stop
-    $accounts = $settings.accounts_directory.TrimEnd('\')
-}
+```bat
+set "INSTALL=%LOCALAPPDATA%\Credit OS"
+notepad "%INSTALL%\python-path.txt"
+notepad "%INSTALL%\settings.json"
+```
+
+Copy the path from `python-path.txt` into `PYTHON`. For an Admin invite,
+set `ACCOUNTS` to the folder in `accounts_directory`, using normal Windows
+backslashes in CMD. JSON itself uses doubled backslashes.
+
+```bat
+set "PYTHON=C:\Path\To\Credit OS Python\Scripts\python.exe"
+set "ACCOUNTS=C:\Path\To\Credit Accounts"
 ```
 
 ## Update or return to the previous release
@@ -312,46 +233,41 @@ the Admin invite.
 A release with another data layout cannot take existing data until the
 software maintainer supplies a checked migration. An update compares
 database layouts and runs a quick database integrity check. Before the
-switch, the release you are entering reads the run records. The update
-does not verify the contents of every stored row.
+switch, the release you are entering reads the run records. An update
+does not verify every stored row.
 
-Finish any work and stop Credit OS. Run **Read the installation
+Finish any work and stop Credit OS. Follow **Read the installation
 settings**, then **Find the active release**.
 
 ### Find the active release
 
-`release_folder` in `active-pair.json` names a folder under `releases`.
-During an interrupted update, `pending` can hold the still-active release.
+Read the active `release_folder` from `active-pair.json`. During an
+interrupted update, use the `release_folder` inside `pending` because
+that is the release still in use. The first command prints the right
+folder name. Paste it in place of `ACTIVE_FOLDER` in the second command.
 
-```powershell
-$pair = Get-Content -LiteralPath "$install\active-pair.json" -Encoding UTF8 -Raw -ErrorAction Stop |
-    ConvertFrom-Json -ErrorAction Stop
-if ($pair.PSObject.Properties['pending']) { $pair = $pair.pending }
-$release = Join-Path (Join-Path $install 'releases') $pair.release_folder
-$updater = Join-Path $release 'windows\update.py'
+```bat
+"%PYTHON%" -I -B -c "import json, sys; p=json.load(open(sys.argv[1],encoding='utf-8-sig')); print(p.get('pending',p)['release_folder'])" "%INSTALL%\active-pair.json"
+set "RELEASE=%INSTALL%\releases\ACTIVE_FOLDER"
+set "UPDATER=%RELEASE%\windows\update.py"
 ```
 
 For an update, repeat **Check the approved ZIP**, then apply it with the
-installed updater. After an interruption, rerun this apply block with the
-same approved ZIP, digest and revision. In a new window, first repeat
+installed updater. After an interruption, rerun the apply command with
+the same approved ZIP, digest and revision. In a new window, first repeat
 **Read the installation settings**, **Find the active release** and
 **Check the approved ZIP**.
 
-```powershell
-. {
-    if (-not $archive) { throw 'Complete the approved ZIP check in this window first.' }
-    & $python -I -B $updater --home $install apply $archive $digest $revision
-    if ($LASTEXITCODE -ne 0) { throw 'Apply was refused. Read the updater output.' }
-}
+```bat
+"%PYTHON%" -I -B "%UPDATER%" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"
 ```
 
 To go back, activate the previous recorded release from its retained archive.
 The updater starts that release on a copy of the databases before switching.
-Run **Find the active release** again before running the rollback block.
+Run **Find the active release** again before running the rollback command.
 
-```powershell
-& $python -I -B $updater --home $install rollback
-if ($LASTEXITCODE -ne 0) { throw 'Rollback was refused. Read the updater output.' }
+```bat
+"%PYTHON%" -I -B "%UPDATER%" --home "%INSTALL%" rollback
 ```
 
 `Release activated.` means the updater selected the release. `Already active.`
@@ -366,48 +282,56 @@ The installed start command takes no options. Offline review works without
 Copilot.
 
 Set up the approved Copilot runtime and authentication for the Windows
-account that starts Credit OS. Make the runtime path and authentication
-settings available in the launching environment. See the deployment seat
-setup in [`docs/COPILOT.md`](COPILOT.md).
+account that starts Credit OS. The service reads the runtime path and
+authentication settings from the launch environment. For the existing
+GitHub CLI sign-in, confirm `gh auth status` shows the intended account.
+Set the runtime path and opt in from the same CMD window used to start
+the service. Stop Credit OS before opening its settings. See the
+[Copilot deployment seat](COPILOT.md#set-up-the-deployment-seat).
 
-Stop Credit OS, run **Read the installation settings** and set this member.
-
-```powershell
-$settings | Add-Member -NotePropertyName copilot_preflight -NotePropertyValue $true -Force
+```bat
+gh auth status
+set "COPILOT_CLI_PATH=C:\Path\To\copilot-runtime.exe"
+set "COPILOT_USE_GH_LOGIN=1"
+notepad "%INSTALL%\settings.json"
 ```
 
-### Save the installation settings
+Change `"copilot_preflight"` to `true` and save. Keep secrets in the
+launch environment. An existing Copilot token takes priority over the
+GitHub CLI sign-in.
 
-```powershell
-$settings | ConvertTo-Json -Depth 4 |
-    Set-Content -LiteralPath $settingsPath -Encoding UTF8 -ErrorAction Stop
-```
-
-Start Credit OS. Startup queries the seat's model and effort catalogue.
-Submit offers supported choices from that catalogue. As Admin, open
-**Account & settings** and look at **Copilot** under **Runtime diagnostics**.
-It shows **Not available** if the Copilot package did not load, **Not checked**
-when the check is off, and **Ready** or **Could not be verified** after a
-check. The card does not test live runs. To turn the startup check off,
-repeat these steps with `$false` and restart.
+Start Credit OS from that CMD window. Startup queries the seat's model and
+effort catalogue. Submit offers supported choices from the catalogue. As
+Admin, open **Account & settings** and look at **Copilot** under **Runtime
+diagnostics**. It shows **Not available** if the package did not load,
+**Not checked** when the check is off, and **Ready** or **Could not be
+verified** after a check. To turn the startup check off, set
+`"copilot_preflight"` back to `false` and restart.
 
 Live runs keep Copilot working folders in `.copilot-home` in the installation
 folder. Leave it there.
 
 ## Set up OCR for scanned PDFs
 
-Poppler and Tesseract are optional. Stop Credit OS and run **Read the
-installation settings**. Add `ocr` to the existing settings object,
-keeping its other members. Replace all three paths below with absolute
-paths on your machine. The data folder must contain English (`eng`)
-language data. Then run **Save the installation settings**.
+Poppler and Tesseract are optional. Stop Credit OS, then open the existing
+settings from CMD.
 
-```powershell
-$settings | Add-Member -NotePropertyName ocr -NotePropertyValue ([ordered]@{
-    pdftoppm = 'C:\Tools\Poppler\bin\pdftoppm.exe'
-    tesseract = 'C:\Tools\Tesseract\tesseract.exe'
-    tessdata_dir = 'C:\Tools\Tesseract\tessdata'
-}) -Force
+```bat
+notepad "%INSTALL%\settings.json"
+```
+
+Add the following `ocr` member to the settings object, keeping its other
+members. Separate it from the preceding member with a comma. Replace the
+three example paths with absolute paths, keeping the doubled backslashes
+in the JSON. The data folder must contain English (`eng`) language data.
+Save the file.
+
+```json
+"ocr": {
+  "pdftoppm": "C:\\Tools\\Poppler\\bin\\pdftoppm.exe",
+  "tesseract": "C:\\Tools\\Tesseract\\tesseract.exe",
+  "tessdata_dir": "C:\\Tools\\Tesseract\\tessdata"
+}
 ```
 
 Start Credit OS and sign in as Admin. Open **Account & settings** and
@@ -454,7 +378,7 @@ copy, use separate copies of the backups.
 Files you save inside a release folder can stop an update, so move them
 out of the `releases` folder and run the command again.
 
-Check the console and, for startup failures, `$env:TEMP\credit-os-start.log`.
+Check the console and, for startup failures, `%TEMP%\credit-os-start.log`.
 Leave locks and the active-pair file intact. In the table, braces mark
 details that vary by failure.
 
