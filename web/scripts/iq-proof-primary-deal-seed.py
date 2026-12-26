@@ -17,7 +17,6 @@ from deploy_workflow.inbox.layout import Layout
 from proof import launcher_command, serve
 from react_frontend import make_server
 
-
 FROZEN = Path(__file__).resolve().parents[2] / "proof" / "syn-k3"
 
 
@@ -70,14 +69,16 @@ def check_run(layout: Layout, case: str, folder: Path) -> dict[str, object]:
     assert set(sources) == names | {"context"}
     for name in names:
         digest = sources[name]["sha256"]
-        assert library_index.read_pinned(folder, f"inputs/{digest}", digest) == (
-            FROZEN / name
-        ).read_bytes()
+        assert (
+            library_index.read_pinned(folder, f"inputs/{digest}", digest)
+            == (FROZEN / name).read_bytes()
+        )
     market = workflow["valuation_market"]
     suffix = {"E": "15", "N": "05-no-talk"}.get(case, "05")
-    assert library_index.read_pinned(folder, market["path"], market["sha256"]) == (
-        FROZEN / f"SYN-K3-{suffix}"
-    ).read_bytes()
+    assert (
+        library_index.read_pinned(folder, market["path"], market["sha256"])
+        == (FROZEN / f"SYN-K3-{suffix}").read_bytes()
+    )
     check_handoffs(folder, case)
     delivery = library_index.verified_delivery(folder, library_index.report_completion(folder))
     inputs = analysis_projection.SealedInputs(folder, workflow, delivery, context)

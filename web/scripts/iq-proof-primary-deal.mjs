@@ -319,9 +319,7 @@ async function submitCase(name) {
   const stage = name === "E" ? "E" : "P";
   const context = JSON.parse(await readFile(path.join(frozen, `context-K3-${stage}.json`), "utf8"));
   const modules =
-    name === "N2"
-      ? ["CP-1A", "CP-4", "CP-4B", "CP-5"]
-      : ["CP-2", "CP-3", "CP-4", "CP-4B", "CP-5"];
+    name === "N2" ? ["CP-1A", "CP-4", "CP-4B", "CP-5"] : ["CP-2", "CP-3", "CP-4", "CP-4B", "CP-5"];
   const answers = {
     context,
     modules,
