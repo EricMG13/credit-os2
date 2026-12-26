@@ -490,6 +490,20 @@ async function verifyPublicHold() {
       assert.equal(data.recommendations.creditScore.mean, null);
       assert.equal(data.recommendations.creditScore.scoredCount, 0);
       assert.equal(data.sources.traceById[data.kpis.creditScore.traceId].reason, reason);
+      const entries = data.sources.register.filter(
+        (entry) =>
+          entry.block === "Credit Score" &&
+          entry.row === "Credit Score" &&
+          entry.column === "Value",
+      );
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].kind, "gap");
+      assert.equal(entries[0].written, reason);
+      for (const trace of Object.values(data.sources.traceById)) {
+        for (const operand of trace.operands) {
+          if (operand.label === "Credit Score") assert.equal(operand.value, null);
+        }
+      }
     }
     for (const route of [`/report/${folder}#overview`, snapshot]) {
       assert.equal((await page.goto(new URL(route, publicSeed.endpoint).href))?.status(), 200);

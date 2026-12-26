@@ -159,13 +159,25 @@ def _rows(layout: Layout, folder: str) -> Iterator[dict[str, Any]]:
     yield next(iter(library.library_index_reply(layout).body["workspace"]["runs"].values()))
 
 
-def _no_score(data: dict[str, Any]) -> None:
+def _no_score(data: dict[str, Any]) -> dict[str, Any]:
     assert data["kpis"]["creditScore"]["value"] is None
     reply = json.dumps(data)
     assert "No Credit Score: the run has no credit scorecard." not in reply
     assert "The scorecard is not available." not in reply
     score = data["recommendations"]["creditScore"]
     assert score["score"] is None and score["mean"] is None and score["scoredCount"] == 0
+    sources = data["sources"]
+    (entry,) = [
+        row
+        for row in sources["register"]
+        if row["block"] == row["row"] == "Credit Score" and row["column"] == "Value"
+    ]
+    assert entry["kind"] == "gap"
+    for trace in sources["traceById"].values():
+        for operand in trace["operands"]:
+            if operand["label"] == "Credit Score":
+                assert operand["value"] is None
+    return entry
 
 
 def _held(data: dict[str, Any], reason: str) -> None:
@@ -173,7 +185,8 @@ def _held(data: dict[str, Any], reason: str) -> None:
     assert not any(data.get(field) for field in (*FIELDS, "trust_inputs", "valuation_inputs"))
     assert not any(value in json.dumps(data) for value in LEAKS)
     if "kpis" in data:
-        _no_score(data)
+        entry = _no_score(data)
+        assert entry["written"] == reason
         card = data["kpis"]["creditScore"]
         assert data["sources"]["traceById"][card["traceId"]]["reason"] == reason
 
