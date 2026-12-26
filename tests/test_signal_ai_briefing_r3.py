@@ -420,7 +420,7 @@ def test_task4_standing_portfolios_excluded_from_private_names(tmp_path: Path) -
                 allow_web_search=True,
             ),
         )
-        assert lane == "searched" and len(reqs) == 1
+        assert lane == "no usable result" and len(reqs) == 1
         for bad in ("Apex Special Sits Fund", "SecretCLOFund"):
             lane_b, reqs_b = _ws(
                 db,

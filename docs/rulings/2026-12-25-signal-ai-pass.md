@@ -65,7 +65,7 @@ The query adds up to two markets, the typed topic (up to 120 characters) and the
 Issuer names from a private watchlist or fund can reach Tavily. The query omits the watchlist or fund name.
 The app sends a focused query only if it passes the private-name and vendor-text check.
 If a focused search is stopped by that check, finds nothing or fails, the briefing shows the
-same words, “no usable result”. The reason is only in the server log. See the
+same words, “no usable result”. Only the server log says which it was. See the
 [5 December ruling on Briefings and opt-in web search](2026-12-05-vendor-email-corpus-and-signal-briefings.md#3-signal-briefings-pulse-discovery--focused-research-authorization--opt-in-web-search)
 and the [Tavily ruling](2026-12-21-tavily-only-web-search.md).
 

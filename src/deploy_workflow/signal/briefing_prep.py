@@ -779,7 +779,6 @@ def run_web_search(
         _collect_web_hits(db, ctx.claim, web_search, queries, window) if saved is None else saved
     )
     if not is_pulse and not hits:
-        if lane != "searched":
-            log.info("Briefing %s web_search ended with lane %s", ctx.briefing["id"], lane)
+        log.info("Briefing %s web_search ended with lane %s", ctx.briefing["id"], lane)
         lane = _NO_USABLE_WEB_RESULT
     return hits, lane

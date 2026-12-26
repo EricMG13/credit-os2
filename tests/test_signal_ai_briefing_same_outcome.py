@@ -42,12 +42,22 @@ class _Desk:
     guard: ai_call.Guard
 
 
+@dataclass(frozen=True)
+class _SearchCase:
+    answer: Answer = EMPTY
+    configured: bool = True
+    expected_posts: int = 1
+    saved: Literal["empty", "truncated"] | None = None
+    logged_lane: str | None = None
+
+
 class _Result(TypedDict):
     lanes_status: dict[str, str]
     citations: list[dict[str, object]]
 
 
 class _Run(TypedDict):
+    briefing_id: str
     status: str
     error_code: str | None
     result: _Result | None
@@ -84,15 +94,20 @@ def _search(answer: Answer, *, configured: bool = True) -> tuple[WebSearchClient
     return WebSearchClient(runtime, r2.NOW.date()), net
 
 
-def _run_briefing(
-    desk: _Desk,
-    client: WebSearchClient,
-    topic: str,
-    *,
-    mode: Literal["focused", "pulse"] = "focused",
-    model: fakes.FakeModel | None = None,
-) -> Reply:
-    bid, rid = _queue(
+def _dated_hit(day: str) -> Answer:
+    hit = {
+        "url": "https://public.example/refi",
+        "title": "Public bond update",
+        "content": "New bonds replace existing debt.",
+        "published_date": day,
+    }
+    return ok(json.dumps({"results": [hit]}).encode(), "application/json")
+
+
+def _queue_briefing(
+    desk: _Desk, topic: str, *, mode: Literal["focused", "pulse"] = "focused"
+) -> tuple[int, int]:
+    return _queue(
         desk.host,
         desk.requester,
         {
@@ -103,6 +118,16 @@ def _run_briefing(
             "allow_web_search": True,
         },
     )
+
+
+def _run_briefing(
+    desk: _Desk,
+    client: WebSearchClient,
+    queued: tuple[int, int],
+    *,
+    model: fakes.FakeModel | None = None,
+) -> Reply:
+    bid, rid = queued
     principal = r2._principal(desk.requester)
     (attempt,) = ai_briefing.run_queued(
         desk.db,
@@ -120,16 +145,19 @@ def _run_briefing(
 
 
 def _only_run(reply: Reply) -> _Run:
-    (run,) = reply.body["runs"]
-    return cast(_Run, run)
+    (raw_run,) = reply.body["runs"]
+    run = cast(_Run, raw_run)
+    assert run["briefing_id"] == reply.body["id"]
+    return run
 
 
 def test_stopped_focused_search_keeps_reason_in_server_log(
     desk: _Desk, caplog: pytest.LogCaptureFixture
 ) -> None:
     client, net = _search(EMPTY)
+    queued = _queue_briefing(desk, FUND_NAME)
     with caplog.at_level(logging.INFO, logger=SEARCH_LOGGER):
-        reply = _run_briefing(desk, client, FUND_NAME)
+        reply = _run_briefing(desk, client, queued)
     run = _only_run(reply)
     result = run["result"]
     assert result is not None
@@ -140,30 +168,59 @@ def test_stopped_focused_search_keeps_reason_in_server_log(
 
 
 @pytest.mark.parametrize(
-    ("answer", "configured", "expected_posts"),
+    "case",
     [
-        pytest.param(EMPTY, True, 1, id="empty"),
-        pytest.param(REFUSED, True, 1, id="refused"),
-        pytest.param(EMPTY, False, 0, id="unconfigured"),
+        pytest.param(_SearchCase(logged_lane="searched"), id="empty"),
+        pytest.param(_SearchCase(answer=REFUSED, logged_lane="refused"), id="refused"),
+        pytest.param(_SearchCase(configured=False, expected_posts=0), id="unconfigured"),
+        pytest.param(_SearchCase(answer=_dated_hit("2026-10-01")), id="screened-out"),
+        pytest.param(_SearchCase(expected_posts=0, saved="empty"), id="saved-empty"),
+        pytest.param(_SearchCase(expected_posts=0, saved="truncated"), id="saved-truncated"),
     ],
 )
 def test_empty_focused_outcomes_match(
-    desk: _Desk, answer: Answer, configured: bool, expected_posts: int
+    desk: _Desk, case: _SearchCase, caplog: pytest.LogCaptureFixture
 ) -> None:
     stopped_client, stopped_net = _search(EMPTY)
-    public_client, public_net = _search(answer, configured=configured)
-    stopped = _only_run(_run_briefing(desk, stopped_client, FUND_NAME))
-    public = _only_run(_run_briefing(desk, public_client, PUBLIC_TOPIC))
+    public_client, public_net = _search(case.answer, configured=case.configured)
+    with caplog.at_level(logging.INFO):
+        stopped_queue = _queue_briefing(desk, FUND_NAME)
+        stopped = _only_run(_run_briefing(desk, stopped_client, stopped_queue))
+        public_log_start = len(caplog.records)
+        public_queue = _queue_briefing(desk, PUBLIC_TOPIC)
+        if case.saved is not None:
+            result_json = '[[], "searched"]' if case.saved == "empty" else None
+            with desk.db:
+                desk.db.execute(
+                    "INSERT INTO briefing_run_web_search_budget(run_id, attempts, result_json)"
+                    " VALUES (?, 1, ?)",
+                    (public_queue[1], result_json),
+                )
+        public = _only_run(_run_briefing(desk, public_client, public_queue))
 
     assert not stopped_net.connections
-    assert len(public_net.post_requests) == expected_posts
-    assert len(public_net.connections) == expected_posts
-    assert stopped["status"] == public["status"] == "completed"
-    assert stopped["error_code"] is public["error_code"] is None
-    assert stopped["result"] == public["result"]
+    assert len(public_net.post_requests) == case.expected_posts
+    assert len(public_net.connections) == case.expected_posts
+    assert public["status"] == "completed"
+    assert public["error_code"] is None
+    identity_fields = {"id", "briefing_id", "created_at"}
+    assert {k: v for k, v in stopped.items() if k not in identity_fields} == {
+        k: v for k, v in public.items() if k not in identity_fields
+    }
     result = public["result"]
     assert result is not None
     assert result["lanes_status"]["web_search"] == "no usable result"
+    if case.logged_lane is not None:
+        assert any(
+            record.name == SEARCH_LOGGER
+            and record.getMessage().endswith(f"lane {case.logged_lane}")
+            for record in caplog.records[public_log_start:]
+        )
+    assert all(
+        text.casefold() not in record.getMessage().casefold()
+        for record in caplog.records
+        for text in (PUBLIC_TOPIC, FUND_NAME)
+    )
 
 
 @pytest.mark.parametrize("topic", [FUND_NAME, PUBLIC_TOPIC], ids=["stopped", "empty"])
@@ -180,8 +237,9 @@ def test_full_quota_defers_focused_search(
             (owner, r2.CFG, r2.NOW.strftime("%Y-%m"), r2.STAMP, r2.STAMP),
         )
     client, net = _search(EMPTY)
+    queued = _queue_briefing(desk, topic)
     with caplog.at_level(logging.INFO, logger=SEARCH_LOGGER):
-        run = _only_run(_run_briefing(desk, client, topic))
+        run = _only_run(_run_briefing(desk, client, queued))
     assert run["status"] == "queued"
     assert run["result"] is None
     assert run["error_code"] is None
@@ -191,7 +249,8 @@ def test_full_quota_defers_focused_search(
 
 def test_pulse_search_keeps_provider_refusal(desk: _Desk) -> None:
     client, net = _search(REFUSED)
-    run = _only_run(_run_briefing(desk, client, "", mode="pulse"))
+    queued = _queue_briefing(desk, "", mode="pulse")
+    run = _only_run(_run_briefing(desk, client, queued))
     result = run["result"]
     assert run["status"] == "completed"
     assert result is not None
@@ -200,17 +259,12 @@ def test_pulse_search_keeps_provider_refusal(desk: _Desk) -> None:
 
 
 def test_focused_search_keeps_usable_hit(desk: _Desk) -> None:
-    client, net = _search(
-        ok(
-            b'{"results":[{"url":"https://public.example/refi", "title":"Public bond update",'
-            b'"content":"New bonds replace existing debt.", "published_date":"2026-12-04"}]}',
-            "application/json",
-        )
-    )
+    client, net = _search(_dated_hit("2026-12-04"))
     model = fakes.FakeModel(
         [fakes.ok(r2._b_json("Public bond update", "New bonds replace existing debt.", ["web:1"]))]
     )
-    run = _only_run(_run_briefing(desk, client, PUBLIC_TOPIC, model=model))
+    queued = _queue_briefing(desk, PUBLIC_TOPIC)
+    run = _only_run(_run_briefing(desk, client, queued, model=model))
     result = run["result"]
     assert run["status"] == "completed"
     assert result is not None
