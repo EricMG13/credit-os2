@@ -62,7 +62,9 @@ def _purge_run_rows(db: sqlite3.Connection, runs: _LiveRuns, zone: TrustZone) ->
     db.executemany(delete_passage, stale)
 
 
-def reconcile(files: Mapping[str, Path], authority: Authority | None = None) -> None:
+def reconcile(
+    files: Mapping[str, Path], authority: Authority | None = None, *, restoring: bool = False
+) -> None:
     """Recheck current authorities and, on restore, rebind the host to the new generation."""
     zones: tuple[TrustZone, ...] = ("shared_catalog", "host_private")
     for zone in zones:
@@ -76,22 +78,23 @@ def reconcile(files: Mapping[str, Path], authority: Authority | None = None) -> 
             _purge_search(db, files, zone)
             _purge_run_rows(db, _LiveRuns(files, library), zone)
             if zone == "host_private" and authority is not None:
-                _reconcile_restore(db, authority)
+                _reconcile_restore(db, authority, restoring=restoring)
 
 
-def _reconcile_restore(db: sqlite3.Connection, authority: Authority) -> None:
+def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bool = False) -> None:
     previous = db.execute("SELECT generation FROM host_restore_state").fetchone()
-    if previous is not None and previous[0] >= authority.generation:
+    generation = -1 if previous is None else previous[0]
+    same_generation = generation == auth.generation
+    if auth.generation < generation or (restoring and same_generation):
         raise AuthorityUnavailableError("The library cannot be read right now.")
     db.executemany(
         "DELETE FROM deal_entitlements WHERE user_id = ?"
         " AND (issuer_id = ? OR issuer_id = 'id:' || ?)",
-        ((actor, issuer, issuer) for actor, issuer in authority.revoked_grants),
+        ((actor, issuer, issuer) for actor, issuer in auth.revoked_grants),
     )
-    db.execute("DELETE FROM iq_starter_handles")
-    db.execute("DELETE FROM iq_operation_capabilities")
-    purge_iq_retention(db, authority.now)
-    db.execute(
-        "INSERT OR REPLACE INTO host_restore_state VALUES (1, ?, ?)",
-        (authority.generation, authority.revision),
-    )
+    if not same_generation:
+        db.execute("DELETE FROM iq_starter_handles")
+        db.execute("DELETE FROM iq_operation_capabilities")
+    purge_iq_retention(db, auth.now)
+    sql = "INSERT OR REPLACE INTO host_restore_state VALUES (1, ?, ?)"
+    db.execute(sql, (auth.generation, auth.revision))

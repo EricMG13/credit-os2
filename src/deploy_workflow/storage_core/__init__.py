@@ -139,9 +139,8 @@ def _upgrade_v1(
             _inspect_schema(db, 1, old_tables, triggers)
             for statement in statements:
                 db.execute(statement)
-            db.execute(
-                "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (str(version),)
-            )
+            sql = "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'"
+            db.execute(sql, (str(version),))
             db.execute(f"PRAGMA user_version = {version:d}")
 
 

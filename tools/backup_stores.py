@@ -397,12 +397,8 @@ def _reconcile(
     authority: _RestoreAuthority = (None, False),
 ) -> None:
     authority_path, require_authority = authority
-    needs_authority = (
-        require_authority
-        or authority_path is not None
-        or bool(os.environ.get(AUTHORITY_ENV))
-        or _host_private_has_iq_selection_state(paths["host_private.db"])
-    )
+    configured = require_authority or authority_path is not None or bool(os.getenv(AUTHORITY_ENV))
+    needs_authority = configured or _host_private_has_iq_selection_state(paths["host_private.db"])
     try:
         reconcile = importlib.import_module(_RECONCILER).reconcile
     except (ImportError, AttributeError) as error:
@@ -419,7 +415,7 @@ def _reconcile(
         outside = {path.parent for path in paths.values()}
         if destination is not None:
             outside.add(destination)
-        reconcile(paths, advance_generation(outside, authority_path=authority_path))
+        reconcile(paths, advance_generation(outside, authority_path=authority_path), restoring=True)
     else:
         reconcile(paths)
 

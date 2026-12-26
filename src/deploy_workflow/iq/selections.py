@@ -25,8 +25,8 @@ Action = Literal["create", "refresh"]
 View = tuple[str, Payload | None]
 ViewReader = Callable[[], View]
 SourceReader = Callable[[], "SelectionSource"]
-OperationResult = tuple[Payload, str]
-Apply = Callable[[str], OperationResult]
+StoredReply = tuple[Payload, str]
+Apply = Callable[[str], StoredReply]
 
 
 class SelectionError(ValueError):
@@ -107,16 +107,15 @@ def _choices(body: Payload, host_limit: int) -> list[Choice]:
 
 
 class SelectionStore:
-    """Offline persistence for the host's checked source and current entitlement readers."""
+    """Construct per request with a fresh Authority snapshot."""
 
     def __init__(self, db: sqlite3.Connection, authority: Authority, name: Reader) -> None:
         self.db, self.auth, self.name = db, authority, name
         self._check_generation()
 
     def _check_generation(self) -> None:
-        sql = "SELECT generation, authority_revision FROM host_restore_state"
-        restore = self.db.execute(sql).fetchone()
-        if restore is not None and tuple(restore) != (self.auth.generation, self.auth.revision):
+        sql = "SELECT 1 FROM host_restore_state WHERE generation <> ?"
+        if self.db.execute(sql, (self.auth.generation,)).fetchone() is not None:
             raise AuthorityUnavailableError("The library cannot be read right now.")
 
     @contextmanager
@@ -124,6 +123,8 @@ class SelectionStore:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             self._check_generation()
+            sql = "UPDATE host_restore_state SET authority_revision=? WHERE authority_revision<>?"
+            self.db.execute(sql, (self.auth.revision, self.auth.revision))
             yield
 
     def capability(self, actor: int, action: Action, target: str) -> str:
@@ -164,7 +165,7 @@ class SelectionStore:
         displayed = []
         for member in members:
             issuer, instruments = member["issuerId"], tuple(member["instrumentIds"])
-            revoked = (actor, issuer) in self.auth.revoked_grants
+            revoked = (actor, issuer.removeprefix("id:")) in self.auth.revoked_grants
             name = None if revoked else self.name(actor, issuer, instruments)
             if name is None:
                 raise SelectionError(error)
@@ -198,8 +199,8 @@ class SelectionStore:
         return reply
 
     def resolve(self, actor: int, ref: str, view: str) -> Payload:
+        self.purge()
         with self._transaction():
-            purge_iq_retention(self.db, self.auth.now)
             value, _ = self._read(actor, ref)
             outcome = "ready" if value["view"] == view else "changed"
             reply = self._reply(actor, value, outcome, view)
@@ -264,9 +265,7 @@ class SelectionStore:
             raise SelectionError("revision_conflict")
         return reply
 
-    def _create(
-        self, actor: int, source: SelectionSource, choices: list[Choice]
-    ) -> OperationResult:
+    def _create(self, actor: int, source: SelectionSource, choices: list[Choice]) -> StoredReply:
         members = self._members(actor, choices, source.identify)
         keys = (*_REQUIRED_CONTEXT, *_OPTIONAL_CONTEXT)
         context = {key: source.context[key] for key in keys if _nonblank(source.context.get(key))}
@@ -293,12 +292,10 @@ class SelectionStore:
         self._save_version(value)
         return reply, expiry
 
-    def _refresh(
-        self, actor: int, ref: str, body: Payload, current_view: ViewReader
-    ) -> OperationResult:
+    def _refresh(self, actor: int, ref: str, body: Payload, read_view: ViewReader) -> StoredReply:
         value, expiry = self._read(actor, ref)
         self._display(actor, value["members"], "not_found")
-        view, projection = current_view()
+        view, projection = read_view()
         version = value["selectionVersion"]
         expected = body.get("expectedSelectionVersion"), body.get("expectedViewRevision")
         if expected != (version, view):

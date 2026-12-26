@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -27,17 +28,13 @@ class Authority:
 
 
 def read_authority(
-    *,
-    clock: Callable[[], datetime] | None = None,
-    outside: Iterable[Path] = (),
+    *, clock: Callable[[], datetime] | None = None, outside: Iterable[Path] = ()
 ) -> Authority:
     return _read(clock, outside)[2]
 
 
 def _read(
-    clock: Callable[[], datetime] | None,
-    outside: Iterable[Path],
-    path: Path | None = None,
+    clock: Callable[[], datetime] | None, outside: Iterable[Path], path: Path | None = None
 ) -> tuple[Path, dict[str, object], Authority]:
     try:
         path = Path(os.environ[AUTHORITY_ENV]) if path is None else path
@@ -88,6 +85,7 @@ def advance_generation(outside: Iterable[Path], *, authority_path: Path | None =
                 try:
                     stream.write(json.dumps(raw).encode())
                     stream.flush()
+                    shutil.copymode(path, temp)
                     os.fsync(stream.fileno())
                     stream.close()
                     temp.replace(path)
