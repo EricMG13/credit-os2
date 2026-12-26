@@ -1363,9 +1363,10 @@ def _server_settings(
 def _apply_https_origin(server: Server, https_origin: str | None) -> None:
     if https_origin is None:
         return
-    host = urlsplit(https_origin).netloc
-    server.allowed_hosts = frozenset((host, f"{host}:443"))
-    server.advertised_port = 443
+    parsed = urlsplit(https_origin)
+    host, port = parsed.netloc, parsed.port
+    server.allowed_hosts = frozenset((host, f"{host}:443") if port is None else (host,))
+    server.advertised_port = 443 if port is None else port
     server.origin_scheme = "https"
 
 
@@ -1780,7 +1781,7 @@ def serve(  # noqa: PLR0913 - match the server options
     when Signal's store cannot be opened. Offline startup recovers Signal without running its loop.
     The caller owns the listener until the server adopts it, including refusals before adoption."""
     environment = os.environ if environ is None else environ
-    folder, _ = _server_settings(
+    folder, https_origin = _server_settings(
         environment, accounts_dir, local_user, preview=synthetic, sign_in=sign_in
     )
     front_build = None
@@ -1834,7 +1835,8 @@ def serve(  # noqa: PLR0913 - match the server options
         worker.start()
         try:
             server.start_runtime_ocr(environment)
-            print(f"http://127.0.0.1:{server.server_address[1]}/", flush=True)
+            address = https_origin or f"http://127.0.0.1:{server.server_address[1]}"
+            print(f"{address}/", flush=True)
             service._loop(server.scheduler)
         finally:
             server.shutdown()
