@@ -6,7 +6,7 @@ import json
 import logging
 import secrets
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from datetime import UTC, datetime
@@ -383,7 +383,12 @@ def _bounded_block(
 
 
 def select_in_tx(
-    db: sqlite3.Connection, owner_id: int, session_id: str, *, max_bytes: int = _MAX_LOAD_BYTES
+    db: sqlite3.Connection,
+    owner_id: int,
+    session_id: str,
+    *,
+    max_bytes: int = _MAX_LOAD_BYTES,
+    session_allowed: Callable[[str], bool] | None = None,
 ) -> SelectedMemory:
     """Select label-eligible revisions in the caller's snapshot without copying provenance."""
     if not _sqlite_int(owner_id) or not is_session_id(session_id):
@@ -399,7 +404,23 @@ def select_in_tx(
     if session is None:
         return EMPTY_SELECTION
     visible = _visible(db, owner_id, include_private=session[0] == "private")
-    rows, block = _bounded_block(visible.rows, min(max_bytes, _MAX_LOAD_BYTES))
+    rows = visible.rows
+    if session_allowed is not None:
+        created_in = dict(
+            db.execute(
+                "SELECT memory_id, written_in_session FROM memory_revs WHERE owner_id=? AND rev=1",
+                (owner_id,),
+            )
+        )
+        rows = tuple(
+            row
+            for row in rows
+            if all(
+                sid is None or session_allowed(sid)
+                for sid in (created_in[row.id], row.written_in_session)
+            )
+        )
+    rows, block = _bounded_block(rows, min(max_bytes, _MAX_LOAD_BYTES))
     revs = tuple((row.id, row.rev) for row in rows)
     return SelectedMemory(rows, revs, block, visible.private_part_exists)
 

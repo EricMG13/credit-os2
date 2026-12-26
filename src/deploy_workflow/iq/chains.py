@@ -183,6 +183,7 @@ def _send_step(
         turn_prepare.TurnPrompt(display, prompt, (skill.id,), step_ref),
         current_system=req.system,
         current_base_bytes=req.base_bytes,
+        memory_allowed=req.memory_allowed,
     )
     sent = sp.send(
         db,

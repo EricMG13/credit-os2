@@ -7,7 +7,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
@@ -133,6 +133,7 @@ class AdvanceRequest:
     system: str | None = None
     base_bytes: int | None = None
     topic_label: str | None = None
+    memory_allowed: Callable[[str], bool] | None = None
 
 
 def _check_dec(value: object, label: str) -> Decimal:

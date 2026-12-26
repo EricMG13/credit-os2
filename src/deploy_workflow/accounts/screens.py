@@ -29,13 +29,14 @@ from deploy_workflow.accounts.watchlists import (
     RevisionConflict as SaveConflict,
 )
 from deploy_workflow.accounts.watchlists import (
+    SaveEpoch,
     SaveInput,
     SaveJournal,
     desk_fields,
     origin_cause,
     revision_token,
+    save_origin,
 )
-from deploy_workflow.storage_core.external_authority import Authority
 
 _LOG = logging.getLogger(__name__)
 FILE = "screens.db"
@@ -137,7 +138,7 @@ def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[st
 
 class _CreateOptions(TypedDict, total=False):
     schema: int
-    save: SaveInput
+    save: SaveInput | None
 
 
 class _UpdateOptions(_CreateOptions, total=False):
@@ -309,6 +310,8 @@ def _sort(value: object) -> dict[str, str] | None:
 
 _WRITABLE = (
     "id",
+    "revision",
+    "revisionToken",
     "name",
     "owner",
     "shared",
@@ -626,6 +629,8 @@ class Store:
             if save is not None and auth is not None:
                 if ref := self.save_journal.replay(db, account, save, auth):
                     result = self._visible(db, account, ref)
+                    if not self._may_see(result, account):
+                        raise Missing("no such screen")
                     return cast(dict[str, Any], json.loads(result["create_result"]))
                 source = self._copy_source(db, account, save, auth)
             count = db.execute("SELECT COUNT(*) FROM screens WHERE owner = ?", (account,))
@@ -633,7 +638,7 @@ class Store:
                 raise ScreenError(f"an account keeps at most {MAX_SCREENS} screens")
             screen_id = uuid.uuid4().hex
             self._insert(db, screen_id, account, clean, now)
-            cause = origin_cause(source, desk=desk_fields(clean))
+            cause = save_origin(source, save, desk=desk_fields(clean))
             row = self.save_journal.stamp(db, screen_id, cause, (account, save, auth))
             created = _save_projection(
                 row, _public(row, account, schema=schema), auth.generation if auth else None
@@ -647,7 +652,7 @@ class Store:
             return self.save_journal.issue(db, account)
 
     def _copy_source(
-        self, db: sqlite3.Connection, account: int, save: SaveInput, auth: Authority
+        self, db: sqlite3.Connection, account: int, save: SaveInput, auth: SaveEpoch
     ) -> sqlite3.Row | None:
         source = self.save_journal.copy_source(
             save, auth, lambda key: self._visible(db, account, key)
@@ -719,19 +724,20 @@ class Store:
                     self._set_desk(db, screen_id, desk)
             else:
                 self._replace(db, screen_id, clean, desk, now)
-            derived = source is not None and origin_cause(source, desk=False) != "independent"
-            cause = origin_cause(row, desk=derived or desk_fields(clean))
+            cause = save_origin(row, save, desk=desk_fields(clean), copied=source)
             row = self.save_journal.stamp(db, screen_id, cause, (account, save, auth))
             return _save_projection(
                 row, _public(row, account, schema=schema), auth.generation if auth else None
             )
 
-    def _check_expected(self, row: sqlite3.Row, context: _UpdateContext) -> Authority | None:
+    def _check_expected(self, row: sqlite3.Row, context: _UpdateContext) -> SaveEpoch | None:
         if context.save is not None:
             auth = self.save_journal.authority()
             if revision_token(row, auth.generation) != context.save.expected_token:
                 raise SaveConflict("This changed elsewhere.")
             return auth
+        if context.record == {"deskDefault": False}:
+            raise SaveConflict("This changed elsewhere.")
         if context.schema == 2 and (
             type(context.expected) is not int or context.expected != row["revision"]
         ):
@@ -780,10 +786,9 @@ class Store:
         _public(row, schema=context.schema)
         with self._write() as db:
             self._unchanged(db, account, row)
-            auth = self._check_expected(row, context)
             self._set_desk(db, row["id"], 0)
             cause = origin_cause(row, desk=False)
-            self.save_journal.stamp(db, row["id"], cause, (account, context.save, auth))
+            self.save_journal.stamp(db, row["id"], cause, (account, None, None))
         return {"id": row["id"], "deskDefault": False, "revision": row["revision"] + 1}
 
     @staticmethod

@@ -4,24 +4,33 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import secrets
 import sqlite3
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, cast
 
 from deploy_workflow.accounts import store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.storage_core.external_authority import (
-    Authority,
+    AUTHORITY_ENV,
     AuthorityUnavailableError,
     read_authority,
 )
-from deploy_workflow.storage_core.host_private import parse_iq_expiry
+from deploy_workflow.storage_core.host_private import (
+    HOST_PRIVATE_FILE,
+    open_host_private,
+    parse_iq_expiry,
+)
+from deploy_workflow.storage_core.protocols import StoreError as StorageError
+
+_LOG = logging.getLogger(__name__)
 
 FILE = "watchlists.db"
 MAX_NAME = 80
@@ -84,7 +93,7 @@ _SAVE_FIELDS = {
 
 
 def _desk_field(value: str) -> bool:
-    return value.removeprefix("rv.").casefold().replace(" ", "_") in _DESK
+    return value.startswith("rv.") or value.casefold().replace(" ", "_") in _DESK
 
 
 def desk_fields(value: object, *, columns: bool = False) -> bool:
@@ -138,14 +147,23 @@ class SaveInput:
         return payload, cls(operation, digest, source, token, desk, expected)
 
 
+class SaveEpoch(NamedTuple):
+    generation: int
+    now: datetime
+
+
 class SaveJournal:
     """The owning store's save authority. All journal changes use its write transaction."""
 
     def __init__(self, folder: Path, table: Literal["screens", "watchlists"]) -> None:
         self.folder, self.table = folder, table
 
-    def authority(self) -> Authority:
-        return read_authority(outside=(self.folder,))
+    def authority(self) -> SaveEpoch:
+        if AUTHORITY_ENV not in os.environ:
+            # Standalone Coverage can save views, but this epoch confers no IQ authority.
+            return SaveEpoch(-1, datetime.now(UTC))
+        authority = read_authority(outside=(self.folder,))
+        return SaveEpoch(authority.generation, authority.now)
 
     def generation(self) -> int | None:
         try:
@@ -162,7 +180,10 @@ class SaveJournal:
             "pending_marker": "TEXT",
             "create_result": "TEXT",
         }
-        if fields.keys() <= self._columns(db):
+        receipt_columns = "PRAGMA table_info(save_operations)"
+        if fields.keys() <= self._columns(db) and any(
+            row[1] == "binding_digest" for row in db.execute(receipt_columns)
+        ):
             return
         db.execute("BEGIN IMMEDIATE")
         with db:
@@ -173,6 +194,9 @@ class SaveJournal:
                 " actor_account_id INTEGER, action TEXT, target TEXT, generation INTEGER,"
                 " expires_at TEXT, body_digest TEXT, result_ref TEXT, committed_at TEXT)"
             )
+
+            if not any(row[1] == "binding_digest" for row in db.execute(receipt_columns)):
+                db.execute("ALTER TABLE save_operations ADD COLUMN binding_digest TEXT")
 
     def _columns(self, db: sqlite3.Connection) -> set[str]:
         return {row[1] for row in db.execute(f"PRAGMA table_info({self.table})")}
@@ -190,32 +214,32 @@ class SaveJournal:
             (auth.now.isoformat(),),
         )
         db.execute(
-            "INSERT INTO save_operations VALUES (?, ?, 'create', ?, ?, ?, NULL, NULL, NULL)",
+            "INSERT INTO save_operations VALUES (?, ?, 'create', ?, ?, ?, NULL, NULL, NULL, NULL)",
             (operation, actor, self.table, auth.generation, expiry),
         )
         return {"createOperationId": operation, "expiresAt": expiry}
 
     def replay(
-        self, db: sqlite3.Connection, actor: int, save: SaveInput, auth: Authority
+        self, db: sqlite3.Connection, actor: int, save: SaveInput, auth: SaveEpoch
     ) -> str | None:
         row = db.execute(
-            "SELECT body_digest, result_ref, expires_at FROM save_operations"
+            "SELECT body_digest, result_ref, expires_at, generation FROM save_operations"
             " WHERE actor_account_id=? AND action='create' AND target=?"
-            " AND operation_id=? AND generation=?",
-            (actor, self.table, save.operation, auth.generation),
+            " AND operation_id=?",
+            (actor, self.table, save.operation),
         ).fetchone()
         if row is not None and row[1] is not None:
             if row[0] != save.digest:
                 raise RevisionConflict(_CHANGED)
             return str(row[1])
-        expiry = None if row is None else parse_iq_expiry(row[2])
+        expiry = None if row is None or row[3] != auth.generation else parse_iq_expiry(row[2])
         if expiry is None or auth.now >= expiry:
             raise RevisionConflict(_CHANGED)
         return None
 
     @staticmethod
     def copy_source(
-        save: SaveInput, auth: Authority, visible: Callable[[str], sqlite3.Row]
+        save: SaveInput, auth: SaveEpoch, visible: Callable[[str], sqlite3.Row]
     ) -> sqlite3.Row | None:
         if save.source is None:
             return None
@@ -229,7 +253,7 @@ class SaveJournal:
         db: sqlite3.Connection,
         object_id: str,
         cause: str,
-        context: tuple[int, SaveInput | None, Authority | None],
+        context: tuple[int, SaveInput | None, SaveEpoch | None],
     ) -> sqlite3.Row:
         actor, save, auth = context
         state = "neutral" if cause == "independent" else "derived"
@@ -248,7 +272,7 @@ class SaveJournal:
                 ("create", self.table) if save.expected_token is None else ("update", object_id)
             )
             db.execute(
-                "INSERT OR REPLACE INTO save_operations VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)",
+                "INSERT OR REPLACE INTO save_operations VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
                 (
                     operation,
                     actor,
@@ -258,16 +282,104 @@ class SaveJournal:
                     save.digest,
                     object_id,
                     auth.now.isoformat(),
+                    _binding_digest(row),
                 ),
             )
         assert isinstance(row, sqlite3.Row)
         return row
 
+    def confirm(
+        self,
+        write: Callable[[], AbstractContextManager[sqlite3.Connection]],
+        folder: Path | None,
+        root: Path | None,
+        object_id: str,
+        operation: str | None,
+    ) -> None:
+        if (
+            folder is None
+            or not (folder / HOST_PRIVATE_FILE).is_file()
+            or AUTHORITY_ENV not in os.environ
+        ):
+            return
+        try:
+            with write() as db:
+                row = db.execute(
+                    f"SELECT * FROM {self.table} WHERE id=? AND pending_marker IS NOT NULL",
+                    (object_id,),
+                ).fetchone()
+                if row is not None:
+                    self._confirm_row(db, row, folder, root, operation)
+        except (sqlite3.Error, OSError, StorageError, ValueError, KeyError, TypeError) as error:
+            # The committed marker and receipt survive a failed second transaction.
+            _LOG.warning("IQ save binding remains pending (%s).", type(error).__name__)
+
+    def _confirm_row(
+        self,
+        db: sqlite3.Connection,
+        row: sqlite3.Row,
+        folder: Path,
+        root: Path | None,
+        operation: str | None,
+    ) -> None:
+        marker = json.loads(row["pending_marker"])
+        op = marker["operationId"]
+        expected = (row["id"], row["revision_id"], row["origin_state"])
+        receipt = db.execute(
+            "SELECT binding_digest FROM save_operations WHERE operation_id=? AND result_ref=? "
+            "AND committed_at IS NOT NULL",
+            (op, row["id"]),
+        ).fetchone()
+        if operation is not None and op != operation:
+            return  # An old replay must not confirm a newer revision.
+        if tuple(marker[key] for key in ("objectId", "objectRevision", "originState")) != expected:
+            return
+        if receipt is None or receipt[0] != _binding_digest(row):
+            return
+        key = f"iq_save_binding:{self.table}:{row['id']}"
+        with closing(open_host_private(folder, shared_root=root)) as host, host:
+            host.execute("BEGIN IMMEDIATE")
+            host.execute(
+                "INSERT OR REPLACE INTO schema_meta VALUES (?, ?)",
+                (key, json.dumps(dict(marker, bindingState="confirmed", digest=receipt[0]))),
+            )
+        db.execute(f"UPDATE {self.table} SET pending_marker=NULL WHERE id=?", (row["id"],))
+
+
+def _binding_digest(row: sqlite3.Row) -> str:
+    data = {
+        key: value
+        for key, value in dict(row).items()
+        if key not in ("pending_marker", "create_result")
+    }
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def save_origin(
+    previous: sqlite3.Row | None,
+    save: SaveInput | None,
+    *,
+    desk: bool,
+    copied: sqlite3.Row | None = None,
+) -> str:
+    cause = origin_cause(previous, desk=desk or (save is not None and save.displayed_desk))
+    if cause != "independent":
+        return cause
+    # Browser display data can establish desk influence. An absent desk field proves nothing.
+    if copied is not None and origin_cause(copied, desk=False) != "independent":
+        return origin_cause(copied, desk=False)
+    return "unproven"
+
 
 def origin_cause(previous: sqlite3.Row | None, *, desk: bool) -> str:
-    if previous is not None and (previous["origin_state"], previous["origin_cause"]) != (
+    if previous is not None and (
+        previous["origin_state"],
+        previous["origin_cause"],
+        previous["pending_marker"],
+    ) != (
         "neutral",
         "independent",
+        None,
     ):
         cause = previous["origin_cause"]
         return cause if isinstance(cause, str) and cause and cause != "independent" else "unproven"
@@ -550,7 +662,7 @@ class WatchlistStore:
                 " preset, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (watchlist_id, account.id, *values, stamp, stamp),
             )
-            cause = origin_cause(source, desk=save is not None and save.displayed_desk)
+            cause = save_origin(source, save, desk=False)
             row = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
             generation = auth.generation if auth else self._saves.generation()
             created = _public(row, generation)
@@ -597,10 +709,7 @@ class WatchlistStore:
             )
             if result.rowcount == 0:
                 raise RevisionConflict("Watchlist revision has changed.")
-            desk = (save is not None and save.displayed_desk) or (
-                source is not None and origin_cause(source, desk=False) != "independent"
-            )
-            cause = origin_cause(row, desk=desk)
+            cause = save_origin(row, save, desk=False, copied=source)
             stamped = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
             generation = auth.generation if auth else self._saves.generation()
             updated = _public(stamped, generation)

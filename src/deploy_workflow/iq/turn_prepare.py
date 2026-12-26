@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
@@ -95,6 +96,7 @@ class _PrepareOptions(TypedDict, total=False):
     current_system: str | None
     current_base_bytes: int | None
     include_memory: bool
+    memory_allowed: Callable[[str], bool] | None
 
 
 def prior_context(
@@ -128,13 +130,14 @@ def prepare_turn(
     current_system = options.pop("current_system", None)
     current_base_bytes = options.pop("current_base_bytes", None)
     include_memory = options.pop("include_memory", True)
+    memory_allowed = options.pop("memory_allowed", None)
     if options:
         raise TypeError("Unexpected turn preparation option.")
     if (current_system is None) != (current_base_bytes is None):
         raise ValueError("Supply both the current system and its base byte count.")
     has_workbench = workbench_schema.has_workbench_tables(db)
     selected = (
-        memory.select_in_tx(db, sess.owner_id, sess.id)
+        memory.select_in_tx(db, sess.owner_id, sess.id, session_allowed=memory_allowed)
         if has_workbench and include_memory
         else memory.EMPTY_SELECTION
     )

@@ -12,11 +12,11 @@ from typing import Final, Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq.chat_schema import REFUSED_CAUSE
 from deploy_workflow.iq.workbench_schema import derive_auto_title, has_table
 
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
+REFUSED_CAUSE = "selection_refused"
 REFUSAL_MESSAGE = "Couldn’t send"
 SUMMARY_PROMPT: Final[str] = (
     "Summarise the conversation so far, including key findings, citations, "
@@ -585,6 +585,18 @@ def pins(db: sqlite3.Connection, session_id: str) -> tuple[Pin, ...]:
     return tuple(pin for row in rows for pin in _pins(row[0]))
 
 
+def ancestor_pins(db: sqlite3.Connection, sid: str) -> tuple[Pin, ...]:
+    rows = db.execute(
+        """WITH RECURSIVE ancestry(id) AS (
+               SELECT ? UNION SELECT s.source_id FROM sessions s JOIN ancestry a ON s.id=a.id
+               WHERE s.source_id IS NOT NULL
+           ) SELECT pins FROM messages JOIN ancestry ON session_id=ancestry.id
+             WHERE pins <> '[]'""",
+        (sid,),
+    )
+    return tuple(pin for row in rows for pin in _pins(row[0]))
+
+
 def turn_pins(db: sqlite3.Connection, message_id: int) -> tuple[Pin, ...]:
     return _pins(db.execute("SELECT pins FROM messages WHERE id = ?", (message_id,)).fetchone()[0])
 
@@ -643,7 +655,7 @@ def purge_refused_turn(db: sqlite3.Connection, message_id: int, *, now: datetime
     sid, seq = row
     at = utc_text(now)
     db.execute(
-        "UPDATE messages SET state = 'refused', cause = ?, hold_id = NULL, body = '',"
+        "UPDATE messages SET state = 'failed', cause = ?, hold_id = NULL, body = '',"
         " pins = '[]', cites = '[]', flags = '[]' WHERE session_id = ? AND seq IN (?, ?)",
         (REFUSED_CAUSE, sid, seq - 1, seq),
     )
@@ -670,8 +682,9 @@ def purge_refused_turn(db: sqlite3.Connection, message_id: int, *, now: datetime
         )
         prompts = db.execute(
             "SELECT body FROM messages WHERE session_id = ? AND role = 'analyst'"
-            " AND kind = 'turn' AND state <> 'refused' ORDER BY seq",
-            (sid,),
+            " AND kind = 'turn' AND state <> 'refused'"
+            " AND NOT (state = 'failed' AND cause = ?) ORDER BY seq",
+            (sid, REFUSED_CAUSE),
         )
         titles = (
             derive_auto_title(body.split("\n\nSelected issuer (no retained run): ", 1)[0])

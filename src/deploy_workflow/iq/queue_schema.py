@@ -135,11 +135,17 @@ _GUARD = (
     )""",
     )
 )
+_V2 = (_QUEUE, *DDL[1:5], _GUARD, DDL[6])
+_REFUSAL_GUARD = _GUARD.replace(
+    "id = OLD.message_id AND state = 'refused'",
+    "id = OLD.message_id AND state = 'failed' AND cause = 'selection_refused'",
+)
 _SQL = _QUEUE.rstrip(";").replace("'", "''")
-FAMILY: Final[install.Family] = install.Family(
+FAMILY: Final[install.Family] = install.Family(name="iq1bqueue", version=1, ddl=DDL)
+ACTIVE_FAMILY: Final[install.Family] = install.Family(
     name="iq1bqueue",
-    version=2,
-    ddl=(_QUEUE, *DDL[1:5], _GUARD, DDL[6]),
+    version=3,
+    ddl=(_QUEUE, *DDL[1:5], _REFUSAL_GUARD, DDL[6]),
     migrations=(
         install.Migration(
             1,
@@ -149,8 +155,9 @@ FAMILY: Final[install.Family] = install.Family(
                 f"UPDATE sqlite_schema SET sql = '{_SQL}' WHERE name = 'queued_messages'",
                 "PRAGMA writable_schema = RESET",
                 "DROP TRIGGER queued_messages_guard_update",
-                _GUARD,
+                _REFUSAL_GUARD,
             ),
         ),
+        install.Migration(2, _V2, ("DROP TRIGGER queued_messages_guard_update", _REFUSAL_GUARD)),
     ),
 )

@@ -208,10 +208,18 @@ class SelectionStore:
                 reply["refreshOperationId"] = self._issue_capability(actor, "refresh", ref)
             return reply
 
-    def create(self, actor: int, body: Payload, host_limit: int, source: SourceReader) -> Payload:
+    def create(
+        self,
+        actor: int,
+        body: Payload,
+        host_limit: int,
+        source: SourceReader,
+        *,
+        revalidate: Callable[[Payload], object] | None = None,
+    ) -> Payload:
         choices = _choices(body, host_limit)
         return self._operate(
-            actor, "create", body, lambda _: self._create(actor, source(), choices)
+            actor, "create", body, lambda _: self._create(actor, source(), choices), revalidate
         )
 
     def refresh(self, actor: int, body: Payload, current_view: ViewReader) -> Payload:
@@ -219,10 +227,21 @@ class SelectionStore:
         if type(version) is not int or not isinstance(view, str):
             raise SelectionError("invalid_request")
         return self._operate(
-            actor, "refresh", body, lambda ref: self._refresh(actor, ref, body, current_view)
+            actor,
+            "refresh",
+            body,
+            lambda ref: self._refresh(actor, ref, body, current_view),
+            lambda _: current_view(),
         )
 
-    def _operate(self, actor: int, action: Action, body: Payload, apply: Apply) -> Payload:
+    def _operate(
+        self,
+        actor: int,
+        action: Action,
+        body: Payload,
+        apply: Apply,
+        revalidate: Callable[[Payload], object] | None = None,
+    ) -> Payload:
         target = body.get("sourceRef" if action == "create" else "selectionRef")
         op = body.get("operationId")
         if _contains_terms(body) or not _nonblank(target) or not _nonblank(op):
@@ -230,7 +249,7 @@ class SelectionStore:
         self.purge()
         digest = hashlib.sha256(_json(body).encode()).hexdigest()
         with self._transaction():
-            replay = self._replay(actor, action, op, digest)
+            replay = self._replay(actor, action, op, digest, revalidate)
             if replay is not None:
                 return replay
             capability = self.db.execute(
@@ -250,7 +269,14 @@ class SelectionStore:
             )
             return reply
 
-    def _replay(self, actor: int, action: Action, op: str, digest: str) -> Payload | None:
+    def _replay(
+        self,
+        actor: int,
+        action: Action,
+        op: str,
+        digest: str,
+        revalidate: Callable[[Payload], object] | None,
+    ) -> Payload | None:
         row = self.db.execute(
             "SELECT result_ref,version,body_digest,outcome,view_revision FROM iq_selection_receipts"
             " WHERE actor=? AND action=? AND operation_id=?",
@@ -260,6 +286,8 @@ class SelectionStore:
             return None
         ref, version, previous_digest, outcome, view = row
         value, _ = self._read(actor, ref, version)
+        if revalidate is not None:
+            revalidate(value)
         reply = self._reply(actor, value, outcome, view)
         if previous_digest != digest:
             raise SelectionError("revision_conflict")

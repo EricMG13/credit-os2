@@ -198,16 +198,27 @@ WHEN NOT (
 )
 BEGIN""",
 )
+_REFUSAL_GUARD = _TURN_GUARD.replace(
+    "AND state = 'refused'", "AND state = 'failed' AND cause = 'selection_refused'"
+)
+_TURN_TABLE = DDL[7].replace("\n);", f"\n, {_TURN_FIELDS});")
 _TURN_MIGRATE = (
     f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}",
     "DROP TRIGGER turn_inputs_no_update",
-    _TURN_GUARD,
+    _REFUSAL_GUARD,
 )
 FAMILY: Final[install.Family] = install.Family(
     name="iq2workbench",
-    version=2,
-    ddl=(*DDL[:7], DDL[7].replace("\n);", f"\n, {_TURN_FIELDS});"), DDL[8], _TURN_GUARD, *DDL[10:]),
-    migrations=(install.Migration(1, DDL, _TURN_MIGRATE),),
+    version=3,
+    ddl=(*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
+    migrations=(
+        install.Migration(1, DDL, _TURN_MIGRATE),
+        install.Migration(
+            2,
+            (*DDL[:7], _TURN_TABLE, DDL[8], _TURN_GUARD, *DDL[10:]),
+            ("DROP TRIGGER turn_inputs_no_update", _REFUSAL_GUARD),
+        ),
+    ),
 )
 
 

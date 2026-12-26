@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import NamedTuple
 
 from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq.chat import REFUSAL_MESSAGE
 from deploy_workflow.iq.turn_prepare import SelectionBinding
 from deploy_workflow.iq.workbench_schema import has_table
 
@@ -125,6 +126,14 @@ def list_payload(db: sqlite3.Connection, sid: str) -> dict[str, object]:
     return {"items": items, "paused": bool(pause), "pauseCause": pause[0] if pause else None}
 
 
+def refused_receipt(db: sqlite3.Connection, sid: str, qid: int) -> dict[str, object] | None:
+    row = db.execute(
+        "SELECT 1 FROM queued_messages WHERE session_id=? AND id=? AND state='refused'",
+        (sid, qid),
+    ).fetchone()
+    return {"id": qid, "state": "refused", "message": REFUSAL_MESSAGE} if row else None
+
+
 def set_paused(db: sqlite3.Connection, sid: str, cause: str | None, *, now: datetime) -> None:
     if has_table(db, "queue_pause"):
         db.execute(
@@ -156,9 +165,9 @@ def mark_dispatched(db: sqlite3.Connection, qid: int, message_id: int, *, now: d
 
 def mark_refused(db: sqlite3.Connection, qid: int, code: str, *, now: datetime) -> bool:
     cursor = db.execute(
-        """UPDATE queued_messages SET state = 'refused', error_code = ?, updated_at = ?1,
+        """UPDATE queued_messages SET state = 'refused', error_code = ?2, updated_at = ?1,
            body = '', topic_ids = '[]', binding = NULL, purged_at = ?1
-           WHERE id = ? AND state = 'queued'""",
+           WHERE id = ?3 AND state = 'queued'""",
         (utc_text(now), code[:64], qid),
     )
     return cursor.rowcount == 1
@@ -169,10 +178,14 @@ def recover_all(db: sqlite3.Connection, *, now: datetime) -> set[str]:
     at = (utc_text(now),)
     if has_table(db, "queued_messages"):
         rows = db.execute(
-            """UPDATE queued_messages SET state = 'refused', error_code = 'start_up_interrupted',
-               body = CASE WHEN binding IS NULL THEN body ELSE '' END,
-               topic_ids = CASE WHEN binding IS NULL THEN topic_ids ELSE '[]' END,
-               purged_at = CASE WHEN binding IS NOT NULL THEN ?1 END, binding = NULL,
+            """WITH protected AS MATERIALIZED (
+               SELECT id FROM queued_messages WHERE state='queued' AND (binding IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM json_each(topic_ids)
+                              WHERE value GLOB 'watchlist:*' OR value GLOB 'id:*'))
+               ) UPDATE queued_messages SET state = 'refused', error_code = 'start_up_interrupted',
+               body = CASE WHEN id IN protected THEN '' ELSE body END,
+               topic_ids = CASE WHEN id IN protected THEN '[]' ELSE topic_ids END,
+               purged_at = CASE WHEN id IN protected THEN ?1 END, binding = NULL,
                updated_at = ?1 WHERE state = 'queued' RETURNING session_id""",
             at,
         )

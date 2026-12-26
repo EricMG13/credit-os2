@@ -538,8 +538,8 @@ def _usage_target(db: sqlite3.Connection, session_id: str, generation: int) -> s
            FROM sessions AS s JOIN messages AS m ON m.session_id = s.id
            JOIN holds AS h ON h.message_id = m.id
            WHERE s.id = ? AND m.generation = ? AND m.state <> 'saved'
-             AND (m.state = 'refused' OR (s.generation = m.generation AND h.id = m.hold_id))""",
-        (session_id, generation),
+             AND (m.cause = ? OR (s.generation = m.generation AND h.id = m.hold_id))""",
+        (session_id, generation, chat.REFUSED_CAUSE),
     ).fetchone()
     return row
 
