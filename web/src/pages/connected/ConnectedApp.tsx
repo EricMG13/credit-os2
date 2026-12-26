@@ -1,6 +1,7 @@
 import {
   Suspense,
   useContext,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -8,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
+import { setKeepQueueActor } from "../iq/modes/keepQueue";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -148,6 +150,7 @@ function routeTitle(route: Route) {
 function CurrentPage({
   route,
   selectionRef,
+  search,
   prior,
   draftIssuer,
   startKey,
@@ -163,6 +166,7 @@ function CurrentPage({
 }: {
   route: Route;
   selectionRef?: string;
+  search: string;
   prior: string | null;
   draftIssuer: string | null;
   startKey: string;
@@ -226,6 +230,7 @@ function CurrentPage({
       <IqChat
         sessionId={route.kind === "iq-session" ? route.id : undefined}
         selectionRef={selectionRef}
+        search={search}
         readOnly={readOnly}
         navigate={navigate}
       />
@@ -238,19 +243,20 @@ function CurrentPage({
 function useRouteAccount(
   signedIn: boolean,
   revision: number,
+  local: boolean,
 ): { account: Account | null; adminAccess: AdminAccess; iqPending?: boolean } {
   const [verdict, setVerdict] = useState<{ revision: number; account: Account | null } | null>(
     null,
   );
-  if (!signedIn && verdict !== null) setVerdict(null);
+  if (!signedIn && !local && verdict !== null) setVerdict(null);
   useEffect(() => {
-    if (!signedIn) return;
+    if (!signedIn && !local) return;
     const controller = new AbortController();
     void readAccount(controller.signal).then(
       (account) => {
         if (controller.signal.aborted) return;
         if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
-        setVerdict({ revision, account });
+        setVerdict({ revision, account: signedIn || account?.local ? account : null });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
@@ -261,8 +267,13 @@ function useRouteAccount(
     return () => {
       controller.abort();
     };
-  }, [signedIn, revision]);
-  if (!signedIn) return { account: null, adminAccess: "off" };
+  }, [signedIn, local, revision]);
+  if (!signedIn)
+    return {
+      account:
+        local && verdict?.revision === revision && verdict.account?.local ? verdict.account : null,
+      adminAccess: "off",
+    };
   if (!verdict) return { account: null, adminAccess: "loading" };
   const { account } = verdict;
   const adminAccess = account?.profile_type === "admin" ? "admin" : "other";
@@ -308,9 +319,20 @@ export function ConnectedApp({
     setPrevPath(path);
     setSpaPath(null);
   }
-  const { account, adminAccess, iqPending } = useRouteAccount(signedIn, accountRestores);
+  const { account, adminAccess, iqPending } = useRouteAccount(
+    signedIn,
+    accountRestores,
+    !signIn && mode === "live" && !readOnly,
+  );
   const admin = adminAccess === "admin";
   const iq = !readOnly && hasIqAccess(account, adminAccess);
+  const actorId = iq && !sessionEnded ? (account?.id ?? null) : null;
+  useLayoutEffect(() => {
+    setKeepQueueActor(actorId);
+    return () => {
+      setKeepQueueActor(null);
+    };
+  }, [actorId]);
   const spaUrl = spaPath === null ? null : new URL(spaPath, window.location.origin);
   const routed = routeOf(spaUrl?.pathname ?? path, hasSignal, signedIn);
   const adminOnly = isAdminOnlyRoute(routed);
@@ -323,15 +345,16 @@ export function ConnectedApp({
     !accessPending && ((adminOnly && !canOpenAdmin) || (iqUser && !iq))
       ? { kind: "missing" }
       : routed;
-  const navigateInApp = (nextPath: string) => {
+  const navigateInApp = useCallback((nextPath: string) => {
     window.history.pushState(null, "", nextPath);
     setSpaPath(nextPath);
-  };
+  }, []);
   const pageNavigate =
     navigate === assign && (route.kind === "admin" || isIqUserRoute(route))
       ? navigateInApp
       : navigate;
-  const params = new URLSearchParams(spaUrl?.search ?? search);
+  const routeSearch = spaUrl?.search ?? search;
+  const params = new URLSearchParams(routeSearch);
   const prior = params.get("from");
   const draftIssuer = params.get("issuer");
   const startKey = JSON.stringify([prior, draftIssuer, params.get("draft"), params.get("purpose")]);
@@ -340,7 +363,7 @@ export function ConnectedApp({
   useEffect(() => {
     if (!tracksHistory) return;
     const onPopState = () => {
-      setSpaPath(window.location.pathname + window.location.search);
+      setSpaPath(window.location.pathname + window.location.search + window.location.hash);
     };
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -400,7 +423,9 @@ export function ConnectedApp({
   );
   return (
     <CleanShell
+      key={actorId}
       current={areaOf(route)}
+      navigateDraft={navigate === assign ? navigateInApp : navigate}
       bleed={bleed}
       sections={sections}
       symbol="/symbol.svg"
@@ -432,6 +457,7 @@ export function ConnectedApp({
               <CurrentPage
                 route={route}
                 selectionRef={params.get("selectionRef") ?? undefined}
+                search={routeSearch}
                 prior={prior}
                 draftIssuer={draftIssuer}
                 startKey={startKey}

@@ -93,10 +93,8 @@ function confirmReceipt(
 
 export type StartBoundNoteInput = {
   operationId: string;
-  title: string;
-  text?: string;
+  title?: string;
   issuerId?: string;
-  mnpiLabel?: DraftContent["mnpi_label"];
   sessionId?: string;
 };
 type KeepSource = {
@@ -105,8 +103,7 @@ type KeepSource = {
   sourceMessageId: number;
   text: string;
 };
-export type KeepNewInput = KeepSource &
-  Partial<Pick<StartBoundNoteInput, "title" | "issuerId" | "mnpiLabel">>;
+export type KeepNewInput = KeepSource;
 export type KeepExistingInput = KeepSource & { expectedRev: number };
 
 export class NoteRevisionConflict extends RequestError {
@@ -165,11 +162,8 @@ export const notesApi = {
   publish: (id: number, rev: number) => request<Note>(`${notePath(id)}/publish`, postJson({ rev })),
   withdraw: (id: number, rev: number) =>
     request<Note>(`${notePath(id)}/withdraw`, postJson({ rev })),
-  startBoundNote: (input: StartBoundNoteInput) => {
-    // The bound route creates an empty private draft. Preserve supplied prose on refusal.
-    if (input.text || input.mnpiLabel === "public")
-      return Promise.reject(new Error("The bound-note service requires an empty private draft."));
-    return request<NoteOperationReceiptWire>(
+  startBoundNote: (input: StartBoundNoteInput) =>
+    request<NoteOperationReceiptWire>(
       `${NOTES}/bound`,
       postJson({
         operation_id: input.operationId,
@@ -177,8 +171,12 @@ export const notesApi = {
         issuer_id: input.issuerId,
         session_id: input.sessionId,
       }),
-    ).then((receipt) => confirmReceipt(receipt, input.operationId));
-  },
+    ).then((wire) => {
+      const receipt = confirmReceipt(wire, input.operationId);
+      if (!receipt.sessionId || (input.sessionId && input.sessionId !== receipt.sessionId))
+        throw new Error("The service did not confirm a bound conversation.");
+      return receipt;
+    }),
   // The server determines the title, issuer scope, and sensitivity of the new draft.
   keepToNewNote: (input: KeepNewInput) => keep(input, {}),
   keepToExistingNote: (id: number, input: KeepExistingInput) =>

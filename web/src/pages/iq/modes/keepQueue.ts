@@ -19,6 +19,10 @@ export type KeepItem =
   | (Pick<KeepRequest, "operationId" | "targetNoteId"> & { status: "refused"; message: string });
 
 let items: readonly KeepItem[] = [];
+let actorId: number | null = null;
+let epoch = 0;
+const lanes = new Map<number, Promise<KeepItem | undefined>>();
+const completed = new Set<string>();
 const listeners = new Set<() => void>();
 
 export function subscribe(listener: () => void) {
@@ -34,6 +38,18 @@ function publish(next: readonly KeepItem[]) {
   items = next;
   for (const listener of listeners) listener();
 }
+
+export function setKeepQueueActor(next: number | null) {
+  if (actorId === next) return;
+  actorId = next;
+  epoch += 1;
+  lanes.clear();
+  completed.clear();
+  publish([]);
+}
+
+const answerKey = ({ sourceSessionId, sourceMessageId, targetNoteId }: KeepRequest) =>
+  JSON.stringify([sourceSessionId, sourceMessageId, targetNoteId]);
 
 function settledFailure(item: PendingKeep, failure: unknown): KeepItem {
   if (failure instanceof NoteRevisionConflict) {
@@ -63,40 +79,77 @@ function settledFailure(item: PendingKeep, failure: unknown): KeepItem {
   return { ...item, status: "failed" };
 }
 
-async function dispatch(item: PendingKeep) {
+async function dispatch(item: PendingKeep, generation: number, expectedRev?: number) {
+  if (generation !== epoch) return;
+  const sent =
+    item.targetNoteId !== null && expectedRev !== undefined
+      ? { ...item, expectedRev: Math.max(item.expectedRev, expectedRev) }
+      : item;
   let result: KeepItem;
   try {
     const receipt =
-      item.targetNoteId === null
-        ? await notesApi.keepToNewNote(item)
-        : await notesApi.keepToExistingNote(item.targetNoteId, item);
-    result = { ...item, status: "completed", receipt };
+      sent.targetNoteId === null
+        ? await notesApi.keepToNewNote(sent)
+        : await notesApi.keepToExistingNote(sent.targetNoteId, sent);
+    if (generation !== epoch) return;
+    completed.add(answerKey(sent));
+    result = { ...sent, status: "completed", receipt };
   } catch (failure) {
-    result = settledFailure(item, failure);
+    if (generation !== epoch) return;
+    result = settledFailure(sent, failure);
   }
-  if (items.includes(item)) publish(items.map((current) => (current === item ? result : current)));
+  publish(items.map((current) => (current === item ? result : current)));
+  return result;
+}
+
+function schedule(item: PendingKeep, retry = false) {
+  const generation = epoch;
+  const target = item.targetNoteId;
+  if (target === null) return dispatch(item, generation);
+  const previous = lanes.get(target);
+  const next = previous
+    ? previous.then((result) =>
+        dispatch(
+          item,
+          generation,
+          !retry && result?.status === "completed" ? result.receipt.note.rev : undefined,
+        ),
+      )
+    : dispatch(item, generation);
+  lanes.set(target, next);
+  void next.then(() => {
+    if (lanes.get(target) === next) lanes.delete(target);
+  });
+  return next;
 }
 
 export function enqueueKeep(request: KeepRequest, noteWritesEnabled?: boolean) {
   // Operation IDs are unique per actor on the server. A reused ID cannot be retargeted.
   if (
     noteWritesEnabled !== true ||
-    items.some((item) => item.operationId === request.operationId)
+    actorId === null ||
+    completed.has(answerKey(request)) ||
+    items.some(
+      (item) =>
+        item.operationId === request.operationId ||
+        ((item.status === "pending" || item.status === "failed") &&
+          answerKey(item) === answerKey(request)),
+    )
   ) {
     return;
   }
   const item: PendingKeep = { ...request, status: "pending" };
   publish([...items, item]);
-  return dispatch(item);
+  return schedule(item);
 }
 
 export function retryKeep(operationId: string, noteWritesEnabled?: boolean) {
-  if (noteWritesEnabled !== true) return;
+  if (noteWritesEnabled !== true || actorId === null) return;
   const failed = items.find((item) => item.operationId === operationId);
   if (failed?.status !== "failed") return;
   const pending: PendingKeep = { ...failed, status: "pending" };
   publish(items.map((item) => (item === failed ? pending : item)));
-  return dispatch(pending);
+  return schedule(pending, true);
 }
 
 export function dismissItem(operationId: string) {
@@ -107,5 +160,5 @@ export function dismissItem(operationId: string) {
 }
 
 export function resetKeepQueueForTests() {
-  publish([]);
+  setKeepQueueActor(null);
 }

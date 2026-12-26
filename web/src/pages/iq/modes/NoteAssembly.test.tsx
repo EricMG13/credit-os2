@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { notesApi, type Note } from "../../connected/api/notesApi";
 import {
   installIqTestCleanup,
@@ -16,9 +16,13 @@ import {
   resetKeepQueueForTests,
   retryKeep,
   subscribe,
+  setKeepQueueActor,
 } from "./keepQueue";
 
 installIqTestCleanup();
+beforeEach(() => {
+  setKeepQueueActor(3);
+});
 afterEach(() => {
   resetKeepQueueForTests();
   Reflect.deleteProperty(window.navigator, "clipboard");
@@ -80,23 +84,13 @@ it("posts the canonical Keep wire DTO and normalizes its receipt", async () => {
       source_session_id: "S-1",
       source_message_id: 1,
       text: "Kept recovery analysis.",
-      title: "Recovery",
-      issuer_id: "issuer-a",
-      mnpi_label: "private",
     });
     return jsonReply(
       { operation_id: "OP-K5", replayed: false, note: { ...note, entries: [entry] } },
       201,
     );
   });
-  expect(
-    await notesApi.keepToNewNote({
-      ...keep,
-      title: "Recovery",
-      issuerId: "issuer-a",
-      mnpiLabel: "private",
-    }),
-  ).toEqual({
+  expect(await notesApi.keepToNewNote(keep)).toEqual({
     operationId: "OP-K5",
     replayed: false,
     note: { ...note, entries: [entry] },
@@ -132,9 +126,6 @@ it("retries an unconfirmed bound start with the same payload and receives the or
   fireEvent.change(screen.getByRole("textbox", { name: "Note title" }), {
     target: { value: "Recovery" },
   });
-  fireEvent.change(screen.getByRole("textbox", { name: "Draft text (optional)" }), {
-    target: { value: "New draft text" },
-  });
   fireEvent.click(screen.getByRole("button", { name: "Start a bound note" }));
   const retry = await screen.findByRole("button", { name: "Retry" });
   const [path, init] = post.mock.calls[0] ?? [];
@@ -144,7 +135,6 @@ it("retries an unconfirmed bound start with the same payload and receives the or
   expect(committed).toEqual({
     operation_id: committed.operation_id,
     title: "Recovery",
-    text: "New draft text",
     issuer_id: "issuer-a",
     session_id: "S-1",
   });
@@ -201,6 +191,7 @@ it("preserves stale edits for compare and copy until the analyst loads the lates
   expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith(unsaved);
   fireEvent.click(screen.getByRole("button", { name: "Load latest" }));
   expect(editor).toHaveValue(latest.text);
+  expect(editor).toHaveFocus();
 });
 
 it("settles the original target after leaving its chat and opening another note", async () => {
@@ -279,4 +270,59 @@ it("shows the unchecked badge alongside kept prose in a reopened note", () => {
   render(<NoteEditorMode note={{ ...note, entries: [entry] }} />);
   const kept = within(screen.getByRole("listitem"));
   expect(kept.getByText("Analyst prose — unchecked")).toBeVisible();
+});
+
+it("purges stale prose and discards late receipts when the actor changes", async () => {
+  const late = makeDeferred();
+  const fetch = mockFetch(() => late.promise);
+  fetch.mockImplementationOnce(() =>
+    jsonReply({ error: "revision_conflict", current_rev: 5, current_text: "Private draft" }, 409),
+  );
+  await enqueueKeep(keep, true);
+  expect(getItems()[0]).toMatchObject({ status: "stale", currentText: "Private draft" });
+  const pending = enqueueKeep({ ...keep, targetNoteId: 6, operationId: "late" }, true);
+  setKeepQueueActor(4);
+  expect(getItems()).toEqual([]);
+  late.resolve(jsonReply({ operation_id: "late", replayed: false, note: { ...note, id: 6 } }));
+  await pending;
+  expect(getItems()).toEqual([]);
+  expect(retryKeep("late", true)).toBeUndefined();
+});
+
+it("serializes Keeps for a draft and remembers completed answers after dismissal", async () => {
+  const first = makeDeferred();
+  const fetch = mockFetch((_url, init) => {
+    expect(parseRequestBody(init)).toMatchObject({ operation_id: "next", expected_rev: 2 });
+    return jsonReply({ operation_id: "next", replayed: false, note: { ...note, rev: 3 } });
+  });
+  fetch.mockImplementationOnce(() => first.promise);
+  const pending = enqueueKeep(keep, true);
+  const next = enqueueKeep({ ...keep, sourceMessageId: 2, operationId: "next" }, true);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  first.resolve(
+    jsonReply({ operation_id: keep.operationId, replayed: false, note: { ...note, rev: 2 } }),
+  );
+  await Promise.all([pending, next]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  dismissItem(keep.operationId);
+  expect(enqueueKeep({ ...keep, operationId: "duplicate" }, true)).toBeUndefined();
+});
+
+it("unlocks the bound form after a definitive refusal", async () => {
+  const post = mockFetch(() => jsonReply({ error: "invalid_request" }, 400));
+  render(<NoteEditorMode noteWritesEnabled />);
+  const title = screen.getByRole("textbox", { name: "Note title" });
+  fireEvent.change(title, { target: { value: "First title" } });
+  const start = screen.getByRole("button", { name: "Start a bound note" });
+  fireEvent.click(start);
+  await screen.findByRole("alert");
+  expect(title).not.toHaveAttribute("readonly");
+  fireEvent.change(title, { target: { value: "Corrected title" } });
+  fireEvent.click(start);
+  await screen.findByRole("alert");
+  const [first, second] = post.mock.calls.map(([, init]) => parseRequestBody(init));
+  expect(second).toMatchObject({ title: "Corrected title" });
+  expect(second).not.toMatchObject({
+    operation_id: (first as { operation_id: string }).operation_id,
+  });
 });

@@ -1,3 +1,4 @@
+import { DraftLink } from "../../clean-sheet/CleanShell";
 import { LayoutLeft, XClose } from "@untitledui/icons";
 import {
   Suspense,
@@ -71,9 +72,10 @@ import { InspectorPane } from "./InspectorPane";
 import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
+import { useBoundNote } from "./modes/useBoundNote";
 import * as KeepQueue from "./modes/keepQueue";
 import type CompareMatrixMode from "./modes/CompareMatrixMode";
-import type { default as NoteEditorMode, Promotion } from "./modes/NoteEditorMode";
+import type { default as NoteEditorMode, EditorNote, Promotion } from "./modes/NoteEditorMode";
 import type { ClaimCheck } from "./PrePublishInspector";
 import { QueueTray } from "./QueueTray";
 import { PrivateCard } from "./PrivateCard";
@@ -139,7 +141,8 @@ const WEB_LOCK_MESSAGES = new Map([
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
 type SearchOptions = { cosEnabled: boolean; webEnabled: boolean };
-type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
+type ResearchNote = EditorNote & {
+  issuer_id?: string | null;
   claims?: readonly ClaimCheck[];
   hasUncheckedProse?: boolean;
   mnpiBlocked?: boolean;
@@ -263,8 +266,8 @@ function initialQuestion() {
   return query.get("prompt") ?? "";
 }
 
-function initialNoteId() {
-  const query = new URLSearchParams(window.location.search);
+function initialNoteId(search = window.location.search) {
+  const query = new URLSearchParams(search);
   const value = query.get("mode") === "note" ? query.get("noteId") : query.get("note");
   const id = value && /^\d+$/.test(value) ? Number(value) : 0;
   return Number.isSafeInteger(id) && id > 0 ? id : null;
@@ -295,9 +298,18 @@ function KeepNotices({
   items: readonly KeepQueue.KeepItem[];
   enabled: boolean;
 }) {
-  if (items.length === 0) return null;
+  const region = useRef<HTMLElement>(null);
+  function dismiss(operationId: string) {
+    region.current?.focus();
+    KeepQueue.dismissItem(operationId);
+  }
   return (
-    <section aria-label="Keep to note" className="max-h-[30dvh] shrink-0 overflow-auto px-4">
+    <section
+      ref={region}
+      tabIndex={-1}
+      aria-label="Keep to note"
+      className="max-h-[30dvh] shrink-0 overflow-auto px-4"
+    >
       {items.map((item) => {
         const { targetNoteId } = item;
         return (
@@ -305,8 +317,7 @@ function KeepNotices({
             {item.status === "pending" && <p role="status">Keeping answer…</p>}
             {item.status === "completed" && (
               <p role="status">
-                Answer kept.{" "}
-                <a href={`/iq?mode=note&noteId=${String(item.receipt.note.id)}`}>Open draft</a>
+                Answer kept. <DraftLink id={item.receipt.note.id}>Open draft</DraftLink>
               </p>
             )}
             {item.status === "refused" && <p role="alert">{item.message}</p>}
@@ -317,7 +328,10 @@ function KeepNotices({
                   size="sm"
                   color="secondary"
                   isDisabled={!enabled}
-                  onPress={() => void KeepQueue.retryKeep(item.operationId, enabled)}
+                  onPress={() => {
+                    region.current?.focus();
+                    void KeepQueue.retryKeep(item.operationId, enabled);
+                  }}
                 >
                   Retry Keep
                 </Button>
@@ -340,7 +354,7 @@ function KeepNotices({
                       isDisabled={!enabled}
                       onPress={() => {
                         void keepAnswer(item, enabled, { id: targetNoteId, rev: item.currentRev });
-                        KeepQueue.dismissItem(item.operationId);
+                        dismiss(item.operationId);
                       }}
                     >
                       Keep to latest revision
@@ -352,7 +366,7 @@ function KeepNotices({
                     isDisabled={!enabled}
                     onPress={() => {
                       void keepAnswer(item, enabled);
-                      KeepQueue.dismissItem(item.operationId);
+                      dismiss(item.operationId);
                     }}
                   >
                     Keep to a new note
@@ -365,7 +379,7 @@ function KeepNotices({
                 size="sm"
                 color="tertiary"
                 onPress={() => {
-                  KeepQueue.dismissItem(item.operationId);
+                  dismiss(item.operationId);
                 }}
               >
                 Dismiss
@@ -478,6 +492,7 @@ export function IqChat({
   sessionId,
   readOnly = false,
   selectionRef,
+  search,
   savedView,
   flags,
   iqNoteWritesEnabled = false,
@@ -485,6 +500,7 @@ export function IqChat({
 }: {
   sessionId?: string;
   selectionRef?: string;
+  search?: string;
   savedView?: { request: SelectionCreateRequest; savedRevision?: string };
   flags?: WorkspaceFlagsReply;
   iqNoteWritesEnabled?: boolean;
@@ -580,7 +596,8 @@ export function IqChat({
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
-  const [queryNoteId, setQueryNoteId] = useState(initialNoteId);
+  const routeNoteId = initialNoteId(search);
+  const [queryNoteId, setQueryNoteId] = useState(routeNoteId);
   const initialMode = queryNoteId === null ? "ask" : "note";
   const [noteMode, setNoteMode] = useState<Key>(initialMode);
   const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
@@ -688,18 +705,24 @@ export function IqChat({
   );
   const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
+  if (queryNoteId !== routeNoteId) {
+    const mode = routeNoteId === null ? "ask" : "note";
+    setQueryNoteId(routeNoteId);
+    setSelectedNoteId(null);
+    setNoteMode(mode);
+    setVisitedModes(new Set([mode]));
+    setPromotion(null);
+  }
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
     if (!sessionId || sessionId !== justCreatedId) {
-      const nextNoteId = initialNoteId();
-      const nextMode = nextNoteId === null ? "ask" : "note";
+      const nextMode = routeNoteId === null ? "ask" : "note";
       setStarter(undefined);
       setReplacement(undefined);
       setLookup(undefined);
       setUsePinned(undefined);
       setPickerOpen(false);
       setSelectedNoteId(null);
-      setQueryNoteId(nextNoteId);
       setNoteMode(nextMode);
       setVisitedModes(new Set([nextMode]));
       setPromotion(null);
@@ -800,16 +823,15 @@ export function IqChat({
         requestedNoteId === null ? Promise.resolve(null) : notesApi.get(requestedNoteId, signal),
       [requestedNoteId],
     ),
+    { keepPreviousValue: true },
   );
-  const note = noteResource.value ?? undefined;
-  const [editingBasis, setEditingBasis] = useState<ResearchNote>();
-  if (noteWritesEnabled && note && noteMode === "note" && editingBasis?.id !== note.id) {
-    setEditingBasis(note);
-  } else if (editingBasis && editingBasis.id !== noteId) {
-    setEditingBasis(undefined);
-  }
-  // Keep refreshes the read view. An open editor retains its revision and unsaved text.
-  const editorNote = editingBasis?.id === noteId ? editingBasis : note;
+  const [updatedNote, setUpdatedNote] = useState<ResearchNote>();
+  if (updatedNote && updatedNote.id !== noteId) setUpdatedNote(undefined);
+  const fetchedNote = noteResource.value?.id === requestedNoteId ? noteResource.value : undefined;
+  const note =
+    updatedNote?.id === requestedNoteId && updatedNote.rev >= (fetchedNote?.rev ?? 0)
+      ? updatedNote
+      : (fetchedNote ?? undefined);
   const keptRevision = keepItems.reduce(
     (rev, item) =>
       item.status === "completed" && item.receipt.note.id === requestedNoteId
@@ -822,6 +844,7 @@ export function IqChat({
   useEffect(() => {
     if (noteRev !== undefined && keptRevision > noteRev) retryNote();
   }, [keptRevision, noteRev, retryNote]);
+  const welcomeNote = useBoundNote(noteWritesEnabled, openBoundNote);
   const isLinkedToSession = session?.ideaId != null && noteId === session.ideaId;
   const noteStaleness = (isLinkedToSession ? session.staleness : undefined) ?? note?.staleness;
   const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
@@ -1084,7 +1107,10 @@ export function IqChat({
     setPickerOpen(reply.outcome === "needsIndependentSelection");
   }
 
-  async function actOnSelection(action: () => Promise<SelectionOutcomeReply | string>) {
+  async function actOnSelection(
+    action: () => Promise<SelectionOutcomeReply | string>,
+    returning = false,
+  ) {
     if (selectionRequest.current) return;
     selectionRequest.current = selectionScope;
     setSelectionAction({ scope: selectionScope, error: "" });
@@ -1096,7 +1122,13 @@ export function IqChat({
       else applySelection(reply);
     } catch (error: unknown) {
       if (selectionRequest.current !== selectionScope) return;
-      if (isFailure(error) && error.status === 404) {
+      if (
+        isFailure(error) &&
+        (error.status === 404 ||
+          (returning && error.status === 409 && error.error === "library_unavailable"))
+      ) {
+        setPendingPrivate(null);
+        setUsePinned(undefined);
         setReplacement({ route: selectionRef, reply: null });
       } else {
         setSelectionAction({
@@ -1107,6 +1139,10 @@ export function IqChat({
     } finally {
       if (selectionRequest.current === selectionScope) selectionRequest.current = null;
     }
+  }
+
+  function returnSelection(ref: string) {
+    return actOnSelection(() => selectionReturnDestination(ref), true);
   }
 
   async function applySendFailure(
@@ -1893,16 +1929,6 @@ export function IqChat({
     );
     if (!message || isRefusedTurn(message) || !message.body.trim()) return;
     const target = note?.status === "draft" ? note : undefined;
-    if (
-      KeepQueue.getItems().some(
-        (item) =>
-          (item.status === "pending" || item.status === "failed" || item.status === "stale") &&
-          item.sourceSessionId === session.id &&
-          item.sourceMessageId === message.id &&
-          item.targetNoteId === (target?.id ?? null),
-      )
-    )
-      return;
     void keepAnswer(
       { sourceSessionId: session.id, sourceMessageId: message.id, text: message.body },
       noteWritesEnabled,
@@ -2080,11 +2106,24 @@ export function IqChat({
               onNote={
                 workspace
                   ? () => {
-                      selectMode("note");
+                      if (noteWritesEnabled) void welcomeNote.start();
+                      else selectMode("note");
                     }
                   : undefined
               }
             />
+            {welcomeNote.state === "pending" && <p role="status">Starting note…</p>}
+            {(welcomeNote.state === "failed" || welcomeNote.state === "rejected") && (
+              <p role="alert">
+                Couldn’t {welcomeNote.state === "failed" ? "confirm" : "start"} the draft.{" "}
+                <SelectionButton
+                  disabled={!noteWritesEnabled}
+                  onClick={() => void welcomeNote.start()}
+                >
+                  Retry starting note
+                </SelectionButton>
+              </p>
+            )}
           </Suspense>
         </TabLoadBoundary>
       ) : (
@@ -2271,15 +2310,9 @@ export function IqChat({
                   </SelectionButton>
                 </>
               )}
-              {selection.outcome !== "needsIndependentSelection" && (
-                <SelectionButton
-                  onClick={() => {
-                    void actOnSelection(() => selectionReturnDestination(selection.selectionRef));
-                  }}
-                >
-                  Return
-                </SelectionButton>
-              )}
+              <SelectionButton onClick={() => void returnSelection(selection.selectionRef)}>
+                Return
+              </SelectionButton>
             </fieldset>
           </section>
         )}
@@ -2470,6 +2503,13 @@ export function IqChat({
           onRenamed={renameChat}
           onNavigate={(path) => {
             if (workspace && !wideCanvas) closeNavigation();
+            if (path === "/iq") {
+              setQueryNoteId(null);
+              setSelectedNoteId(null);
+              setUpdatedNote(undefined);
+              setPromotion(null);
+              selectMode("ask");
+            }
             navigate(path);
           }}
           onClose={closeNavigation}
@@ -2492,6 +2532,8 @@ export function IqChat({
             writesEnabled={selectionWritesEnabled}
             onClose={setPickerOpen.bind(null, false)}
             onPick={applySelection}
+            onReturn={() => void returnSelection(selection.selectionRef)}
+            returning={selectionBusy}
           />
         )}
       </div>
@@ -2673,12 +2715,13 @@ export function IqChat({
                     {(note || noteId === null) && (
                       <NoteModeChunk.Loaded
                         key={noteId ?? activeId}
-                        note={editorNote}
+                        note={note}
                         noteWritesEnabled={noteWritesEnabled}
                         boundSessionId={activeId}
                         onBoundNoteCreated={openBoundNote}
+                        onNoteUpdated={setUpdatedNote}
                         issuerId={note?.issuer_id ?? undefined}
-                        claims={editorNote?.claims}
+                        claims={note?.claims}
                         mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}
                         mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
                         uncheckedProse={note?.hasUncheckedProse}

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CleanShell } from "../../clean-sheet/CleanShell";
+import { ConnectedApp } from "../connected/ConnectedApp";
 import type { Note } from "../connected/api/notesApi";
 import { IqChat as ResearchRoute } from "../connected/connectedRoutes";
 import { IqChat } from "./IqChat";
@@ -16,10 +17,13 @@ import {
   TEST_SID,
   urlOf,
 } from "./iqTestHelpers";
-import { resetKeepQueueForTests } from "./modes/keepQueue";
+import { resetKeepQueueForTests, setKeepQueueActor } from "./modes/keepQueue";
 import type { WorkspaceFlagsReply } from "./selectionTypes";
 
 installIqTestCleanup();
+beforeEach(() => {
+  setKeepQueueActor(3);
+});
 afterEach(() => {
   resetKeepQueueForTests();
   window.history.replaceState(null, "", "/");
@@ -56,8 +60,9 @@ const draft = (id: number, over?: Partial<Note>): Note => ({
 const flush = <T,>(work: () => T) => act(async () => Promise.resolve(work()));
 const mount = (page: Parameters<typeof render>[0]) => flush(() => render(page));
 const button = (name: string) => screen.getByRole("button", { name });
-const click = (element: HTMLElement) =>
+const click = (element: HTMLElement | undefined) =>
   flush(() => {
+    if (!element) throw new Error("Expected a clickable control.");
     element.focus();
     fireEvent.click(element);
   });
@@ -65,10 +70,9 @@ const noteUrl = (id: number) => `/iq?mode=note&noteId=${String(id)}`;
 const setNoteUrl = (id: number) => {
   window.history.replaceState(null, "", noteUrl(id));
 };
-const postBodies = (path: string) =>
-  vi
-    .mocked(fetch)
-    .mock.calls.filter(([url, init]) => urlOf(url) === path && init?.method === "POST")
+const postBodies = (path: string, fetchMock = vi.mocked(fetch)) =>
+  fetchMock.mock.calls
+    .filter(([url, init]) => urlOf(url) === path && init?.method === "POST")
     .map(([, init]) => parseRequestBody(init));
 const operation = (body: unknown) => {
   const { operation_id } = body as { operation_id: string };
@@ -131,21 +135,18 @@ test.each([true, false, undefined, "true"])(
     });
     await mount(<ResearchRoute navigate={navigate} />);
     await click(await screen.findByRole("button", { name: "Start a note" }));
-    expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
     if (enabled !== true) {
+      expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
       expect(
         await screen.findByText(/Drafting and editing research notes are unavailable/),
       ).toBeVisible();
       expect(bound).not.toHaveBeenCalled();
       return;
     }
-    const title = await screen.findByRole("textbox", { name: "Note title" });
-    await flush(() => fireEvent.change(title, { target: { value: "Margin review" } }));
-    await click(button("Start a bound note"));
-    await click(button("Retry"));
+    await click(await screen.findByRole("button", { name: "Retry starting note" }));
     const posts = postBodies(`${NOTES}/bound`);
     const operation_id = operation(posts[0]);
-    expect(posts).toEqual([{ operation_id, title: "Margin review" }, posts[0]]);
+    expect(posts).toEqual([{ operation_id }, posts[0]]);
     expect(navigate).toHaveBeenCalledWith(`/iq/s/${TEST_SID}?mode=note&noteId=42`);
     expect(await screen.findByText("Draft 42")).toBeVisible();
     expect(fetch).toHaveBeenCalledWith(`/connected/iq/sessions/${TEST_SID}`, expect.anything());
@@ -179,18 +180,37 @@ test.each([false, true])(
   },
 );
 
-test.each(["committed", "stale", "revoked", "editing"] as const)(
+test.each(["committed", "stale", "revoked", "editing", "clean"] as const)(
   "Keep stays tied to the source and destination after switching (%s)",
   async (outcome) => {
     const pending = makeDeferred();
     let destination = draft(5);
     const second = draft(6);
-    const session1 = makeSession({ ideaId: 5, messages: [makeMessage({ id: 11, body: answer })] });
+    const session1 = makeSession({
+      ideaId: 5,
+      messages: [
+        makeMessage({ id: 11, body: answer }),
+        makeMessage({ id: 12, body: "Another answer" }),
+      ],
+    });
     const session2 = makeSession({ id: SECOND_SID, ideaId: 6 });
     const requests: string[] = [];
     mockFetch((url, init) => {
       const path = urlOf(url);
-      if (path === `${NOTES}/5/keep`) return pending.promise;
+      if (path === "/auth/me")
+        return jsonReply({
+          account: { id: 3, display_name: "Analyst", profile_type: "analyst", local: true },
+        });
+      if (path.endsWith("/workspace-flags"))
+        return jsonReply({ ...flags, iqNoteWritesEnabled: true });
+      if (path === NOTES) return jsonReply({ notes: [second] });
+      if (path === `${NOTES}/5/keep`) {
+        if ((parseRequestBody(init) as { source_message_id: number }).source_message_id === 11)
+          return pending.promise;
+        return jsonReply({ error: "revision_conflict", current_text: answer, current_rev: 4 }, 409);
+      }
+      if (path === `${NOTES}/5` && init?.method === "PATCH")
+        return jsonReply(draft(5, { rev: 3, text: "Manual edit" }));
       if (path === `${NOTES}/keep`) {
         const request = parseRequestBody(init) as { operation_id: string };
         return jsonReply(
@@ -211,11 +231,16 @@ test.each(["committed", "stale", "revoked", "editing"] as const)(
       <IqChat flags={flags} sessionId={sessionId} iqNoteWritesEnabled />
     );
     setNoteUrl(5);
-    const { rerender } = await mount(page(TEST_SID));
+    const fetchMock = vi.mocked(fetch);
+    const paletteCase = outcome === "committed" || outcome === "stale";
+    if (paletteCase) window.history.replaceState(null, "", `/iq/s/${TEST_SID}?mode=note&noteId=5`);
+    const { rerender } = await mount(
+      paletteCase ? <ConnectedApp path={location.pathname} mode="live" /> : page(TEST_SID),
+    );
     expect(await screen.findByText("Draft 5")).toBeVisible();
     await click(screen.getByRole("tab", { name: "Ask" }));
-    await click(button("Keep to note"));
-    const requestsToKeep = postBodies(`${NOTES}/5/keep`);
+    await click(screen.getAllByRole("button", { name: "Keep to note" })[0]);
+    const requestsToKeep = postBodies(`${NOTES}/5/keep`, fetchMock);
     const operationId = operation(requestsToKeep[0]);
     expect(requestsToKeep).toEqual([{ ...source, expected_rev: 1, operation_id: operationId }]);
 
@@ -227,7 +252,12 @@ test.each(["committed", "stale", "revoked", "editing"] as const)(
           target: { value: unsaved },
         }),
       );
-    } else {
+    } else if (paletteCase) {
+      await click(button("Search, open command palette"));
+      await click(await screen.findByRole("option", { name: /Draft 6/ }));
+      expect(location.pathname + location.search).toBe(noteUrl(6));
+      expect(await screen.findByDisplayValue(second.text)).toBeVisible();
+    } else if (outcome !== "clean") {
       setNoteUrl(6);
       await flush(() => {
         rerender(page(SECOND_SID));
@@ -235,7 +265,7 @@ test.each(["committed", "stale", "revoked", "editing"] as const)(
       expect(await screen.findByDisplayValue(second.text)).toBeVisible();
     }
     const requestsBefore = [...requests];
-    if (outcome === "committed" || outcome === "editing") {
+    if (outcome === "committed" || outcome === "editing" || outcome === "clean") {
       destination = draft(5, {
         text: answer,
         rev: 2,
@@ -265,6 +295,23 @@ test.each(["committed", "stale", "revoked", "editing"] as const)(
       if (outcome === "editing") {
         expect(requests).toEqual([...requestsBefore, `${NOTES}/5`]);
         expect(screen.getByDisplayValue(unsaved)).toBeVisible();
+        expect(button("Compare with latest")).toBeVisible();
+        return;
+      }
+      if (outcome === "clean") {
+        await click(screen.getByRole("tab", { name: "Note" }));
+        expect(screen.getByDisplayValue(answer)).toBeVisible();
+        expect(screen.getByRole("list", { name: "Kept passages" })).toHaveTextContent(/unchecked/i);
+        await flush(() =>
+          fireEvent.change(screen.getByDisplayValue(answer), { target: { value: "Manual edit" } }),
+        );
+        await click(button("Save draft"));
+        await click(screen.getByRole("tab", { name: "Ask" }));
+        await click(screen.getAllByRole("button", { name: "Keep to note" })[1]);
+        expect(postBodies(`${NOTES}/5/keep`, fetchMock)[1]).toMatchObject({
+          expected_rev: 3,
+          source_message_id: 12,
+        });
         return;
       }
     } else if (outcome === "stale") {
@@ -285,7 +332,7 @@ test.each(["committed", "stale", "revoked", "editing"] as const)(
       expect(notice.getByText(answer)).toBeVisible();
       expect(notice.getByRole("button", { name: "Copy" })).toBeEnabled();
       await click(notice.getByRole("button", { name: "Keep to a new note" }));
-      const retries = postBodies(`${NOTES}/keep`);
+      const retries = postBodies(`${NOTES}/keep`, fetchMock);
       const retryId = operation(retries[0]);
       expect(retries).toEqual([{ ...source, operation_id: retryId }]);
       expect(retryId).not.toBe(operationId);
@@ -298,55 +345,102 @@ test.each(["committed", "stale", "revoked", "editing"] as const)(
     }
     expect(requests).toEqual(requestsBefore);
     expect(screen.getByDisplayValue(second.text)).toBeVisible();
-    expect(postBodies(`${NOTES}/6/keep`)).toEqual([]);
+    expect(postBodies(`${NOTES}/6/keep`, fetchMock)).toEqual([]);
 
     if (outcome === "committed") {
-      setNoteUrl(5);
-      await flush(() => {
-        rerender(page(TEST_SID));
-      });
+      await click(screen.getByRole("link", { name: "Open draft" }));
       expect(await screen.findByDisplayValue(answer)).toBeVisible();
       expect(screen.getByRole("list", { name: "Kept passages" })).toHaveTextContent(/unchecked/i);
     }
   },
 );
 
+test("New research clears the draft destination for the next Keep", async () => {
+  setNoteUrl(5);
+  const navigate = (path: string) => {
+    window.history.pushState(null, "", path);
+  };
+  mockFetch((url, init) => {
+    const path = urlOf(url);
+    if (path === NOTES + "/5") return jsonReply(draft(5));
+    if (path.endsWith(SECOND_SID))
+      return jsonReply(
+        makeSession({
+          id: SECOND_SID,
+          messages: [makeMessage({ id: 11, body: answer })],
+        }),
+      );
+    if (path.includes("/events")) return pendingResponse();
+    if (path === NOTES + "/keep")
+      return jsonReply({ ...(parseRequestBody(init) as object), replayed: false, note: draft(7) });
+    return jsonReply(empty);
+  });
+  const page = (sessionId?: string) => (
+    <IqChat sessionId={sessionId} flags={flags} iqNoteWritesEnabled navigate={navigate} />
+  );
+  const { rerender } = await mount(page());
+  expect(await screen.findByDisplayValue(draft(5).text)).toBeVisible();
+  await click(screen.getByRole("tab", { name: "Ask" }));
+  await click(screen.getByRole("link", { name: "New research" }));
+  expect(location.search).toBe("");
+  await click(screen.getByRole("tab", { name: "Note" }));
+  expect(await screen.findByRole("button", { name: "Start a bound note" })).toBeVisible();
+  await flush(() => {
+    rerender(page(SECOND_SID));
+  });
+  await click(await screen.findByRole("button", { name: "Keep to note" }));
+  expect(postBodies(NOTES + "/keep")).toHaveLength(1);
+  expect(postBodies(NOTES + "/5/keep")).toEqual([]);
+});
+
 const selectionRef = "q".repeat(43);
 test.each([
-  ["/coverage", `/coverage?returnSelectionRef=${selectionRef}`],
+  ["/coverage", `/coverage?returnSelectionRef=${selectionRef}`, 200],
   [
     "/signal#/signal/live/issuer/xp",
     `/signal?returnSelectionRef=${selectionRef}#/signal/live/issuer/xp`,
+    200,
   ],
-  ["/report/Run#modules/cp-3", `/report/Run?returnSelectionRef=${selectionRef}#modules/cp-3`],
-  ["/report/Run#overview", `/report/Run?returnSelectionRef=${selectionRef}#overview`],
-  [null, null],
-])("activates the authorized selection return (%s)", async (originatingRoute, destination) => {
-  const navigate = vi.fn();
-  mockFetch((url) => {
-    const path = urlOf(url);
-    if (path.endsWith("/resolve"))
-      return jsonReply({
-        selectionRef,
-        selectionVersion: 1,
-        outcome: "ready",
-        summary: { subjectIssuerId: "xp", members: [], metric: "Leverage" },
-      });
-    if (path.endsWith("/return"))
-      return originatingRoute
-        ? jsonReply({ returnView: { originatingRoute }, viewChanged: false })
-        : jsonReply({ error: "not_found" }, 404);
-    return jsonReply(empty);
-  });
-  await mount(<IqChat flags={flags} selectionRef={selectionRef} navigate={navigate} />);
-  await click(button("Return"));
-  expect(postBodies("/connected/iq/selections/return")).toEqual([{ selectionRef }]);
-  if (destination) expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
-  else {
-    expect(navigate).not.toHaveBeenCalled();
-    expect(screen.getByRole("heading", { name: "Unavailable" })).toHaveFocus();
-  }
-});
+  ["/report/Run#modules/cp-3", `/report/Run?returnSelectionRef=${selectionRef}#modules/cp-3`, 200],
+  ["/report/Run#overview", `/report/Run?returnSelectionRef=${selectionRef}#overview`, 200],
+  [null, null, 404],
+  [null, null, 409],
+])(
+  "activates the authorized selection return (%s)",
+  async (originatingRoute, destination, status) => {
+    const navigate = vi.fn();
+    mockFetch((url) => {
+      const path = urlOf(url);
+      if (path.endsWith("/resolve"))
+        return jsonReply({
+          selectionRef,
+          selectionVersion: 1,
+          ...(status === 409
+            ? {
+                outcome: "ready",
+                summary: {
+                  members: [{ issuerId: "xp", displayName: "Private issuer", instrumentIds: [] }],
+                },
+              }
+            : { outcome: "needsIndependentSelection" }),
+        });
+      if (path.endsWith("/return"))
+        return originatingRoute
+          ? jsonReply({ returnView: { originatingRoute }, viewChanged: false })
+          : jsonReply({ error: status === 409 ? "library_unavailable" : "not_found" }, status);
+      return jsonReply(empty);
+    });
+    await mount(<IqChat flags={flags} selectionRef={selectionRef} navigate={navigate} />);
+    await click(button("Return"));
+    expect(postBodies("/connected/iq/selections/return")).toEqual([{ selectionRef }]);
+    if (destination) expect(navigate).toHaveBeenCalledExactlyOnceWith(destination);
+    else {
+      expect(navigate).not.toHaveBeenCalled();
+      expect(screen.queryByText("Private issuer")).toBeNull();
+      expect(screen.getByRole("heading", { name: "Unavailable" })).toHaveFocus();
+    }
+  },
+);
 
 test("offers the only navigation toggle at 1024px", async () => {
   vi.stubGlobal("matchMedia", () => ({

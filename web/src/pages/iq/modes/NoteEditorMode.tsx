@@ -1,19 +1,19 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { RequestError } from "../../connected/api";
-import {
-  notesApi,
-  type NoteOperationReceipt,
-  type StartBoundNoteInput,
-} from "../../connected/api/notesApi";
+import { notesApi, type NoteOperationReceipt } from "../../connected/api/notesApi";
 import PrePublishInspector, { UncheckedProseBadge } from "../PrePublishInspector";
 import type { ClaimCheck } from "../PrePublishInspector";
+import { useBoundNote } from "./useBoundNote";
 import NoteModeFrame from "./NoteModeFrame";
 
-type Note = Pick<
+export type EditorNote = Pick<
   Awaited<ReturnType<typeof notesApi.get>>,
   "id" | "rev" | "status" | "title" | "text" | "mnpi_label" | "entries"
 >;
+
+type Note = EditorNote;
+
 export type Promotion = { text: string; label: Note["mnpi_label"] };
 
 function confirmsEdition(received: Note, status: Note["status"], mnpiLabel: Note["mnpi_label"]) {
@@ -37,6 +37,7 @@ type Props = {
   mnpiDetail?: string;
   uncheckedProse?: boolean;
   noteWritesEnabled?: boolean;
+  onNoteUpdated?: (note: Note) => void;
   onBoundNoteCreated?: (receipt: NoteOperationReceipt) => void;
   boundSessionId?: string | null;
   pendingPromotion?: Promotion | null;
@@ -94,63 +95,18 @@ function BoundNoteForm({
   boundSessionId,
   onBoundNoteCreated,
 }: Pick<Props, "issuerId" | "boundSessionId" | "onBoundNoteCreated">) {
-  const attempt = useRef<StartBoundNoteInput | null>(null);
-  const inFlight = useRef(false);
-  const active = useRef(false);
-  const [state, setState] = useState<"ready" | "pending" | "failed" | "created">("ready");
-  useLayoutEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
-
-  async function start(event: SubmitEvent<HTMLFormElement>) {
+  const { state, start } = useBoundNote(true, onBoundNoteCreated);
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
-    const fields = new FormData(event.currentTarget);
-    const title = fields.get("title");
-    const text = fields.get("text");
-    if (typeof title !== "string" || !title.trim()) return;
-    const input = (attempt.current ??= {
-      operationId: crypto.randomUUID(),
-      title: title.trim(),
-      text: typeof text === "string" && text ? text : undefined,
-      issuerId,
-      sessionId: boundSessionId ?? undefined,
-    });
-    inFlight.current = true;
-    setState("pending");
-    let receipt: NoteOperationReceipt;
-    try {
-      receipt = await notesApi.startBoundNote(input);
-      if (
-        !receipt.sessionId ||
-        (input.sessionId !== undefined && input.sessionId !== receipt.sessionId)
-      ) {
-        throw new Error("The service did not confirm a bound conversation.");
-      }
-    } catch (failure) {
-      console.warn(
-        "Bound research note could not be confirmed",
-        failure instanceof RequestError ? failure.status : undefined,
-      );
-      inFlight.current = false;
-      if (active.current) setState("failed");
-      return;
-    }
-    if (!active.current) return;
-    setState("created");
-    onBoundNoteCreated?.(receipt);
+    const title = new FormData(event.currentTarget).get("title");
+    if (typeof title === "string" && title.trim())
+      void start({ title: title.trim(), issuerId, sessionId: boundSessionId ?? undefined });
   }
 
   if (state === "created") return <p role="status">Your draft is ready.</p>;
   const fieldClass = "block w-full rounded-lg border border-border-control bg-surface-card p-2";
   return (
-    <form
-      className="grid gap-3 text-body text-text-primary"
-      onSubmit={(event) => void start(event)}
-    >
+    <form className="grid gap-3 text-body text-text-primary" onSubmit={submit}>
       <label>
         Note title
         <input
@@ -158,19 +114,12 @@ function BoundNoteForm({
           className={fieldClass}
           maxLength={200}
           required
-          readOnly={state !== "ready"}
+          readOnly={state === "pending" || state === "failed"}
         />
       </label>
-      <label>
-        Draft text (optional)
-        <textarea
-          name="text"
-          className={fieldClass}
-          rows={4}
-          maxLength={20_000}
-          readOnly={state !== "ready"}
-        />
-      </label>
+      {state === "rejected" && (
+        <p role="alert">Couldn’t start the draft. Check the title or try again.</p>
+      )}
       {state === "failed" && <p role="alert">Couldn’t confirm the draft. Try again.</p>}
       <Button type="submit" className="justify-self-start" isDisabled={state === "pending"}>
         {state === "failed" ? "Retry" : state === "pending" ? "Starting…" : "Start a bound note"}
@@ -261,6 +210,7 @@ function NoteEdition({
   uncheckedProse,
   pendingPromotion,
   onPromotionApplied,
+  onNoteUpdated,
   staleness,
   onAssessImpact,
 }: Props & { note: Note }) {
@@ -290,7 +240,17 @@ function NoteEdition({
     onPromotionApplied?.(pendingPromotion);
     if (promotionAllowed) textareaRef.current?.focus();
   }, [handledPromotion, onPromotionApplied, pendingPromotion, promotionAllowed]);
-  const changed = text !== edition.text || mnpiLabel !== edition.mnpi_label;
+  const isDirty = text !== edition.text;
+  if (note.id === edition.id && note.rev > edition.rev && pending === null) {
+    if (!isDirty) {
+      setEdition(note);
+      setText(note.text);
+      setRecovery(null);
+    } else if (recovery?.latest !== note && (recovery?.latest?.rev ?? 0) < note.rev) {
+      setRecovery({ latest: note });
+    }
+  }
+  const changed = isDirty || mnpiLabel !== edition.mnpi_label;
   const hasProseFigures = uncheckedProse || /\p{Decimal_Number}/u.test(text);
   const currentClaims = edition.id === note.id && edition.rev === note.rev ? claims : undefined;
   const hasAnalystOverride = currentClaims?.some((claim) => claim.kind === "Analyst") ?? false;
@@ -378,6 +338,7 @@ function NoteEdition({
     setText(saved.text);
     setRecovery(null);
     setRefusal((current) => (current === "forbidden" ? current : null));
+    onNoteUpdated?.(saved);
     return saved;
   }
 
@@ -520,6 +481,8 @@ function NoteEdition({
           text={text}
           latest={recovery.latest}
           onLoad={(latest) => {
+            textareaRef.current?.focus();
+            onNoteUpdated?.(latest);
             setEdition(latest);
             setText(latest.text);
             setRecovery(null);
@@ -576,9 +539,7 @@ export default function NoteEditorMode(props: Props = {}) {
       : "Drafting and editing research notes are unavailable in this view.");
   return (
     <NoteModeFrame title="Note editor" description={description}>
-      {note && (
-        <NoteEdition key={`${String(note.id)}/${String(note.rev)}`} {...props} note={note} />
-      )}
+      {note && <NoteEdition key={note.id} {...props} note={note} />}
       {!note && noteWritesEnabled === true && <BoundNoteForm {...props} />}
     </NoteModeFrame>
   );
