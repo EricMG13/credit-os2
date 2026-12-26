@@ -84,20 +84,26 @@ def _retry_locked[T](action: Callable[[], T]) -> T:
             time.sleep(0.02)
 
 
+_Migration = tuple[frozenset[str], tuple[str, ...]]
+
+
 def _open_sqlite(
     path: Path,
-    versioned_ddl: tuple[int, tuple[str, ...]],
+    versioned_ddl: tuple[int, tuple[str, ...]] | tuple[int, tuple[str, ...], _Migration],
     tables: frozenset[str],
     *,
     triggers: frozenset[str] = frozenset(),
     read_only: bool = False,
 ) -> sqlite3.Connection:
-    version, ddl = versioned_ddl
+    version, ddl = versioned_ddl[:2]
     mode = "ro" if read_only else "rwc"
     try:
         db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=_BUSY_SECONDS)
         try:
             db.execute("PRAGMA foreign_keys = ON")
+            if len(versioned_ddl) == 3 and not read_only:
+                migration = versioned_ddl[2]
+                _retry_locked(lambda: _upgrade_v1(db, version, triggers, *migration))
             initialized = _retry_locked(lambda: _inspect_schema(db, version, tables, triggers))
             if read_only:
                 if not initialized:
@@ -116,6 +122,27 @@ def _open_sqlite(
             raise StoreError("Could not open the storage database read-only.") from error
         raise
     return db
+
+
+def _upgrade_v1(
+    db: sqlite3.Connection,
+    version: int,
+    triggers: frozenset[str],
+    old_tables: frozenset[str],
+    statements: tuple[str, ...],
+) -> None:
+    if db.execute("PRAGMA user_version").fetchone() != (1,):
+        return
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("PRAGMA user_version").fetchone() == (1,):
+            _inspect_schema(db, 1, old_tables, triggers)
+            for statement in statements:
+                db.execute(statement)
+            db.execute(
+                "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (str(version),)
+            )
+            db.execute(f"PRAGMA user_version = {version:d}")
 
 
 def _inspect_schema(

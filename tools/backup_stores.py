@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
-import logging
 import ntpath
 import os
 import re
@@ -21,10 +20,13 @@ from typing import Any
 from deploy_workflow.iq.install import CopyFailed, _require_writable, table_digests
 from deploy_workflow.platform_io import flags, regular_open
 from deploy_workflow.storage_core import _check_entry
+from deploy_workflow.storage_core.external_authority import (
+    AuthorityUnavailableError,
+    advance_generation,
+)
 from deploy_workflow.storage_core.host_private import _check_windows_folder, _is_inside
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
-_LOG = logging.getLogger(__name__)
 _HOST_ONLY = frozenset({"accounts.db", "watchlists.db", "screens.db", "iq.db", "host_private.db"})
 _SHARED_DEPTH = {
     "signal.db": 2,
@@ -371,19 +373,13 @@ def _stage_restore(source: Path, target: Path, scratch: ExitStack, *, private: b
     return stage
 
 
-def _reconcile(paths: Mapping[str, Path]) -> None:
+def _reconcile(paths: Mapping[str, Path], destination: Path) -> None:
     try:
-        reconciler = importlib.import_module(_RECONCILER)
-    except ModuleNotFoundError as error:
-        if error.name != _RECONCILER:
-            raise
-        # P2-16 adds reconciliation in RUN-08. Until then, allow offline restores.
-        _LOG.warning(
-            "Post-restore reconciler not installed yet (deferred to P2-16); "
-            "skipping reconciliation."
-        )
-    else:
-        reconciler.reconcile(paths)
+        reconcile = importlib.import_module(_RECONCILER).reconcile
+    except (ImportError, AttributeError) as error:
+        raise AuthorityUnavailableError("The library cannot be read right now.") from error
+    authority = advance_generation({destination, *(path.parent for path in paths.values())})
+    reconcile(paths, authority)
 
 
 def _discard_restored(target: Path) -> None:
@@ -438,7 +434,7 @@ def _restore_verified(
             os.rename(edition_stage, edition_target)
             rollback.callback(shutil.rmtree, edition_target)
         scratch.close()
-        _reconcile(paths)
+        _reconcile(paths, destination)
         for parent in {path.parent for path in paths.values()}:
             _sync_directory(parent)
         rollback.pop_all()
