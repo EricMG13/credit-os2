@@ -12,6 +12,10 @@ const muted = "bg-surface-subtle text-text-small-strong";
 
 type Blocker = TrustStripData["readiness"]["blockers"][number];
 
+function documentName(name: string) {
+  return name === "Summary terms (summary_terms+)" ? "Summary terms or a fuller agreement" : name;
+}
+
 function blockingFirst(a: Blocker, b: Blocker) {
   return Number(b.severity === "blocking") - Number(a.severity === "blocking");
 }
@@ -105,6 +109,11 @@ export function TrustStrip({
           {evidence.supp_present}/{evidence.supp_due}
         </p>
       )}
+      {!compact && evidence?.missing_due?.length ? (
+        <p className="text-caption text-text-small-strong">
+          Missing documents · {evidence.missing_due.map(documentName).join(", ")}
+        </p>
+      ) : null}
       {blockers.length > 0 ? (
         <div
           id={detailId}

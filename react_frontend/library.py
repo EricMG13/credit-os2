@@ -477,7 +477,7 @@ def run_analysis_fields(record: dict[str, Any]) -> dict[str, object]:
 
 def has_projected_analysis(record: Mapping[str, Any]) -> bool:
     return record.get(ANALYSIS_APPLICABLE) is True or any(
-        field in record for field in _PROJECTED_ANALYSIS
+        field in record for field in _ANALYSIS_INPUTS
     )
 
 
@@ -503,7 +503,7 @@ def _plain_analysis_run(root: Path, folder: str) -> Path:
 
 def refresh_run_analysis(root: Path, record: dict[str, Any], row: Mapping[str, Any]) -> None:
     """Replace receipt-bound display fields after cache lookup, using the admitted row's seal."""
-    for field in _ANALYSIS_INPUTS:
+    for field in (*_ANALYSIS_INPUTS, "_analysis_receipt"):
         record.pop(field, None)
     record["deal_hold"] = UNVERIFIED_DEAL
     stored = _stored_analysis_delivery(row)

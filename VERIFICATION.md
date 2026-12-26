@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — V4-00C-offline, part 3: browser proof of the packages (#1408, on #1407)
+
+- **Evidence** at `97d21f7be`: the [package](https://github.com/EricMG13/credit-os2/actions/runs/51893342989), [Overview with Snapshot](https://github.com/EricMG13/credit-os2/actions/runs/51893343031) and [Forecast](https://github.com/EricMG13/credit-os2/actions/runs/51893343043) proofs pass. Six packages go through the ordinary form, run and publication, first held and then shown in one process, and are compared with the frozen values. No product code changes. Reviews are those of #1407.
+- `task=V4-00C-offline-3b agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** the drawer timing check in the shared proof fails by chance on slow runners (`motion-proof-s7a.mjs:260`); it is not part of this change.
+
+## 2026-12-26 — V4-00C-offline, part 3: six synthetic new-issue packages and what the reader sees (#1407, on #1406)
+
+- **Scope.** Frozen rows V4-K3-01 and 04 to 17, and the last correction of parts 2 and 3 (D1672). The proof service admits only the six frozen packages. The tranche row shows status and count, and every missing call or unreadable file has a plain reason. The score average leaves every Overview reply.
+- **Evidence** on #1408's commit `97d21f7be`, which contains this one: [tests](https://github.com/EricMG13/credit-os2/actions/runs/51893344265) pass, 13 cases fail on the code before the correction, and six wrong builds are caught. One older test, `test_a_source_that_is_not_a_worksheet_is_skipped_with_a_logged_reason`, fails with and without the slice. [Fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51893359914) pass.
+- **Page time.** A research or earnings run without a price file is now rechecked on every read ([timing](https://github.com/EricMG13/credit-os2/actions/runs/51896215363), one run, two runners): Library reply 1.2 to 1.7 ms before, 12.6 to 21.2 ms after; Overview reply over all runs 11.3 to 16.3 ms before, 22.8 to 36.1 ms after. Runs with a price file do not change. The owner accepted this for now (D1676); a faster recheck for every run type is a separate change.
+- **Reviews,** parts 2 and 3 as one diff. Task reviews: Gemini and Claude pass, Astra two Medium, closed. Combined passes, ordering, sensitive with the security method, and `/code-review`: their Medium findings went to a root-cause review and the last correction. Final challenge on the corrected commit: pass, eight Low: older runs without proof of their type (D1675), the page time (D1676), two merge notes, and four for the end batch. Impeccable: nothing above P3.
+- `task=V4-00C-offline-3 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** a real new-issue run. V4-K3-02 and V4-K3-03 stay open (C-3). A lost price file on a secondary, research or earnings run still gives no reason, as before.
+
 ## 2026-12-26 — V4-00C-offline, part 2: browser proof of the hold (#1406, on #1404)
 
 - **Evidence** at `c64ade4da`: [the proof](https://github.com/EricMG13/credit-os2/actions/runs/51873421871) passes and fails on the old code because the spread is in the reply. With the decision off nothing is shown or sent; with it on inside the proof's own process the same run shows the frozen values. No product code changes. Reviews and fix rounds are those of #1404.
@@ -18,6 +33,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Reviews.** Four task rounds by Astra, Gemini and Claude, with a root-cause review after the second. The two Medium findings left were closed in part 3 on the owner's word (D1668).
 - `task=V4-00C-offline-2 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
 - **Not verified:** a real new-issue run, which stays closed.
+
+## 2026-12-25 — V4-00B, 2 of 2: web search can be chosen only where the server allows it (#1403, on #1402)
+
+- **Scope.** The rest of the frozen web search example, V4-G4-01 to 47. A stale choice is dropped and does not return, and an old chat reply cannot replace a newer one after a change of chat.
+- **Evidence** at `b18a03693`: [checks](https://github.com/EricMG13/credit-os2/actions/runs/51860822742) and [the Research notes proof](https://github.com/EricMG13/credit-os2/actions/runs/51860822675) pass. The 31 web search tests [fail on #1402's code](https://github.com/EricMG13/credit-os2/actions/runs/51852062272), because the control is not disabled. The fast tests are recorded under #1402.
+- **Reviews.** The same as #1402, on one diff. The last test corrections close the three points of combined pass 1 and the final challenge.
+- `task=V4-00B-2 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=1 gates-first-pass=n`
+- **Not verified:** a real web search. A new chat says "not enabled" until its first reply (ruling C-13), which slice 20A must settle before it turns the gate on.
 
 ## 2026-12-25 — V4-00B, 1 of 2: Snapshot and publication wording, and the server's web search answer (#1402, base `iq/all` `f4d816a4b`)
 
