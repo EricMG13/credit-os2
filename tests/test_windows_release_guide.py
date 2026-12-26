@@ -89,6 +89,7 @@ def test_archive_digest_and_revision_are_checked_before_extraction() -> None:
 
 def test_offline_setup_checks_requirements_before_installing() -> None:
     (offline,) = _cmd_blocks(_section("Prepare the managed Python offline"))
+    locked_input = r'--require-hashes --find-links "%WHEELHOUSE%" -r "%SETUP%\requirements.txt"'
     assert (
         offline.index('copy /b "%REQUIREMENTS%" "%SETUP%\\requirements.txt"')
         < offline.index("hashlib.file_digest")
@@ -96,7 +97,7 @@ def test_offline_setup_checks_requirements_before_installing() -> None:
         < offline.index('"%REQUIREMENTS_DIGEST%" && mkdir "%MANAGED%"')
         < offline.index('&& "%BASE%" -I -B -m venv --without-pip "%MANAGED%"')
         < offline.index("&& uv --no-config pip install")
-        < offline.index('--require-hashes --find-links "%WHEELHOUSE%" -r "%SETUP%\\requirements.txt"')
+        < offline.index(locked_input)
     )
 
 
@@ -135,10 +136,8 @@ def _guide_tokens(shell: str) -> list[str]:
 
 def test_guide_paths() -> None:
     shell = "\n".join(_cmd_blocks(GUIDE))
-    candidates = [
-        re.sub(r"^%\w+%[\\/](?:release[\\/])?", "", token)
-        for token in _guide_tokens(shell)
-    ]
+    tokens = _guide_tokens(shell)
+    candidates = [re.sub(r"^%\w+%[\\/](?:release[\\/])?", "", token) for token in tokens]
     paths = {
         token.replace("\\", "/")
         for token in candidates
