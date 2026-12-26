@@ -58,6 +58,8 @@ it("explains missing price talk beside the provisional count", () => {
   render(<TrancheProposalRows proposals={[noTalk]} />);
   expect(screen.getByText("Provisional · 9 of 17 factors scored")).toBeVisible();
   expect(
-    screen.getByText("Valuation withheld: No price talk or spread was supplied for this tranche."),
+    screen.getByText(
+      "Valuation withheld: No usable price talk or spread was supplied for this tranche.",
+    ),
   ).toBeVisible();
 });

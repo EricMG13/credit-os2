@@ -212,12 +212,16 @@ def _held(data: dict[str, Any], reason: str) -> None:
         assert data["sources"]["traceById"][card["traceId"]]["reason"] == reason
 
 
-def test_held_k3_e_comparison_hides_both_scores(
-    published: dict[str, Layout], tmp_path: Path
+@pytest.mark.parametrize("case", ["E", "SEC"])
+def test_comparison_hides_both_scores(
+    published: dict[str, Layout], tmp_path: Path, case: str
 ) -> None:
-    layout = _copy(published["E"], tmp_path)
-    current = layout.runs / "e"
+    layout = _copy(published[case], tmp_path)
+    current = layout.runs / case.lower()
+    inputs = _sealed_inputs(current)
+    run = inputs.context.run
     earlier = Path(shutil.copytree(published["P"].runs / "p", layout.runs / "p"))
+    before = _sealed_inputs(earlier).handoffs()
     prior = changes.PriorRun(
         folder="p",
         run_id=library_index.workflow_run(earlier)[2]["run_id"],
@@ -228,48 +232,55 @@ def test_held_k3_e_comparison_hides_both_scores(
         case_kind="synthetic",
         methods_changed=(),
         started_at=None,
-        modules=("CP-0", "CP-1", "CP-1A", "CP-2", "CP-4", "CP-3", "CP-5"),
+        modules=tuple(before),
         selection="explicit",
         phase_selection={"CP-4": ("CP-4B",)},
     )
-    before = _delivered(earlier)
     pack = changes.pack_builder(
         prior,
-        "2026-12-16",
-        "custom",
+        run.as_of,
+        run.pathway,
         "explicit",
         history=[changes.history_snapshot(prior, before)],
-        current_run="e",
-        issuer_id="syn-0417",
-        case_kind="synthetic",
-        phase_selection=prior.phase_selection,
-    )({f"prior/{name}.md": raw for name, raw in before.items()}, _delivered(current))
+        current_run=current.name,
+        issuer_id=inputs.context.identity.issuer_id,
+        case_kind=run.case_kind,
+        phase_selection=inputs.workflow["run"]["phase_selection"],
+    )({f"prior/{name}.md": raw for name, raw in before.items()}, inputs.handoffs())
     with_changes(current, pack=pack)
     result = update_library.update_library(layout.engine)
     assert not result.excluded
     with closing(library_store.open_db(layout.engine / "library")) as db:
-        payload = library_store.get_run_payload(db, "e")
+        payload = library_store.get_run_payload(db, current.name)
         assert payload is not None
-        stored = payload["run"]["changes"]["pack"]["run_history"]
-        assert stored[-1]["scorecard_avg"] == "3.00"
-    for target in ("e", None):
+        earlier_row, current_row = payload["run"]["changes"]["pack"]["run_history"]
+        assert earlier_row["run"] == "p"
+        assert earlier_row["scorecard_avg"] is None
+        assert earlier_row["scorecard_gap"] == (
+            "No Credit Score: 9 of 17 factors are scored and 12 are needed."
+        )
+        assert current_row["scorecard_avg"] == "3.00"
+    for target in (current.name, None):
         encoded, _ = routes_deliverables._visible_scope(layout, target)
         rows = json.loads(encoded)["workspace"]["runs"].values()
-        (record,) = [row for row in rows if row["folder"] == "e"]
-        assert record["deal_hold"] == HOLD
+        (record,) = [row for row in rows if row["folder"] == current.name]
+        if case == "E":
+            assert record["deal_hold"] == HOLD
+        else:
+            assert "deal_hold" not in record
         history = record["changes"]["pack"]["run_history"]
-        assert [row["run"] for row in history] == ["p", "e"]
+        assert [row["run"] for row in history] == ["p", current.name]
         for row in history:
             assert "scorecard_avg" not in row
             assert "scorecard_gap" not in row
 
 
-def _delivered(folder: Path) -> dict[str, bytes]:
+def _sealed_inputs(folder: Path) -> analysis_projection.SealedInputs:
+    _, workflow, _ = library_index.workflow_run(folder)
+    digest = workflow["sources"]["context"]["sha256"]
+    context = load_context(library_index.read_pinned(folder, f"inputs/{digest}", digest))
     delivery = library_index.verified_delivery(folder, library_index.report_completion(folder))
-    return {
-        name: library_index.read_pinned(folder, pin["path"], pin["sha256"])
-        for name, pin in delivery["handoffs"].items()
-    }
+    return analysis_projection.SealedInputs(folder, workflow, delivery, context)
 
 
 def _check_strip(strip: dict[str, Any], case: str, primary: bool) -> None:
@@ -383,15 +394,23 @@ def test_receipted_routes(
             _shown(data, case)
 
 
+def test_method_stop_keeps_strip_and_withholds_tranches(
+    published: dict[str, Layout], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
+    inputs = _sealed_inputs(published["P"].runs / "p")
+    handoffs = inputs.handoffs()
+    handoffs["CP-3"] = b"---\nmodule_status: Blocked\n---\n"
+    result = analysis_projection.project_analysis(inputs, handoffs)
+    assert result["deal_hold"] == "The instrument assessment was stopped before completion."
+    assert result["trust_strip"]
+    assert "tranche_proposals" not in result
+
+
 def test_secondary_without_scorecard_has_no_deal_hold(published: dict[str, Layout]) -> None:
-    folder = published["SEC"].runs / "sec"
-    _, workflow, _ = library_index.workflow_run(folder)
-    digest = workflow["sources"]["context"]["sha256"]
-    context = load_context(library_index.read_pinned(folder, f"inputs/{digest}", digest))
-    delivery = library_index.verified_delivery(folder, library_index.report_completion(folder))
-    inputs = analysis_projection.SealedInputs(folder, workflow, delivery, context)
+    inputs = _sealed_inputs(published["SEC"].runs / "sec")
     handoffs = {name: raw for name, raw in inputs.handoffs().items() if name != "CP-2"}
-    assert context.run.run_type == "secondary"
+    assert inputs.context.run.run_type == "secondary"
     assert "deal_hold" not in analysis_projection.project_analysis(inputs, handoffs)
 
 
