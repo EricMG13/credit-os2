@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — Connected Research P1 Wave 1: IQ preview workspace and selection controls (10A + 10B, transfer `cr-v4-p1-w1-a2b32d1f2accaa9f`)
+
+- **Scope.** Combined integration PR on `iq/all` (`de02ed9b9`) from verified Wave 1 composed candidate `03ff1a9eb` (12 stacked slices: `10B-1`..`10B-6` + `10A-1`..`10A-4`; 70 files, +6,825/-557 lines; run `connected-research-v4-p1-w1-rev5`, 86/86 attempts settled). Adds host-private v2, external authority sync, workbench v5 durable `inherited_history` provenance, opaque selection store and routes, Luna-only admission/execution guards, durable refusal purge, and IQ preview workspace (`BlankPicker`, `SelectionUnavailable`, collapsed rail, right panel, starter alignment, D33 polish). All three flags (`iq_workspace_preview`, `iq_preview_send_enabled`, `iq_selection_writes_enabled`) remain default OFF; frozen `chat_schema.py` and `chat_store.py` are untouched.
+- **Evidence** at `03ff1a9eb` (coordinator D41 local verification; GitHub Actions CI runs on this PR): `quality_gate.py` 0 findings (36 changed Python files, 6,306 lines), pytest 167 passed / 7 platform skips / 0 failed (incl. sealed `AE-8`), Vitest 73/73, `tsc --noEmit`, ESLint, Prettier, 4 Vite bundles exit 0; live Chrome proof 7/7 (0 console errors) + Claude B Fable 5.2 Medium D33 Impeccable/Unslop PASS (`p1-w1-d33-fable-2`).
+- **Reviews.** `10B` (`c0745b5d1`): Codex Astra High PASS (`p1-w1-10b-recheck-astra-3`, permanent grade `Bad`, 3rd fix under `W1-RCA-D1` — flagged to owner per D610) and Claude B Opus 5.6 XHigh sensitive/invariants PASS (`p1-w1-10b-recheck-opus-3`). `10A` (`7e72893ec`): Codex Astra High PASS (`p1-w1-10a-recheck-astra`, grade `Good`/`OK`). PR-manager combined pass 2 (Gemini Neon High), `confidence-review`, and `rewrite-tournament` run on the PR diff; named gaps: Claude `/code-review`, `/security-review`, Claude `mx-architect` whole-branch pre-merge seat, `/sweep refactoring discover changed-update`, and local `pr_combined_check.py` (prohibited locally).
+- **Ledger** (`10B` above 2 fix rounds, flagged to owner under D610):
+  - `task=V4-P1-W1-10A agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=2 gates-first-pass=n`
+  - `task=V4-P1-W1-10B agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=3 gates-first-pass=n`
+- **Not verified:** GitHub Actions CI (`checks.yml`, `iq-proof.yml`, Windows/security) pending on PR; live Chrome rendering of `BlankPicker` and `changed` 3-offer strip while `iq_selection_writes_enabled` stays default OFF; 3 non-blocking W1 Lows banked for Wave 2; live paid execution.
+
 ## 2026-12-26 — V4-00C-offline, part 3: browser proof of the packages (#1408, on #1407)
 
 - **Evidence** at `97d21f7be`: the [package](https://github.com/EricMG13/credit-os2/actions/runs/51893342989), [Overview with Snapshot](https://github.com/EricMG13/credit-os2/actions/runs/51893343031) and [Forecast](https://github.com/EricMG13/credit-os2/actions/runs/51893343043) proofs pass. Six packages go through the ordinary form, run and publication, first held and then shown in one process, and are compared with the frozen values. No product code changes. Reviews are those of #1407.
@@ -970,28 +980,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Merge with `f473ceace`:** no conflict. CP-5 audits (D653, off for every pathway) still run one at a time. 1,932 affected tests, the quality gate and `--checks security` pass.
   - task=SWR-T8 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n
 - **Not verified:** Core downside and delivery in a live run above one module at a time; Copilot itself (several sessions on one seat, rate limits, real charges); the Windows runtime.
-
-## 2026-12-14 — Start when ready, part 2 (#732, first reviewed as #737, #738 and #731): the scheduler rule
-
-- **Scope:** rules R1, R2 and R5 to R8 of D1046, reviewed in three parts (D1090), then merged into one pull request by the owner. The default stays one module at a time.
-- **Reviews:** task reviews A and B, invariant and sensitive reviews, combined pass 2 (Gemini; the model that answered is not confirmed by the client), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `8cc4529c3` merged with `774ac1a27`. No High or Medium open. Combined pass 1 (Codex) did not run: named gap (D1046).
-- **Ledger** (above 2 fix rounds, reported to the owner; the last round ran a root-cause plan; the first gate run is not shown to have passed, so `n`):
-  - task=SWR-T3 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=3 gates-first-pass=n
-- **Not verified:** any live run above one module at a time.
-
-## 2026-12-14 — Start when ready, part 1 (#732, first reviewed as #730): checks read the upstream chain, cost gate removed
-
-- **Scope:** rules R3 and R4 of D1046. The default stays one module at a time.
-- **Reviews:** task reviews A and B, invariant and sensitive reviews, combined pass 2 (Gemini, requested `gemini-4-carbon-high` and `gemini-4-neon-xhigh`; the model that answered is not confirmed by the client), `/code-review`, a security review done by hand because the skill compared the wrong branch, and the `mx-architect` pre-merge review. No High or Medium open. Combined pass 1 (Codex) did not run: named gap, only Claude and Gemini were available (D1046).
-- **Ledger:**
-  - task=SWR-T1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
-  - task=SWR-T2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
-- **Not verified:** any live run above one module at a time; part-finished host-mode folders from before this change, which can be refused or have accepted readers asked again (no money).
-
-## 2026-12-14 — Start when ready, Resume (#732, first reviewed as #735): every accepted module whose upstream is reused is reused
-
-- **Scope:** D1085. A run stopped one module at a time resumes as before, unless a saved answer no longer passes: modules that do not read it are now reused.
-- **Reviews:** two task reviews and a sensitive review, combined pass 2 (Gemini; the model that answered is not confirmed by the client), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `9dedfd155` merged with `774ac1a27`. No High or Medium open. Combined pass 1 (Codex) did not run: named gap (D1046).
-- **Ledger** (the first gate run is not shown to have passed, so `n`):
-  - task=SWR-T7 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
-- **Not verified:** the Resume panel in a browser; the skip for an unsealed older answer; a Signal store under real load.
