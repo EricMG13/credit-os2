@@ -258,7 +258,7 @@ def test_finding1_outbound_vendor_prose_self_exemption_and_positive_focused_cont
             net = _empty_net()
             form = _focused(f"B-{label}", scope_kind, scope_ref, allow_web_search=True)
             res = _run_ws(db, h, _guard(tmp_path, label), form, net)
-            assert res["lanes_status"]["web_search"] == "blocked_leak_guard"
+            assert res["lanes_status"]["web_search"] == "no usable result"
             assert not net.connections
 
         # Positive focused web_search control: grounded issuer sent; ungrounded item omitted.
@@ -319,7 +319,7 @@ def test_finding2_fail_closed_stores_and_private_names_prompt_screening(tmp_path
             net = _empty_net()
             form = _focused(f"Q-{label}", topic_query=bad_topic, allow_web_search=True)
             res = _run_ws(db, h, _guard(tmp_path, label), form, net)
-            assert res["lanes_status"]["web_search"] == "blocked_leak_guard"
+            assert res["lanes_status"]["web_search"] == "no usable result"
             assert not net.connections
 
         _queue(
@@ -352,7 +352,7 @@ def test_finding2_fail_closed_stores_and_private_names_prompt_screening(tmp_path
                 net_err = _empty_net()
                 form_err = _focused(f"FC-{tag}", topic_query=topic, allow_web_search=True)
                 r_err = _run_ws(db, h, _guard(tmp_path, tag), form_err, net_err)
-                assert r_err["lanes_status"]["web_search"] == "blocked_leak_guard"
+                assert r_err["lanes_status"]["web_search"] == "no usable result"
                 assert net_err.post_requests == []
                 setattr(h.scope_provider, attr, orig_wl if attr == "_wl" else orig_pf)
         finally:
