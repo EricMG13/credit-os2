@@ -15,11 +15,13 @@ from decimal import Decimal
 from importlib import import_module
 from itertools import combinations
 from pathlib import Path
+from threading import Thread
 from types import FrameType
 from typing import Any
 
 from deploy_vii.registry import audited
 from deploy_workflow import (
+    analysis_projection,
     cp2_scorecard,
     handoff_contract,
     library_index,
@@ -330,7 +332,11 @@ def _published_run(db_dir: Path, folder: str, seal: str) -> inputs.RunRef:
         record = payload["run"]
         if record["publicationVerified"] is not True:
             raise ValueError("The library did not verify the proof run")
-        _check_publication(record)
+        if row["case_kind"] == "synthetic":
+            _check_publication(record)
+        else:
+            assert record["deal_hold"] == "Deal fields for new-issue runs are not released yet."
+            assert "trust_strip" not in record and "tranche_proposals" not in record
         run = inputs.RunRef(
             folder=folder,
             issuer_id=row["issuer_id"],
@@ -419,7 +425,7 @@ def _seal_inputs(
     )
 
 
-def _publish_run(root: Path) -> inputs.RunRef:
+def _publish_run(root: Path, case_kind: str = "synthetic") -> inputs.RunRef:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
     cases = import_module("credit_snapshot_case")
     engine = Layout(root).engine
@@ -432,6 +438,7 @@ def _publish_run(root: Path) -> inputs.RunRef:
         issuer_name=case.issuer_name,
         as_of=case.as_of,
         pathway=case.pathway,
+        case_kind=case_kind,
         modules=tuple(handoffs),
         answers=handoffs,
         report_page=False,
@@ -439,7 +446,7 @@ def _publish_run(root: Path) -> inputs.RunRef:
     )
     cases.build_stores(engine, case.run_id, references=case.references)
     context = json.loads(cases.context_bytes(as_of=case.as_of, pathway=case.pathway))
-    context["run"].update(run_type="primary", deal_stage="marketed", case_kind="public")
+    context["run"].update(run_type="primary", deal_stage="marketed", case_kind=case_kind)
     context["attachments"]["legal_documents"] = "summary_terms"
     _bind_market_context(context)
     _seal_inputs(
@@ -556,6 +563,7 @@ def main() -> None:
     for flag in ("--root", "--accounts-dir", "--host-private-dir", "--shared-catalog-dir"):
         parser.add_argument(flag, type=Path, required=True)
     parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--public-case", action="store_true")
     parser.add_argument("--web", type=Path)
     args = parser.parse_args()
     root = args.root.resolve()
@@ -570,7 +578,11 @@ def main() -> None:
         if key.endswith("_API_KEY") or key in {"COPILOT_USE_GH_LOGIN", "COPILOT_GITHUB_TOKEN"}:
             os.environ.pop(key)
     now = datetime.now(UTC)
-    run = _publish_run(root)
+    if args.public_case:
+        run = _publish_run(root, "public")
+    else:
+        analysis_projection.RELEASE_PRIMARY_DEALS = True
+        run = _publish_run(root)
     ids, tokens = _mint_accounts(accounts, now)
     _seed_iq(accounts, run, ids["owner"], now)
     revision_id = _seed_host(host, root, run, ids, now)
@@ -593,7 +605,19 @@ def main() -> None:
         }
         print(json.dumps(data), flush=True)
         # HTTP only. No scheduler or Signal polling loop is needed for this journey.
-        server.serve_forever()
+        if not args.public_case:
+            server.serve_forever()
+            return
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            if sys.stdin.buffer.read(1):
+                analysis_projection.RELEASE_PRIMARY_DEALS = True
+                print("ready", flush=True)
+                sys.stdin.buffer.read(1)
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 if __name__ == "__main__":

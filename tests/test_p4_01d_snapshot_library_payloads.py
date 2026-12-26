@@ -277,19 +277,29 @@ def test_analysis_is_projected_on_both_run_surfaces(tmp_path: Path) -> None:
     encoded, _ = routes_deliverables._visible_scope(layout, None)
     report_runs = json.loads(encoded)["workspace"]["runs"]
     library_runs = library.library_index_reply(layout).body["workspace"]["runs"]
+    proof = getattr(library, "_PROVED", object())
+    calculated: dict[str, Any] = {
+        key: library.run_analysis_fields({**row, "_analysis_receipt": proof})
+        for key, row in records.items()
+    }
+    trust = calculated["P1"]["trust_strip"]
+    assert trust["schema_version"] == "1"
+    assert trust["evidence"]["band"] == "Preliminary"
+    assert trust["grounding"]["verified_assessable"] == 15
+    assert trust["readiness"]["band"] == "Conditional"
+    assert trust["readiness"]["blockers"][0]["id"] == "final-pricing"
+    (proposal,) = calculated["P1"]["tranche_proposals"]
+    assert proposal["uncapped_call"] == "Hold to Buy"
+    assert proposal["provisional"] is True
+    assert proposal["valuation"]["wide_diff_bps"] == "43.333333"
+    assert calculated["held"]["trust_strip"] == trust
+    assert "tranche_proposals" not in calculated["held"]
+    for key in ("unverified", "legacy"):
+        assert {"trust_strip", "tranche_proposals"}.isdisjoint(calculated[key])
     for runs in (report_runs, library_runs):
-        trust = runs["P1"]["trust_strip"]
-        assert trust["schema_version"] == "1"
-        assert trust["evidence"]["band"] == "Preliminary"
-        assert trust["grounding"]["verified_assessable"] == 15
-        assert trust["readiness"]["band"] == "Conditional"
-        assert trust["readiness"]["blockers"][0]["id"] == "final-pricing"
-        (proposal,) = runs["P1"]["tranche_proposals"]
-        assert proposal["uncapped_call"] == "Hold to Buy"
-        assert proposal["provisional"] is True
-        assert proposal["valuation"]["wide_diff_bps"] == "43.333333"
-        assert runs["held"]["trust_strip"] == trust
-        assert "tranche_proposals" not in runs["held"]
-        for key in ("unverified", "legacy"):
+        for key in records:
             assert {"trust_strip", "tranche_proposals"}.isdisjoint(runs[key])
-        assert {"trust_inputs", "valuation_inputs"}.isdisjoint(runs["P1"])
+        for key in ("P1", "held", "unverified"):
+            assert runs[key]["deal_hold"] == "The sealed run could not be verified."
+            assert {"trust_inputs", "valuation_inputs"}.isdisjoint(runs[key])
+        assert "deal_hold" not in runs["legacy"]

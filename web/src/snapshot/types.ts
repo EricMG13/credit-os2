@@ -367,6 +367,7 @@ export interface SnapshotPayload {
   meta: SnapshotMeta;
   header: SnapshotHeader;
   recommendations: Recommendations;
+  deal_hold?: string;
   trust_strip?: TrustStripData;
   tranche_proposals?: readonly TrancheProposal[];
   kpis: Readonly<Record<KpiKey, KpiCard>>;

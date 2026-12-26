@@ -36,6 +36,7 @@ import socket
 import sys
 import threading
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,25 @@ def no_live_copilot_adapter(request: pytest.FixtureRequest) -> Any:
             f"the live Copilot adapter was built without a fake client {len(attempts)} time(s),"
             f" on thread(s) {threads}"
         )
+
+
+@pytest.fixture(autouse=True, scope="module")
+def release_snapshot_deals(request: pytest.FixtureRequest) -> Iterator[None]:
+    """The answer key's shared run is a synthetic new issue.
+    Its expected values cover the whole page.
+    The product shows new-issue fields only with the release decision on.
+    """
+    if request.node.path.name not in {
+        "test_credit_snapshot_payload.py",
+        "test_credit_snapshot_fidelity.py",
+    }:
+        yield
+        return
+    from deploy_workflow import analysis_projection
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
+        yield
 
 
 def _guarded_test(request: pytest.FixtureRequest) -> bool:

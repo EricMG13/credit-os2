@@ -28,7 +28,7 @@ from deploy_workflow import confidence, credit_snapshot, http_base, library_inde
 from deploy_workflow.accounts import entitlements, store
 from deploy_workflow.accounts.store import PROFILE_TYPES
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE
+from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, UNVERIFIED_DEAL
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import install
@@ -80,8 +80,10 @@ _RUN_FIELDS = (
     "issuerTerms",
     "forecastWithheld",
 )
-_PRIVATE_META = {"record", "hasCovenants", ANALYSIS_APPLICABLE}
-_PROJECTED_ANALYSIS = ("trust_strip", "tranche_proposals")
+_PROVED = object()
+_PRIVATE_META = {"record", "hasCovenants", ANALYSIS_APPLICABLE, "_analysis_receipt"}
+_PROJECTED_ANALYSIS = ("trust_strip", "tranche_proposals", "deal_hold")
+_ANALYSIS_INPUTS = (*_PROJECTED_ANALYSIS, "trust_inputs", "valuation_inputs")
 _MAX_CACHE_ENTRIES = 2048
 _CACHE_LOCK = threading.Lock()
 type _RowKey = tuple[bytes, str, bytes, bytes]
@@ -436,11 +438,19 @@ def _tranche_proposals(inputs: Mapping[str, object]) -> list[dict[str, object]]:
     ]
 
 
-def run_analysis_fields(record: Mapping[str, Any]) -> dict[str, object]:
-    """Project structured run inputs through the shared Trust Strip and cohort contracts."""
+def run_analysis_fields(record: dict[str, Any]) -> dict[str, object]:
+    """Consume the receipt proof before the report record is serialized."""
+    if record.pop("_analysis_receipt", None) is not _PROVED:
+        if any(field in record for field in _ANALYSIS_INPUTS):
+            for field in _ANALYSIS_INPUTS:
+                record.pop(field, None)
+            return {"deal_hold": UNVERIFIED_DEAL}
+        return {}
     if record.get("publicationVerified") is not True:
         return {}
     result: dict[str, object] = {}
+    if reason := record.get("deal_hold"):
+        result["deal_hold"] = reason
     trust = record.get("trust_inputs")
     if isinstance(projected := record.get("trust_strip"), Mapping):
         result["trust_strip"] = projected
@@ -493,16 +503,18 @@ def _plain_analysis_run(root: Path, folder: str) -> Path:
 
 def refresh_run_analysis(root: Path, record: dict[str, Any], row: Mapping[str, Any]) -> None:
     """Replace receipt-bound display fields after cache lookup, using the admitted row's seal."""
-    stored = _stored_analysis_delivery(row)
-    if stored is None:
-        return  # A legacy publication or fixture has no receipt-bound analysis.
-    for field in (*_PROJECTED_ANALYSIS, "trust_inputs", "valuation_inputs"):
+    for field in _ANALYSIS_INPUTS:
         record.pop(field, None)
-    if record.get("publicationVerified") is not True:
+    record["deal_hold"] = UNVERIFIED_DEAL
+    stored = _stored_analysis_delivery(row)
+    if stored is None or record.get("publicationVerified") is not True:
         return
     try:
         folder = _plain_analysis_run(root, row["folder"])
-        record.update(credit_snapshot.published_delivery_analysis(folder, stored))
+        analysis = credit_snapshot.published_delivery_analysis(folder, stored)
+        record.pop("deal_hold")
+        record.update(analysis)
+        record["_analysis_receipt"] = _PROVED
     except (OSError, library_index.Refused, RecursionError) as error:
         _LOG.warning("Library: verified run analysis withheld (%s)", type(error).__name__)
 
@@ -517,7 +529,7 @@ def _card_metadata(ws: dict[str, Any], record: dict[str, Any], key: str) -> dict
         else "unverified",
         "publishedAt": record.get("publishedAt") if verified else None,
         "calendar": calendar_payload(ws, key),
-        **run_analysis_fields(record),
+        **run_analysis_fields(record.copy()),
     }
     if (secured := run_secured_leverage(ws, record, key)) is not None:
         meta["securedLeverage"] = secured

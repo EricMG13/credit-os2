@@ -337,9 +337,13 @@ export function SnapshotApp({
   const panels: Record<SnapshotTabId, () => ReactNode> = {
     snapshot: () => (
       <>
-        {payload.trust_strip ? (
+        {payload.trust_strip || payload.deal_hold ? (
           <Panel title="Assessment confidence">
-            <TrustStrip data={payload.trust_strip} evidenceView="Sources" />
+            {payload.trust_strip ? (
+              <TrustStrip data={payload.trust_strip} evidenceView="Sources" />
+            ) : (
+              <p className="text-xs text-pastel-amber-ink">{payload.deal_hold}</p>
+            )}
           </Panel>
         ) : null}
         {payload.tranche_proposals?.length ? (
