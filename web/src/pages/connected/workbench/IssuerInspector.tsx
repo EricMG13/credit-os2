@@ -432,7 +432,7 @@ export function IssuerInspector(p: Props) {
             ))}
             <dt className={hCls}>Recommendation</dt>
             <dd className="flex flex-wrap gap-2">
-              {proposed && <Badge size="sm">Proposed</Badge>}
+              {proposed && !d.dealHold && <Badge size="sm">Proposed</Badge>}
               {d.dealHold ? (
                 <GapNote>{serviceText(d.dealHold)}</GapNote>
               ) : (

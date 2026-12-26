@@ -3021,21 +3021,20 @@ def delivery_analysis(
     return analysis
 
 
-def delivery_run_basis(
-    folder: Path, delivered: Mapping[str, object], *, completion: Mapping[str, object] | None = None
-) -> dict[str, object]:
-    """The run type and case kind the verified pinned context states, for a hold decided later.
+def run_basis(folder: Path) -> dict[str, object]:
+    """The run type and case kind the run's pinned context states, whatever the delivery's state.
 
-    Empty when the run pins no context. `contextUnverified` when the workflow record or context
-    cannot be trusted, which the Library holds as unverified."""
-    if completion is None:
-        completion = li.report_completion(folder)
-    manifest = delivered.get("manifest")
-    if not isinstance(manifest, dict) or not isinstance(run := manifest.get("run"), dict):
-        raise li.Refused("the analysis delivery no longer matches the published run")
-    identity = li.run_identity(run)
-    workflow = _trusted_workflow(folder, completion, identity)
-    context = _context(folder, _workflow_sources(workflow), identity)
+    Empty when the run pins no context (it is not held). `contextUnverified` when the workflow
+    record, its completion pin or the context cannot be read or trusted: the hold fails closed,
+    logged, and never depends on the receipt or the analysis projection succeeding."""
+    try:
+        _, _, run = li.workflow_run(folder)
+        identity = li.run_identity(run)
+        workflow = _trusted_workflow(folder, li.report_completion(folder), identity)
+        context = _context(folder, _workflow_sources(workflow), identity)
+    except (OSError, li.Refused, ValueError, RecursionError) as error:
+        _LOG.warning("credit snapshot: run basis unverified (%s)", type(error).__name__)
+        return {"contextUnverified": True}
     if isinstance(context, ContextGap):
         return {"contextUnverified": True}
     if context is None:

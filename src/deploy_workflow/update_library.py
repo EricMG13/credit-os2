@@ -315,6 +315,7 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             run["forecastWithheld"] = record["forecastWithheld"]
         for name in RUN_BASIS:
             run.pop(name, None)
+        run.update(credit_snapshot.run_basis(workspace / "runs" / folder))
         delivered = library.deliveries.get(folder)
         receipt_verified = False
         if delivered is not None and (digest := delivered["delivery_sha256"]):
@@ -345,14 +346,12 @@ def _attach_analysis(
 ) -> None:
     try:
         analysis = credit_snapshot.delivery_analysis(directory, delivered, mark_applicable=True)
-        basis = credit_snapshot.delivery_run_basis(directory, delivered)
     except (OSError, Refused):
         store.setdefault("issues", []).append(
             f"{directory.name}: analysis projection inputs changed before publication"
         )
         return
     run.pop(ANALYSIS_APPLICABLE, None)
-    run.update(basis)
     if run.get("actionTreatment", {}).get("CP-3") is not None:
         analysis.pop("tranche_proposals", None)
     run.update(analysis)
