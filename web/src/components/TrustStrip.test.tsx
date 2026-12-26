@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { trustStripOf } from "@/pages/connected/publishedReport";
 import type { PublishedRun, Snapshot, TrustStripData } from "@/pages/connected/publishedReport";
-import { CallRow } from "@/pages/connected/report/overview/CallRow";
+import { CallRow, TrancheCalls } from "@/pages/connected/report/overview/CallRow";
 import { buildReportView } from "@/pages/connected/reportView";
+import { SnapshotApp } from "@/snapshot/SnapshotApp";
+import { makePayload } from "@/snapshot/components/payload.fixture";
 import { ConfidenceGauge } from "./kit/ConfidenceGauge";
 import { TrustStrip } from "./TrustStrip";
 
@@ -50,6 +52,50 @@ const strip: TrustStripData = {
     ],
   },
 };
+
+it.each([
+  ["Price talk", "Missing documents · Price talk"],
+  ["Summary terms (summary_terms+)", "Missing documents · Summary terms or a fuller agreement"],
+])("names %s only on the full strip", (name, expected) => {
+  const data: TrustStripData = {
+    ...strip,
+    evidence: {
+      deal_stage: "marketed",
+      core_due: 4,
+      supp_present: 0,
+      supp_due: 4,
+      solvency_core_ok: true,
+      band: "Sparse",
+      core_present: 3,
+      missing_due: [name],
+    },
+  };
+  const { rerender } = render(<TrustStrip data={data} />);
+  expect(screen.getByText(expected)).toBeVisible();
+  rerender(<TrustStrip data={data} compact />);
+  expect(screen.queryByText(expected)).toBeNull();
+});
+
+it.each([
+  "This run has no credit scorecard, so no score or call is given.",
+  "The instrument assessment was stopped before completion.",
+])("puts the reason beside the strip under tranche proposals on both pages · %s", (reason) => {
+  function checkReason() {
+    expect(screen.getByText("Tranche proposals")).toBeVisible();
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Tranche proposals" })).toBeNull();
+  }
+
+  const { unmount } = render(
+    <TrancheCalls run={{ publicationVerified: true, trust_strip: strip, deal_hold: reason }} />,
+  );
+  checkReason();
+  unmount();
+
+  const payload = { ...makePayload(), trust_strip: strip, deal_hold: reason };
+  render(<SnapshotApp payload={payload} initialAnalyst={null} pristineDocHtml="" />);
+  checkReason();
+});
 
 it("shows the three AE-1 bands and due-document counts", () => {
   render(<TrustStrip data={strip} />);

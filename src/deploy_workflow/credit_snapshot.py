@@ -1677,7 +1677,7 @@ def _assessments(run: _Run, mk: _Maker) -> list[SnapshotCell]:
 
 def _credit_score(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     score = run.score
-    if score.state == "refused":
+    if score.state == "refused" and "deal_hold" not in run.run.analysis:
         return [
             mk.gap(
                 "Credit Score", "Value", "No Credit Score: the credit scorecard could not be read."
@@ -2996,12 +2996,12 @@ def delivery_analysis(
     if (receipt and completion.get("delivery_sha256") != receipt) or (
         not receipt and completion.get("report_sha256") != delivered.get("report_sha256")
     ):
-        return {}
+        raise li.Refused("the analysis delivery no longer matches the published run")
     if completion.get("delivery_manifest_sha256") != delivered.get("manifest_sha256"):
-        return {}
+        raise li.Refused("the analysis delivery no longer matches the published run")
     manifest = delivered.get("manifest")
     if not isinstance(manifest, dict) or not isinstance(run := manifest.get("run"), dict):
-        return {}
+        raise li.Refused("the analysis delivery no longer matches the published run")
     identity = li.run_identity(run)
     workflow = _trusted_workflow(folder, completion, identity)
     if isinstance(workflow, str):
@@ -3016,7 +3016,7 @@ def delivery_analysis(
     else:
         inputs = SealedInputs(folder, workflow, delivered, context)
         analysis = project_analysis(inputs, inputs.handoffs())
-    if mark_applicable and (analysis or market):
+    if mark_applicable:
         analysis[ANALYSIS_APPLICABLE] = True
     return analysis
 

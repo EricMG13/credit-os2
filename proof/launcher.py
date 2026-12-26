@@ -21,6 +21,8 @@ from proof import DUMMY_KEY
 from proof.admission import (
     AGREEMENT,
     FILING,
+    K3,
+    K3_FILING,
     PORTFOLIO,
     RATINGS_MODULES,
     RECOVERY_MODULES,
@@ -288,11 +290,18 @@ def run_engine(argv: list[str]) -> int:
     choice = args.approved_history or args.prior
     digest = verify_case(args.sources, args.context, submitted_context, args.modules or (), choice)
     gated = no_legal_documents(submitted_context)
-    source_digests = {FILING.name: digest}
-    for fixture in (PORTFOLIO, AGREEMENT, RECOVERY_NOTICE):
-        uploaded = args.sources / fixture.name
-        if uploaded.is_file():
-            source_digests[fixture.name] = hashlib.sha256(fixture.read_bytes()).hexdigest()
+    if (args.sources / K3_FILING).is_file():
+        source_digests = {
+            fixture.name: hashlib.sha256(fixture.read_bytes()).hexdigest()
+            for fixture in K3.glob("SYN-K3-*.txt")
+            if (args.sources / fixture.name).is_file()
+        }
+    else:
+        source_digests = {FILING.name: digest}
+        for fixture in (PORTFOLIO, AGREEMENT, RECOVERY_NOTICE):
+            uploaded = args.sources / fixture.name
+            if uploaded.is_file():
+                source_digests[fixture.name] = hashlib.sha256(fixture.read_bytes()).hexdigest()
 
     with tempfile.TemporaryDirectory(prefix="credit-os-proof-") as temp:
         prepared = cpos_launch.prepare(
