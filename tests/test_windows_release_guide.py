@@ -72,18 +72,21 @@ def test_archive_digest_and_revision_are_checked_before_extraction() -> None:
     requirements, wheelhouse, builder = _cmd_blocks(_section("Build and approve a release"))
     (approval,) = _cmd_blocks(_section("Check the approved ZIP"))
     assert (
-        requirements.index('--requirements > "requirements.txt"')
+        requirements.index('--requirements > "requirements.txt" &&')
         < requirements.index("hashlib.file_digest")
         and '--wheelhouse "%WHEELHOUSE%" > "runtime-manifest.json"' in wheelhouse
     )
-    assert builder.index("--output") < builder.index("hashlib.file_digest")
+    assert builder.index('--output "delivery\\credit-os2-react.zip" &&') < builder.index(
+        "hashlib.file_digest"
+    )
     assert requirements.count(".hexdigest()") == builder.count(".hexdigest()") == 1
     assert (
-        approval.index('mkdir "%STAGE%" && copy /b "%DELIVERED_ZIP%" "%ARCHIVE%" &&')
+        approval.index('set "ARCHIVE="')
+        < approval.index('mkdir "%STAGE%" && copy /b "%DELIVERED_ZIP%" "%ZIP_COPY%" &&')
         < approval.index("hashlib.file_digest")
         < approval.index("actual == sys.argv[2]")
         < approval.index("re.fullmatch('[0-9a-f]{40}',sys.argv[3])")
-        < approval.index('"%ARCHIVE%" "%DIGEST%" "%REVISION%" && echo Approved ZIP verified.')
+        < approval.index('"%ZIP_COPY%" "%DIGEST%" "%REVISION%" && set "ARCHIVE=%ZIP_COPY%"')
     )
 
 
@@ -105,14 +108,21 @@ def test_first_apply_can_resume_in_a_new_window() -> None:
     (first_install,) = _cmd_blocks(_section("Extract and apply"))
     recovery = _section("Resume an interrupted first install")
     settings = _section("Read the installation settings")
-    assert first_install.index('-m zipfile -e "%ARCHIVE%"') < first_install.index(
-        r'windows\update.py" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"'
+    assert (
+        first_install.index('set "EXTRACTED="')
+        < first_install.index('if defined ARCHIVE (mkdir')
+        < first_install.index('-m zipfile -e "%ARCHIVE%"')
+        < first_install.index('&& set "EXTRACTED=%STAGE%\\release"')
+        < first_install.index('if defined ARCHIVE if defined EXTRACTED')
+        < first_install.index(
+            r'windows\update.py" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"'
+        )
     )
-    assert "run both commands under **Extract and apply**" in recovery
+    assert "run the block under **Extract and apply**" in recovery
     assert "Read the installation settings" in recovery
     assert "Check the approved ZIP" in recovery
     assigned = set(re.findall(r'(?m)^set "(\w+)=', settings))
-    assert {"INSTALL", "PYTHON", "ACCOUNTS"} <= assigned
+    assert {"INSTALL", "PYTHON"} <= assigned
 
 
 def test_cmd_examples_and_embedded_python() -> None:

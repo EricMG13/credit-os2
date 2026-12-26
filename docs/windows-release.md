@@ -43,8 +43,7 @@ lowercase SHA-256 digest printed for the list.
 
 ```bat
 git rev-parse HEAD
-uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt"
-uv run --locked python -I -B -c "import hashlib; print(hashlib.file_digest(open('requirements.txt','rb'),'sha256').hexdigest())"
+uv run --locked python -m tools.windows_runtime --requirements > "requirements.txt" && uv run --locked python -I -B -c "import hashlib; print(hashlib.file_digest(open('requirements.txt','rb'),'sha256').hexdigest())"
 ```
 
 Set `REVISION` to the full revision printed above. Set `WHEELHOUSE` to the
@@ -60,8 +59,7 @@ uv run --locked python -m tools.windows_runtime --wheelhouse "%WHEELHOUSE%" > "r
 Pass the manifest to the packager and print the ZIP's lowercase digest.
 
 ```bat
-uv run --locked python tools/package_react_windows.py --revision "%REVISION%" --runtime-manifest "runtime-manifest.json" --output "delivery\credit-os2-react.zip"
-uv run --locked python -I -B -c "import hashlib; from pathlib import Path; print(hashlib.file_digest(Path('delivery','credit-os2-react.zip').open('rb'),'sha256').hexdigest())"
+uv run --locked python tools/package_react_windows.py --revision "%REVISION%" --runtime-manifest "runtime-manifest.json" --output "delivery\credit-os2-react.zip" && uv run --locked python -I -B -c "import hashlib; from pathlib import Path; print(hashlib.file_digest(Path('delivery','credit-os2-react.zip').open('rb'),'sha256').hexdigest())"
 ```
 
 Send the installer the approved full revision and lowercase SHA-256 digests
@@ -132,8 +130,10 @@ set "DELIVERED_ZIP=C:\Path\To\credit-os2-react.zip"
 set "DIGEST=APPROVED_LOWERCASE_SHA256"
 set "REVISION=APPROVED_FULL_SOURCE_REVISION"
 set "STAGE=%TEMP%\co-release-1"
-set "ARCHIVE=%STAGE%\approved.zip"
-mkdir "%STAGE%" && copy /b "%DELIVERED_ZIP%" "%ARCHIVE%" && "%PYTHON%" -I -B -c "import hashlib, re, sys; actual=hashlib.file_digest(open(sys.argv[1],'rb'),'sha256').hexdigest(); sys.exit(None if actual == sys.argv[2] and re.fullmatch('[0-9a-f]{40}',sys.argv[3]) else 'Check the approved ZIP digest and full revision.')" "%ARCHIVE%" "%DIGEST%" "%REVISION%" && echo Approved ZIP verified.
+set "ZIP_COPY=%STAGE%\approved.zip"
+set "ARCHIVE="
+set "EXTRACTED="
+mkdir "%STAGE%" && copy /b "%DELIVERED_ZIP%" "%ZIP_COPY%" && "%PYTHON%" -I -B -c "import hashlib, re, sys; actual=hashlib.file_digest(open(sys.argv[1],'rb'),'sha256').hexdigest(); sys.exit(None if actual == sys.argv[2] and re.fullmatch('[0-9a-f]{40}',sys.argv[3]) else 'Check the approved ZIP digest and full revision.')" "%ZIP_COPY%" "%DIGEST%" "%REVISION%" && set "ARCHIVE=%ZIP_COPY%" && echo Approved ZIP verified.
 ```
 
 ### Extract and apply
@@ -143,8 +143,10 @@ from that folder. The updater checks the source revision and verifies the
 archive before activating the release.
 
 ```bat
-mkdir "%STAGE%\release" && "%PYTHON%" -I -B -m zipfile -e "%ARCHIVE%" "%STAGE%\release"
-"%PYTHON%" -I -B "%STAGE%\release\windows\update.py" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"
+set "EXTRACTED="
+if not defined ARCHIVE echo Complete the approved ZIP check first.
+if defined ARCHIVE (mkdir "%STAGE%\release" && "%PYTHON%" -I -B -m zipfile -e "%ARCHIVE%" "%STAGE%\release" && set "EXTRACTED=%STAGE%\release")
+if defined ARCHIVE if defined EXTRACTED "%PYTHON%" -I -B "%EXTRACTED%\windows\update.py" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"
 ```
 
 You can delete the staging folder after apply succeeds and you have
@@ -152,19 +154,19 @@ created the first Admin.
 
 ### Resume an interrupted first install
 
-If extraction and verification succeeded, rerun the updater command
-under **Extract and apply**. If the staging folder is gone or extraction
-failed, repeat **Check the approved ZIP** with an unused staging folder,
-then run both commands under **Extract and apply**. In a new CMD window,
-first follow **Read the installation settings** and then use a fresh
-staging folder.
+If extraction and verification succeeded, rerun the last line under
+**Extract and apply** in the same window. If the staging folder is gone
+or extraction failed, repeat **Check the approved ZIP** with an unused
+staging folder, then run the block under **Extract and apply**. In a new
+CMD window, first follow **Read the installation settings** and then use
+a fresh staging folder.
 
 ### Create an Admin and sign in
 
 After first apply, set `ADMIN_SOURCE` to the extracted release.
 
 ```bat
-set "ADMIN_SOURCE=%STAGE%\release"
+set "ADMIN_SOURCE=%EXTRACTED%"
 ```
 
 To create an Admin later, stop Credit OS, follow **Read the installation
@@ -172,6 +174,7 @@ settings** and **Find the active release**, then set
 `ADMIN_SOURCE` to `%RELEASE%`.
 
 Enter the Admin's name and email and run the invite command in CMD.
+It reads the accounts folder from this installation's settings.
 If the email belongs to an existing account, read the confirmation
 carefully. Typing `yes` makes it an enabled Admin, ends its sessions
 and resets its passcode.
@@ -179,16 +182,11 @@ and resets its passcode.
 ```bat
 set "ADMIN_NAME=First Last"
 set "ADMIN_EMAIL=first.last@example.com"
-set "SAVED_PYTHONPATH=%PYTHONPATH%"
-set "PYTHONPATH=%ADMIN_SOURCE%\src"
-"%PYTHON%" -B -P -s -m deploy_workflow.accounts --accounts-dir "%ACCOUNTS%" accounts invite-admin --name "%ADMIN_NAME%" --email "%ADMIN_EMAIL%"
-set "PYTHONPATH=%SAVED_PYTHONPATH%"
-set "SAVED_PYTHONPATH="
+"%PYTHON%" -I -B -c "import json, runpy, sys; source,path=sys.argv[1:3]; sys.path.insert(0,source); settings=json.load(open(path,encoding='utf-8-sig')); sys.argv[1:3]=['--accounts-dir',settings['accounts_directory']]; runpy.run_module('deploy_workflow.accounts',run_name='__main__',alter_sys=True)" "%ADMIN_SOURCE%\src" "%INSTALL%\settings.json" accounts invite-admin --name "%ADMIN_NAME%" --email "%ADMIN_EMAIL%"
 ```
 
-Restore `PYTHONPATH` using the last two lines even if the invite command
-fails. The command shows the invite once on the `Code:` line. Keep it
-out of transcripts and screenshots.
+The command shows the invite once on the `Code:` line. Keep it out of
+transcripts and screenshots.
 
 ### Start and stop Credit OS
 
@@ -210,22 +208,17 @@ start command refuses startup, it waits for a key press before closing.
 ## Read the installation settings
 
 In a new CMD window, set `INSTALL` to the existing installation folder.
-Open the settings files to find the managed interpreter and, if needed
-for an Admin invite, the accounts directory.
+Open `python-path.txt` to find the managed interpreter.
 
 ```bat
 set "INSTALL=%LOCALAPPDATA%\Credit OS"
 notepad "%INSTALL%\python-path.txt"
-notepad "%INSTALL%\settings.json"
 ```
 
-Copy the path from `python-path.txt` into `PYTHON`. For an Admin invite,
-set `ACCOUNTS` to the folder in `accounts_directory`, using normal Windows
-backslashes in CMD. JSON itself uses doubled backslashes.
+Copy the path from `python-path.txt` into `PYTHON`.
 
 ```bat
 set "PYTHON=C:\Path\To\Credit OS Python\Scripts\python.exe"
-set "ACCOUNTS=C:\Path\To\Credit Accounts"
 ```
 
 ## Update or return to the previous release
@@ -259,7 +252,8 @@ the same approved ZIP, digest and revision. In a new window, first repeat
 **Check the approved ZIP**.
 
 ```bat
-"%PYTHON%" -I -B "%UPDATER%" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"
+if not defined ARCHIVE echo Complete the approved ZIP check first.
+if defined ARCHIVE "%PYTHON%" -I -B "%UPDATER%" --home "%INSTALL%" apply "%ARCHIVE%" "%DIGEST%" "%REVISION%"
 ```
 
 To go back, activate the previous recorded release from its retained archive.
@@ -298,14 +292,16 @@ notepad "%INSTALL%\settings.json"
 
 Change `"copilot_preflight"` to `true` and save. Keep secrets in the
 launch environment. An existing Copilot token takes priority over the
-GitHub CLI sign-in.
+GitHub CLI sign-in. The `set` commands apply to this window. Repeat them
+before starting Credit OS from a new CMD window.
 
 Start Credit OS from that CMD window. Startup queries the seat's model and
 effort catalogue. Submit offers supported choices from the catalogue. As
 Admin, open **Account & settings** and look at **Copilot** under **Runtime
 diagnostics**. It shows **Not available** if the package did not load,
 **Not checked** when the check is off, and **Ready** or **Could not be
-verified** after a check. To turn the startup check off, set
+verified** after a check. The card does not test a live run.
+To turn the startup check off, set
 `"copilot_preflight"` back to `false` and restart.
 
 Live runs keep Copilot working folders in `.copilot-home` in the installation
