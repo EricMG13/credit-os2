@@ -13,6 +13,7 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
+from pathlib import Path
 from typing import Literal, NamedTuple
 from urllib.parse import unquote
 
@@ -21,6 +22,7 @@ from deploy_workflow.accounts import entitlements, screens
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.store import StoreError as AccountsError
 from deploy_workflow.accounts.watchlists import desk_fields, origin_cause, revision_token
+from deploy_workflow.credit_os.library_store import LibraryStoreError
 from deploy_workflow.iq import chat, holds, turn_prepare
 from deploy_workflow.iq.selections import (
     _OPTIONAL_CONTEXT,
@@ -33,6 +35,8 @@ from deploy_workflow.iq.selections import (
     _parse_choice,
     new_selection_ref,
 )
+from deploy_workflow.signal import issuers as signal_issuers
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import (
     AuthorityUnavailableError,
     read_authority,
@@ -50,6 +54,7 @@ from .coverage_engine.authz import AuthzDenied, Principal
 from .coverage_engine.query_engine import MAX_PAGE_LIMIT, QueryError, _field
 from .coverage_engine.service import CoverageService
 from .coverage_engine.snapshot_store import SnapshotExpired
+from .routes_coverage import _library_issuers
 
 ROUTES = (
     "/workspace-flags",
@@ -163,6 +168,7 @@ class Projection:
     def __init__(self, db: sqlite3.Connection, deps: iq_chat.Deps, account: Account) -> None:
         self.deps, self.account = deps, account
         self.actor = account.id
+        self.signal_root = deps.signal_root
         self.auth = read_authority(outside=(deps.tools.accounts, deps.tools.layout.root))
         lib = iq._library(deps.tools.layout)
         if lib.status != "ready":
@@ -386,9 +392,35 @@ def _has_private_grant(p: Projection, key: str) -> bool:
     )
 
 
+def _signal_room_destination(p: Projection, root: Path, raw: str) -> dict[str, str]:
+    try:
+        room_id = int(raw)
+    except ValueError:
+        raise SelectionError("not_found") from None
+    try:
+        with closing(signal_store.open_db(root, read_only=True)) as db:
+            room = signal_issuers.get(db, room_id)
+        # Match against the same admitted identities as /connected/signal-linked. Filtering
+        # candidates by actor before matching could turn an ambiguous link into a different one.
+        held = _library_issuers(p.deps.tools.layout)
+        linked_key = signal_issuers.link_key(room, held)
+    except (signal_store.Missing, OverflowError):
+        raise SelectionError("not_found") from None
+    except (signal_store.StoreError, LibraryStoreError, sqlite3.Error, OSError) as error:
+        _LOG.warning("IQ Signal destination unavailable (%s).", type(error).__name__)
+        raise SelectionError("not_found") from None
+    if linked_key is None or not _can_return_to_issuer(p, linked_key):
+        raise SelectionError("not_found")
+    return {"issuerKey": p.key(linked_key), "signalRoomId": str(room.id)}
+
+
 def _destination_check(p: Projection, route: str) -> dict[str, str] | None:
     if signal := _SIGNAL_ISSUER_RETURN.fullmatch(route):
-        key = p.key(unquote(signal[1]))
+        raw = unquote(signal[1])
+        root = p.signal_root
+        if raw.isdigit() and root is not None and (root / "signal" / "signal.db").is_file():
+            return _signal_room_destination(p, root, raw)
+        key = p.key(raw)
         if not _can_return_to_issuer(p, key):
             raise SelectionError("not_found")
         return {"issuerKey": key}

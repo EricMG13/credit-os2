@@ -15,6 +15,8 @@ from test_screens_v2_http import V2
 from deploy_workflow.accounts import entitlements, sessions, store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, holds, install
+from deploy_workflow.signal import issuers as signal_issuers
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.publications import DealEntitlementDto, UserFeatureGrantDto
 from proof import iq_seed
 from react_frontend import iq, iq_selections, routes_notes
@@ -25,6 +27,7 @@ _MISSING = {"error": "not_found"}
 _DRAFT = {"title": "N-5", "text": "Original", "issuer_id": "a"}
 _BODY = "ANS-1: operating cash flow improved."
 _SIGNAL = "/signal#/signal/live/issuer/xp"
+_SIGNAL_ROOM = "/signal#/signal/live/issuer/1"
 
 
 def _context(route, row="return-issuer"):
@@ -107,6 +110,76 @@ def test_private_surface_uses_current_destination_grant(wave, route, destination
     wave.grants()
     with _host(wave) as db, db:
         entitlements.revoke_entitlement(db, destination, wave.owner.id)
+    assert wave.post("/selections/return", ref, status=404) == NOT_FOUND
+
+
+def _seed_signal_room(wave, *, name="Signal Room", library_key=None):
+    with closing(signal_store.open_db(wave.root)) as db:
+        form = signal_issuers.Form(name, (), library_key=library_key)
+        assert signal_issuers.add_issuer(db, form, "Signal fixture") == 1
+
+
+@pytest.mark.parametrize("library_key", ("id:xp", None))
+def test_numeric_signal_room_round_trip(wave, library_key):
+    wave.start("base")
+    wave.flags(writes=True)
+    _seed_signal_room(wave, name="Example P", library_key=library_key)
+    context = _context(_SIGNAL_ROOM)
+    created = wave.post("/selections/create", _choose(wave, context))
+    ref = {"selectionRef": created["selectionRef"]}
+    assert wave.post("/selections/return", ref) == {
+        "returnView": context,
+        "viewLabel": "Signal",
+        "viewChanged": False,
+    }
+    assert wave.rows("SELECT COUNT(*) FROM messages") == [(0,)]
+
+
+@pytest.mark.parametrize("revocation", ("authority", "entitlement"))
+def test_numeric_signal_room_rechecks_private_destination(wave, revocation):
+    wave.start("base")
+    wave.flags(writes=True)
+    _seed_signal_room(wave, library_key="xq")
+    _grant(wave, "xq")
+    context = _context(_SIGNAL_ROOM)
+    private = wave.post("/selections/create", _choose(wave, context, "xq"))
+    public = wave.post("/selections/create", _choose(wave, context))
+    for created in (private, public):
+        ref = {"selectionRef": created["selectionRef"]}
+        assert wave.post("/selections/return", ref)["returnView"] == context
+    if revocation == "authority":
+        wave.grants("xq")
+    else:
+        with _host(wave) as db, db:
+            entitlements.revoke_entitlement(db, "xq", wave.owner.id)
+    for created in (private, public):
+        ref = {"selectionRef": created["selectionRef"]}
+        assert wave.post("/selections/return", ref, status=404) == NOT_FOUND
+    assert wave.post("/selections/create", _choose(wave, context), status=404) == NOT_FOUND
+
+
+@pytest.mark.parametrize("room_id", ("1", "999", "9223372036854775808", "%C2%B2"))
+def test_numeric_signal_room_without_link_is_refused(wave, room_id):
+    wave.start("base")
+    wave.flags(writes=True)
+    _seed_signal_room(wave)
+    context = _context(f"/signal#/signal/live/issuer/{room_id}")
+    assert wave.post("/selections/create", _choose(wave, context), status=404) == NOT_FOUND
+
+
+@pytest.mark.parametrize("new_key", (None, "id:xw"))
+def test_numeric_signal_room_return_refuses_changed_link(wave, new_key):
+    wave.start("base")
+    wave.flags(writes=True)
+    _seed_signal_room(wave, name="Example P")
+    context = _context(_SIGNAL_ROOM)
+    created = wave.post("/selections/create", _choose(wave, context))
+    with closing(signal_store.open_db(wave.root)) as db:
+        if new_key is None:
+            signal_issuers.unlink(db, 1)
+        else:
+            signal_issuers.set_library_key(db, 1, new_key)
+    ref = {"selectionRef": created["selectionRef"]}
     assert wave.post("/selections/return", ref, status=404) == NOT_FOUND
 
 
