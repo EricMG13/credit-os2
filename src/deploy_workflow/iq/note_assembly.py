@@ -5,17 +5,16 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Literal, NamedTuple, TypedDict, cast
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import utc_text, write_transaction
-from deploy_workflow.iq import chat, holds, notes, store, thesis, workbench_schema
-from deploy_workflow.storage_core.external_authority import (
-    AuthorityUnavailableError,
-    read_authority,
-)
+from deploy_workflow.iq import chat, holds, inputs, notes, store, thesis, workbench_schema
+from deploy_workflow.storage_core.external_authority import Authority, read_authority
 from deploy_workflow.storage_core.publications import MnpiLabel, ResearchNoteDto
 
 type Kind = Literal["start_bound", "keep_new", "keep_append"]
@@ -65,6 +64,8 @@ class BoundNote:
     title: str = "Untitled note"
     issuer_id: str | None = None
     session_id: str | None = None
+    text: str = ""
+    mnpi_label: MnpiLabel = "private"
 
 
 @dataclass(frozen=True)
@@ -74,14 +75,18 @@ class KeepAnswer:
     note_id: int | None = None
     expected_rev: int | None = None
     body: str | None = None
+    title: str = "Research note"
+    issuer_id: str | None = None
+    mnpi_label: MnpiLabel = "private"
 
 
 @dataclass(frozen=True)
 class AccessPolicy:
     """Optional host checks can further narrow issuer access and the note audience."""
 
-    check_access: Callable[[int, str], bool] | None = None
-    target_readers_can_read: Callable[[int, frozenset[str]], bool] | None = None
+    admitted_runs: Callable[[], tuple[inputs.RunRef, ...]] | None = None
+    authority_outside: tuple[Path, ...] = ()
+    target_readers_can_read: Callable[[int, frozenset[str], Authority], bool] | None = None
 
 
 _DEFAULT_POLICY = AccessPolicy()
@@ -101,6 +106,19 @@ class _Edition(NamedTuple):
     issuers: tuple[str, ...]
 
 
+class _Draft(NamedTuple):
+    title: str
+    text: str
+    issuers: tuple[str, ...]
+    label: MnpiLabel
+
+
+class _Source(NamedTuple):
+    body: str
+    label: MnpiLabel
+    pins: tuple[chat.Pin, ...]
+
+
 def read_binding(iq_db: sqlite3.Connection, note_id: int) -> str | None:
     """Read a binding, including on a store opened before v6."""
     if not workbench_schema.has_table(iq_db, "note_bindings"):
@@ -111,8 +129,10 @@ def read_binding(iq_db: sqlite3.Connection, note_id: int) -> str | None:
     return str(row[0]) if row is not None else None
 
 
-def read_entries(iq_db: sqlite3.Connection, note_id: int) -> list[dict[str, object]]:
-    """Read kept passages in append order across thesis versions."""
+def read_entries(
+    iq_db: sqlite3.Connection, note_id: int, *, retained_text: str | None = None
+) -> list[dict[str, object]]:
+    """Read kept passages in append order, optionally limited to the edition text."""
     cursor = iq_db.cursor()
     cursor.row_factory = sqlite3.Row
     rows = cursor.execute(
@@ -120,7 +140,7 @@ def read_entries(iq_db: sqlite3.Connection, note_id: int) -> list[dict[str, obje
         "verification_state, body, created_at FROM note_entries WHERE note_id=? ORDER BY id",
         (note_id,),
     )
-    return [dict(row) for row in rows]
+    return [dict(row) for row in rows if retained_text is None or row["body"] in retained_text]
 
 
 def _edition(db: sqlite3.Connection, note_id: int, actor_id: int) -> _Edition:
@@ -204,6 +224,16 @@ def _valid_text(text: str, *, field: Literal["title", "text"]) -> None:
         raise InvalidRequest from None
 
 
+def _draft_issuer(issuer_id: str | None) -> str | None:
+    if issuer_id is None:
+        return None
+    _valid_text(issuer_id, field="title")
+    issuer = entitlements.canonical_issuer_id(issuer_id)
+    if issuer is None:
+        raise InvalidRequest
+    return issuer
+
+
 def _append_version(
     db: sqlite3.Connection, idea: thesis.Idea, text: str, issuers: tuple[str, ...]
 ) -> None:
@@ -219,12 +249,10 @@ def _append_version(
     )
 
 
-def _create_draft(
-    db: sqlite3.Connection, op: Operation, title: str, text: str, issuers: tuple[str, ...]
-) -> int:
+def _create_draft(db: sqlite3.Connection, op: Operation, draft: _Draft) -> int:
     stamp = utc_text(op.now)
     topics = []
-    for issuer in issuers:
+    for issuer in draft.issuers:
         key = "id:" + issuer
         topic = store._topic_for(db, key, "issuer") or store._make_topic(db, key)
         topics.append(topic.id)
@@ -232,15 +260,15 @@ def _create_draft(
     row = db.execute(
         "INSERT INTO ideas (owner_id, title, topic_ids, state, rev, created_at, updated_at) "
         "VALUES (?, ?, ?, 'draft', 1, ?, ?) RETURNING id",
-        (op.actor_id, title, json.dumps(topic_ids), stamp, stamp),
+        (op.actor_id, draft.title, json.dumps(topic_ids), stamp, stamp),
     ).fetchone()
-    idea = thesis.Idea(row[0], op.actor_id, title, topic_ids, "draft", 1, stamp, stamp)
+    idea = thesis.Idea(row[0], op.actor_id, draft.title, topic_ids, "draft", 1, stamp, stamp)
     db.execute(
         "INSERT INTO research_notes (idea_id, note_kind, owner_id, status, mnpi_label, "
-        "created_at, updated_at) VALUES (?, 'note', ?, 'draft', 'private', ?, ?)",
-        (idea.id, op.actor_id, stamp, stamp),
+        "created_at, updated_at) VALUES (?, 'note', ?, 'draft', ?, ?, ?)",
+        (idea.id, op.actor_id, draft.label, stamp, stamp),
     )
-    _append_version(db, idea, text, issuers)
+    _append_version(db, idea, draft.text, draft.issuers)
     return idea.id
 
 
@@ -268,7 +296,6 @@ def _bind(db: sqlite3.Connection, op: Operation, note_id: int, sid: str) -> None
         "INSERT INTO note_bindings VALUES (?, ?, ?, ?)",
         (note_id, sid, op.actor_id, utc_text(op.now)),
     )
-    chat.raise_label(db, sid, now=op.now)
 
 
 def start_bound_note(
@@ -276,16 +303,19 @@ def start_bound_note(
 ) -> tuple[bool, Receipt]:
     """Create or bind a Luna conversation and return the durable draft receipt."""
     _valid_text(request.title, field="title")
-    issuer = None
-    if request.issuer_id is not None:
-        _valid_text(request.issuer_id, field="title")
-        issuer = entitlements.canonical_issuer_id(request.issuer_id)
-        if issuer is None:
-            raise InvalidRequest
-    digest = _digest(
-        "start_bound",
-        {"title": request.title, "issuer_id": issuer, "session_id": request.session_id},
-    )
+    if request.text:
+        _valid_text(request.text, field="text")
+    issuer = _draft_issuer(request.issuer_id)
+    fields: dict[str, object] = {
+        "title": request.title,
+        "issuer_id": issuer,
+        "session_id": request.session_id,
+    }
+    if request.text:
+        fields["text"] = request.text
+    if request.mnpi_label != "private":
+        fields["mnpi_label"] = request.mnpi_label
+    digest = _digest("start_bound", fields)
     with write_transaction(iq_db):
         if (receipt := _replay(iq_db, op, digest)) is not None:
             return True, receipt
@@ -295,91 +325,172 @@ def start_bound_note(
                 op.actor_id,
                 holds.DEFAULT_MODEL,
                 context_bytes=request.context_bytes,
-                label="private",
+                label=request.mnpi_label,
                 now=op.now,
             )
         else:
             session = _owned_session(iq_db, request.session_id, op.actor_id)
             if session.model != holds.DEFAULT_MODEL or session.state != "open":
                 raise InvalidRequest
-        note_id = _create_draft(iq_db, op, request.title, "", (issuer,) if issuer else ())
+        if session.label == "private" and request.mnpi_label == "public":
+            raise AudienceRestriction
+        draft = _Draft(request.title, request.text, (issuer,) if issuer else (), request.mnpi_label)
+        note_id = _create_draft(iq_db, op, draft)
         _bind(iq_db, op, note_id, session.id)
+        if draft.label == "private":
+            chat.raise_label(iq_db, session.id, now=op.now)
         edition = _edition(iq_db, note_id, op.actor_id)
         return False, _record(iq_db, op, "start_bound", digest, edition)
 
 
 def _private_issuers(
-    host_db: sqlite3.Connection, op: Operation, pins: tuple[chat.Pin, ...], policy: AccessPolicy
+    host_db: sqlite3.Connection,
+    op: Operation,
+    pins: tuple[chat.Pin, ...],
+    policy: AccessPolicy,
+    *,
+    note_id: int | None = None,
 ) -> frozenset[str]:
-    keys = {pin.key for pin in pins if pin.label != "public"}
-    if not keys:
+    if not pins:
         return frozenset()
-    try:
-        authority = read_authority(clock=lambda: op.now)
-    except AuthorityUnavailableError:
-        raise NotFound from None
+    admitted = None
+    if policy.admitted_runs is not None and any(pin.run and pin.digest for pin in pins):
+        admitted = {
+            (key, run.folder, run.digest)
+            for key, group in inputs.issuers(policy.admitted_runs()).items()
+            for run in group.runs
+        }
+    clock = None if policy.authority_outside else lambda: op.now
+    authority = read_authority(clock=clock, outside=policy.authority_outside)
     issuers: set[str] = set()
-    for key in keys:
-        issuer = entitlements.canonical_issuer_id(key)
+    for pin in pins:
+        issuer = entitlements.canonical_issuer_id(pin.key)
         if (
             issuer is None
             or (op.actor_id, issuer) in authority.revoked_grants
             or entitlements.get_entitlement_for_issuer(host_db, issuer, op.actor_id) is None
-            or (policy.check_access is not None and not policy.check_access(op.actor_id, issuer))
+        ):
+            raise NotFound
+        if (
+            pin.run
+            and pin.digest
+            and admitted is not None
+            and (f"id:{issuer}", pin.run, pin.digest) not in admitted
         ):
             raise NotFound
         issuers.add(issuer)
-    return frozenset(issuers)
+    scope = frozenset(issuers)
+    readers = policy.target_readers_can_read
+    if note_id is not None and readers is not None and not readers(note_id, scope, authority):
+        raise AudienceRestriction
+    return scope
 
 
-def _source(
-    db: sqlite3.Connection,
-    host_db: sqlite3.Connection,
-    op: Operation,
-    request: KeepAnswer,
-    policy: AccessPolicy,
-) -> tuple[str, MnpiLabel, frozenset[str]]:
-    session = _owned_session(db, request.source_session_id, op.actor_id)
-    row = db.execute(
-        "SELECT body FROM messages WHERE id=? AND session_id=? AND role='assistant' "
+def _answer_row(db: sqlite3.Connection, sid: str, mid: int) -> sqlite3.Row:
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    row: sqlite3.Row | None = cursor.execute(
+        "SELECT body, seq FROM messages WHERE id=? AND session_id=? AND role='assistant' "
         "AND kind='turn' AND state='complete'",
-        (request.source_message_id, session.id),
+        (mid, sid),
     ).fetchone()
     if row is None:
         raise NotFound
-    issuers = _private_issuers(host_db, op, chat.ancestor_pins(db, session.id), policy)
-    answer = str(row[0])
-    body = answer if request.body is None else request.body
+    return row
+
+
+def _source_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[chat.Pin, ...]:
+    # A fork inherits up to its exclusive SDK event. A continuation carries
+    # parent context only when it has an opening summary.
+    rows = db.execute(
+        """WITH RECURSIVE context(sid, max_seq, before_at, before_mid) AS (
+            SELECT ?, ?, NULL, NULL
+            UNION
+            SELECT s.source_id, (
+                SELECT MIN(m.seq) - 1 FROM fork_message_events e
+                JOIN messages m ON m.id=e.message_id
+                WHERE e.sdk_event_id=f.boundary_event_id AND m.session_id=s.source_id
+            ), s.created_at, o.id
+            FROM context c JOIN sessions s ON s.id=c.sid
+            LEFT JOIN forks f ON f.target_session_id=s.id
+            LEFT JOIN messages o ON o.session_id=s.id AND o.kind='opening'
+            WHERE s.source_id IS NOT NULL AND (f.state='ready' OR o.id IS NOT NULL)
+        )
+        SELECT m.pins FROM messages m JOIN context c ON m.session_id=c.sid
+        WHERE m.id<=? AND m.pins<>'[]' AND (c.max_seq IS NULL OR m.seq<=c.max_seq)
+          AND (c.before_at IS NULL OR m.created_at<=c.before_at)
+          AND (c.before_mid IS NULL OR m.id<c.before_mid)""",
+        (sid, seq, mid),
+    )
+    return tuple(
+        chat.Pin(**({"run": "", "digest": ""} | pin))
+        for row in rows
+        for pin in json.loads(row[0])
+        if pin["label"] != "public"
+    )
+
+
+def _source(db: sqlite3.Connection, op: Operation, request: KeepAnswer) -> _Source:
+    sid, mid = request.source_session_id, request.source_message_id
+    session = _owned_session(db, sid, op.actor_id)
+    row = _answer_row(db, sid, mid)
+    pins = _source_pins(db, sid, mid, row["seq"])
+    label: MnpiLabel = "private" if session.label == "private" or pins else "public"
+    return _Source(str(row["body"]), label, pins)
+
+
+def _passage(answer: str, requested: str | None) -> str:
+    body = answer if requested is None else requested
     _valid_text(body, field="text")
     if body not in answer:
         raise InvalidRequest
-    label: MnpiLabel = "private" if session.label == "private" or issuers else "public"
-    return body, label, issuers
+    return body
 
 
-def _append(
+def _receipt_pins(db: sqlite3.Connection, op: Operation, receipt: Receipt) -> tuple[chat.Pin, ...]:
+    entries = cast(list[dict[str, object]], receipt["note"]["entries"])
+    sources = {
+        (cast(str, entry["source_session_id"]), cast(int, entry["source_message_id"]))
+        for entry in entries
+    }
+    pins: set[chat.Pin] = set()
+    for sid, mid in sources:
+        _owned_session(db, sid, op.actor_id)
+        pins.update(_source_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"]))
+    return tuple(pins)
+
+
+def _check_append_scope(
     db: sqlite3.Connection,
-    op: Operation,
     edition: _Edition,
-    source: tuple[str, MnpiLabel, frozenset[str]],
-    policy: AccessPolicy,
+    source_session: str,
+    issuers: frozenset[str],
 ) -> None:
-    idea, note = edition.idea, edition.note
-    body, label, issuers = source
     scope = {entitlements.canonical_issuer_id(key) for key in edition.issuers}
-    readers = policy.target_readers_can_read
-    if label == "private" and (
-        note.mnpi_label == "public"
+    if (
+        edition.note.mnpi_label == "public"
         or not issuers <= scope
-        or (readers is not None and not readers(idea.id, issuers))
+        or (not issuers and (scope or read_binding(db, edition.idea.id) != source_session))
     ):
         raise AudienceRestriction
+
+
+def _require_draft(edition: _Edition, expected_rev: int | None) -> None:
+    if (
+        expected_rev != edition.idea.rev
+        or edition.note.status != "draft"
+        or edition.idea.state != "draft"
+    ):
+        raise RevisionConflict(edition.idea.rev, edition.text)
+
+
+def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, body: str) -> None:
     text = edition.text + "\n\n" + body if edition.text else body
     _valid_text(text, field="text")
-    updated = thesis._update(db, idea, op.now)
+    updated = thesis._update(db, edition.idea, op.now)
     _append_version(db, updated, text, edition.issuers)
     db.execute(
-        "UPDATE research_notes SET updated_at=? WHERE idea_id=?", (updated.updated_at, idea.id)
+        "UPDATE research_notes SET updated_at=? WHERE idea_id=?", (updated.updated_at, updated.id)
     )
 
 
@@ -398,30 +509,72 @@ def keep_answer(
         and not (thesis._positive_id(request.note_id) and thesis._positive_id(request.expected_rev))
     ):
         raise InvalidRequest
-    digest = _digest(kind, asdict(request))
-    with write_transaction(iq_db):
+    digest = _keep_digest(kind, request)
+    # Acquire locks IQ then host. Take the host lock after inserting the receipt
+    # and retain it until the IQ commit has made the draft and receipt durable.
+    with ExitStack() as locks, write_transaction(iq_db):
         if (receipt := _replay(iq_db, op, digest)) is not None:
+            pins = _receipt_pins(iq_db, op, receipt)
+            if pins:
+                locks.enter_context(write_transaction(host_db))
+                _private_issuers(host_db, op, pins, policy)
             return True, receipt
-        source = _source(iq_db, host_db, op, request, policy)
-        body, label, issuers = source
+        source = _source(iq_db, op, request)
+        issuers = _private_issuers(host_db, op, source.pins, policy)
+        source = source._replace(body=_passage(source.body, request.body))
         if request.note_id is None:
-            note_id = _create_draft(iq_db, op, "Research note", body, tuple(sorted(issuers)))
+            note_id = _keep_new(iq_db, op, request, source, issuers)
         else:
             note_id = request.note_id
             target = _edition(iq_db, note_id, op.actor_id)
-            if (
-                request.expected_rev != target.idea.rev
-                or target.note.status != "draft"
-                or target.idea.state != "draft"
-            ):
-                raise RevisionConflict(target.idea.rev, target.text)
-            _append(iq_db, op, target, source, policy)
+            _require_draft(target, request.expected_rev)
+            if source.label == "private":
+                _check_append_scope(iq_db, target, request.source_session_id, issuers)
+            _append(iq_db, op, target, source.body)
         edition = _edition(iq_db, note_id, op.actor_id)
-        origin = (request.source_session_id, request.source_message_id, label)
-        iq_db.execute(
-            "INSERT INTO note_entries (note_id, version_id, author_id, source_session_id, "
-            "source_message_id, source_label, verification_state, body, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
-            (note_id, edition.version_id, op.actor_id, *origin, body, utc_text(op.now)),
-        )
-        return False, _record(iq_db, op, kind, digest, edition)
+        _record_entry(iq_db, op, request, edition, source)
+        receipt = _record(iq_db, op, kind, digest, edition)
+        if source.pins:
+            locks.enter_context(write_transaction(host_db))
+            _private_issuers(host_db, op, source.pins, policy, note_id=note_id)
+        return False, receipt
+
+
+def _keep_digest(kind: Kind, request: KeepAnswer) -> str:
+    fields = asdict(request)
+    # Keep the request identity of receipts created before these options existed.
+    for key, default in (
+        ("title", "Research note"),
+        ("issuer_id", None),
+        ("mnpi_label", "private"),
+    ):
+        if fields[key] == default:
+            del fields[key]
+    return _digest(kind, fields)
+
+
+def _keep_new(
+    db: sqlite3.Connection,
+    op: Operation,
+    request: KeepAnswer,
+    source: _Source,
+    issuers: frozenset[str],
+) -> int:
+    _valid_text(request.title, field="title")
+    issuer = _draft_issuer(request.issuer_id)
+    if source.label == "private" and (request.mnpi_label == "public" or (issuer and not issuers)):
+        raise AudienceRestriction
+    scope = tuple(sorted(issuers | {issuer})) if issuer else tuple(sorted(issuers))
+    return _create_draft(db, op, _Draft(request.title, source.body, scope, request.mnpi_label))
+
+
+def _record_entry(
+    db: sqlite3.Connection, op: Operation, request: KeepAnswer, edition: _Edition, source: _Source
+) -> None:
+    origin = (request.source_session_id, request.source_message_id, source.label)
+    db.execute(
+        "INSERT INTO note_entries (note_id, version_id, author_id, source_session_id, "
+        "source_message_id, source_label, verification_state, body, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+        (edition.idea.id, edition.version_id, op.actor_id, *origin, source.body, utc_text(op.now)),
+    )

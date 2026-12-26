@@ -37,6 +37,7 @@ from deploy_workflow.iq import (
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.storage_core.external_authority import (
+    Authority,
     AuthorityUnavailableError,
     read_authority,
 )
@@ -117,14 +118,15 @@ class _Edition(NamedTuple):
     idea: thesis.Idea
     version: thesis.ThesisVersion
 
-    def dto(self, iq_db: sqlite3.Connection) -> dict[str, object]:
+    def dto(self, iq_db: sqlite3.Connection, *, actor_id: int) -> dict[str, object]:
         note, issuers = self.note, self.version.issuers
         key = note.snapshot_revision_id
+        owner = note.owner_id == actor_id
         return {
             "id": note.idea_id,
             "issuer_id": _issuer_id(issuers[0]) if len(issuers) == 1 else None,
             "author_id": note.owner_id,
-            "session_id": note_assembly.read_binding(iq_db, note.idea_id),
+            "session_id": note_assembly.read_binding(iq_db, note.idea_id) if owner else None,
             "rev": self.idea.rev,
             "status": note.status,
             "title": self.idea.title,
@@ -134,8 +136,12 @@ class _Edition(NamedTuple):
             "snapshot_revision_id": _path_id(key) if key is not None else None,
             "snapshot_html_sha256": note.snapshot_html_sha256,
             "entries": (
-                note_assembly.read_entries(iq_db, note.idea_id)
-                if workbench_schema.has_table(iq_db, "note_entries")
+                note_assembly.read_entries(
+                    iq_db,
+                    note.idea_id,
+                    retained_text=None if note.status == "draft" else self.version.text,
+                )
+                if owner and workbench_schema.has_table(iq_db, "note_entries")
                 else []
             ),
         }
@@ -220,7 +226,10 @@ def _can_read(edition: _Edition, db: sqlite3.Connection, actor: int) -> bool:
         return False
     if edition.note.mnpi_label == "public":
         return True
-    issuers = edition.version.issuers
+    return _has_scope_grants(db, actor, edition.version.issuers)
+
+
+def _has_scope_grants(db: sqlite3.Connection, actor: int, issuers: tuple[str, ...]) -> bool:
     for key in issuers:
         canonical = entitlements.canonical_issuer_id(key)
         if canonical is None:
@@ -244,7 +253,7 @@ def handle_notes_list_get(
             if issuer is not None and issuer not in map(_issuer_id, edition.version.issuers):
                 continue
             if _can_read(edition, stores.host, actor.id):
-                visible.append(edition.dto(stores.iq))
+                visible.append(edition.dto(stores.iq, actor_id=actor.id))
         except (thesis.Forbidden, thesis.NoVersion, ValueError) as error:
             _LOG.warning("Skipping invalid Research Note (%s).", type(error).__name__)
     return 200, {"notes": visible}
@@ -255,7 +264,7 @@ def handle_note_get(principal: Account | None, note_id: int, *, stores: NoteStor
     edition = _read_edition(stores.iq, _id(note_id))
     if not _can_read(edition, stores.host, actor.id):
         raise refuse(404, "not_found")
-    return 200, edition.dto(stores.iq)
+    return 200, edition.dto(stores.iq, actor_id=actor.id)
 
 
 def _snapshot_link(
@@ -353,7 +362,7 @@ def handle_notes_create_post(
             (label, predecessor, link_id, digest, note_id),
         )
         _append_version(stores.iq, thesis.idea(stores.iq, note_id), text, issuers)
-        return 201, _read_edition(stores.iq, note_id).dto(stores.iq)
+        return 201, _read_edition(stores.iq, note_id).dto(stores.iq, actor_id=actor.id)
 
 
 def _revision_conflict(rev: int, text: str) -> Reply:
@@ -395,7 +404,7 @@ def handle_note_patch(
         stores.iq.execute(
             "UPDATE research_notes SET updated_at = ? WHERE idea_id = ?", (idea.updated_at, note_id)
         )
-        return 200, _read_edition(stores.iq, note_id).dto(stores.iq)
+        return 200, _read_edition(stores.iq, note_id).dto(stores.iq, actor_id=actor.id)
 
 
 class PublicationPolicy(NamedTuple):
@@ -463,7 +472,7 @@ def handle_note_publish_post(
         return 422, {"error": reason}
     if not _project_publication(stores, published):
         return 409, {"error": "revision_conflict"}
-    return 200, published.dto(stores.iq)
+    return 200, published.dto(stores.iq, actor_id=actor.id)
 
 
 def _project_publication(stores: NoteStores, edition: _Edition) -> bool:
@@ -492,7 +501,7 @@ def handle_note_withdraw_post(
         if _id(payload.get("rev")) != edition.idea.rev or edition.note.status != "published":
             raise refuse(409, "revision_conflict")
         notes._set_status(stores.iq, note_id, "withdrawn", utc_text(iq_routes._now()))
-        return 200, _read_edition(stores.iq, note_id).dto(stores.iq)
+        return 200, _read_edition(stores.iq, note_id).dto(stores.iq, actor_id=actor.id)
 
 
 def _evidence_run(db: sqlite3.Connection, ref: RunRef | None) -> evidence.EvidenceRun | None:
@@ -593,10 +602,15 @@ def _assembly_operation(actor: Account, payload: Mapping[str, object]) -> note_a
     )
 
 
+def _assembly_label(payload: Mapping[str, object]) -> MnpiLabel:
+    label = payload.get("mnpi_label")
+    return "private" if label is None else _label(label)
+
+
 def handle_notes_bound_post(
     actor: Account, stores: NoteStores, deps: iq_chat.Deps, payload: Mapping[str, object]
 ) -> Result:
-    if payload.keys() - {"operation_id", "title", "issuer_id", "session_id"}:
+    if payload.keys() - {"operation_id", "title", "issuer_id", "session_id", "text", "mnpi_label"}:
         raise note_assembly.InvalidRequest
     session_id = payload.get("session_id")
     request = note_assembly.BoundNote(
@@ -604,6 +618,8 @@ def handle_notes_bound_post(
         title=_assembly_text(payload.get("title", "Untitled note")),
         issuer_id=_optional_text(payload.get("issuer_id")),
         session_id=_assembly_text(session_id) if session_id is not None else None,
+        text=_assembly_text(payload.get("text", "")),
+        mnpi_label=_assembly_label(payload),
     )
     replayed, receipt = note_assembly.start_bound_note(
         stores.iq, _assembly_operation(actor, payload), request
@@ -611,15 +627,21 @@ def handle_notes_bound_post(
     return (200 if replayed else 201), dict(receipt)
 
 
-def _keep_access(
-    host: sqlite3.Connection, deps: iq_routes.Deps, actor_id: int, issuer: str
+def _keep_readers(
+    stores: NoteStores, note_id: int, issuers: frozenset[str], authority: Authority
 ) -> bool:
-    try:
-        authority = read_authority(outside=(deps.accounts, deps.layout.root))
-    except AuthorityUnavailableError:
-        return False
-    grant = entitlements.get_entitlement_for_issuer(host, issuer, actor_id)
-    return grant is not None and (actor_id, issuer) not in authority.revoked_grants
+    edition = _read_edition(stores.iq, note_id)
+    # The scope-subset check already implies grants for eligible readers. A
+    # revocation outside host.db can still narrow their source access.
+    return not any(
+        reader != edition.note.owner_id
+        and issuer in issuers
+        and _has_scope_grants(stores.host, reader, edition.version.issuers)
+        for reader, issuer in authority.revoked_grants
+    )
+
+
+_KEEP_DRAFT_FIELDS = {"title", "issuer_id", "mnpi_label"}
 
 
 def handle_notes_keep_post(
@@ -638,7 +660,7 @@ def handle_notes_keep_post(
         "body",
         "text",
     }
-    if payload.keys() - fields:
+    if payload.keys() - (fields | _KEEP_DRAFT_FIELDS):
         raise note_assembly.InvalidRequest
     supplied = payload.get("target_note_id")
     if supplied is not None:
@@ -650,6 +672,8 @@ def handle_notes_keep_post(
         target = notes._note(stores.iq, target_note_id)
         if target is None or target.owner_id != actor.id:
             raise note_assembly.NotFound
+        if payload.keys() & _KEEP_DRAFT_FIELDS:
+            raise note_assembly.InvalidRequest
     if "body" in payload and "text" in payload:
         raise note_assembly.InvalidRequest
     expected, body = payload.get("expected_rev"), payload.get("body", payload.get("text"))
@@ -659,8 +683,16 @@ def handle_notes_keep_post(
         target_note_id,
         _id(expected) if expected is not None else None,
         _assembly_text(body) if body is not None else None,
+        title=_assembly_text(payload.get("title", "Research note")),
+        issuer_id=_optional_text(payload.get("issuer_id")),
+        mnpi_label=_assembly_label(payload),
     )
-    policy = note_assembly.AccessPolicy(check_access=partial(_keep_access, stores.host, deps))
+    outside = (deps.accounts, deps.layout.root)
+    policy = note_assembly.AccessPolicy(
+        admitted_runs=lambda: iq_routes._library(deps.layout).runs,
+        authority_outside=outside,
+        target_readers_can_read=partial(_keep_readers, stores),
+    )
     replayed, receipt = note_assembly.keep_answer(
         stores.iq, stores.host, _assembly_operation(actor, payload), request, policy=policy
     )
@@ -680,8 +712,10 @@ def _assembly_route(
     _require_grant(actor, stores.host)
     if not iq_selections.note_writes_enabled(stores.host):
         raise refuse(409, "library_unavailable")
-    payload = _payload(handler)
+    assert isinstance(routes.iq, iq_routes.Deps)
     try:
+        read_authority(outside=(routes.iq.accounts, routes.iq.layout.root))
+        payload = _payload(handler)
         if path == _BOUND:
             if not isinstance(routes.iq_chat, iq_chat.Deps):
                 raise refuse(409, "iq_unavailable")
@@ -689,8 +723,9 @@ def _assembly_route(
         note_id = _path_id(note_path[1]) if note_path is not None else None
         if note_path is not None and note_id is None:
             raise refuse(404, "not_found")
-        assert isinstance(routes.iq, iq_routes.Deps)
         return handle_notes_keep_post(actor, stores, routes.iq, payload, note_id)
+    except AuthorityUnavailableError:
+        raise refuse(409, "library_unavailable") from None
     except note_assembly.RevisionConflict as error:
         raise _revision_conflict(error.current_rev, error.current_text) from None
     except tuple(_ASSEMBLY_ERRORS) as error:

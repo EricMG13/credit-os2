@@ -80,6 +80,7 @@ _SIGNAL_RETURN = re.compile(
     r"(?:issuer|topic|digest)/[A-Za-z0-9._%-]+|"
     r"group/[A-Za-z0-9._%-]+(?:/thread/[A-Za-z0-9._%-]+)?))?"
 )
+_SIGNAL_ISSUER_RETURN = re.compile(r"/signal/?#/signal/[^/]+/issuer/([^/]+)")
 _REPORT_RETURN = re.compile(
     r"/report/([A-Za-z0-9_.%+-]+)/?(?:#(?:overview|changes|forecast|evidence|deliverables|"
     r"modules(?:/([A-Za-z0-9._%-]+))?))?"
@@ -375,9 +376,30 @@ def _view_revision(view: object) -> str:
 def _can_return_to_issuer(p: Projection, issuer_id: str) -> bool:
     issuer = p.issuers.get(p.key(issuer_id))
     return issuer is not None and (
-        any(run.label == "public" for run in issuer.runs)
-        or entitlements.get_entitlement_for_issuer(p.store.db, issuer_id, p.actor) is not None
+        any(run.label == "public" for run in issuer.runs) or _has_private_grant(p, issuer.key)
     )
+
+
+def _has_private_grant(p: Projection, key: str) -> bool:
+    return key.startswith("id:") and (
+        entitlements.get_entitlement_for_issuer(p.store.db, key, p.actor) is not None
+    )
+
+
+def _destination_check(p: Projection, route: str) -> dict[str, str] | None:
+    if signal := _SIGNAL_ISSUER_RETURN.fullmatch(route):
+        key = p.key(unquote(signal[1]))
+        if not _can_return_to_issuer(p, key):
+            raise SelectionError("not_found")
+        return {"issuerKey": key}
+    if report := _REPORT_RETURN.fullmatch(route):
+        folder = unquote(report[1])
+        for key, issuer in p.issuers.items():
+            for run in issuer.runs:
+                if run.folder == folder and (run.label == "public" or _has_private_grant(p, key)):
+                    return {"issuerKey": key, "folder": folder, "label": run.label}
+        raise SelectionError("not_found")
+    return None
 
 
 def _current_view(
@@ -388,7 +410,13 @@ def _current_view(
         return saved["view"], None
     if original.get("kind") == "surface":
         allowed = all(_can_return_to_issuer(p, issuer) for issuer in original["issuerIds"])
-        return saved["view"], original if allowed else None
+        if not allowed:
+            return saved["view"], None
+        try:
+            destination = _destination_check(p, original["originatingRoute"])
+        except SelectionError:
+            return saved["view"], None
+        return saved["view"], original if original.get("destinationCheck") == destination else None
     if "listId" in original:
         _view_list(p, original["listId"])
     current, _ = _saved_view(p, views, original["screenId"])
@@ -415,7 +443,7 @@ def _safe_segment(raw: str, *, folder: bool = False) -> bool:
         value = unquote(raw, errors="strict")
     except UnicodeDecodeError:
         return False
-    punctuation = "_. -" if folder else "_.-%"
+    punctuation = "_. -+" if folder else "_.-"
     return value not in (".", "..") and all(char.isalnum() or char in punctuation for char in value)
 
 
@@ -523,6 +551,7 @@ def _chooser_source(
         original = _surface_return_projection(position) | {
             "kind": "surface",
             "issuerIds": issuers,
+            "destinationCheck": _destination_check(p, route),
             "viewLabel": "Signal" if route.startswith("/signal") else "Report",
         }
 

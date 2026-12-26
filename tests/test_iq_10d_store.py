@@ -230,7 +230,7 @@ def test_private_answers_cannot_widen_the_audience(stores, label, issuer, run):
     _grant(host, issuer)
     _grant(host, "xp", READER)
     policy = (
-        AccessPolicy(target_readers_can_read=lambda _note, _issuers: False)
+        AccessPolicy(target_readers_can_read=lambda _note, _issuers, _authority: False)
         if (label, issuer) == ("private", "xp")
         else AccessPolicy()
     )

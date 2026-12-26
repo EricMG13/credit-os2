@@ -1,20 +1,23 @@
 """Wave 2 lifecycle examples through the production connected HTTP handler."""
 
+import json
 import re
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import test_iq_10b_e2e_controls
 from test_iq_10b_e2e_controls import NOT_FOUND, NOW, complete
+from test_p4_01c_notes_evidence_routes import _POLICY
 from test_screens_v2_http import V2
 
 from deploy_workflow.accounts import entitlements, sessions, store
-from deploy_workflow.iq import chat, holds
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import chat, holds, install
 from deploy_workflow.storage_core.publications import DealEntitlementDto, UserFeatureGrantDto
 from proof import iq_seed
-from react_frontend import iq_selections
+from react_frontend import iq, iq_selections, routes_notes
 
 wave = test_iq_10b_e2e_controls.wave
 
@@ -48,9 +51,9 @@ def _choose(wave, context, issuer="xp"):
     "route",
     (
         _SIGNAL,
-        "/report/Example_P_2026#overview",
-        "/report/Example_P_2026#modules/cp-3",
-        "/report/Example%20P#overview",
+        "/report/P1#overview",
+        "/report/P1#modules/cp-3",
+        "/report/%50%31#overview",
     ),
 )
 def test_surface_return_round_trip(wave, route):
@@ -79,19 +82,42 @@ def test_surface_return_round_trip(wave, route):
     assert not wave.arrivals
 
 
-def test_private_surface_uses_current_issuer_grant(wave):
+@pytest.mark.parametrize(
+    "route, destination, selected",
+    (
+        ("/signal#/signal/live/issuer/xq", "xq", "xq"),
+        ("/report/M2#overview", "xm", "xm"),
+        ("/signal#/signal/live/issuer/xq", "xq", "xp"),
+        ("/report/Q1#modules/cp-3", "xq", "xp"),
+    ),
+)
+def test_private_surface_uses_current_destination_grant(wave, route, destination, selected):
+    wave.start("mixed")
+    wave.flags(writes=True)
+    context = _context(route)
+    assert (
+        wave.post("/selections/create", _choose(wave, context, selected), status=404) == NOT_FOUND
+    )
+    _grant(wave, destination)
+    created = wave.post("/selections/create", _choose(wave, context, selected))
+    ref = {"selectionRef": created["selectionRef"]}
+    assert wave.post("/selections/return", ref)["returnView"] == context
+    wave.grants(destination)
+    assert wave.post("/selections/return", ref, status=404) == NOT_FOUND
+    wave.grants()
+    with _host(wave) as db, db:
+        entitlements.revoke_entitlement(db, destination, wave.owner.id)
+    assert wave.post("/selections/return", ref, status=404) == NOT_FOUND
+
+
+def test_report_destination_must_still_be_admitted(wave):
     wave.start("base")
     wave.flags(writes=True)
-    _grant(wave, "xq")
-    route = {"originatingRoute": "/signal#/signal/live/issuer/xq"}
-    created = wave.post("/selections/create", _choose(wave, route, "xq"))
+    missing = _choose(wave, _context("/report/Unknown#overview"))
+    assert wave.post("/selections/create", missing, status=404) == NOT_FOUND
+    created = wave.post("/selections/create", _choose(wave, _context("/report/P1#overview")))
+    iq_seed.hide(Layout(wave.root), "P1")
     ref = {"selectionRef": created["selectionRef"]}
-    assert (
-        wave.post("/selections/return", ref)["returnView"]["originatingRoute"]
-        == (route["originatingRoute"])
-    )
-    with _host(wave) as db, db:
-        entitlements.revoke_entitlement(db, "xq", wave.owner.id)
     assert wave.post("/selections/return", ref, status=404) == NOT_FOUND
 
 
@@ -105,6 +131,7 @@ def test_private_surface_uses_current_issuer_grant(wave):
         _context("/report/Example%2FP#overview"),
         _context("/report/Example%00P#overview"),
         _context("/signal#/signal/live/issuer/%2e%2e"),
+        _context("/signal#/signal/live/issuer/%252e%252e"),
         _context(_SIGNAL) | {"rowOrder": ["client-row"]},
     ),
 )
@@ -179,6 +206,21 @@ def _start_notes(wave):
     wave.start()
 
 
+@pytest.fixture
+def private_note_wave(wave, monkeypatch):
+    runs = tuple(
+        iq_seed._Run(folder, issuer, name, case_kind="private")
+        for folder, issuer, name in (
+            ("RUN-AP", "A", "Example A"),
+            ("RUN-CP", "C", "Example C"),
+        )
+    )
+    monkeypatch.setitem(iq_seed._SCENARIOS, "private-notes", runs)
+    wave.start("private-notes")
+    _enable(wave)
+    return wave
+
+
 def _host(wave):
     return closing(entitlements.open_host_private(wave.host, shared_root=wave.root))
 
@@ -207,16 +249,23 @@ def _grant(wave, issuer, actor=None):
         )
 
 
-def _answer(wave, issuer=None, run=None, *, actor_id=None):
+def _answer(wave, run=None, *, actor_id=None, sid=None, body=_BODY):
+    pins = ()
+    if run:
+        ref = next(ref for ref in iq._library(Layout(wave.root)).runs if ref.folder == run)
+        pins = (chat.Pin(f"id:{ref.issuer_id.lower()}", ref.folder, ref.digest, "private"),)
     with wave.deps.store.write() as db:
-        session = chat.new_session(
-            db,
-            actor_id or wave.owner.id,
-            holds.DEFAULT_MODEL,
-            context_bytes=wave.deps.runner.base_bytes,
-            now=wave.deps.clock(),
+        session = (
+            chat.session(db, sid)
+            if sid
+            else chat.new_session(
+                db,
+                actor_id or wave.owner.id,
+                holds.DEFAULT_MODEL,
+                context_bytes=wave.deps.runner.base_bytes,
+                now=wave.deps.clock(),
+            )
         )
-        pins = (chat.Pin(f"id:{issuer}", run, "a" * 64, "private"),) if issuer else ()
         _, answer = chat.add_turn(
             db,
             session,
@@ -226,7 +275,7 @@ def _answer(wave, issuer=None, run=None, *, actor_id=None):
             now=wave.deps.clock(),
         )
         # Retained answer fixture. The HTTP server, stores and access checks are real.
-        db.execute("UPDATE messages SET state='complete', body=? WHERE id=?", (_BODY, answer.id))
+        db.execute("UPDATE messages SET state='complete', body=? WHERE id=?", (body, answer.id))
     assert wave.rows("SELECT COUNT(*) FROM research_notes") == [(0,)]
     return {"source_session_id": session.id, "source_message_id": answer.id}
 
@@ -340,13 +389,12 @@ def test_append_targets_original_draft_and_rejects_stale_revision(wave):
 
 
 @pytest.mark.parametrize("label", ["public", "private"])
-def test_private_keep_cannot_widen_destination_audience(wave, label):
-    _start_notes(wave)
-    _enable(wave)
+def test_private_keep_cannot_widen_destination_audience(private_note_wave, label):
+    wave = private_note_wave
     reader, _ = _actor(wave, "reader")
     _grant(wave, "a", reader.id)
     _grant(wave, "c")
-    request = _answer(wave, "c", "RUN-CP") | {"operation_id": "OP-K5-17", "expected_rev": 1}
+    request = _answer(wave, "RUN-CP") | {"operation_id": "OP-K5-17", "expected_rev": 1}
     note = wave.post("/notes", _DRAFT | {"mnpi_label": label}, status=201)
     path = f"/notes/{note['id']}"
     assert wave.post(path + "/keep", request, status=422) == {"error": "audience_restriction"}
@@ -355,11 +403,10 @@ def test_private_keep_cannot_widen_destination_audience(wave, label):
 
 
 @pytest.mark.parametrize("external", [True, False])
-def test_pending_keep_rechecks_private_access(wave, external):
-    _start_notes(wave)
-    _enable(wave)
+def test_pending_keep_rechecks_private_access(private_note_wave, external):
+    wave = private_note_wave
     _grant(wave, "a")
-    request = _answer(wave, "a", "RUN-AP") | {"operation_id": "OP-K5-20", "expected_rev": 1}
+    request = _answer(wave, "RUN-AP") | {"operation_id": "OP-K5-20", "expected_rev": 1}
     note = wave.post("/notes", _DRAFT | {"mnpi_label": "private"}, status=201)
     if external:
         wave.grants("a")
@@ -370,6 +417,200 @@ def test_pending_keep_rechecks_private_access(wave, external):
     assert wave.post(path + "/keep", request, status=404) == _MISSING
     assert wave.call("GET", "/iq" + path) == note
     assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(0,)]
+
+
+def test_keep_rechecks_entitlement_after_recording_receipt(private_note_wave, monkeypatch):
+    wave = private_note_wave
+    _grant(wave, "a")
+    request = _answer(wave, "RUN-AP") | {"operation_id": "OP-COMMIT"}
+    connect = install.connect
+    revoked = []
+
+    with _host(wave) as writer:
+        writer.execute("PRAGMA busy_timeout=100")
+
+        def revoke_at_receipt(sql):
+            if sql.startswith("INSERT INTO note_operations"):
+                with writer:
+                    entitlements.revoke_entitlement(writer, "a", wave.owner.id)
+                revoked.append(True)
+
+        @contextmanager
+        def observe(*args, **kwargs):
+            with connect(*args, **kwargs) as db:
+                db.set_trace_callback(revoke_at_receipt)
+                yield db
+
+        monkeypatch.setattr(install, "connect", observe)
+        assert wave.post("/notes/keep", request, status=404) == _MISSING
+        assert revoked == [True]
+        assert entitlements.get_entitlement_for_issuer(writer, "a", wave.owner.id) is None
+    assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(0,)]
+    assert wave.rows("SELECT COUNT(*) FROM research_notes") == [(0,)]
+
+
+def test_keep_uses_answer_provenance_before_later_turns(private_note_wave):
+    wave = private_note_wave
+    _grant(wave, "a")
+    _grant(wave, "c")
+    source = _answer(wave, "RUN-AP")
+    _answer(wave, "RUN-CP", sid=source["source_session_id"])
+    draft = wave.post("/notes", _DRAFT | {"mnpi_label": "private"}, status=201)
+    kept = wave.post(
+        f"/notes/{draft['id']}/keep", source | {"operation_id": "OP-PRIOR", "expected_rev": 1}
+    )
+    assert kept["note"]["text"] == f"Original\n\n{_BODY}"
+    result = wave.post("/notes/keep", source | {"operation_id": "OP-NEW"}, status=201)
+    assert result["note"]["issuer_id"] == "a"
+
+
+def test_keep_only_inherits_parent_pins_available_at_continuation(private_note_wave):
+    wave = private_note_wave
+    _grant(wave, "a")
+    _grant(wave, "c")
+    parent = _answer(wave, "RUN-AP")["source_session_id"]
+    with wave.deps.store.write() as db:
+        child = chat.continue_into(
+            db,
+            parent,
+            model=holds.DEFAULT_MODEL,
+            base_bytes=0,
+            opening="Earlier liquidity assessment.",
+            now=wave.deps.clock(),
+        )
+    _answer(wave, "RUN-CP", sid=parent)
+    source = _answer(wave, sid=child.id)
+    result = wave.post("/notes/keep", source | {"operation_id": "OP-CONTINUED"}, status=201)
+    assert result["note"]["issuer_id"] == "a"
+
+
+def test_keep_requires_current_private_run_admission(private_note_wave):
+    wave = private_note_wave
+    _grant(wave, "a")
+    source = _answer(wave, "RUN-AP")
+    iq_seed.hide(Layout(wave.root), "RUN-AP")
+    assert wave.post("/notes/keep", source | {"operation_id": "OP-HIDDEN"}, status=404) == _MISSING
+    assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(0,)]
+    assert wave.rows("SELECT COUNT(*) FROM research_notes") == [(0,)]
+
+
+def test_keep_legacy_private_pin_still_uses_issuer_entitlement(private_note_wave):
+    wave = private_note_wave
+    _grant(wave, "a")
+    source = _answer(wave, "RUN-AP")
+    with wave.deps.store.write() as db:
+        db.execute(
+            "UPDATE messages SET pins=? WHERE id=?",
+            (json.dumps([{"key": "id:a", "label": "private"}]), source["source_message_id"]),
+        )
+    iq_seed.hide(Layout(wave.root), "RUN-AP")
+    result = wave.post("/notes/keep", source | {"operation_id": "OP-LEGACY"}, status=201)
+    assert result["note"]["issuer_id"] == "a"
+
+
+def test_private_append_checks_destination_readers_against_authority(private_note_wave):
+    wave = private_note_wave
+    reader, _ = _actor(wave, "reader")
+    _grant(wave, "a", reader.id)
+    _grant(wave, "a")
+    source = _answer(wave, "RUN-AP")
+    authority = json.loads(wave.authority.read_text())
+    authority["revoked_grants"] = [{"actor_id": reader.id, "issuer_id": "a"}]
+    wave.authority.write_text(json.dumps(authority))
+    draft = wave.post("/notes", _DRAFT | {"mnpi_label": "private"}, status=201)
+    path = f"/iq/notes/{draft['id']}"
+    keep = source | {"operation_id": "OP-READERS", "expected_rev": 1}
+    assert wave.call("POST", path + "/keep", keep, status=422) == {"error": "audience_restriction"}
+    assert wave.call("GET", path) == draft
+    assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(0,)]
+
+
+def test_m1_replay_after_revocation(private_note_wave):
+    wave = private_note_wave
+    _grant(wave, "a")
+    request = _answer(wave, "RUN-AP") | {"operation_id": "OP-REPLAY"}
+    wave.post("/notes/keep", request, status=201)
+    wave.grants("a")
+    assert wave.post("/notes/keep", request, status=404) == _MISSING
+    assert wave.post("/notes/keep", request | {"text": "ANS-1"}, status=409) == {
+        "error": "operation_conflict"
+    }
+    assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(1,)]
+
+
+def test_append_replay_rechecks_every_kept_source_in_receipt(private_note_wave):
+    wave = private_note_wave
+    _grant(wave, "a")
+    private = _answer(wave, "RUN-AP")
+    public = _answer(wave, body="Second answer.")
+    draft = wave.post("/notes/keep", private | {"operation_id": "OP-FIRST"}, status=201)["note"]
+    path = f"/iq/notes/{draft['id']}/keep"
+    request = public | {"operation_id": "OP-SECOND", "expected_rev": draft["rev"]}
+    receipt = wave.call("POST", path, request)
+    assert wave.call("POST", path, request) == receipt | {"replayed": True}
+    wave.grants("a")
+    assert wave.call("POST", path, request, status=404) == _MISSING
+    assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(2,)]
+
+
+def test_lead_a_private_keep_cannot_become_public(private_note_wave):
+    wave = private_note_wave
+    _grant(wave, "c")
+    source = _answer(wave, "RUN-CP")
+    kept = wave.post("/notes/keep", source | {"operation_id": "OP-PRIVATE"}, status=201)["note"]
+    path = f"/iq/notes/{kept['id']}"
+    assert wave.call("PATCH", path, {"rev": 1, "mnpi_label": "public"}, status=422) == {
+        "error": "mnpi_breach"
+    }
+    assert wave.call("GET", path) == kept
+
+
+def test_published_note_hides_removed_entries_and_private_session_metadata(wave, monkeypatch):
+    _start_notes(wave)
+    _enable(wave)
+    source = _answer(wave, body="Preliminary passage.")
+    approved = _answer(wave, body="Approved text.")
+    bound = wave.post(
+        "/notes/bound",
+        {"operation_id": "OP-PUBLIC", "text": "Initial", "mnpi_label": "public"},
+        status=201,
+    )["note"]
+    path = f"/iq/notes/{bound['id']}"
+    kept = wave.call(
+        "POST", path + "/keep", source | {"operation_id": "OP-PASSAGE", "expected_rev": 1}
+    )
+    assert kept["note"]["entries"][0]["body"] == "Preliminary passage."
+    wave.call("POST", path + "/keep", approved | {"operation_id": "OP-APPROVED", "expected_rev": 2})
+    wave.call("PATCH", path, {"rev": 3, "text": "Approved text."})
+    monkeypatch.setattr(routes_notes, "PublicationPolicy", lambda: _POLICY)
+    wave.call("POST", path + "/publish", {"rev": 4})
+    assert [entry["body"] for entry in wave.call("GET", path)["entries"]] == ["Approved text."]
+    other = wave.call("GET", path, token=wave.other)
+    assert other["text"] == "Approved text."
+    assert other["session_id"] is None and other["entries"] == []
+    assert wave.call("GET", "/iq/notes", token=wave.other) == {"notes": [other]}
+
+
+def test_unpinned_private_answer_cannot_append_to_a_non_bound_note(wave):
+    _start_notes(wave)
+    _enable(wave)
+    sid = wave.session()
+    with wave.deps.store.write() as db:
+        chat.raise_label(db, sid, now=wave.deps.clock())
+    source = _answer(wave, sid=sid)
+    note = wave.post("/notes", _DRAFT | {"issuer_id": None, "mnpi_label": "private"}, status=201)
+    path = f"/iq/notes/{note['id']}"
+    keep = source | {"operation_id": "OP-UNSCOPED", "expected_rev": 1}
+    assert wave.call("POST", path + "/keep", keep, status=422) == {"error": "audience_restriction"}
+    assert wave.call("GET", path) == note
+
+
+def test_every_assembly_write_requires_readable_authority(wave):
+    _start_notes(wave)
+    _enable(wave)
+    wave.authority.unlink()
+    for path in ("/notes/bound", "/notes/keep", "/notes/1/keep"):
+        assert wave.post(path, {}, status=409) == {"error": "library_unavailable"}
 
 
 def test_note_access_parity_before_and_after_write_grant(wave):
