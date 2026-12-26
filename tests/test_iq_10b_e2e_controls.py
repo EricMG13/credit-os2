@@ -137,11 +137,8 @@ class Wave:
         leaf = "queue" if queued else "messages"
         if not queued:
             fields["rev"] = self.call("GET", f"/iq/sessions/{sid}")["rev"]
-        return self.post(
-            f"/sessions/{sid}/{leaf}",
-            {"text": text, **fields},
-            status=status or (201 if queued else 202),
-        )
+        body = {"text": text, **fields}
+        return self.post(f"/sessions/{sid}/{leaf}", body, status=status or (201 if queued else 202))
 
     def rows(self, sql, *args):
         with self.deps.store.read() as db:

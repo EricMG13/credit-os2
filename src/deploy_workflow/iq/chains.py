@@ -56,7 +56,7 @@ __all__ = [
     "thesis_status",
 ]
 
-_STEP_ENDS = frozenset({"ready", *chat._ANSWER_ENDS})
+_STEP_ENDS = frozenset({"ready", "refused", *chat._ANSWER_ENDS})
 _TERMINAL = frozenset({"ready", "failed"})
 _ACTIVE_STEP = frozenset({"queued", "running", "needs_you", "stopped"})
 _RUNNABLE = frozenset({"queued", "needs_you", "stopped"})
