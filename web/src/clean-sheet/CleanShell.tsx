@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { SearchLg } from "@untitledui/icons";
+import { notesApi } from "../pages/connected/api/notesApi";
+import { useResource } from "../pages/connected/useResource";
 import { readPreference, useTheme, writePreference } from "../shell/theme";
 import { NavigationRail, railLinks } from "../shell/NavigationRail";
 import type { Shell } from "../shell/Shell";
@@ -104,6 +106,16 @@ export function CleanShell(props: Props) {
   const hasSignal = Boolean(sections?.some((entry) => entry.area === "signal"));
   // ConnectedApp publishes IQ access through its navigation sections.
   const iq = props.iq ?? sections?.some((entry) => entry.area === "iq");
+  const drafts = useResource(
+    useCallback(
+      async (signal: AbortSignal) => {
+        if (!iq || !paletteOpen) return [];
+        const { notes } = await notesApi.list(undefined, signal);
+        return notes.filter(({ status }) => status === "draft");
+      },
+      [iq, paletteOpen],
+    ),
+  );
   const paletteItems = useMemo<PaletteDestination[]>(
     () => [
       ...[...links.primary, ...links.utilities, ...links.admin].map((navItem) => ({
@@ -126,8 +138,15 @@ export function CleanShell(props: Props) {
         : []),
       ...(quickItems ?? []),
       ...registeredItems,
+      ...(drafts.value ?? []).map(({ id, title }) => ({
+        id: `draft-note-${String(id)}`,
+        label: title,
+        href: `/iq?mode=note&noteId=${String(id)}`,
+        group: "Destinations" as const,
+        detail: "Research note draft",
+      })),
     ],
-    [links, action, quickItems, registeredItems],
+    [links, action, quickItems, registeredItems, drafts.value],
   );
 
   useEffect(() => {
@@ -234,7 +253,9 @@ export function CleanShell(props: Props) {
         open={paletteOpen}
         onClose={closePalette}
         items={paletteItems}
-        notice={props.paletteNotice}
+        notice={
+          props.paletteNotice ?? (drafts.error ? "Draft notes could not be loaded." : undefined)
+        }
         triggerRef={triggerRef}
       />
     </div>

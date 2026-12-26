@@ -106,7 +106,7 @@ type KeepSource = {
   text: string;
 };
 export type KeepNewInput = KeepSource &
-  Pick<StartBoundNoteInput, "title" | "issuerId" | "mnpiLabel">;
+  Partial<Pick<StartBoundNoteInput, "title" | "issuerId" | "mnpiLabel">>;
 export type KeepExistingInput = KeepSource & { expectedRev: number };
 
 export class NoteRevisionConflict extends RequestError {
@@ -165,20 +165,22 @@ export const notesApi = {
   publish: (id: number, rev: number) => request<Note>(`${notePath(id)}/publish`, postJson({ rev })),
   withdraw: (id: number, rev: number) =>
     request<Note>(`${notePath(id)}/withdraw`, postJson({ rev })),
-  startBoundNote: (input: StartBoundNoteInput) =>
-    request<NoteOperationReceiptWire>(
+  startBoundNote: (input: StartBoundNoteInput) => {
+    // The bound route creates an empty private draft. Preserve supplied prose on refusal.
+    if (input.text || input.mnpiLabel === "public")
+      return Promise.reject(new Error("The bound-note service requires an empty private draft."));
+    return request<NoteOperationReceiptWire>(
       `${NOTES}/bound`,
       postJson({
         operation_id: input.operationId,
         title: input.title,
-        text: input.text,
         issuer_id: input.issuerId,
-        mnpi_label: input.mnpiLabel,
         session_id: input.sessionId,
       }),
-    ).then((receipt) => confirmReceipt(receipt, input.operationId)),
-  keepToNewNote: (input: KeepNewInput) =>
-    keep(input, { title: input.title, issuer_id: input.issuerId, mnpi_label: input.mnpiLabel }),
+    ).then((receipt) => confirmReceipt(receipt, input.operationId));
+  },
+  // The server determines the title, issuer scope, and sensitivity of the new draft.
+  keepToNewNote: (input: KeepNewInput) => keep(input, {}),
   keepToExistingNote: (id: number, input: KeepExistingInput) =>
     keep(input, { expected_rev: input.expectedRev }, id),
 } as const;
