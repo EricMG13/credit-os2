@@ -485,11 +485,27 @@ async function verifyPublicHold() {
       const data = JSON.parse((await reply.text()).match(pattern)[1]);
       assert.equal(data.deal_hold, reason);
       assert.ok(!data.trust_strip && !data.tranche_proposals);
-      assert.equal(data.kpis.creditScore.value, null);
-      assert.equal(data.recommendations.creditScore.score, null);
-      assert.equal(data.recommendations.creditScore.mean, null);
-      assert.equal(data.recommendations.creditScore.scoredCount, 0);
-      assert.equal(data.sources.traceById[data.kpis.creditScore.traceId].reason, reason);
+      const { traceId, ...fields } = data.kpis.creditScore;
+      assert.deepEqual(fields, {
+        value: null,
+        display: "–",
+        unit: null,
+        subline: [],
+        modelRef: null,
+      });
+      const gap = data.sources.traceById[traceId];
+      assert.equal(gap.kind, "gap");
+      assert.equal(gap.reason, reason);
+      assert.deepEqual(data.recommendations.creditScore, {
+        score: null,
+        scoreName: null,
+        scoredCount: 0,
+        totalFactors: 17,
+        mean: null,
+        floored: false,
+        floorReason: null,
+        gaps: [],
+      });
       const entries = data.sources.register.filter(
         (entry) =>
           entry.block === "Credit Score" &&

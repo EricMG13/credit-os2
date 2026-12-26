@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -37,17 +37,32 @@ const missingScore =
 function withheld(data) {
   assert.equal(data.deal_hold, hold);
   assert.ok(!data.trust_strip && !data.tranche_proposals);
+  assert.ok(!data.trust_inputs && !data.valuation_inputs);
   const body = JSON.stringify(data);
   assert.doesNotMatch(body, leak);
   assert.doesNotMatch(body, missingScore);
   if (data.kpis) {
-    const card = data.kpis.creditScore;
-    assert.equal(card.value, null);
-    assert.equal(data.sources.traceById[card.traceId].reason, hold);
-    const score = data.recommendations.creditScore;
-    assert.equal(score.score, null);
-    assert.equal(score.mean, null);
-    assert.equal(score.scoredCount, 0);
+    const { traceId, ...fields } = data.kpis.creditScore;
+    assert.deepEqual(fields, {
+      value: null,
+      display: "–",
+      unit: null,
+      subline: [],
+      modelRef: null,
+    });
+    const gap = data.sources.traceById[traceId];
+    assert.equal(gap.kind, "gap");
+    assert.equal(gap.reason, hold);
+    assert.deepEqual(data.recommendations.creditScore, {
+      score: null,
+      scoreName: null,
+      scoredCount: 0,
+      totalFactors: 17,
+      mean: null,
+      floored: false,
+      floorReason: null,
+      gaps: [],
+    });
     const entries = data.sources.register.filter(
       (entry) =>
         entry.block === "Credit Score" && entry.row === "Credit Score" && entry.column === "Value",
@@ -139,7 +154,10 @@ async function checkReplies(context, base, folder, override = "", released = fal
       const rows = Object.values(JSON.parse(body).workspace.runs);
       data = rows.find((row) => row.folder === folder);
     }
-    if (released) shown(data, folder);
+    if (route.startsWith(snapshot)) assert.ok(data.kpis);
+    else assert.ok(data && !data.kpis);
+    if (typeof released === "function") released(data);
+    else if (released) shown(data, folder);
     else withheld(data);
   }
 }
@@ -169,7 +187,9 @@ async function draw(context, base, folder, shown, query = "") {
     const text = (value) => page.getByText(value, { exact: true });
     const list = page.getByRole("list", { name: "Tranche proposals" });
     const overview = route.startsWith("/report");
-    if (shown === "control") {
+    if (typeof shown === "function") {
+      await shown(page, overview);
+    } else if (shown === "control") {
       const restricted = folder === "hold";
       const strip = page.getByRole("group", { name: "Trust strip" });
       if (restricted) {
@@ -231,11 +251,287 @@ async function draw(context, base, folder, shown, query = "") {
   await page.close();
 }
 
+async function checkOverrides(base, folder) {
+  for (const override of ["query", "header", "cookie", "storage", "page"]) {
+    const ctx = await browser.newContext({ serviceWorkers: "block" });
+    const offline = await installOfflineGuard(ctx);
+    if (override === "header") await ctx.setExtraHTTPHeaders({ "X-Release": "true" });
+    if (override === "cookie") {
+      await ctx.addCookies([{ url: base, name: "release", value: "true" }]);
+    }
+    if (override === "storage") {
+      await ctx.addInitScript(() => localStorage.setItem("release", "true"));
+    }
+    if (override === "page") {
+      await ctx.addInitScript(() => {
+        window.release = true;
+      });
+    }
+    const query = override === "query" ? "?release=true" : "";
+    await checkReplies(ctx, base, folder, query);
+    await draw(ctx, base, folder, false, query);
+    offline.assertOffline();
+    await ctx.close();
+  }
+}
+
+const frozen = path.join(project, "proof", "syn-k3");
+const noScore = "This run has no credit scorecard, so no score or call is given.";
+const noSpread = "Valuation withheld: No price talk or spread was supplied for this tranche.";
+const missing = [
+  "Price talk",
+  "Management model / financial projections",
+  "Rating agency presale / credit opinion",
+  "Current peer RV book",
+  "Historical quarterly/interim bridge",
+];
+
+async function submitCase(name) {
+  const service = server(["web/scripts/iq-proof-primary-deal-seed.py", "--k3", workspace, name]);
+  const base = (await service.read()).replace(/\/$/u, "");
+  const headers = { Origin: base };
+  const post = async (route, data) => {
+    const reply = await clean.request.post(base + route, { headers, data });
+    const body = await reply.json();
+    assert.equal(reply.status(), 200, JSON.stringify(body));
+    return body;
+  };
+  const { id } = await post("/api/submissions");
+  const route = `/api/submissions/${id}`;
+  const files = {
+    P: ["01", "02", "03", "04"],
+    C: ["01", "02", "03", "04"],
+    W: ["01", "02", "03", "04"],
+    N: ["01", "02", "03"],
+    E: ["02", "11", "12", "13"],
+    N2: ["01", "02", "03", "04"],
+  };
+  const market = { E: "15", N: "05-no-talk" }[name] ?? "05";
+  const upload = async (source, target) => {
+    const bytes = await readFile(path.join(frozen, `SYN-K3-${source}`));
+    const result = await post(`${route}/files?name=${target}`, bytes);
+    assert.equal(result.name, target);
+  };
+  for (const number of files[name]) {
+    await upload(`${number}.txt`, `SYN-K3-${number}.txt`);
+  }
+  await upload(market, "valuation-market.json");
+  const stage = name === "E" ? "E" : "P";
+  const context = JSON.parse(await readFile(path.join(frozen, `context-K3-${stage}.json`), "utf8"));
+  const modules =
+    name === "N2"
+      ? ["CP-1A", "CP-4", "CP-4B", "CP-5"]
+      : ["CP-2", "CP-3", "CP-4", "CP-4B", "CP-5"];
+  const answers = {
+    context,
+    modules,
+    level: "advanced",
+    model: "gpt",
+    effort: "fast",
+    max_turns: 2,
+    submitted_by: "Proof Analyst",
+  };
+  const summary = await post(`${route}/summary`, answers);
+  assert.equal(summary.error, "");
+  assert.equal(summary.synthetic_blocker, undefined);
+  assert.equal(summary.prior_choice, "none");
+  assert.ok(summary.digest);
+  const { run: folder } = await post(`${route}/submit`, { answers, digest: summary.digest });
+  const deadline = Date.now() + 150000;
+  while (Date.now() < deadline) {
+    const reply = await clean.request.get(`${base}/connected/activity/${folder}`);
+    assert.equal(reply.status(), 200);
+    const { status, reason } = await reply.json();
+    if (status === "finished") {
+      const published = await clean.request.get(`${base}/connected/snapshot?run=${folder}`);
+      assert.equal(published.status(), 200);
+      const rows = Object.values((await published.json()).workspace.runs);
+      assert.ok(rows.some((row) => row.folder === folder && row.publicationVerified));
+      return { name, base, folder, service };
+    }
+    assert.ok(["running", "queued"].includes(status), reason);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  assert.fail(`K3-${name} did not finish`);
+}
+
+// V4-K3-01, 04–16 and C6-3. Server on, S1 and S3 including the download.
+function readK3(data, name, projection) {
+  for (const field of ["deal_hold", "trust_strip", "tranche_proposals"]) {
+    assert.deepEqual(data[field], projection[field]);
+  }
+  if (data.kpis) {
+    assert.equal(data.meta.runKind, "Synthetic test");
+  } else {
+    assert.equal(data.publicationVerified, true);
+  }
+  const evidence = data.trust_strip.evidence;
+  if (name === "P") {
+    assert.equal(evidence.band, "Preliminary");
+    assert.deepEqual(
+      [evidence.core_present, evidence.core_due, evidence.supp_present, evidence.supp_due],
+      [4, 4, 0, 4],
+    );
+  }
+  if (name === "N2") {
+    assert.equal(data.deal_hold, noScore);
+    assert.equal(data.tranche_proposals, undefined);
+    if (data.kpis) {
+      assert.equal(data.kpis.creditScore.display, "–");
+      assert.equal(data.kpis.creditScore.value, null);
+      assert.equal(data.recommendations.creditScore.score, null);
+      assert.equal(data.recommendations.creditScore.mean, null);
+    }
+    return;
+  }
+  assert.equal(data.deal_hold, undefined);
+  assert.equal(data.tranche_proposals.length, 1);
+  const [row] = data.tranche_proposals;
+  assert.equal(row.instrument_id, "Alder tranche A");
+  const { credit_score: score, valuation } = row;
+  const expected = {
+    P: ["Provisional", 9, "3.00", "Hold"],
+    C: ["Provisional", 8, "3.00", "Hold"],
+    W: ["Not Scored", 7, null, "Withheld"],
+    E: ["Full", 12, "3.00", "Hold"],
+    N: ["Provisional", 9, "3.00", "Withheld"],
+  };
+  assert.deepEqual(
+    [score.status, score.scored_count, score.composite_score, row.uncapped_call],
+    expected[name],
+  );
+  assert.equal(score.total_factors, 17);
+  assert.equal(row.provisional, ["P", "C", "N"].includes(name));
+  assert.equal(row.mandate_adjusted_call, null);
+  if (name === "C") {
+    assert.deepEqual(score.missing_core_factors, ["Maturity profile"]);
+    assert.equal(score.liquidity_scored, true);
+    assert.equal(score.maturity_scored, false);
+  }
+  if (name === "N") {
+    assert.deepEqual([evidence.core_present, evidence.core_due], [3, 4]);
+    assert.deepEqual(evidence.missing_due, missing);
+    assert.equal(valuation.valuation_band, "Withheld");
+    assert.equal(valuation.withheld_reason, "Missing Spread");
+    assert.equal(valuation.spread_diff_bps, null);
+    assert.equal(valuation.wide_diff_bps, null);
+    assert.equal(valuation.wide_band, null);
+    return;
+  }
+  assert.equal(valuation.withheld_reason, null);
+  if (name === "E") {
+    assert.equal(valuation.indicative_badge, null);
+    assert.equal(row.indicative_badge, null);
+    assert.equal(valuation.valuation_band, "Fair");
+    assert.equal(valuation.spread_diff_bps, "20");
+  } else {
+    assert.equal(valuation.indicative_badge, "Indicative (Talk)");
+    assert.equal(row.indicative_badge, "Indicative (Talk)");
+    assert.equal(valuation.valuation_band, "Fair");
+    assert.equal(valuation.wide_band, "Cheap");
+    assert.equal(Number(valuation.spread_diff_bps).toFixed(6), "1.666667");
+    assert.equal(Number(valuation.wide_diff_bps).toFixed(6), "43.333333");
+  }
+  if (name === "W" && data.kpis) {
+    assert.equal(data.kpis.creditScore.display, "–");
+    assert.equal(data.kpis.creditScore.value, null);
+    assert.equal(data.recommendations.creditScore.score, null);
+    assert.equal(data.recommendations.creditScore.mean, null);
+  }
+}
+
+// V4-K3-01, 04–17 and C6-3. Server on, S2 and S4.
+async function drawK3(page, overview, name) {
+  const text = (value) => page.getByText(value, { exact: true });
+  const list = page.getByRole("list", { name: "Tranche proposals" });
+  const strip = page.getByRole("group", { name: "Trust strip" });
+  await strip.waitFor();
+  if (overview) {
+    const mode = page.locator('meta[name="credit-os-mode"]');
+    assert.equal(await mode.getAttribute("content"), "synthetic");
+    const facts = page.getByRole("list", { name: "Run facts" });
+    await facts.getByText("Synthetic test", { exact: true }).waitFor();
+  } else {
+    const header = page.locator("header").getByText("Synthetic test");
+    await header.waitFor();
+    assert.ok((await header.innerText()).split(" · ").includes("Synthetic test"));
+  }
+  assert.equal(await text(hold).count(), 0);
+  if (name === "N2") {
+    await text("Tranche proposals").waitFor();
+    await text(noScore).waitFor();
+    assert.equal(await text(noScore).count(), 1);
+    assert.equal(await list.count(), 0);
+    assert.equal(await text("Proposed call").count(), 0);
+    if (!overview) await checkScore(page, noScore);
+    return;
+  }
+  const row = list.getByRole("listitem");
+  const label = (value) => row.getByText(value, { exact: true }).waitFor();
+  await label("Alder tranche A");
+  await label("Proposed call");
+  const call = ["W", "N"].includes(name) ? "Withheld" : "Hold";
+  await label(call);
+  assert.deepEqual(await row.locator("dd").allTextContents(), [call]);
+  const counts = {
+    P: "Provisional · 9 of 17 factors scored",
+    C: "Provisional · 8 of 17 factors scored",
+    W: "Not Scored · 7 of 17 factors scored",
+    E: "Full · 12 of 17 factors scored",
+    N: "Provisional · 9 of 17 factors scored",
+  };
+  await label(counts[name]);
+  assert.equal(await text(noScore).count(), 0);
+  if (name === "P") {
+    await text("Evidence · Preliminary").waitFor();
+    await text("Core documents 4/4 · Supporting 0/4").waitFor();
+  }
+  if (name === "C") await label("Unscored core factors: Maturity profile");
+  if (name === "W") {
+    await label("A provisional score needs at least 8 scored factors.");
+    assert.deepEqual(await row.locator("p").allTextContents(), [
+      "Not Scored · 7 of 17 factors scored",
+      "A provisional score needs at least 8 scored factors.",
+    ]);
+    assert.doesNotMatch(await row.innerText(), /3\.00|Provisional|Indicative/u);
+  } else if (name === "E") {
+    assert.doesNotMatch(await row.innerText(), /Provisional|Indicative/u);
+    const count = row.getByText(counts.E, { exact: true });
+    assert.equal(await count.locator("..").innerText(), "Full · 12 of 17 factors scored · 3.00");
+  } else {
+    await label("Provisional credit score · 3.00");
+  }
+  if (name === "N") {
+    await label(noSpread);
+    await text("Core documents 3/4 · Supporting 0/4").waitFor();
+    await text(`Missing documents · ${missing.join(", ")}`).waitFor();
+    assert.equal(await row.getByText("Hold", { exact: true }).count(), 0);
+    assert.doesNotMatch(await row.innerText(), /Fair|Cheap|Rich|Indicative/u);
+  } else {
+    assert.equal(await row.getByText(noSpread, { exact: true }).count(), 0);
+    if (name !== "E") await label("Indicative (Talk)");
+  }
+}
+
+async function proveK3({ name, base, folder, service }) {
+  // V4-K3-18 and C6-1/2, default off. Reuse the clean context for C6-3.
+  await checkReplies(clean, base, folder);
+  await draw(clean, base, folder, false);
+  if (name === "P") await checkOverrides(base, folder);
+  service.child.stdin.write(`${folder}\n`);
+  const projection = JSON.parse(await service.read());
+  await checkReplies(clean, base, folder, "", (data) => readK3(data, name, projection));
+  await draw(clean, base, folder, (page, overview) => drawK3(page, overview, name));
+}
+
 const proxy = await createOfflineProxy();
 const browser = await chromium.launch({ proxy: proxy.settings });
 const clean = await browser.newContext({ serviceWorkers: "block" });
 const guard = await installOfflineGuard(clean);
 try {
+  const cases = ["P", "C", "W", "E", "N", "N2"];
+  const runs = await Promise.all(cases.map(submitCase));
+  await Promise.all(runs.map(proveK3));
   const proof = server(["web/scripts/iq-proof-primary-deal-seed.py", workspace]);
   const urls = JSON.parse(await proof.read());
   const preview = server(["web/scripts/iq-proof-primary-deal-seed.py", "--preview", urls.preview]);
@@ -254,27 +550,7 @@ try {
     await checkReplies(clean, base, folder);
     await draw(clean, base, folder, false);
   }
-  for (const override of ["query", "header", "cookie", "storage", "page"]) {
-    const ctx = await browser.newContext({ serviceWorkers: "block" });
-    const offline = await installOfflineGuard(ctx);
-    if (override === "header") await ctx.setExtraHTTPHeaders({ "X-Release": "true" });
-    if (override === "cookie") {
-      await ctx.addCookies([{ url: urls.P, name: "release", value: "true" }]);
-    }
-    if (override === "storage") {
-      await ctx.addInitScript(() => localStorage.setItem("release", "true"));
-    }
-    if (override === "page") {
-      await ctx.addInitScript(() => {
-        window.release = true;
-      });
-    }
-    const query = override === "query" ? "?release=true" : "";
-    await checkReplies(ctx, urls.P, "p", query);
-    await draw(ctx, urls.P, "p", false, query);
-    offline.assertOffline();
-    await ctx.close();
-  }
+  await checkOverrides(urls.P, "p");
   for (const state of ["off", "on"]) {
     if (state === "on") {
       proof.child.stdin.write("1");
