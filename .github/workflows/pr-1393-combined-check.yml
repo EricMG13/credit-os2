@@ -10,8 +10,8 @@ jobs:
     timeout-minutes: 60
     env:
       BASE: b58fdcf7d07dc98874fba7ced1b8b8cd6e682355
-      CANDIDATE: cd0cdc49dbad5e724badde6fbfcf9eb88cf69b1b
-      TREE: 94f357af6446d30af268326a4aad857f86c86bd9
+      CANDIDATE: b2e50dabcdc928e3ca75cd40e3dc864001cb6663
+      TREE: 72c89e17b17c92cb9780f0f02fc337e3bf849c0a
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
