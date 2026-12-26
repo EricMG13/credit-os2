@@ -3024,14 +3024,20 @@ def delivery_analysis(
 def run_basis(folder: Path) -> dict[str, object]:
     """The run type and case kind the run's pinned context states, whatever the delivery's state.
 
-    Empty when the run pins no context (it is not held). `contextUnverified` when the workflow
-    record, its completion pin or the context cannot be read or trusted: the hold fails closed,
-    logged, and never depends on the receipt or the analysis projection succeeding."""
+    Empty when the run pins no context and its completion names no workflow hash (an earlier run;
+    it is not held), or pins no context under a verified workflow record. `contextUnverified` when
+    the workflow record, its completion pin or the context cannot be read or trusted: the hold
+    fails closed, logged, and never depends on the receipt or the analysis projection succeeding."""
     try:
-        _, _, run = li.workflow_run(folder)
+        _, workflow, run = li.workflow_run(folder)
+        completion = li.report_completion(folder)
+        sources = workflow.get("sources")
+        pinned = isinstance(sources, dict) and sources.get("context") is not None
+        if not pinned and completion.get("workflow_sha256") is None:
+            return {}  # An earlier run that pins no context is not a new issue.
         identity = li.run_identity(run)
-        workflow = _trusted_workflow(folder, li.report_completion(folder), identity)
-        context = _context(folder, _workflow_sources(workflow), identity)
+        trusted = _trusted_workflow(folder, completion, identity)
+        context = _context(folder, _workflow_sources(trusted), identity)
     except (OSError, li.Refused, ValueError, RecursionError) as error:
         _LOG.warning("credit snapshot: run basis unverified (%s)", type(error).__name__)
         return {"contextUnverified": True}

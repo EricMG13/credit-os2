@@ -910,6 +910,11 @@ class Discovered:
         self.runs_digest: str = ""
 
 
+def _basis_unverified(row: Mapping[str, Any]) -> bool:
+    """A run published with an unverified basis is admitted again: the failed read is retried."""
+    return json.loads(row["run_summary_json"]).get("contextUnverified") is True
+
+
 def _admit_folder(
     workspace: Path,
     folder: Path,
@@ -922,6 +927,7 @@ def _admit_folder(
     prior = old.parts.get(folder.name)
     if (
         prior is not None
+        and not _basis_unverified(old.rows[folder.name])
         and old.rows[folder.name]["run_fingerprint_sha256"] == fingerprint
         and _downloads_current(
             workspace / "library" / "downloads" / folder.name, prior["download_hashes"]
