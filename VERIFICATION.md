@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — Coverage holds scores and calls for new-issue runs (D1687)
+
+- **Scope.** With the release decision off, a new-issue or unverifiable run yields no Credit Score, valuation score, recommendation or typed CP-2 level on Coverage and IQ run facts; other run types are unchanged.
+- **Evidence** at `12c04928b`: [fast tests](https://github.com/EricMG13/credit-os2/actions/runs/52020255718) pass; [checks](https://github.com/EricMG13/credit-os2/actions/runs/52020258179) pass after one re-run of a motion-timing browser proof. The test-only commit `e3fdb45ba` [fails](https://github.com/EricMG13/credit-os2/actions/runs/51969493505).
+- **Reviews.** Task reviews blocked twice, then approved after the root-cause round. Combined passes: Gemini's one code Medium not upheld on reading; three Medium test gaps open (D1691).
+- `task=D1687 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n`
+- **Not verified:** browser rendering of the hold note, a real new-issue run, module-written CP-2 text and CP-6 posture on held runs, confidence-review, rewrite-tournament, sweep, `/code-review`, `/security-review`, pre-merge review.
+
 ## 2026-12-26 — V4-00C-offline, part 3: browser proof of the packages (#1408, on #1407)
 
 - **Evidence** at `97d21f7be`: the [package](https://github.com/EricMG13/credit-os2/actions/runs/51893342989), [Overview with Snapshot](https://github.com/EricMG13/credit-os2/actions/runs/51893343031) and [Forecast](https://github.com/EricMG13/credit-os2/actions/runs/51893343043) proofs pass. Six packages go through the ordinary form, run and publication, first held and then shown in one process, and are compared with the frozen values. No product code changes. Reviews are those of #1407.
@@ -987,11 +995,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - task=SWR-T1 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=y
   - task=SWR-T2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
 - **Not verified:** any live run above one module at a time; part-finished host-mode folders from before this change, which can be refused or have accepted readers asked again (no money).
-
-## 2026-12-14 — Start when ready, Resume (#732, first reviewed as #735): every accepted module whose upstream is reused is reused
-
-- **Scope:** D1085. A run stopped one module at a time resumes as before, unless a saved answer no longer passes: modules that do not read it are now reused.
-- **Reviews:** two task reviews and a sensitive review, combined pass 2 (Gemini; the model that answered is not confirmed by the client), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `9dedfd155` merged with `774ac1a27`. No High or Medium open. Combined pass 1 (Codex) did not run: named gap (D1046).
-- **Ledger** (the first gate run is not shown to have passed, so `n`):
-  - task=SWR-T7 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
-- **Not verified:** the Resume panel in a browser; the skip for an unsealed older answer; a Signal store under real load.
