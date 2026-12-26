@@ -1,0 +1,29 @@
+name: Follow the Windows CMD guide
+on:
+  push:
+    branches: ["ci/work-pc-cmd-windows-*"]
+permissions:
+  contents: read
+jobs:
+  follow:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - name: Exercise the guide commands in Windows CMD
+        shell: cmd
+        env:
+          PYTHONPATH: .;src
+        run: uv run --locked --python 3.13.17 python .github/follow_guide.py
