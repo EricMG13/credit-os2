@@ -48,6 +48,20 @@ function withheld(data) {
     assert.equal(score.score, null);
     assert.equal(score.mean, null);
     assert.equal(score.scoredCount, 0);
+    const entries = data.sources.register.filter(
+      (entry) =>
+        entry.block === "Credit Score" &&
+        entry.row === "Credit Score" &&
+        entry.column === "Value",
+    );
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].kind, "gap");
+    assert.equal(entries[0].written, hold);
+    for (const trace of Object.values(data.sources.traceById)) {
+      for (const operand of trace.operands) {
+        if (operand.label === "Credit Score") assert.equal(operand.value, null);
+      }
+    }
   }
 }
 
