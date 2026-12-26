@@ -284,7 +284,8 @@ async function checkOverrides(base, folder) {
 
 const frozen = path.join(project, "proof", "syn-k3");
 const noScore = "This run has no credit scorecard, so no score or call is given.";
-const noSpread = "Valuation withheld: No price talk or spread was supplied for this tranche.";
+const noSpread =
+  "Valuation withheld: No usable price talk or spread was supplied for this tranche.";
 const missing = [
   "Price talk",
   "Management model / financial projections",
