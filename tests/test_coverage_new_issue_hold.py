@@ -164,13 +164,14 @@ def test_sqlite_warm_cache_follows_the_release_flag(
     snapshot["workspace"]["runs"]["alpha"].update(run_type="primary", case_kind="synthetic")
     _publish_sqlite(layout, snapshot)
     cache = _JsonCache()
-    deps = live.LiveDeps(layout, clock=lambda: datetime(2026, 12, 5, 12, tzinfo=UTC), intrinsic_cache=cache)
+    clock = datetime(2026, 12, 5, 12, tzinfo=UTC)
+    deps = live.LiveDeps(layout, clock=lambda: clock, intrinsic_cache=cache)
     for released in (True, False, True, False):
         monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", released)
         with closing(live.SignalProjectionReader()) as reader:
             alpha = live.build_live_universe(deps, LOCAL, reader)["universe"][0]
         if released:
-            assert alpha["creditScore"] is not None and alpha["factors"]
+            assert alpha["factors"] and alpha["assessments"]
             assert alpha.get("dealHold") is None
         else:
             assert alpha["creditScore"] is None and alpha["factors"] == {}
@@ -218,7 +219,11 @@ def test_publication_records_the_verified_run_type(case: str, deal_layouts: dict
     [("E", False, True), ("E", True, False), ("PUB", True, True), ("SEC", False, False)],
 )
 def test_published_run_is_held_in_coverage(
-    case: str, released: bool, held: bool, deal_layouts: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    case: str,
+    released: bool,
+    held: bool,
+    deal_layouts: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", released)
     deps = live.LiveDeps(deal_layouts[case], clock=lambda: NOW, read_only=True)

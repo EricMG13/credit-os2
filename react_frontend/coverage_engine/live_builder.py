@@ -23,7 +23,7 @@ from time import monotonic
 from types import ModuleType
 from typing import Any, Protocol
 
-from deploy_workflow import http_base, recommendation
+from deploy_workflow import analysis_projection, http_base, recommendation
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import Assessment, FactorScore, Scorecard, ScorecardError
 from deploy_workflow.credit_os import library_store
@@ -233,6 +233,13 @@ def _package_digests(package_name: str) -> dict[str, str]:
             else:
                 digests[module_name] = _file_digest(path, module_name)
     return digests or _loaded_package_digests(package_name)
+
+
+def _cache_version(run: Row) -> str:
+    """The extractor version, plus the hold on the run: a held extraction never serves a released
+    run or the reverse, even when only the release decision changed."""
+    hold = analysis_projection.published_run_hold(run)
+    return extractor_version() if hold is None else f"{extractor_version()}:{_digest(hold)[:8]}"
 
 
 @cache
@@ -786,7 +793,12 @@ def extract_run_intrinsic(
     # cross-run model budget alone leaves the CP-2G reader passages visible.
     if run.get("forecastWithheld"):
         handoffs.pop("CP-2G", None)
-    scorecard_fields, scorecard = _scorecard(handoffs.get("CP-2"))
+    hold = analysis_projection.published_run_hold(run)
+    if hold is None:
+        scorecard_fields, scorecard = _scorecard(handoffs.get("CP-2"))
+    else:  # A held run's scorecard is never read, so no score or call can follow from it.
+        scorecard_fields = {"factors": {}, "assessments": {}, "creditScore": None, "dealHold": hold}
+        scorecard = None
     risk = _risks(handoffs, as_of)
     trace = _handoff_trace(sources, data, risk)
     fields = dict(
@@ -993,7 +1005,7 @@ def _run_intrinsic(
     verified = _verified_forecast(layout, run)
     content_key = _run_content_key(workspace, item, issuer, verified[1] if verified else "")
     with _INTRINSIC_LOCK:
-        key = run["folder"], content_key, extractor_version()
+        key = run["folder"], content_key, _cache_version(run)
     with _RUN_LOCKS[hash(key) % len(_RUN_LOCKS)]:
         with _INTRINSIC_LOCK:
             entry = _intrinsic_cache.get(key)
@@ -1154,7 +1166,7 @@ class _DbIntrinsics:
             row["completion_sha256"],
             row["run_fingerprint_sha256"],
         )
-        version = extractor_version()
+        version = _cache_version(item[1])
         eligible = statements.check_forecast_eligibility(
             run_record=item[1], models=self.models
         ).eligible

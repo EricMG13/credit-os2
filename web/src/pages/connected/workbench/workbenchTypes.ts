@@ -206,6 +206,7 @@ export type QueryRow = {
   trendDirection?: string | null;
   qualitativeText?: S;
   scorecardGap?: S;
+  dealHold?: S;
   events?: readonly Record<string, string | null | undefined>[];
   withheldEventCount?: number;
   excludedSourceBearingCount?: number;

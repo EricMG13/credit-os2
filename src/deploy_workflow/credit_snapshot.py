@@ -3021,6 +3021,28 @@ def delivery_analysis(
     return analysis
 
 
+def delivery_run_basis(
+    folder: Path, delivered: Mapping[str, object], *, completion: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    """The run type and case kind the verified pinned context states, for a hold decided later.
+
+    Empty when the run pins no context. `contextUnverified` when the workflow record or context
+    cannot be trusted, which the Library holds as unverified."""
+    if completion is None:
+        completion = li.report_completion(folder)
+    manifest = delivered.get("manifest")
+    if not isinstance(manifest, dict) or not isinstance(run := manifest.get("run"), dict):
+        raise li.Refused("the analysis delivery no longer matches the published run")
+    identity = li.run_identity(run)
+    workflow = _trusted_workflow(folder, completion, identity)
+    context = _context(folder, _workflow_sources(workflow), identity)
+    if isinstance(context, ContextGap):
+        return {"contextUnverified": True}
+    if context is None:
+        return {}
+    return {"run_type": context.run.run_type, "case_kind": context.run.case_kind}
+
+
 def published_delivery_analysis(folder: Path, stored: Mapping[str, object]) -> dict[str, object]:
     """Recompute working analysis for the exact receipt and inputs the Library published."""
     completion = li.report_completion(folder)

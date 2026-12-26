@@ -13,6 +13,7 @@ import { displayNumber } from "@/utils/displayNumber";
 import { moduleCodeName, serviceText } from "../api";
 import { AgencyMark } from "../coverage/AgencyMark";
 import { withoutInstrumentCode } from "../drawnNames";
+import { GapNote } from "../report/overview/Tile";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { useResource } from "../useResource";
 import { fetchCoverageTracePage } from "./workbenchApi";
@@ -432,7 +433,11 @@ export function IssuerInspector(p: Props) {
             <dt className={hCls}>Recommendation</dt>
             <dd className="flex flex-wrap gap-2">
               {proposed && <Badge size="sm">Proposed</Badge>}
-              {w(proposed ? d.finalRecommendation : null)}
+              {d.dealHold ? (
+                <GapNote>{serviceText(d.dealHold)}</GapNote>
+              ) : (
+                w(proposed ? d.finalRecommendation : null)
+              )}
             </dd>
           </dl>
           <section>

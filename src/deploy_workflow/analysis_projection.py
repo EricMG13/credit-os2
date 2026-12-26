@@ -257,13 +257,29 @@ def _trust_sources(
 
 RELEASE_PRIMARY_DEALS = False
 UNVERIFIED_DEAL = "The sealed run could not be verified."
+NEW_ISSUE_HOLD = "Deal fields for new-issue runs are not released yet."
+
+
+def new_issue_hold(run_type: object, case_kind: object) -> str | None:
+    """Why a run's deal fields are withheld, or None. Reads the release decision at call time."""
+    released = RELEASE_PRIMARY_DEALS and case_kind == "synthetic"
+    return NEW_ISSUE_HOLD if run_type == "primary" and not released else None
+
+
+def published_run_hold(run: Mapping[str, Any]) -> str | None:
+    """The hold for a published run record, from facts the publisher took from its context.
+
+    A record from before those facts were published carries none and is not held."""
+    if run.get("contextUnverified") is True:
+        return UNVERIFIED_DEAL
+    return new_issue_hold(run.get("run_type"), run.get("case_kind"))
 
 
 def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dict[str, object]:
     """Produce display fields from trusted inputs. An incomplete projection withholds its claims."""
     run = inputs.context.run
-    if run.run_type == "primary" and not (RELEASE_PRIMARY_DEALS and run.case_kind == "synthetic"):
-        return {"deal_hold": "Deal fields for new-issue runs are not released yet."}
+    if hold := new_issue_hold(run.run_type, run.case_kind):
+        return {"deal_hold": hold}
     if inputs.delivery.get("report_sha256"):
         return {}
     market = inputs.workflow.get("valuation_market")

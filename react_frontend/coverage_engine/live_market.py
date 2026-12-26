@@ -504,6 +504,8 @@ def _standing_proposals(
             ref_as_of=as_of,
             sector=row["runSector"],
         )
+        if hold := row.get("dealHold"):  # No scorecard was read; say why, not "none supplied".
+            result = dict(result, statusReason=hold)
         row.setdefault("recommendations", {})["standing", "", portfolio.key] = result
 
 

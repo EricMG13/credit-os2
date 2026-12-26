@@ -294,6 +294,10 @@ def action_treatment(
     return result
 
 
+# Facts of the verified pinned context that Coverage reads to decide a deal hold.
+RUN_BASIS = ("run_type", "case_kind", "contextUnverified")
+
+
 def publication_fields(workspace: Path, store: dict[str, Any], library: Library) -> None:
     """Put verified publication facts on the existing run record used by both React endpoints."""
     records = {record["id"]: record for record in library.runs}
@@ -309,6 +313,8 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             run.pop("executionMode", None)
         if "forecastWithheld" in record:
             run["forecastWithheld"] = record["forecastWithheld"]
+        for name in RUN_BASIS:
+            run.pop(name, None)
         delivered = library.deliveries.get(folder)
         receipt_verified = False
         if delivered is not None and (digest := delivered["delivery_sha256"]):
@@ -339,12 +345,14 @@ def _attach_analysis(
 ) -> None:
     try:
         analysis = credit_snapshot.delivery_analysis(directory, delivered, mark_applicable=True)
+        basis = credit_snapshot.delivery_run_basis(directory, delivered)
     except (OSError, Refused):
         store.setdefault("issues", []).append(
             f"{directory.name}: analysis projection inputs changed before publication"
         )
         return
     run.pop(ANALYSIS_APPLICABLE, None)
+    run.update(basis)
     if run.get("actionTreatment", {}).get("CP-3") is not None:
         analysis.pop("tranche_proposals", None)
     run.update(analysis)
@@ -1176,6 +1184,7 @@ def _run_row(part: dict[str, Any], old: Mapping[str, Any], listing: dict[str, An
         "executionMode",
         "forecastWithheld",
         "revisions",
+        *RUN_BASIS,
     )
     summary = {name: run[name] for name in fields if name in run}
     summary.update(
@@ -1441,6 +1450,7 @@ def _run_projection(run: dict[str, Any]) -> dict[str, Any]:
         "executionMode",
         "forecastWithheld",
         "revisions",
+        *RUN_BASIS,
     )
     return {key: value for key, value in run.items() if key in fields} | {
         "evidence": {"downloads": run["evidence"]["downloads"]},
@@ -1594,6 +1604,9 @@ def _patch_payload(
     run.update({key: value for key, value in updated.items() if key != "evidence"})
     if "forecastWithheld" not in updated:
         run.pop("forecastWithheld", None)
+    for name in RUN_BASIS:
+        if name not in updated:
+            run.pop(name, None)
     run["evidence"].update(updated["evidence"])
     return {**full, "_publisher": payload["_publisher"]}
 
