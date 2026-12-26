@@ -70,7 +70,7 @@ export function TrancheProposalRows({ proposals }: { proposals: readonly Tranche
               <p className="text-caption text-text-small-strong">
                 Valuation withheld:{" "}
                 {valuation.withheld_reason === "Missing Spread"
-                  ? "No price talk or spread was supplied for this tranche."
+                  ? "No usable price talk or spread was supplied for this tranche."
                   : valuation.withheld_reason}
               </p>
             ) : null}
