@@ -1,0 +1,13 @@
+Synthetic test document. Alder Foods is not a real company.
+
+Pro-forma capital table
+
+16 December 2026
+
+This table shows the pro-forma capital structure of Alder Foods.
+
+| Debt after the new loan | USD million |
+| --- | --- |
+| Existing term loan | 500 |
+| Alder tranche A | 400 |
+| Total debt | 900 |

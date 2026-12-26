@@ -12,6 +12,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - `task=V4-00B-1 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=1 gates-first-pass=n`
 - **Not verified:** publication with an approved policy, and web search with its gate on in a real service. Both stay closed.
 
+## 2026-12-25 — Connected research V4, slice V4-00C-offline, part 1: frozen synthetic inputs (data only)
+
+- **What.** `proof/syn-k3/` holds the 20 input files of an invented new-issue loan: sources, market extracts, contexts, module answers and the edits for five variants. Nothing reads them yet. Parts 2 and 3 do.
+- **Review.** Written by Claude; Codex (`gpt-6.3-astra`, high) and Gemini (`gemini-4-neon-xhigh`) recomputed or checked them and have no objection. Manifest sha256 `71dbeed7bf4fc79b81387eeb838120acb8db8231c8eacdd0bc91605e1b48dc5c`.
+- `task=V4-00C-offline-1 agent=mx-adversary route=claude/claude-opus-5-6/xhigh/standard fix-rounds=2 gates-first-pass=n/a`
+- **Not verified:** the unchanged proof launcher still refuses this case; part 3 admits it. The issuer, loan and figures are invented and prove nothing about a real one.
+
 ## 2026-12-25 — The Saved views focus test no longer fails by chance (#1398, one web test)
 
 - **Cause.** `react-aria` 3.53.1 blurs and refocuses a dialog 500 ms after it opens (a VoiceOver workaround). In this test the refocus takes one animation frame, and the last check of "D1587 returns focus to Delete after Cancel while busy" looked once, so it failed when it landed in that frame. The app is right.
@@ -975,12 +982,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - task=RV-PR.2 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=y (Lows from the PR reviews: run text)
   - task=RV-PR.3 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=0 gates-first-pass=y (two outdated Coverage expectations; the R10 test)
 - **Not verified:** the desk's own workbook; a live model run over an RV workbook; the slow and live suites. CI results are on the PR.
-
-## 2026-12-14 — RV book notices on the Market file section
-
-- **Scope:** `MarketFileSettings.tsx` lists the RV book reader's notices under `Header changes`, as sent. No reader or service change.
-- **Fidelity:** in a browser at 1440 and 1920 px, the three notices of an invented book matched the service's reply word for word, with no console error. Answer key: the RV-N tests, written first; three of the four failed before the change (the fourth checks that an empty list draws nothing).
-- **Reviews:** Gemini `gemini-4-neon-xhigh`, task review and combined pass 2 in one: approved; its one Low was already covered by the file's `afterEach`. Task review A and combined pass 1 (Codex): no usage left.
-- **Gates:** lint, typecheck, quality gate (no Python changed) and `tests/test_repo_rules.py` exit 0. Named web tests: 91 of 92 passed. `ql-F-WCV-040` ran out of time waiting for a page in the parallel run, as it does on `main` `20f9173ad`; alone it passed twice (5 of 5).
-- **Ledger:** task=RV-N agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=1 gates-first-pass=n
-- **Not verified:** the desk's real workbook; the full web suite (CI).
