@@ -35,7 +35,7 @@ def run_cmd(scratch, label, lines, values=None, reject=None, private=False):
         result = subprocess.run(
             [os.environ["ComSpec"], "/d", "/v:off", "/q", "/c", str(script)],
             creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=120,
-            env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV"}},
+            env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"}},
         )
         assert result.returncode == 0, "admin invite failed"
         print(f"{label}: exit 0", flush=True)
@@ -43,7 +43,7 @@ def run_cmd(scratch, label, lines, values=None, reject=None, private=False):
     result = subprocess.run(
         [os.environ["ComSpec"], "/d", "/v:off", "/q", "/c", str(script)],
         stdin=subprocess.DEVNULL, capture_output=True, timeout=700,
-        env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV"}},
+        env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"}},
     )
     output = (result.stdout + result.stderr).decode("utf-8", errors="replace")
     print(f"{label}: exit {result.returncode}", flush=True)
@@ -67,9 +67,12 @@ async def main():
         check.accounts, check.workspace = accounts, workspace
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         # Package the previous release using the retained release rehearsal's wheelhouse.
+        print("Preparing the locked wheelhouse", flush=True)
         manifest = await check.wheels(revision)
+        print("Packaging the approved base release", flush=True)
         previous = await check.package("previous", BASE, manifest)
         new_archive = Path("delivery/credit-os2-react.zip").resolve()
+        print("Building the candidate with the guide commands", flush=True)
         run_cmd(scratch, "build", "\n".join(blocks("Build and approve a release")), {
             "REVISION": revision, "WHEELHOUSE": scratch / "wheels",
         })

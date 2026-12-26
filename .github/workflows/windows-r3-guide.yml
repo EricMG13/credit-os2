@@ -26,9 +26,10 @@ jobs:
         shell: cmd
         env:
           PYTHONPATH: .;src
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}\cmd-tools
         run: |
           copy /b ".github\follow_guide.py" "%RUNNER_TEMP%\follow-work-pc-cmd.py"
           if errorlevel 1 exit /b 1
-          git checkout --detach 0c3a2f252507cbd92e01f1b70dd88551acce15e5
+          git checkout --detach 1721bbc2b1e5e88a67d64ea694d32ac9e3250663
           if errorlevel 1 exit /b 1
           uv run --locked --python 3.13.17 python "%RUNNER_TEMP%\follow-work-pc-cmd.py"
