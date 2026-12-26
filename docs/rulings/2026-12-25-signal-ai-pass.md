@@ -63,7 +63,9 @@ watchlist, portfolio or fund, the app takes up to three distinct Signal issuer n
 the first matches by name or alias in scope order. If none match, it skips search for that scope.
 The query adds up to two markets, the typed topic (up to 120 characters) and the date range.
 Issuer names from a private watchlist or fund can reach Tavily. The query omits the watchlist or fund name.
-The app sends a focused query only if it passes the private-name and vendor-text check. See the
+The app sends a focused query only if it passes the private-name and vendor-text check.
+If a focused search is stopped by that check, finds nothing or fails, the briefing shows the
+same words, “no usable result”. The reason is only in the server log. See the
 [5 December ruling on Briefings and opt-in web search](2026-12-05-vendor-email-corpus-and-signal-briefings.md#3-signal-briefings-pulse-discovery--focused-research-authorization--opt-in-web-search)
 and the [Tavily ruling](2026-12-21-tavily-only-web-search.md).
 
