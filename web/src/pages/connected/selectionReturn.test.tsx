@@ -174,15 +174,17 @@ it("C5. Rejects a forged return path", async () => {
 });
 
 it("C3. Signal's opaque handoff returns to the issuer room and its Ask action", async () => {
-  const hash = "#/signal/main/issuer/1";
+  const hash = "#/signal/live/issuer/1";
   const originatingRoute = "/signal" + hash;
   const returnView = { originatingRoute, focusTarget: { role: "action", rowId: "1" } };
   const service = serve(format2With());
-  service.replies.set("GET /connected/signal-linked", () =>
-    Response.json({
-      linked: [{ name: "Tessaly Telecom", libraryKey: "id:tessaly" }],
-    }),
-  );
+  let releaseLinks!: () => void;
+  const links = new Promise<Response>((resolve) => {
+    releaseLinks = () => {
+      resolve(Response.json({ linked: [{ name: "Tessaly Telecom", libraryKey: "id:tessaly" }] }));
+    };
+  });
+  service.replies.set("GET /connected/signal-linked", () => links);
   service.replies.set("GET " + flagsPath, () => Response.json(flags));
   service.replies.set("POST " + api + "chooser", () => Response.json(chooser("tessaly")));
   service.replies.set("POST " + api + "create", () => Response.json(selection));
@@ -193,6 +195,8 @@ it("C3. Signal's opaque handoff returns to the issuer room and its Ask action", 
   open(arrival("/signal"));
   mount(<SignalLive />);
   expect(await screen.findByRole("heading", { level: 1, name: "Tessaly Telecom" })).toBeVisible();
+  expect(location.search).toContain(ref);
+  releaseLinks();
   await waitFor(() => expect(screen.getByRole("button", { name: "Ask in IQ" })).toHaveFocus());
   expect(address()).toBe(originatingRoute);
 });

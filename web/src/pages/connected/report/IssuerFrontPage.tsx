@@ -22,6 +22,7 @@ import { LegacyVisuals } from "../visuals";
 import { chartDrawsVerbatim, qualificationBlocks } from "../visuals/drawnQualifications";
 import type { IssuerFrontPageData, SpecialistOverview } from "./frontPage";
 import { TrancheCalls } from "./overview/CallRow";
+import { IssuerDraftLinks } from "../selectionReturn";
 import { DeskViewHero, type DeskLeading } from "./overview/DeskViewHero";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -581,8 +582,10 @@ export function IssuerFrontPage({
         <DeskViewHero
           leading={deskView}
           researchIssuer={canOpenResearchNotes ? page.issuer : undefined}
+          researchIssuerKey={run?.issuerKey}
         />
       ) : null}
+      {!hasDeskView && canOpenResearchNotes && <IssuerDraftLinks issuerId={run?.issuerKey} />}
       {brief ? (
         <IssuerBrief page={page} context={context} figure={leadFigure} hasDeskView={hasDeskView} />
       ) : (

@@ -11,7 +11,12 @@ import { PageHeader } from "../../../shell/PageHeader";
 import { SourceContext } from "../../source";
 import { SignalActionsContext, SignalAsOfContext } from "../actions";
 import { request, RequestError } from "../../connected/api";
-import { SurfaceAsk, type SurfaceReturn, useSurfaceReturn } from "../../connected/selectionReturn";
+import {
+  finishSurfaceReturn,
+  SurfaceAsk,
+  type SurfaceReturn,
+  useSurfaceReturn,
+} from "../../connected/selectionReturn";
 import { useResource } from "../../connected/useResource";
 import { SignalCompanionsContext, type SignalCompanionsData } from "../companions";
 import { FeedSkeleton } from "../FeedStates";
@@ -20,7 +25,12 @@ import { TARGET } from "../parts/classes";
 import { sceneHref } from "../SignalFrame";
 import { readSlice } from "../slice";
 import { LIVE_SCENE } from "./hold";
-import { normalizeKey, SignalLibraryProvider, useLibraryIssuerKeys } from "./libraryBridge";
+import {
+  normalizeKey,
+  SignalLibraryProvider,
+  useLibraryIssuerKeys,
+  useLibraryLinksPending,
+} from "./libraryBridge";
 import { LiveLogos } from "./logos";
 import { HOME_HREF, placeOf } from "./place";
 import type { Failure } from "./service";
@@ -193,6 +203,7 @@ function SignalAsk({
   view?: SurfaceReturn | null;
 }) {
   const links = useLibraryIssuerKeys();
+  const linksPending = useLibraryLinksPending();
   // The live Signal store uses local numeric room IDs. IQ uses the Library issuer key.
   const issuerId =
     links.get(normalizeKey(issuer.name)) ?? (/^\d+$/u.test(issuer.id) ? undefined : issuer.id);
@@ -201,6 +212,7 @@ function SignalAsk({
       view={view}
       rowId={issuer.id}
       issuerId={issuerId}
+      preparing={linksPending}
       className="flex h-12 shrink-0 items-center justify-end gap-2 border-b border-secondary px-4 sm:px-8"
     >
       <AskInResearchNotes
@@ -276,6 +288,16 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
     hasIq && !readOnly && issuerId !== undefined
       ? scene?.snapshot.channels.issuers?.find(({ id }) => id === issuerId)
       : undefined;
+  useEffect(() => {
+    const view = arrival.view;
+    if (
+      view &&
+      (source !== null || failure !== null) &&
+      (!issuer || (view.focusTarget && view.focusTarget.rowId !== issuer.id))
+    ) {
+      finishSurfaceReturn(document, view, true);
+    }
+  }, [arrival.view, source, failure, issuer]);
   if (place.matched === null) return <NotFound />;
   if (source === null && failure !== null) {
     return <Unread failure={failure} onRetry={actions.refresh} />;

@@ -1,5 +1,4 @@
-import { Children, isValidElement, useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BarChartSquare02 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { useDrawerSnapshot } from "@/components/application/slideout-menus/slideout-menu";
@@ -11,7 +10,12 @@ import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitatio
 import { PageHeader } from "../../../shell/PageHeader";
 import { serviceText } from "../api";
 import { scrollRegion } from "../report/overview/useFrameWidth";
-import { finishSurfaceReturn, useSurfaceReturn, useSurfaceSelection } from "../selectionReturn";
+import {
+  HandoffUnavailable,
+  finishSurfaceReturn,
+  useSurfaceReturn,
+  useSurfaceSelection,
+} from "../selectionReturn";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
 import { ChartsCompareLens } from "./ChartsCompareLens";
@@ -37,7 +41,6 @@ import { DEFAULT_SELECTION, ScopeBar, selectorKey } from "./ScopeBar";
 import { QualitativeLens } from "./QualitativeLens";
 import type { HeatmapMode } from "./screenerHeatmap";
 import { ScreenerLens } from "./ScreenerLens";
-import { WatchlistManager } from "./WatchlistManager";
 import {
   ALL_COVERAGE,
   CoverageHttpError,
@@ -95,21 +98,7 @@ type CheckedIssuers = [Set<string>, React.Dispatch<React.SetStateAction<Set<stri
 type CoverageReturn = NonNullable<ReturnType<typeof useSurfaceReturn>["view"]>;
 type ScreenSource = { id: string; revision: string };
 
-function activeScreen(toolbar: ReactNode): ScreenSource | undefined {
-  // The toolbar already carries the displayed snapshot used by the collection controls.
-  if (!isValidElement<{ children?: ReactNode }>(toolbar)) return;
-  const manager = Children.toArray(toolbar.props.children).find(
-    (item) => isValidElement(item) && item.type === WatchlistManager,
-  );
-  if (
-    !isValidElement<{ displayedView: { copiedFromId?: string; copiedFromRevisionToken?: string } }>(
-      manager,
-    )
-  )
-    return;
-  const { copiedFromId: id, copiedFromRevisionToken: revision } = manager.props.displayedView;
-  if (id && revision) return { id, revision };
-}
+const issuerIdOf = (row: QueryRow) => (row.issuerKey ?? row.key).replace(/^id:/u, "");
 
 function tablePosition(table: HTMLTableElement) {
   const wrapper = table.parentElement;
@@ -123,6 +112,7 @@ function MonitorSummary(
   p: SummaryProps & {
     checked: CheckedIssuers;
     screen?: ScreenSource;
+    saveFirst?: boolean;
     returning?: CoverageReturn;
   },
 ) {
@@ -142,7 +132,7 @@ function MonitorSummary(
   useEffect(() => {
     const node = table.current;
     const view = p.returning;
-    if (!node || !view || !finishSurfaceReturn(node, view)) return;
+    if (!node || !view || !finishSurfaceReturn(node, view, true)) return;
     const { rows, host, top } = tablePosition(node);
     const scroll = view.scrollPosition;
     const anchor = rows.find((row) => row.dataset.returnRow === scroll?.anchorRowKey);
@@ -186,12 +176,12 @@ function MonitorSummary(
           operationId: screen.selectionCreateOperationId,
           expectedSourceRevision: screen.revisionToken,
           memberChoices: members.map((row) => ({
-            issuerId: row.issuerKey ?? row.key,
+            issuerId: issuerIdOf(row),
             instrumentIds: [],
           })),
-          subjectIssuerId: subject.issuerKey ?? subject.key,
+          subjectIssuerId: issuerIdOf(subject),
           returnContext: {
-            originatingRoute: "/coverage",
+            originatingRoute: window.location.pathname,
             focusTarget: { role: "row", rowId },
             scrollPosition,
           },
@@ -218,7 +208,7 @@ function MonitorSummary(
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {handoff.enabled ? (
+          {handoff.mode === "enabled" ? (
             <Button
               size="sm"
               color="secondary"
@@ -227,7 +217,7 @@ function MonitorSummary(
             >
               Ask in IQ
             </Button>
-          ) : hasIq && !handoff.loading ? (
+          ) : handoff.mode === "rollback" ? (
             <AskInResearchNotes
               issuer={selectedName}
               prompt={
@@ -236,7 +226,12 @@ function MonitorSummary(
                   : "What credit risks should I look for when reviewing Coverage?"
               }
             />
+          ) : handoff.mode === "unavailable" ? (
+            <HandoffUnavailable retry={handoff.retry} />
           ) : null}
+          {handoff.mode === "enabled" && p.saveFirst && (
+            <p role="status">Load a saved view before asking IQ.</p>
+          )}
           {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full screener →</LinkBtn>}
           <Button
             size="sm"
@@ -487,9 +482,9 @@ function useMonitorQuery({
     initialView,
   );
   const { selection, lens, screenerMode, unsupported } = view;
-  const screen = activeScreen(view.scopeBar.toolbarExtra);
+  const screen = view.dirty ? undefined : view.activeScreen;
   const queryMode = lens === "screener" ? screenerMode : "issuers";
-  const rawSort = lens === "screener" || screen ? view.screener.sort : undefined;
+  const rawSort = lens === "screener" || view.activeScreen ? view.screener.sort : undefined;
   const [activeSort, setActiveSort] = useState(rawSort);
   const effectiveSort = sameSort(activeSort, rawSort) ? activeSort : rawSort;
   if (effectiveSort !== activeSort) setActiveSort(effectiveSort);
@@ -1035,6 +1030,7 @@ function MonitorLensContent({
         <MonitorSummary
           checked={checked}
           screen={state.updating ? undefined : q.screen}
+          saveFirst={!q.screen}
           returning={returning}
           data={data}
           issuer={linked}

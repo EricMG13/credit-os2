@@ -1,5 +1,7 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { DraftLink, useHasIq } from "../../clean-sheet/CleanShell";
+import { notesApi } from "./api/notesApi";
 import { Button } from "@/components/base/buttons/button";
 import { getWorkspaceFlags } from "../iq/api";
 import { chooseSelection, createSelection } from "../iq/apiV2";
@@ -90,7 +92,11 @@ export async function createSurfaceSelection(
 const skipFlags = () => Promise.resolve(undefined);
 
 export function useSurfaceSelection(available: boolean) {
-  const { value: flags, error } = useResource(available ? getWorkspaceFlags : skipFlags);
+  const {
+    value: flags,
+    error,
+    retry,
+  } = useResource<Flags | undefined>(available ? getWorkspaceFlags : skipFlags);
   const [status, setStatus] = useState<"busy" | "failed">();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -105,9 +111,19 @@ export function useSurfaceSelection(available: boolean) {
     request.current = null;
     if (!controller.signal.aborted) setStatus(sent || !current() ? undefined : "failed");
   };
+  const mode = !available
+    ? "hidden"
+    : writesEnabled(flags)
+      ? "enabled"
+      : flags?.workspacePreview === false ||
+          (flags?.workspacePreview === true && flags.selectionWritesEnabled === false)
+        ? "rollback"
+        : flags === undefined && !error
+          ? "loading"
+          : "unavailable";
   return {
-    enabled: writesEnabled(flags),
-    loading: available && flags === undefined && !error,
+    mode,
+    retry,
     busy: status === "busy",
     error: status === "failed" ? LIBRARY_UNAVAILABLE : undefined,
     ask,
@@ -150,7 +166,7 @@ export function useSurfaceReturn(surface: Surface, available = true) {
   const [ref] = useState(returnRef);
   const load = useCallback(
     async (signal: AbortSignal) => {
-      if (!ref || !available || returnRef() !== ref) return null;
+      if (!ref || !available || returnRef() !== ref) return undefined;
       const location = window.location;
       const address = location.href;
       const view = await resolveReturnTarget(ref);
@@ -193,7 +209,7 @@ export function applyReturnFocus(container: ParentNode, focusTarget: ReturnView[
   return true;
 }
 
-export function finishSurfaceReturn(container: ParentNode, view: SurfaceReturn) {
+export function finishSurfaceReturn(container: ParentNode, view: SurfaceReturn, ready = false) {
   const target = new URL(view.originatingRoute, window.location.origin);
   if (
     !samePage(target.pathname) ||
@@ -201,7 +217,7 @@ export function finishSurfaceReturn(container: ParentNode, view: SurfaceReturn) 
     returnRef() !== view.selectionRef
   )
     return false;
-  if (view.focusTarget && !applyReturnFocus(container, view.focusTarget)) return false;
+  if (view.focusTarget && !applyReturnFocus(container, view.focusTarget) && !ready) return false;
   window.history.replaceState(window.history.state, "", view.originatingRoute);
   return true;
 }
@@ -212,6 +228,7 @@ export function SurfaceAsk({
   issuerId,
   available = true,
   defaultHash = "",
+  preparing = false,
   className,
   children,
 }: {
@@ -220,17 +237,24 @@ export function SurfaceAsk({
   issuerId?: string | (() => Promise<string | undefined>);
   available?: boolean;
   defaultHash?: string;
+  preparing?: boolean;
   className?: string;
   children: ReactNode;
 }) {
   const handoff = useSurfaceSelection(available);
-  const { loading } = handoff;
+  const { mode } = handoff;
   const ref = useCallback(
     (node: HTMLDivElement | null) => {
-      if (node && view && !loading && (!view.focusTarget || view.focusTarget.rowId === rowId))
+      if (
+        node &&
+        view &&
+        mode !== "loading" &&
+        !preparing &&
+        (!view.focusTarget || view.focusTarget.rowId === rowId)
+      )
         finishSurfaceReturn(node, view);
     },
-    [view, rowId, loading],
+    [view, rowId, mode, preparing],
   );
   const ask = () => {
     const originatingRoute = window.location.pathname + (window.location.hash || defaultHash);
@@ -244,17 +268,66 @@ export function SurfaceAsk({
         };
     });
   };
-  const control = handoff.enabled
-    ? createElement(
-        Button,
-        { size: "sm", color: "secondary", isDisabled: handoff.busy || !issuerId, onPress: ask },
-        "Ask in IQ",
-      )
-    : !handoff.loading && children;
+  const control =
+    mode === "enabled"
+      ? createElement(
+          Button,
+          {
+            size: "sm",
+            color: "secondary",
+            isDisabled: preparing || handoff.busy || !issuerId,
+            onPress: ask,
+          },
+          "Ask in IQ",
+        )
+      : mode === "rollback"
+        ? children
+        : mode === "unavailable"
+          ? createElement(HandoffUnavailable, { retry: handoff.retry })
+          : null;
   return createElement(
     "div",
     { ref, className },
     handoff.error && createElement("span", { role: "alert" }, handoff.error),
     createElement("div", { "data-return-row": rowId, tabIndex: -1 }, control),
+  );
+}
+
+export function HandoffUnavailable({ retry }: { retry: () => void }) {
+  return createElement(
+    Button,
+    { size: "sm", color: "secondary", onPress: retry },
+    "IQ unavailable · Retry",
+  );
+}
+
+export function IssuerDraftLinks({ issuerId }: { issuerId?: string | null }) {
+  const hasIq = useHasIq();
+  const id = issuerId?.replace(/^id:/u, "");
+  const { value } = useResource(
+    useCallback(
+      async (signal: AbortSignal) => {
+        if (!hasIq || !id) return undefined;
+        const { notes } = await notesApi.list(id, signal);
+        return notes.filter(
+          (note) =>
+            note.status === "draft" &&
+            (note.issuer_id === null || note.issuer_id?.replace(/^id:/u, "") === id),
+        );
+      },
+      [hasIq, id],
+    ),
+  );
+  if (!value?.length) return null;
+  return createElement(
+    "ul",
+    { "aria-label": "Research note drafts", className: "grid gap-1" },
+    value.map((note) =>
+      createElement(
+        "li",
+        { key: note.id },
+        createElement(DraftLink, { id: note.id, children: note.title }),
+      ),
+    ),
   );
 }

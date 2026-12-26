@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { CleanShell } from "../../../../clean-sheet/CleanShell";
 import { folder, publication } from "../../export/purposeReport.fixture";
 import { resetIqCapabilityForTests, type InputsReply, type LeadingBlock } from "../../iq/api";
 import { ReportReader } from "../../ReportLibrary";
@@ -46,15 +47,56 @@ it("shows the published grade, author, date and pin without reader controls", ()
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
-it("links an authorized analyst to Research Notes with the issuer context", () => {
-  const leader = { ...pinnedLeader, coverageOwner: false };
-  render(<DeskViewHero leading={{ ...leading, leader }} researchIssuer="Acme / Partners" />);
-  expect(screen.getByRole("link", { name: "Open in Research Notes" })).toHaveAttribute(
-    "href",
-    "/iq?issuer=Acme%20%2F%20Partners",
-  );
-  expect(screen.queryByText("Coverage owner / House view")).not.toBeInTheDocument();
-});
+it.each([200, 503])(
+  "offers issuer-scoped drafts and honors workspace flags (%i)",
+  async (status) => {
+    window.history.replaceState(null, "", "/report/Acme#overview");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.endsWith("/workspace-flags"))
+          return Promise.resolve(Response.json({ workspacePreview: false }, { status }));
+        expect(url).toBe("/connected/iq/notes?issuer_id=acme");
+        return Promise.resolve(
+          Response.json({
+            notes: [
+              { id: 5, issuer_id: "acme", status: "draft", title: "Acme draft" },
+              { id: 6, issuer_id: "other", status: "draft", title: "Other draft" },
+            ],
+          }),
+        );
+      }),
+    );
+    const navigateDraft = vi.fn();
+    await act(() =>
+      Promise.resolve(
+        render(
+          <CleanShell iq current="library" navigateDraft={navigateDraft}>
+            <DeskViewHero
+              leading={leading}
+              researchIssuer="Acme / Partners"
+              researchIssuerKey="id:acme"
+            />
+          </CleanShell>,
+        ),
+      ),
+    );
+    const draft = screen.getByRole("link", { name: "Acme draft" });
+    expect(draft).toHaveAttribute("href", "/iq?mode=note&noteId=5");
+    fireEvent.click(draft);
+    expect(navigateDraft).toHaveBeenCalledExactlyOnceWith("/iq?mode=note&noteId=5");
+    expect(screen.queryByRole("link", { name: "Other draft" })).toBeNull();
+    if (status === 200)
+      expect(screen.getByRole("link", { name: "Open in Research Notes" })).toHaveAttribute(
+        "href",
+        "/iq?issuer=Acme%20%2F%20Partners",
+      );
+    else {
+      expect(document.querySelector('a[href*="issuer="], a[href*="prompt="]')).toBeNull();
+      expect(screen.getByRole("button", { name: /IQ unavailable/ })).toBeVisible();
+    }
+  },
+);
 
 it("labels the model call when a desk view leads and preserves the call landmark", () => {
   const { snapshot, run } = publication("credit_snapshot");
@@ -86,6 +128,8 @@ it("keeps the analyst tile mounted and in order across load and refresh failure"
     .fn(() => Promise.resolve(Response.json({ error: "unavailable" }, { status: 503 })))
     .mockReturnValueOnce(inputs);
   const fetch = vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/workspace-flags"))
+      return Promise.resolve(Response.json({ workspacePreview: false }));
     if (url === "/connected/context") return Promise.resolve(Response.json({ iq_inputs: true }));
     if (url === `/connected/snapshot?run=${folder}`) {
       return Promise.resolve(Response.json(snapshot));
@@ -144,8 +188,14 @@ it("keeps the analyst tile mounted and in order across load and refresh failure"
   expect(within(call).getByText("Model second opinion")).toBeVisible();
 });
 
-it("renders the desk view, checked trust axes and tranche calls on the issuer front page", () => {
+it("renders the desk view, checked trust axes and tranche calls on the issuer front page", async () => {
+  window.history.replaceState(null, "", `/report/${folder}#overview`);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(Response.json({ workspacePreview: false }))),
+  );
   const { snapshot, run } = publication("credit_snapshot");
+  run.issuerKey = "id:example";
   run.trust_strip = {
     schema_version: "1",
     evidence: {
@@ -240,7 +290,11 @@ it("renders the desk view, checked trust axes and tranche calls on the issuer fr
   expect(bond.getByText("Indicative (n=4, Talk)")).toBeVisible();
   expect(screen.queryByRole("link", { name: "Open in Research Notes" })).not.toBeInTheDocument();
 
-  rerender(<IssuerFrontPage page={page} leading={leading} run={run} canOpenResearchNotes />);
+  await act(() =>
+    Promise.resolve().then(() => {
+      rerender(<IssuerFrontPage page={page} leading={leading} run={run} canOpenResearchNotes />);
+    }),
+  );
   expect(screen.getByRole("link", { name: "Open in Research Notes" })).toHaveAttribute(
     "href",
     "/iq?issuer=Example%20Issuer",

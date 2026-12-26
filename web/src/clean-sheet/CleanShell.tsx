@@ -38,6 +38,33 @@ export function useHasSignal(): boolean {
 }
 
 const HasIqContext = createContext(false);
+const NavigateDraft = createContext<((path: string) => void) | undefined>(undefined);
+export const draftHref = (id: number) => `/iq?mode=note&noteId=${String(id)}`;
+
+export function DraftLink({ id, children }: { id: number; children: ReactNode }) {
+  const navigate = useContext(NavigateDraft);
+  return (
+    <a
+      href={draftHref(id)}
+      className="text-small text-text-link hover:underline"
+      onClick={(event) => {
+        if (
+          !navigate ||
+          event.button ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return;
+        event.preventDefault();
+        navigate(draftHref(id));
+      }}
+    >
+      {children}
+    </a>
+  );
+}
 
 /** Whether the hosting shell offers Research Notes. */
 export function useHasIq(): boolean {
@@ -85,6 +112,7 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 
 type Props = ComponentProps<typeof Shell> & {
   iq?: boolean;
+  navigateDraft?: (path: string) => void;
   quickItems?: readonly PaletteDestination[];
   paletteNotice?: string;
   headerExtra?: ReactNode;
@@ -101,7 +129,7 @@ export function CleanShell(props: Props) {
   const [pinned, setPinned] = useState(() => readPreference(PIN_KEY) === "true");
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
-  const { sections, action, quickItems, onPaletteOpenChange } = props;
+  const { sections, action, quickItems, onPaletteOpenChange, navigateDraft } = props;
   const links = useMemo(() => railLinks(sections), [sections]);
   const hasSignal = Boolean(sections?.some((entry) => entry.area === "signal"));
   // ConnectedApp publishes IQ access through its navigation sections.
@@ -141,12 +169,17 @@ export function CleanShell(props: Props) {
       ...(drafts.value ?? []).map(({ id, title }) => ({
         id: `draft-note-${String(id)}`,
         label: title,
-        href: `/iq?mode=note&noteId=${String(id)}`,
+        href: draftHref(id),
+        onSelect:
+          navigateDraft &&
+          (() => {
+            navigateDraft(draftHref(id));
+          }),
         group: "Destinations" as const,
         detail: "Research note draft",
       })),
     ],
-    [links, action, quickItems, registeredItems, drafts.value],
+    [links, action, quickItems, registeredItems, drafts.value, navigateDraft],
   );
 
   useEffect(() => {
@@ -243,7 +276,9 @@ export function CleanShell(props: Props) {
           <HasSignalContext.Provider value={hasSignal}>
             <HasIqContext.Provider value={Boolean(iq)}>
               <QuickItemsContext.Provider value={setRegisteredItems}>
-                {props.children}
+                <NavigateDraft.Provider value={navigateDraft}>
+                  {props.children}
+                </NavigateDraft.Provider>
               </QuickItemsContext.Provider>
             </HasIqContext.Provider>
           </HasSignalContext.Provider>

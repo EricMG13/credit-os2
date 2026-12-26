@@ -26,7 +26,7 @@ import {
   type Snapshot,
 } from "../publishedReport";
 import { moduleState, traceKey, type ReportView } from "../reportView";
-import { SurfaceAsk, useSurfaceReturn } from "../selectionReturn";
+import { IssuerDraftLinks, SurfaceAsk, useSurfaceReturn } from "../selectionReturn";
 import { CommentaryGrid } from "./CommentaryGrid";
 import { CompanyProfile, companyProfileContent } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
@@ -723,6 +723,7 @@ export function Modules({
                 prompt={"Summarize the key findings in " + moduleTitle + " for " + run.issuer + "."}
               />
             </SurfaceAsk>
+            <IssuerDraftLinks issuerId={run.issuerKey} />
           </div>
         ) : (
           savedOutputs

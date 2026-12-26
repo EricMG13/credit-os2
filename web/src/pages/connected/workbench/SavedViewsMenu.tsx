@@ -288,6 +288,13 @@ export function useSavedViewState(
     columns:
       held.columns ?? packColumns(initialPack ?? "credit_overview", screenerMode).map((c) => c.id),
   };
+  const fingerprint = JSON.stringify(snapshot);
+  const [baseline, setBaseline] = useState({ source, fingerprint });
+  if (baseline.source !== source) setBaseline({ source, fingerprint });
+  const activeScreen = source?.revisionToken
+    ? { id: source.id, revision: source.revisionToken }
+    : undefined;
+  const dirty = baseline.source === source && baseline.fingerprint !== fingerprint;
   const unsupported =
     (period.kind === "range" || snapshot.instrumentMatchMode === "any_tranche") &&
     "This saved period or tranche match is unavailable here.";
@@ -297,6 +304,8 @@ export function useSavedViewState(
       : undefined,
   );
   return {
+    activeScreen,
+    dirty,
     revisions,
     selection,
     setSelection,
