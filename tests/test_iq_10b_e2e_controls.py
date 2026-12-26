@@ -717,6 +717,36 @@ def test_workbench_upgrades_dispatch_provenance(tmp_path, version):
             assert tuple(db.execute(sql, (answer.id,)).fetchone()) == ("Retained model input", 0)
 
 
+@pytest.mark.parametrize("purge", [False, True])
+def test_strip_and_refusal_purge_cannot_rewrite_dispatch_history(tmp_path, purge):
+    rig = Rig(tmp_path, {})
+    with closing(rig.host):
+        install.ensure(tmp_path, workbench_schema.FAMILY)
+        answer = rig.ask("Question")
+        with rig.store.write() as db:
+            db.execute(
+                "INSERT INTO turn_inputs (message_id, skill_ids, memory_revs, model_prompt, "
+                "input_bytes, system_delta_bytes, created_at, inherited_history) "
+                "VALUES (?, '[]', '[1]', 'Memory' || char(10, 10) || 'Question', 16, 0, ?, NULL)",
+                (answer.id, NOW.isoformat()),
+            )
+            if purge:
+                db.execute(
+                    "UPDATE messages SET state='failed', cause='selection_refused' WHERE id=?",
+                    (answer.id,),
+                )
+                change = "model_prompt='[purged]', memory_revs='[]', purged_at='now'"
+            else:
+                change = "model_prompt='Question', memory_revs='[]', input_bytes=8"
+            with pytest.raises(sqlite3.IntegrityError, match="update refused"):
+                db.execute(
+                    f"UPDATE turn_inputs SET {change}, inherited_history=1 WHERE message_id=?",
+                    (answer.id,),
+                )
+            db.execute(f"UPDATE turn_inputs SET {change} WHERE message_id=?", (answer.id,))
+            assert turn_prepare.dispatch_inherited(db, answer.id) is None
+
+
 @pytest.mark.parametrize("user_title", [False, True])
 def test_http_refusal_after_restart(wave, user_title):
     wave.start("base")
